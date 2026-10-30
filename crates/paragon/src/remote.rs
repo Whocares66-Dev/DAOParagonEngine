@@ -161,8 +161,11 @@ fn status_of(world: &World, loading: bool) -> Value {
     let mut frozen: Vec<u32> = world.resource::<ScriptWorld>().0.frozen.iter().copied().collect();
     frozen.sort_unstable();
     let cutscene = cutscene_status(world.resource::<crate::cutscene::Cutscenes>());
+    let controller = world
+        .get_resource::<crate::ground::Ground>()
+        .map(|g| g.controller_backend());
     json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
-        "frozen": frozen, "cutscene": cutscene, "loading": loading })
+        "frozen": frozen, "cutscene": cutscene, "loading": loading, "controllerBackend": controller })
 }
 
 /// The remote control answering while an area load holds the main thread (#207: a status took over 20 s, and a quit sent

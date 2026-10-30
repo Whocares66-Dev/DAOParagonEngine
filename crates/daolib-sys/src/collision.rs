@@ -1,4 +1,4 @@
-//! A collision scene over core's static physics and placeables' shapes (native/daolib_shim.h, "Collision").
+//! CPU PhysX queries over DAOLib's decoded static physics and placeable shapes (native/daolib_shim.h, "Collision").
 
 use crate::{Result, ffi, last_error};
 
@@ -52,9 +52,31 @@ pub struct SweepHit {
     pub starts_inside: bool,
 }
 
-/// A level's static shapes and its placeables' as triangles in trees; a ray meets a shape when
+/// A level's static shapes and placeables, with PhysX cooked meshes and analytic primitives; a ray meets a shape when
 /// `bits0 & mask != 0`. The game's space, z up.
 pub struct Collision(*mut ffi::Collision);
+
+/// Parameters for the SDK capsule controller, in z-up world metres.
+#[derive(Clone, Copy, Debug)]
+pub struct ControllerMove {
+    pub centre: [f32; 3],
+    pub radius: f32,
+    pub height: f32,
+    pub motion: [f32; 3],
+    pub step_offset: f32,
+    pub contact_offset: f32,
+    pub slope_limit: f32,
+    pub min_distance: f32,
+    pub elapsed: f32,
+    pub mask: u32,
+}
+
+/// SDK controller centre and collision flags (sides=1, up=2, down=4).
+#[derive(Clone, Copy, Debug)]
+pub struct ControllerMoved {
+    pub centre: [f32; 3],
+    pub flags: u32,
+}
 
 // The scene is only written through &mut self; casts read it without shared state.
 unsafe impl Send for Collision {}
@@ -76,6 +98,39 @@ impl Collision {
     /// An empty scene: no ray meets anything.
     pub fn new() -> Self {
         Self(unsafe { ffi::dl_collision_new() })
+    }
+
+    /// Runs the unmodified SDK character controller. Other controllers use the same p0/height/radius layout as
+    /// `sweep_first`. Requires exclusive access: the SDK owns a scene, controllers and their query caches.
+    pub fn move_controller(&mut self, movement: ControllerMove, others: &[[f32; 5]]) -> Result<ControllerMoved> {
+        let raw = ffi::dl_controller_move {
+            centre: movement.centre,
+            radius: movement.radius,
+            height: movement.height,
+            motion: movement.motion,
+            step: movement.step_offset,
+            skin: movement.contact_offset,
+            slope: movement.slope_limit,
+            min_distance: movement.min_distance,
+            dt: movement.elapsed,
+            mask: movement.mask,
+        };
+        let mut moved = ControllerMoved {
+            centre: movement.centre,
+            flags: 0,
+        };
+        // SAFETY: the descriptors and output buffers live for this call, and &mut self excludes other scene access.
+        let ok = unsafe {
+            ffi::dl_collision_controller_move(
+                self.0,
+                &raw,
+                others.as_ptr().cast(),
+                u32::try_from(others.len()).unwrap_or(u32::MAX),
+                moved.centre.as_mut_ptr(),
+                &mut moved.flags,
+            )
+        };
+        if ok == 0 { Err(last_error()) } else { Ok(moved) }
     }
 
     /// Adds a level's static shapes from its `.opf`; returns how many shapes it made.
@@ -120,6 +175,7 @@ impl Collision {
         unsafe { ffi::dl_collision_prop_own_mask(self.0, prop) }
     }
 
+    /// Actual asset triangles; analytic boxes, spheres and capsules have no proxy triangles.
     pub fn triangle_count(&self) -> u64 {
         unsafe { ffi::dl_collision_triangle_count(self.0) }
     }
@@ -144,7 +200,7 @@ impl Collision {
     }
 
     /// A capsule of `radius` from `from` to `from` + (0, 0, `height`) swept along `to` - `from` against the shapes `mask`
-    /// meets, as `overlaps_capsule` takes them (SweepCapsule 0x0082F600, core's sweep): the explore camera's pick of the
+    /// meets, as `overlaps_capsule` takes them (SweepCapsule 0x0082F600, CPU PhysX): the explore camera's pick of the
     /// hits (0x006490B0), the one nearest `from`, as its point plus its normal times the radius; none where it touches
     /// nothing.
     pub fn sweep_capsule(&self, from: [f32; 3], to: [f32; 3], radius: f32, height: f32, mask: u32) -> Option<[f32; 3]> {
@@ -166,7 +222,7 @@ impl Collision {
     /// The earliest touch of a vertical capsule moved by `motion`: from `p0` up `height` (between its caps' centres), of
     /// `radius`, against the shapes `mask` meets (as `overlaps_capsule` takes them) and against `others`, other vertical
     /// capsules given as their p0, height and radius (`[x, y, z, height, radius]`). A character controller's sweep
-    /// (native/daolib_shim.h, `dl_collision_sweep_first`); none where it touches nothing. A touch at the start
+    /// (native/daolib_shim.h, `dl_collision_sweep_first`), backed by CPU PhysX 5.9.1; none where it touches nothing. A touch at the start
     /// (distance 0) is no touch, as PhysX's `CollideGeoms` drops it with no overlap recovery (#246).
     pub fn sweep_first(
         &self,

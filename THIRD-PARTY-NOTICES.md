@@ -48,9 +48,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## NVIDIA PhysX (its character controller)
+## NVIDIA PhysX SDK (native queries and character controller)
 
-- What: the character controller's move, ported to Rust in `crates/paragon/src/ground/controller.rs`: `SweepTest::moveCharacter`, `SweepTest::doSweepTest`, `collisionResponse` and `computeReflexionVector` of `physx/source/physxcharacterkinematic/src/CctCharacterController.cpp`, `decomposeVector` and `testSlope` of its `CctUtils.h`, and `Controller::move`'s second run and other controllers as obstacles; changed where Dragon Age's own PhysX 2.8 behaves otherwise (the file's head lists each). No PhysX code is linked.
+- What: CPU geometry queries, triangle-mesh cooking, standalone BVHs and the SDK capsule character controller, linked statically through `native/physx_queries.cpp`. The controller uses the CPU core/scene, extensions and PVD support libraries; gameplay rigid-body simulation is not stepped and no PVD connection is opened. No CUDA, GPU binaries or Omniverse runtime is linked.
+- Version: 5.9.1, release `110.3-omni-and-physx-5.9.1`, commit `4f5f47733d72bc0966af6b1e469eb76acbae7d69`.
+- Licence: Apache-2.0, as specified by this revision's `physx/LICENSE.md` and SDK source headers (the repository root has a separate BSD text). The complete SDK license is `licenses/PhysX-Apache-2.0.txt`, also installed into the native install's `licenses/` directory.
+- Copyright: (c) 2008-2026 NVIDIA CORPORATION & AFFILIATES; SDK files also retain (c) 2001-2004 NovodeX AG and (c) 2004-2008 AGEIA Technologies, Inc., where present in upstream headers and source.
+- Source: https://github.com/NVIDIA-Omniverse/PhysX/tree/4f5f47733d72bc0966af6b1e469eb76acbae7d69/physx, unmodified. `native/physx.cmake` pins the archive's SHA-256 and disables GPU projects, snippets and PVD runtime builds. Our adapter and build integration are separate from upstream source.
+
+## NVIDIA PhysX (its character controller port)
+
+- What: the character controller's move, ported to Rust in `crates/paragon/src/ground/controller.rs`: `SweepTest::moveCharacter`, `SweepTest::doSweepTest`, `collisionResponse` and `computeReflexionVector` of `physx/source/physxcharacterkinematic/src/CctCharacterController.cpp`, `decomposeVector` and `testSlope` of its `CctUtils.h`, and `Controller::move`'s second run and other controllers as obstacles; changed where Dragon Age's own PhysX 2.8 behaves otherwise (the file's head lists each). This earlier BSD-licensed port is distinct from the Apache-licensed SDK dependency above.
 - Licence: BSD 3-Clause (`LICENSE.md` in PhysX's root). Copyright (c) 2008-2025, NVIDIA Corporation.
 - Source: https://github.com/NVIDIA-Omniverse/PhysX at commit b97365c6ddb32fda8469bc788ec18024862b0368.
 

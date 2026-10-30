@@ -9,7 +9,7 @@
 //! and slide), `collisionResponse` and `computeReflexionVector` ([`collision_response`]), `decomposeVector` and
 //! `testSlope` (`CctUtils.h`), and `Controller::move`'s second run and its other controllers as obstacles (each a capsule
 //! of its own size). Left out: the box controller, user obstacles, riding moving objects, overlap recovery, tessellation,
-//! the hit callbacks, debug rendering and the touched-geometry cache; the sweeps themselves are core's (ground.rs), and
+//! the hit callbacks, debug rendering and the touched-geometry cache; the sweeps themselves use CPU PhysX 5.9.1 (#306), and
 //! `CollideGeoms`, the nearest of them kept with a contact at distance 0 dropped (no overlap recovery), is the shim's
 //! `dl_collision_sweep_first` (#246).
 //!
@@ -412,17 +412,7 @@ pub fn step(
     slide: &mut Slide,
     dt: f32,
 ) -> Stepped {
-    let mut way = [to[0] - feet[0], to[1] - feet[1], FALL];
-    if ground_normal[2] < SLOPE_LIMIT {
-        slide.0 = (slide.0 + dt * SLIDE_GROWTH).min(SLIDE_MOST);
-        if slide.0 > SLIDE_LEAST {
-            let downhill = normalize([ground_normal[0], ground_normal[1], 0.0]);
-            way[0] += downhill[0] * slide.0 * dt;
-            way[1] += downhill[1] * slide.0 * dt;
-        }
-    } else {
-        slide.0 *= (1.0 - dt * SLIDE_DECAY).clamp(0.1, 0.9);
-    }
+    let way = displacement(feet, to, ground_normal, slide, dt);
     let start = Volume {
         centre: [feet[0], feet[1], feet[2] + above],
         radius,
@@ -439,6 +429,22 @@ pub fn step(
         grounded: flags.down,
         flags,
     }
+}
+
+/// The game's per-frame displacement/slide state (0x006B6880), outside either physics-controller implementation.
+pub fn displacement(feet: [f32; 3], to: [f32; 2], ground_normal: [f32; 3], slide: &mut Slide, dt: f32) -> [f32; 3] {
+    let mut way = [to[0] - feet[0], to[1] - feet[1], FALL];
+    if ground_normal[2] < SLOPE_LIMIT {
+        slide.0 = (slide.0 + dt * SLIDE_GROWTH).min(SLIDE_MOST);
+        if slide.0 > SLIDE_LEAST {
+            let downhill = normalize([ground_normal[0], ground_normal[1], 0.0]);
+            way[0] += downhill[0] * slide.0 * dt;
+            way[1] += downhill[1] * slide.0 * dt;
+        }
+    } else {
+        slide.0 *= (1.0 - dt * SLIDE_DECAY).clamp(0.1, 0.9);
+    }
+    way
 }
 
 #[cfg(test)]

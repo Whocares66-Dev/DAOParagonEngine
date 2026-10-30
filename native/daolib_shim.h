@@ -1924,9 +1924,8 @@ extern "C"
     int dl_events_event(const dl_events *events, uint32_t at, double *time, uint32_t *id, uint32_t *target);
     const char *dl_events_text(const dl_events *events, uint32_t at);
 
-    // -- Collision (core's collision::StaticPhysicsOf and ShapesOf over RayCast's triangle tree): a
-    // level's static shapes and placeables' shapes as triangles (boxes, spheres and capsules
-    // triangulated), kept in trees by each shape's bits0; a ray meets a shape when
+    // -- Collision: DAOLib's collision::StaticPhysicsOf and ShapesOf supply decoded assets; CPU PhysX supplies
+    // cooked mesh and analytic primitive queries, accelerated by the SDK's BVHs. A ray meets a shape when
     // (bits0 & mask) != 0. Points are the game's (z up). DAOLib dev/COLLISION.md.
 
     typedef struct dl_collision_hit
@@ -1965,6 +1964,23 @@ extern "C"
     // The name of the node the shape hangs under ("Chest1", "GOB").
     const char *dl_shapes_node(const dl_shapes *shapes, uint32_t at);
 
+    // Stateless CPU PhysX primitives, posed in any one consistent coordinate frame.
+    // A sphere's centre is a; a box's centre is a and half extents b; a capsule's
+    // spine endpoints are a and b (equal for a sphere). Only a box uses rotation.
+    typedef struct dl_geometry
+    {
+        int32_t kind; // 1 sphere, 2 box, 3 capsule
+        float a[3], b[3], rotation[4]; // quaternion x, y, z, w
+        float radius;
+    } dl_geometry;
+    // Surface-entry distance in metres, 0 when starting inside (SDK semantics).
+    // Direction is normalized internally; reach 0 tests containment at from.
+    // 0 return for a miss or invalid input.
+    int dl_geometry_ray(const dl_geometry *geometry, const float from[3], const float direction[3], float reach,
+                         float *distance);
+    int dl_geometry_overlaps_sphere(const dl_geometry *geometry, const float centre[3], float radius);
+    int dl_geometry_overlaps(const dl_geometry *a, const dl_geometry *b);
+
     dl_collision *dl_collision_new(void);
     void dl_collision_free(dl_collision *collision);
     // Adds a level's static shapes from an .opf's bytes; returns the shapes made, -1 and an error
@@ -1982,6 +1998,7 @@ extern "C"
     void dl_collision_prop_set_mask(dl_collision *collision, uint32_t prop, uint32_t mask);
     // The OR of a placeable's shapes' own masks (the engine's placeable +0x6D8); 0 for no such placeable.
     uint32_t dl_collision_prop_own_mask(const dl_collision *collision, uint32_t prop);
+    // Actual asset mesh triangles; analytic primitives do not generate proxy triangles.
     uint64_t dl_collision_triangle_count(const dl_collision *collision);
     // Whether any of the level's own shapes (not the placeables') meets a ray of this mask.
     int dl_collision_level_meets(const dl_collision *collision, uint32_t mask);
@@ -2006,7 +2023,8 @@ extern "C"
     // as PhysX's `CollideGeoms` keeps it; crates/paragon/src/ground/controller.rs, DAOParagonEngine #72): the capsule
     // from `p0` to `p0` + (0, 0, height) of `radius` moved by `motion`, against the shapes the mask meets (as
     // dl_collision_overlap_capsule takes them) and against `count` other capsules, five floats each (its p0 x, y, z,
-    // its height up from p0, its radius). 1 with `hit` the earliest touch, else 0.
+    // its height up from p0, its radius). 1 with `hit` the earliest touch, else 0. Geometry sweeps use the pinned
+    // CPU PhysX SDK (#306); a contact at distance 0 is ignored, preserving the controller's no-recovery policy.
     typedef struct dl_sweep_hit
     {
         float t;               // along the motion: 0 at its start, 1 at its end
@@ -2019,6 +2037,18 @@ extern "C"
     int dl_collision_sweep_first(const dl_collision *collision, const float p0[3], float height, float radius,
                                  const float motion[3], uint32_t mask, const float *others, uint32_t count,
                                  dl_sweep_hit *hit);
+    // Unmodified SDK PxCapsuleController::move, in DAO's z-up coordinates.
+    // The scene is initialized lazily and invalidated when collision shapes/door masks change.
+    typedef struct dl_controller_move
+    {
+        float centre[3], radius, height, motion[3];
+        float step, skin, slope, min_distance, dt;
+        uint32_t mask;
+    } dl_controller_move;
+    // Other controllers: p0 x/y/z, height, radius as in sweep_first.
+    // 1 on success, centre/flags written; 0 and last_error on failure. Flags are SDK sides=1/up=2/down=4.
+    int dl_collision_controller_move(dl_collision *collision, const dl_controller_move *move, const float *others,
+                                      uint32_t count, float centre[3], uint32_t *flags);
     // The room of a point as the engine finds a creature's (0x005D1E00): a ray down from 2 m above `at` under the
     // static geometry's mask, the first hit whose actor has a room id; -1 when there is none.
     int32_t dl_collision_room_at(const dl_collision *collision, const float at[3]);

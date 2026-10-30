@@ -65,7 +65,8 @@ impl Controller {
     }
 
     /// Whether this controller at `feet` and another at theirs share a point: two vertical capsules, the distance between
-    /// their segments within the radii's sum.
+    /// their segments within the radii's sum. Standalone reference for hosts without physics; Paragon supplies PhysX
+    /// through `Data::controllers_overlap`.
     pub fn overlaps(&self, feet: [f32; 3], other: &Controller, other_feet: [f32; 3]) -> bool {
         let span = |c: &Controller, f: [f32; 3]| {
             let mid = f[2] + c.above;
@@ -257,11 +258,16 @@ impl Functions<'_> {
                     .get(id)
                     .is_some_and(|o| o.kind == ObjectType::Creature && o.area == area)
                 && !self.world.creature_dead(id)
-                && me.overlaps(
-                    feet,
-                    &self.controller_of(id),
-                    self.world.get(id).map_or([0.0; 3], |o| o.position),
-                )
+                && {
+                    let a = Placed { controller: me, feet };
+                    let b = Placed {
+                        controller: self.controller_of(id),
+                        feet: self.world.get(id).map_or([0.0; 3], |o| o.position),
+                    };
+                    self.data
+                        .and_then(|d| d.controllers_overlap(a, b))
+                        .unwrap_or_else(|| me.overlaps(feet, &b.controller, b.feet))
+                }
         })
     }
 
@@ -366,5 +372,35 @@ mod tests {
         // One stood on the other's head: the segments are apart by more than the radii.
         assert!(!c.overlaps([0.0; 3], &c, [0.0, 0.0, 3.0]));
         assert!(c.overlaps([0.0; 3], &c, [0.0, 0.0, 0.5]));
+    }
+
+    /// A host's physics answer must be used even when false; no host retains the standalone reference behavior.
+    #[test]
+    fn placement_uses_the_physics_hosts_controller_overlap() {
+        struct Physics(bool);
+        impl crate::game::Data for Physics {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
+                Some(self.0)
+            }
+        }
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        world.add(ObjectType::Creature, "other", "other", area, [0.0; 3]);
+        let mut f = Functions::new(&mut world);
+        assert!(f.placement_overlaps(hero, [0.0; 3]));
+        f.data = Some(&Physics(false));
+        assert!(!f.placement_overlaps(hero, [0.0; 3]));
+        f.data = Some(&Physics(true));
+        assert!(f.placement_overlaps(hero, [20.0; 3]));
     }
 }

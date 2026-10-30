@@ -2,6 +2,7 @@
 // it was parsed from and the core's view of them, with its strings converted
 // to UTF-8 once, at parse, so an accessor is a lookup.
 #include "daolib_shim.h"
+#include "physx_queries.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -18,7 +19,6 @@
 #include "dao/core/Character.h"
 #include "dao/core/Clip.h"
 #include "dao/core/Collision.h"
-#include "dao/core/RayCast.h"
 #include "dao/core/Conversation.h"
 #include "dao/core/Cutscene.h"
 #include "dao/core/WalkPatch.h"
@@ -68,6 +68,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -422,7 +423,7 @@ struct dl_grid
     core::navigation::Grid grid;
 };
 
-// -- Collision: a level's static shapes and placeables' as triangles, in trees by their bits0.
+// -- Collision: decoded meshes and analytic placeables queried by CPU PhysX, preserving DAO masks and metadata.
 
 namespace
 {
@@ -468,57 +469,9 @@ std::array<float, 4> QuaternionOf(const std::array<float, 9> &r)
     return {(r[2] + r[6]) / s, (r[5] + r[7]) / s, 0.25F * s, (r[3] - r[1]) / s};
 }
 
-void Quad(std::vector<Tri> &out, const core::Point &a, const core::Point &b, const core::Point &c, const core::Point &d)
-{
-    out.push_back({a, b, c});
-    out.push_back({a, c, d});
-}
-
-void BoxTriangles(std::vector<Tri> &out, const core::Point &h)
-{
-    auto p = [&](int i) { return core::Point{(i & 1) ? h[0] : -h[0], (i & 2) ? h[1] : -h[1], (i & 4) ? h[2] : -h[2]}; };
-    // Each face wound to face outward.
-    Quad(out, p(0), p(2), p(3), p(1));
-    Quad(out, p(4), p(5), p(7), p(6));
-    Quad(out, p(0), p(1), p(5), p(4));
-    Quad(out, p(2), p(6), p(7), p(3));
-    Quad(out, p(0), p(4), p(6), p(2));
-    Quad(out, p(1), p(3), p(7), p(5));
-}
-
-// A sphere (a capsule of no height), or a capsule along its y: rings of 8 about the axis; the caps
-// are hemispheres of 3 rings. `half` is half the distance between the caps' centres.
-void CapsuleTriangles(std::vector<Tri> &out, float radius, float half)
-{
-    constexpr int kSides = 8;
-    constexpr int kCapRings = 3;
-    constexpr float kPi = 3.14159265F;
-    std::vector<std::pair<float, float>> rings; // (radius about the axis, y along it)
-    for (int i = 0; i <= kCapRings; ++i)
-    {
-        const float a = kPi * 0.5F * static_cast<float>(i) / kCapRings; // 0 at the pole
-        rings.emplace_back(radius * std::sin(a), -half - radius * std::cos(a));
-    }
-    for (int i = kCapRings; i >= 0; --i)
-    {
-        const float a = kPi * 0.5F * static_cast<float>(i) / kCapRings;
-        rings.emplace_back(radius * std::sin(a), half + radius * std::cos(a));
-    }
-    auto at = [&](size_t ring, int side) {
-        const float t = 2 * kPi * static_cast<float>(side % kSides) / kSides;
-        return core::Point{rings[ring].first * std::cos(t), rings[ring].second, rings[ring].first * std::sin(t)};
-    };
-    for (size_t r = 0; r + 1 < rings.size(); ++r)
-        for (int s = 0; s < kSides; ++s)
-        {
-            out.push_back({at(r, s), at(r + 1, s), at(r + 1, s + 1)});
-            out.push_back({at(r, s), at(r + 1, s + 1), at(r, s + 1)});
-        }
-}
-
-// A set of triangles in trees, one for each distinct (bits0, room, sound): the room and the sound are the .opf's actor
+// Cooked PhysX meshes, one for each distinct (bits0, room, sound): the room and sound are the .opf's actor
 // record's that the shape's actor points at (-1 and 0 for a placeable's shapes and an actor without a record).
-struct MaskedTrees
+struct MaskedMeshes
 {
     using Key = std::tuple<std::uint32_t, std::int32_t, std::int32_t>;
     std::map<Key, std::vector<Tri>> pending;
@@ -527,25 +480,28 @@ struct MaskedTrees
         std::uint32_t bits0;
         std::int32_t room;
         std::int32_t sound;
-        std::shared_ptr<const core::TriangleTree> tree;
+        std::shared_ptr<const paragon::physics::Mesh> mesh;
     };
-    std::vector<Entry> trees;
+    std::vector<Entry> entries;
 
     void Add(std::uint32_t bits0, std::int32_t room, std::int32_t sound, const std::vector<Tri> &local,
              const Pose &pose)
     {
         auto &to = pending[{bits0, room, sound}];
         for (const auto &t : local)
-            to.push_back({core::collision::Apply(pose, t.a), core::collision::Apply(pose, t.b),
-                          core::collision::Apply(pose, t.c)});
+        {
+            const Tri placed{core::collision::Apply(pose, t.a), core::collision::Apply(pose, t.b),
+                             core::collision::Apply(pose, t.c)};
+            to.push_back(placed);
+        }
     }
 
     void Build()
     {
         for (auto &[key, tris] : pending)
             if (!tris.empty())
-                trees.push_back({std::get<0>(key), std::get<1>(key), std::get<2>(key),
-                                 std::make_shared<const core::TriangleTree>(tris)});
+                entries.push_back({std::get<0>(key), std::get<1>(key), std::get<2>(key),
+                                   std::make_shared<const paragon::physics::Mesh>(tris)});
         pending.clear();
     }
 };
@@ -557,8 +513,7 @@ struct dl_shapes
     std::vector<std::string> nodes;
 };
 
-// A sphere, box or capsule shape kept as it is, beside the triangles it is cut into: a capsule wholly inside a solid
-// touches none of its triangles, and the engine's overlap query (0x0082EC20) counts the solid.
+// Analytic primitives retain their metadata without generating faceted raycast proxies.
 struct Solid
 {
     std::uint32_t bits0 = 0;
@@ -567,16 +522,29 @@ struct Solid
     float radius = 0;
     float height = 0;
     core::collision::Pose pose;
+    std::int32_t room = -1;
+    std::int32_t sound = 0;
 };
+
+std::shared_ptr<const paragon::physics::Bounds> SolidIndex(const std::vector<Solid> &solids)
+{
+    std::vector<paragon::physics::WorldBounds> bounds;
+    bounds.reserve(solids.size());
+    for (const auto &s : solids)
+        bounds.push_back(paragon::physics::BoundsOf(s.kind, s.dimensions, s.radius, s.height, s.pose));
+    return std::make_shared<const paragon::physics::Bounds>(bounds);
+}
 
 struct dl_collision
 {
-    MaskedTrees level;
+    MaskedMeshes level;
     std::vector<Solid> solids;
+    std::shared_ptr<const paragon::physics::Bounds> solidIndex = SolidIndex(solids);
     struct Prop
     {
-        MaskedTrees trees;
+        MaskedMeshes meshes;
         std::vector<Solid> solids;
+        std::shared_ptr<const paragon::physics::Bounds> solidIndex;
         bool enabled = true;
         // The groups mask written over every shape's (PhysicsActor::SetGroupsMask 0x0081E5F0, as a door's
         // CCPlaceable::SetCollisionBlocking 0x0074D350 writes it); 0 keeps each shape's own.
@@ -584,30 +552,34 @@ struct dl_collision
     };
     std::vector<Prop> props;
     size_t triangles = 0;
+    std::unique_ptr<paragon::physics::ControllerScene> controllerScene;
 };
 
 namespace
 {
-// The nearest triangle of a collision scene a ray meets whose shape the mask meets, beyond `least`.
-// Whether a capsule overlaps a shape the mask meets: the level's and the enabled placeables', a sphere, box or capsule as a
-// solid, a mesh by its triangles (DAOLib #233).
+// Whether a capsule overlaps a shape the mask meets: the level's and the enabled placeables', a sphere, box or capsule
+// as a solid, a mesh by its triangles (DAOLib #233).
 bool CapsuleMeets(const dl_collision &c, const core::Capsule &capsule, std::uint32_t mask)
 {
-    auto meets = [&](const MaskedTrees &trees, const std::vector<Solid> &solids, std::uint32_t over) {
+    auto meets = [&](const MaskedMeshes &trees, const std::vector<Solid> &solids, const paragon::physics::Bounds &index,
+                     std::uint32_t over) {
         auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
-        for (const auto &tree : trees.trees)
-            if (core::collision::Meets(bits(tree.bits0), mask) && tree.tree->Overlaps(capsule))
+        for (const auto &tree : trees.entries)
+            if (core::collision::Meets(bits(tree.bits0), mask) && tree.mesh->Overlaps(capsule))
                 return true;
-        for (const auto &s : solids)
+        for (const auto at : index.Overlap(capsule))
+        {
+            const auto &s = solids[at];
             if (core::collision::Meets(bits(s.bits0), mask) &&
-                core::collision::Overlaps(capsule, s.kind, s.dimensions, s.radius, s.height, s.pose))
+                paragon::physics::Overlaps(capsule, s.kind, s.dimensions, s.radius, s.height, s.pose))
                 return true;
+        }
         return false;
     };
-    if (meets(c.level, c.solids, 0))
+    if (meets(c.level, c.solids, *c.solidIndex, 0))
         return true;
     for (const auto &prop : c.props)
-        if (prop.enabled && meets(prop.trees, prop.solids, prop.mask))
+        if (prop.enabled && meets(prop.meshes, prop.solids, *prop.solidIndex, prop.mask))
             return true;
     return false;
 }
@@ -617,83 +589,60 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
 {
     bool found = false;
     float best = most;
-    auto tryTrees = [&](const MaskedTrees &set, int32_t prop, std::uint32_t over) {
-        for (const auto &[own, room, sound, tree] : set.trees)
+    auto keep = [&](const std::optional<paragon::physics::RayHit> &h, std::uint32_t bits, std::int32_t room,
+                    std::int32_t sound, std::int32_t prop) {
+        if (!h || h->distance > best)
+            return;
+        best = h->distance;
+        hit.distance = h->distance;
+        hit.bits0 = bits;
+        hit.room = room;
+        hit.sound = sound;
+        hit.prop = prop;
+        std::copy(h->point.begin(), h->point.end(), hit.point);
+        std::copy(h->normal.begin(), h->normal.end(), hit.normal);
+        if (back)
+            *back = h->back;
+        found = true;
+    };
+    auto cast = [&](const MaskedMeshes &meshes, const std::vector<Solid> &solids, const paragon::physics::Bounds &index,
+                    std::int32_t prop, std::uint32_t over) {
+        auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
+        for (const auto &entry : meshes.entries)
+            if (core::collision::Meets(bits(entry.bits0), mask))
+                keep(entry.mesh->Ray(from, dir, least, best), bits(entry.bits0), entry.room, entry.sound, prop);
+        for (const auto at : index.Ray(from, dir, best))
         {
-            const std::uint32_t bits0 = over != 0 ? over : own;
-            if (!core::collision::Meets(bits0, mask))
-                continue;
-            if (auto h = tree->Cast(from, dir, least, best); h && h->distance <= best)
-            {
-                best = h->distance;
-                hit.distance = h->distance;
-                hit.bits0 = bits0;
-                hit.room = room;
-                hit.sound = sound;
-                hit.prop = prop;
-                hit.point[0] = from[0] + dir[0] * h->distance;
-                hit.point[1] = from[1] + dir[1] * h->distance;
-                hit.point[2] = from[2] + dir[2] * h->distance;
-                // The triangle's normal, turned to face up (the ground's side, as GroundHeight's normal is).
-                const core::Triangle &t = tree->At(h->triangle);
-                const float e1[3] = {t.b[0] - t.a[0], t.b[1] - t.a[1], t.b[2] - t.a[2]};
-                const float e2[3] = {t.c[0] - t.a[0], t.c[1] - t.a[1], t.c[2] - t.a[2]};
-                float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
-                              e1[0] * e2[1] - e1[1] * e2[0]};
-                const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-                if (back)
-                    *back = n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2] > 0; // the winding's normal against the ray
-                if (length > 0)
-                {
-                    const float scale = n[2] < 0 ? -1.0F / length : 1.0F / length;
-                    for (float &x : n)
-                        x *= scale;
-                }
-                else
-                {
-                    n[0] = n[1] = 0;
-                    n[2] = 1;
-                }
-                hit.normal[0] = n[0];
-                hit.normal[1] = n[1];
-                hit.normal[2] = n[2];
-                found = true;
-            }
+            const auto &shape = solids[at];
+            if (core::collision::Meets(bits(shape.bits0), mask))
+                keep(paragon::physics::Ray(from, dir, least, best, shape.kind, shape.dimensions, shape.radius,
+                                           shape.height, shape.pose),
+                     bits(shape.bits0), shape.room, shape.sound, prop);
         }
     };
-    tryTrees(c.level, -1, 0);
+    cast(c.level, c.solids, *c.solidIndex, -1, 0);
     for (size_t i = 0; i < c.props.size(); ++i)
         if (c.props[i].enabled)
-            tryTrees(c.props[i].trees, static_cast<int32_t>(i), c.props[i].mask);
+            cast(c.props[i].meshes, c.props[i].solids, *c.props[i].solidIndex, static_cast<std::int32_t>(i),
+                 c.props[i].mask);
     return found;
 }
 
-// A shape's triangles in its own space; a mesh shape's from the level's meshes.
-std::vector<Tri> ShapeTriangles(core::collision::Kind kind, const core::Point &dimensions, float radius, float height,
-                                const core::collision::TriangleMesh *mesh)
+// Preserve the asset mesh's vertices and winding. Primitive shapes never pass through this path.
+std::vector<Tri> MeshTriangles(const core::collision::TriangleMesh *mesh)
 {
     std::vector<Tri> local;
-    switch (kind)
-    {
-    case core::collision::Kind::Box:
-        BoxTriangles(local, dimensions);
-        break;
-    case core::collision::Kind::Sphere:
-        CapsuleTriangles(local, radius, 0);
-        break;
-    case core::collision::Kind::Capsule:
-        CapsuleTriangles(local, radius, height * 0.5F);
-        break;
-    case core::collision::Kind::Mesh:
-        if (mesh)
-            for (const auto &t : mesh->triangles)
-                if (t[0] < mesh->points.size() && t[1] < mesh->points.size() && t[2] < mesh->points.size())
-                    local.push_back({mesh->points[t[0]], mesh->points[t[1]], mesh->points[t[2]]});
-        break;
-    default:
-        break;
-    }
+    if (mesh)
+        for (const auto &t : mesh->triangles)
+            if (t[0] < mesh->points.size() && t[1] < mesh->points.size() && t[2] < mesh->points.size())
+                local.push_back({mesh->points[t[0]], mesh->points[t[1]], mesh->points[t[2]]});
     return local;
+}
+
+bool PrimitiveKind(core::collision::Kind kind)
+{
+    return kind == core::collision::Kind::Box || kind == core::collision::Kind::Sphere ||
+           kind == core::collision::Kind::Capsule;
 }
 } // namespace
 
@@ -5768,6 +5717,41 @@ extern "C"
 
     // -- Collision
 
+    static paragon::physics::Geometry QueryGeometryOf(const dl_geometry &g)
+    {
+        return {static_cast<core::collision::Kind>(g.kind),
+                {g.a[0], g.a[1], g.a[2]},
+                {g.b[0], g.b[1], g.b[2]},
+                {g.rotation[0], g.rotation[1], g.rotation[2], g.rotation[3]},
+                g.radius};
+    }
+
+    int dl_geometry_ray(const dl_geometry *geometry, const float from[3], const float direction[3], float reach,
+                         float *distance)
+    {
+        return Guard([&] {
+            const auto hit = paragon::physics::Ray(QueryGeometryOf(*geometry), {from[0], from[1], from[2]},
+                                                    {direction[0], direction[1], direction[2]}, reach);
+            if (!hit)
+                return 0;
+            *distance = *hit;
+            return 1;
+        });
+    }
+
+    int dl_geometry_overlaps_sphere(const dl_geometry *geometry, const float centre[3], float radius)
+    {
+        return Guard([&] {
+            return paragon::physics::OverlapsSphere(QueryGeometryOf(*geometry), {centre[0], centre[1], centre[2]},
+                                                       radius) ? 1 : 0;
+        });
+    }
+
+    int dl_geometry_overlaps(const dl_geometry *a, const dl_geometry *b)
+    {
+        return Guard([&] { return paragon::physics::Overlaps(QueryGeometryOf(*a), QueryGeometryOf(*b)) ? 1 : 0; });
+    }
+
     dl_collision *dl_collision_new(void)
     {
         return new dl_collision{};
@@ -5802,8 +5786,9 @@ extern "C"
                         shape.mesh >= 0 && static_cast<size_t>(shape.mesh) < physics->meshes.size()
                             ? &physics->meshes[static_cast<size_t>(shape.mesh)]
                             : nullptr;
-                    const auto local = ShapeTriangles(shape.kind, shape.dimensions, shape.radius, shape.height, mesh);
-                    if (local.empty())
+                    const auto local =
+                        shape.kind == core::collision::Kind::Mesh ? MeshTriangles(mesh) : std::vector<Tri>{};
+                    if (local.empty() && !PrimitiveKind(shape.kind))
                         continue;
                     c->triangles += local.size();
                     // The actor record's fourth word, the surface's sound row (0x0081C4F0 reads the record's +0xC).
@@ -5811,13 +5796,16 @@ extern "C"
                         actor.record >= 0 && static_cast<size_t>(actor.record) < physics->actorRecords.size()
                             ? physics->actorRecords[static_cast<size_t>(actor.record)].sound
                             : 0;
-                    c->level.Add(shape.groupsMask[0], actor.room, sound, local, pose);
-                    if (shape.kind != core::collision::Kind::Mesh)
-                        c->solids.push_back(
-                            {shape.groupsMask[0], shape.kind, shape.dimensions, shape.radius, shape.height, pose});
+                    if (!local.empty())
+                        c->level.Add(shape.groupsMask[0], actor.room, sound, local, pose);
+                    else
+                        c->solids.push_back({shape.groupsMask[0], shape.kind, shape.dimensions, shape.radius,
+                                             shape.height, pose, actor.room, sound});
                     ++shapes;
                 }
             c->level.Build();
+            c->solidIndex = SolidIndex(c->solids);
+            c->controllerScene.reset();
             return shapes;
         });
     }
@@ -5879,8 +5867,9 @@ extern "C"
             Parsed parsed;
             if (!parsed.Parse(phy, len, "placeable collision"))
                 return -1;
-            // Each shape in its .mmh node's frame, a capsule stood up, as the engine poses the actor (core ShapesOf with
-            // the model and LocalPoseOf; DAOLib dev/COLLISION.md section 2). Without the model, the file's own poses.
+            // Each shape in its .mmh node's frame, a capsule stood up, as the engine poses the actor (core ShapesOf
+            // with the model and LocalPoseOf; DAOLib dev/COLLISION.md section 2). Without the model, the file's own
+            // poses.
             Parsed model;
             std::optional<core::model::Hierarchy> hierarchy;
             if (mmh != nullptr && mmh_len > 0 && model.Parse(mmh, mmh_len, "model hierarchy"))
@@ -5891,33 +5880,37 @@ extern "C"
             dl_collision::Prop prop;
             for (const auto &shape : shapes)
             {
-                const auto local = ShapeTriangles(shape.kind, shape.dimensions, shape.radius, shape.height, nullptr);
-                if (local.empty())
+                if (!PrimitiveKind(shape.kind))
                     continue;
                 const auto pose = core::collision::Compose(placed, core::collision::LocalPoseOf(shape));
-                prop.trees.Add(shape.mask, -1, 0, local, pose);
-                if (shape.kind != core::collision::Kind::Mesh)
-                    prop.solids.push_back({shape.mask, shape.kind, shape.dimensions, shape.radius, shape.height, pose});
-                c->triangles += local.size();
+                prop.solids.push_back({shape.mask, shape.kind, shape.dimensions, shape.radius, shape.height, pose});
             }
-            prop.trees.Build();
-            if (prop.trees.trees.empty())
+            prop.meshes.Build();
+            prop.solidIndex = SolidIndex(prop.solids);
+            if (prop.meshes.entries.empty() && prop.solids.empty())
                 return -1;
             c->props.push_back(std::move(prop));
+            c->controllerScene.reset();
             return static_cast<int64_t>(c->props.size() - 1);
         });
     }
 
     void dl_collision_prop_enable(dl_collision *c, uint32_t prop, int enabled)
     {
-        if (prop < c->props.size())
+        if (prop < c->props.size() && c->props[prop].enabled != (enabled != 0))
+        {
             c->props[prop].enabled = enabled != 0;
+            c->controllerScene.reset();
+        }
     }
 
     void dl_collision_prop_set_mask(dl_collision *c, uint32_t prop, uint32_t mask)
     {
-        if (prop < c->props.size())
+        if (prop < c->props.size() && c->props[prop].mask != mask)
+        {
             c->props[prop].mask = mask;
+            c->controllerScene.reset();
+        }
     }
 
     uint32_t dl_collision_prop_own_mask(const dl_collision *c, uint32_t prop)
@@ -5926,8 +5919,12 @@ extern "C"
         // 0x00839080 -> 0x0081E6C0; DAOLib dev/COLLISION.md section 2).
         std::uint32_t mask = 0;
         if (prop < c->props.size())
-            for (const auto &tree : c->props[prop].trees.trees)
+        {
+            for (const auto &tree : c->props[prop].meshes.entries)
                 mask |= tree.bits0;
+            for (const auto &solid : c->props[prop].solids)
+                mask |= solid.bits0;
+        }
         return mask;
     }
 
@@ -5938,8 +5935,11 @@ extern "C"
 
     int dl_collision_level_meets(const dl_collision *c, uint32_t mask)
     {
-        for (const auto &tree : c->level.trees)
+        for (const auto &tree : c->level.entries)
             if (core::collision::Meets(tree.bits0, mask))
+                return 1;
+        for (const auto &solid : c->solids)
+            if (core::collision::Meets(solid.bits0, mask))
                 return 1;
         return 0;
     }
@@ -5970,29 +5970,43 @@ extern "C"
     int dl_collision_sweep_capsule(const dl_collision *c, const float from[3], const float to[3], float radius,
                                    float height, uint32_t mask, float centre[3])
     {
-        // SweepCapsule (0x0082F600, DAOLib dev/COLLISION.md section 6) through core's sweep (#238): a capsule from `from`
-        // to `from` + (0, 0, height) moved along `to` - `from`, one hit for each shape the mask meets at its first touch,
-        // then the explore camera's wrapper (0x006490B0): the hit nearest the start, its point plus its normal times the
-        // radius. A capsule already touching a shape is reported there (startsInside); what PhysX does then is not read.
+        // SweepCapsule (0x0082F600, DAOLib dev/COLLISION.md section 6) through CPU PhysX (#306): a capsule from `from`
+        // to `from` + (0, 0, height) moved along `to` - `from`, one hit for each shape the mask meets at its first
+        // touch, then the explore camera's wrapper (0x006490B0): the hit nearest the start, its point plus its normal
+        // times the radius. The original 2.8 initial-overlap report remains unread; the API's hold-start policy is
+        // explicit below.
         const core::Point a{from[0], from[1], from[2]};
         const core::Capsule capsule{a, core::Point{a[0], a[1], a[2] + height}, radius};
+        // The camera ABI holds its centre at the start for an initial overlap.
+        // PhysX sweep positions are undefined there; test with the SDK overlap
+        // query before adding radius * normal, including when motion is zero.
+        if (CapsuleMeets(*c, capsule, mask))
+        {
+            std::copy(a.begin(), a.end(), centre);
+            return 1;
+        }
         const core::Point motion{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
         std::vector<core::collision::ShapeHit> hits;
-        auto sweep = [&](const MaskedTrees &trees, const std::vector<Solid> &solids, std::uint32_t over) {
+        auto sweep = [&](const MaskedMeshes &trees, const std::vector<Solid> &solids,
+                         const paragon::physics::Bounds &index, std::uint32_t over) {
             auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
-            for (const auto &tree : trees.trees)
+            for (const auto &tree : trees.entries)
                 if (core::collision::Meets(bits(tree.bits0), mask))
-                    if (auto h = tree.tree->Sweep(capsule, motion))
+                    if (auto h = tree.mesh->Sweep(capsule, motion))
                         hits.push_back(core::collision::ShapeHit{*h, bits(tree.bits0)});
-            for (const auto &s : solids)
+            for (const auto at : index.Sweep(capsule, motion))
+            {
+                const auto &s = solids[at];
                 if (core::collision::Meets(bits(s.bits0), mask))
-                    if (auto h = core::collision::Sweep(capsule, motion, s.kind, s.dimensions, s.radius, s.height, s.pose))
+                    if (auto h =
+                            paragon::physics::Sweep(capsule, motion, s.kind, s.dimensions, s.radius, s.height, s.pose))
                         hits.push_back(core::collision::ShapeHit{*h, bits(s.bits0)});
+            }
         };
-        sweep(c->level, c->solids, 0);
+        sweep(c->level, c->solids, *c->solidIndex, 0);
         for (const auto &prop : c->props)
             if (prop.enabled)
-                sweep(prop.trees, prop.solids, prop.mask);
+                sweep(prop.meshes, prop.solids, *prop.solidIndex, prop.mask);
         const auto point = core::collision::PickedCentre(hits, a, radius, core::collision::Pick::Nearest);
         if (!point)
             return 0;
@@ -6004,97 +6018,129 @@ extern "C"
                                  const float motion[3], uint32_t mask, const float *others, uint32_t count,
                                  dl_sweep_hit *out)
     {
-        // A character controller's sweep (the nearest of what it meets, as PhysX's `CollideGeoms` keeps it;
-        // crates/paragon/src/ground/controller.rs, #72): the earliest touch of the capsule over the scene's shapes the mask meets
-        // and the other controllers' capsules, core's sweep for each (DAOLib #238). The controller's own sweep against
-        // a triangle is PhysX's library's, not read: core's is two-sided and reports a touch at the start with
-        // startsInside.
-        //
-        // A touch at the start (distance 0) is no touch, whatever was touched: ported from PhysX 5's `CollideGeoms`
-        // (physx/source/physxcharacterkinematic/src/CctCharacterController.cpp, NVIDIA-Omniverse/PhysX at
-        // b97365c6ddb32fda8469bc788ec18024862b0368, BSD 3-Clause; THIRD-PARTY-NOTICES.md), which keeps a contact only
-        // when its distance is under the best so far and, with no overlap recovery (`SweepTest::doSweepTest` passes
-        // discardInitialOverlap = !mOverlapRecovery; the game's controller has none, controller.rs VANILLA 7), drops
-        // every contact at distance 0. So a creature standing in another, or in a shape, walks out of it instead of
-        // being held still (#246: the siege's corpses, two to a place, never moved). Confirmed against the game's
-        // nxcharacter.dll as an oracle for the other controllers, boxes, spheres and capsules; for a mesh the oracle
-        // is not read [I].
-        const core::Point a{p0[0], p0[1], p0[2]};
-        const core::Capsule capsule{a, core::Point{a[0], a[1], a[2] + height}, radius};
-        const core::Point move{motion[0], motion[1], motion[2]};
-        // The box the swept capsule stays in: a solid wholly outside it cannot be touched, so its sweep is not tried (a
-        // level's thousands of boxes each swept by core's search made a step take a quarter of a second).
-        core::Point low{}, high{};
-        for (int i = 0; i < 3; ++i)
-        {
-            const float ends[4] = {capsule.p0[i], capsule.p1[i], capsule.p0[i] + move[i], capsule.p1[i] + move[i]};
-            low[i] = *std::min_element(ends, ends + 4) - radius;
-            high[i] = *std::max_element(ends, ends + 4) + radius;
-        }
-        auto nearby = [&](const Solid &s) {
-            const float bound = s.kind == core::collision::Kind::Box
-                                    ? std::sqrt(s.dimensions[0] * s.dimensions[0] + s.dimensions[1] * s.dimensions[1] +
-                                                s.dimensions[2] * s.dimensions[2])
-                                    : s.radius + s.height * 0.5F;
-            float squared = 0;
-            for (int i = 0; i < 3; ++i)
+        return Guard([&]() -> int {
+            // A character controller's sweep (the nearest of what it meets, as PhysX's `CollideGeoms` keeps it;
+            // crates/paragon/src/ground/controller.rs, #72): the earliest touch of the capsule over the scene's shapes
+            // the mask meets and the other controllers' capsules. PhysX 5.9.1 supplies the geometry sweeps (#306), with
+            // meshes cooked from DAOLib's decoded triangles and analytic primitive shapes, not their raycast
+            // tessellations.
+            //
+            // A touch at the start (distance 0) is no touch, whatever was touched: ported from PhysX 5's `CollideGeoms`
+            // (physx/source/physxcharacterkinematic/src/CctCharacterController.cpp, NVIDIA-Omniverse/PhysX at
+            // b97365c6ddb32fda8469bc788ec18024862b0368, BSD 3-Clause; THIRD-PARTY-NOTICES.md), which keeps a contact
+            // only when its distance is under the best so far and, with no overlap recovery (`SweepTest::doSweepTest`
+            // passes discardInitialOverlap = !mOverlapRecovery; the game's controller has none, controller.rs VANILLA
+            // 7), drops every contact at distance 0. So a creature standing in another, or in a shape, walks out of it
+            // instead of being held still (#246: the siege's corpses, two to a place, never moved). Confirmed against
+            // the game's nxcharacter.dll as an oracle for the other controllers, boxes, spheres and capsules; for a
+            // mesh the oracle is not read [I].
+            const core::Point a{p0[0], p0[1], p0[2]};
+            const core::Capsule capsule{a, core::Point{a[0], a[1], a[2] + height}, radius};
+            const core::Point move{motion[0], motion[1], motion[2]};
+            std::optional<core::SweepHit> earliest;
+            uint32_t bits0 = 0;
+            int32_t other = -1;
+            auto keep = [&](const std::optional<core::SweepHit> &h, uint32_t bits, int32_t which) {
+                // CollideGeoms: a contact at distance 0 is dropped (above).
+                if (h && h->t > 0 && (!earliest || h->t < earliest->t))
+                {
+                    earliest = h;
+                    bits0 = bits;
+                    other = which;
+                }
+            };
+            auto sweep = [&](const MaskedMeshes &trees, const std::vector<Solid> &solids,
+                             const paragon::physics::Bounds &index, std::uint32_t over) {
+                auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
+                for (const auto &tree : trees.entries)
+                    if (tree.mesh && core::collision::Meets(bits(tree.bits0), mask))
+                        keep(tree.mesh->Sweep(capsule, move), bits(tree.bits0), -1);
+                for (const auto at : index.Sweep(capsule, move))
+                {
+                    const auto &s = solids[at];
+                    if (core::collision::Meets(bits(s.bits0), mask))
+                        keep(paragon::physics::Sweep(capsule, move, s.kind, s.dimensions, s.radius, s.height, s.pose),
+                             bits(s.bits0), -1);
+                }
+            };
+            if (c)
             {
-                const float c = s.pose.translation[i];
-                const float d = c < low[i] ? low[i] - c : (c > high[i] ? c - high[i] : 0.0F);
-                squared += d * d;
+                sweep(c->level, c->solids, *c->solidIndex, 0);
+                for (const auto &prop : c->props)
+                    if (prop.enabled)
+                        sweep(prop.meshes, prop.solids, *prop.solidIndex, prop.mask);
             }
-            return squared <= bound * bound;
-        };
-        std::optional<core::SweepHit> earliest;
-        uint32_t bits0 = 0;
-        int32_t other = -1;
-        auto keep = [&](const std::optional<core::SweepHit> &h, uint32_t bits, int32_t which) {
-            // CollideGeoms: a contact at distance 0 is dropped (above).
-            if (h && h->t > 0 && (!earliest || h->t < earliest->t))
+            for (uint32_t i = 0; others && i < count; ++i)
             {
-                earliest = h;
-                bits0 = bits;
-                other = which;
+                const float *o = others + static_cast<size_t>(i) * 5;
+                const core::Capsule them{core::Point{o[0], o[1], o[2]}, core::Point{o[0], o[1], o[2] + o[3]}, o[4]};
+                keep(paragon::physics::Sweep(capsule, move, them), 0, static_cast<int32_t>(i));
             }
-        };
-        auto sweep = [&](const MaskedTrees &trees, const std::vector<Solid> &solids, std::uint32_t over) {
-            auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
-            for (const auto &tree : trees.trees)
-                if (core::collision::Meets(bits(tree.bits0), mask))
-                    keep(tree.tree->Sweep(capsule, move), bits(tree.bits0), -1);
-            for (const auto &s : solids)
-                if (core::collision::Meets(bits(s.bits0), mask) && nearby(s))
-                    keep(core::collision::Sweep(capsule, move, s.kind, s.dimensions, s.radius, s.height, s.pose),
-                         bits(s.bits0), -1);
-        };
-        if (c)
-        {
-            sweep(c->level, c->solids, 0);
-            for (const auto &prop : c->props)
-                if (prop.enabled)
-                    sweep(prop.trees, prop.solids, prop.mask);
-        }
-        for (uint32_t i = 0; others && i < count; ++i)
-        {
-            const float *o = others + static_cast<size_t>(i) * 5;
-            const core::Capsule them{core::Point{o[0], o[1], o[2]}, core::Point{o[0], o[1], o[2] + o[3]}, o[4]};
-            keep(core::Sweep(capsule, move, them), 0, static_cast<int32_t>(i));
-        }
-        if (!earliest)
-            return 0;
-        out->t = earliest->t;
-        std::memcpy(out->point, earliest->point.data(), sizeof(float) * 3);
-        std::memcpy(out->normal, earliest->normal.data(), sizeof(float) * 3);
-        out->bits0 = bits0;
-        out->other = other;
-        out->starts_inside = earliest->startsInside ? 1 : 0;
-        return 1;
+            if (!earliest)
+                return 0;
+            out->t = earliest->t;
+            std::memcpy(out->point, earliest->point.data(), sizeof(float) * 3);
+            std::memcpy(out->normal, earliest->normal.data(), sizeof(float) * 3);
+            out->bits0 = bits0;
+            out->other = other;
+            out->starts_inside = earliest->startsInside ? 1 : 0;
+            return 1;
+        });
+    }
+
+    int dl_collision_controller_move(dl_collision *c, const dl_controller_move *move, const float *others,
+                                      uint32_t count, float centre[3], uint32_t *flags)
+    {
+        return Guard([&] {
+            const auto &m = *move;
+            for (const float value : {m.centre[0], m.centre[1], m.centre[2], m.radius, m.height, m.motion[0],
+                                       m.motion[1], m.motion[2], m.step, m.skin, m.slope, m.min_distance, m.dt})
+                if (!std::isfinite(value))
+                    throw std::runtime_error("non-finite PhysX controller move");
+            if (m.radius <= 0 || m.height <= 0 || m.skin <= 0 || m.step < 0 || m.slope < 0 || m.slope > 1 ||
+                m.min_distance <= 0 || m.dt < 0)
+                throw std::runtime_error("invalid PhysX controller move dimensions");
+            std::vector<core::Capsule> capsules;
+            capsules.reserve(count);
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                const auto *o = others + static_cast<size_t>(i) * 5;
+                for (size_t j = 0; j < 5; ++j)
+                    if (!std::isfinite(o[j]))
+                        throw std::runtime_error("non-finite PhysX other controller");
+                if (o[3] <= 0 || o[4] <= 0)
+                    throw std::runtime_error("invalid PhysX other controller dimensions");
+                capsules.push_back({{o[0], o[1], o[2]}, {o[0], o[1], o[2] + o[3]}, o[4]});
+            }
+            if (!c->controllerScene)
+            {
+                auto scene = std::make_unique<paragon::physics::ControllerScene>();
+                auto add = [&](const MaskedMeshes &meshes, const std::vector<Solid> &solids, uint32_t mask) {
+                    for (const auto &mesh : meshes.entries)
+                        scene->Add(*mesh.mesh, mask != 0 ? mask : mesh.bits0);
+                    for (const auto &s : solids)
+                        scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, mask != 0 ? mask : s.bits0);
+                };
+                add(c->level, c->solids, 0);
+                for (const auto &prop : c->props)
+                    if (prop.enabled)
+                        add(prop.meshes, prop.solids, prop.mask);
+                c->controllerScene = std::move(scene);
+            }
+            core::Point at;
+            *flags = c->controllerScene->Move({m.centre[0], m.centre[1], m.centre[2]}, m.radius, m.height,
+                                               {m.motion[0], m.motion[1], m.motion[2]}, m.step, m.skin, m.slope,
+                                               m.min_distance, m.dt, m.mask, capsules, at);
+            std::copy(at.begin(), at.end(), centre);
+            return 1;
+        });
     }
 
     int32_t dl_collision_room_at(const dl_collision *c, const float at[3])
     {
         // 0x005D1E00: a ray from (x, y, z + 2) down (0, 0, -1), unbounded, under the static geometry's 0x20; the first
-        // hit with a room id other than -1. The order the engine reports hits in is not read: nearest first is inferred.
+        // hit with a room id other than -1. The order the engine reports hits in is not read: nearest first is
+        // inferred.
         const core::Point from{at[0], at[1], at[2] + 2.0F};
         const core::Point down{0, 0, -1};
         float least = 1e-4F;

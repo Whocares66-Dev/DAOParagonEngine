@@ -583,7 +583,9 @@ fn the_towers_collision() {
         .add_level(&index.read("lak303d.opf").expect("opf"))
         .expect("shapes");
     assert!(shapes > 100, "{shapes} shapes");
-    assert!(scene.triangle_count() > 1000);
+    // Analytic boxes/capsules no longer generate raycast proxy triangles (#306).
+    // Require the authored walkable collision layer rather than a tessellation count.
+    assert!(scene.level_meets(0x0200_0000));
     // Walkable floor (0x02000000) is met by a ray straight down somewhere: march a few columns.
     let mut found = 0;
     for x in -40..40 {

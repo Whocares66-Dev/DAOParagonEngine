@@ -9,11 +9,13 @@ use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
 mod collision;
+mod geometry;
+pub use geometry::Geometry;
 mod video;
 pub use video::{Decoded, Video, VideoInfo};
 pub mod profile;
 pub mod save;
-pub use collision::{Collision, Hit, SweepHit};
+pub use collision::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit};
 mod sound;
 pub use sound::{
     AreaSound, Codec, Fev, FevDefinition, FevEntry, FevEnvelope, FevEvent, FevInstance, FevLayer, FevParameter, Fsb,
@@ -1009,6 +1011,31 @@ pub mod ffi {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_geometry {
+        pub kind: i32,
+        pub a: [f32; 3],
+        pub b: [f32; 3],
+        pub rotation: [f32; 4],
+        pub radius: f32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_controller_move {
+        pub centre: [f32; 3],
+        pub radius: f32,
+        pub height: f32,
+        pub motion: [f32; 3],
+        pub step: f32,
+        pub skin: f32,
+        pub slope: f32,
+        pub min_distance: f32,
+        pub dt: f32,
+        pub mask: u32,
+    }
+
+    #[repr(C)]
     #[derive(Clone, Copy, Debug)]
     pub struct dl_collision_hit {
         pub point: [f32; 3],
@@ -1187,6 +1214,15 @@ pub mod ffi {
         pub fn dl_shapes_count(shapes: *const Shapes) -> u32;
         pub fn dl_shapes_at(shapes: *const Shapes, at: u32, out: *mut dl_shape) -> i32;
         pub fn dl_shapes_node(shapes: *const Shapes, at: u32) -> *const c_char;
+        pub fn dl_geometry_ray(
+            geometry: *const dl_geometry,
+            from: *const f32,
+            direction: *const f32,
+            reach: f32,
+            distance: *mut f32,
+        ) -> i32;
+        pub fn dl_geometry_overlaps_sphere(geometry: *const dl_geometry, centre: *const f32, radius: f32) -> i32;
+        pub fn dl_geometry_overlaps(a: *const dl_geometry, b: *const dl_geometry) -> i32;
         pub fn dl_collision_new() -> *mut Collision;
         pub fn dl_collision_free(collision: *mut Collision);
         pub fn dl_collision_add_level(collision: *mut Collision, opf: *const u8, len: usize) -> i64;
@@ -1240,6 +1276,14 @@ pub mod ffi {
             hit: *mut dl_sweep_hit,
         ) -> i32;
         pub fn dl_collision_room_at(collision: *const Collision, at: *const f32) -> i32;
+        pub fn dl_collision_controller_move(
+            collision: *mut Collision,
+            movement: *const dl_controller_move,
+            others: *const f32,
+            count: u32,
+            centre: *mut f32,
+            flags: *mut u32,
+        ) -> i32;
         pub fn dl_collision_cast_all(
             collision: *const Collision,
             from: *const f32,

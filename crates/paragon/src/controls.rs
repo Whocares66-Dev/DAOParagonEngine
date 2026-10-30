@@ -913,59 +913,35 @@ fn drag_box(
     }
 }
 
-/// How far along a ray it enters a mesh's box (its Aabb in the mesh's own frame, placed by its transform): the slab test
-/// in the box's frame, the distance measured in the world's.
+/// PhysX entry into a mesh's local Aabb; the ray transformed to preserve affine scaling and world distance.
+/// This remains the existing inferred fallback for levels without collision assets (#169).
 fn box_hit(ray: Ray3d, aabb: &bevy::camera::primitives::Aabb, place: &GlobalTransform) -> Option<f32> {
     let to_local = place.affine().inverse();
     let origin = to_local.transform_point3(ray.origin);
     let direction = to_local.transform_vector3(*ray.direction);
-    let (low, high) = (Vec3::from(aabb.min()), Vec3::from(aabb.max()));
-    let (mut near, mut far) = (0.0f32, f32::INFINITY);
-    for axis in 0..3 {
-        let (o, d) = (origin[axis], direction[axis]);
-        if d.abs() < 1e-8 {
-            if o < low[axis] || o > high[axis] {
-                return None;
-            }
-            continue;
-        }
-        let (a, b) = ((low[axis] - o) / d, (high[axis] - o) / d);
-        near = near.max(a.min(b));
-        far = far.min(a.max(b));
-        if near > far {
-            return None;
-        }
+    let length = direction.length();
+    if !length.is_finite() || length <= 0.0 {
+        return None;
     }
-    // The local parameter scaled back to the world's distance.
-    Some(place.affine().transform_vector3(direction * near).length())
+    let box_shape = daolib_sys::Geometry::Box {
+        centre: Vec3::from(aabb.center).to_array(),
+        rotation: Quat::IDENTITY.to_array(),
+        half_extents: Vec3::from(aabb.half_extents).to_array(),
+    };
+    box_shape
+        .raycast(origin.to_array(), direction.to_array(), f32::MAX)
+        .map(|local_distance| local_distance / length)
 }
 
-/// How far along a ray it comes within `radius` of the segment from `a` to `b` (a capsule's spine), at its nearest
-/// approach to the spine; none where it passes wider, or behind its start.
+/// PhysX surface-entry distance into a posed capsule, including its hemispherical caps (#306, #309).
+/// Uses the same surface distances as the static scene, so merging hits preserves depth order.
 fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
-    let d = *ray.direction;
-    let u = b - a;
-    let w0 = ray.origin - a;
-    let (aa, bb, cc) = (d.dot(d), d.dot(u), u.dot(u));
-    let (dd, ee) = (d.dot(w0), u.dot(w0));
-    let den = aa * cc - bb * bb;
-    let mut s = if den.abs() > 1e-6 {
-        ((bb * ee - cc * dd) / den).max(0.0)
-    } else {
-        0.0
-    };
-    let mut k = if cc > 1e-6 {
-        ((bb * s + ee) / cc).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    // With the spine's point clamped, the ray's nearest point to it again.
-    s = ((a + u * k - ray.origin).dot(d) / aa).max(0.0);
-    if cc > 1e-6 {
-        k = ((ray.origin + d * s - a).dot(u) / cc).clamp(0.0, 1.0);
+    daolib_sys::Geometry::Capsule {
+        a: a.to_array(),
+        b: b.to_array(),
+        radius,
     }
-    let gap = (ray.origin + d * s).distance(a + u * k);
-    (gap < radius).then_some(s)
+    .raycast(ray.origin.to_array(), ray.direction.to_array(), f32::MAX)
 }
 
 #[cfg(test)]
@@ -976,12 +952,43 @@ mod tests {
     fn a_ray_meets_a_body_and_misses_beside_it() {
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
         let (a, b) = (Vec3::new(0.0, 0.4, 0.0), Vec3::new(0.0, 1.4, 0.0));
-        assert!(body_hit(ray(0.0), a, b, 0.4).is_some_and(|t| (t - 10.0).abs() < 1e-3));
+        assert!(body_hit(ray(0.0), a, b, 0.4).is_some_and(|t| (t - 9.6).abs() < 1e-3));
         assert!(body_hit(ray(0.3), a, b, 0.4).is_some());
         assert!(body_hit(ray(0.5), a, b, 0.4).is_none());
         // Above the head.
         let over = Ray3d::new(Vec3::new(0.0, 2.5, 10.0), Dir3::NEG_Z);
         assert!(body_hit(over, a, b, 0.4).is_none());
+    }
+
+    /// #309: parallel rays hit the cap, and ground between entry and spine must not hide a creature.
+    #[test]
+    fn a_capsule_is_picked_at_its_surface_including_along_its_axis() {
+        let (a, b) = (Vec3::new(0.0, 0.4, 0.0), Vec3::new(0.0, 1.4, 0.0));
+        let above = Ray3d::new(Vec3::new(0.0, 5.0, 0.0), Dir3::NEG_Y);
+        assert!(body_hit(above, a, b, 0.4).is_some_and(|t| (t - 3.2).abs() < 1e-3));
+        let sideways = Ray3d::new(Vec3::new(0.0, 1.0, 10.0), Dir3::NEG_Z);
+        let entry = body_hit(sideways, a, b, 0.4).unwrap();
+        assert!(
+            entry < 9.8,
+            "surface {entry} precedes ground at 9.8, even though spine is at 10"
+        );
+    }
+
+    #[test]
+    fn fallback_box_picking_preserves_transformed_distance() {
+        let bounds = bevy::camera::primitives::Aabb::from_min_max(-Vec3::ONE, Vec3::ONE);
+        let at = GlobalTransform::from(
+            Transform::from_xyz(3.0, 0.0, 0.0)
+                .with_scale(Vec3::new(2.0, 1.0, 0.5))
+                .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+        );
+        let hit = box_hit(Ray3d::new(Vec3::new(3.0, 0.0, 10.0), Dir3::NEG_Z), &bounds, &at).unwrap();
+        assert!((hit - 8.0).abs() < 1e-3, "scaled and rotated entry: {hit}");
+        assert!(box_hit(Ray3d::new(Vec3::new(4.0, 0.0, 10.0), Dir3::NEG_Z), &bounds, &at).is_none());
+        assert_eq!(
+            box_hit(Ray3d::new(Vec3::new(3.0, 0.0, 0.0), Dir3::NEG_Z), &bounds, &at),
+            Some(0.0)
+        );
     }
     use paragon_script::{ObjectType, World};
 
@@ -1044,6 +1051,7 @@ mod tests {
         assert_eq!(pick(ray(0.0), hero, None, Visibility::Inherited), Some(friend));
         assert_eq!(pick(ray(0.7), hero, None, Visibility::Inherited), None);
         assert_eq!(pick(ray(0.0), hero, Some(5.0), Visibility::Inherited), None);
+        assert_eq!(pick(ray(0.0), hero, Some(9.8), Visibility::Inherited), Some(friend));
         assert_eq!(pick(ray(0.0), hero, Some(10.5), Visibility::Inherited), Some(friend));
         assert_eq!(pick(ray(0.0), friend, None, Visibility::Inherited), None);
         assert_eq!(pick(ray(0.0), hero, None, Visibility::Hidden), None);
