@@ -492,6 +492,9 @@ impl Functions<'_> {
         };
         let mut data = ItemData::of(&template);
         data.made = true;
+        // Not droppable: 0x006A0750 clears the new item's +0x4B0, so a corpse's made ammunition is no loot for
+        // `HasLootableItems` (0x006A90D0) and makes no body bag (#320).
+        data.droppable = false;
         if let Some(o) = self.world.get_mut(id) {
             o.item = Some(data);
         }
@@ -3216,6 +3219,10 @@ mod tests {
         // An add of a launcher makes the ammunition, marked made.
         let made = ammo(&w, 0).unwrap();
         assert!(w.get(made).unwrap().item.as_ref().unwrap().made);
+        // Not droppable (0x006A0750): a creature with a launcher it cannot drop has no loot for its body bag (#320).
+        assert!(!w.get(made).unwrap().item.as_ref().unwrap().droppable);
+        w.get_mut(bow).unwrap().item.as_mut().unwrap().droppable = false;
+        assert!(!crate::combat::has_loot(&w, w.get(c).unwrap()));
         // Made ammunition raises no inventory event and is not used up by a shot.
         let queued = w.queue_len();
         run(&mut w, &mut |f| f.inventory_event(EVENT_INVENTORY_REMOVED, c, made));
