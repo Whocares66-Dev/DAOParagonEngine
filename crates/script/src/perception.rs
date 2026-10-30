@@ -58,7 +58,7 @@ enum KdTree {
 }
 
 impl KdTree {
-    /// The build, 0x00686C10 → 0x00685D20, from the AI master's update (0x0064B010) every frame: the area's creatures in
+    /// The build, 0x00686C10 → 0x00685D20, from World_Update (0x0064B010) every frame: the area's creatures in
     /// a room (+0x41C), sorted on x for the root; a branch of more than one splits its list at the middle of its extent,
     /// (last - first) * 0.5 + first (0x0067B6F0), those below the middle going left (the first always), and takes as its
     /// split the last of the left's coordinate (0x00685D20); its children split on the other axis (x, then y). The other
@@ -464,7 +464,7 @@ pub fn perceive_with(
         })
         .collect();
     candidates.sort_unstable();
-    // Each area's creature tree, built once before the creatures' updates as the AI master's update builds it; of every
+    // Each area's creature tree, built once before the creatures' updates as World_Update (0x0064B010) builds it; of every
     // creature of the area in a room, the dead and inactive too (that +0x684 lists them all is inferred), as they shape
     // its splits; the walk's leaves are then the candidates.
     let mut members: std::collections::HashMap<u32, Vec<(u32, [f32; 3])>> = std::collections::HashMap::new();
