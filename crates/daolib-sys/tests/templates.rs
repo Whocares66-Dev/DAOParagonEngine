@@ -93,6 +93,19 @@ impl Differences {
     }
 }
 
+/// #52: CharType, which IsHero reads (DAOLib dev/script_commands/players.md): aluviandarkstar.utc has it, 1;
+/// default_player.utc, the hero's template, has none (its 1 is set in code, 0x0069D910).
+#[test]
+fn char_type_is_in_one_template() {
+    let Some(index) = index() else { return };
+    let char_type = |name: &str| {
+        let bytes = index.read(name).expect(name);
+        Creature::parse(&bytes).expect(name).int(CreatureInt::CharType)
+    };
+    assert_eq!(char_type("aluviandarkstar.utc"), Some(1));
+    assert_eq!(char_type("default_player.utc"), None);
+}
+
 #[test]
 fn creature_templates_read_the_same_both_ways() {
     let Some(index) = index() else { return };
@@ -122,6 +135,7 @@ fn creature_templates_read_the_same_both_ways() {
             (CreatureInt::Package, "Package"),
             (CreatureInt::PackageAI, "PackageAI"),
             (CreatureInt::PerceptionClass, "PerceptionClass"),
+            (CreatureInt::CharType, "CharType"),
             (CreatureInt::Gender, "Appearance Data/Gender"),
             (CreatureInt::AppearanceType, "Appearance Data/Appearance_Type"),
             (CreatureInt::HairColor, "Appearance Data/HairColor"),

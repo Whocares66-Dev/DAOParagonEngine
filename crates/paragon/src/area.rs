@@ -328,6 +328,9 @@ fn creature_script(file: &Creature) -> TemplateScript {
         ("race", CreatureInt::Race),
         ("package", CreatureInt::Package),
         ("package_ai", CreatureInt::PackageAI),
+        // The template load reads CharType with the creature's own as its default (0x006C0A16, stored by 0x0069E480 at
+        // 0x006C0A41), so a template without it leaves it unset (DAOLib dev/script_commands/players.md, IsHero).
+        (paragon_script::CHAR_TYPE, CreatureInt::CharType),
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))

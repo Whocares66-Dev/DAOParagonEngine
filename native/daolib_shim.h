@@ -873,7 +873,7 @@ extern "C"
         DL_TEMPLATE_UTM = 3,
         DL_TEMPLATE_UTT = 4,
     };
-    // Whole-number fields: .utc 1..14 its top struct's, 20..28 its Appearance Data's; .uti 101..110.
+    // Whole-number fields: .utc 1..15 its top struct's, 20..28 its Appearance Data's; .uti 101..110.
     enum
     {
         DL_UTC_GROUP_ID = 1,
@@ -890,6 +890,7 @@ extern "C"
         DL_UTC_PACKAGE,
         DL_UTC_PACKAGE_AI,
         DL_UTC_PERCEPTION_CLASS,
+        DL_UTC_CHAR_TYPE, // CharType, the byte IsHero reads (creature +0x7D4)
         DL_UTC_GENDER = 20,
         DL_UTC_APPEARANCE_TYPE,
         DL_UTC_HAIR_COLOR,

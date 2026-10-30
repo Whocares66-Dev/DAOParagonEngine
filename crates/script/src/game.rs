@@ -225,8 +225,9 @@ impl Functions<'_> {
                 )));
             }
             500 => {
+                // IsHero (0x00660A20, DAOLib dev/script_commands/players.md): the creature's CharType is 1.
                 let o = m.pop_object()?;
-                m.push(Value::Int((o == self.world.hero()).into()));
+                m.push(Value::Int(self.world.is_hero(o).into()));
             }
             129 => {
                 // A member of the player's party, the hero too (core_h's IsPartyMember is this):

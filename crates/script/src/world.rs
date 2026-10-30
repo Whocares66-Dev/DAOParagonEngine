@@ -25,6 +25,14 @@ pub const GAMEMODE_CHANGE: i32 = 60;
 /// which no SPAWN is sent ([`World::add_to_area`]; a creature's +0xC54, a placeable's +0x6D0, a trigger's +0x500).
 pub const SPAWNED: &str = "spawned";
 
+/// A creature's CharType, in its `state` (the byte +0x7D4; DAOLib dev/script_commands/players.md, IsHero, read
+/// 2026-10-29 by lib-agent-2): 1 for a hero, which IsHero answers TRUE for and a destroy event spares. The constructor's
+/// 0xFF (0x006B419A) is its absence. Set from a template's `CharType` (0x006C0A41; of the shipped `.utc` only
+/// aluviandarkstar's has one, 1), and to 1 on the hero `0x0069D910` builds from default_player (0x0069DA05), which the
+/// world's own hero stands for. A save does not keep it (the creature writer 0x006B2470 has no CharType), so a loaded
+/// hero has it from that make [I: which of 0x0069D910's paths the load takes was not read].
+pub const CHAR_TYPE: &str = "char_type";
+
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectType {
@@ -501,6 +509,8 @@ impl Default for World {
         // (combat.rs's `fresh_tactics`).
         if let Some(h) = world.objects.get_mut(&world.hero) {
             crate::combat::fresh_tactics(&mut h.creature);
+            // The hero maker's CharType 1 (0x0069D910, `push 1; call 0x0069E480` at 0x0069DA05).
+            h.state.insert(CHAR_TYPE, 1);
         }
         // Stand-in for a load (a level or an area started directly, no chargen): the load restores
         // the saved selected character (0x00638560) and leader, here the hero's both. A new game's
@@ -690,6 +700,14 @@ impl World {
 
     pub fn hero(&self) -> u32 {
         self.hero
+    }
+
+    /// Whether an object is a creature whose CharType is exactly 1 (`IsHero`, 0x00660A20: the byte +0x7D4 == 1; any
+    /// other value, an object not a creature or none, false). The stored flag, not the controlled creature nor the
+    /// party leader.
+    pub fn is_hero(&self, o: u32) -> bool {
+        self.get(o)
+            .is_some_and(|o| o.kind == ObjectType::Creature && o.state.get(CHAR_TYPE) == Some(&1))
     }
 
     /// An object's place or facing set by a script: kept for the host (`placed`).
@@ -1317,9 +1335,9 @@ impl World {
             .collect();
         due.sort_unstable();
         for id in due {
-            let hero = self.hero;
+            let hero = self.is_hero(id);
             match self.objects.get_mut(&id) {
-                Some(o) if o.id == hero || !o.destroyable() => o.destroy_at = Some(f64::INFINITY),
+                Some(o) if hero || !o.destroyable() => o.destroy_at = Some(f64::INFINITY),
                 Some(_) => _ = self.destroy(id),
                 None => {}
             }
@@ -1506,6 +1524,38 @@ impl Object {
 mod clock_tests {
     use super::*;
     use crate::events::Queued;
+
+    /// #52: IsHero (500) answers the creature's CharType == 1 (0x00660A20): the world's hero has it from its make, a
+    /// template's CharType 1 (aluviandarkstar's) gives it, any other value or none (the constructor's 0xFF) does not, an
+    /// object not a creature never; a destroy event spares a CharType 1 creature.
+    #[test]
+    fn is_hero_reads_the_char_type() {
+        use crate::combat::tests::call;
+        use crate::value::Value::{Int as I, Object as O};
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let other = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let star = w.add(ObjectType::Creature, "star", "aluviandarkstar", area, [0.0; 3]);
+        let odd = w.add(ObjectType::Creature, "odd", "odd", area, [0.0; 3]);
+        let chest = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        w.get_mut(star).unwrap().state.insert(CHAR_TYPE, 1);
+        w.get_mut(odd).unwrap().state.insert(CHAR_TYPE, 2);
+        w.get_mut(chest).unwrap().state.insert(CHAR_TYPE, 1);
+        let is_hero = |w: &mut World, o: u32| call(w, hero, 500, &[O(o)]);
+        assert_eq!(is_hero(&mut w, hero), [I(1)]);
+        assert_eq!(is_hero(&mut w, star), [I(1)]);
+        assert_eq!(is_hero(&mut w, other), [I(0)]);
+        assert_eq!(is_hero(&mut w, odd), [I(0)]);
+        assert_eq!(is_hero(&mut w, chest), [I(0)]);
+        assert_eq!(is_hero(&mut w, OBJECT_INVALID), [I(0)]);
+        // A destroy event spares a CharType 1 creature, not the other.
+        for o in [star, other] {
+            w.get_mut(o).unwrap().destroy_at = Some(0.0);
+        }
+        w.destroy_due();
+        assert!(w.get(star).is_some() && w.get(other).is_none());
+    }
 
     /// A load puts the world timer and the time played to the save's whatever the host's clock says, and the clocks
     /// go on from there; the queue is read back in the order it was made.

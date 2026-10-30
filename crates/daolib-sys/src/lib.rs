@@ -4397,6 +4397,8 @@ pub enum CreatureInt {
     Package,
     PackageAI,
     PerceptionClass,
+    /// CharType: 1 for a hero (the creature's +0x7D4, which IsHero reads); in one shipped template alone.
+    CharType,
     /// Appearance Data's.
     Gender = 20,
     AppearanceType,

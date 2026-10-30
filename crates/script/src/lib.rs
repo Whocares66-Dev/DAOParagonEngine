@@ -152,5 +152,5 @@ pub use properties::{
 };
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
-pub use world::{DAY_MS, GM_CUTSCENE, GM_DIALOG, Journal, JournalEntry, Locals, Object, ObjectType, World};
+pub use world::{CHAR_TYPE, DAY_MS, GM_CUTSCENE, GM_DIALOG, Journal, JournalEntry, Locals, Object, ObjectType, World};
 pub use worldmap::{LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap, merge_loaded_maps};

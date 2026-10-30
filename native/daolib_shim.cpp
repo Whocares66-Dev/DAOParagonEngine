@@ -3100,6 +3100,7 @@ extern "C"
                 case DL_UTC_PACKAGE: return put(c->Package());
                 case DL_UTC_PACKAGE_AI: return put(c->PackageAI());
                 case DL_UTC_PERCEPTION_CLASS: return put(c->PerceptionClass());
+                case DL_UTC_CHAR_TYPE: return put(c->CharType());
                 default: break;
                 }
                 if (const auto &l = t->look)
