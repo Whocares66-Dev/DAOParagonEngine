@@ -538,8 +538,14 @@ fn restore_decay(world: &mut World, save: &Save) {
 ///
 /// `now` is the host's clock (the scripts' `World::now`, the app's elapsed seconds), set before anything
 /// is restored: what the save keeps as time left (effects, the queue's events) comes due from it, not
-/// from 0, which a load into a running game would put in the past.
-pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save: &Save, now: f64) -> World {
+/// from 0, which a load into a running game would put in the past. `talks` reads the journal's texts.
+pub fn world_from_save(
+    game: &std::path::Path,
+    install: &daolib_sys::Index,
+    talks: &crate::dialogue::Talks,
+    save: &Save,
+    now: f64,
+) -> World {
     let _phase = daolib_sys::profile::phase("world_from_save");
     let mut world = crate::scripting::world_of_campaign(game, install);
     world.now = now;
@@ -576,9 +582,25 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         updated: true,
         ..entry(q)
     };
+    // The engine files a quest only on a flag whose journal text is a string, not empty (paragon-script's `journal_flag`,
+    // 0x004D1ED0's gate in 0x0075F7E0), so a plot none of whose flags has one is never in its journal. Paragon's own saves
+    // from before #317 kept such plots (`gen00pt_generic_actions`, the `*_talked_to` ones, the promotional items' states),
+    // on which the journal's movie made a group for each and froze: they are left out. An original save has none. The test
+    // is the plot's flags, not the entry's saved text, which those saves also let an empty one replace; a plot the install
+    // does not have (an add-in's not read) is kept, as an add-in's items are.
+    let texted = |t: u32| t != u32::MAX && talks.string(t).is_some_and(|s| !s.is_empty());
+    let filed = |q: &&daolib_sys::save::SavedQuest| {
+        crate::plots::plot(install, &q.resref).is_none_or(|p| p.flags.iter().any(|f| texted(f.journal)))
+    };
     world.journal = paragon_script::Journal {
-        active: save.campaign.journal_active.iter().map(fresh).collect(),
-        completed: save.campaign.journal_completed.iter().map(entry).collect(),
+        active: save.campaign.journal_active.iter().filter(filed).map(fresh).collect(),
+        completed: save
+            .campaign
+            .journal_completed
+            .iter()
+            .filter(filed)
+            .map(entry)
+            .collect(),
         ..Default::default()
     };
     let routes: Vec<_> = save
@@ -1002,7 +1024,8 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
         world.despawn(hero);
     }
     let now = world.resource::<Time>().elapsed_secs_f64();
-    let script = world_from_save(&game, &install, &save, now);
+    let talks = world.resource::<crate::dialogue::Talks>().clone();
+    let script = world_from_save(&game, &install, &talks, &save, now);
     world.insert_resource(crate::scripting::ScriptWorld(script));
     // The HUD's selection is not the save's: a load starts with none (hud.rs).
     world.insert_resource(crate::hud::Selected::default());

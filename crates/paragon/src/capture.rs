@@ -949,9 +949,11 @@ mod tests {
         let Ok(save) = savegame::open(&name) else {
             return;
         };
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let mut world = savegame::world_from_save(&game, &install, &save, 0.0);
+        let install = std::sync::Arc::new(
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index"),
+        );
+        let talks = crate::dialogue::Talks::new(install.clone());
+        let mut world = savegame::world_from_save(&game, &install, &talks, &save, 0.0);
         // The area as the host makes it: the hero in it, and the objects of the saved area as saved.
         let area = world.add(
             ObjectType::Area,

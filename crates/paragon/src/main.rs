@@ -351,8 +351,13 @@ fn main() -> AppExit {
                 .ok()
         });
 
+    // The talk tables before the world: a load reads the journal's texts (savegame::world_from_save).
+    let talks = {
+        let _phase = daolib_sys::profile::phase("Talks::new");
+        dialogue::Talks::new(index.clone())
+    };
     let script_world = match &loaded {
-        Some(l) => savegame::world_from_save(&game, &index, &l.save, 0.0),
+        Some(l) => savegame::world_from_save(&game, &index, &talks, &l.save, 0.0),
         None => scripting::world_of_campaign(&game, &index),
     };
     let mut app = App::new();
@@ -447,10 +452,7 @@ fn main() -> AppExit {
     .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
     .insert_resource(level::AreaToShow(area))
     .insert_resource(scripting::ScriptWorld(script_world))
-    .insert_resource({
-        let _phase = daolib_sys::profile::phase("Talks::new");
-        dialogue::Talks::new(index)
-    })
+    .insert_resource(talks)
     .insert_resource({
         let _phase = daolib_sys::profile::phase("Voices::from_env");
         audio::Voices::from_env(&game)
