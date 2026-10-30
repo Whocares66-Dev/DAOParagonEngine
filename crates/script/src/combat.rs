@@ -1216,14 +1216,28 @@ impl Functions<'_> {
                     .count();
                 m.push(Value::Int(n as i32));
             }
-            389 | 816 => {
-                // In no area of effect (none is made yet); no ability conditioned off, abilities
-                // not being used yet.
+            389 => {
+                // In no area of effect (none is made yet).
                 m.pop_object()?;
-                if command == 816 {
-                    m.pop_int()?;
-                }
                 m.push(Value::Array(INTS, Vec::new()));
+            }
+            816 => {
+                // GetConditionedAbilities (0x006743A0 over `ScriptBackend::ForScript_GetConditionedAbilities`
+                // 0x0071DD10): the creature's modal abilities switched on (the stats' +0xF8 list) whose asked
+                // conditions fail now (`ForScript_CanUseConditionedAbility` 0x0071C310 not 1); empty for an invalid
+                // or non-creature. player_core's UNEQUIP asks 0xC7 and removes their upkeep (#321).
+                // [I] The exe walks the list in the order the modes were switched on; Paragon keeps a set, so in
+                // the order of their ids, as modal.rs's walk does (#169).
+                let o = m.pop_object()?;
+                let conditions = m.pop_int()?;
+                let mut modes: Vec<i32> = self
+                    .world
+                    .get(o)
+                    .filter(|o| o.kind == ObjectType::Creature)
+                    .map_or(Vec::new(), |o| o.creature.modal.iter().copied().collect());
+                modes.sort_unstable();
+                modes.retain(|&a| !self.conditions_met(o, a, conditions));
+                m.push(Value::Array(INTS, modes.into_iter().map(Value::Int).collect()));
             }
             731 => {
                 // Conjuring: no ability is used yet.
@@ -1798,6 +1812,8 @@ pub(crate) mod tests {
                 // A talent of another GUI type with the same depth is not asked for a rank.
                 113 => &[("AbilityType", 1), ("GUIType", 5), ("PrereqAbility", 110)],
                 114 => &[("AbilityType", 2), ("Conditions", 0x100), ("Condition_AppGroup", 2)],
+                // A sustained mode needing a ranged weapon (Rapid Shot's condition).
+                115 => &[("AbilityType", 1), ("Conditions", 0x4)],
                 _ => return None,
             };
             Some(cells.iter().find(|c| c.0 == column).map_or(0, |c| c.1))
@@ -1891,6 +1907,21 @@ pub(crate) mod tests {
         w.get_mut(c).unwrap().creature.modal.insert(200);
         assert_eq!(can(&mut w, 102, -1), [I(1)]);
         assert_eq!(call_abi(&mut w, 819, &[O(OBJECT_INVALID), I(103), I(-1)]), [I(0)]);
+        // GetConditionedAbilities: the modes on whose asked conditions fail now; 200 has no row, so none.
+        w.get_mut(c).unwrap().creature.modal.insert(115);
+        let off = |w: &mut World, o, asked| call_abi(w, 816, &[O(o), I(asked)]);
+        assert_eq!(
+            off(&mut w, c, 0xC7),
+            [Value::Array(INTS, vec![I(115)])],
+            "no bow in the main hand"
+        );
+        assert_eq!(
+            off(&mut w, c, 0x1),
+            [Value::Array(INTS, vec![])],
+            "the ranged bit not asked"
+        );
+        assert_eq!(off(&mut w, OBJECT_INVALID, 0xC7), [Value::Array(INTS, vec![])]);
+        w.get_mut(c).unwrap().creature.modal.remove(&115);
         // The combat-training rank: skills 100100 to 100103 give 1 to 4; a talent of depth d (a root 1) needs a rank of at least d.
         let mut w2 = World::default();
         let t = creature(&mut w2);

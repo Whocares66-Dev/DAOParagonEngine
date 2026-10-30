@@ -227,16 +227,18 @@ fn active_set(world: &World, creature: u32) -> i32 {
 
 /// A creature's weapon set switched as `CommandSwitchWeaponSet`'s sub-action 22 does it
 /// (`CCCreature::ForScript_SwitchWeaponSet` 0x006A8FA0, commands.md): -1 the next set after the
-/// active one, a set past the creature's two (compared unsigned) nothing.
-pub fn switch_weapon_set(world: &mut World, creature: u32, set: i32) {
+/// active one, a set past the creature's two (compared unsigned) nothing. With the caller's scripts and
+/// tables, so the switch's UNEQUIP and EQUIP reach the creature's script: player_core's handlers take a
+/// conditioned mode off and put the item set's bonus on (#321).
+pub fn switch_weapon_set(f: &mut Functions<'_>, creature: u32, set: i32) {
     const SETS: i32 = 2;
     let next = if set == -1 {
-        (active_set(world, creature) + 1) % SETS
+        (active_set(f.world, creature) + 1) % SETS
     } else {
         set
     };
     if (next as u32) < SETS as u32 {
-        crate::functions::Functions::new(world).switch_weapon_set(creature, next);
+        f.switch_weapon_set(creature, next);
     }
 }
 

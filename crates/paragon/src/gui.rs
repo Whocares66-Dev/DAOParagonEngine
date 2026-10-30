@@ -3146,7 +3146,9 @@ fn screen_message(
         }
         "SelectedChar.SwitchWeaponSetNow" => {
             if let Some(&set) = n.first() {
-                paragon_script::switch_weapon_set(&mut world.0, who, set);
+                crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                    paragon_script::switch_weapon_set(f, who, set);
+                });
             }
         }
         // `FindAbilityChains <creature> <type> <mode>`: the level-up's list of that type for the creature, made by

@@ -4126,7 +4126,9 @@ pub(crate) fn carry_out(
         // state kept. Not yet: the new set's models drawn on the creature.
         if command.kind == SWITCH_WEAPON_SETS {
             let set = command.ints.first().copied().unwrap_or(-1);
-            paragon_script::switch_weapon_set(&mut world.0, object.0, set);
+            with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                paragon_script::switch_weapon_set(f, object.0, set);
+            });
             world.0.complete(object.0, SUCCESSFUL);
             continue;
         }
