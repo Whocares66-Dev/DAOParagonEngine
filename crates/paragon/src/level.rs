@@ -4546,6 +4546,9 @@ pub fn draw_made(
             drawn.insert(o.0);
         }
     }
+    // An object drawn now is not "tried": when it is let go (redraw_changed: a shape taken, and taken back) it is drawn
+    // again. Only an object that came out as nothing stays tried, so as not to be tried every frame.
+    tried.1.retain(|(id, _)| !drawn.contains(id));
     let hero = world.0.hero();
     let made: Vec<(u32, crate::area::Placed, bool)> = world
         .0
