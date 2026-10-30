@@ -55,8 +55,6 @@ pub(crate) const PICTURE: &str = "paperdoll";
 /// The camera's vertical view in degrees, and the margin round the figure's height.
 const FOV: f32 = 20.0;
 const MARGIN: f32 = 1.12;
-/// The turn the chargen stage starts its figure with, which is none here.
-const STAGE_TURN: f32 = 30.0;
 
 pub struct PaperdollPlugin;
 
@@ -356,7 +354,7 @@ fn paperdoll(
     // The camera in front of the figure, turned by the buttons and the drag, looking at the middle of its height.
     let pose = Pose {
         pitch: 0.0,
-        rotation: stage.yaw - STAGE_TURN,
+        rotation: stage.yaw,
         distance: 0.0,
         z: 0.0,
         x: 0.0,

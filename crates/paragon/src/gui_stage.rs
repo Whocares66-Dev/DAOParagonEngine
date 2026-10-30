@@ -11,13 +11,19 @@
 //!   linearly over 4 (seconds, inferred). The first is set at once.
 //! - The figure is a creature of its own (tag "paperdoll"), made as the hero's looks stand (race, gender, class and
 //!   background rebuild it whole: the scripts' events change the hero, `character::hero_look` reads it), at the waypoint
-//!   `char_chargen`, turned 30 degrees at first. The turn buttons turn it 25 degrees a second, a drag by 0.8 of a pixel
-//!   a degree; the camera stays. It stands in its pause (animation 1), with a twitch (640 to 644) each 10 to 49 seconds,
+//!   `char_chargen`. Its turn at first is `Quaternion::FromYawPitchRoll` (0x004EE200: about +z, then +x, then +y, each
+//!   axis-angle by 0x004CBC40, multiplied by 0x004CB640) of the waypoint's +0x130, +0x134 and +0x138 taken as degrees
+//!   (Setup 0x007BB890, at 0x007BB9D6). Those are the object's orientation, its facing as a vector (DAOLib
+//!   dev/ANIMATION.md: ToAngle of +0x130 is a creature's facing), (-0.5, 0.866, 0) for the waypoint's turn of 30 degrees:
+//!   so the figure stands turned half a degree, not 30, and faces the camera. The turn buttons turn it 25 degrees a
+//!   second, a drag by 0.8 of a pixel a degree, each after that first turn (`Rc = Rc * YPR(...)`); the camera stays. It stands in its pause (animation 1), with a twitch (640 to 644) each 10 to 49 seconds,
 //!   none in the head preset, and no look-at.
 //! - The intro cutscene `sp_module_start` plays before creation is not played here: creation opens at New Game and the cutscene
 //!   is ended as it opens (the game plays it first; the end of it is what opens the screen there).
 //!
-//! Inferred, not read: the sign of the camera's pitch (checked against the picture), the turn buttons' and drag's directions.
+//! Inferred, not read: the sign of the camera's pitch (checked against the picture), the turn buttons' and drag's directions;
+//! that a waypoint's +0x130 is its turn applied to +y (#169; checked against the picture: vanilla's figure faces the camera
+//! at first, and `Paperdoll.RotatePaperdollCamera -60` turns it 60 degrees to face the screen's right).
 
 use crate::gui::SharedTree;
 use crate::level::{AreaToShow, Paperdoll};
@@ -44,9 +50,16 @@ const BLEND: f32 = 4.0;
 /// The turn buttons' speed, degrees a second, and a drag's degrees per pixel of the movie.
 const TURN_SPEED: f32 = 25.0;
 const DRAG: f32 = 0.8;
-/// The waypoint `char_chargen`: the figure's mark (the area's own is read where it can be), and its turn.
+/// The waypoint `char_chargen`: the figure's mark and its turn (the area's own are read where they can be).
 const MARK: Vec3 = Vec3::new(-2.363824, -2.653543, 0.900991);
-const MARK_YAW: f32 = 30.0;
+const MARK_TURN: Quat = Quat::from_xyzw(0.0, 0.0, 0.258819, 0.965926);
+
+/// The paperdoll's first turn from its waypoint's (Setup, 0x007BB9D6): `Quaternion::FromYawPitchRoll` (0x004EE200) of the
+/// waypoint's orientation, its facing as a vector (+0x130, the model's +y turned), taken as yaw, pitch and roll in degrees.
+pub fn first_turn(waypoint: Quat) -> Quat {
+    let [yaw, pitch, roll] = (waypoint * Vec3::Y).to_array().map(f32::to_radians);
+    Quat::from_euler(EulerRot::ZXY, yaw, pitch, roll)
+}
 
 /// The stage's state: the camera's preset and its blend, the figure's turn, its twitch.
 #[derive(Resource)]
@@ -59,9 +72,11 @@ pub struct Stage {
     blend: Option<(Vec3, f32)>,
     /// The preset the camera has been going to.
     heading: u8,
-    /// The figure's turn about the vertical, degrees.
+    /// The figure's turn about the vertical by the buttons and the drag, degrees, after its first turn.
     pub yaw: f32,
     mark: Vec3,
+    /// Its first turn (`first_turn`).
+    first: Quat,
     /// The creation screen was up last frame.
     was_open: bool,
     /// The seconds to the next twitch.
@@ -78,8 +93,9 @@ impl Default for Stage {
             placed: None,
             blend: None,
             heading: 0,
-            yaw: MARK_YAW,
+            yaw: 0.0,
             mark: MARK,
+            first: first_turn(MARK_TURN),
             was_open: false,
             twitch_in: 10.0,
             twitching: None,
@@ -89,6 +105,11 @@ impl Default for Stage {
 }
 
 impl Stage {
+    /// The figure's turn: its first, then the buttons' and the drag's about the vertical.
+    pub fn turn(&self) -> Quat {
+        self.first * Quat::from_rotation_z(self.yaw.to_radians())
+    }
+
     fn random(&mut self) -> u32 {
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 17;
@@ -173,7 +194,8 @@ fn keep_figure(
             .and_then(|a| a.waypoints.iter().find(|w| w.tag.eq_ignore_ascii_case("char_chargen")));
         if let Some(w) = waypoint {
             stage.mark = w.at;
-            stage.yaw = w.turn.to_euler(EulerRot::ZYX).0.to_degrees();
+            stage.yaw = 0.0;
+            stage.first = first_turn(w.turn);
         }
         // The creature the screen is given is default_player's: a human man in the common clothes, which the game shows
         // from the first page (the template's race, gender, appearance and equipment).
@@ -238,7 +260,7 @@ fn keep_figure(
         appearance,
         gender,
         at: stage.mark,
-        turn: Quat::from_rotation_z(stage.yaw.to_radians()),
+        turn: stage.turn(),
         drawn: false,
     });
 }
@@ -249,10 +271,9 @@ fn turn_figure(
     mut figures: Query<(&mut Transform, Option<&mut crate::level::Walker>), With<Paperdoll>>,
 ) {
     for (mut at, walker) in &mut figures {
-        let turn = stage.yaw.to_radians();
-        at.rotation = Quat::from_rotation_z(turn);
+        at.rotation = stage.turn();
         if let Some(mut walker) = walker {
-            walker.facing = turn;
+            walker.facing = at.rotation.to_euler(EulerRot::ZYX).0;
         }
     }
 }
@@ -379,5 +400,19 @@ fn camera(
         if let Projection::Perspective(p) = projection.as_mut() {
             p.fov = FOV.to_radians();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_waypoints_facing_taken_as_degrees_leaves_the_figure_facing_the_camera() {
+        // char_chargen's turn of 30 degrees faces (-0.5, 0.866, 0): FromYawPitchRoll(-0.5, 0.866, 0) in degrees.
+        let turn = first_turn(MARK_TURN);
+        let (yaw, _, _) = turn.to_euler(EulerRot::ZXY);
+        assert!((yaw.to_degrees() + 0.5).abs() < 1e-3);
+        assert!((turn * Vec3::Y).angle_between(Vec3::Y).to_degrees() < 1.1);
     }
 }
