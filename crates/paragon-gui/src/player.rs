@@ -40,6 +40,28 @@ pub struct Device {
     pub queue: wgpu::Queue,
 }
 
+/// Ruffle's descriptors of a device (its shaders, bind group layouts, samplers and its pipelines by target format), made
+/// once and shared by the movies drawn on it, as its backends are made to share them (an `Arc`): each movie made its own,
+/// the shaders compiled again for each (issue #93). Made again for another device.
+fn descriptors(device: Device) -> Arc<Descriptors> {
+    static MADE: Mutex<Option<(wgpu::Device, Arc<Descriptors>)>> = Mutex::new(None);
+    let mut made = MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((on, descriptors)) = &*made
+        && *on == device.device
+    {
+        return descriptors.clone();
+    }
+    let _phase = daolib_sys::profile::phase("gui Descriptors::new");
+    let descriptors = Arc::new(Descriptors::new(
+        device.instance,
+        device.adapter,
+        device.device.clone(),
+        device.queue,
+    ));
+    *made = Some((device.device, descriptors.clone()));
+    descriptors
+}
+
 /// What the engine does when a movie calls it: `fscommand(name, args)`, or `ExternalInterface.call(name, ...)`.
 pub trait Host {
     /// An `fscommand`. The answer is what the game puts in `_root.fsc_retval` (a number, a string or an array) for the
@@ -390,14 +412,13 @@ impl Gui {
         init: &[(String, Init)],
         (layers, place): (Layers, usize),
     ) -> Result<Self, String> {
-        let descriptors = Arc::new(Descriptors::new(
-            device.instance,
-            device.adapter,
-            device.device,
-            device.queue,
-        ));
+        let descriptors = descriptors(device);
         let target = MovieTarget::new(&descriptors.device, size, layers, place);
-        let backend = WgpuRenderBackend::new(descriptors, target).map_err(|e| e.to_string())?;
+        let backend = {
+            let _phase = daolib_sys::profile::phase("gui WgpuRenderBackend::new");
+            WgpuRenderBackend::new(descriptors, target).map_err(|e| e.to_string())?
+        };
+        let _phase = daolib_sys::profile::phase("gui Gui::new");
         Self::new(Box::new(backend), swf, name, size, files, host, init)
     }
 
