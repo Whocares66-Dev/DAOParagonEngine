@@ -143,8 +143,6 @@ pub struct ItemData {
     /// What its stats added to its wearer's property modifiers while equipped: (property,
     /// amount), taken off as they were put on.
     pub applied: Vec<(i32, f32)>,
-    /// Visual effects added while it was not equipped (AddItemVisualEffect; the exe's +0x158).
-    pub pending_effects: Vec<crate::effects::EffectData>,
     /// What a save keeps of the item beyond its template: kept as saved, not yet interpreted (issue #20).
     pub props: ItemProps,
     /// Its rune slots (the exe's +0x4BC, `RuneSlots` to the interface): each the id of the rune attached there, or
@@ -192,7 +190,6 @@ impl ItemData {
             value: t.value,
             ability: t.ability,
             applied: Vec::new(),
-            pending_effects: Vec::new(),
             props: ItemProps {
                 property_effects: vec![-1; properties.len()],
                 properties: properties.iter().map(|p| p.0).collect(),
@@ -325,8 +322,8 @@ const SETTERS: &[u16] = &[137, 301, 296, 375, 377, 645, 172];
 
 /// Functions that take their arguments and do nothing yet, by number and argument count.
 const NOTHING_YET: &[(u16, u8)] = &[
-    // AddItemVisualEffect, RemoveItemVisualEffect, RemoveAllItemVisualEffects: kept on the item
-    // (effects.rs), not drawn yet; taken before this list in item_function.
+    // AddItemVisualEffect, RemoveItemVisualEffect, RemoveAllItemVisualEffects: kept in the item's effect record
+    // (effects.rs); taken before this list in item_function.
     (780, 2),
     (782, 2),
     (783, 1),
@@ -1040,6 +1037,12 @@ impl Functions<'_> {
         }
         if in_active {
             self.add_stats(creature, item);
+            // Outside the weapons' slots the item's effect record is replayed (holder slot 5, 0x007A17D0 at 0x006C1859),
+            // before the stats' recompute and EQUIP (effect_access.md, AddItemVisualEffect). The weapons' replay is
+            // 0x006A0F10, whose trigger was not read [I]; the host draws a wielded weapon's record as it is.
+            if !WEAPON_SLOTS.contains(&slot) {
+                self.replay_item_effects(item);
+            }
             self.equip_event(EVENT_EQUIP, creature, item, slot);
         }
         // The add to the equipment makes ammunition for a launcher (Equipment slot 21, 0x00797D10).
@@ -1888,17 +1891,18 @@ impl Functions<'_> {
             }
             781 => {
                 // GetItemVisualEffectsIDs(oTarget) (0x00673BE0, DAOLib dev/script_commands/effect_access.md): for an item
-                // (0x005D5870), the ids (+0x20) of the type-4 effects in its pending record (+0x158, the list at +4), as
-                // an int[]: the ids RemoveItemVisualEffect (782) takes. Not an item, or no record: empty. Read-only. An
-                // equipped item's effect from 780 is on its holder (+0x70) instead and not listed: ADDITEMVFX (0x0065D4A0)
-                // puts it either in the pending record (wearer +0x4A8 of -1, 0x00A64900) or on the holder (0x007A1A20).
+                // (0x005D5870), the ids (+0x20) of the type-4 effects in its effect record (+0x158, the list at +4), as
+                // an int[]: the ids RemoveItemVisualEffect (782) takes. Not an item: empty. Read-only. The record is the
+                // object's one (read 2026-10-29 by lib-agent-2: the holder's slot 2, 0x0069A0D0, gives +0x158, and the
+                // apply 0x007A1920 ends in its add 0x00A64900), so an equipped item's effect and a stored one are listed
+                // alike.
                 let item = m.pop_object()?;
                 let ids = self
                     .world
                     .get(item)
-                    .and_then(|o| o.item.as_ref())
-                    .map(|i| {
-                        i.pending_effects
+                    .filter(|o| o.item.is_some())
+                    .map(|o| {
+                        o.effects
                             .iter()
                             .filter(|e| e.kind == crate::effects::TYPE_VISUAL_EFFECT)
                             .map(|e| Value::Int(e.id))
@@ -2499,7 +2503,7 @@ mod tests {
     }
 
     /// AddItemVisualEffect (0x0065D4A0) asks the wearer +0x4A8, which only the active set's on-equip sets: an item in
-    /// the other weapon set keeps its effect pending, one in the active set has it on.
+    /// the other weapon set has its effect stored in its record, not started; one in the active set has it started.
     #[test]
     fn an_item_visual_effect_waits_on_an_item_of_the_other_weapon_set() {
         let data = Tables::new();
@@ -2510,54 +2514,73 @@ mod tests {
         f.data = Some(&data);
         assert!(f.equip(c, stored, SLOT_MAIN, 1));
         assert!(f.equip(c, worn, SLOT_MAIN, -1));
+        f.world.applied_visuals.clear();
         f.add_item_visual_effect(stored, 77);
         f.add_item_visual_effect(worn, 78);
-        let pending = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().pending_effects.len();
-        assert_eq!(
-            (pending(f.world, stored), f.world.get(stored).unwrap().effects.len()),
-            (1, 0)
-        );
-        assert_eq!(
-            (pending(f.world, worn), f.world.get(worn).unwrap().effects.len()),
-            (0, 1)
-        );
+        // Both in their item's record; only the worn one's started (its holder in object 0, for the host).
+        let record = |w: &World, i: u32| w.get(i).unwrap().effects.clone();
+        assert_eq!(record(f.world, stored).len(), 1);
+        assert!(record(f.world, stored)[0].objects.is_empty());
+        assert_eq!(record(f.world, worn)[0].objects, [worn]);
+        let worn_id = record(f.world, worn)[0].id;
+        assert_eq!(f.world.applied_visuals, [(worn, worn_id, 78)]);
     }
 
+    /// #39: item +0x158 is the item's ordinary effect record (effect_access.md, read 2026-10-29): AddItemVisualEffect on an
+    /// unequipped item stores the effect there, not started; the on-equip (0x006C16E0) replays the record through holder
+    /// slot 5 for a slot other than 0 to 2, before EQUIP; the unequip keeps it, so the next equip plays it again; the
+    /// removals and GetItemVisualEffectsIDs walk the one record.
     #[test]
-    fn item_visual_effects_pending_or_on_and_removed_by_id() {
+    fn item_visual_effects_stored_replayed_on_equip_and_removed_by_id() {
         let data = Tables::new();
         let mut w = World::default();
         let c = creature(&mut w);
         let boots = call(&mut w, &data, c, 212, &[s("boots.uti"), O(c), I(1), s(""), I(0), I(1)]);
         let [O(boots)] = boots[..] else { panic!("{boots:?}") };
-        // Not equipped: kept pending (effect_access.md), not on it.
+        // Not equipped: stored in the record, not started.
         call(&mut w, &data, c, 780, &[O(boots), I(77)]);
-        let o = w.get(boots).unwrap();
-        assert!(o.effects.is_empty());
-        assert_eq!(o.item.as_ref().unwrap().pending_effects[0].ints, [77]);
-        // GetItemVisualEffectsIDs: the pending record's type-4 ids (0x00673BE0); a creature's, none.
-        let pending = o.item.as_ref().unwrap().pending_effects[0].id;
+        let e = w.get(boots).unwrap().effects[0].clone();
+        assert_eq!(
+            (e.kind, e.duration_type, e.creator, e.ints.clone()),
+            (4, 3, boots, vec![77])
+        );
+        assert!(e.objects.is_empty() && w.applied_visuals.is_empty());
+        // GetItemVisualEffectsIDs: the record's type-4 ids (0x00673BE0); a creature's, none.
         assert_eq!(
             call(&mut w, &data, c, 781, &[O(boots)]),
-            [Value::Array(0x40, vec![I(pending)])]
+            [Value::Array(0x40, vec![I(e.id)])]
         );
         assert_eq!(call(&mut w, &data, c, 781, &[O(c)]), [Value::Array(0x40, vec![])]);
-        // Equipped: on it at once, permanent, the item its creator and holder.
+        // Equipped in a slot other than the weapons': the record replayed, the item the effect's holder.
         call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]);
-        call(&mut w, &data, c, 780, &[O(boots), I(78)]);
-        let e = w.get(boots).unwrap().effects[0].clone();
-        assert_eq!((e.kind, e.duration_type, e.creator, e.objects[0]), (4, 3, boots, boots));
-        // Removed by its id, not by its row; the pending one left be.
-        call(&mut w, &data, c, 782, &[O(boots), I(78)]);
         assert_eq!(w.get(boots).unwrap().effects.len(), 1);
-        call(&mut w, &data, c, 782, &[O(boots), I(e.id)]);
-        assert!(w.get(boots).unwrap().effects.is_empty());
-        call(&mut w, &data, c, 780, &[O(boots), I(79)]);
-        call(&mut w, &data, c, 780, &[O(boots), I(80)]);
+        assert_eq!(w.get(boots).unwrap().effects[0].objects, [boots]);
+        assert_eq!(w.applied_visuals, [(boots, e.id, 77)]);
+        // Unequipped: kept; equipped again: played again.
+        w.applied_visuals.clear();
+        call(&mut w, &data, c, 393, &[O(c), O(boots)]);
+        assert_eq!(w.get(boots).unwrap().effects.len(), 1);
+        call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]);
+        assert_eq!(w.applied_visuals, [(boots, e.id, 77)]);
+        // Equipped: a new one on it at once, permanent, the item its creator and holder; listed with the first.
+        call(&mut w, &data, c, 780, &[O(boots), I(78)]);
+        let e2 = w.get(boots).unwrap().effects[1].clone();
+        assert_eq!(
+            (e2.kind, e2.duration_type, e2.creator, e2.objects[0]),
+            (4, 3, boots, boots)
+        );
+        assert_eq!(
+            call(&mut w, &data, c, 781, &[O(boots)]),
+            [Value::Array(0x40, vec![I(e.id), I(e2.id)])]
+        );
+        // Removed by its id, not by its row.
+        call(&mut w, &data, c, 782, &[O(boots), I(78)]);
+        assert_eq!(w.get(boots).unwrap().effects.len(), 2);
+        call(&mut w, &data, c, 782, &[O(boots), I(e2.id)]);
+        assert_eq!(w.get(boots).unwrap().effects.len(), 1);
+        // RemoveAllItemVisualEffects: the stored one goes too (the one record).
         call(&mut w, &data, c, 783, &[O(boots)]);
-        let o = w.get(boots).unwrap();
-        assert!(o.effects.is_empty());
-        assert_eq!(o.item.as_ref().unwrap().pending_effects.len(), 1);
+        assert!(w.get(boots).unwrap().effects.is_empty());
         // Not an item: nothing.
         call(&mut w, &data, c, 780, &[O(c), I(77)]);
         assert!(w.get(c).unwrap().effects.is_empty());

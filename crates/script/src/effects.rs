@@ -258,6 +258,14 @@ fn prepare(e: &mut EffectData, duration_type: i32, duration: f32, creator: u32, 
 /// An effect list's index as the exe's `CDataArrays::Set*` takes it (effect_access.md): -1 empties
 /// the list and loses the write; any other negative index asks for a resize past memory (effect_access.md:92, 0x00C2A8D4
 /// the static dummy [C]; that it is a crash is [I]), and here changes nothing.
+/// The native visual effect's start (0x007A00A0, effect_access.md): its row (int 0) also in engine int 2, its holder (an
+/// area for one at a location) in object 0.
+fn start_visual(e: &mut EffectData, holder: u32) {
+    let row = e.ints.first().copied().unwrap_or(0);
+    put(&mut e.engine.ints, 2, 0, row);
+    put(&mut e.objects, 0, OBJECT_INVALID, holder);
+}
+
 fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
     match usize::try_from(index) {
         Ok(i) => put(list, i, zero, value),
@@ -649,11 +657,7 @@ impl Functions<'_> {
             }
         }
         if e.kind == TYPE_VISUAL_EFFECT {
-            // The native visual effect's start (0x007A00A0, effect_access.md): its row (int 0)
-            // also in engine int 2, its holder (an area for one at a location) in object 0.
-            let row = e.ints.first().copied().unwrap_or(0);
-            put(&mut e.engine.ints, 2, 0, row);
-            put(&mut e.objects, 0, OBJECT_INVALID, target);
+            start_visual(&mut e, target);
         }
         if e.duration_type == DURATION_TEMPORARY {
             e.ends = Some(now + f64::from(e.duration));
@@ -903,12 +907,11 @@ impl Functions<'_> {
         }
     }
 
-    /// AddItemVisualEffect (0x0065D4A0, DAOLib dev/script_commands/effect_access.md): a
-    /// permanent visual effect of the row, the item its own creator; on an equipped item applied
-    /// at once (the exe's test is the item's owner +0x4A8, set when equipped), else kept on the
-    /// item's pending list (+0x158), which equipping is [I] to apply (not done here; the reader of +0x158 on the equip path was not found,
-    /// effect_access.md:187, :246). Not an
-    /// item: nothing. The row is not checked.
+    /// AddItemVisualEffect (0x0065D4A0, DAOLib dev/script_commands/effect_access.md, read 2026-10-29 by lib-agent-2): a
+    /// permanent visual effect of the row, the item its own creator; on an equipped item applied at once through its
+    /// holder (0x007A1A20; the exe's test is the item's owner +0x4A8, set when equipped), else only stored in the item's
+    /// effect record (+0x158, 0x00A64900 at 0x0065D59B), not run: the record is the object's ordinary one (`effects`),
+    /// which the on-equip replays ([`Self::replay_item_effects`]). Not an item: nothing. The row is not checked.
     pub(crate) fn add_item_visual_effect(&mut self, item: u32, vfx: i32) {
         let Some(owner) = self.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner) else {
             return;
@@ -926,15 +929,32 @@ impl Functions<'_> {
             .is_some_and(|o| o.equipped.values().any(|&x| x == item));
         if equipped {
             self.hold_effect(item, e);
-        } else if let Some(i) = self.world.get_mut(item).and_then(|o| o.item.as_mut()) {
-            i.pending_effects.push(e);
+        } else if let Some(o) = self.world.get_mut(item) {
+            o.effects.push(e);
         }
+    }
+
+    /// The item holder's slot 5 (0x007A17D0), which the on-equip (0x006C16E0, at 0x006C1859-0x006C1864) calls for a slot
+    /// other than the weapons' 0, 1 and 2, after the owner, the appearance and the wield and before the stats' recompute
+    /// and EQUIP (effect_access.md, AddItemVisualEffect's State): every effect of the item's record replayed through
+    /// 0x007A1650 and the apply 0x007A0E30, so a visual effect's start (the type-4 handler 0x007A00A0) runs again, the item
+    /// its holder. The record is not added to. The on-unequip's slot 6 (0x007A1710) stops the visual effects and keeps
+    /// them, which here is the host's: it draws an item's effects only while it is drawn on its wearer.
+    pub(crate) fn replay_item_effects(&mut self, item: u32) {
+        let Some(o) = self.world.get_mut(item) else { return };
+        let mut started = Vec::new();
+        for e in o.effects.iter_mut().filter(|e| e.kind == TYPE_VISUAL_EFFECT) {
+            start_visual(e, item);
+            started.push((item, e.id, e.ints.first().copied().unwrap_or(0)));
+        }
+        self.world.applied_visuals.extend(started);
     }
 
     /// RemoveItemVisualEffect (0x006747F0) by an effect's id (not a row: the ids
     /// GetItemVisualEffectsIDs gives), or RemoveAllItemVisualEffects (0x006748E0) with none: the
-    /// item's visual effects of duration 1 to 3, each with its REMOVE_EFFECT; the pending list is
-    /// left be (effect_access.md). Not an item: nothing.
+    /// item's visual effects of duration 1 to 3, each with its REMOVE_EFFECT; the walk starts from the item's one record
+    /// (+0x158), so an effect stored while unequipped goes too ([I]: effect_access.md, the filter walk not stepped
+    /// through). Not an item: nothing.
     pub(crate) fn remove_item_visual_effects(&mut self, item: u32, id: Option<i32>) {
         if self.world.get(item).is_some_and(|o| o.item.is_some()) {
             self.remove_effects_where(item, |e| e.kind == TYPE_VISUAL_EFFECT && id.is_none_or(|id| e.id == id));

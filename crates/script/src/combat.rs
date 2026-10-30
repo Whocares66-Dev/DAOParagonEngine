@@ -2596,7 +2596,6 @@ pub(crate) mod tests {
             value: 0,
             ability: 0,
             applied: Vec::new(),
-            pending_effects: Vec::new(),
             props: Default::default(),
             runes: Vec::new(),
         });
