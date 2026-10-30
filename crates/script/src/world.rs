@@ -890,9 +890,11 @@ impl World {
         id
     }
 
-    /// A new command's own id.
+    /// A new command's own id, its sequence number: `CommandPool::New` (0x007468C0, DAOLib
+    /// dev/script_commands/commands.md, "Shared facts") keeps it in a word (+0), running 1 to 65535 and then
+    /// wrapping to 1, never 0 (0 is the null command's).
     pub(crate) fn next_command_id(&mut self) -> u64 {
-        self.next_command += 1;
+        self.next_command = self.next_command % u64::from(u16::MAX) + 1;
         self.next_command
     }
 
@@ -1647,5 +1649,16 @@ mod clock_tests {
         assert!(w.update_held(c) && w.update_held(other));
         w.set_game_mode(0, true);
         assert!(!w.update_held(c) && !w.update_held(other));
+    }
+
+    #[test]
+    fn command_sequence_numbers_wrap_to_1() {
+        // CommandPool::New (0x007468C0): a word running 1 to 65535, then 1 again, never 0.
+        let mut w = World::default();
+        w.next_command = 65534;
+        assert_eq!(
+            [w.next_command_id(), w.next_command_id(), w.next_command_id()],
+            [65535, 1, 2]
+        );
     }
 }

@@ -616,6 +616,9 @@ impl Host for Functions<'_> {
                 self.hand_on(caller, e, &name)?;
             }
             128 => {
+                // DelayEvent (0x00657F30, DAOLib dev/script_commands/events.md): a non-empty scriptname is the
+                // event's own script (+0x2C), as given, the one command that gives an event one; its delivery
+                // takes engineevents.gda's first, then that one, then the object's (events::event_script).
                 let seconds = m.pop_float()?;
                 let object = m.pop_object()?;
                 let mut e = self.pop_event(m)?;

@@ -280,8 +280,7 @@ const PROXIMITY_BONUS: f32 = 100.0;
 /// alive, is not a non-combatant (`Combatant`, +0xBD4, is 0; byte +0xC94, unread, taken as 0) and is in combat (state
 /// non-zero), each entry's stored threat becomes max(threat + ms * 0.001 * rate, 0) (entries at 0 stay), its
 /// proximity term becomes 100 * (60 - d) / 60 for the flat distance d to that enemy under 60 (0 otherwise, or if it
-/// is not a creature), and the table is sorted again by stored plus proximity (the exe's sort is not stable; this
-/// one is).
+/// is not a creature), and the table is sorted again by stored plus proximity, stably (see `sort_threat`).
 pub fn decay_threat(f: &mut Functions<'_>, ms: f32) {
     let rows = f.property_rows();
     let world = &mut *f.world;
@@ -322,26 +321,31 @@ pub fn decay_threat(f: &mut Functions<'_>, ms: f32) {
             e.1 = (e.1 + ms * 0.001 * rate).max(0.0);
             e.2 = near;
         }
-        o.creature
-            .threat
-            .sort_by(|a, b| threat_total(b).total_cmp(&threat_total(a)));
+        sort_threat(&mut o.creature.threat);
     }
+}
+
+/// The table sorted most hated first, as 0x00741920 sorts it: MSVC's `std::sort`, which below 33 entries is the
+/// insertion sort 0x00741610 alone, moving an entry before another only when its stored plus proximity is strictly
+/// greater; so equal entries keep their order, a stable sort. The table never holds more than 7.
+fn sort_threat(table: &mut [(u32, f32, f32)]) {
+    table.sort_by(|a, b| threat_total(b).total_cmp(&threat_total(a)));
 }
 
 /// An enemy's threat changed, as `UpdateThreatTable` (0x00741D80, DAOLib
 /// dev/script_commands/threatsystem.md) changes the table: an entry's threat never below 0; a
 /// new enemy appended with its change (at least 0) and no proximity yet, but at 5 entries only if its change is at
-/// least the fifth's; then sorted, most hated (stored plus proximity) first, and, if there were more than 5 before,
-/// the entry at the old size's last index erased (the exe's cap, off by one: the table reaches 6, and a
-/// 7th newcomer erases the 6th-ranked, not itself). The exe's sort is not stable; this one is.
+/// least the fifth's stored plus proximity; then sorted, most hated (stored plus proximity) first, and, if there were
+/// more than 5 before, the entry at the old size's last index erased (the exe's cap, off by one: the table reaches 6,
+/// and a 7th newcomer erases the 6th-ranked, not itself).
 pub(crate) fn update_threat(table: &mut Vec<(u32, f32, f32)>, enemy: u32, change: f32) {
     let n = table.len();
     match table.iter().rposition(|e| e.0 == enemy) {
         Some(i) => table[i].1 = (table[i].1 + change).max(0.0),
-        None if n == 5 && change < table[4].1 => return,
+        None if n == 5 && change < threat_total(&table[4]) => return,
         None => table.push((enemy, change.max(0.0), 0.0)),
     }
-    table.sort_by(|a, b| threat_total(b).total_cmp(&threat_total(a)));
+    sort_threat(table);
     if n > 5 {
         table.remove(n - 1);
     }
@@ -2495,6 +2499,24 @@ pub(crate) mod tests {
         let mut t = Vec::new();
         update_threat(&mut t, 9, -3.0);
         assert_eq!(t, [(9, 0.0, 0.0)]);
+        // At 5 the newcomer is held to the fifth's stored plus proximity (0x00741D80 adds +4 and +8).
+        let mut t = vec![
+            (1, 90.0, 0.0),
+            (2, 80.0, 0.0),
+            (3, 70.0, 0.0),
+            (4, 60.0, 0.0),
+            (5, 1.0, 50.0),
+        ];
+        update_threat(&mut t, 6, 10.0);
+        assert_eq!(t.len(), 5);
+        update_threat(&mut t, 6, 51.0);
+        assert_eq!(t[4..], [(5, 1.0, 50.0), (6, 51.0, 0.0)]);
+        // Ties keep their order, as the exe's insertion sort (0x00741610) keeps them.
+        let mut t = Vec::new();
+        for enemy in [3, 1, 2] {
+            update_threat(&mut t, enemy, 4.0);
+        }
+        assert_eq!(t.iter().map(|e| e.0).collect::<Vec<_>>(), [3, 1, 2]);
     }
 
     #[test]

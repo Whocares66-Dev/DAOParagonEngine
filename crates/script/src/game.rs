@@ -317,7 +317,8 @@ impl Functions<'_> {
                 };
                 m.push(Value::Int(mode));
             }
-            // GetGameDifficulty: the difficulty option (GAME_DIFFICULTY_NORMAL, 1, until the host gives the player's).
+            // GetGameDifficulty (0x00654CB0, DAOLib dev/script_commands/actionsys.md): the client options' difficulty,
+            // which the host puts here (gui_options.rs); GAME_DIFFICULTY_NORMAL, 1, without one.
             15 => m.push(Value::Int(self.world.interface.game_difficulty)),
             719 => {
                 // GetCreatureGoreLevel (0x0065D5D0, bio_appearance.md): a creature's gore (its

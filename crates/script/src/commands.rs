@@ -113,7 +113,8 @@ pub const SUBACTION_PENDING: u32 = 50;
 /// animation's id, loops, play-next and blend-in; a wait's seconds; a move's location and run).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CommandData {
-    /// Which command this is, so `RemoveCommand` finds it in a queue.
+    /// Which command this is, so `RemoveCommand` finds it in a queue: its sequence number, 1 to 65535
+    /// (`World::next_command_id`), 0 for none.
     pub id: u64,
     pub kind: i32,
     pub ints: Vec<i32>,
