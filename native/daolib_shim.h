@@ -1994,6 +1994,16 @@ extern "C"
                                   size_t mmh_len, const float at[3], const float turn[4]);
     // Switches a placeable's shapes off and on (a door's state).
     void dl_collision_prop_enable(dl_collision *collision, uint32_t prop, int enabled);
+    // The model nodes a placeable's kinematic shapes hang under (a cobj's MMHNodeCollisionObjType 1, a door's leaf),
+    // lower case, each once: the count, and the name at `at` ("" past the end).
+    uint32_t dl_collision_prop_node_count(const dl_collision *collision, uint32_t prop);
+    const char *dl_collision_prop_node(const dl_collision *collision, uint32_t prop, uint32_t at);
+    // Puts a placeable's kinematic shapes under `node` (lower case) where the node is now, its pose in the model given
+    // as a quaternion `turn` (x, y, z, w) and a place `at`: a kinematic actor follows its node's world matrix on every
+    // node update (ObjectNode::UpdateWorldTransform 0x0055E9D0 -> PhysicsActor::SetGlobalPose 0x0081E860; DAOLib
+    // dev/COLLISION.md section 2), so through its state's animation.
+    void dl_collision_prop_set_node_pose(dl_collision *collision, uint32_t prop, const char *node, const float turn[4],
+                                         const float at[3]);
     // Writes `mask` over every one of a placeable's shapes' groups masks (PhysicsActor::SetGroupsMask 0x0081E5F0, as a
     // door's CCPlaceable::SetCollisionBlocking 0x0074D350 does); 0 gives each shape its own again.
     void dl_collision_prop_set_mask(dl_collision *collision, uint32_t prop, uint32_t mask);

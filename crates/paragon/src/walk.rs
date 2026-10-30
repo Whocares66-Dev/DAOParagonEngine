@@ -35,6 +35,11 @@ impl Plugin for WalkPlugin {
                     crate::ground::placeable_shapes,
                     keep_current,
                 ),
+            )
+            // After the placeables' clips have posed their nodes and the transforms are propagated.
+            .add_systems(
+                PostUpdate,
+                crate::ground::kinematic_shapes.after(bevy::transform::TransformSystems::Propagate),
             );
     }
 }

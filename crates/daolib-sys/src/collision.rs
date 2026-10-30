@@ -175,6 +175,25 @@ impl Collision {
         unsafe { ffi::dl_collision_prop_own_mask(self.0, prop) }
     }
 
+    /// The model nodes a placeable's kinematic shapes hang under (a cobj's `MMHNodeCollisionObjType` 1: a door's
+    /// leaf, a sliding wall), lower case, each once.
+    pub fn prop_nodes(&self, prop: u32) -> Vec<String> {
+        let n = unsafe { ffi::dl_collision_prop_node_count(self.0, prop) };
+        (0..n)
+            .map(|at| unsafe { std::ffi::CStr::from_ptr(ffi::dl_collision_prop_node(self.0, prop, at)) })
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// Puts a placeable's kinematic shapes under `node` (lower case) where the node now is, its pose in the model
+    /// given as a quaternion `turn` (x, y, z, w) and a place `at`: a kinematic actor follows its node's world matrix
+    /// on every node update (`ObjectNode::UpdateWorldTransform` 0x0055E9D0 -> `PhysicsActor::SetGlobalPose`
+    /// 0x0081E860; DAOLib dev/COLLISION.md section 2).
+    pub fn set_prop_node_pose(&mut self, prop: u32, node: &str, turn: [f32; 4], at: [f32; 3]) {
+        let Ok(node) = std::ffi::CString::new(node) else { return };
+        unsafe { ffi::dl_collision_prop_set_node_pose(self.0, prop, node.as_ptr(), turn.as_ptr(), at.as_ptr()) }
+    }
+
     /// Actual asset triangles; analytic boxes, spheres and capsules have no proxy triangles.
     pub fn triangle_count(&self) -> u64 {
         unsafe { ffi::dl_collision_triangle_count(self.0) }

@@ -170,78 +170,6 @@ fn placeable_looks(
     }
 }
 
-/// Where a state puts a placeable's shapes, in its own frame (#284): the shift its state's idle gives the model node
-/// its `.phy` shapes hang under, the idle's last translation (an offset from the node's rest one, turned by the rest
-/// turns above it), or none (zero) where the state has no idle, the shapes hang under nodes the idle moves differently, or the idle
-/// turns the node.
-///
-/// Haven's bricked doorway (appearance 50, plc_bdoor01_0, StateCnt_Door_Secret) is the case: its Open idle
-/// (plc_bdoor01_0.mvd.ani, animation 1010) holds PLC_BDoor01_M 2.85 m along its x, the wall slid aside into the
-/// masonry, and its Open walk patch (`<model>_50.pwk`'s state 1) is the closed one moved by the same 2.85 m; the box
-/// stays the wall's. INFERRED: that the engine's physics follows the node so. A placeable that is not a door keeps its
-/// `.phy` mask in every state (DAOLib dev/PLACEABLES.md, dev/COLLISION.md section 2), SetPlaceableState (0x0074F9D0)
-/// plays the transition and idle through the placeable's slot 0xB0 and touches no physics of its own, and what moves
-/// an actor after it is made (PhysicsActor::SetGlobalPose 0x0081E860, PhysicsObject::SetPosition 0x008393B0 and
-/// SetOrientation 0x00839470) was not found called; but the passage is open in vanilla and the patch says where the
-/// wall went. The slide's 1.47 s is not followed: the shapes go to the idle's place at the state's change.
-pub(crate) fn state_shift(install: &daolib_sys::Index, appearance: i32, state: i32) -> Vec3 {
-    let shift = || -> Option<Vec3> {
-        let (controller, tree) = controller_of(install, appearance)?;
-        let idle = animation_of(install, &controller, state, state)?;
-        let tree = if tree.ends_with(".anb") {
-            tree
-        } else {
-            format!("{tree}.anb")
-        };
-        let clip = crate::anim::read_clip(install, &install.anim_clip_in_tree(&tree, idle)?).ok()?;
-        let model = install
-            .table_cell("placeable_types.gda", appearance, "ModelName")
-            .ok()?
-            .text()?
-            .to_ascii_lowercase();
-        let shapes = daolib_sys::physics_shapes(&install.read(&format!("{model}.phy")).ok()?);
-        let nodes = daolib_sys::Model::parse(&install.read(&format!("{model}.mmh")).ok()?)
-            .ok()?
-            .nodes();
-        let mut shared: Option<Vec3> = None;
-        for shape in &shapes {
-            let name = shape.node.to_ascii_lowercase();
-            let index = nodes.iter().position(|n| n.name.to_ascii_lowercase() == name)?;
-            let node = &nodes[index];
-            let last = |rotation: bool| {
-                clip.channels
-                    .iter()
-                    .find(|c| c.node == name && c.is_rotation == rotation)
-                    .and_then(|c| c.keys.last())
-                    .map(|k| k.1)
-            };
-            // A turn of the node: not followed (none read so far in a state's idle of a placeable that is not a door).
-            if let Some(q) = last(true) {
-                let rest = Quat::from_array(node.rotation);
-                if Quat::from_array(q).dot(rest).abs() < 0.9999 {
-                    return None;
-                }
-            }
-            // A clip's translation is an offset from the node's rest one, as `anim::bevy_clip` adds it.
-            let offset = last(false).map_or(Vec3::ZERO, |t| Vec3::new(t[0], t[1], t[2]));
-            // Into the placeable's frame through the rest turns of the nodes above it.
-            let mut turn = Quat::IDENTITY;
-            let mut parent = node.parent;
-            while let Some(p) = parent {
-                turn = Quat::from_array(nodes[p].rotation) * turn;
-                parent = nodes[p].parent;
-            }
-            let offset = turn * offset;
-            match shared {
-                Some(s) if s.distance(offset) > 1e-4 => return None,
-                _ => shared = Some(offset),
-            }
-        }
-        shared
-    };
-    shift().unwrap_or(Vec3::ZERO)
-}
-
 /// A placeable's patches by its appearance (placeable_types' row), read once.
 fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<daolib_sys::WalkPatch>>> {
     let model = install
@@ -1307,10 +1235,12 @@ mod open_doorway_tests {
     use super::*;
     use crate::walkgrid::{Mover, WalkGrid};
 
-    /// Issue #284: Haven chantry's bricked doorway opened (state 1). Its Open idle holds the wall's node 2.85 m along the
-    /// placeable's x ([`state_shift`]), as its Open walk patch is the closed one moved so; with its box put there, the
-    /// hero's controller walks the grid's route from the nave through the doorway into Genitivi's room, to (-4.5, 12.5).
-    /// With the box left where the closed wall stands, it is held in the doorway.
+    /// Issue #284: Haven chantry's bricked doorway opened (state 1). Its Open idle (plc_bdoor01_0.mvd.ani) holds the
+    /// wall's node, PLC_BDoor01_M, 2.85 m along the placeable's x, as its Open walk patch is the closed one moved so. The
+    /// wall's box is kinematic (its cobj's MMHNodeCollisionObjType 1) and follows the node (#288, ground.rs
+    /// `kinematic_shapes`): with the node put there, the hero's controller walks the grid's route from the nave through
+    /// the doorway into Genitivi's room, to (-4.5, 12.5). With the node at rest, where the closed wall stands, it is held
+    /// in the doorway.
     #[test]
     fn the_opened_doorways_wall_slides_aside_and_the_hero_walks_through() {
         let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
@@ -1319,9 +1249,23 @@ mod open_doorway_tests {
         }
         let install =
             daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        assert!(state_shift(&install, 50, 0).length() < 1e-4);
-        let open = state_shift(&install, 50, 1);
-        assert!((open.length() - 2.85).abs() < 0.01 && open.z.abs() < 1e-3, "{open:?}");
+        // The wall's node at rest in the model: its own pose under its parents' (none moves it but the Open idle).
+        let nodes = daolib_sys::Model::parse(&install.read("plc_bdoor01_0.mmh").expect("mmh"))
+            .expect("model")
+            .nodes();
+        let index = nodes
+            .iter()
+            .position(|n| n.name.eq_ignore_ascii_case("PLC_BDoor01_M"))
+            .expect("the wall's node");
+        let mut rest = Transform::IDENTITY;
+        let mut at = Some(index);
+        while let Some(i) = at {
+            let n = &nodes[i];
+            rest = Transform::from_translation(Vec3::from_array(n.translation))
+                .with_rotation(Quat::from_array(n.rotation))
+                .mul_transform(rest);
+            at = n.parent;
+        }
         let area = crate::area::Area::read(&install, "urn110ar_chantry").expect("area");
         let placed = area
             .placeables
@@ -1342,11 +1286,20 @@ mod open_doorway_tests {
             route.points.last().is_some_and(|p| p.truncate().distance(to) < 0.05),
             "{route:?}"
         );
-        let walk = |shift: Vec3| {
+        let walk = |shift: f32| {
             let ground = crate::ground::Ground::read(&install, &area.layout).expect("ground");
             let (phy, mmh) = crate::ground::model_shapes(&install, "plc_bdoor01_0").expect("shapes");
-            let at = placed.at + turn * shift;
-            ground.add_placeable(1, &phy, &mmh, at.to_array(), turn.to_array(), true, false);
+            let prop = ground
+                .add_placeable(1, &phy, &mmh, placed.at.to_array(), turn.to_array(), true, false)
+                .expect("the wall's prop");
+            assert_eq!(
+                ground.prop_nodes(prop),
+                ["plc_bdoor01_m"],
+                "the wall's box is kinematic"
+            );
+            // The node slid along the placeable's x, as the Open idle holds it.
+            let node = Transform::from_translation(Vec3::X * shift).mul_transform(rest);
+            ground.set_node_pose(prop, "plc_bdoor01_m", node.rotation, node.translation);
             let capsule = paragon_script::Controller::new(1.8, 0.35);
             let mut slide = crate::ground::controller::Slide(0.0);
             let mut feet = [from.x, from.y, 0.0];
@@ -1367,9 +1320,9 @@ mod open_doorway_tests {
             }
             Vec2::new(feet[0], feet[1])
         };
-        let through = walk(open);
+        let through = walk(2.85);
         assert!(through.distance(to) < 0.05, "the wall slid aside: {through:?}");
-        let held = walk(Vec3::ZERO);
+        let held = walk(0.0);
         assert!(
             held.distance(to) > 1.0,
             "the wall where the closed one stands: {held:?}"

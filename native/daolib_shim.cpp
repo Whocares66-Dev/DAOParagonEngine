@@ -549,6 +549,18 @@ struct dl_collision
         // The groups mask written over every shape's (PhysicsActor::SetGroupsMask 0x0081E5F0, as a door's
         // CCPlaceable::SetCollisionBlocking 0x0074D350 writes it); 0 keeps each shape's own.
         std::uint32_t mask = 0;
+        // Where it is placed, and its kinematic shapes (cobj MMHNodeCollisionObjType 1): each one's solid, the node it
+        // hangs under (lower case) and its pose under that node, so that it follows the node as the node moves
+        // (dl_collision_prop_set_node_pose; DAOLib dev/COLLISION.md section 2).
+        core::collision::Pose placed;
+        struct Follower
+        {
+            std::size_t solid = 0;
+            std::string node;
+            core::collision::Pose inner;
+        };
+        std::vector<Follower> followers;
+        std::vector<std::string> nodes;
     };
     std::vector<Prop> props;
     size_t triangles = 0;
@@ -5879,11 +5891,24 @@ extern "C"
                                           : core::collision::ShapesOf(*parsed.file);
             const auto placed = PoseOf({turn[0], turn[1], turn[2], turn[3]}, {at[0], at[1], at[2]});
             dl_collision::Prop prop;
+            prop.placed = placed;
             for (const auto &shape : shapes)
             {
                 if (!PrimitiveKind(shape.kind))
                     continue;
                 const auto pose = core::collision::Compose(placed, core::collision::LocalPoseOf(shape));
+                if (hierarchy && shape.objectType == 1 && !shape.node.empty())
+                {
+                    // Its pose under its node: LocalPoseOf without the node's rest frame.
+                    auto bare = shape;
+                    bare.frame = core::collision::Pose{};
+                    auto node = Utf8(shape.node);
+                    std::ranges::transform(node, node.begin(),
+                                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                    if (std::ranges::find(prop.nodes, node) == prop.nodes.end())
+                        prop.nodes.push_back(node);
+                    prop.followers.push_back({prop.solids.size(), node, core::collision::LocalPoseOf(bare)});
+                }
                 prop.solids.push_back({shape.mask, shape.kind, shape.dimensions, shape.radius, shape.height, pose});
             }
             prop.meshes.Build();
@@ -5912,6 +5937,40 @@ extern "C"
             c->props[prop].mask = mask;
             c->controllerScene.reset();
         }
+    }
+
+    uint32_t dl_collision_prop_node_count(const dl_collision *c, uint32_t prop)
+    {
+        return prop < c->props.size() ? static_cast<uint32_t>(c->props[prop].nodes.size()) : 0;
+    }
+
+    const char *dl_collision_prop_node(const dl_collision *c, uint32_t prop, uint32_t at)
+    {
+        if (prop >= c->props.size() || at >= c->props[prop].nodes.size())
+            return "";
+        return c->props[prop].nodes[at].c_str();
+    }
+
+    void dl_collision_prop_set_node_pose(dl_collision *c, uint32_t prop, const char *node, const float turn[4],
+                                         const float at[3])
+    {
+        if (prop >= c->props.size() || node == nullptr)
+            return;
+        auto &p = c->props[prop];
+        const auto frame = core::collision::Compose(
+            p.placed, PoseOf({turn[0], turn[1], turn[2], turn[3]}, {at[0], at[1], at[2]}));
+        bool moved = false;
+        for (const auto &follower : p.followers)
+        {
+            if (follower.node != node)
+                continue;
+            p.solids[follower.solid].pose = core::collision::Compose(frame, follower.inner);
+            moved = true;
+        }
+        if (!moved)
+            return;
+        p.solidIndex = SolidIndex(p.solids);
+        c->controllerScene.reset();
     }
 
     uint32_t dl_collision_prop_own_mask(const dl_collision *c, uint32_t prop)

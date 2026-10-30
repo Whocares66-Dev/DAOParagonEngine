@@ -604,6 +604,19 @@ impl Ground {
         Some(prop)
     }
 
+    /// The model nodes a placeable's kinematic shapes hang under, lower case (`Collision::prop_nodes`).
+    pub fn prop_nodes(&self, prop: u32) -> Vec<String> {
+        self.0.collision.read().map(|c| c.prop_nodes(prop)).unwrap_or_default()
+    }
+
+    /// A placeable's kinematic shapes under `node` (lower case) put where the node now is in the model
+    /// (`Collision::set_prop_node_pose`).
+    pub fn set_node_pose(&self, prop: u32, node: &str, turn: Quat, at: Vec3) {
+        if let Ok(mut c) = self.0.collision.write() {
+            c.set_prop_node_pose(prop, node, turn.to_array(), at.to_array());
+        }
+    }
+
     /// `Combat::LineOfSight` (0x0067C750) to a placeable, from a point: the placeable branch's ray, `CCArea::LineOfSight`
     /// (0x0067C3F0) over the physics scene with mask 4 (placeables alone), from `from` to `to`. Read: the first thing
     /// the ray meets decides. A level shape (no prop) blocks; the target's own shape lets the sight through; so does
@@ -699,10 +712,9 @@ pub(crate) fn placeable_shapes(
     install: Res<crate::level::Install>,
     world: Res<crate::scripting::ScriptWorld>,
     ground: Option<Res<Ground>>,
-    mut added: Local<HashMap<u32, (u32, Shapes, Vec3)>>,
+    mut added: Local<HashMap<u32, (u32, Shapes)>>,
     mut models: Local<HashMap<(i32, String), Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
     mut doors: Local<HashMap<i32, bool>>,
-    mut shifts: Local<HashMap<(i32, i32), Vec3>>,
 ) {
     let Some(ground) = ground else { return };
     if ground.is_added() || ground.is_changed() {
@@ -753,31 +765,16 @@ pub(crate) fn placeable_shapes(
             is_door,
             crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true),
         );
-        // Where its state puts its shapes (`doors::state_shift`: a secret doorway's wall slid aside in its Open idle); a
-        // door's stay, its state switching their mask instead.
-        let shift = if is_door {
-            Vec3::ZERO
-        } else {
-            *shifts
-                .entry((o.appearance, state))
-                .or_insert_with(|| crate::doors::state_shift(&install.0, o.appearance, state))
-        };
+        // Where its state's animation puts a kinematic shape (a door's leaf, a secret doorway's sliding wall) is
+        // `kinematic_shapes`' to follow.
         match added.get(&id).copied() {
-            Some((_, was, at)) if was == shapes && at == shift => continue,
-            Some((prop, _, at)) if at == shift => {
+            Some((_, was)) if was == shapes => continue,
+            Some((prop, _)) => {
                 if let Ok(mut c) = ground.0.collision.write() {
                     apply_shapes(&mut c, prop, shapes);
                 }
-                added.insert(id, (prop, shapes, shift));
+                added.insert(id, (prop, shapes));
                 continue;
-            }
-            // Moved by its state: the shapes put in where it puts them, the old ones out.
-            Some((prop, _, _)) => {
-                if prop != u32::MAX
-                    && let Ok(mut c) = ground.0.collision.write()
-                {
-                    c.set_prop_enabled(prop, false);
-                }
             }
             None => {}
         }
@@ -804,19 +801,18 @@ pub(crate) fn placeable_shapes(
             .clone();
         let Some(phy) = phy else {
             // No shapes: it never blocks (dev/COLLISION.md section 2). Not asked again.
-            added.insert(id, (u32::MAX, Shapes::Own, shift));
+            added.insert(id, (u32::MAX, Shapes::Own));
             continue;
         };
         // Its facing about z, as GetFacing has it (0 along +y).
         let half = o.facing.to_radians() * 0.5;
         let turn = [0.0, 0.0, half.sin(), half.cos()];
         let blocks_sight = blocks_sight(&install.0, o.appearance);
-        let at = Vec3::from_array(o.position) + Quat::from_array(turn) * shift;
         match ground.add_placeable(
             id,
             &phy.0,
             &phy.1,
-            at.to_array(),
+            o.position,
             turn,
             shapes != Shapes::Off,
             blocks_sight,
@@ -825,9 +821,61 @@ pub(crate) fn placeable_shapes(
                 if let Ok(mut c) = ground.0.collision.write() {
                     apply_shapes(&mut c, prop, shapes);
                 }
-                added.insert(id, (prop, shapes, shift));
+                added.insert(id, (prop, shapes));
             }
-            None => _ = added.insert(id, (u32::MAX, Shapes::Own, shift)),
+            None => _ = added.insert(id, (u32::MAX, Shapes::Own)),
+        }
+    }
+}
+
+/// Each placeable's kinematic shapes (a `.phy` cobj's `MMHNodeCollisionObjType` 1: a door's leaf, Haven's sliding
+/// wall) where their model nodes now are. The engine sets a kinematic actor to its node's world matrix, scale divided
+/// out, on every node update (`ObjectNode::UpdateWorldTransform` 0x0055E9D0 -> `PhysicsActor::SetGlobalPose`
+/// 0x0081E860), and `Object::UpdateTransforms` (0x00548ED0) runs the node tree as its state's animation moves it
+/// (DAOLib dev/COLLISION.md section 2, "A kinematic actor follows its node"; #288). Here the drawn placeable's nodes of
+/// those names, posed by its state's clips (doors.rs `placeable_looks`), give their pose in the model (relative to the
+/// placeable's own place, as the shim composes it), sent when it moves: an open door's leaf no longer stands across its
+/// doorway for the cursor's ray.
+#[allow(clippy::type_complexity)]
+pub(crate) fn kinematic_shapes(
+    ground: Option<Res<Ground>>,
+    placeables: Query<(Entity, &crate::scripting::ScriptObject, &GlobalTransform), With<crate::doors::PlaceableRest>>,
+    children: Query<&Children>,
+    nodes: Query<(&Name, &GlobalTransform)>,
+    mut props: Local<HashMap<u32, Vec<String>>>,
+    mut sent: Local<HashMap<(u32, String), (Quat, Vec3)>>,
+) {
+    let Some(ground) = ground else { return };
+    if ground.is_added() || ground.is_changed() {
+        props.clear();
+        sent.clear();
+    }
+    let owned: HashMap<u32, u32> = match ground.0.owners.lock() {
+        Ok(owners) => owners.iter().map(|(&prop, &(owner, _))| (owner, prop)).collect(),
+        Err(_) => return,
+    };
+    for (entity, object, place) in &placeables {
+        let Some(&prop) = owned.get(&object.0) else { continue };
+        let names = props.entry(prop).or_insert_with(|| ground.prop_nodes(prop));
+        if names.is_empty() {
+            continue;
+        }
+        let from = place.affine().inverse();
+        for node in children.iter_descendants(entity) {
+            let Ok((name, at)) = nodes.get(node) else { continue };
+            let Some(key) = names.iter().find(|n| n.eq_ignore_ascii_case(name.as_str())) else {
+                continue;
+            };
+            let (_, turn, offset) = (from * at.affine()).to_scale_rotation_translation();
+            let entry = (prop, key.clone());
+            if sent
+                .get(&entry)
+                .is_some_and(|(t, o)| t.dot(turn).abs() > 0.999_999 && o.distance(offset) < 1e-4)
+            {
+                continue;
+            }
+            ground.set_node_pose(prop, key, turn, offset);
+            sent.insert(entry, (turn, offset));
         }
     }
 }

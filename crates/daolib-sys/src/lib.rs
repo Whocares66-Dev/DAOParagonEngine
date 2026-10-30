@@ -1238,6 +1238,15 @@ pub mod ffi {
         pub fn dl_collision_prop_enable(collision: *mut Collision, prop: u32, enabled: i32);
         pub fn dl_collision_prop_set_mask(collision: *mut Collision, prop: u32, mask: u32);
         pub fn dl_collision_prop_own_mask(collision: *const Collision, prop: u32) -> u32;
+        pub fn dl_collision_prop_node_count(collision: *const Collision, prop: u32) -> u32;
+        pub fn dl_collision_prop_node(collision: *const Collision, prop: u32, at: u32) -> *const c_char;
+        pub fn dl_collision_prop_set_node_pose(
+            collision: *mut Collision,
+            prop: u32,
+            node: *const c_char,
+            turn: *const f32,
+            at: *const f32,
+        );
         pub fn dl_collision_triangle_count(collision: *const Collision) -> u64;
         pub fn dl_collision_level_meets(collision: *const Collision, mask: u32) -> i32;
         pub fn dl_collision_cast(
