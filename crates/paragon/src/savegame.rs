@@ -1114,6 +1114,10 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     world.insert_resource(crate::scripting::ScriptWorld(crate::scripting::world_of_campaign(
         &game, &install,
     )));
+    // The old hero's head goes with it: the morph a loaded save held and the one creation made belong to the hero the
+    // teardown lets go, not to the new game's default_player (else creation's paperdoll after New Game wore the old hero's
+    // face, #301).
+    crate::character::embed_morph(Vec::new());
     world.insert_resource(crate::hud::Selected::default());
     world.insert_resource(crate::level::ShownArea::default());
     world.insert_resource(ModuleLoaded {
