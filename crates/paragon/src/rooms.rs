@@ -398,13 +398,22 @@ fn update_rooms(
     }
     vis.first = false;
     vis.engaged = true;
-    // The objects of a never-seen room are not drawn.
+    // The objects of a never-seen room are not drawn. A placeable with two RoomIDs (a door between rooms) stands in both:
+    // it is hidden only while neither has been seen, not by the one room its place casts into (inferred, #169: Castle
+    // Cousland's main hall door, cast into the unseen hall, was neither drawn nor clickable from the corridor).
     let mut hidden = HashSet::new();
+    let never = |room: i32| vis.state.get(&room) == Some(&NEVER_SEEN);
     for object in &objects {
-        if let Some(room) = ground.room_of(&script.0, object.0)
-            && vis.state.get(&room) == Some(&NEVER_SEEN)
-            && !paragon_script::party_members(&script.0).contains(&object.0)
-        {
+        let rooms = script
+            .0
+            .get(object.0)
+            .and_then(|o| Some((*o.state.get(ROOM_1)?, *o.state.get(ROOM_2)?)))
+            .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
+        let unseen = match rooms {
+            Some((a, b)) => never(a) && never(b),
+            None => ground.room_of(&script.0, object.0).is_some_and(never),
+        };
+        if unseen && !paragon_script::party_members(&script.0).contains(&object.0) {
             hidden.insert(object.0);
         }
     }
