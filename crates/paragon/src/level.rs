@@ -4058,6 +4058,22 @@ struct Drawing<'l, 'a, 'w, 's> {
     ambient: Vec3,
     fills_from: usize,
     root: Entity,
+    /// Clips being made on the pool, under handles reserved in `clips` and filled when the drawing ends (issue #93).
+    made_clips: Vec<(Handle<AnimationClip>, crate::pool::Waiting<AnimationClip>)>,
+}
+
+/// The clips made on the pool put into the assets when the drawing that asked for them ends, so that a load that returns
+/// has them all, as when they were made where they were asked for.
+impl Drop for Drawing<'_, '_, '_, '_> {
+    fn drop(&mut self) {
+        let _phase = daolib_sys::profile::phase("waiting for the pool's clips");
+        for (handle, waiting) in std::mem::take(&mut self.made_clips) {
+            match waiting.wait() {
+                Some(clip) => _ = self.clips.insert(handle.id(), clip),
+                None => warn!("a clip was not made"),
+            }
+        }
+    }
 }
 
 impl Drawing<'_, '_, '_, '_> {
@@ -4169,23 +4185,28 @@ impl Drawing<'_, '_, '_, '_> {
             return;
         }
         // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::rest_key).
+        // Made on the pool (a pure function of the clip, the rest and the clip's events file), under a handle reserved now.
+        let shared = self.loader.shared.clone();
         let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
             let clip = crate::anim::read_clip(install, &name).ok()?;
             self.idles
                 .entry((name.to_ascii_lowercase(), crate::anim::rest_key(&clip, &built.rest)))
                 .or_insert_with(|| {
-                    Some((
-                        self.clips.add({
+                    let handle = self.clips.reserve_handle();
+                    let (length, rest, install) = (clip.length, built.rest.clone(), shared.clone());
+                    let waiting = crate::pool::spawn(move || {
+                        daolib_sys::profile::on_pool(|| {
                             let mut c = {
                                 let _phase = daolib_sys::profile::phase("anim::bevy_clip");
-                                crate::anim::bevy_clip(&clip, &built.rest).0
+                                crate::anim::bevy_clip(&clip, &rest).0
                             };
                             let _phase = daolib_sys::profile::phase("creature_sound::add_events");
-                            crate::creature_sound::add_events(install, &name, &mut c);
+                            crate::creature_sound::add_events(&install, &name, &mut c);
                             c
-                        }),
-                        clip.length,
-                    ))
+                        })
+                    });
+                    self.made_clips.push((handle.clone(), waiting));
+                    Some((handle, length))
                 })
                 .clone()
         };
@@ -4616,6 +4637,7 @@ pub fn draw_made(
         ambient: light.ambient,
         fills_from,
         root,
+        made_clips: Vec::new(),
     };
     for (id, placed, creature, model) in made {
         let entity = if let Some(model) = model {
@@ -4798,6 +4820,7 @@ pub fn draw_figures(
         ambient: light.ambient,
         fills_from,
         root,
+        made_clips: Vec::new(),
     };
     for (entity, mut figure) in &mut figures {
         if figure.drawn {
@@ -5554,6 +5577,7 @@ pub fn spawn_area(
         ambient: light.ambient,
         fills_from,
         root,
+        made_clips: Vec::new(),
     };
     let (mut placeables, mut drawn) = (0, 0);
     // sf-objects: the inactive too, hidden (show_active), as creatures are: a script wakes them with
