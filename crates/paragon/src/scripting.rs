@@ -52,9 +52,13 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
         .and_then(|b| daolib_sys::Campaign::parse(&b).map_err(|e| e.to_string()));
     match campaign {
         Ok(campaign) => {
-            // The module's name (module +0x230, `CCModule::ForScript_GetName`), which the list scripts' runner compares with
-            // "Single Player" (0x006FBC58): this campaign's, Paragon's only one. Where +0x230 is set from was not read [I].
-            world.module_name = "Single Player".into();
+            // The module's name (module +0x230, `CCModule::ForScript_GetName`): the constructor's argument (CCModule 0x00604410
+            // assigns it at 0x006046DA), the load request's module name (its one caller, 0x006C7AB6), which the start menu's
+            // New Game gives as `LoadModule single player` (GuiFSCommand::LoadModule compares it with u"single player",
+            // 0x0051B97D). That the request carries LoadModule's argument unchanged is inferred [I]: character creation's
+            // backgrounds box, which vanilla shows, needs this name with its case (CharGen.as: `== "single player"`). The
+            // list scripts' runner compares it without case (0x006FBC58 → 0x004C0350).
+            world.module_name = "single player".into();
             let module = world.module();
             if let Some(m) = world.get_mut(module) {
                 m.script = campaign.script.clone();
