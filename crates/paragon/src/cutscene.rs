@@ -1406,6 +1406,7 @@ fn skip(
     mut input: ResMut<crate::dialogue::DialogueInput>,
     mut cutscenes: ResMut<Cutscenes>,
     mut sounds: MessageWriter<CutsceneSound>,
+    mut movies: ResMut<crate::video::Movies>,
 ) {
     let asked = std::mem::take(&mut cutscenes.skip);
     let Some(playing) = cutscenes.playing.as_mut() else {
@@ -1422,6 +1423,9 @@ fn skip(
         return;
     }
     keys.clear_just_pressed(KeyCode::Space);
+    if !line {
+        movies.skip_cut();
+    }
     if playing.seek_marker() {
         info!("cutscene {} skipped to {:.2} s", playing.name, playing.t);
     } else if line {

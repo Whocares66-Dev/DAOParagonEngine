@@ -90,6 +90,20 @@ impl Movies {
         self.queue.push_back(request);
     }
 
+    /// A cut's skip (`SkipCutsceneMessage`, 0x00691D60 -> 0x007CF2E0) resets its actions, which stops the movie of its APBM
+    /// that plays (0x007CE880), and a movie whose start the skip passes over is never started (DAOLib dev/CUTSCENES.md, "A
+    /// movie (.bik) as the engine plays it").
+    pub fn skip_cut(&mut self) {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|a| a.request.origin == Origin::Cutscene)
+        {
+            self.skip = true;
+        }
+        self.queue.retain(|r| r.origin != Origin::Cutscene);
+    }
+
     /// A movie plays or waits to.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub fn busy(&self) -> bool {
@@ -267,9 +281,15 @@ fn decode(mut video: Video, frames: SyncSender<Frame>, stream: Arc<Stream>, fail
     stream.done.store(true, Ordering::Relaxed);
 }
 
-/// Space or Escape while a movie plays skips it, the key taken from the game.
+/// Space or Escape while a movie plays skips it, the key taken from the game. Not a cut's movie: SkipMovieMessage is the
+/// input context of GameModeMovie alone (0x006DC130), and a cut plays its movie in cutscene mode, whose skip is the cut's
+/// (cutscene.rs), which stops the movie with it.
 fn keys(mut keys: ResMut<ButtonInput<KeyCode>>, mut movies: ResMut<Movies>) {
-    if movies.active.is_none() {
+    if movies
+        .active
+        .as_ref()
+        .is_none_or(|a| a.request.origin == Origin::Cutscene)
+    {
         return;
     }
     if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Escape) {
