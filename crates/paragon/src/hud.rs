@@ -13,7 +13,6 @@
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 
 /// The creature the player has selected, by its object.
 #[derive(Resource, Default)]
@@ -241,7 +240,7 @@ pub fn quickbar(
 pub fn pick(
     gui: Res<GuiTaken>,
     mouse: Res<ButtonInput<MouseButton>>,
-    window: Query<&Window, With<PrimaryWindow>>,
+    pointer: crate::controls::Pointer,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     creatures: crate::controls::Creatures,
     install: Res<crate::level::Install>,
@@ -259,13 +258,10 @@ pub fn pick(
     if gui.0 || !mouse.just_released(buttons.select) || drag.ended || gui.took_press(buttons.select) {
         return;
     }
-    let (Ok(window), Some((camera, eye))) = (window.single(), cameras.iter().find(|(c, _)| c.is_active)) else {
+    let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
         return;
     };
-    let Some(ray) = window
-        .cursor_position()
-        .and_then(|c| camera.viewport_to_world(eye, c).ok())
-    else {
+    let Some(ray) = pointer.position().and_then(|c| camera.viewport_to_world(eye, c).ok()) else {
         return;
     };
     let hero = paragon_script::controlled(&world.0);

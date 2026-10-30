@@ -97,7 +97,7 @@ fn act_button(
     gui: Res<crate::hud::GuiTaken>,
     mut orbit: ResMut<Orbit>,
     mut ground: ResMut<GroundClick>,
-    window: Query<&Window, With<PrimaryWindow>>,
+    pointer: Pointer,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     creatures: Creatures,
     usable: Query<(Entity, &ScriptObject), With<crate::interact::Usable>>,
@@ -133,10 +133,9 @@ fn act_button(
     if !acts {
         return;
     }
-    let (Ok(window), Some((camera, eye))) = (window.single(), cameras.iter().find(|(c, _)| c.is_active)) else {
+    let (Some(cursor), Some((camera, eye))) = (pointer.position(), cameras.iter().find(|(c, _)| c.is_active)) else {
         return;
     };
-    let Some(cursor) = window.cursor_position() else { return };
     let Ok(ray) = camera.viewport_to_world(eye, cursor) else {
         return;
     };
@@ -264,6 +263,26 @@ pub struct PickScene<'w, 's> {
     figures: Query<'w, 's, &'static crate::figure::HasFigure>,
     shapes: Query<'w, 's, &'static crate::camera_fade::BodyShapes>,
     globals: Query<'w, 's, &'static GlobalTransform>,
+}
+
+/// The pointer in the window's logical pixels: the remote control's when it has set one (a test's, which must not move
+/// the player's mouse, #311), else the window's.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct Pointer<'w, 's> {
+    window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    #[cfg(feature = "gui")]
+    remote: Option<Res<'w, crate::gui::GuiInput>>,
+}
+
+impl Pointer<'_, '_> {
+    pub fn position(&self) -> Option<Vec2> {
+        let window = self.window.single().ok()?;
+        #[cfg(feature = "gui")]
+        if let Some((x, y)) = self.remote.as_ref().and_then(|r| r.cursor) {
+            return Some(Vec2::new(x as f32, y as f32) / window.scale_factor());
+        }
+        window.cursor_position()
+    }
 }
 
 /// The creatures the pick looks at: entity, script object, place, visibility.
@@ -814,14 +833,14 @@ fn drag_box(
     keys: Res<ButtonInput<KeyCode>>,
     gui: Res<crate::hud::GuiTaken>,
     mut drag: ResMut<DragBox>,
-    window: Query<&Window, With<PrimaryWindow>>,
+    pointer: Pointer,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     creatures: Query<(&ScriptObject, &GlobalTransform)>,
     mut outline: Query<(&mut Node, &mut Visibility), With<DragOutline>>,
     mut world: ResMut<ScriptWorld>,
 ) {
     drag.ended = false;
-    let cursor = window.single().ok().and_then(Window::cursor_position);
+    let cursor = pointer.position();
     if mouse.just_pressed(buttons.select) && !gui.0 {
         *drag = DragBox {
             from: cursor,

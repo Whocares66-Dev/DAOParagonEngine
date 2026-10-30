@@ -1,6 +1,6 @@
 //! The player's hands through the remote control (`paragon/input`): keys, mouse buttons, the mouse's motion, the wheel
 //! and the pointer's place, written as the window's own input messages (KeyboardInput, MouseButtonInput, MouseMotion,
-//! MouseWheel) and the window's cursor, so Bevy's input systems make of them what they make of a player's: the camera,
+//! MouseWheel, CursorMoved) and a pointer of its own, so Bevy's input systems make of them what they make of a player's: the camera,
 //! the walk, the quickbar and the interface take them by the same path. A test or a helper drives the hero with the
 //! controls instead of around them.
 //!
@@ -19,7 +19,7 @@ use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWh
 use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
-use bevy::window::PrimaryWindow;
+use bevy::window::{CursorMoved, PrimaryWindow};
 use serde_json::{Value, json};
 
 /// What is still to be sent: timed releases and the rest of a spread motion.
@@ -160,9 +160,16 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         let (Some(x), Some(y)) = (f(0), f(1)) else {
             return Err(bad("cursor: [x, y]"));
         };
-        if let Some(mut w) = world.get_mut::<Window>(window) {
-            w.set_cursor_position(Some(Vec2::new(x, y)));
-        }
+        // A pointer of its own, not the window's: setting the window's moves the player's mouse (#311). The readers
+        // take it before the window's (controls.rs `Pointer`, gui.rs), Bevy's own from the message.
+        let scale = world.get::<Window>(window).map_or(1.0, Window::scale_factor);
+        world.init_resource::<crate::gui::GuiInput>();
+        world.resource_mut::<crate::gui::GuiInput>().cursor = Some((f64::from(x * scale), f64::from(y * scale)));
+        world.write_message(CursorMoved {
+            window,
+            position: Vec2::new(x, y),
+            delta: None,
+        });
         done.push(json!({ "cursor": [x, y] }));
     }
 
