@@ -230,7 +230,10 @@ fn original_saves(hero: &str, talks: &Talks) -> Vec<SaveEntry> {
     out
 }
 
-/// The player's characters: those of the profile and those the own saves are of, each with its newest save's details.
+/// The player's characters: those of the profile and those the own saves are of, each with its newest save's details,
+/// newest first: the engine's refresh (0x006CFB60) gathers each character folder's newest save over the four kinds
+/// (0x006CEFF0) and inserts each record before the first one older (0x006CEA00, the key at the record's +0x58), the
+/// folders in their listing's order.
 fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
     let mut names: Vec<String> = Vec::new();
     for characters in daolib_sys::save::characters_dirs() {
@@ -243,10 +246,11 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
     names.extend(own_saves(talks).into_iter().map(|e| e.hero).filter(|h| !h.is_empty()));
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    names
+    let mut heroes: Vec<(u64, HeroEntry)> = names
         .into_iter()
         .map(|name| {
             let newest = saves_of(&name, true, talks).into_iter().next();
+            let at = newest.as_ref().map_or(0, |e| e.at);
             let row_name = |table: i32, row: i32| -> String {
                 ["Name", "NameStrRef", "NameStrID"]
                     .into_iter()
@@ -266,7 +270,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
                     daolib_sys::save::Meta::parse(&std::fs::read(met).ok()?).ok()
                 })
                 .unwrap_or_default();
-            HeroEntry {
+            let hero = HeroEntry {
                 race: row_name(5, meta.race),
                 gender: if meta.gender == 2 { "Female" } else { "Male" }.into(),
                 background: row_name(210, meta.background),
@@ -278,9 +282,12 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
                 location: newest.as_ref().map(|e| e.area.clone()).unwrap_or_default(),
                 screenshot: newest.map(|e| e.screenshot).unwrap_or_default(),
                 name,
-            }
+            };
+            (at, hero)
         })
-        .collect()
+        .collect();
+    heroes.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    heroes.into_iter().map(|(_, h)| h).collect()
 }
 
 /// A character's saves, own and original, newest first (`all`: of every kind, as the load screens list them; the save
@@ -306,23 +313,25 @@ fn hero_name(world: &ScriptWorld) -> String {
         .unwrap_or_default()
 }
 
-/// The lists made again for the mode and character the screen is in (`RefreshHeroesMessage`, and what the load handler does to
-/// the list as the mode is set).
-pub fn refresh(tree: &crate::gui::SharedTree, world: &ScriptWorld, install: &daolib_sys::Index, talks: &Talks) {
+/// The lists made again (`RefreshHeroesMessage`, 0x006D0890 → 0x006CFB60, and the saves of the character chosen, 0x006D1160).
+/// `choose`: the character chosen again first, as setting the mode does (0x006D1A50 → 0x006CBF10) and as the start menu
+/// coming up does (GameModePregame's start, 0x0064CB50 → 0x006D0720): the first of the hero list, newest first, or the
+/// one played where there is a game.
+pub fn refresh(
+    tree: &crate::gui::SharedTree,
+    world: &ScriptWorld,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+    choose: bool,
+) {
     let mut t = tree.0.lock().unwrap();
-    if t.saves.hero.is_empty() {
-        t.saves.hero = hero_name(world);
-    }
     t.saves.heroes = heroes(install, talks);
-    // None played (the start menu's Load Game): the character of the newest save.
-    if t.saves.hero.is_empty() {
-        t.saves.hero = t
-            .saves
-            .heroes
-            .iter()
-            .max_by_key(|h| saves_of(&h.name, true, talks).first().map_or(0, |e| e.at))
-            .map(|h| h.name.clone())
-            .unwrap_or_default();
+    if choose {
+        t.saves.hero = if t.front_end == 0 {
+            t.saves.heroes.first().map(|h| h.name.clone()).unwrap_or_default()
+        } else {
+            hero_name(world)
+        };
     }
     let hero = t.saves.hero.clone();
     let mode = t.saves.mode;
@@ -376,19 +385,11 @@ pub fn message(
     match name {
         // 1 saves, 2 loads (the load screen keeps a character chosen; a save is of the one played).
         "SaveLoad.SetSaveLoadMode" => {
-            {
-                let mut t = tree.0.lock().unwrap();
-                t.saves.mode = n.first().copied().unwrap_or(0);
-                // In the start menu no game is played: the list's own choice (refresh).
-                t.saves.hero = if t.front_end == 0 {
-                    String::new()
-                } else {
-                    hero_name(world)
-                };
-            }
-            refresh(tree, world, install, talks);
+            let mode = n.first().copied().unwrap_or(0);
+            tree.0.lock().unwrap().saves.mode = mode;
+            refresh(tree, world, install, talks, matches!(mode, 1 | 2));
         }
-        "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks),
+        "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks, false),
         // The Saving scene's frame 12 (savescreen.gfx): the proxy's wait starts again (0x006CB370; saving.rs).
         "SaveLoad.SaveKeyFrame" => tree.0.lock().unwrap().saving_key_frame = true,
         "SaveLoad.SelectHero" => {
@@ -402,7 +403,7 @@ pub fn message(
                     t.saves.hero = h.name.clone();
                 }
             }
-            refresh(tree, world, install, talks);
+            refresh(tree, world, install, talks, false);
         }
         // `<slot> <kind>`: the save the entry stands for.
         "SaveLoad.LoadGame" => {
@@ -468,11 +469,7 @@ pub fn message(
             let hero = if in_game {
                 Some(hero_name(world))
             } else {
-                heroes
-                    .iter()
-                    .filter_map(|h| saves_of(h, true, talks).into_iter().next().map(|e| (e.at, h.clone())))
-                    .max_by_key(|(at, _)| *at)
-                    .map(|(_, h)| h)
+                heroes.first().cloned()
             };
             let saves = hero.as_deref().map(|h| saves_of(h, true, talks)).unwrap_or_default();
             match saves.first() {
@@ -629,7 +626,7 @@ fn refresh_world(world: &mut World) {
     let tree = world.resource::<crate::gui::SharedTree>().clone();
     let install = world.resource::<crate::level::Install>().0.clone();
     let talks = world.resource::<Talks>().clone();
-    refresh(&tree, world.resource::<ScriptWorld>(), &install, &talks);
+    refresh(&tree, world.resource::<ScriptWorld>(), &install, &talks, false);
 }
 
 /// A game loaded, by the load screen, the death screen's Load last save or the remote control (#159): every screen let go

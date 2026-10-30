@@ -51,9 +51,8 @@ pub(crate) fn tell(
             let mut t = tree.0.lock().unwrap();
             t.death_hint = hint;
             t.saves.mode = 2;
-            t.saves.hero.clear();
         }
-        crate::gui_saves::refresh(&tree, &world, &install.0, &talks);
+        crate::gui_saves::refresh(&tree, &world, &install.0, &talks, true);
         let t = tree.0.lock().unwrap();
         info!(
             "death screen: up ({}captured), hint {:?}, {} saves",

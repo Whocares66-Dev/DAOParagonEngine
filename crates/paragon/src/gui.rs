@@ -3579,9 +3579,10 @@ fn front_end(
         }
         t.front_end
     };
-    // The hero list, as the start menu comes up.
+    // The hero list, and its first character chosen, as the start menu comes up (GameModePregame's start, 0x0064CB50 →
+    // 0x006D0720).
     if front == 0 && !*listed {
-        crate::gui_saves::refresh(&tree, &world, &install.0, &talks);
+        crate::gui_saves::refresh(&tree, &world, &install.0, &talks, true);
     }
     *listed = front == 0;
 }
