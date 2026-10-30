@@ -1410,9 +1410,10 @@ impl Functions<'_> {
                 // script runs nothing, and its listeners are told after. A script not in the install
                 // runs nothing and the caller goes on (0x00658A77 returns 0; Functions::handle_event).
                 // The exe does not cut ".ncs" from sName: nothing in the handler strips an extension, so
-                // such a name loads as "x.ncs.ncs" and misses (NCS.md, "Where nothing strips, an extension
-                // fails"; how Resources::Find treats it is [I]); here it is cut, as for HandleEvent (a design
-                // allowance, not the exe's).
+                // such a name loads as "x.ncs.ncs" (the loader 0x00A2DC10 appends ".ncs") and Resources::Find
+                // (0x004D5BA0), lower-casing it and keying the type on its last three characters, finds the
+                // type and no source: nothing runs, silently (events.md and FILES.md, read 2026-10-29 by
+                // lib-agent-2). handle_event takes the name as given, so the same.
                 let e = self.pop_event(m)?;
                 let name = m.pop_string()?;
                 let caller = m.caller;

@@ -42,7 +42,10 @@ impl<'a> Functions<'a> {
 
     /// An event's handle, kept in the world.
     /// Runs a script on an event at once, for `caller` (HandleEvent, HandleEvent_String): the
-    /// script by its name, with or without its extension; empty runs nothing.
+    /// script by its name as given, the loader (0x00A2DC10) appending ".ncs" and `Resources::Find` (0x004D5BA0) lower-casing
+    /// it in ASCII and stripping nothing (DAOLib dev/FILES.md, "A name asked of `Resources::Find`", read 2026-10-29 by
+    /// lib-agent-2): a name with an extension misses ("x.ncs" is asked as "x.ncs.ncs"), so the commands that cut one
+    /// (HandleEvent, SetEventScript) cut it before. Empty runs nothing.
     ///
     /// A script the install does not have runs nothing and the caller goes on (#232: Denerim's
     /// `denar_core` hands its events to `zz_denar_core`, which ships nowhere). The exe's delivery
@@ -60,10 +63,9 @@ impl<'a> Functions<'a> {
             .scripts
             .as_deref_mut()
             .ok_or("HandleEvent with no scripts to run")?;
-        let stem = script_stem(name);
-        let Some(script) = scripts.load(stem) else {
+        let Some(script) = scripts.load(name) else {
             self.log
-                .push(format!("no script {stem} for event {} of {caller}", e.kind));
+                .push(format!("no script {name} for event {} of {caller}", e.kind));
             return Ok(());
         };
         let mut inner = Functions {
@@ -1389,6 +1391,44 @@ mod tests {
             ]
         );
         let log = handle_then_print(&mut world, &mut scripts, area, "");
+        assert_eq!(log, ["1001a_core".to_owned(), format!("{area:x}"), "after".to_owned()]);
+    }
+
+    /// #46: HandleEvent_String (133) cuts nothing from its name: the loader asks for "<name>.ncs", so "a_core.ncs" is
+    /// "a_core.ncs.ncs", which no source has, and nothing runs, with no error; "a_core" runs. HandleEvent (121) cuts
+    /// at the first '.' and runs it.
+    #[test]
+    fn handle_event_string_keeps_an_extension_and_misses() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let mut scripts = table(&["a_core"]);
+        let run = |world: &mut World, scripts: &mut Table, name: &str| {
+            let script = Script::assemble(
+                "caller",
+                vec![
+                    s(name),
+                    Op::Const(Value::Int(1001)),
+                    Op::Action { command: 106, args: 1 },
+                    Op::Action { command: 133, args: 2 },
+                    Op::Retn,
+                ],
+            );
+            let mut machine = Machine::default();
+            machine.caller = area;
+            let mut functions = Functions::new(world);
+            functions.scripts = Some(scripts);
+            machine.run(&Arc::new(script), &mut functions).unwrap();
+            functions.log
+        };
+        assert_eq!(
+            run(&mut world, &mut scripts, "a_core.ncs"),
+            [format!("no script a_core.ncs for event 1001 of {area}")]
+        );
+        assert_eq!(
+            run(&mut world, &mut scripts, "a_core"),
+            ["1001a_core".to_owned(), format!("{area:x}")]
+        );
+        let log = handle_then_print(&mut world, &mut scripts, area, "a_core.ncs");
         assert_eq!(log, ["1001a_core".to_owned(), format!("{area:x}"), "after".to_owned()]);
     }
 
