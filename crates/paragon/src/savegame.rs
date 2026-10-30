@@ -215,7 +215,7 @@ fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
     }
 }
 
-fn item_of(i: &SavedItem) -> paragon_script::SavedItem {
+fn item_of(i: &SavedItem, now: f64) -> paragon_script::SavedItem {
     paragon_script::SavedItem {
         id: i.id,
         resref: i.template.clone(),
@@ -239,6 +239,9 @@ fn item_of(i: &SavedItem) -> paragon_script::SavedItem {
             crafting_recipe: i.crafting_recipe,
             infinite: i.infinite,
         },
+        // The item loader's base (0x00758340 -> 0x00698ED0) reads SavegameEffectList back (0x0079F220 -> 0x00A64B10):
+        // the effects made with their saved ids and put in the record (0x00A64900), not applied (#318).
+        effects: i.effects.iter().map(|e| effect_of(e, now)).collect(),
     }
 }
 
@@ -393,13 +396,15 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             slot: item.position[0] as i32,
             set: item.position[1] as i32,
         };
-        paragon_script::restore_item(f, id, &item_of(item), holding);
+        let saved = item_of(item, f.world.now);
+        paragon_script::restore_item(f, id, &saved, holding);
     }
     // Made ammunition is never saved: the equipment's adds make it again.
     paragon_script::make_ammo(f, id);
     if !paragon_script::party_pool(f.world).contains(&id) && id != f.world.hero() {
         for item in c.backpack.iter().chain(&c.plot_items) {
-            paragon_script::restore_item(f, id, &item_of(item), Holding::Pack);
+            let saved = item_of(item, f.world.now);
+            paragon_script::restore_item(f, id, &saved, Holding::Pack);
         }
     }
     // Its commands and, for a party member, its tactics (the creature's restore, 0x006BE980, after its stats).
@@ -445,7 +450,8 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     }
     paragon_script::set_immortal(f.world, id, p.immortal.into());
     for item in &p.items {
-        paragon_script::restore_item(f, id, &item_of(item), Holding::Pack);
+        let saved = item_of(item, f.world.now);
+        paragon_script::restore_item(f, id, &saved, Holding::Pack);
     }
     crate::savecommand::restore_commands(
         f.world,
@@ -484,7 +490,8 @@ pub fn apply_store(f: &mut Functions<'_>, id: u32, s: &SavedStore) {
         }
     }
     for item in &s.items {
-        paragon_script::restore_item(f, id, &item_of(item), Holding::Pack);
+        let saved = item_of(item, f.world.now);
+        paragon_script::restore_item(f, id, &saved, Holding::Pack);
     }
     f.world.truncate_queue(queued);
 }
@@ -701,7 +708,8 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         // The recipes the party knows (the Inventory's +0x38, read by Inventory::Load 0x00740790 with the backpack).
         f.world.recipes.clone_from(&save.party.recipes);
         for item in save.party.backpack.iter().chain(&save.party.plot_items) {
-            paragon_script::restore_item(f, party, &item_of(item), Holding::Pack);
+            let saved = item_of(item, f.world.now);
+            paragon_script::restore_item(f, party, &saved, Holding::Pack);
         }
         // The quick bars, once the backpack their items are used from is back.
         for (id, c) in barred {

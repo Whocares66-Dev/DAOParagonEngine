@@ -1995,6 +1995,8 @@ pub struct SavedItem {
     pub value: i32,
     pub locals: Locals,
     pub props: ItemProps,
+    /// The item's effect record as saved (SavegameEffectList, #318), put back unapplied.
+    pub effects: Vec<crate::effects::EffectData>,
 }
 
 /// Where a restored item is.
@@ -2089,6 +2091,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     o.item = Some(data);
     o.script = t.script;
     o.locals = locals;
+    o.effects = saved.effects.clone();
     // The save's MaterialType goes through SetItemMaterialType (0x00758340), which sizes the slots, then its runes.
     f.fit_runes(id);
     f.restore_runes(id, &runes);
@@ -2127,6 +2130,12 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
             // The same on-equip works the weapon condition out again and moves the conditional passives with it
             // (`0x0071B970` at `0x006C18A8`, outside the creature +0xC58 test that keeps a restored creature's items'
             // stats off: properties.rs, `restore_passives`; #303).
+            // The on-equip's replay of the item's record (holder slot 5, 0x006C1859) outside the weapons' slots runs on a
+            // load's equip too: 0x006C16E0's +0xC58 test keeps only the stats (0x0071B3C0, 0x00759A40) off a restored
+            // creature, the replay is after it, before 0x0071B970 (#318).
+            if !WEAPON_SLOTS.contains(&slot) {
+                f.replay_item_effects(id);
+            }
             if set == active || !WEAPON_SLOTS.contains(&slot) {
                 f.recompute_weapon_style(owner);
                 f.weapons_changed(owner);

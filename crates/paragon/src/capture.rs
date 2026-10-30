@@ -188,7 +188,9 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         plot: i.plot,
         material: i.material,
         vars: vars_of(&o.locals),
-        effects: Vec::new(),
+        // The item's effect record (+0x158): the base writer 0x00697EE0 writes SavegameEffectList (16623) from the
+        // holder's slot 2 as a creature's (DAOLib dev/SAVE_WRITER.md; #318).
+        effects: effects_of(&o.effects, world.now),
     })
 }
 
@@ -1317,6 +1319,68 @@ mod tests {
             (s2.markup, s2.markdown, s2.gold, &s2.will_not_buy),
             (s.markup, s.markdown, s.gold, &s.will_not_buy)
         );
+    }
+
+    /// An item's effect record goes into the save and comes back (#318): a stored item's visual effect, captured,
+    /// written and read, restored under its id into the record and not applied; the same item restored worn outside
+    /// the weapons' slots has it replayed by the on-equip (holder slot 5, 0x006C1859).
+    #[test]
+    fn an_items_effect_record_round_trips() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut world, area);
+        let store = world.add(ObjectType::Store, "store_tst", "store_tst", area, [4.0, 5.0, 0.0]);
+        world.get_mut(store).unwrap().store = Some(paragon_script::StoreData::default());
+        let mut f = paragon_script::Functions::new(&mut world);
+        let boots = paragon_script::SavedItem {
+            resref: "gen_im_arm_boo".into(),
+            stack: 1,
+            ..Default::default()
+        };
+        let id = paragon_script::restore_item(&mut f, store, &boots, paragon_script::Holding::Pack).expect("item");
+        let visual = paragon_script::EffectData {
+            id: 900,
+            kind: 4,
+            duration_type: 3,
+            creator: id,
+            ints: vec![77],
+            ..Default::default()
+        };
+        world.get_mut(id).unwrap().effects.push(visual.clone());
+        let tree = savegame::SaveTree::default();
+        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        let saved = first.areas.iter().find(|a| a.tag == "tst100ar").unwrap().stores[0].items[0].clone();
+        assert_eq!(saved.effects.len(), 1);
+        assert_eq!((saved.effects[0].id, saved.effects[0].kind), (900, 4));
+
+        let path = std::env::temp_dir().join("paragon-capture-item-effects.json");
+        write(&first, &path).expect("write");
+        let read = read(&path).expect("read");
+        let _ = std::fs::remove_file(path);
+        let saved = read.areas.iter().find(|a| a.tag == "tst100ar").unwrap().stores[0].clone();
+
+        // Into a store: back in the record under its id, not applied.
+        let mut again = World::default();
+        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut again, area2);
+        let store2 = again.add(ObjectType::Store, "store_tst", "store_tst", area2, saved.position);
+        again.get_mut(store2).unwrap().store = Some(paragon_script::StoreData::default());
+        savegame::apply_store(&mut paragon_script::Functions::new(&mut again), store2, &saved);
+        let item = again.get(saved.items[0].id).expect("the item under its id");
+        assert_eq!(item.effects.len(), 1);
+        assert_eq!((item.effects[0].id, item.effects[0].ints.clone()), (900, vec![77]));
+        assert!(again.applied_visuals.is_empty());
+
+        // Worn in the boots' slot: the on-equip replays it.
+        let hero = again.hero();
+        let worn = paragon_script::SavedItem {
+            effects: vec![visual],
+            ..boots
+        };
+        let mut f = paragon_script::Functions::new(&mut again);
+        let w = paragon_script::restore_item(&mut f, hero, &worn, paragon_script::Holding::Slot { slot: 6, set: 0 })
+            .expect("worn");
+        assert_eq!(again.applied_visuals, [(w, 900, 77)]);
     }
 
     /// An area of a save of Paragon's from before stores were kept wrote their count: it reads as none.
