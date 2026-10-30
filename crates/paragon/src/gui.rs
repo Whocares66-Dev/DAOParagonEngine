@@ -3243,7 +3243,9 @@ fn make_chains(
         "level-up: {} abilities of type {kind} listed for {creature} (mode {mode})",
         views.len()
     );
-    tree.0.lock().unwrap().chains.insert(kind, views);
+    let mut t = tree.0.lock().unwrap();
+    t.chains.insert(kind, views);
+    t.chains_made = t.chains_made.wrapping_add(1);
 }
 
 /// The skills' or the spells' list for a creature, made now where that screen is up (gui_abilities.rs).

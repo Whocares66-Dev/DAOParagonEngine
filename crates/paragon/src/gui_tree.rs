@@ -521,6 +521,8 @@ pub struct Tree {
     pub closing: bool,
     /// The level-up's ability lists by type (1 talents, 2 spells, 3 skills), as `FindAbilityChains` made them.
     pub chains: HashMap<i32, Vec<ChainView>>,
+    /// How many times `FindAbilityChains` has made the lists: each making is a new list, whose members' observers are told.
+    pub chains_made: u32,
     /// The screen has been told (`FinishScene`) and its messages are to be taken before it is gone.
     pub finished: bool,
     /// Screens a mode's leave popped at once ([`crate::gui::pop_full_screens`]), each still to be told its `FinishScene` by its
@@ -1671,6 +1673,18 @@ impl Tree {
             m.weapon_set.hash(&mut h);
             m.auto_level.hash(&mut h);
             return Some(format!("{}#{:x}", m.id, h.finish()));
+        }
+        // A list member of the creation's and the level-up's pages (`CharGenCreature.Stats.SkillChains.<n>`, the token each
+        // BookAbilityIcon observes, which then reads its `.DisplayState` and the points left again): told when the list is
+        // made again, as the pages ask after each pick (AbilityScene.SendSelectionMessage's FindAbilityChains). INFERRED:
+        // that the engine's FindAbilityChains makes the list anew, so that every member's observer is told, as the
+        // engine's tree tells a parent of its children; `get` answers nothing for the member itself.
+        if let Some(tail) = path.strip_prefix("CharGenCreature.Stats.")
+            && let [list @ ("SkillChains" | "SpellChains" | "TalentChains"), n] =
+                tail.split('.').collect::<Vec<_>>().as_slice()
+        {
+            let c = self.chain(list, n.parse().ok()?)?;
+            return Some(format!("{}#{}#{}", c.entry.id, c.entry.state, self.chains_made));
         }
         self.get(path)
     }
