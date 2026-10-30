@@ -1192,13 +1192,18 @@ impl Functions<'_> {
             598 => {
                 // RemoveEffect (ScriptCommand::REMOVEEFFECT 0x00674590): a null effect does nothing, and one whose own
                 // duration type (+0x28) is 5 or 6, innate or death, is never removed (both skip to the free); else
-                // what matches its id (+0x20) goes.
+                // what matches its id (+0x20) goes, through the holder's 0x007A0C90 with its flag 0 (pushed at
+                // 0x00674635), which adds the matchers "duration type != 6, 5, 4" (0x00695400 negated,
+                // 0x007A0CA2-0x007A0D0C) on the holder's own effects, and skips an already invalid one (0x007A0A90):
+                // `removable`. So an equipped item's effect (4) stays, as when effect_death_h's
+                // Effects_RemoveAllEffects (core_h) walks GetEffects and removes each at death (#305).
                 let target = m.pop_object()?;
                 if let Some(e) = self.pop_effect_or_null(m)?
                     && e.duration_type != DURATION_INNATE
                     && e.duration_type != DURATION_DEATH
                 {
-                    self.remove_effect(target, e.id);
+                    let id = e.id;
+                    self.remove_effects_where(target, |held| held.id == id);
                 }
             }
             593 => {
@@ -2903,6 +2908,46 @@ mod tests {
             assert!(log.is_empty());
             assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
         }
+    }
+
+    /// RemoveEffect's holder walk (0x007A0C90 with flag 0) never takes an equipped item's effect (duration type 4),
+    /// whatever the handle says: the death's Effects_RemoveAllEffects, which removes each of GetEffects' copies, leaves
+    /// a dead hero its items' properties (#305); the permanent effect beside it goes.
+    #[test]
+    fn remove_effect_leaves_an_equipped_items_effect() {
+        let mut world = World::default();
+        let keeper = creature(&mut world, "keeper");
+        apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
+        let permanent = world.get(keeper).unwrap().effects[0].id;
+        let equipped = permanent + 100;
+        world.get_mut(keeper).unwrap().effects.push(EffectData {
+            id: equipped,
+            kind: TYPE_DAMAGE,
+            duration_type: DURATION_EQUIPPED,
+            ..EffectData::default()
+        });
+        for (id, duration_type) in [(equipped, DURATION_EQUIPPED), (permanent, 3)] {
+            let handle = Value::Engine(Engine {
+                kind: EFFECT,
+                id: world.keep(EngineData::Effect(EffectData {
+                    id,
+                    duration_type,
+                    ..EffectData::default()
+                })),
+            });
+            run_with(
+                &mut world,
+                keeper,
+                vec![
+                    Op::Const(handle),
+                    Op::Const(Value::Object(keeper)),
+                    Op::Action { command: 598, args: 2 },
+                    Op::Retn,
+                ],
+            );
+        }
+        let left: Vec<i32> = world.get(keeper).unwrap().effects.iter().map(|e| e.id).collect();
+        assert_eq!(left, [equipped]);
     }
 
     #[test]
