@@ -759,17 +759,72 @@ impl Functions<'_> {
                 .is_some_and(|c| (1..=c.num_tactics).contains(&index))
     }
 
-    /// Whether `SetTacticEntry` takes a tactic (0x006615F0, DAOLib
-    /// dev/script_commands/Party.md): the FollowerAI column non-zero at the condition's row of
-    /// TacticsConditions (137), at its ConditionBase's row of the base conditions (139), at the
-    /// target type's row of 140 and at the command type's of 141. The exe's further test of the
-    /// command against the creature's abilities and items (0x007B0040, its lists not read) is not
-    /// made. With no tables at hand every tactic is taken.
-    fn tactic_allowed(&self, t: &Tactic) -> bool {
+    /// Whether `SetTacticEntry` takes a tactic (0x006615F0, DAOLib dev/script_commands/Party.md, read 2026-10-29 by
+    /// lib-agent-2): the FollowerAI column non-zero at the condition's row of TacticsConditions (137), at its
+    /// ConditionBase's row of the base conditions (139), at the target type's row of 140 and at the command type's of
+    /// 141; then the validity test 0x007B0040 (`tactic_command_valid`), handed the exe's quirks: the base condition's
+    /// FollowerAI flag (1 on a write) where the list builders pass its row, the item -1 (0x0066179D), so the item test
+    /// never runs, and the ability parameter not compared. With no tables at hand every tactic is taken.
+    fn tactic_allowed(&self, o: u32, t: &Tactic) -> bool {
         let Some(d) = self.data else { return true };
-        let ai = |table: i32, row: i32| d.m2da_int(table, "FollowerAI", row, "").unwrap_or(0) != 0;
+        let ai = |table: i32, row: i32| d.m2da_int(table, "FollowerAI", row, "").unwrap_or(0);
         let base = d.m2da_int(137, "ConditionBase", t.condition, "").unwrap_or(0);
-        ai(137, t.condition) && ai(139, base) && ai(140, t.target_type) && ai(141, t.command)
+        let base_ai = ai(139, base);
+        ai(137, t.condition) != 0
+            && base_ai != 0
+            && ai(140, t.target_type) != 0
+            && ai(141, t.command) != 0
+            && self.tactic_command_valid(d, o, t.target_type, base_ai, t.command)
+    }
+
+    /// The tactics' validity test (0x007B0040 through `CommandsValid` 0x007AFE80, Party.md "The validity test"): the
+    /// command type's row (141) needs FollowerAI, and its ValidForTarget AND the target type's (140) Type non-zero; then
+    /// by its UseType: 0 valid; 4 valid when the creature's ability list is not empty, or with UseItem the party's
+    /// item list; 2 when its modal list is not empty; any other never. `base` is the base condition's row the abilities'
+    /// AOE filter reads (139 FilterAOE).
+    fn tactic_command_valid(&self, d: &dyn crate::game::Data, o: u32, target: i32, base: i32, command: i32) -> bool {
+        let int = |table: i32, column: &str, row: i32| d.m2da_int(table, column, row, "").unwrap_or(0);
+        if int(141, "FollowerAI", command) == 0 || int(141, "ValidForTarget", command) & int(140, "Type", target) == 0 {
+            return false;
+        }
+        let ability = |a: i32, column: &str| int(1, column, a);
+        // The creature's talents, spells and skills (stats +0x150, +0x160, +0x170; not +0x180's item abilities),
+        // by UseType and ShowIntactics: 0x007AED50 for 4, whose TargetType test (0x007AC000's 1, 2 or 4 against 7)
+        // every target passes, and AOE_Type when the base condition filters; 0x007AEF50 for 2, the mode's state not
+        // tested.
+        let abilities = |use_type: i32, filter: bool| {
+            self.world.get(o).is_some_and(|c| {
+                c.abilities
+                    .talents_spells_skills(|a| d.m2da_int(1, "AbilityType", a, ""))
+                    .into_iter()
+                    .any(|a| {
+                        ability(a, "UseType") == use_type
+                            && ability(a, "ShowIntactics") != 0
+                            && (!filter || ability(a, "AOE_Type") != 0)
+                    })
+            })
+        };
+        match int(141, "UseType", command) {
+            0 => true,
+            4 if int(141, "UseItem", command) != 0 => {
+                // 0x007AF6C0: the party inventory's items (party +0x20C; [I] that it walks the backpack without the
+                // equipped items, Party.md) whose ability (item +0x660) shows in tactics and has the target type's
+                // bit (0x007AC000: Self 1, Enemy 4, any other 2) in its TargetType.
+                let bit = match target {
+                    1 => 1,
+                    3 => 4,
+                    _ => 2,
+                };
+                self.world.backpack(self.world.party()).iter().any(|&i| {
+                    self.world.get(i).and_then(|i| i.item.as_ref()).is_some_and(|i| {
+                        ability(i.ability, "ShowIntactics") != 0 && ability(i.ability, "TargetType") & bit != 0
+                    })
+                })
+            }
+            4 => abilities(4, int(139, "FilterAOE", base) != 0),
+            2 => abilities(2, false),
+            _ => false,
+        }
     }
 
     /// Whether a creature perceives a hostile, living one.
@@ -1308,8 +1363,8 @@ impl Functions<'_> {
             }
             319 => {
                 // SetTacticEntry (0x006615F0, Party.md): the index counted from 1, within the
-                // creature's number of tactics; a tactic its tables refuse (tactic_allowed) is
-                // silently not set. The preset is not marked changed. Only +0x58, +0x68, +0x88, +0xA8
+                // creature's number of tactics; a tactic its tables or the validity test refuse
+                // (tactic_allowed) is silently not set, and nothing is pushed either way. The preset is not marked changed. Only +0x58, +0x68, +0x88, +0xA8
                 // and +0xB8 are written: the row's objects, its item and the item's strings stay.
                 let o = m.pop_object()?;
                 let index = m.pop_int()?;
@@ -1322,7 +1377,7 @@ impl Functions<'_> {
                     ..Tactic::default()
                 };
                 if self.has_tactic(o, index)
-                    && self.tactic_allowed(&t)
+                    && self.tactic_allowed(o, &t)
                     && let Some(c) = self.tactics_mut(o)
                 {
                     let e = c.tactics.entry(index).or_default();
@@ -2409,6 +2464,115 @@ pub(crate) mod tests {
         // Outside the pool: no tactics to refresh.
         let other = creature(&mut w);
         assert!(!refresh_tactic_items(&mut w, other));
+    }
+
+    /// The tactics tables as the shipped ones have the rows the test uses (137, 139, 140, 141), and abi_base: 50 a
+    /// talent of UseType 4 shown in tactics with no AOE_Type, 51 a mode (UseType 2) shown, 52 a talent not shown, 60 an
+    /// item's ability for an enemy (TargetType 4) shown.
+    struct TacticRows;
+
+    impl crate::game::Data for TacticRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            let cells: &[(&str, i32)] = match (table, row) {
+                // Conditions: 10 under base 1 (AI Status), 20 under base 4 (Clustered, FilterAOE), 30 not for the AI.
+                (137, 10) => &[("FollowerAI", 1), ("ConditionBase", 1)],
+                (137, 20) => &[("FollowerAI", 1), ("ConditionBase", 4)],
+                (137, 30) => &[("FollowerAI", 0), ("ConditionBase", 1)],
+                (139, 1) => &[("FollowerAI", 1), ("FilterAOE", 0)],
+                (139, 4) => &[("FollowerAI", 1), ("FilterAOE", 1)],
+                // Target types: Self 1, Ally 2, Enemy 3.
+                (140, 1) => &[("FollowerAI", 1), ("Type", 1)],
+                (140, 2) => &[("FollowerAI", 1), ("Type", 2)],
+                (140, 3) => &[("FollowerAI", 1), ("Type", 4)],
+                // Commands: Attack 2, Use Ability 4, Activate Mode 5, Use Item 7, Use Placeable 8, 19 a UseType 3.
+                (141, 2) => &[("FollowerAI", 1), ("ValidForTarget", 68)],
+                (141, 4) => &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 4)],
+                (141, 5) => &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 2)],
+                (141, 7) => &[
+                    ("FollowerAI", 1),
+                    ("ValidForTarget", 262_143),
+                    ("UseType", 4),
+                    ("UseItem", 1),
+                ],
+                (141, 8) => &[("FollowerAI", 0), ("ValidForTarget", 8)],
+                (141, 19) => &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 3)],
+                (1, 50) => &[("AbilityType", 1), ("UseType", 4), ("ShowIntactics", 1)],
+                (1, 51) => &[("AbilityType", 1), ("UseType", 2), ("ShowIntactics", 1)],
+                (1, 52) => &[("AbilityType", 1), ("UseType", 4)],
+                (1, 60) => &[
+                    ("AbilityType", 4),
+                    ("UseType", 4),
+                    ("ShowIntactics", 1),
+                    ("TargetType", 4),
+                ],
+                _ => return None,
+            };
+            Some(cells.iter().find(|c| c.0 == column).map_or(0, |c| c.1))
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// #37: SetTacticEntry's validity test (0x007B0040 through 0x007AFE80, DAOLib dev/script_commands/Party.md, read
+    /// 2026-10-29): FollowerAI on the four rows, ValidForTarget against the target's Type, the UseType's list; the
+    /// abilities' AOE filter never on (the base condition's FollowerAI flag passed for its row) and the ability
+    /// parameter not compared; the item list tests the target type's bit.
+    #[test]
+    fn set_tactic_entry_validity() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.get_mut(c).unwrap().state.insert("follower_state", 2);
+        call(&mut w, c, 773, &[O(c), I(1), I(0)]);
+        // SetTacticEntry(c, 1, on, target, condition, command, param) with the tables; the row's command after.
+        let set = |w: &mut World, target: i32, condition: i32, command: i32, param: i32| {
+            w.get_mut(c).unwrap().creature.tactics.remove(&1);
+            let args = [O(c), I(1), I(1), I(target), I(condition), I(command), I(param)];
+            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action { command: 319, args: 7 });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            let mut f = Functions::new(w);
+            f.data = Some(&TacticRows);
+            machine.run(&script, &mut f).unwrap();
+            assert!(machine.stack().is_empty(), "SetTacticEntry pushes nothing");
+            w.get(c).unwrap().creature.tactics.get(&1).map_or(0, |t| t.command)
+        };
+        // Attack: an Enemy target only (68 & 4); Self (1) and Ally (2) refused.
+        assert_eq!(set(&mut w, 3, 10, 2, 0), 2);
+        assert_eq!(set(&mut w, 1, 10, 2, 0), 0);
+        assert_eq!(set(&mut w, 2, 10, 2, 0), 0);
+        // A condition, a command without FollowerAI, an unknown target type, a UseType 3: refused.
+        assert_eq!(set(&mut w, 3, 30, 2, 0), 0);
+        assert_eq!(set(&mut w, 4, 10, 8, 0), 0);
+        assert_eq!(set(&mut w, 9, 10, 2, 0), 0);
+        assert_eq!(set(&mut w, 3, 10, 19, 0), 0);
+        // Use Ability with no ability, or only one not shown in tactics: refused.
+        assert_eq!(set(&mut w, 1, 10, 4, 50), 0);
+        w.get_mut(c).unwrap().abilities.insert(52);
+        assert_eq!(set(&mut w, 1, 10, 4, 52), 0);
+        // One shown: taken, whatever the parameter (not compared) and whatever the base condition's FilterAOE
+        // (condition 20's base 4 filters, but the flag 1 is passed: row 1 has no filter).
+        w.get_mut(c).unwrap().abilities.insert(50);
+        assert_eq!(set(&mut w, 1, 10, 4, 999), 4);
+        assert_eq!(set(&mut w, 3, 20, 4, 50), 4);
+        // A mode: with no mode refused, with one taken.
+        assert_eq!(set(&mut w, 1, 10, 5, 0), 0);
+        w.get_mut(c).unwrap().abilities.insert(51);
+        assert_eq!(set(&mut w, 1, 10, 5, 0), 5);
+        // Use Item: the party's inventory holds an enemy-target item; taken for Enemy, refused for Self.
+        assert_eq!(set(&mut w, 3, 10, 7, -1), 0);
+        let party = w.party();
+        let i = item(&mut w, c, true);
+        w.get_mut(c).unwrap().inventory.retain(|&x| x != i);
+        w.get_mut(party).unwrap().inventory.push(i);
+        w.get_mut(i).unwrap().item.as_mut().unwrap().ability = 60;
+        assert_eq!(set(&mut w, 3, 10, 7, -1), 7);
+        assert_eq!(set(&mut w, 1, 10, 7, -1), 0);
     }
 
     fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
