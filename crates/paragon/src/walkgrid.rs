@@ -72,18 +72,63 @@ const STEP_HEIGHT: f32 = 0.5;
 
 /// A mover as the pathfinder sees it: its personal space (apr_base's PerSpace, the exe's vslot 0x9C; IsFree
 /// reads `size * 0.5` as the radius), and its class byte (`creature+0xC90 != 0`, the ghost flag), which says whose
-/// creature stamps it minds: kind 5 for class 1 (ghosts see only ghosts), kind 6 for class 0 (everyone else).
+/// creature stamps it minds: kind 5 for class 1 (ghosts see only ghosts), kind 6 for class 0 (everyone else); and the
+/// search's time limit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mover {
     pub size: f32,
     pub class: u8,
+    /// The limit of every A* call of the search (the second level's, the first level's, each fine leg's), in expansions.
+    /// The engine's is time: the search object's +0xD0, which RequestPath sets to 0.003 s, doubled for a creature whose
+    /// AI level is over 3 (0x0073EDEA, the float 0xB1B7E0); each call restarts the stopwatch (+0xCC) and, after each
+    /// neighbour, stops when the limit is below the time elapsed (0x00A53440, 0x00A555B0): a coarse level then has no
+    /// route (5), a fine leg has failed (path +0x48 one more; two in a row give up, 1). DAOLib dev/PATHFINDING.md section
+    /// 11. Paragon's search runs faster than the engine's, so the same clock here gives up far later than vanilla's and
+    /// by the machine's load (#300: vanilla's hero gives up at Fort Drakon's locked door, where a search that does not
+    /// found the way round through shut doors and looped on one); the count of the call's expansions (the heap's pops,
+    /// its +0x38) stands for the time, the cap measured against vanilla's ([`EXPANSIONS_IN_3_MS`], inferred), taken
+    /// after each neighbour as the engine's clock is. None is no limit: the stand-in mover's and the tests'.
+    pub budget: Option<u32>,
 }
 
 impl Default for Mover {
     /// Stand-in size, for a walk with no creature to give its own (`crate::scripting::mover_of` does): a click's path in a
     /// level shown without scripts, the formation's spots and a safe place a script asks (their callbacks carry no creature).
     fn default() -> Self {
-        Self { size: 0.5, class: 0 }
+        Self {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        }
+    }
+}
+
+/// What an A* call of the engine's expands in its 3 ms (RequestPath's limit, 0x0073EDEA), in Paragon's expansions:
+/// measured against 650 of vanilla's searches on Fort Drakon's second floor (#300; Eluvian's `geometry walk` from
+/// five creatures and the hero, the same pairs bisected in Paragon on the floor's save). Every search vanilla finished
+/// needs at most 537 here; the one vanilla gave up on for its time (the hero's leg into the locked door,
+/// cli210ip_door_blocked) needs 7258. Any cap between reproduces them all; this one is near their geometric middle
+/// (inferred: the count stands for the time, and one floor's searches for every area's). Twice this over AI level 3.
+pub const EXPANSIONS_IN_3_MS: u32 = 2000;
+
+/// An A* call's stopwatch ([`Mover::budget`]), in expansions: out once the call has expanded more than its limit.
+struct Stopwatch {
+    expanded: u32,
+    limit: Option<u32>,
+}
+
+impl Stopwatch {
+    fn start(limit: Option<u32>) -> Self {
+        Self { expanded: 0, limit }
+    }
+
+    /// A node popped and expanded (the heap's pop, 0x00A55160, counts at +0x38).
+    fn expand(&mut self) {
+        self.expanded += 1;
+    }
+
+    fn out(&self) -> bool {
+        self.limit.is_some_and(|limit| self.expanded > limit)
     }
 }
 
@@ -958,7 +1003,9 @@ impl WalkGrid {
         });
         let mut best = (start_guess, start);
         let mut reached = false;
-        while let Some(top) = open.pop() {
+        let mut clock = Stopwatch::start(m.budget);
+        'search: while let Some(top) = open.pop() {
+            clock.expand();
             let (r, c) = ((top.key as i32) / self.columns, (top.key as i32) % self.columns);
             if (r, c) == goal {
                 reached = true;
@@ -969,42 +1016,49 @@ impl WalkGrid {
             // (x+1, y), (x-1, y), (x, y+1), (x, y-1), then (x-1, y-1), (x+1, y-1), (x-1, y+1), (x+1, y+1). A cell here is
             // (row, column) with the row along y.
             for (dr, dc) in [(0, 1), (0, -1), (1, 0), (-1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)] {
-                let (nr, nc) = (r + dr, c + dc);
-                if !self.step_ok((r, c), (nr, nc), m, penalties) {
-                    continue;
-                }
-                let next = at(nr, nc);
-                let state = open.state(next);
-                if state == HeapState::Closed {
-                    continue;
-                }
-                let step = ((3 * dc + dr + 4) & 15) as u8;
-                let cost = here + self.step_cost((nr, nc), dr != 0 && dc != 0, m, penalties, goal);
-                // The push (0x00A552E0) adds the turn's 1.0; the relaxation of an open node (0x00A55480) does not, and
-                // acts only where the node's stored g (times 0.5) is strictly greater than that sum.
-                let low = if state == HeapState::Open {
-                    let Some(low) = relaxed_g2(g2[next], cost) else {
-                        continue;
-                    };
-                    low
-                } else {
-                    pushed_g2(cost, step != code[top.key] && step != 0 && code[top.key] != 0)
-                };
-                (g2[next], code[next], came[next]) = (low, step, top.key as u32);
-                let h = guess(nr, nc);
-                let item = HeapItem {
-                    f: 0.5 * f32::from(low + half(h)),
-                    g: 0.5 * f32::from(low),
-                    key: next,
-                };
-                if state == HeapState::Open {
-                    open.relax(item);
-                } else {
-                    open.push(item);
-                    // The kept node, replaced on a push only by a strictly smaller heuristic (0x00A55452-0x00A55465).
-                    if h < best.0 {
-                        best = (h, (nr, nc));
+                'neighbour: {
+                    let (nr, nc) = (r + dr, c + dc);
+                    if !self.step_ok((r, c), (nr, nc), m, penalties) {
+                        break 'neighbour;
                     }
+                    let next = at(nr, nc);
+                    let state = open.state(next);
+                    if state == HeapState::Closed {
+                        break 'neighbour;
+                    }
+                    let step = ((3 * dc + dr + 4) & 15) as u8;
+                    let cost = here + self.step_cost((nr, nc), dr != 0 && dc != 0, m, penalties, goal);
+                    // The push (0x00A552E0) adds the turn's 1.0; the relaxation of an open node (0x00A55480) does not, and
+                    // acts only where the node's stored g (times 0.5) is strictly greater than that sum.
+                    let low = if state == HeapState::Open {
+                        let Some(low) = relaxed_g2(g2[next], cost) else {
+                            break 'neighbour;
+                        };
+                        low
+                    } else {
+                        pushed_g2(cost, step != code[top.key] && step != 0 && code[top.key] != 0)
+                    };
+                    (g2[next], code[next], came[next]) = (low, step, top.key as u32);
+                    let h = guess(nr, nc);
+                    let item = HeapItem {
+                        f: 0.5 * f32::from(low + half(h)),
+                        g: 0.5 * f32::from(low),
+                        key: next,
+                    };
+                    if state == HeapState::Open {
+                        open.relax(item);
+                    } else {
+                        open.push(item);
+                        // The kept node, replaced on a push only by a strictly smaller heuristic (0x00A55452-0x00A55465).
+                        if h < best.0 {
+                            best = (h, (nr, nc));
+                        }
+                    }
+                }
+                // After each neighbour the environment's slot +0x10 asks the stopwatch (0x00A555B0): out of time, the
+                // leg fails at the node it kept.
+                if clock.out() {
+                    break 'search;
                 }
             }
         }
@@ -1191,6 +1245,7 @@ impl WalkGrid {
             },
             |n| Self::octile(place(n), goal, std::f32::consts::SQRT_2),
             SUPER_WEIGHT,
+            m.budget,
         )
     }
 
@@ -1276,6 +1331,7 @@ impl WalkGrid {
             },
             |n| Self::octile(place(n), to_cell, std::f32::consts::SQRT_2),
             1.0,
+            m.budget,
         )
     }
 
@@ -1805,7 +1861,10 @@ fn coarse_astar(
     step: impl Fn((u32, u8), (u32, u8)) -> f32,
     guess: impl Fn((u32, u8)) -> f32,
     weight: f32,
+    budget: Option<u32>,
 ) -> Option<Vec<(u32, u8)>> {
+    // The call's stopwatch (0x00A53440): out of time, the level has no route (5).
+    let mut clock = Stopwatch::start(budget);
     // Records by node: a dense key for the heap.
     let mut keys: HashMap<(u32, u8), usize> = HashMap::new();
     let mut nodes: Vec<(u32, u8)> = vec![from];
@@ -1819,6 +1878,7 @@ fn coarse_astar(
         key: 0,
     });
     while let Some(top) = open.pop() {
+        clock.expand();
         let node = nodes[top.key];
         if node == to {
             let mut route = vec![node];
@@ -1840,20 +1900,23 @@ fn coarse_astar(
                 nodes.len() - 1
             });
             let state = open.state(key);
-            if state == HeapState::Closed || (state == HeapState::Open && g_next >= cost[key]) {
-                continue;
+            if state != HeapState::Closed && !(state == HeapState::Open && g_next >= cost[key]) {
+                cost[key] = g_next;
+                parent[key] = Some(top.key);
+                let item = HeapItem {
+                    f: g_next + weight * guess(next),
+                    g: g_next,
+                    key,
+                };
+                if state == HeapState::Open {
+                    open.relax(item);
+                } else {
+                    open.push(item);
+                }
             }
-            cost[key] = g_next;
-            parent[key] = Some(top.key);
-            let item = HeapItem {
-                f: g_next + weight * guess(next),
-                g: g_next,
-                key,
-            };
-            if state == HeapState::Open {
-                open.relax(item);
-            } else {
-                open.push(item);
+            // After each neighbour, the stopwatch.
+            if clock.out() {
+                return None;
             }
         }
     }
@@ -2047,7 +2110,11 @@ pub(crate) mod tests {
     /// WalkLine's radius is the controller's +4, the stamp radius max(0.6 x PersonalSpace, 0.1) (0x00A62730).
     #[test]
     fn the_walk_lines_radius_is_the_stamp_radius() {
-        let m = |size: f32| Mover { size, class: 0 };
+        let m = |size: f32| Mover {
+            size,
+            class: 0,
+            budget: None,
+        };
         assert!((m(0.5).stamp_radius() - 0.3).abs() < 1e-6);
         assert!((m(0.0).stamp_radius() - 0.1).abs() < 1e-6);
     }
@@ -2346,6 +2413,30 @@ pub(crate) mod tests {
         assert_eq!(found.cells.last(), Some(&(2, 23)));
     }
 
+    /// RequestPath's time limit (#300): each A* call stops when its stopwatch runs out. Spent at once, the coarse level
+    /// has no route (the answer 5) and a fine leg falls short at the node it kept; with no limit both go to the goal.
+    #[test]
+    fn a_search_out_of_time_gives_up() {
+        let spent = Mover {
+            budget: Some(0),
+            ..Mover::default()
+        };
+        let g = row_of_blocks();
+        assert!(g.search_route((2, 1), (2, 23), spent).is_none());
+        assert!(
+            g.search_route((2, 1), (2, 23), Mover::default())
+                .is_some_and(|f| f.complete)
+        );
+        // A grid of no coarse level: the one fine leg.
+        let flat = make(vec![0u8; 625], 25);
+        let short = flat.search_route((2, 1), (2, 23), spent).expect("a search");
+        assert!(!short.complete && short.barred.is_none());
+        assert!(
+            flat.search_route((2, 1), (2, 23), Mover::default())
+                .is_some_and(|f| f.complete)
+        );
+    }
+
     #[test]
     fn two_stretches_in_a_row_that_fall_short_end_the_search_where_the_second_kept_node_is() {
         let mut g = row_of_blocks();
@@ -2433,8 +2524,16 @@ pub(crate) mod tests {
     fn the_straight_walk_minds_class_stamps_counters_and_height() {
         let mut g = make(vec![0u8; 100], 10);
         let (a, b) = (g.centre(5, 1).truncate(), g.centre(5, 8).truncate());
-        let class0 = Mover { size: 0.5, class: 0 };
-        let class1 = Mover { size: 0.5, class: 1 };
+        let class0 = Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
+        let class1 = Mover {
+            size: 0.5,
+            class: 1,
+            budget: None,
+        };
         assert!(g.direct(a, b, class0));
         // A stamp of 6 on the line: minded by class 0, not by class 1; 5 the other way.
         g.set_kind(5, 4, 6);
@@ -2456,7 +2555,15 @@ pub(crate) mod tests {
         g.set_kind(5, 6, 7);
         g.set_kind(6, 4, 7);
         assert!(g.direct(spot, near, class0));
-        assert!(!g.direct(spot, near, Mover { size: 0.8, class: 0 }));
+        assert!(!g.direct(
+            spot,
+            near,
+            Mover {
+                size: 0.8,
+                class: 0,
+                budget: None
+            }
+        ));
         for r in 4..7 {
             for c in 3..8 {
                 g.set_kind(r, c, 0);
@@ -2480,7 +2587,11 @@ pub(crate) mod tests {
 
     #[test]
     fn the_straight_walk_refuses_walls_on_one_side_and_passes_between_walls_and_in_the_open() {
-        let class0 = Mover { size: 0.5, class: 0 };
+        let class0 = Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
         let line = |g: &WalkGrid| g.direct(g.centre(5, 1).truncate(), g.centre(5, 8).truncate(), class0);
         let mut g = make(vec![0u8; 100], 10);
         assert!(line(&g));
@@ -2502,7 +2613,11 @@ pub(crate) mod tests {
     #[test]
     fn a_sample_cell_is_trunc_of_the_offset_over_the_cell_plus_a_half() {
         let g = make(vec![0u8; 100], 10);
-        let class0 = Mover { size: 0.5, class: 0 };
+        let class0 = Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
         // Local (-0.2, -0.2) truncates to cell (0, 0), as the exe's does, where a floor gives (-1, -1): a
         // blocked cell (0, 0) is the sample's own.
         let mut h = make(vec![0u8; 100], 10);
@@ -2717,10 +2832,12 @@ pub(crate) mod tests {
             Mover {
                 size: g.cell / 0.6,
                 class: 0,
+                budget: None,
             },
             Mover {
                 size: g.cell / 0.6 + 0.1,
                 class: 0,
+                budget: None,
             },
         );
         // Wide is 0.6 x PersonalSpace over the cell (MovementController::Step 0x00A62640): the cell's own size is not.

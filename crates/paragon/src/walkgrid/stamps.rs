@@ -303,8 +303,16 @@ mod tests {
     #[test]
     fn the_readers_see_them() {
         let mut g = open(20);
-        let human = Mover { size: 0.35, class: 0 };
-        let ghost = Mover { size: 0.35, class: 1 };
+        let human = Mover {
+            size: 0.35,
+            class: 0,
+            budget: None,
+        };
+        let ghost = Mover {
+            size: 0.35,
+            class: 1,
+            budget: None,
+        };
         g.place_creature(1, at(5.0, 5.0, 0.35));
         // A straight line through it is refused, a ghost's is not.
         let (a, b) = (Vec2::new(1.0, 5.0), Vec2::new(9.0, 5.0));
@@ -320,10 +328,45 @@ mod tests {
 
     #[test]
     fn bears_are_wide_and_humans_are_not() {
-        assert!(Mover { size: 1.0, class: 0 }.is_wide(0.5));
-        assert!(!Mover { size: 0.45, class: 0 }.is_wide(0.5));
-        assert!(!Mover { size: 0.35, class: 0 }.is_wide(0.5));
-        assert!(!Mover { size: 0.83, class: 0 }.is_wide(0.5));
-        assert!(Mover { size: 0.84, class: 0 }.is_wide(0.5));
+        assert!(
+            Mover {
+                size: 1.0,
+                class: 0,
+                budget: None
+            }
+            .is_wide(0.5)
+        );
+        assert!(
+            !Mover {
+                size: 0.45,
+                class: 0,
+                budget: None
+            }
+            .is_wide(0.5)
+        );
+        assert!(
+            !Mover {
+                size: 0.35,
+                class: 0,
+                budget: None
+            }
+            .is_wide(0.5)
+        );
+        assert!(
+            !Mover {
+                size: 0.83,
+                class: 0,
+                budget: None
+            }
+            .is_wide(0.5)
+        );
+        assert!(
+            Mover {
+                size: 0.84,
+                class: 0,
+                budget: None
+            }
+            .is_wide(0.5)
+        );
     }
 }

@@ -4711,6 +4711,15 @@ pub(crate) fn mover_of(
     crate::walkgrid::Mover {
         size: paragon_script::per_space_of(Some(&data), o.map_or(0, |o| o.appearance)),
         class: u8::from(o.is_some_and(crate::creature_stamps::is_ghost)),
+        // RequestPath's limit (0x0073EDEA): 0.003 s, twice that over AI level 3, counted in expansions.
+        budget: Some(
+            crate::walkgrid::EXPANSIONS_IN_3_MS
+                * if paragon_script::ai_level(world, object) <= 3 {
+                    1
+                } else {
+                    2
+                },
+        ),
     }
 }
 

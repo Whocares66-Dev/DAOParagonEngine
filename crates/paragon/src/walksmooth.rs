@@ -356,7 +356,15 @@ mod tests {
         let g = open(30);
         // Four points on a clear line 1.5 m long, size 0.25: the interior goes, and the gap (over 2 * size) is
         // respaced by k = 1.5 / 0.25 = 6 points, so the net removal is 2 - 6.
-        let mut s = Smoother::new(&g, Mover { size: 0.25, class: 0 }, true);
+        let mut s = Smoother::new(
+            &g,
+            Mover {
+                size: 0.25,
+                class: 0,
+                budget: None,
+            },
+            true,
+        );
         s.points = pts(&[(2.0, 2.0), (2.5, 2.0), (3.0, 2.0), (3.5, 2.0)]);
         assert_eq!(s.collapse(0, 3), -4);
         assert_eq!(s.points.len(), 8);
@@ -366,7 +374,15 @@ mod tests {
                 .all(|w| (euclid(w[0], w[1]) - 1.5 / 7.0).abs() < 1e-4)
         );
         // A short line: just the two ends.
-        let mut s = Smoother::new(&g, Mover { size: 1.0, class: 0 }, true);
+        let mut s = Smoother::new(
+            &g,
+            Mover {
+                size: 1.0,
+                class: 0,
+                budget: None,
+            },
+            true,
+        );
         s.points = pts(&[(2.0, 2.0), (2.5, 2.0), (3.0, 2.0)]);
         assert_eq!(s.collapse(0, 2), 1);
         assert_eq!(s.points.len(), 2);
@@ -379,7 +395,11 @@ mod tests {
         for r in 0..20 {
             g.set_kind(r, 6, 8);
         }
-        let mover = Mover { size: 0.25, class: 0 };
+        let mover = Mover {
+            size: 0.25,
+            class: 0,
+            budget: None,
+        };
         let mut s = Smoother::new(&g, mover, true);
         s.points = pts(&[
             (1.0, 1.0),
@@ -400,7 +420,11 @@ mod tests {
     #[test]
     fn smooth_joins_an_octile_chain_and_shortens_a_zigzag() {
         let g = open(40);
-        let mover = Mover { size: 4.0, class: 0 };
+        let mover = Mover {
+            size: 4.0,
+            class: 0,
+            budget: None,
+        };
         // Collinear points are one octile chain: no break, the final collapse leaves the ends.
         let mut s = Smoother::new(&g, mover, true);
         s.points = pts(&[
@@ -439,7 +463,15 @@ mod tests {
     #[test]
     fn the_corner_pass_drops_a_duplicate_and_a_collinear_point_and_cuts_a_corner_to_the_midpoints() {
         let g = open(40);
-        let mut s = Smoother::new(&g, Mover { size: 1.0, class: 0 }, true);
+        let mut s = Smoother::new(
+            &g,
+            Mover {
+                size: 1.0,
+                class: 0,
+                budget: None,
+            },
+            true,
+        );
         // A duplicate: the middle point is on the first.
         s.points = pts(&[(1.0, 1.0), (1.0, 1.0), (3.0, 1.0)]);
         assert_eq!(s.corner_pass(0, 1, 2, CORNER), (0, true));
@@ -468,7 +500,15 @@ mod tests {
         // One kind 8 cell on the cut from (4, 1) to (7, 4), at x 5.5 to 6 and y 2.5 to 3.
         let mut g = open(40);
         g.set_kind(5, 11, 8);
-        let mut s = Smoother::new(&g, Mover { size: 0.25, class: 0 }, true);
+        let mut s = Smoother::new(
+            &g,
+            Mover {
+                size: 0.25,
+                class: 0,
+                budget: None,
+            },
+            true,
+        );
         s.points = pts(&[(1.0, 1.0), (7.0, 1.0), (7.0, 7.0)]);
         assert!(!s.walks(Vec3::new(4.0, 1.0, 0.0), Vec3::new(7.0, 4.0, 0.0)));
         assert_eq!(s.corner_pass(0, 1, 2, CORNER), (1, true));
@@ -480,7 +520,15 @@ mod tests {
     #[test]
     fn the_driver_runs_a_leg_on_an_even_slice_and_settles_a_done_path_to_its_ends() {
         let g = open(40);
-        let mut s = Smoother::new(&g, Mover { size: 4.0, class: 0 }, true);
+        let mut s = Smoother::new(
+            &g,
+            Mover {
+                size: 4.0,
+                class: 0,
+                budget: None,
+            },
+            true,
+        );
         s.leg(
             pts(&[(1.0, 1.0), (1.5, 1.5), (2.0, 1.0), (2.5, 1.5), (3.0, 1.0)]),
             Some(Vec3::new(3.5, 1.0, 0.0)),
@@ -502,7 +550,15 @@ mod tests {
     #[test]
     fn the_exact_goal_is_appended_after_the_legs_smoothing_and_the_driver_takes_it_in_afterwards() {
         let g = open(40);
-        let mut s = Smoother::new(&g, Mover { size: 4.0, class: 0 }, true);
+        let mut s = Smoother::new(
+            &g,
+            Mover {
+                size: 4.0,
+                class: 0,
+                budget: None,
+            },
+            true,
+        );
         // A leg ending off the line of its goal by a knee: the goal is not in the leg's own Smooth.
         s.leg(
             pts(&[(1.0, 1.0), (1.5, 1.0), (2.0, 1.0)]),
@@ -536,7 +592,15 @@ mod tests {
     #[test]
     fn a_long_done_path_is_settled_only_when_the_window_is_at_its_end_and_the_corner_pass_settled() {
         let g = open(60);
-        let mut s = Smoother::new(&g, Mover { size: 4.0, class: 0 }, true);
+        let mut s = Smoother::new(
+            &g,
+            Mover {
+                size: 4.0,
+                class: 0,
+                budget: None,
+            },
+            true,
+        );
         // A square wave of 3 m edges, 40 points: the corner pass works near the follower and goes on in steps of five.
         let mut list = Vec::new();
         for i in 0..20 {
