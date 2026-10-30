@@ -568,7 +568,7 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             "facing": o.facing,
             "active": o.active,
             "script": o.script,
-            "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats })),
+            "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
             "queued": o.commands.len(),
             "ambient": o.locals.ints.get("AMBIENT_SYSTEM_STATE"),
             "room": room,

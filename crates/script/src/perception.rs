@@ -44,6 +44,75 @@ fn ground_distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..2).map(|i| (a[i] - b[i]).powi(2)).sum()
 }
 
+/// The area's creature tree (KDCreatureBranch / KDCreatureNode), which the newcomers come out of in its walk's order, not
+/// by distance nor by id: whoever the walk meets first is announced first, and a creature's first combat round is run on
+/// its first hostile APPEAR (#304: vanilla's hurlocks go for Shale, met first, though the hero is nearer and more hated).
+enum KdTree {
+    Leaf(u32, [f32; 3]),
+    Branch {
+        axis: usize,
+        split: f32,
+        left: Box<KdTree>,
+        right: Box<KdTree>,
+    },
+}
+
+impl KdTree {
+    /// The build, 0x00686C10 → 0x00685D20, from the AI master's update (0x0064B010) every frame: the area's creatures in
+    /// a room (+0x41C), sorted on x for the root; a branch of more than one splits its list at the middle of its extent,
+    /// (last - first) * 0.5 + first (0x0067B6F0), those below the middle going left (the first always), and takes as its
+    /// split the last of the left's coordinate (0x00685D20); its children split on the other axis (x, then y). The other
+    /// list's partition (0x0067B580, at or below the split to the left) gives the same two sets. The sorts are introsorts
+    /// (0x00680C00, 0x00680CF0), not stable: ties are taken by id here (inferred).
+    fn build(mut items: Vec<(u32, [f32; 3])>, axis: usize) -> Option<KdTree> {
+        match items.len() {
+            0 => None,
+            1 => Some(KdTree::Leaf(items[0].0, items[0].1)),
+            _ => {
+                items.sort_by(|a, b| a.1[axis].total_cmp(&b.1[axis]).then(a.0.cmp(&b.0)));
+                let (first, last) = (items[0].1[axis], items[items.len() - 1].1[axis]);
+                let middle = (last - first) * 0.5 + first;
+                let n = 1 + items[1..].iter().take_while(|i| i.1[axis] < middle).count();
+                let split = items[n - 1].1[axis];
+                let right = items.split_off(n);
+                Some(KdTree::Branch {
+                    axis,
+                    split,
+                    left: Box::new(KdTree::build(items, 1 - axis)?),
+                    right: Box::new(KdTree::build(right, 1 - axis)?),
+                })
+            }
+        }
+    }
+
+    /// The sphere query's walk, `CCArea::SpatialQueryNode` 0x00685B50: a branch goes first to the centre's side (right
+    /// when the centre is past the split, else left), then to the other only when the split is within the radius; a leaf
+    /// is taken within the radius (3D, inclusive). The branches' room masks (0x0067A400) only prune: the rooms are
+    /// `update`'s `view`.
+    fn walk(&self, centre: [f32; 3], radius: f32, out: &mut Vec<u32>) {
+        match self {
+            KdTree::Leaf(id, at) => {
+                if distance_squared(*at, centre) <= radius * radius {
+                    out.push(*id);
+                }
+            }
+            KdTree::Branch {
+                axis,
+                split,
+                left,
+                right,
+            } => {
+                let gap = split - centre[*axis];
+                let (near, far) = if gap < 0.0 { (right, left) } else { (left, right) };
+                near.walk(centre, radius, out);
+                if gap * gap <= radius * radius {
+                    far.walk(centre, radius, out);
+                }
+            }
+        }
+    }
+}
+
 fn stealthed(world: &World, id: u32) -> bool {
     world
         .get(id)
@@ -395,8 +464,23 @@ pub fn perceive_with(
         })
         .collect();
     candidates.sort_unstable();
+    // Each area's creature tree, built once before the creatures' updates as the AI master's update builds it; of every
+    // creature of the area in a room, the dead and inactive too (that +0x684 lists them all is inferred), as they shape
+    // its splits; the walk's leaves are then the candidates.
+    let mut members: std::collections::HashMap<u32, Vec<(u32, [f32; 3])>> = std::collections::HashMap::new();
+    for id in world.ids() {
+        if let Some(o) = world.get(id).filter(|o| o.kind == ObjectType::Creature)
+            && view(world, id, id)
+        {
+            members.entry(o.area).or_default().push((id, o.position));
+        }
+    }
+    let trees: std::collections::HashMap<u32, KdTree> = members
+        .into_iter()
+        .filter_map(|(area, items)| Some((area, KdTree::build(items, 0)?)))
+        .collect();
     for &id in &candidates {
-        update(world, id, &candidates, (frame_ms, &tracking), view, sight);
+        update(world, id, &candidates, &trees, (frame_ms, &tracking), view, sight);
     }
 }
 
@@ -414,6 +498,7 @@ fn update(
     world: &mut World,
     perceiver: u32,
     candidates: &[u32],
+    trees: &std::collections::HashMap<u32, KdTree>,
     (frame_ms, party): (f32, &Survival),
     view: &dyn Fn(&World, u32, u32) -> bool,
     sight: &dyn Fn(&World, u32, u32) -> bool,
@@ -526,7 +611,13 @@ fn update(
     // nor tracked is skipped; a hostile one in range that fails the room walk or the ray is skipped unless tracked,
     // when it goes on with "in range" off; then in range -> `0x006B3240` (APPEAR), tracked only -> `0x006B1120`, a
     // plain insert with no event. That includes a tracked creature the lost loop dropped past 60 m in this same call.
-    for &o in candidates {
+    // They come in the area tree's walk order about the perceiver (0x006B8540 → `CCArea::SpatialQuerySphere` 0x00686F70,
+    // no sort between: DAOLib dev/script_commands/effect_access.md).
+    let mut met = Vec::new();
+    if let Some(tree) = trees.get(&area) {
+        tree.walk(at, query_range, &mut met);
+    }
+    for o in met.into_iter().filter(|o| candidates.binary_search(o).is_ok()) {
         if o == perceiver || world.get(perceiver).is_some_and(|p| p.creature.perceived.contains(&o)) {
             continue;
         }
@@ -983,6 +1074,24 @@ mod tests {
         assert!(!perceives(&w, me, friend));
         perceive_with(&mut w, &|_, _, _| true, BLIND);
         assert!(perceives(&w, me, friend));
+    }
+
+    /// The area tree's walk meets the creatures neither by id nor by distance: x splits at the middle of 0..10, the
+    /// centre past the split goes right first, then the left's y split (ties by id) left first.
+    #[test]
+    fn newcomers_are_met_in_the_area_trees_walk_order() {
+        let tree = KdTree::build(
+            vec![(1, [0.0, 0.0, 0.0]), (2, [10.0, 0.0, 0.0]), (3, [4.0, 0.0, 0.0])],
+            0,
+        )
+        .unwrap();
+        let mut met = Vec::new();
+        tree.walk([6.0, 0.0, 0.0], 20.0, &mut met);
+        assert_eq!(met, [2, 1, 3]);
+        // The far side is left when its split is beyond the radius, and a leaf beyond it is not taken.
+        met.clear();
+        tree.walk([9.0, 0.0, 0.0], 4.5, &mut met);
+        assert_eq!(met, [2]);
     }
 
     /// A perceiver in no room (+0x41C null) leaves its update at once (0x006B8A11 to 0x006B8D08): those it perceives
