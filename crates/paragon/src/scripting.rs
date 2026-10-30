@@ -6457,6 +6457,10 @@ impl Abilities<'_> {
                 None
             } else if row.range == 0 && f.world.get(target).is_some() {
                 Some(paragon_script::reach(f, object, target))
+            } else if row.range == 0 && target == paragon_script::OBJECT_INVALID && command.location.is_some() {
+                // A Range 0 use at a ground point: sub-action 14 with floats 0 and 1 left 0, so it walks to within 0.05 m of
+                // the point (0x00743F50, 0x007A99B0; DAOLib dev/ABILITIES.md, "The ground target" [C]).
+                Some(0.0)
             } else {
                 Some(f.data.and_then(|d| row.reach(d)).unwrap_or(paragon_script::MAX_RANGE))
             };

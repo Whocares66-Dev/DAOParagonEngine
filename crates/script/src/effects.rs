@@ -2611,6 +2611,67 @@ mod tests {
         );
     }
 
+    /// effects.gda's EFFECT_TYPE_CONECASTING (1030: Priority 2, Animation 258 `ua_dcast_loop`, anim_base Type 4097: a loop;
+    /// read in the GOG install through Eluvian's GetM2DAInt, 2026-10-30).
+    struct ConeRows;
+
+    impl crate::game::Data for ConeRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (136, "Priority", 1030) => Some(2),
+                (136, "Animation", 1030) => Some(258),
+                (0, "Type", 258) => Some(4097),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn animation_length(&self, _: i32, _: i32, _: i32) -> Option<f32> {
+            Some(0.8)
+        }
+    }
+
+    #[test]
+    fn a_cones_casting_effect_queues_execute_effect_and_clears_the_use() {
+        // spell_cone.nss applies EffectConeCasting (1030) on the caster, TEMPORARY for 1.5 s, at the impact. Its row has a
+        // priority (2) and a looping animation, so slot 0x1C (0x006977C0) queues ExecuteEffect (0x00695F20) and the use under
+        // way ends COMMAND_FAILED_COMMAND_CLEARED; the loop is not added to the duration (0x00695390). Eluvian, 2026-10-30
+        // (Cone of Cold at a ground point): impact, the effect applied, the UseAbility cleared 44 ms later, the 32 started in
+        // the same frame, the effect removed 1.49 s after its apply and the 32 ended at 2.31 s.
+        let mut world = World::default();
+        let caster = creature(&mut world, "keeper");
+        let o = world.get_mut(caster).unwrap();
+        o.current = Some(crate::commands::CommandData {
+            kind: crate::commands::USE_ABILITY,
+            ints: vec![13002],
+            ..Default::default()
+        });
+        apply_with_data(
+            &mut world,
+            caster,
+            caster,
+            1030,
+            DURATION_TEMPORARY,
+            1.5,
+            Some(&ConeRows),
+        );
+        let o = world.get(caster).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].kind, EXECUTE_EFFECT);
+        assert!(o.commands[0].is_static);
+        assert!(o.effects[0].ends.is_some_and(|t| (t - world.now - 1.5).abs() < 1e-5));
+        let (_, q) = world.next_due_to().unwrap();
+        assert_eq!(
+            q.event.ints,
+            [crate::commands::USE_ABILITY, crate::commands::CLEARED, 13002]
+        );
+    }
+
     #[test]
     fn an_instant_effect_that_ranks_with_the_top_queues_another_with_its_data() {
         // 0x006977E1-0x006977FA: a creature already in ExecuteEffect gets another for an INSTANT effect whose priority is not
