@@ -602,7 +602,30 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         ("ability" | "talk" | "use", Some(t)) => Some(object_of(world, t)?),
         _ => None,
     };
+    let grid = world.get_resource::<crate::walk::Grid>().map(|g| g.0.clone());
     let script = &mut world.resource_mut::<ScriptWorld>().0;
+    // The controlled creature's player move is the click's: the party's group move (0x00764020, 0x006389F0), which also
+    // plans the follow at once and swaps the formation's sides for a point behind the leader (`group_move`), as Eluvian's
+    // `order` move does in the game (the followers' first orders come about 1.0 s after it) and `paragon/party` `order`
+    // does here. A bare queued command skips that, and the followers then move into the leader's way (#341).
+    if kind == "move"
+        && param(&params, "player")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| paragon_script::controlled(script) == object)
+        && paragon_script::controlled(script) == object
+        && let Some(to) = float3(param(&params, "to"))
+    {
+        if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
+            script.clear_all_commands(object);
+        }
+        let run = param(&params, "run")
+            .and_then(Value::as_bool)
+            .unwrap_or(script.party_state.run);
+        let ground = |spot: [f32; 3], toward: [f32; 3]| crate::follow::free_toward(grid.as_ref()?, spot, toward);
+        let z = script.get(object).map_or(0.0, |o| o.position[2]);
+        paragon_script::group_move(script, [to[0], to[1], z], run, Some(&ground));
+        return Ok(json!({ "object": object }));
+    }
     let area = script.get(object).map_or(0, |o| o.area);
     let place = || {
         float3(param(&params, "to")).map(|p| Location {
