@@ -58,8 +58,7 @@
 //!
 //! Not yet: a stage camera's LookingFrom and LookingAt targets; frame-buffer effects (19:
 //! da_dof, da_colorfade), shakes (20), head tracking, links to another actor, visibility (32), drawn
-//! weapons (41), sounds, faces; effects' models (fxm_, fxa_: #28); the clips' events;
-//! the subtitle cleared as a line's voice ends (0x006920B0).
+//! weapons (41), sounds, faces; effects' models (fxm_, fxa_: #28); the clips' events.
 //!
 //! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line, which
 //! observes `Cutscene.SubtitleText`), not the Cutscene scene (0x05, cutscene.gfx): GameModeCutscene's enter shows scene 4
@@ -159,14 +158,14 @@ impl Cutscenes {
     /// (`ClientOptions.GameOptions.SubtitlesLevel`): a line whose voice plays shows no text below 1, as
     /// `ActionSpeakLine`'s update (0x007CFA94) asks the cutscene's GUI (0x00691FF0: with the voice playing, +0x49, and
     /// the option's attribute under 1, an empty text; else the line).
-    /// Not yet: the text cleared when the voice ends (0x006920B0 from the same update's end).
+    /// Once its voice is over the line's text is cleared (0x006920B0, `Playing::subtitle_shown`).
     #[cfg(feature = "gui")]
     pub fn subtitle(&self, level: i32) -> Option<u32> {
         self.playing
             .as_ref()
             .filter(|p| p.line.is_none())
             .filter(|p| level >= 1 || p.voiced.is_none() || p.voiced != p.subtitle)
-            .and_then(|p| p.subtitle)
+            .and_then(Playing::subtitle_shown)
     }
 }
 
@@ -217,6 +216,10 @@ pub struct Playing {
     voice_requests: Vec<(String, u32, Option<u32>)>,
     /// The line (a string reference) whose voice was found and started last.
     voiced: Option<u32>,
+    /// That voice seen sounding (its `Speaking` entity, spawned the frame after the request), and the line whose voice
+    /// has ended.
+    voice_heard: bool,
+    voice_ended: Option<u32>,
     /// The sound actions (ACSP) started since the host took them: the event's path and its actor's place (the game's).
     sound_requests: Vec<(String, Option<Vec3>)>,
 }
@@ -334,6 +337,11 @@ fn live(action: &CutsceneAction, t: f32) -> bool {
 }
 
 impl Playing {
+    /// The line whose subtitle shows: the one spoken last, unless its voice is over (0x006920B0 clears the text then).
+    fn subtitle_shown(&self) -> Option<u32> {
+        self.subtitle.filter(|s| self.voice_ended != Some(*s))
+    }
+
     fn new(name: String, cut: Cutscene, stage: (Vec3, Quat), line: Option<LineKey>) -> Self {
         let fps = if cut.fps == 0 {
             DEFAULT_FPS as f32
@@ -374,6 +382,8 @@ impl Playing {
             movie_requests: Vec::new(),
             voice_requests: Vec::new(),
             voiced: None,
+            voice_heard: false,
+            voice_ended: None,
             sound_requests: Vec::new(),
         }
     }
@@ -1462,6 +1472,7 @@ fn advance(
     mut speak: MessageWriter<crate::audio::Speak>,
     mut sounds: MessageWriter<CutsceneSound>,
     faces: Query<&crate::face::FacePlay>,
+    speaking: Query<&crate::audio::Speaking>,
 ) {
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
@@ -1485,12 +1496,22 @@ fn advance(
         if let Some(clip) = voices.voice(&bank, text, female) {
             info!("cutscene {}: voice {} at {:.2} s", playing.name, clip.name, playing.t);
             playing.voiced = Some(text);
+            playing.voice_heard = false;
             speak.write(crate::audio::Speak {
                 slot: crate::audio::VoiceSlot::Cutscene,
                 clip,
                 speaker,
             });
         }
+    }
+    // `ActionSpeakLine`'s update (0x007CFA94): once the line's voice is over, the cutscene GUI's text is cleared where it
+    // is still that line (0x006920B0).
+    let sounding = speaking.iter().any(|s| s.0 == crate::audio::VoiceSlot::Cutscene);
+    if sounding {
+        playing.voice_heard = true;
+    } else if playing.voice_heard {
+        playing.voice_heard = false;
+        playing.voice_ended = playing.voiced;
     }
     for (i, acted) in playing.actors.iter().enumerate() {
         let Some(entity) = acted.entity.filter(|_| acted.prepared) else {
@@ -1656,7 +1677,7 @@ fn show_subtitle(
             node.height = height;
         }
     }
-    let wanted = script.and_then(|p| p.subtitle).filter(|_| real.is_none());
+    let wanted = script.and_then(Playing::subtitle_shown).filter(|_| real.is_none());
     if *shown == wanted {
         return;
     }
