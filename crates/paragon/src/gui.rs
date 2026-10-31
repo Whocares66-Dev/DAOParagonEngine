@@ -459,16 +459,18 @@ fn interface_over_frame(
     encoder.copy_texture_to_texture(over.picture.as_image_copy(), frame.as_image_copy(), size);
 }
 
+/// A movie's picture: a texture of the window's size with no bytes of its own, which wgpu clears to zero (transparent
+/// black) before its first use; the movie's frames are copied into it on the GPU. One filled on the CPU was 8 MB a movie
+/// at 1920 by 1080, 33 movies made and uploaded at every start (issue #93).
 fn blank_image(size: (u32, u32)) -> Image {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
-    let mut image = Image::new_fill(
+    let mut image = Image::new_uninit(
         Extent3d {
             width: size.0,
             height: size.1,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        &[0, 0, 0, 0],
         TextureFormat::Rgba8UnormSrgb,
         bevy::asset::RenderAssetUsages::RENDER_WORLD,
     );

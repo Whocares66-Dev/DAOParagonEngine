@@ -365,6 +365,12 @@ fn main() -> AppExit {
         Some(l) => savegame::world_from_save(&game, &index, &talks, &l.save, 0.0),
         None => scripting::world_of_campaign(&game, &index),
     };
+    if daolib_sys::profile::enabled() {
+        eprintln!(
+            "the app begun {:.2} s after the index began",
+            began.elapsed().as_secs_f32()
+        );
+    }
     let mut app = App::new();
     app.set_error_handler(figure::entity_gone_is_not_fatal);
     // The world's clock steps at most 0.1 s a frame, as the engine's (EC::WorldTimer::Update 0x00A358F0): below 10 fps
@@ -561,6 +567,16 @@ fn main() -> AppExit {
     app.add_systems(Update, load_report);
     if daolib_sys::profile::enabled() {
         stage_marks(&mut app);
+        // Where the start's time goes outside the phases: the app's plugins made, the renderer waited for, the start-up
+        // schedules run.
+        let at = || PROCESS_START.get().map_or(0.0, |s| s.elapsed().as_secs_f32());
+        app.add_systems(PreStartup, move || {
+            info!("start-up schedules begin {:.2} s after the index began", at())
+        });
+        app.add_systems(PostStartup, move || {
+            info!("start-up schedules end {:.2} s after the index began", at())
+        });
+        info!("the app's plugins built {:.2} s after the index began", at());
     }
     app.add_systems(
         Update,
