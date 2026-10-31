@@ -378,6 +378,125 @@ struct Cache {
     for_enhanced: bool,
     /// The enhanced path's own pictures whose work is held until that path is shown ([`HELD`]).
     held: std::collections::HashSet<AssetId<Image>>,
+    /// The creatures' files made ready on the pool ahead of their drawing ([`Loader::prepare_creatures`]).
+    prepared: Prepared,
+}
+
+/// A model, mesh file or chunk's mesh as read on the main thread or made ready on the pool, its error as text.
+type Made<T> = Result<T, String>;
+
+/// What the creatures about to be drawn read and build from the install that is theirs alone and needs no world (issue
+/// #93): their templates assembled, their models and mesh files parsed and their chunks made Bevy meshes, on the pool,
+/// so that the main thread only spawns. Each is taken where the drawing would have read or built it, under the same
+/// caches, so the drawing, its assets' order and what it logs are as they were.
+#[derive(Default)]
+struct Prepared {
+    /// Each creature asked for: its template or model, its looks, and the pool's work on it.
+    asked: Vec<(String, Option<daolib_sys::Look>, crate::pool::Waiting<PreparedCreature>)>,
+    /// By the keys of [`Cache::models`] and [`Cache::meshes`], and of [`Cache::chunks`] with whether it takes colours.
+    models: HashMap<String, Made<Arc<Model>>>,
+    meshes: HashMap<String, Made<Arc<daolib_sys::Mesh>>>,
+    chunks: HashMap<(String, String, bool), Option<(Mesh, Vec3, Vec3)>>,
+}
+
+/// One creature's part of [`Prepared`].
+struct PreparedCreature {
+    /// What `spawn_creature` assembles it from: none for a model drawn alone.
+    parts: Option<Result<crate::character::CharacterParts, String>>,
+    models: Vec<(String, Made<Arc<Model>>)>,
+    meshes: Vec<(String, Made<Arc<daolib_sys::Mesh>>)>,
+    chunks: Vec<((String, String, bool), Option<(Mesh, Vec3, Vec3)>)>,
+}
+
+/// A model file (`<key>.mmh`) read and parsed.
+fn read_model(install: &Index, key: &str) -> Made<Arc<Model>> {
+    install
+        .read(&format!("{key}.mmh"))
+        .and_then(|bytes| Model::parse(&bytes))
+        .map(Arc::new)
+        .map_err(|e| e.to_string())
+}
+
+/// A mesh file (its key ends in `.msh`) read and parsed.
+fn read_mesh(install: &Index, key: &str) -> Made<Arc<daolib_sys::Mesh>> {
+    install
+        .read(key)
+        .and_then(|bytes| daolib_sys::Mesh::parse(&bytes))
+        .map(Arc::new)
+        .map_err(|e| e.to_string())
+}
+
+/// A mesh file's chunk by its name, as a Bevy mesh with its box.
+fn build_named_chunk(file: &daolib_sys::Mesh, chunk: &str, colours: bool) -> Option<(Mesh, Vec3, Vec3)> {
+    let at = (0..file.chunk_count()).find(|&c| file.chunk_name(c).eq_ignore_ascii_case(chunk))?;
+    build_chunk(file, at, colours)
+}
+
+/// What `spawn_creature` reads and builds for a creature (`file` its template or model, `look` its looks): its parts as
+/// it assembles them, and the models it spawns (each part, its levels of detail and its weapons) with their mesh files and
+/// chunks. The levels of detail are made whether or not the drawing takes them (`lod_drawable` asks the materials).
+fn prepare_creature(install: &Index, file: &str, look: Option<&daolib_sys::Look>) -> PreparedCreature {
+    let _phase = daolib_sys::profile::phase("prepare creature");
+    let parts = match look {
+        Some(look) => Some(crate::character::assemble_look(install, look)),
+        None => install
+            .read(&format!("{file}.utc"))
+            .is_ok()
+            .then(|| crate::character::assemble(install, file)),
+    };
+    let mut names: Vec<String> = match &parts {
+        Some(Ok(p)) => p
+            .skeleton
+            .iter()
+            .chain(&p.pieces)
+            .chain(p.head.iter().flat_map(|h| h.parts.iter().filter(|n| !n.is_empty())))
+            .chain(p.weapons.iter().map(|w| &w.model))
+            .cloned()
+            .collect(),
+        _ => vec![file.to_owned()],
+    };
+    for at0 in names.clone() {
+        for lod in [2, 3] {
+            names.push(crate::character::lod_file(install, &at0, lod));
+        }
+    }
+    let mut made = PreparedCreature {
+        parts,
+        models: Vec::new(),
+        meshes: Vec::new(),
+        chunks: Vec::new(),
+    };
+    let mut meshes: HashMap<String, Made<Arc<daolib_sys::Mesh>>> = HashMap::default();
+    let mut chunks = std::collections::HashSet::new();
+    for name in names {
+        let key = name.to_ascii_lowercase();
+        if made.models.iter().any(|(k, _)| *k == key) {
+            continue;
+        }
+        let model = read_model(install, &key);
+        if let Ok(model) = &model {
+            let file_name = model.mesh_file();
+            let mut mesh_key = file_name.to_ascii_lowercase();
+            if !mesh_key.ends_with(".msh") {
+                mesh_key.push_str(".msh");
+            }
+            let mesh = meshes
+                .entry(mesh_key.clone())
+                .or_insert_with(|| read_mesh(install, &mesh_key));
+            if let Ok(mesh) = mesh {
+                for node in model.nodes() {
+                    let Some(m) = &node.mesh else { continue };
+                    let chunk_key = (file_name.to_ascii_lowercase(), m.chunk.to_ascii_lowercase(), false);
+                    if chunks.insert(chunk_key.clone()) {
+                        made.chunks.push((chunk_key, build_named_chunk(mesh, &m.chunk, false)));
+                    }
+                }
+            }
+        }
+        made.models.push((key, model));
+    }
+    made.meshes = meshes.into_iter().collect();
+    made
 }
 
 /// PARAGON_PROFILE: each bake reused, as often as it was (issue #93). The load's picture hash counts a reused picture as
@@ -691,16 +810,64 @@ impl Loader<'_> {
         }
     }
 
+    /// The creatures about to be drawn (each its template or model and its looks, as `spawn_creature` is given them) made
+    /// ready on the pool, one piece of work a creature not asked for already.
+    fn prepare_creatures(&mut self, creatures: impl IntoIterator<Item = (String, Option<daolib_sys::Look>)>) {
+        for (file, look) in creatures {
+            if self
+                .cache
+                .prepared
+                .asked
+                .iter()
+                .any(|(f, l, _)| *f == file && *l == look)
+            {
+                continue;
+            }
+            let (install, f, l) = (self.shared.clone(), file.clone(), look.clone());
+            let waiting =
+                crate::pool::spawn(move || daolib_sys::profile::on_pool(|| prepare_creature(&install, &f, l.as_ref())));
+            self.cache.prepared.asked.push((file, look, waiting));
+        }
+    }
+
+    /// A creature's parts as [`Self::prepare_creatures`] made them, waited for, its files put where the drawing takes
+    /// them; none where it was not asked for (or its work failed): the drawing assembles it itself.
+    fn prepared_parts(
+        &mut self,
+        file: &str,
+        look: Option<&daolib_sys::Look>,
+    ) -> Option<Option<Result<crate::character::CharacterParts, String>>> {
+        let prepared = &mut self.cache.prepared;
+        let at = prepared
+            .asked
+            .iter()
+            .position(|(f, l, _)| f == file && l.as_ref() == look)?;
+        let made = {
+            let _phase = daolib_sys::profile::phase("waiting for the prepared creature");
+            prepared.asked.remove(at).2.wait()?
+        };
+        for (key, model) in made.models {
+            prepared.models.entry(key).or_insert(model);
+        }
+        for (key, mesh) in made.meshes {
+            prepared.meshes.entry(key).or_insert(mesh);
+        }
+        for (key, chunk) in made.chunks {
+            prepared.chunks.entry(key).or_insert(chunk);
+        }
+        Some(made.parts)
+    }
+
     fn model(&mut self, name: &str) -> Option<Arc<Model>> {
         let key = name.to_ascii_lowercase();
         if let Some(found) = self.cache.models.get(&key) {
             return found.clone();
         }
-        let model = self
-            .install
-            .read(&format!("{key}.mmh"))
-            .and_then(|bytes| Model::parse(&bytes))
-            .map(Arc::new)
+        let made = match self.cache.prepared.models.remove(&key) {
+            Some(made) => made,
+            None => read_model(self.install, &key),
+        };
+        let model = made
             .map_err(|e| self.cache.missing.push(format!("{key}.mmh: {e}")))
             .ok();
         self.cache.models.insert(key, model.clone());
@@ -715,13 +882,11 @@ impl Loader<'_> {
         if let Some(found) = self.cache.meshes.get(&key) {
             return found.clone();
         }
-        let mesh = self
-            .install
-            .read(&key)
-            .and_then(|bytes| daolib_sys::Mesh::parse(&bytes))
-            .map(Arc::new)
-            .map_err(|e| self.cache.missing.push(format!("{key}: {e}")))
-            .ok();
+        let made = match self.cache.prepared.meshes.remove(&key) {
+            Some(made) => made,
+            None => read_mesh(self.install, &key),
+        };
+        let mesh = made.map_err(|e| self.cache.missing.push(format!("{key}: {e}"))).ok();
         self.cache.meshes.insert(key, mesh.clone());
         mesh
     }
@@ -734,8 +899,16 @@ impl Loader<'_> {
             return found.clone();
         }
         let built = self.mesh_file(mesh_file).and_then(|file| {
-            let at = (0..file.chunk_count()).find(|&c| file.chunk_name(c).eq_ignore_ascii_case(chunk))?;
-            build_chunk(&file, at, colours).map(|(mesh, low, high)| {
+            let made = match self
+                .cache
+                .prepared
+                .chunks
+                .remove(&(key.0.clone(), key.1.clone(), colours))
+            {
+                Some(made) => made,
+                None => build_named_chunk(&file, chunk, colours),
+            };
+            made.map(|(mesh, low, high)| {
                 let _phase = daolib_sys::profile::phase("meshes.add");
                 (self.meshes.add(mesh), low, high)
             })
@@ -4685,6 +4858,21 @@ pub fn draw_made(
         cache: Cache::default(),
         pending: Vec::new(),
     };
+    // Each creature's looks, and its files made ready on the pool while those before it are drawn.
+    let looks: Vec<Option<daolib_sys::Look>> = made
+        .iter()
+        .map(|(id, _, creature, model)| {
+            (model.is_none() && *creature)
+                .then(|| creature_look(&install.0, &world.0, *id))
+                .flatten()
+        })
+        .collect();
+    loader.prepare_creatures(
+        made.iter()
+            .zip(&looks)
+            .filter(|((_, _, creature, model), _)| model.is_none() && *creature)
+            .map(|((_, placed, _, _), look)| (placed.template.clone(), look.clone())),
+    );
     let mut d = Drawing {
         loader: &mut loader,
         commands: &mut commands,
@@ -4698,13 +4886,12 @@ pub fn draw_made(
         root,
         made_clips: Vec::new(),
     };
-    for (id, placed, creature, model) in made {
+    for ((id, placed, creature, model), look) in made.into_iter().zip(looks) {
         let entity = if let Some(model) = model {
             let (entity, _) = d.draw_placeable_as(&placed, &model);
             d.commands.entity(entity).insert(crate::interact::Usable);
             entity
         } else if creature {
-            let look = creature_look(&install.0, &world.0, id);
             let (entity, built) = d.draw_creature(&placed, look.as_ref());
             d.animate_creature(entity, &placed, &built);
             // sf-objects: its conversation, as CreateObject read it from its template.
@@ -5102,12 +5289,15 @@ fn spawn_creature(
     // How many of the models are the body's; the head's parts follow.
     let mut body = usize::MAX;
     // Or, given its looks as the scripts left them, from those.
-    let parts = match look {
-        Some(look) => Some(crate::character::assemble_look(install, look)),
-        None => install.read(&format!("{file}.utc")).is_ok().then(|| {
-            let _phase = daolib_sys::profile::phase("character::assemble");
-            crate::character::assemble(install, file)
-        }),
+    let parts = match loader.prepared_parts(file, look) {
+        Some(parts) => parts,
+        None => match look {
+            Some(look) => Some(crate::character::assemble_look(install, look)),
+            None => install.read(&format!("{file}.utc")).is_ok().then(|| {
+                let _phase = daolib_sys::profile::phase("character::assemble");
+                crate::character::assemble(install, file)
+            }),
+        },
     };
     if let Some(parts) = parts {
         match parts {
@@ -5638,6 +5828,8 @@ pub fn spawn_area(
         cache: Cache::default(),
         pending: Vec::new(),
     };
+    // The creatures' files made ready on the pool while the placeables are drawn.
+    loader.prepare_creatures(area.creatures.iter().map(|placed| (placed.template.clone(), None)));
     // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
     let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
     let mut d = Drawing {
