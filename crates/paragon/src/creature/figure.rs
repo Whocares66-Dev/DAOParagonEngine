@@ -329,23 +329,32 @@ mod tests {
             .lines()
             .map(|l| l.split("//").next().unwrap_or(""))
             .collect::<Vec<_>>()
-            .join(
-                "
-",
-            );
+            .join("\n");
         code.split(|c: char| !(c.is_alphanumeric() || c == '_'))
             .filter(|w| !w.is_empty())
             .map(str::to_owned)
             .collect()
     }
 
-    /// (name, component?, the words of its fields) of every struct in the program's sources but this file's.
-    fn structs() -> Vec<(String, bool, Vec<String>)> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut found = Vec::new();
+    /// Every `.rs` file under `dir`, its folders included.
+    fn sources(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut files = Vec::new();
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.extension().is_none_or(|e| e != "rs") || path.file_name().is_some_and(|n| n == "figure.rs") {
+            if path.is_dir() {
+                files.extend(sources(&path));
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                files.push(path);
+            }
+        }
+        files
+    }
+
+    /// (name, component?, the words of its fields) of every struct in the program's sources but this file's.
+    fn structs() -> Vec<(String, bool, Vec<String>)> {
+        let mut found = Vec::new();
+        for path in sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
+            if path.file_name().is_some_and(|n| n == "figure.rs") {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap();
@@ -371,10 +380,7 @@ mod tests {
                     }
                 }
                 // Its body: from the first bracket to the one that closes it.
-                let tail: String = lines[i..].join(
-                    "
-",
-                );
+                let tail: String = lines[i..].join("\n");
                 let after = &tail[tail.find(&name).unwrap() + name.len()..];
                 let Some(open) = after.find(['{', '(', ';']) else {
                     continue;

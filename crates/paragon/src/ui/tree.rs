@@ -1220,10 +1220,7 @@ impl Tree {
                             .iter()
                             .map(|(t, i)| format!("{i}:{t}"))
                             .collect::<Vec<_>>()
-                            .join(
-                                "
-",
-                            )
+                            .join("\n")
                     })),
                     ["Responses", n, "Text"] => c?.responses.get(n.parse::<usize>().ok()?).map(|r| r.0.clone()),
                     ["Responses", n, "Icon"] => c?.responses.get(n.parse::<usize>().ok()?).map(|r| r.1.to_string()),
