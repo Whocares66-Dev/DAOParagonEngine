@@ -1555,10 +1555,13 @@ const RING_CONTROLLED: i64 = 30006;
 /// the creature with no location) with the row 0x006AAC50 chooses: for a party member 30005, or 30006 for the one
 /// controlled (`ForScript_IsControlled`); none for one whose slot 0x1D0 answers 1 or whose deactivation is pending
 /// (+0x421). The other creatures' rings (30002 neutral, 30011 and 30012 an enemy and the one targeted, 30025 and
-/// 30026 with a backstab) want flags not read (+0xB80, +0x42C, +0xA10), and are not drawn. 0x006AAC50's first test (the
-/// client's +0x114, its +0x74's slot 0x40) is taken as the fight: the game shows the party's rings in combat and none
-/// in explore (Lyna/Slot_10 in the tower's basement, 2026-10-23); inferred. That the slot 0x1D0's 1 is death is
-/// inferred too.
+/// 30026 with a backstab) want flags not read (+0xB80, +0x42C, +0xA10), and are not drawn. 0x006AAC50's first test is
+/// the current game mode's slot 0x40 (the client's +0x114, its +0x74), which takes every ring away where it answers
+/// no: `GameModeCombat`'s answers yes (0x004137C0); `GameModeExplore`'s (0x0070B540) yes in combat (its +0x5C 1), or
+/// with the explore camera in the tactical view (`CameraControllerExplore` slot 0x3C, 0x0076EF50: its +0x90, the view
+/// flag zc < 0.5, CAMERA.md), or with input state 0x3A held; every other mode's (dialog, cutscene, GUI, ...) is the
+/// base's no (0x005C5E80). Inferred: input state 0x3A, whose binding is not read, taken as never held; that the slot
+/// 0x1D0's 1 is death.
 #[allow(clippy::too_many_arguments)]
 fn selection_rings(
     mut commands: Commands,
@@ -1572,17 +1575,23 @@ fn selection_rings(
     rings: Query<&RingOf>,
     effects: Query<&VisualEffect>,
     roots: Query<Entity, With<LevelRoot>>,
+    camera: Option<Res<crate::camera::GameCamera>>,
 ) {
     let Ok(level_root) = roots.single() else { return };
     let w = &world.0;
-    let combat = w.interface.game_mode == 1;
+    // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
+    let shown = match w.interface.game_mode {
+        1 => true,
+        0 => camera.is_some_and(|c| c.on && c.tactical()),
+        _ => false,
+    };
     let members = paragon_script::party_members(w);
     let controlled = paragon_script::controlled(w);
     for (entity, object, ring) in &objects {
         let want = w
             .get(object.0)
             .filter(|o| {
-                combat
+                shown
                     && o.active
                     && o.kind == paragon_script::ObjectType::Creature
                     && members.contains(&object.0)

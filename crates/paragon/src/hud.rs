@@ -1,6 +1,8 @@
 //! The interface's first pieces (issue #19), in Bevy UI on the interface's camera: the hero's
 //! health and mana or stamina bars, the controlled creature's quickbar (its current bar's slots, by
-//! NameStrRef), the creature selected (a left click on it) with its health, and a ring under it.
+//! NameStrRef), the creature selected (a left click on it) with its health. No ring of its own is drawn under the creature
+//! selected: the engine's rings are its own effects (vfx.rs `selection_rings`, 0x006AAC50); #347 (a red line circle off a
+//! clicked follower's feet was this file's stand-in).
 //!
 //! 1 to 0 use the quickbar's slots 1 to 10 as a click on the quickbar does in the game (`PerformAbilityMessage`, aim.rs:
 //! on its user, the caster's attack target, or aimed). Not the game's look (its Scaleform movies, #19), nor yet its
@@ -101,7 +103,6 @@ impl Plugin for HudPlugin {
                     double_click.after(pick),
                     quickbar_keys,
                     update,
-                    ring,
                 ),
             );
     }
@@ -481,18 +482,6 @@ fn update(
         if node.width != width {
             node.width = width;
         }
-    }
-}
-
-/// A ring on the ground under the creature selected.
-fn ring(selected: Res<Selected>, creatures: Query<(&ScriptObject, &GlobalTransform)>, mut gizmos: Gizmos) {
-    let Some(target) = selected.0 else { return };
-    if let Some((_, at)) = creatures.iter().find(|(o, _)| o.0 == target) {
-        let iso = Isometry3d::new(
-            at.translation() + Vec3::Y * 0.05,
-            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
-        );
-        gizmos.circle(iso, 0.7, Color::srgb(0.9, 0.2, 0.1));
     }
 }
 
