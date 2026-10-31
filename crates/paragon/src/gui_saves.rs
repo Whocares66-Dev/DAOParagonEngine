@@ -27,6 +27,13 @@ pub struct OwnMeta {
     pub saved_at: u64,
     pub class_id: i32,
     pub level: i32,
+    /// The hero's race, gender and background, as the `.das.met` keeps them for the hero list (16805, 16804, 16806).
+    #[serde(default)]
+    pub race: i32,
+    #[serde(default)]
+    pub gender: i32,
+    #[serde(default)]
+    pub background: i32,
 }
 
 fn stem(slot: i32) -> String {
@@ -260,8 +267,18 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
             };
             let meta = newest
                 .as_ref()
-                .filter(|e| !e.own)
                 .and_then(|e| {
+                    // An own save's sidecar keeps what the original's `.das.met` does (write_meta).
+                    if let Some(stem) = e.load.strip_prefix("paragon:") {
+                        let own: OwnMeta = serde_json::from_slice(&std::fs::read(meta_path(stem)).ok()?).ok()?;
+                        return Some(daolib_sys::save::Meta {
+                            class: own.class_id,
+                            race: own.race,
+                            gender: own.gender,
+                            background: own.background,
+                            ..Default::default()
+                        });
+                    }
                     let (folder, slot) = e.load.split_once('/')?;
                     let dir = daolib_sys::save::characters_dirs()
                         .into_iter()
@@ -605,7 +622,8 @@ pub fn run_jobs(world: &mut World) {
 
 /// An own save's sidecar written, for the save named `name` (the file's stem as `capture::save_file` makes it): what the
 /// load list shows of it, as the engine's `.das.met` holds it (0x00648110: the character 16807, the save's name 16808, the
-/// area 16800, the time played, the level and the class), the area's name being the one the screens show.
+/// area 16800, the time played, the level and the class; the race 16805 by `GetRacialType`, the gender 16804 by the
+/// appearance's, the background 16806 by property 37, 0x0071AFB0), the area's name being the one the screens show.
 pub fn write_meta(world: &World, name: &str, save_name: String) {
     let Some(script) = world.get_resource::<ScriptWorld>() else {
         return;
@@ -624,6 +642,9 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
         saved_at: unix_of(std::time::SystemTime::now()),
         class_id: paragon_script::property(w, h, 27, 1) as i32,
         level: paragon_script::property(w, h, 15, 1) as i32,
+        race: w.get(h).and_then(|o| o.state.get("race").copied()).unwrap_or(0),
+        gender: w.get(h).and_then(|o| o.state.get("gender").copied()).unwrap_or(0),
+        background: paragon_script::property(w, h, 37, 1) as i32,
     };
     if let Ok(json) = serde_json::to_vec(&meta) {
         let _ = std::fs::write(meta_path(&file_stem(name)), json);
