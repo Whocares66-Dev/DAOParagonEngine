@@ -2206,7 +2206,7 @@ impl Plugin for ScriptPlugin {
 }
 
 /// The LodManager's band pass (0x006184E0, tick 0x00619060; DAOLib dev/PARTY.md:529 on), every 1/3 s of game time
-/// (0x00B03C10): each creature's 3-D distance from the camera's point to its model (another area or no model counts
+/// (0x00B03C10): each creature's 3-D distance from the camera's point to its model, where it is drawn (another area or no model counts
 /// 1000; 0x006170F0), the point the area's layout keeps (`[area +0x658]+0x550`, 0x006170B0): a cutscene's camera
 /// (0x0068D787, DAOLib dev/CUTSCENES.md), and in play the explore camera's focus, not its eye (seen in play,
 /// 2026-10-23, Eluvian's frame capture in the camp: in the tactical view Bodahn, 2 m from the hero and 19 m from the
@@ -2228,7 +2228,7 @@ fn lod_bands(
     install: Res<crate::level::Install>,
     game_camera: Option<Res<crate::camera::GameCamera>>,
     cameras: Query<&Transform, With<crate::render_path::PathCamera>>,
-    figures: Query<(&ScriptObject, Option<&crate::level::ClipTree>)>,
+    figures: Query<(&ScriptObject, Option<&crate::level::ClipTree>, &Transform)>,
     mut since: Local<f32>,
     mut sizes: Local<HashMap<(i32, i32), f32>>,
 ) {
@@ -2245,9 +2245,12 @@ fn lod_bands(
     };
     let explore = world.0.interface.game_mode == 0;
     let area = world.0.get(paragon_script::controlled(&world.0)).map(|c| c.area);
-    let shown: HashMap<u32, Option<(i32, i32)>> = figures
+    // Each drawn creature's look and its model's place: where it is drawn, which a cut moves while the object's own
+    // position stays where the cut found it (#345: Gorim, his object 10 m off at the conversation's start, drew his level
+    // 2 armour in close shots).
+    let shown: HashMap<u32, (Option<(i32, i32)>, Vec3)> = figures
         .iter()
-        .map(|(o, tree)| (o.0, tree.map(|t| (t.appearance, t.gender))))
+        .map(|(o, tree, at)| (o.0, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
         .collect();
     let party = paragon_script::party_members(&world.0);
     for id in world.0.ids() {
@@ -2259,9 +2262,9 @@ fn lod_bands(
             continue;
         };
         let mut distance = match shown.get(&id) {
-            Some(look) if Some(o.area) == area => {
-                let d = eye.distance(Vec3::from_array(o.position));
-                let size = look.map_or(0.0, |(appearance, gender)| {
+            Some((look, model)) if Some(o.area) == area => {
+                let d = eye.distance(*model);
+                let size = (*look).map_or(0.0, |(appearance, gender)| {
                     *sizes
                         .entry((appearance, gender))
                         .or_insert_with(|| crate::level::appearance_size(&install.0, appearance, gender))
