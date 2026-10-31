@@ -758,6 +758,8 @@ void PutPlaceable(WriteCtx &ctx, sv::Placeable &p, const dl_sv_placeable &v, boo
     }
     if (v.lootable_object >= 0)
         Put(p.lootableObjectId, static_cast<uint32_t>(v.lootable_object), true);
+    if (v.lootable_appearance >= 0)
+        Put(p.lootableCreatureAppearanceType, static_cast<uint16_t>(v.lootable_appearance), true);
     SyncItems(ctx, p.items, Span(v.items, v.item_count), false);
     SyncEffects(p.effects, Span(v.effects, v.effect_count), ctx);
     SyncVars(p.variables, Span(v.vars, v.var_count), make);

@@ -442,6 +442,11 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         if let Some(creature) = p.lootable_object.filter(|_| p.body_bag) {
             o.state.insert("body_bag_of", creature as i32);
         }
+        // Its corpse's appearance (+0x668, LootableCreatureAppearanceType): what names the model a decayed bag is drawn
+        // and met by (`level::corpse_model_of`), kept by the save as the engine's is.
+        if let Some(appearance) = p.lootable_appearance.filter(|&a| a != 0) {
+            o.state.insert("corpse_appearance", appearance.into());
+        }
         set_vars(&mut o.locals, &p.vars);
         if !p.event_script.is_empty() {
             o.script = p.event_script.clone();

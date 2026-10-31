@@ -389,6 +389,9 @@ fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
         // IsBodyBag (+0x600) and LootableObjectId (+0x664) of a bag: the corpse it holds the loot of.
         body_bag: state("body_bag_of").is_some(),
         lootable_object: state("body_bag_of").map(|c| c as u32),
+        lootable_appearance: state("corpse_appearance")
+            .filter(|&a| a != 0)
+            .and_then(|a| u16::try_from(a).ok()),
         effects: effects_of(&o.effects, world.now),
         vars: vars_of(&o.locals),
         commands,
@@ -1567,5 +1570,39 @@ mod tests {
         let hostile_to = |a: i32| groups.iter().find(|(g, _)| *g == a).map(|(_, h)| h.clone()).unwrap();
         assert_eq!(hostile_to(18), vec![0, 4]);
         assert!(hostile_to(0).contains(&18) && hostile_to(4).contains(&18));
+    }
+
+    /// A bag whose corpse has decayed keeps the corpse's appearance (+0x668, LootableCreatureAppearanceType) through a save:
+    /// what names the model it is drawn and met by once loaded.
+    #[test]
+    fn a_decayed_bag_keeps_its_corpse_appearance() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let bag = world.add(
+            ObjectType::Placeable,
+            "gen_ip_bodybag",
+            "gen_ip_bodybag",
+            area,
+            [1.0, 2.0, 0.0],
+        );
+        world.get_mut(bag).unwrap().state.insert("corpse_appearance", 3);
+        let placeable = placeable_of(&world, bag, world.get(bag).unwrap());
+        assert_eq!(placeable.lootable_appearance, Some(3));
+
+        let mut fresh = World::default();
+        let area = fresh.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let bag = fresh.add_as(
+            Some(bag),
+            ObjectType::Placeable,
+            "gen_ip_bodybag",
+            "gen_ip_bodybag",
+            area,
+            [0.0; 3],
+        );
+        {
+            let mut f = paragon_script::Functions::new(&mut fresh);
+            savegame::apply_placeable(&mut f, bag, &placeable);
+        }
+        assert_eq!(fresh.get(bag).unwrap().state.get("corpse_appearance"), Some(&3));
     }
 }

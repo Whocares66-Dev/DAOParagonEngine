@@ -5661,9 +5661,13 @@ pub fn spawn_area(
         // A placeable with no model (a body bag: its appearance's ModelName is empty) is an object all the same: one
         // the save kept comes back with what it held and its link to its corpse (the area's struct lists every object
         // of the area, 0x00683C80); an entity with no mesh stands for it, as `draw_made`'s does.
+        let mut bare = false;
         let (entity, count) = match d.draw_placeable(placed) {
             Some(drawn) => drawn,
-            None if placed.saved.is_some() => (d.place(format!("placeable {}", placed.template), placed), 0),
+            None if placed.saved.is_some() => {
+                bare = true;
+                (d.place(format!("placeable {}", placed.template), placed), 0)
+            }
             None => {
                 warn!("placeable {}: no model", placed.template);
                 continue;
@@ -5755,9 +5759,13 @@ pub fn spawn_area(
         if !world.0.get(object).is_some_and(|o| o.active) {
             d.commands.entity(entity).insert(Visibility::Hidden);
         }
-        d.commands
-            .entity(entity)
-            .insert((crate::scripting::ScriptObject(object), crate::interact::Usable));
+        d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));
+        // One with no model is not drawn as a placeable is: a body bag whose corpse has decayed is drawn by `draw_made`
+        // once the save's LootableCreatureAppearanceType (+0x668) names its model (`corpse_model_of`), which it does
+        // for an entity that is not `Usable`.
+        if !bare {
+            d.commands.entity(entity).insert(crate::interact::Usable);
+        }
         placeables += 1;
     }
     let mut creatures = 0;

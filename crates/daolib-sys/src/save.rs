@@ -290,6 +290,7 @@ mod sys {
         pub name_strref: u32,
         pub body_bag: u8,
         pub lootable_object: i32,
+        pub lootable_appearance: i32,
         pub effects: *const dl_sv_effect,
         pub effect_count: u32,
         pub vars: *const dl_sv_var,
@@ -985,6 +986,10 @@ pub struct SavedPlaceable {
     /// SavegamePlaceableLootableObject (16602, +0x664): a body bag's creature.
     #[serde(default)]
     pub lootable_object: Option<u32>,
+    /// SavegameObjectLootableCreatureAppearanceType (16257, +0x668): the appearance a body bag keeps of its creature, which
+    /// names its model once the corpse has decayed (0x0074CB30, 0x0074CB80).
+    #[serde(default)]
+    pub lootable_appearance: Option<u16>,
     pub effects: Vec<SavedEffect>,
     pub vars: Vec<Var>,
     #[serde(default)]
@@ -1543,6 +1548,7 @@ fn placeable(p: &sys::dl_sv_placeable) -> SavedPlaceable {
         name_strref: (p.has_name_strref != 0).then_some(p.name_strref),
         body_bag: p.body_bag != 0,
         lootable_object: u32::try_from(p.lootable_object).ok(),
+        lootable_appearance: u16::try_from(p.lootable_appearance).ok(),
         effects: effects(list(p.effects, p.effect_count)),
         vars: vars(list(p.vars, p.var_count)),
         commands: commands(p.commands, p.command_count),
