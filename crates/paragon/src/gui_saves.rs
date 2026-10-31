@@ -273,7 +273,15 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
             let hero = HeroEntry {
                 race: row_name(5, meta.race),
                 gender: if meta.gender == 2 { "Female" } else { "Male" }.into(),
-                background: row_name(210, meta.background),
+                // The background's name is in the column of the race's Label, as the hero list's 0x006CC6A0 reads it
+                // (table 5's Label of the .met's race, then that column of background_names, 210).
+                background: install
+                    .worksheet_cell(5, meta.race, "Label")
+                    .ok()
+                    .and_then(|race| install.worksheet_cell(210, meta.background, race.text()?).ok())
+                    .and_then(|c| c.number())
+                    .and_then(|n| talks.string(n as u32))
+                    .unwrap_or_default(),
                 class: row_name(3, meta.class),
                 class_id: newest.as_ref().map_or(0, |e| e.class_id),
                 level: newest.as_ref().map_or(0, |e| e.level),
