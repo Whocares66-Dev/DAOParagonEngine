@@ -2182,6 +2182,7 @@ impl Plugin for ScriptPlugin {
                 )
                     .chain(),
             )
+            .add_systems(Update, mark_named_nodes.before(places_to_world))
             .add_systems(
                 Update,
                 (
@@ -7515,17 +7516,39 @@ fn places_to_world(
         Option<&mut crate::level::Walker>,
         Has<crate::cutscene::Acting>,
     )>,
-    (children, hooks, globals, roots, names): (
-        Query<&Children>,
-        Query<&crate::vfx::CrustHook>,
-        Query<&GlobalTransform>,
+    (parents, hooks, named, roots): (
+        Query<&ChildOf>,
+        Query<(Entity, &crate::vfx::CrustHook, &GlobalTransform)>,
+        Query<(Entity, &NamedNode, &GlobalTransform)>,
         Query<&GlobalTransform, With<crate::level::LevelRoot>>,
-        Query<&Name>,
     ),
 ) {
     let to_level = roots
         .single()
         .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
+    // The nodes read below, each given to the object whose model holds it: from the nodes up, not down every node of
+    // every model each frame (#333).
+    let mut nodes: HashMap<Entity, ModelPlaces> = HashMap::default();
+    let owner = |node: Entity| {
+        std::iter::successors(Some(node), |e| parents.get(*e).ok().map(ChildOf::parent))
+            .find(|e| creatures.contains(*e))
+    };
+    for (node, hook, global) in &hooks {
+        if let Some(object) = owner(node) {
+            let at = to_level.transform_point3(global.translation()).to_array();
+            nodes.entry(object).or_default().crust.push((i32::from(hook.0), at));
+        }
+    }
+    for (node, name, global) in &named {
+        if let Some(object) = owner(node) {
+            let places = nodes.entry(object).or_default();
+            let slot = match name {
+                NamedNode::Head => &mut places.head,
+                NamedNode::Prop01 => &mut places.prop01,
+            };
+            slot.get_or_insert(to_level.transform_point3(global.translation()));
+        }
+    }
     let placed = std::mem::take(&mut world.0.placed);
     for (entity, object, mut at, walker, acting) in &mut creatures {
         let Some(o) = world.0.get_mut(object.0) else { continue };
@@ -7541,35 +7564,49 @@ fn places_to_world(
             o.position = at.translation.to_array();
             o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
         }
-        // The model's nodes walked once for the three below (#333: a walk each, for every creature each frame).
-        let (mut crust, mut head, mut prop01) = (Vec::new(), None, None);
-        for e in children.iter_descendants(entity) {
-            if let (Ok(hook), Ok(node)) = (hooks.get(e), globals.get(e)) {
-                crust.push((
-                    i32::from(hook.0),
-                    to_level.transform_point3(node.translation()).to_array(),
-                ));
-            }
-            if let Ok(name) = names.get(e) {
-                if head.is_none() && name.as_str().eq_ignore_ascii_case("head") {
-                    head = Some(e);
-                }
-                if prop01.is_none() && name.as_str().eq_ignore_ascii_case("Prop01") {
-                    prop01 = Some(e);
-                }
-            }
-        }
+        let ModelPlaces {
+            mut crust,
+            head,
+            prop01,
+        } = nodes.remove(&entity).unwrap_or_default();
         // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
-        // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), in the model's order.
+        // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), by id (each reader finds
+        // a hook by its id).
+        crust.sort_by_key(|(id, _)| *id);
         o.creature.crust_nodes = crust;
         // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
-        o.creature.head = head
-            .and_then(|e| globals.get(e).ok())
-            .map(|g| to_level.transform_point3(g.translation()).z - at.translation.z);
+        o.creature.head = head.map(|h| h.z - at.translation.z);
         // Its node Prop01, where a plain ranged attack's arrow is held (as `crate::vfx::hold_point` finds it, crust 0).
-        o.creature.prop01 = prop01
-            .and_then(|e| globals.get(e).ok())
-            .map(|g| to_level.transform_point3(g.translation()).to_array());
+        o.creature.prop01 = prop01.map(|p| p.to_array());
+    }
+}
+
+/// The places of an object's model's nodes that `places_to_world` gives the script world, in the level's space.
+#[derive(Default)]
+struct ModelPlaces {
+    crust: Vec<(i32, [f32; 3])>,
+    head: Option<Vec3>,
+    prop01: Option<Vec3>,
+}
+
+/// A model node `places_to_world` reads by its name, marked as the node is made.
+#[derive(Component, Clone, Copy)]
+pub(crate) enum NamedNode {
+    Head,
+    Prop01,
+}
+
+/// The nodes named `head` and `Prop01` (in any case), marked once as they are named.
+fn mark_named_nodes(mut commands: Commands, named: Query<(Entity, &Name), Added<Name>>) {
+    for (entity, name) in &named {
+        let node = if name.as_str().eq_ignore_ascii_case("head") {
+            NamedNode::Head
+        } else if name.as_str().eq_ignore_ascii_case("Prop01") {
+            NamedNode::Prop01
+        } else {
+            continue;
+        };
+        commands.entity(entity).insert(node);
     }
 }
 
