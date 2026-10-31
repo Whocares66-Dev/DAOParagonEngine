@@ -1427,18 +1427,23 @@ impl World {
     /// the index holds them, and the party is never found: it is not in the index
     /// (`CCModule::ForScript_GetObjectByTag` 0x005FF450, DAOLib dev/script_commands/objects.md).
     pub fn tagged(&self, tag: &str) -> Vec<u32> {
-        fn cut(tag: &str) -> Vec<u16> {
-            tag.encode_utf16().take(64).collect()
+        // Compared in place, with no copy of each object's tag: this runs over every object at each call (#333).
+        fn cut(t: &str) -> impl Iterator<Item = u16> + '_ {
+            t.encode_utf16().take(64)
         }
-        let wanted = cut(tag);
-        let pool = match &self.current_list {
-            Some(_) => crate::party::pool(self),
-            None => Vec::new(),
-        };
-        let mut found: Vec<(u64, u32)> = self
+        let matching: Vec<&Object> = self
             .objects
             .values()
-            .filter(|o| o.kind != ObjectType::Party && cut(&o.tag) == wanted && self.in_index(o, &pool))
+            .filter(|o| o.kind != ObjectType::Party && cut(&o.tag).eq(cut(tag)))
+            .collect();
+        // The pool, a walk over every object too, only for a tag something has.
+        let pool = match &self.current_list {
+            Some(_) if !matching.is_empty() => crate::party::pool(self),
+            _ => Vec::new(),
+        };
+        let mut found: Vec<(u64, u32)> = matching
+            .into_iter()
+            .filter(|o| self.in_index(o, &pool))
             .map(|o| (o.registered, o.id))
             .collect();
         found.sort_unstable_by(|a, b| b.cmp(a));

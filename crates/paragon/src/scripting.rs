@@ -7541,25 +7541,35 @@ fn places_to_world(
             o.position = at.translation.to_array();
             o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
         }
+        // The model's nodes walked once for the three below (#333: a walk each, for every creature each frame).
+        let (mut crust, mut head, mut prop01) = (Vec::new(), None, None);
+        for e in children.iter_descendants(entity) {
+            if let (Ok(hook), Ok(node)) = (hooks.get(e), globals.get(e)) {
+                crust.push((
+                    i32::from(hook.0),
+                    to_level.transform_point3(node.translation()).to_array(),
+                ));
+            }
+            if let Ok(name) = names.get(e) {
+                if head.is_none() && name.as_str().eq_ignore_ascii_case("head") {
+                    head = Some(e);
+                }
+                if prop01.is_none() && name.as_str().eq_ignore_ascii_case("Prop01") {
+                    prop01 = Some(e);
+                }
+            }
+        }
         // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
         // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), in the model's order.
-        o.creature.crust_nodes = children
-            .iter_descendants(entity)
-            .filter_map(|e| {
-                let hook = hooks.get(e).ok()?;
-                let node = globals.get(e).ok()?.translation();
-                Some((i32::from(hook.0), to_level.transform_point3(node).to_array()))
-            })
-            .collect();
+        o.creature.crust_nodes = crust;
         // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
-        o.creature.head = children
-            .iter_descendants(entity)
-            .find(|e| names.get(*e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case("head")))
+        o.creature.head = head
             .and_then(|e| globals.get(e).ok())
             .map(|g| to_level.transform_point3(g.translation()).z - at.translation.z);
-        // Its node Prop01, where a plain ranged attack's arrow is held (`crate::vfx::hold_point`, crust 0).
-        o.creature.prop01 =
-            crate::vfx::hold_point(entity, 0, &children, &hooks, &names, &globals, to_level).map(|p| p.to_array());
+        // Its node Prop01, where a plain ranged attack's arrow is held (as `crate::vfx::hold_point` finds it, crust 0).
+        o.creature.prop01 = prop01
+            .and_then(|e| globals.get(e).ok())
+            .map(|g| to_level.transform_point3(g.translation()).to_array());
     }
 }
 

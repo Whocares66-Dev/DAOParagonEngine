@@ -403,6 +403,8 @@ fn update_rooms(
     // Cousland's main hall door, cast into the unseen hall, was neither drawn nor clickable from the corridor).
     let mut hidden = HashSet::new();
     let never = |room: i32| vis.state.get(&room) == Some(&NEVER_SEEN);
+    // Once, not per object: each is a walk over every object of the world (#333).
+    let members = paragon_script::party_members(&script.0);
     for object in &objects {
         let rooms = script
             .0
@@ -413,7 +415,7 @@ fn update_rooms(
             Some((a, b)) => never(a) && never(b),
             None => ground.room_of(&script.0, object.0).is_some_and(never),
         };
-        if unseen && !paragon_script::party_members(&script.0).contains(&object.0) {
+        if unseen && !members.contains(&object.0) {
             hidden.insert(object.0);
         }
     }

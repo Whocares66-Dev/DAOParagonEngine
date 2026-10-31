@@ -288,6 +288,30 @@ pub fn regions_at(
     triggers: &[u32],
     trigger_holds: &dyn Fn(u32, [f32; 3]) -> bool,
 ) -> Vec<u32> {
+    regions_among(world, creature, &world.ids(), triggers, trigger_holds)
+}
+
+/// The regions that could hold a creature: every area of effect and every trigger walked, whatever their area.
+fn region_candidates(world: &World, triggers: &[u32]) -> Vec<u32> {
+    world
+        .ids()
+        .into_iter()
+        .filter(|&id| {
+            world
+                .get(id)
+                .is_some_and(|o| o.aoe.is_some() || o.kind == ObjectType::Trigger && triggers.contains(&id))
+        })
+        .collect()
+}
+
+/// [`regions_at`] among `candidates` only: those of the world that may be regions.
+fn regions_among(
+    world: &World,
+    creature: u32,
+    candidates: &[u32],
+    triggers: &[u32],
+    trigger_holds: &dyn Fn(u32, [f32; 3]) -> bool,
+) -> Vec<u32> {
     let Some(c) = world.get(creature) else {
         return Vec::new();
     };
@@ -295,9 +319,9 @@ pub fn regions_at(
         return Vec::new();
     }
     let at = c.position;
-    let mut set: Vec<u32> = world
-        .ids()
-        .into_iter()
+    let mut set: Vec<u32> = candidates
+        .iter()
+        .copied()
         .filter(|&id| {
             world.get(id).is_some_and(|o| {
                 o.area == c.area
@@ -348,8 +372,11 @@ pub fn creatures_moved(world: &mut World, triggers: &[u32], trigger_holds: &dyn 
         .filter(|&id| world.get(id).is_some_and(|o| o.kind == ObjectType::Creature))
         .collect();
     creatures.sort_unstable();
+    // The regions sought once for all the creatures, not over every object for each (#333): `enter_regions` only
+    // queues events, so none is made or lost in between.
+    let candidates = region_candidates(world, triggers);
     for creature in creatures {
-        let set = regions_at(world, creature, triggers, trigger_holds);
+        let set = regions_among(world, creature, &candidates, triggers, trigger_holds);
         let same = world.get(creature).is_some_and(|c| {
             c.creature.regions.len() == set.len() && set.iter().all(|r| c.creature.regions.contains(r))
         });
