@@ -26,7 +26,11 @@
 //! A creature a cut binds has its look-at put back to neutral and switched off (0x007F2460: 0x006CAB90,
 //! `+0x16C = 0`), and on again, from neutral at a multiplier of 1, when it is let go (0x007F2800); in a
 //! conversation that is at its end. Meanwhile only the cut's head tracking (action 28) turns it, toward
-//! the eyes of the actor it names, and it holds where it was left between.
+//! the eyes of the actor it names, and it holds where it was left between. The frame it turns from is the actor's as the
+//! cut has it now: each step of an actor with a head tracking (0x007D8610 → 0x007D0850) hands the look-at the actor's
+//! current place and orientation (0x007D07A0 → 0x006CA040: +0xE0 and +0x100, the reference +0xF0 their product with
+//! +0x110), whatever its realign flags, which change only +0x110 (#348: a facing kept from the conversation's first cut
+//! turned Gorim's head away from the hero in the next).
 
 use crate::cutscene::{Acting, Cutscenes};
 use crate::dialogue::Dialogue;
@@ -111,9 +115,6 @@ pub struct LookAt {
     /// tracking it follows.
     bound: bool,
     track: Option<f32>,
-    /// While bound, the facing its look-at turns from (radians): taken as it is bound, and again only where the cut's
-    /// head tracking realigns it (0x007D0850: on the action's first frame under 5628, each step under 5629).
-    facing: Option<f32>,
     /// Whether it had a target last frame, for the multiplier drawn as one is acquired or lost.
     had: bool,
     /// The multiplier on its turn speeds (0.75 to 1 on acquiring a target, 0.4 to 0.6 on losing one).
@@ -180,7 +181,6 @@ pub fn make(
         next: 0.0,
         bound: false,
         track: None,
-        facing: None,
         had: false,
         multiplier: 1.0,
         rng: seed | 1,
@@ -229,7 +229,6 @@ impl LookAt {
             next: 0.0,
             bound: false,
             track: None,
-            facing: None,
             had: false,
             multiplier: 1.0,
             rng: 7,
@@ -384,7 +383,6 @@ pub(crate) fn look_at(
         if acting && !look.bound {
             look.bound = true;
             look.track = None;
-            look.facing = Some(facing_now);
             look.eyes_part = Part {
                 speed: -1.0,
                 ..Part::default()
@@ -393,7 +391,6 @@ pub(crate) fn look_at(
         } else if look.bound && !acting && !talking {
             look.bound = false;
             look.track = None;
-            look.facing = None;
             look.multiplier = 1.0;
             look.had = false;
             look.eyes_part = Part {
@@ -402,15 +399,10 @@ pub(crate) fn look_at(
             };
             look.head_part = look.eyes_part;
         }
-        // A cut's head tracking refreshes the facing it turns from only on its first frame under realignStart and on
-        // each step under realignContinue (0x007D0850, 0x007D8610, 0x007D0A50); otherwise it keeps the last.
-        if look.bound
-            && let Some((track, _)) = acting.then(|| tracks.get(&entity)).flatten()
-            && ((look.track != Some(track.start) && track.realign_start) || track.realign_continue)
-        {
-            look.facing = Some(facing_now);
-        }
-        let facing = look.facing.filter(|_| look.bound).unwrap_or(facing_now);
+        // The frame it turns from, bound or not, is the creature's facing now (0x007D0850 each step of a cut's head
+        // tracking: +0x100 the actor's orientation). Inferred: the realign offset (+0x110, 0x006CA450's fifth output or
+        // 0x004CC020's constant) taken as no turn.
+        let facing = facing_now;
         // The yaw from the creature's facing and the pitch to a point.
         let angles = |p: Vec3| {
             let d = p - eye;

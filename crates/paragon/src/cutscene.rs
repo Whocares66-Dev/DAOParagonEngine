@@ -321,15 +321,13 @@ pub fn orientation_at(actor: &CutsceneActor, track: &CutsceneAction, time: f32, 
 }
 
 /// Whether an action is live at a time: within 1e-4 s of its interval.
-/// A cut's head tracking live for an actor (ACHT; DAOLib dev/CUTSCENES.md, "ActionHeadtracking"): its start, the look-at
-/// multiplier it sets on its first frame (5621), whether that first frame refreshes the creature's facing (5628,
-/// 0x007D0850), and whether this step does (5629).
+/// A cut's head tracking live for an actor (ACHT; DAOLib dev/CUTSCENES.md, "ActionHeadtracking"): its start and the look-at
+/// multiplier it sets on its first frame (5621). Its realign flags (5628, 5629) change only the look-at's offset (+0x110,
+/// 0x007D0850), taken as no turn (lookat.rs).
 #[derive(Clone, Copy, Debug)]
 pub struct Headtrack {
     pub start: f32,
     pub speed: f32,
-    pub realign_start: bool,
-    pub realign_continue: bool,
 }
 
 fn live(action: &CutsceneAction, t: f32) -> bool {
@@ -455,7 +453,7 @@ impl Playing {
     }
 
     /// The head tracking live at t, by the entity that draws each actor that has one (the latest begun): the action
-    /// ([`Headtrack`]: its start, speed and realignment, core's reading of 5621, 5628 and 5629, DAOLib #245), and the
+    /// ([`Headtrack`]: its start and speed, core's reading of 5621, DAOLib #245), and the
     /// entity of the actor it looks at (none for an id of none, of its own, or of an actor not drawn: neutral).
     pub fn headtracks(&self) -> Vec<(Entity, Headtrack, Option<Entity>)> {
         let t = self.t;
@@ -475,17 +473,9 @@ impl Playing {
                     .filter(|&id| id != actor.id)
                     .and_then(|id| self.cut.actors.iter().position(|a| a.id == id))
                     .and_then(|i| self.actors[i].entity);
-                // The actor's step refreshes the facing while t is inside any of its head trackings that has
-                // realignContinue (0x007D8610, 0x007D0A50), whichever the live one is.
-                let realign_continue = actor
-                    .actions
-                    .iter()
-                    .any(|a| a.kind_type == HEADTRACKING && a.realign_continue && live(a, t));
                 let track = Headtrack {
                     start: x.start,
                     speed: x.look_speed,
-                    realign_start: x.realign_start,
-                    realign_continue,
                 };
                 Some((entity, track, target))
             })
