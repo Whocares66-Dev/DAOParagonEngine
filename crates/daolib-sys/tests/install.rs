@@ -342,6 +342,27 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
 
     assert!(index.worksheet_rows(-5).is_err());
     assert!(index.worksheet_cell_hashed(1, abilities[0], 0x1234_5678).is_err());
+
+    // A row read whole gives each cell the cell reads give: of the merged abilities, every column of a row, and of a
+    // table file, a door's state controller's row (DAOLib #274; #93).
+    let row = index.worksheet_row(1, abilities[10]).expect("a row of the abilities");
+    for &column in &columns {
+        assert_eq!(
+            row.hashed(column),
+            index.worksheet_cell_hashed(1, abilities[10], column).ok().as_ref()
+        );
+    }
+    assert_eq!(row.get("label"), row.hashed(label));
+    let door = index.table_row("statecnt_door.gda", 1).expect("statecnt_door's row 1");
+    for column in ["Action0", "Success0", "BlockVis", "Label"] {
+        assert_eq!(
+            door.get(column),
+            index.table_cell("statecnt_door.gda", 1, column).ok().as_ref()
+        );
+    }
+    assert!(index.table_row("statecnt_door.gda", -12345).is_err());
+    assert!(index.worksheet_row(1, -12345).is_err());
+    assert!(index.worksheet_row(-5, 1).is_err());
 }
 
 /// sf-creatures (#18): an area's objects' own VarTables carry strings and floats as well as ints:

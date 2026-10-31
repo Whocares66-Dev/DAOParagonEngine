@@ -3649,6 +3649,34 @@ const core::m2da::Merged *MergedOf(const dl_index *index, std::int64_t table)
 }
 } // namespace
 
+// A row handed out whole: each cell with its column's hash, a text cell's UTF-8 kept for the caller.
+struct dl_row
+{
+    struct Cell
+    {
+        std::uint32_t hash = 0;
+        int kind = 0; // 1 a number, 2 text, 0 none
+        double number = 0;
+        std::string text;
+    };
+    std::vector<Cell> cells;
+
+    dl_row(const std::vector<core::GdaFile::Column> &columns, const std::vector<core::GdaFile::Cell> &row)
+    {
+        for (std::size_t i = 0; i < columns.size() && i < row.size(); ++i)
+        {
+            Cell &c = cells.emplace_back();
+            c.hash = columns[i].hash;
+            if (const auto *f = std::get_if<double>(&row[i]))
+                c.kind = 1, c.number = *f;
+            else if (const auto *n = std::get_if<std::int64_t>(&row[i]))
+                c.kind = 1, c.number = static_cast<double>(*n);
+            else if (const auto *w = std::get_if<std::wstring>(&row[i]))
+                c.kind = 2, c.text = Utf8(*w);
+        }
+    }
+};
+
 extern "C"
 {
     int dl_table_cell(const dl_index *index, const char *table, int32_t row, const char *column, double *number,
@@ -4952,6 +4980,68 @@ extern "C"
             Fail("worksheet " + std::to_string(worksheet) + " has no column of hash " + std::to_string(column));
             return 0;
         });
+    }
+
+    // -- A row read whole: the row by its ID from the lookups core keeps on the table (DAOLib #274), every cell at
+    // once, so a caller that wants several of a row's cells asks once.
+
+    dl_row *dl_table_row(const dl_index *index, const char *table, int32_t id)
+    {
+        return Guard([&]() -> ::dl_row * {
+            const auto gda = index->index->Table(table);
+            if (!gda || !gda->ColumnOf("ID"))
+            {
+                Fail(std::string("no table ") + table + " with an ID column");
+                return nullptr;
+            }
+            const auto *row = gda->Row(id);
+            if (!row)
+            {
+                Fail(std::string(table) + " has no row " + std::to_string(id));
+                return nullptr;
+            }
+            return new ::dl_row(gda->Columns(), *row);
+        });
+    }
+
+    dl_row *dl_worksheet_row(const dl_index *index, int32_t worksheet, int32_t id)
+    {
+        return Guard([&]() -> ::dl_row * {
+            const auto *merged = MergedOf(index, worksheet);
+            if (merged == nullptr)
+            {
+                Fail("m2da_base names no worksheet " + std::to_string(worksheet));
+                return nullptr;
+            }
+            const auto *taken = core::m2da::Taken(*merged, id);
+            if (taken == nullptr)
+            {
+                Fail("worksheet " + std::to_string(worksheet) + " has no row " + std::to_string(id));
+                return nullptr;
+            }
+            return new ::dl_row(merged->columns, taken->cells);
+        });
+    }
+
+    size_t dl_row_count(const dl_row *row)
+    {
+        return row->cells.size();
+    }
+
+    int dl_row_cell(const dl_row *row, size_t at, uint32_t *hash, double *number, const char **text)
+    {
+        if (at >= row->cells.size())
+            return 0;
+        const auto &c = row->cells[at];
+        *hash = c.hash;
+        *number = c.number;
+        *text = c.text.c_str();
+        return c.kind;
+    }
+
+    void dl_row_free(dl_row *row)
+    {
+        delete row;
     }
 
     // -- Morphs

@@ -100,6 +100,7 @@ extern "C"
         float real;
     } dl_ncs_instruction;
     typedef struct dl_morph dl_morph;
+    typedef struct dl_row dl_row;
     typedef struct dl_morph_config dl_morph_config;
 
     // The last failure on this thread, as a sentence.
@@ -1069,6 +1070,18 @@ extern "C"
     // As dl_worksheet_cell, the column by its hash.
     int dl_worksheet_cell_hashed(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column,
                                  double *number, char *text, size_t capacity);
+
+    // -- A data table's row read whole, by its ID: of the table file the game takes (dl_table_row, `table`
+    // "statecnt_door.gda") or the row the game takes of a merged table by its m2da_base ID (dl_worksheet_row).
+    // Null, the error set, for no table, no ID column or no such row; freed by dl_row_free.
+    dl_row *dl_table_row(const dl_index *index, const char *table, int32_t id);
+    dl_row *dl_worksheet_row(const dl_index *index, int32_t worksheet, int32_t id);
+    // How many cells the row has: one a column, in the columns' order.
+    size_t dl_row_count(const dl_row *row);
+    // A cell of the row by its place: its column's hash (dl_gda_column_hash's) in *hash; returns 1 for a number
+    // (in *number), 2 for text (*text, UTF-8, the row's own until it is freed), 0 for none.
+    int dl_row_cell(const dl_row *row, size_t at, uint32_t *hash, double *number, const char **text);
+    void dl_row_free(dl_row *row);
 
     // -- A head's morph (.mor, core's morph::MorphOf): the head models it is made for, and its
     // mesh nodes' vertices placed again (x, y, z, w each, in the chunk's order).

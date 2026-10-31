@@ -2679,24 +2679,38 @@ impl paragon_script::Data for InstallData<'_> {
 
     /// A placeable state controller's row: placeable_types' StateController names the table
     /// (statecnt_door, ...), read by its file as the exe reads it by name.
+    ///
+    /// The state's row is read whole, its columns asked by their hashes, made once: perception asks it of every door
+    /// for every sight test (`blocks_sight`), the most asked of the tables (#93).
     fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        static COLUMNS: std::sync::LazyLock<[u32; 7]> = std::sync::LazyLock::new(|| {
+            [
+                "Action0",
+                "Success0",
+                "Success0a",
+                "Action1",
+                "Success1",
+                "Success1a",
+                "BlockVis",
+            ]
+            .map(daolib_sys::gda_column_hash)
+        });
         let name = self.install.worksheet_cell(93, appearance, "StateController").ok()?;
         let table = format!("{}.gda", name.text()?.to_ascii_lowercase());
-        let cell = |column: &str| {
-            self.install
-                .table_cell(&table, state, column)
-                .ok()
-                .and_then(|c| c.number())
+        let row = self.install.table_row(&table, state).ok()?;
+        let cell = |at: usize| {
+            row.hashed(COLUMNS[at])
+                .and_then(daolib_sys::Cell::number)
                 .map(|n| n as i32)
         };
         Some([
-            cell("Action0")?,
-            cell("Success0")?,
-            cell("Success0a")?,
-            cell("Action1")?,
-            cell("Success1")?,
-            cell("Success1a")?,
-            cell("BlockVis").unwrap_or(0),
+            cell(0)?,
+            cell(1)?,
+            cell(2)?,
+            cell(3)?,
+            cell(4)?,
+            cell(5)?,
+            cell(6).unwrap_or(0),
         ])
     }
 

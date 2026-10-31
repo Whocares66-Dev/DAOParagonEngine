@@ -277,6 +277,7 @@ pub mod ffi {
     pub type Morph = Opaque;
     pub type MorphConfig = Opaque;
     pub type HeadPreset = Opaque;
+    pub type TableRow = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
@@ -850,6 +851,17 @@ pub mod ffi {
             text: *mut c_char,
             capacity: usize,
         ) -> i32;
+        pub fn dl_table_row(index: *const Index, table: *const c_char, id: i32) -> *mut TableRow;
+        pub fn dl_worksheet_row(index: *const Index, worksheet: i32, id: i32) -> *mut TableRow;
+        pub fn dl_row_count(row: *const TableRow) -> usize;
+        pub fn dl_row_cell(
+            row: *const TableRow,
+            at: usize,
+            hash: *mut u32,
+            number: *mut f64,
+            text: *mut *const c_char,
+        ) -> i32;
+        pub fn dl_row_free(row: *mut TableRow);
         pub fn dl_head_compose(index: *const Index, data: *const u8, len: usize) -> *mut Morph;
         pub fn dl_head_preset_parse(data: *const u8, len: usize) -> *mut HeadPreset;
         pub fn dl_head_preset_free(preset: *mut HeadPreset);
@@ -2722,6 +2734,43 @@ impl Cell {
     }
 }
 
+/// A data table's row read whole (`Index::table_row`, `Index::worksheet_row`): each cell with its column's hash, in the
+/// columns' order; a cell that is neither number nor text left out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row(Vec<(u32, Cell)>);
+
+impl Row {
+    /// The cell of a column by its name, in any case.
+    pub fn get(&self, column: &str) -> Option<&Cell> {
+        self.hashed(gda_column_hash(column))
+    }
+
+    /// The cell of a column by its hash (`gda_column_hash`).
+    pub fn hashed(&self, column: u32) -> Option<&Cell> {
+        self.0.iter().find(|(hash, _)| *hash == column).map(|(_, cell)| cell)
+    }
+
+    /// The row's handle read into cells and freed.
+    fn take(raw: *mut ffi::TableRow) -> Result<Row> {
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let count = unsafe { ffi::dl_row_count(raw) };
+        let cells = (0..count)
+            .filter_map(|at| {
+                let (mut hash, mut number, mut text_at) = (0u32, 0f64, std::ptr::null());
+                match unsafe { ffi::dl_row_cell(raw, at, &mut hash, &mut number, &mut text_at) } {
+                    1 => Some((hash, Cell::Number(number))),
+                    2 => Some((hash, Cell::Text(text(text_at)))),
+                    _ => None,
+                }
+            })
+            .collect();
+        unsafe { ffi::dl_row_free(raw) };
+        Ok(Row(cells))
+    }
+}
+
 fn cell_of(kind: i32, number: f64, text_buffer: &[c_char]) -> Option<Cell> {
     match kind {
         1 => Some(Cell::Number(number)),
@@ -2748,6 +2797,20 @@ impl Index {
             )
         };
         cell_of(kind, number, &buffer).ok_or_else(last_error)
+    }
+
+    /// A row of the table file the game takes ("statecnt_door.gda") by its ID, every cell at once: for a caller that
+    /// wants several of a row's cells.
+    pub fn table_row(&self, table: &str, id: i32) -> Result<Row> {
+        let _phase = profile::phase("core table_row");
+        let t = c_text(table)?;
+        Row::take(unsafe { ffi::dl_table_row(self.0, t.as_ptr(), id) })
+    }
+
+    /// The row the game takes of a merged table by its m2da_base ID, by the row's ID, every cell at once.
+    pub fn worksheet_row(&self, worksheet: i32, id: i32) -> Result<Row> {
+        let _phase = profile::phase("core worksheet_row");
+        Row::take(unsafe { ffi::dl_worksheet_row(self.0, worksheet, id) })
     }
 
     /// An animation's clip file for a creature of an appearance and gender (core's anb::ClipOf over
