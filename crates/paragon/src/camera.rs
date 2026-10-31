@@ -511,15 +511,22 @@ fn ground_under(camera: &Camera, eye: &GlobalTransform, at: Vec2, z: f32) -> Opt
     Some(Vec2::new(p.x, -p.z))
 }
 
-/// W, S, Q and E (`RunCharacter*`, inputs 2 to 5) drive the leader relative to the camera, as the game's keys do (its
-/// heading the way pressed turned by the camera's yaw): a walk a step ahead each frame, what it was doing cleared as
+/// W, S, Q and E (`RunCharacter*`, inputs 2 to 5) drive the leader relative to the camera, as the game's keys do (steer.rs:
+/// `PlayerSteering` 0x00764150): a walk a step ahead each frame along the steering's direction, what it was doing cleared as
 /// the keys go down. The steering's read (0x00763A00): forward with `RunCharacterForward` or `LookAndRunForward` (input
-/// 6, both mouse buttons), and with the act button held (input 14) `MoveCameraLeft`/`Right` (A, D) strafing as Q and E.
-/// Not ported (#337): the walk's speed scale, the eased heading and the idle turn to the camera.
-#[allow(clippy::type_complexity)]
+/// 6, both mouse buttons), and with the act button held (input 14) `MoveCameraLeft`/`Right` (A, D) strafing as Q and E;
+/// each way counts 1.0 when the party runs, else 0.5, the direction is normalized and eased (360 degrees a second, a turn of
+/// 100 degrees or more at once) and a length above 0.95 runs. When the player stops turning the camera (the act button with
+/// the mouse moving, or A or D) and the leader stands with no command, facing more than 90 degrees from the camera's way, it
+/// is turned to it by command 0x29 (0x00763CD0, 0x006ADE40).
+/// Inferred (#169): input 25's hold of the camera yaw (never down here), the 0x00763CD0 latch's mouse test (`orbit.latched`
+/// for input 11's value), and the run's start and stop clips.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn drive_leader(
     input: crate::keymap::Inputs,
     buttons: Res<crate::controls::MouseButtons>,
+    orbit: Res<crate::controls::Orbit>,
+    time: Res<Time>,
     game: Res<GameCamera>,
     dialogue: Res<crate::dialogue::Dialogue>,
     grid: Option<Res<crate::walk::Grid>>,
@@ -533,7 +540,9 @@ fn drive_leader(
         // #34: the controlled creature (follow.rs), not the hero alone.
         With<crate::follow::Controlled>,
     >,
-    mut was: Local<bool>,
+    // The steering's direction of the last frame (+0x10) and whether the camera was being turned (+0x3E).
+    mut was: Local<Vec2>,
+    mut turning_camera: Local<bool>,
 ) {
     if !game.on || dialogue.is_playing() {
         return;
@@ -552,16 +561,46 @@ fn drive_leader(
         input.held("RunCharacterRight") || (look && input.held("MoveCameraRight")),
         input.held("RunCharacterLeft") || (look && input.held("MoveCameraLeft")),
     ];
-    let mut way = Vec2::ZERO;
-    for (on, dir) in driving.into_iter().zip([forward, -forward, right, -right]) {
-        if on {
-            way += dir;
+    let wanted = crate::steer::scale(driving, world.0.party_state.run);
+    let length = wanted.length();
+    let unit = if length > 1e-6 { wanted / length } else { Vec2::ZERO };
+    let direction = crate::steer::ease(*was, unit, time.delta_secs());
+    let began = direction != Vec2::ZERO && *was == Vec2::ZERO;
+    let ended = direction == Vec2::ZERO && *was != Vec2::ZERO;
+    *was = direction;
+    let way = right * direction.x + forward * direction.y;
+    // The camera's way and the player's turning of it (0x00763CD0): when that ends with the leader standing, past 90 degrees
+    // from the camera's way, the leader turns to it.
+    let camera = crate::steer::to_angle(forward);
+    let turning = (orbit.latched && look) || input.held("MoveCameraLeft") || input.held("MoveCameraRight");
+    if turning {
+        *turning_camera = true;
+    } else if std::mem::take(&mut *turning_camera)
+        && way == Vec2::ZERO
+        && walker.next >= walker.path.len()
+        && walker.speed < 0.01
+        && walker.turning.is_none()
+        && crate::steer::turns_to_camera(camera, walker.facing.to_degrees())
+    {
+        match object {
+            Some(object) => {
+                // 0x006A22D0 queues the turn only where the creature has no command (0x0073C600).
+                let idle = world
+                    .0
+                    .get(object.0)
+                    .is_some_and(|o| o.current.is_none() && o.commands.is_empty());
+                if idle {
+                    let command = paragon_script::CommandData {
+                        kind: paragon_script::TURN,
+                        floats: vec![paragon_script::mirror_facing(camera)],
+                        ..paragon_script::CommandData::default()
+                    };
+                    paragon_script::queue_command_back(&mut world.0, object.0, command, -1);
+                }
+            }
+            None => walker.turning = Some(camera.to_radians()),
         }
     }
-    let now = driving.iter().any(|d| *d);
-    let began = now && !*was;
-    let ended = *was && !now;
-    *was = now;
     if let Some(object) = object {
         if world.0.creature_dead(object.0) {
             return;
@@ -581,9 +620,12 @@ fn drive_leader(
         if ended {
             walker.path.clear();
             walker.next = 0;
+            walker.running = false;
         }
         return;
     }
+    // The gait: a length above 0.95 runs, else walks (0x007636A0); the walker's cycle and speed follow it (walk.rs).
+    walker.running = crate::steer::runs(length);
     let here = at.translation.truncate();
     let ahead = here + way.normalize();
     let (row, column) = grid.0.cell_of(ahead);

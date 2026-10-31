@@ -122,6 +122,7 @@ mod scripting;
 mod shadow;
 mod sky;
 mod soundbank;
+mod steer;
 // The store screen trades through it; without the interface nothing does.
 #[cfg_attr(not(feature = "gui"), allow(dead_code, unused_imports))]
 mod store;
