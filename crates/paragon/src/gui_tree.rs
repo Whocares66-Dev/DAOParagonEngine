@@ -1276,7 +1276,13 @@ impl Tree {
     /// ReplaceDesignerTags (0x0051F110, lib-agent-2's reading): first a plain replace-all of each row of `dialog_tags` (table
     /// 143: DialogTag to MarkupTag) in row order, then each `<Name/>` the engine knows (the hero's names, the keys as bound)
     /// by its text; any other tag is left. A replacement is rescanned from the next character.
-    pub fn replace_designer_tags(&self, text: &str, rows: &[(String, String)]) -> String {
+    /// `string` is the talk table's text of a string reference (the mouse words).
+    pub fn replace_designer_tags(
+        &self,
+        text: &str,
+        rows: &[(String, String)],
+        string: impl Fn(u32) -> Option<String>,
+    ) -> String {
         let mut text = text.to_owned();
         for (from, to) in rows {
             if !from.is_empty() {
@@ -1288,7 +1294,7 @@ impl Tree {
             let Some(close) = text[open..].find('>').map(|i| i + open) else {
                 break;
             };
-            if let Some(value) = self.designer_token(&text[open..=close]) {
+            if let Some(value) = self.designer_token(&text[open..=close], &string) {
                 text.replace_range(open..=close, &value);
             }
             at = open + text[open..].chars().next().map_or(1, char::len_utf8);
@@ -1297,8 +1303,26 @@ impl Tree {
     }
 
     /// What one `<Name/>` stands for, if the engine knows it.
-    fn designer_token(&self, tag: &str) -> Option<String> {
+    fn designer_token(&self, tag: &str, string: &impl Fn(u32) -> Option<String>) -> Option<String> {
         let name = tag.strip_prefix('<')?.strip_suffix("/>")?;
+        // The mouse's words (the same switch, 0x0051D620: each case a pair of talk-table strings, the second where the
+        // options swap the buttons, ClientOptions +0x350 as controls.rs reads it; the cases' hashes are the CRC-32 of
+        // the tag's UTF-16 text, brackets included, as 0x004CA9A0 makes them).
+        let swapped = self.options.number("ControlOptions.SwapMouseButtons") != 0.0;
+        let mouse = |plain: u32, other: u32| string(if swapped { other } else { plain });
+        match name {
+            "LeftClickDefault" => return mouse(399_132, 399_131),
+            "RightClickDefault" => return mouse(399_131, 399_132),
+            "LeftClickDefaultCapped" => return mouse(330_711, 330_712),
+            "RightClickDefaultCapped" => return mouse(330_712, 330_711),
+            "RightClickingDefault" => return mouse(399_133, 399_134),
+            "LeftClickingDefault" => return mouse(399_134, 399_133),
+            "RightClickingDefaultCapped" => return mouse(399_135, 399_136),
+            "LeftClickingDefaultCapped" => return mouse(399_136, 399_135),
+            "RightButtonDefault" => return mouse(399_137, 399_138),
+            "LeftButtonDefault" => return mouse(399_138, 399_137),
+            _ => {}
+        }
         let full = self
             .members
             .iter()
@@ -1341,8 +1365,7 @@ impl Tree {
             "SelectChar2" => "SelectPartyMember2",
             "SelectChar3" => "SelectPartyMember3",
             "SelectChar4" => "SelectPartyMember4",
-            "LeftClickDefault" | "LeftClickingDefault" => return Some("left-clicking".into()),
-            "RightClickDefault" | "RightClickingDefault" => return Some("right-clicking".into()),
+            "SpellsTalentsKey" => "ToggleSpellsTalents",
             _ => return None,
         };
         key(action)
@@ -1807,11 +1830,11 @@ mod tests {
             ("</emp>".to_owned(), "</b>".to_owned()),
         ];
         assert_eq!(
-            t.replace_designer_tags("a <emp>b</emp> <font size='14'>c</font>", &rows),
+            t.replace_designer_tags("a <emp>b</emp> <font size='14'>c</font>", &rows, |_| None),
             "a <b>b</b> <font size='14'>c</font>"
         );
         assert_eq!(
-            t.replace_designer_tags("<InventoryKey/> and <Nope/> <", &rows),
+            t.replace_designer_tags("<InventoryKey/> and <Nope/> <", &rows, |_| None),
             "I and <Nope/> <"
         );
         t.keys.insert(
@@ -1819,8 +1842,27 @@ mod tests {
             [key_text("Mouse::WheelDown"), key_text("Keyboard::Button_Prior")],
         );
         assert_eq!(
-            t.replace_designer_tags("Zoom out (<ZoomOutMouse/>) in combat", &rows),
+            t.replace_designer_tags("Zoom out (<ZoomOutMouse/>) in combat", &rows, |_| None),
             "Zoom out (Scroll backward) in combat"
+        );
+        // The mouse's words from the talk table, swapped with the buttons (0x0051D620).
+        let words = |id: u32| Some(format!("#{id}"));
+        assert_eq!(
+            t.replace_designer_tags(
+                "the <RightButtonDefault/> button, <LeftClickDefaultCapped/>",
+                &rows,
+                words
+            ),
+            "the #399137 button, #330711"
+        );
+        t.options.set("ControlOptions.SwapMouseButtons", "1");
+        assert_eq!(
+            t.replace_designer_tags(
+                "the <RightButtonDefault/> button, <LeftClickDefaultCapped/>",
+                &rows,
+                words
+            ),
+            "the #399138 button, #330712"
         );
     }
 

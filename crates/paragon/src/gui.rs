@@ -1556,7 +1556,11 @@ impl Host for Hook {
             // The markup the designers wrote (`<header>`, `<b>`...) turned into what a text field takes: left as it is,
             // the text fields' own HTML takes it.
             "ReplaceDesignerTags" => {
-                let text = self.tree.lock().unwrap().replace_designer_tags(args, &self.tags);
+                let text = self
+                    .tree
+                    .lock()
+                    .unwrap()
+                    .replace_designer_tags(args, &self.tags, |id| self.talks.string(id));
                 self.log(format!("ReplaceDesignerTags {args:?} -> {text:?}"));
                 // The `<img>` the tooltips' header ends with (FloatingTooltip.as: HTML_HEADER_CLOSE) stays: Paragon's Ruffle (the
                 // fork Whocares66-Dev/ruffle, branch paragon-gfx-img: ea24ef78 and our commits) lays it out in the line as
