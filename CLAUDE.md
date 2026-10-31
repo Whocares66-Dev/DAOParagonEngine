@@ -21,10 +21,10 @@ native/             daolib_shim: Paragon's C ABI over DAOLib's core (daolib_shim
                     only: the overlay port vcpkg-ports/ffmpeg, credited in THIRD-PARTY-NOTICES.md)
 crates/daolib-sys/  the shim's Rust bindings and owning wrappers; build.rs runs CMake; tests/ over the real install;
                     examples/ rooms and model: a level's rooms and a model's chunks printed, for looking at data
-crates/paragon/     the app: for now a level viewer (level.rs); two render paths (render_path.rs, F2 flips them): vanilla, the game's
+crates/paragon/     the app: for now a level viewer (level.rs); two render paths (render_path.rs, Ctrl+F2 flips them): vanilla, the game's
                     shaders ported one family at a time (material.rs, shaders/), and enhanced, Bevy's StandardMaterial over
                     the game's textures converted to Bevy's conventions (convert.rs); the walk grid (walkgrid.rs, over core's
-                    navigation::GridOf) and a creature walking it from clicks (walk.rs; F3 shows the grid, F follows), animated
+                    navigation::GridOf) and a creature walking it from clicks (walk.rs; Ctrl+F3 shows the grid, F follows), animated
                     by the game's clips (anim.rs), a character assembled from its template (character.rs, over
                     core's character::Resolve), the SpeedTree trees and grass placed by the rooms (trees.rs, baked by
                     tools/spt_bake, drawn by the game's SpeedTree shaders ported, shaders/dao_tree.wesl)

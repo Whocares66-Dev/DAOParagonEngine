@@ -24,7 +24,7 @@
 //! paragon-agent-2's helper; that the context blocks the primary action is not read); a creature met by a capsule in
 //! place of its own shapes and selection volume (`object_verdict` and `pick` list the pick's other inferences); Shift's
 //! secondary action (a placeable's Action1) not ported; the attack order clearing what each member was doing; the
-//! drag box (inputs 48, 49), the double-click's centring and the cursor's shapes not ported.
+//! cursor's shapes not ported (#338). The double-click's centring is hud.rs's `double_click`.
 //!
 //! - **The target under the cursor** (#256) is the engine's: the cursor's ray through the physics scene and the pick's
 //!   walk over its hits (`cursor_pick`; DAOLib dev/GUI.md, "The cursor's pick"). UpdateCursor (0x0070F270) lets the
@@ -66,12 +66,16 @@ impl Default for MouseButtons {
 
 /// The mouse's options as the camera's input read takes them (`CameraControllerBase::ReadInput` 0x007EDC60): the
 /// sensitivity scaling the orbit's mickeys (ClientOptions +0x360, `MouseSensitivity`), and the turn and the tilt turned
-/// the other way (+0x330 `InvertXAxis`, +0x340 `InvertYAxis`, 0x007EE482 and 0x007EE4A4).
+/// the other way (+0x330 `InvertXAxis`, +0x340 `InvertYAxis`, 0x007EE482 and 0x007EE4A4); the zoom's
+/// (+0x370, `MouseZoomSensitivity`: the wheel's step, `CameraControllerExplore::Update` 0x007714B0, and the zoom keys'
+/// rate, 0x007EE1E0); the screen's edge panning the tactical view (+0x1F8, `GameOptions.ScreenEdgePanning`, 0x007EE53D).
 #[derive(Resource, Clone, Copy)]
 pub struct MouseOptions {
     pub sensitivity: f32,
     pub invert_x: bool,
     pub invert_y: bool,
+    pub zoom_sensitivity: f32,
+    pub edge_panning: bool,
 }
 
 impl Default for MouseOptions {
@@ -81,17 +85,23 @@ impl Default for MouseOptions {
             sensitivity: options.number("ControlOptions.MouseSensitivity"),
             invert_x: options.number("ControlOptions.InvertXAxis") != 0.0,
             invert_y: options.number("ControlOptions.InvertYAxis") != 0.0,
+            zoom_sensitivity: options.number("ControlOptions.MouseZoomSensitivity"),
+            edge_panning: options.number("GameOptions.ScreenEdgePanning") != 0.0,
         }
     }
 }
 
-/// The act button held: the travel since its press and whether it has become the camera's orbit.
+/// The mouse's hold on the camera (`CameraControllerBase::ReadInput` 0x007EDC60, its +0x10 latch and +0x18 travel): the
+/// act button (input 14, `CameraControlMode`) or the middle button (input 16, `CameraPanMode`) held. The middle button,
+/// or both buttons together (input 6, `LookAndRunForward`), latch at once (0x007EDE74); the act button alone once its
+/// travel passes `DelayCameraLookOffset` (0x007EDF31); with neither held the latch goes (0x007EE00E). Latched, the act
+/// button turns the camera and the middle one alone pans the tactical view (camera.rs).
 #[derive(Resource, Default)]
 pub struct Orbit {
     held: bool,
     /// The mickeys moved since the press, x and y summed with their signs (ReadInput's +0x18).
     travel: f32,
-    /// The camera turns with the mouse only while this is set (camera.rs).
+    /// The camera takes the mouse only while this is set (camera.rs).
     pub latched: bool,
 }
 
@@ -150,23 +160,34 @@ fn act_button(
 ) {
     ground.0 = None;
     if mouse.just_pressed(buttons.act) {
-        *orbit = Orbit {
-            held: true,
-            ..Orbit::default()
-        };
+        orbit.held = true;
     }
-    if orbit.held && !orbit.latched {
-        orbit.travel += motion.delta.x.round() + motion.delta.y.round();
-        orbit.latched = orbit.travel.abs() > ORBIT_LATCH;
+    let look = mouse.pressed(buttons.act);
+    let pan = mouse.pressed(MouseButton::Middle);
+    let both = mouse.pressed(MouseButton::Left) && mouse.pressed(MouseButton::Right);
+    let was_latched = orbit.latched;
+    if !look && !pan {
+        orbit.latched = false;
+        orbit.travel = 0.0;
+    } else if !orbit.latched {
+        if pan || both {
+            orbit.latched = true;
+        } else {
+            orbit.travel += motion.delta.x.round() + motion.delta.y.round();
+            orbit.latched = orbit.travel.abs() > ORBIT_LATCH;
+        }
+        if orbit.latched {
+            orbit.travel = 0.0;
+        }
     }
     if !mouse.just_released(buttons.act) {
-        if !mouse.pressed(buttons.act) {
-            *orbit = Orbit::default();
+        if !look {
+            orbit.held = false;
         }
         return;
     }
-    let acts = orbit.held && !orbit.latched && !gui.0 && !gui.took_press(buttons.act);
-    *orbit = Orbit::default();
+    let acts = orbit.held && !was_latched && !orbit.latched && !gui.0 && !gui.took_press(buttons.act);
+    orbit.held = false;
     if !acts {
         return;
     }

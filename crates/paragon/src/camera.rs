@@ -15,7 +15,8 @@
 //! The controls, the game's defaults: the wheel a tenth of z a notch; the right mouse held orbits
 //! (and tilts close in), each through the engine's lag, 0.006 radians a mickey; A and D turn the
 //! camera, ramping to 3 radians a second; W and S move the leader forward and back, Q and E strafe,
-//! relative to the camera (in the tactical view too); the arrows pan the tactical view at 20 m/s.
+//! relative to the camera (in the tactical view too); the arrows pan the tactical view at 20 m/s. The keys are the
+//! player's bindings (keymap.rs).
 //!
 //! The mouse's orbit (#335), as `CameraControllerBase::ReadInput` (0x007EDC60) reads it and the base update
 //! (0x007EEB70) hands it on: once the right button's drag has latched (controls.rs), the frame's whole mickeys of x and
@@ -61,10 +62,13 @@
 //!
 //! The fades of what is within 0.25 m of the camera and of the roofs above it are camera_fade.rs's.
 //!
-//! Not yet: the middle-mouse pan, the screen-edge pan, and the leader turning to the camera's way when idle.
+//! The tactical view pans by the arrows, the screen's edge and the middle button's grab (`controls`). Not yet: the
+//! pan kept only while a party member stays on the screen and the camera clear of the level (`PlayerPan` 0x007703F0's
+//! tests 0x00770230 and 0x0076F420), the pull back to the party (`KeepInView` 0x00770BB0, `PullToParty` 0x0076FDD0;
+//! #336), and the leader turning to the camera's way when idle (#337).
 
 use bevy::camera_controller::free_camera::FreeCameraState;
-use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
+use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
@@ -78,7 +82,12 @@ const PITCH_MAX: f32 = 150.0;
 const TACTICAL_HEIGHT: f32 = 1.8;
 const FOV_CLOSE: f32 = 60.0;
 const FOV_TACTICAL: f32 = 42.5;
-const ZOOM_PER_NOTCH: f32 = 0.1;
+/// The wheel's step a notch over MouseZoomSensitivity (0x00C0E008), and the zoom keys' notches a second over it
+/// (0x00B02CD0).
+const ZOOM_STEP: f32 = 0.05;
+const ZOOM_KEY_RATE: f32 = 5.0;
+/// ScreenEdgePanningPixels (DebugOptions' default, 0x006F9140).
+const EDGE_PIXELS: f32 = 1.0;
 const PAN_SPEED: f32 = 20.0;
 /// The orbit's lag: v += (60 rate - 20 v) h; a mickey's rate is dx x sensitivity x 0.04 x 0.05 / dt, at most 20.
 const ORBIT_GAIN: f32 = 60.0;
@@ -120,6 +129,8 @@ pub struct GameCamera {
     turn_ramp: f32,
     /// The window's cursor is hidden and held for the orbit (PlatformWin32's +0x5A).
     cursor_held: bool,
+    /// The middle button's grab of the tactical view: the pixel it was pressed at and the pan then.
+    grab: Option<(Vec2, Vec2)>,
     behind_of: Option<Entity>,
     /// #34: a switch of control (follow.rs): where the camera's creature was, taken by `place`.
     switched_from: Option<Vec3>,
@@ -135,6 +146,8 @@ pub struct GameCamera {
     focus: Option<Vec3>,
     /// The view was reset behind a creature this frame: the roof fade is set at once (0x00770FF0).
     pub(crate) reset: bool,
+    /// Frames left in which a switch of control snaps rather than eases (`SnapToTarget` 0x0076FCE0, hud.rs).
+    snap: u8,
 }
 
 impl Default for GameCamera {
@@ -155,6 +168,7 @@ impl Default for GameCamera {
             pitch_speed: 0.0,
             turn_ramp: 0.0,
             cursor_held: false,
+            grab: None,
             behind_of: None,
             switched_from: None,
             easing: None,
@@ -163,6 +177,7 @@ impl Default for GameCamera {
             placed: None,
             focus: None,
             reset: false,
+            snap: 0,
         }
     }
 }
@@ -182,6 +197,12 @@ impl GameCamera {
     /// camera moves to it (FocusCameraOnObject, SetTarget) rather than being reset behind it.
     pub fn focus_from(&mut self, from: Vec3) {
         self.switched_from = Some(from);
+    }
+
+    /// `SnapToTarget` (0x0076FCE0): the focus at the controlled creature at once, the pan zeroed (0x0076EC00); kept two
+    /// frames, for the switch of control the same click made to reach `place`.
+    pub fn snap(&mut self) {
+        self.snap = 2;
     }
 
     /// How far into the tactical blend: 0 in the close view, 1 at the tactical view.
@@ -291,20 +312,27 @@ fn hold_cursor(game: &mut GameCamera, hold: bool, cursor: &mut Query<&mut Cursor
     }
 }
 
-/// The player's turning, tilting, zooming and panning; F between it and the free camera.
+/// The player's turning, tilting, zooming and panning; F between it and the free camera. The keys are the player's
+/// (keymap.rs): `MoveCameraLeft`/`Right` (inputs 26, 27), `PanCamera<Up|Down|Left|Right>` (19 to 22), `ZoomIn`/`ZoomOut`
+/// held (23, 24: Page Down, Page Up); Home and End (9, 10) are bound in code.
 #[allow(clippy::too_many_arguments)]
 fn controls(
     time: Res<Time<Real>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    input: crate::keymap::Inputs,
     orbit: Res<crate::controls::Orbit>,
+    buttons: Res<crate::controls::MouseButtons>,
     mouse_options: Res<crate::controls::MouseOptions>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    pointer: crate::controls::Pointer,
+    cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     motion: Res<AccumulatedMouseMotion>,
-    scroll: Res<AccumulatedMouseScroll>,
     dialogue: Res<crate::dialogue::Dialogue>,
     mut game: ResMut<GameCamera>,
     mut free: Query<&mut FreeCameraState>,
 ) {
+    let keys = &input.keys;
+    let mouse = &input.mouse;
     if keys.just_pressed(KeyCode::KeyF) {
         game.on = !game.on;
         game.behind_of = None;
@@ -314,22 +342,25 @@ fn controls(
             state.enabled = !game.on;
         }
     }
-    let held = orbit.latched && game.on;
+    // The orbit: the act button held and latched (controls.rs); the window's cursor is hidden and held only for it
+    // (ReadInput calls PlatformWin32's slot 13 in the act button's branch alone, 0x007EDFFB).
+    let look = mouse.pressed(buttons.act);
+    let held = orbit.latched && look && game.on;
     hold_cursor(&mut game, held, &mut cursor);
     if !game.on {
         return;
     }
     let dt = time.delta_secs().max(1e-4);
     let tactical_before = game.scene() < CLOSE_FROM;
-    // The wheel: a tenth of z a notch, each notch of the frame counted (a message each adding 1 to the controller's
-    // +0x44, 0x0070BD70/0x0070BD90); out past the close view all the way, in from it to at least 0.5. A wheel that gives
-    // pixels counts a notch a frame (inferred).
-    let notches = match scroll.unit {
-        bevy::input::mouse::MouseScrollUnit::Line => scroll.delta.y.round(),
-        bevy::input::mouse::MouseScrollUnit::Pixel => scroll.delta.y.signum(),
-    };
+    // The zoom: a wheel notch a message adding one to the controller's +0x44 (0x0070BD70/0x0070BD90), the keys held
+    // MouseZoomSensitivity x dt x 5 of them (ReadInput 0x007EE1E0-0x007EE250, 5.0 at 0x00B02CD0), and the setting moved
+    // by those times the step MouseZoomSensitivity x 0.05 (`CameraControllerExplore::Update` 0x007714B0, 0.05 at
+    // 0x00C0E008): a notch a tenth of z at the default 2. Out past the close view all the way, in from it to at least 0.5.
+    let keys_zoom = (input.held("ZoomIn") as i32 - input.held("ZoomOut") as i32) as f32;
+    let notches = input.notches() + keys_zoom * mouse_options.zoom_sensitivity * dt * ZOOM_KEY_RATE;
     if notches != 0.0 && !dialogue.is_playing() {
-        let mut goal = (game.zoom_goal + notches * ZOOM_PER_NOTCH).clamp(-1.0, 1.0);
+        let step = mouse_options.zoom_sensitivity * ZOOM_STEP;
+        let mut goal = (game.zoom_goal + notches * step).clamp(-1.0, 1.0);
         if goal < 0.5 && game.zoom_goal >= 0.5 {
             goal = -1.0;
         } else if goal > -1.0 && game.zoom_goal <= -1.0 {
@@ -359,8 +390,8 @@ fn controls(
     let mut rate_y = if held { rate(motion.delta.y) } else { 0.0 };
     // A and D while no drag is on and the mouse turns nothing (0x007EE26D-0x007EE3F9): the turn's rate itself, at once
     // 0.1 and growing 3 a second to 1, A's negative (the view turned left).
-    let turning = (keys.pressed(KeyCode::KeyD) as i32 - keys.pressed(KeyCode::KeyA) as i32) as f32;
-    if held || turning == 0.0 || dialogue.is_playing() {
+    let turning = (input.held("MoveCameraRight") as i32 - input.held("MoveCameraLeft") as i32) as f32;
+    if orbit.latched || turning == 0.0 || dialogue.is_playing() {
         game.turn_ramp = 0.0;
     } else if rate_x == 0.0 {
         let ramp = (game.turn_ramp * turning + 3.0 * dt).clamp(0.1, 1.0);
@@ -391,33 +422,94 @@ fn controls(
     let tilted = lag(&mut speed, -rate_y, dt);
     game.pitch_speed = speed;
     game.pitch = (game.pitch + tilted).clamp(PITCH_MIN.to_radians(), PITCH_MAX.to_radians());
-    // The tactical view's pan: the arrows at 20 m/s over the ground, relative to the camera.
-    if game.scene() < CLOSE_FROM {
-        let forward = -Vec2::new(game.yaw.cos(), game.yaw.sin());
-        let right = Vec2::new(forward.y, -forward.x);
-        let mut way = Vec2::ZERO;
-        for (key, dir) in [
-            (KeyCode::ArrowUp, forward),
-            (KeyCode::ArrowDown, -forward),
-            (KeyCode::ArrowRight, right),
-            (KeyCode::ArrowLeft, -right),
-        ] {
-            if keys.pressed(key) {
-                way += dir;
-            }
-        }
-        game.pan += way * PAN_SPEED * dt;
-    } else {
+    if game.scene() >= CLOSE_FROM {
         game.pan = Vec2::ZERO;
+        game.grab = None;
+        return;
+    }
+    // The tactical view's pan (`CameraControllerExplore::TacticalStep` 0x00771060 → `PlayerPan` 0x007703F0), never with
+    // the act button held. ReadInput's pan (0x007EDC60): the arrows (x -1 left, 1 right; y 1 up, -1 down); with none, the
+    // screen's edge within ScreenEdgePanningPixels (DebugOptions, 1, 0x006F9140) where `ScreenEdgePanning` is on and the
+    // middle button is up (0x007EE515-0x007EE5D6); either moves the pan along the camera's flattened forward and right at
+    // 20 m/s (0x00C0E020), the diagonal not normalised. With neither, the middle button held grabs the ground: the point
+    // of the plane through the focus under the pixel it was pressed at follows the pointer (`PlayerPan`'s unprojections
+    // onto that plane, its anchor +0xE0 and offset +0xF0).
+    let forward = -Vec2::new(game.yaw.cos(), game.yaw.sin());
+    let right = Vec2::new(forward.y, -forward.x);
+    let mut way = Vec2::new(
+        (input.held("PanCameraRight") as i32 - input.held("PanCameraLeft") as i32) as f32,
+        (input.held("PanCameraUp") as i32 - input.held("PanCameraDown") as i32) as f32,
+    );
+    let middle = mouse.pressed(MouseButton::Middle);
+    let at = pointer.position();
+    if way == Vec2::ZERO
+        && mouse_options.edge_panning
+        && !middle
+        && let (Some(at), Ok(window)) = (at, windows.single())
+    {
+        way = edge_pan(at * window.scale_factor(), window.physical_size().as_vec2());
+    }
+    if look {
+        game.grab = None;
+        return;
+    }
+    if way != Vec2::ZERO {
+        game.grab = None;
+        game.pan += (right * way.x + forward * way.y) * PAN_SPEED * dt;
+        return;
+    }
+    if !(middle && orbit.latched) {
+        game.grab = None;
+        return;
+    }
+    let (Some(at), Some((camera, eye)), Some(focus)) = (at, cameras.iter().find(|(c, _)| c.is_active), game.focus)
+    else {
+        return;
+    };
+    let pan = game.pan;
+    let (anchor, from) = *game.grab.get_or_insert((at, pan));
+    // Both points unprojected by the camera as it stands: the pan moved since the press moves both alike, so their
+    // difference is the grab's whole offset from where the press found the pan.
+    if let (Some(a), Some(b)) = (
+        ground_under(camera, eye, anchor, focus.z),
+        ground_under(camera, eye, at, focus.z),
+    ) {
+        game.pan = from + (a - b);
     }
 }
 
-/// W, S, Q and E drive the leader relative to the camera, as the game's keys do (its heading the
-/// way pressed turned by the camera's yaw): a walk a step ahead each frame, what it was doing
-/// cleared as the keys go down.
+/// Where the screen's edge pans (ReadInput 0x007EE515): x -1 within the pixels of the left edge, 1 of the right; y 1 of
+/// the top, -1 of the bottom (in the window's physical pixels, as the game's client rectangle).
+fn edge_pan(at: Vec2, size: Vec2) -> Vec2 {
+    let near = |v: f32, max: f32| {
+        if v < EDGE_PIXELS {
+            -1.0
+        } else if v > max - EDGE_PIXELS - 1.0 {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    Vec2::new(near(at.x, size.x), -near(at.y, size.y))
+}
+
+/// The game's ground (x, y) under a window point, on the horizontal plane at the game's height `z` (Bevy's y).
+fn ground_under(camera: &Camera, eye: &GlobalTransform, at: Vec2, z: f32) -> Option<Vec2> {
+    let ray = camera.viewport_to_world(eye, at).ok()?;
+    let t = ray.intersect_plane(Vec3::new(0.0, z, 0.0), InfinitePlane3d::new(Vec3::Y))?;
+    let p = ray.get_point(t);
+    Some(Vec2::new(p.x, -p.z))
+}
+
+/// W, S, Q and E (`RunCharacter*`, inputs 2 to 5) drive the leader relative to the camera, as the game's keys do (its
+/// heading the way pressed turned by the camera's yaw): a walk a step ahead each frame, what it was doing cleared as
+/// the keys go down. The steering's read (0x00763A00): forward with `RunCharacterForward` or `LookAndRunForward` (input
+/// 6, both mouse buttons), and with the act button held (input 14) `MoveCameraLeft`/`Right` (A, D) strafing as Q and E.
+/// Not ported (#337): the walk's speed scale, the eased heading and the idle turn to the camera.
 #[allow(clippy::type_complexity)]
 fn drive_leader(
-    keys: Res<ButtonInput<KeyCode>>,
+    input: crate::keymap::Inputs,
+    buttons: Res<crate::controls::MouseButtons>,
     game: Res<GameCamera>,
     dialogue: Res<crate::dialogue::Dialogue>,
     grid: Option<Res<crate::walk::Grid>>,
@@ -431,6 +523,7 @@ fn drive_leader(
         // #34: the controlled creature (follow.rs), not the hero alone.
         With<crate::follow::Controlled>,
     >,
+    mut was: Local<bool>,
 ) {
     if !game.on || dialogue.is_playing() {
         return;
@@ -440,18 +533,30 @@ fn drive_leader(
     };
     let forward = -Vec2::new(game.yaw.cos(), game.yaw.sin());
     let right = Vec2::new(forward.y, -forward.x);
-    let keys_driving = [KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyE, KeyCode::KeyQ];
+    let mouse = &input.mouse;
+    let look = mouse.pressed(buttons.act);
+    let both = mouse.pressed(MouseButton::Left) && mouse.pressed(MouseButton::Right);
+    let driving = [
+        input.held("RunCharacterForward") || both,
+        input.held("RunCharacterBackward"),
+        input.held("RunCharacterRight") || (look && input.held("MoveCameraRight")),
+        input.held("RunCharacterLeft") || (look && input.held("MoveCameraLeft")),
+    ];
     let mut way = Vec2::ZERO;
-    for (key, dir) in keys_driving.into_iter().zip([forward, -forward, right, -right]) {
-        if keys.pressed(key) {
+    for (on, dir) in driving.into_iter().zip([forward, -forward, right, -right]) {
+        if on {
             way += dir;
         }
     }
+    let now = driving.iter().any(|d| *d);
+    let began = now && !*was;
+    let ended = *was && !now;
+    *was = now;
     if let Some(object) = object {
         if world.0.creature_dead(object.0) {
             return;
         }
-        if keys.any_just_pressed(keys_driving) {
+        if began {
             world.0.clear_all_commands(object.0);
             // #34: the steering plans the follow at once (0x0062EB90), and a heading turned past
             // 90 degrees from the creature's facing swaps the formation's sides (0x0062EB50).
@@ -463,7 +568,7 @@ fn drive_leader(
         }
     }
     if way == Vec2::ZERO {
-        if keys.any_just_released(keys_driving) {
+        if ended {
             walker.path.clear();
             walker.next = 0;
         }
@@ -587,6 +692,12 @@ pub(crate) fn place(
         let d = from.distance(at.translation);
         game.easing = (d < 15.0).then(|| (from, 0.0, (0.6 * (1.0 - d / 15.0)).max(0.3)));
     }
+    if game.snap > 0 {
+        game.snap -= 1;
+        game.easing = None;
+        game.pan = Vec2::ZERO;
+        game.grab = None;
+    }
     let mut at = *at;
     if let Some((from, done, length)) = game.easing {
         let done = done + time.delta_secs();
@@ -657,6 +768,20 @@ mod tests {
             angle += lag(&mut speed, rate, dt);
         }
         angle
+    }
+
+    /// ReadInput's edge (0x007EE515): within a pixel of the left or the top edge, -1 x and +1 y; of the right or the
+    /// bottom, +1 x and -1 y; elsewhere nothing.
+    #[test]
+    fn the_screens_edge_pans_within_a_pixel() {
+        let size = Vec2::new(1920.0, 1080.0);
+        assert_eq!(edge_pan(Vec2::new(0.0, 500.0), size), Vec2::new(-1.0, 0.0));
+        assert_eq!(edge_pan(Vec2::new(1919.0, 500.0), size), Vec2::new(1.0, 0.0));
+        assert_eq!(edge_pan(Vec2::new(900.0, 0.0), size), Vec2::new(0.0, 1.0));
+        assert_eq!(edge_pan(Vec2::new(900.0, 1079.0), size), Vec2::new(0.0, -1.0));
+        assert_eq!(edge_pan(Vec2::new(1.0, 1.0), size), Vec2::ZERO);
+        assert_eq!(edge_pan(Vec2::new(1918.0, 1078.0), size), Vec2::ZERO);
+        assert_eq!(edge_pan(Vec2::new(0.0, 0.0), size), Vec2::new(-1.0, 1.0));
     }
 
     #[test]

@@ -177,6 +177,14 @@ fn documents() -> Vec<PathBuf> {
     roots
 }
 
+/// A file of the player's `Settings` folder (KeyBindings.ini), the first of the documents' folders that has it.
+pub fn settings_file(name: &str) -> Option<PathBuf> {
+    documents()
+        .into_iter()
+        .map(|r| r.join("Settings").join(name))
+        .find(|p| p.is_file())
+}
+
 /// Paragon's own options file.
 fn own_file() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("PARAGON_OPTIONS") {

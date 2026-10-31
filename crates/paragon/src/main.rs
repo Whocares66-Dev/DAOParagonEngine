@@ -94,6 +94,7 @@ mod gui_upgrade;
 mod hud;
 mod interact;
 mod irradiance;
+mod keymap;
 mod level;
 mod loadscreen;
 mod lookat;
@@ -426,7 +427,7 @@ fn main() -> AppExit {
         sky::SkyPlugin,
         doors::DoorsPlugin,
         rooms::RoomsPlugin,
-        (camera::GameCameraPlugin, controls::ControlsPlugin),
+        (camera::GameCameraPlugin, controls::ControlsPlugin, keymap::KeyMapPlugin),
         audio::SoundPlugin,
         gamesound::GameSoundPlugin(game.clone()),
         vfx::VfxPlugin,
@@ -441,6 +442,7 @@ fn main() -> AppExit {
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(index.clone()))
+    .insert_resource(keymap::KeyMap::load(&index))
     .insert_resource(level::WarmUp(std::sync::Mutex::new(Some(warm))))
     .insert_resource(level::GameDir(game.clone()))
     .insert_resource(MaterialDefinitions(Arc::new(materials)))

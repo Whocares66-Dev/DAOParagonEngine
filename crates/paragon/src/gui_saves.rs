@@ -422,6 +422,22 @@ pub fn message(
                 None => warn!("save screen: no save at slot {slot} kind {kind}"),
             }
         }
+        // The quickload key (keymap.rs's QuickLoad, F9): `LoadGameMessage -1 2`, the quicksave's one slot (the handler takes
+        // slot 1 for kind 2, the proxy's +0x8C; DAOLib dev/SAVES.md: "A quickload sent slot 1, kind 2") of the character
+        // played. Paragon's own quicksave (capture.rs `quicksave_name`), else the original game's `QuickSave_1` of that
+        // character, which Paragon lists beside its own (kind 12).
+        "LoadGameMessage" if n == [-1, 2] => {
+            let hero = hero_name(world);
+            let load = saves_of(&hero, true, talks)
+                .into_iter()
+                .filter(|e| e.slot == 1 && matches!(e.kind, 2 | 12))
+                .min_by_key(|e| e.kind)
+                .map(|e| e.load);
+            match load {
+                Some(l) => job.load = Some(l),
+                None => info!("quickload: {hero} has no quicksave"),
+            }
+        }
         // `<slot>`: -1 a new one; the name is what the movie wrote to `SaveLoad.SaveName`.
         "SaveLoad.SaveGame" => {
             let slot = n.first().copied().unwrap_or(-1);

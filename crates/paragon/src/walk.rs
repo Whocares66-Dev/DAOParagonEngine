@@ -1,5 +1,5 @@
 //! Walking a level, its beginnings (dev/FEASIBILITY.md's milestone 4): the walk
-//! grid read at start-up, an overlay of its walkable cells (F3), and paths over
+//! grid read at start-up, an overlay of its walkable cells (Ctrl+F3), and paths over
 //! it from clicks (a left click sets the start, the next the goal; the path is
 //! drawn until the next pair). Bevy's space throughout but where the grid is asked,
 //! the game's (x, y, z) being Bevy's (x, z, -y).
@@ -253,7 +253,8 @@ fn overlay_mesh(grid: &WalkGrid) -> Mesh {
 }
 
 fn toggle_overlay(keys: Res<ButtonInput<KeyCode>>, mut overlay: Query<&mut Visibility, With<Overlay>>) {
-    if keys.just_pressed(KeyCode::F3) {
+    // Control with it: the game binds F3 alone to SelectPartyMember3 (keymap.gda), Paragon's own key must not take it.
+    if keys.just_pressed(KeyCode::F3) && keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
         for mut shown in &mut overlay {
             *shown = match *shown {
                 Visibility::Hidden => Visibility::Visible,

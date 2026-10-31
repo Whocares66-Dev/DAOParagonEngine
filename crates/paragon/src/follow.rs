@@ -59,35 +59,31 @@ impl Plugin for FollowPlugin {
 /// - H, `ToggleHoldParty` (0x0062F1F0): the party's HoldPositions;
 /// - the keypad's `/` (Divide), `ToggleRunWalk` (0x0062EC60): the party's run/walk toggle.
 ///
-/// Not in a conversation (inferred: the input contexts these are bound in were not read).
-fn party_keys(
-    keys: Res<ButtonInput<KeyCode>>,
-    dialogue: Res<crate::dialogue::Dialogue>,
-    mut world: ResMut<ScriptWorld>,
-) {
-    if dialogue.is_playing() {
+/// The keys are the player's (keymap.rs: keymap.gda with KeyBindings.ini over it), Shift+F1 being its own binding
+/// (`SelectPartyMember1Inclusive`, mapped to `SelectPartyMemberIndexMessage 0 1` by `Input::RegisterActions`
+/// 0x006E30D0). Taken in the explore and combat modes, whose input contexts allow these messages
+/// (`Input::RegisterInputMessages` 0x006DC900).
+fn party_keys(input: crate::keymap::Inputs, mut world: ResMut<ScriptWorld>) {
+    if !crate::keymap::in_play(&world.0) {
         return;
     }
-    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    let control = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let w = &mut world.0;
-    for (i, key) in [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4]
-        .into_iter()
-        .enumerate()
-    {
-        if keys.just_pressed(key)
+    for i in 0..4 {
+        let plain = input.pressed(&format!("SelectPartyMember{}", i + 1));
+        let inclusive = input.pressed(&format!("SelectPartyMember{}Inclusive", i + 1));
+        if (plain || inclusive)
             && let Some(&member) = paragon_script::members_in_order(w).get(i)
         {
-            paragon_script::select(w, member, shift);
+            paragon_script::select(w, member, inclusive);
         }
     }
-    if keys.just_pressed(KeyCode::Equal) || (control && keys.just_pressed(KeyCode::KeyA)) {
+    if input.pressed("ToggleFullPartySelect") {
         paragon_script::select_all(w);
     }
-    if keys.just_pressed(KeyCode::KeyH) {
+    if input.pressed("ToggleHoldParty") {
         w.party_state.hold = !w.party_state.hold;
     }
-    if keys.just_pressed(KeyCode::NumpadDivide) {
+    if input.pressed("ToggleRunWalk") {
         w.party_state.run = !w.party_state.run;
     }
 }

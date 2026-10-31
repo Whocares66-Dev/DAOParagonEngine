@@ -88,6 +88,7 @@ impl Plugin for HudPlugin {
                 (
                     drop_stale_selection.before(pick).before(quickbar_keys),
                     pick.before(crate::walk::click_route),
+                    double_click.after(pick),
                     quickbar_keys,
                     update,
                     ring,
@@ -285,32 +286,55 @@ pub fn pick(
     }
 }
 
-/// 1 to 0: the quickbar's abilities used.
+/// The select button's double-click on a party member (two presses within 200 ms, 0x0088028F, the second a "double-click"
+/// event): `CenterOnObjectUnderCursorMessage` (`GameModeExplore::HandleMessage` 0x0070C100, bound under the cursor over a
+/// party member or a portrait) selects it (`CCParty::Select(id, 0)`) and snaps the camera to it
+/// (`CameraControllerExplore::SnapToTarget` 0x0076FCE0: the focus on the target, the pan zeroed by 0x0076EC00, no ease).
+/// INFERRED (#169): the member is the one the first click selected (the second press's pick passes over the controlled
+/// creature, as the pick does, so the press is taken as the double-click when the first click changed control).
+fn double_click(
+    gui: Res<GuiTaken>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    buttons: Res<crate::controls::MouseButtons>,
+    time: Res<Time<Real>>,
+    world: Res<ScriptWorld>,
+    mut game: ResMut<crate::camera::GameCamera>,
+    mut last: Local<(f64, u32)>,
+) {
+    if gui.0 || !mouse.just_pressed(buttons.select) {
+        return;
+    }
+    let now = time.elapsed_secs_f64();
+    let controlled = paragon_script::controlled(&world.0);
+    let (at, before) = std::mem::replace(&mut *last, (now, controlled));
+    if now - at < DOUBLE_CLICK
+        && before != controlled
+        && paragon_script::members_in_order(&world.0).contains(&controlled)
+    {
+        game.snap();
+        *last = (f64::NEG_INFINITY, controlled);
+    }
+}
+
+/// Two presses of a button within this are a double-click (0x0088028F: 200 ms).
+const DOUBLE_CLICK: f64 = 0.2;
+
+/// `ActivateQuickslot1..10` (1 to 0 by default; keymap.rs): the quickbar's abilities used. The engine sends
+/// `InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose movie
+/// function presses the slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`); here the slot is used at once. In
+/// the explore and combat modes (`Input::RegisterInputMessages` 0x006DC900).
 fn quickbar_keys(
-    keys: Res<ButtonInput<KeyCode>>,
-    dialogue: Res<crate::dialogue::Dialogue>,
+    input: crate::keymap::Inputs,
     install: Res<crate::level::Install>,
     talks: Option<Res<crate::dialogue::Talks>>,
     selected: Res<Selected>,
     casts: Query<(&ScriptObject, &crate::scripting::Casting)>,
     mut world: ResMut<ScriptWorld>,
 ) {
-    if dialogue.is_playing() {
+    if !crate::keymap::in_play(&world.0) {
         return;
     }
-    const KEYS: [KeyCode; 10] = [
-        KeyCode::Digit1,
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-        KeyCode::Digit5,
-        KeyCode::Digit6,
-        KeyCode::Digit7,
-        KeyCode::Digit8,
-        KeyCode::Digit9,
-        KeyCode::Digit0,
-    ];
-    let Some(slot) = KEYS.iter().position(|k| keys.just_pressed(*k)) else {
+    let Some(slot) = (1..=10).position(|n| input.pressed(&format!("ActivateQuickslot{n}"))) else {
         return;
     };
     let Some(talks) = talks else { return };

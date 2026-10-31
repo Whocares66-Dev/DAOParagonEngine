@@ -501,6 +501,8 @@ pub struct Tree {
     /// A travel's leg on the world map (gui_map.rs): where it is, the movie's last `GetTravelling` and `GetAnimating`, and
     /// whether the movie has been told the area is loaded (`AreaLoadedNotify`).
     pub map_leg: crate::gui_map::Leg,
+    /// The main interface hidden by `ToggleMainInterfaceMessage` (the GUI system's +0x1F8, 0x00606720).
+    pub interface_hidden: bool,
     pub map_motion: Option<(bool, bool)>,
     pub map_notified: bool,
     /// The journal screen's data.

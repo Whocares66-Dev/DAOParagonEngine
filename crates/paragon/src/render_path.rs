@@ -1,7 +1,7 @@
 //! The two render paths (dev/FEASIBILITY.md, "Decisions"): vanilla, the game's
 //! shaders ported for parity, and enhanced, the same inputs drawn the Bevy way.
 //! Every mesh carries both materials ([`PathMaterials`]); the active path's is on
-//! the entity, and the camera is set up for it. F2 flips the path; PARAGON_PATH
+//! the entity, and the camera is set up for it. Ctrl+F2 flips the path; PARAGON_PATH
 //! ("vanilla" or "enhanced") chooses the first.
 
 use crate::grade::{AreaGradeSetting, GameGrade};
@@ -114,7 +114,8 @@ pub struct PathLight;
 pub struct PathCamera;
 
 fn flip_on_key(keys: Res<ButtonInput<KeyCode>>, mut path: ResMut<RenderPath>) {
-    if keys.just_pressed(KeyCode::F2) {
+    // Control with it: the game binds F2 alone to SelectPartyMember2 (keymap.gda), Paragon's own key must not take it.
+    if keys.just_pressed(KeyCode::F2) && keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
         *path = match *path {
             RenderPath::Vanilla => RenderPath::Enhanced,
             RenderPath::Enhanced => RenderPath::Vanilla,
