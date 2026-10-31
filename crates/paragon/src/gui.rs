@@ -3178,7 +3178,7 @@ fn screen_message(
                 .and_then(|o| o.current.as_ref())
                 .is_some_and(|c| matches!(c.kind, paragon_script::ATTACK | paragon_script::USE_ABILITY));
             if busy {
-                world.0.clear_all_commands(who);
+                world.0.clear_all_commands_hard(who);
             }
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 paragon_script::switch_weapon_set(f, who, -1);
