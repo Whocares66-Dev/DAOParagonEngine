@@ -1748,6 +1748,7 @@ impl Host for Hook {
                 crate::gui_chanters::accepted_now(&mut self.tree.lock().unwrap(), args);
                 crate::gui_crafting::crafted_now(&mut self.tree.lock().unwrap(), args);
                 crate::gui_upgrade::changed_now(&mut self.tree.lock().unwrap(), args);
+                crate::gui_saves::hero_selected_now(&mut self.tree.lock().unwrap(), args);
                 // The tactics screen's own messages, taken as they are sent: the movie reads the rows straight after.
                 self.tactics.make(&self.install);
                 if crate::gui_tactics::hook_message(

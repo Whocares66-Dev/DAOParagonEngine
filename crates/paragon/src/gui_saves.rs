@@ -371,6 +371,21 @@ pub struct SaveJob {
     delete: Option<String>,
 }
 
+/// `SaveLoad.SelectHero <index>` as it is sent: the hero list's entry becomes the chosen character at once. The engine
+/// delivers a movie's `SendMessage` synchronously (0x0051B5E0 → `Messages::Send` 0x004D20C0; DAOLib dev/GUI.md), and
+/// saveload's `ConfirmHero` plays the Load scene straight after its send, whose `PlayerName_mc` reads
+/// `SaveLoad.CurrentHero` as it is made (SaveLoad.as); taken with the frame's messages, the name read was the last hero's
+/// (#328). The list's refresh stays with the frame's messages. An index past the list is left.
+pub fn hero_selected_now(tree: &mut crate::gui_tree::Tree, message: &str) {
+    if let Some(h) = message
+        .strip_prefix("SaveLoad.SelectHero ")
+        .and_then(|n| n.trim().parse::<usize>().ok())
+        .and_then(|i| tree.saves.heroes.get(i))
+    {
+        tree.saves.hero = h.name.clone();
+    }
+}
+
 /// The save screens' messages. True where it was one.
 pub fn message(
     message: &str,
@@ -393,16 +408,7 @@ pub fn message(
         // The Saving scene's frame 12 (savescreen.gfx): the proxy's wait starts again (0x006CB370; saving.rs).
         "SaveLoad.SaveKeyFrame" => tree.0.lock().unwrap().saving_key_frame = true,
         "SaveLoad.SelectHero" => {
-            {
-                let mut t = tree.0.lock().unwrap();
-                if let Some(h) = n
-                    .first()
-                    .and_then(|i| usize::try_from(*i).ok())
-                    .and_then(|i| t.saves.heroes.get(i))
-                {
-                    t.saves.hero = h.name.clone();
-                }
-            }
+            hero_selected_now(&mut tree.0.lock().unwrap(), message);
             refresh(tree, world, install, talks, false);
         }
         // `<slot> <kind>`: the save the entry stands for.
@@ -743,6 +749,26 @@ fn dds_of(image: &Image) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hero chosen in the list is the current hero before the frame's messages run (#328): the Load scene the
+    /// movie plays right after its send reads the new name. An index past the list leaves the hero.
+    #[test]
+    fn a_hero_selected_is_current_at_once() {
+        let mut tree = crate::gui_tree::Tree::default();
+        tree.saves.hero = "Lyna".into();
+        for name in ["Lyna", "Leliana"] {
+            tree.saves.heroes.push(crate::gui_tree::HeroEntry {
+                name: name.into(),
+                ..Default::default()
+            });
+        }
+        hero_selected_now(&mut tree, "SaveLoad.SelectHero 1");
+        assert_eq!(tree.saves.hero, "Leliana");
+        hero_selected_now(&mut tree, "SaveLoad.SelectHero 5");
+        assert_eq!(tree.saves.hero, "Leliana");
+        hero_selected_now(&mut tree, "SaveLoad.LoadGame 1 0");
+        assert_eq!(tree.saves.hero, "Leliana");
+    }
 
     /// An own save's file names its slot and kind: a manual slot, a character's autosave (a name with `_` in it too).
     #[test]
