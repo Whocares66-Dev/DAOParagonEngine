@@ -94,7 +94,9 @@ fn highlight_key(
     *held = now;
 }
 
-/// 0x0070D170: the object under the cursor that glows for it.
+/// 0x0070D170: the object under the cursor that glows for it. The explore mode's update marks it (0x0070F600 →
+/// 0x0070C040), so it is marked only in the explore and combat modes (GameModeCombat inherits it): in a conversation or a
+/// cutscene nothing under the cursor glows.
 fn hover(
     under: Res<UnderCursor>,
     over: Res<crate::hud::PointerOverGui>,
@@ -105,7 +107,7 @@ fn hover(
     let w = &world.0;
     let drawn = |id: u32| shown.iter().any(|(o, v)| o.0 == id && *v != Visibility::Hidden);
     let now = match *under {
-        UnderCursor::Object(id) if !over.over && drawn(id) => w.get(id).and_then(|o| match o.kind {
+        UnderCursor::Object(id) if crate::keymap::in_play(w) && !over.over && drawn(id) => w.get(id).and_then(|o| match o.kind {
             paragon_script::ObjectType::Creature => {
                 (!w.creature_dead(id) || paragon_script::lootable_body_bag(w, id).is_some()).then_some(id)
             }
