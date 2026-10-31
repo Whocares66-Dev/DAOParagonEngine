@@ -16,6 +16,24 @@
 //! (and tilts close in), each through the engine's lag, 0.006 radians a mickey; A and D turn the
 //! camera, ramping to 3 radians a second; W and S move the leader forward and back, Q and E strafe,
 //! relative to the camera (in the tactical view too); the arrows pan the tactical view at 20 m/s.
+//!
+//! The mouse's orbit (#335), as `CameraControllerBase::ReadInput` (0x007EDC60) reads it and the base update
+//! (0x007EEB70) hands it on: once the right button's drag has latched (controls.rs), the frame's whole mickeys of x and
+//! y (inputs 11 and 12) become rates, mickeys x MouseSensitivity x 0.04 (0x00B24560) x 0.05 (0x00AF70B0) / dt, each
+//! clamped to 20 radians a second (0x007EE0D6-0x007EE1A9); InvertXAxis and InvertYAxis turn them over (0x007EE482,
+//! 0x007EE4A4); Home adds 0.4 to the tilt's and End takes it away (0x007EE4C3, 0x00AE7128). The base update writes both
+//! negated into the scene camera's +0x44 and +0x48 (the tilt's zeroed in the tactical view), and the orbit
+//! (SceneCamera::Update 0x006C2C20) turns them through its lag into the yaw from +x toward +y and the angle from
+//! straight above (its place by 0x004D4990: r (sin p cos y, sin p sin y, cos p)). So a mickey turns the camera by
+//! 0.006 radians in all at any frame rate (the rate is the frame's mickeys over the frame's time, and the lag spends
+//! it over that time and after): the mouse moved right turns the view right, moved down (DirectInput's +y, as raw
+//! input's) lowers that angle, the camera rising over the pivot and looking down more. While the drag lasts the
+//! window's cursor is hidden and clipped to the pixel it is on (Eclipse::PlatformWin32 slot 13, 0x00414630, called at
+//! 0x007EDFFB: GetClipCursor, ClipCursor to a 1 x 1 rect, ShowCursor(FALSE)), and shown again where it was held on
+//! the release (slot 14, 0x00414700, called at 0x007EE023: the clip given back, ShowCursor(TRUE)).
+//! The camera runs on the frame's real time, the game's pause not stopping it: vanilla orbits while paused (Eluvian,
+//! 2026-10-30; inferred that the manager's clock is the frame's, not read).
+//!
 //! Each area entered resets it behind the leader, the pitch lerp(45, 85, s), the pan none, the zoom
 //! kept. F gives the free camera back (the level viewer's), as does the remote control placing it.
 //!
@@ -48,6 +66,7 @@
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
 const CLOSE_RADIUS: f32 = 3.0;
 const FAR_RADIUS: f32 = 20.0;
@@ -61,10 +80,13 @@ const FOV_CLOSE: f32 = 60.0;
 const FOV_TACTICAL: f32 = 42.5;
 const ZOOM_PER_NOTCH: f32 = 0.1;
 const PAN_SPEED: f32 = 20.0;
-/// The orbit's lag: v += (60 rate - 20 v) h; a mickey's rate is dx x 0.04 x 0.05 / dt.
+/// The orbit's lag: v += (60 rate - 20 v) h; a mickey's rate is dx x sensitivity x 0.04 x 0.05 / dt, at most 20.
 const ORBIT_GAIN: f32 = 60.0;
 const ORBIT_DAMP: f32 = 20.0;
 const MICKEY: f32 = 0.04 * 0.05;
+const ORBIT_RATE_MAX: f32 = 20.0;
+/// Home and End: the tilt's rate (0x00AE7128).
+const TILT_KEY_RATE: f32 = 0.4;
 const SUBSTEP: f32 = 0.015;
 /// The pull-in capsule's radius (0x3E800000; 0.1 m tall, ground.rs), its mask (level geometry,
 /// placeables, trees), its speed in (0x00C038E4), the release's top speed (0x00C038E0) and its gain
@@ -96,6 +118,8 @@ pub struct GameCamera {
     yaw_speed: f32,
     pitch_speed: f32,
     turn_ramp: f32,
+    /// The window's cursor is hidden and held for the orbit (PlatformWin32's +0x5A).
+    cursor_held: bool,
     behind_of: Option<Entity>,
     /// #34: a switch of control (follow.rs): where the camera's creature was, taken by `place`.
     switched_from: Option<Vec3>,
@@ -130,6 +154,7 @@ impl Default for GameCamera {
             yaw_speed: 0.0,
             pitch_speed: 0.0,
             turn_ramp: 0.0,
+            cursor_held: false,
             behind_of: None,
             switched_from: None,
             easing: None,
@@ -235,9 +260,10 @@ impl Plugin for GameCameraPlugin {
     }
 }
 
-/// The orbit's lag over the frame in substeps of at most 15 ms: v += (60 rate - 20 v) h, then the
-/// angle by v h; the angle's change back.
+/// The orbit's lag over the frame (at most the manager's 0.15 s) in substeps of at most 15 ms: v += (60 rate - 20 v)
+/// h, then the angle by v h; the angle's change back.
 fn lag(speed: &mut f32, rate: f32, dt: f32) -> f32 {
+    let dt = dt.min(MANAGER_STEP);
     let steps = (dt / SUBSTEP).ceil().max(1.0);
     let h = dt / steps;
     let mut moved = 0.0;
@@ -248,12 +274,31 @@ fn lag(speed: &mut f32, rate: f32, dt: f32) -> f32 {
     moved
 }
 
+/// The window's cursor hidden and clipped where it is while the orbit lasts, and given back after (PlatformWin32 slots
+/// 13 and 14, 0x00414630 and 0x00414700; winit's Locked is the same 1 x 1 clip at the cursor's place).
+fn hold_cursor(game: &mut GameCamera, hold: bool, cursor: &mut Query<&mut CursorOptions, With<PrimaryWindow>>) {
+    if game.cursor_held == hold {
+        return;
+    }
+    game.cursor_held = hold;
+    for mut options in cursor.iter_mut() {
+        options.visible = !hold;
+        options.grab_mode = if hold {
+            CursorGrabMode::Locked
+        } else {
+            CursorGrabMode::None
+        };
+    }
+}
+
 /// The player's turning, tilting, zooming and panning; F between it and the free camera.
 #[allow(clippy::too_many_arguments)]
 fn controls(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     keys: Res<ButtonInput<KeyCode>>,
     orbit: Res<crate::controls::Orbit>,
+    mouse_options: Res<crate::controls::MouseOptions>,
+    mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
     dialogue: Res<crate::dialogue::Dialogue>,
@@ -269,18 +314,26 @@ fn controls(
             state.enabled = !game.on;
         }
     }
+    let held = orbit.latched && game.on;
+    hold_cursor(&mut game, held, &mut cursor);
     if !game.on {
         return;
     }
     let dt = time.delta_secs().max(1e-4);
     let tactical_before = game.scene() < CLOSE_FROM;
-    // The wheel: a tenth of z a notch; out past the close view all the way, in from it to 0.5.
-    if scroll.delta.y != 0.0 && !dialogue.is_playing() {
-        let mut goal = (game.zoom_goal + scroll.delta.y.signum() * ZOOM_PER_NOTCH).clamp(-1.0, 1.0);
+    // The wheel: a tenth of z a notch, each notch of the frame counted (a message each adding 1 to the controller's
+    // +0x44, 0x0070BD70/0x0070BD90); out past the close view all the way, in from it to at least 0.5. A wheel that gives
+    // pixels counts a notch a frame (inferred).
+    let notches = match scroll.unit {
+        bevy::input::mouse::MouseScrollUnit::Line => scroll.delta.y.round(),
+        bevy::input::mouse::MouseScrollUnit::Pixel => scroll.delta.y.signum(),
+    };
+    if notches != 0.0 && !dialogue.is_playing() {
+        let mut goal = (game.zoom_goal + notches * ZOOM_PER_NOTCH).clamp(-1.0, 1.0);
         if goal < 0.5 && game.zoom_goal >= 0.5 {
             goal = -1.0;
         } else if goal > -1.0 && game.zoom_goal <= -1.0 {
-            goal = 0.5;
+            goal = goal.max(0.5);
         }
         game.zoom_goal = goal;
     }
@@ -298,32 +351,44 @@ fn controls(
     if tactical_before && game.scene() >= CLOSE_FROM {
         game.pitch = RESET_PITCH.to_radians() * 0.75 + TACTICAL_PITCH.to_radians() * 0.25;
     }
-    // The orbit: the act button held past its latch (controls.rs: 30 mickeys, the motion before it dropped), and A and
-    // D ramping to a turn.
-    let held = orbit.latched;
-    let rate_x = if held {
-        (motion.delta.x * MICKEY / dt).clamp(-20.0, 20.0)
-    } else {
-        0.0
-    };
-    let rate_y = if held && game.scene() >= CLOSE_FROM {
-        (motion.delta.y * MICKEY / dt).clamp(-20.0, 20.0)
-    } else {
-        0.0
-    };
+    // The orbit: the act button held past its latch (controls.rs: 30 mickeys, the motion before it dropped), the
+    // frame's whole mickeys as rates (ReadInput 0x007EDC60, see the module).
+    let mickey = MICKEY * mouse_options.sensitivity / dt;
+    let rate = |d: f32| (d.round() * mickey).clamp(-ORBIT_RATE_MAX, ORBIT_RATE_MAX);
+    let mut rate_x = if held { rate(motion.delta.x) } else { 0.0 };
+    let mut rate_y = if held { rate(motion.delta.y) } else { 0.0 };
+    // A and D while no drag is on and the mouse turns nothing (0x007EE26D-0x007EE3F9): the turn's rate itself, at once
+    // 0.1 and growing 3 a second to 1, A's negative (the view turned left).
     let turning = (keys.pressed(KeyCode::KeyD) as i32 - keys.pressed(KeyCode::KeyA) as i32) as f32;
-    if turning == 0.0 || dialogue.is_playing() {
+    if held || turning == 0.0 || dialogue.is_playing() {
         game.turn_ramp = 0.0;
-    } else {
-        let ramp = (game.turn_ramp.abs().max(0.1) + 3.0 * dt).min(1.0);
+    } else if rate_x == 0.0 {
+        let ramp = (game.turn_ramp * turning + 3.0 * dt).clamp(0.1, 1.0);
         game.turn_ramp = ramp * turning;
+        rate_x = game.turn_ramp;
     }
+    if mouse_options.invert_x {
+        rate_x = -rate_x;
+    }
+    if mouse_options.invert_y {
+        rate_y = -rate_y;
+    }
+    if keys.pressed(KeyCode::Home) {
+        rate_y += TILT_KEY_RATE;
+    } else if keys.pressed(KeyCode::End) {
+        rate_y -= TILT_KEY_RATE;
+    }
+    // The tilt is the close view's only.
+    if game.scene() < CLOSE_FROM {
+        rate_y = 0.0;
+    }
+    // The base update hands both on negated (0x007EEB70: the scene camera's +0x44 = -yaw, +0x48 = -tilt).
     let mut speed = game.yaw_speed;
-    let turned = lag(&mut speed, -rate_x + game.turn_ramp * 0.05, dt);
+    let turned = lag(&mut speed, -rate_x, dt);
     game.yaw_speed = speed;
     game.yaw += turned;
     let mut speed = game.pitch_speed;
-    let tilted = lag(&mut speed, rate_y, dt);
+    let tilted = lag(&mut speed, -rate_y, dt);
     game.pitch_speed = speed;
     game.pitch = (game.pitch + tilted).clamp(PITCH_MIN.to_radians(), PITCH_MAX.to_radians());
     // The tactical view's pan: the arrows at 20 m/s over the ground, relative to the camera.
@@ -497,7 +562,7 @@ pub(crate) fn dialogue_view(
 /// The camera about its pivot over the walked creature, from its own transform this frame.
 #[allow(clippy::type_complexity)]
 pub(crate) fn place(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     install: Res<crate::level::Install>,
     world: Res<crate::scripting::ScriptWorld>,
     ground: Option<Res<crate::ground::Ground>>,
@@ -574,6 +639,33 @@ pub(crate) fn place(
             && (p.fov - fov).abs() > 1e-4
         {
             p.fov = fov;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The yaw a drag of `mickeys` turns, spread over `frames` frames of `dt`, then left to settle.
+    fn turned(mickeys: f32, frames: u32, dt: f32) -> f32 {
+        let mut speed = 0.0;
+        let mut angle = 0.0;
+        for k in 0..frames + 200 {
+            let d = if k < frames { mickeys / frames as f32 } else { 0.0 };
+            let rate = (d * MICKEY / dt).clamp(-ORBIT_RATE_MAX, ORBIT_RATE_MAX);
+            angle += lag(&mut speed, rate, dt);
+        }
+        angle
+    }
+
+    #[test]
+    fn a_mickey_turns_the_camera_0_006_radians_at_any_frame_rate() {
+        for dt in [1.0 / 30.0, 1.0 / 60.0, 1.0 / 144.0] {
+            for frames in [1, 7, 30] {
+                let a = turned(60.0, frames, dt);
+                assert!((a - 0.36).abs() < 1e-3, "{a} at dt {dt}, {frames} frames");
+            }
         }
     }
 }

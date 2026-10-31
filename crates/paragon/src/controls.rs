@@ -12,7 +12,9 @@
 //!   (walk.rs `click_route`). An item is not picked up by a click. Nothing over the interface (`MouseOverInterface`
 //!   0x00511420 gates the pick at 0x0070EAAC).
 //! - **The orbit** is the act button held: the camera's (`CameraControllerBase::ReadInput` 0x007EDC60) latches once the
-//!   mouse's summed x and y motion passes 30 mickeys (`DelayCameraLookOffset`), the motion before it dropped.
+//!   mouse's x and y motion, summed with their signs (input 11 plus input 12, as whole mickeys into its +0x18, 0x007EDEB7 and 0x007EDEDE), is more
+//!   than 30 mickeys either way (`DelayCameraLookOffset`, ClientOptions +0x634 rounded by 0x008E34F0), the motion
+//!   before it dropped. While it is latched the cursor is hidden and clipped to the pixel it is on (camera.rs).
 //! - **The select button's** release selects the party member under the cursor (`SelectPartyMemberUnderCursorMessage`,
 //!   Shift adding, 0x006E63C3) and marks a hostile one (`SelectHostileUnderCursor` 0x00712DE0; hud.rs `pick`); on bare
 //!   ground it does nothing.
@@ -34,7 +36,8 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-/// The mouse travel, in mickeys summed over x and y, that makes a held act button an orbit (`DelayCameraLookOffset`).
+/// The mouse travel, in mickeys summed over x and y with their signs, that makes a held act button an orbit
+/// (`DelayCameraLookOffset`; latched past it either way, 0x007EDF31-0x007EDF43).
 const ORBIT_LATCH: f32 = 30.0;
 
 /// Which button acts and which selects.
@@ -61,10 +64,32 @@ impl Default for MouseButtons {
     }
 }
 
+/// The mouse's options as the camera's input read takes them (`CameraControllerBase::ReadInput` 0x007EDC60): the
+/// sensitivity scaling the orbit's mickeys (ClientOptions +0x360, `MouseSensitivity`), and the turn and the tilt turned
+/// the other way (+0x330 `InvertXAxis`, +0x340 `InvertYAxis`, 0x007EE482 and 0x007EE4A4).
+#[derive(Resource, Clone, Copy)]
+pub struct MouseOptions {
+    pub sensitivity: f32,
+    pub invert_x: bool,
+    pub invert_y: bool,
+}
+
+impl Default for MouseOptions {
+    fn default() -> Self {
+        let options = crate::options::Options::load();
+        Self {
+            sensitivity: options.number("ControlOptions.MouseSensitivity"),
+            invert_x: options.number("ControlOptions.InvertXAxis") != 0.0,
+            invert_y: options.number("ControlOptions.InvertYAxis") != 0.0,
+        }
+    }
+}
+
 /// The act button held: the travel since its press and whether it has become the camera's orbit.
 #[derive(Resource, Default)]
 pub struct Orbit {
     held: bool,
+    /// The mickeys moved since the press, x and y summed with their signs (ReadInput's +0x18).
     travel: f32,
     /// The camera turns with the mouse only while this is set (camera.rs).
     pub latched: bool,
@@ -90,6 +115,7 @@ pub struct ControlsPlugin;
 impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MouseButtons>()
+            .init_resource::<MouseOptions>()
             .init_resource::<Orbit>()
             .init_resource::<GroundClick>()
             .init_resource::<DragBox>()
@@ -130,8 +156,8 @@ fn act_button(
         };
     }
     if orbit.held && !orbit.latched {
-        orbit.travel += motion.delta.x.abs() + motion.delta.y.abs();
-        orbit.latched = orbit.travel > ORBIT_LATCH;
+        orbit.travel += motion.delta.x.round() + motion.delta.y.round();
+        orbit.latched = orbit.travel.abs() > ORBIT_LATCH;
     }
     if !mouse.just_released(buttons.act) {
         if !mouse.pressed(buttons.act) {
