@@ -1,0 +1,1516 @@
+//! The level's collision (issue #72): its static shapes and its placeables', as a scene a ray is cast
+//! through (daolib-sys's `Collision`: DAOLib's decoded assets queried by CPU PhysX), and what the engine asks of it.
+//!
+//! - **GroundHeight** (0x00685430, lib-agent-2's reading, DAOLib dev/PATHFINDING.md and the listing
+//!   read for this; its block in PATHFINDING.md): ray 1 from z + 3.0 m straight down, unbounded; its
+//!   hit is the ground unless it is Nonwalkable (0x01000000). Else ray 2 from z + 100 m down, every
+//!   hit, the one not Nonwalkable whose z is nearest the input z, which brings a creature put below
+//!   the ground back onto it; the input z kept where neither meets anything. The mask: where the
+//!   area's chunk manager answers 0x0067B4D0 true it is 0x24 (placeables and static geometry), where
+//!   it answers false 0x02000000 (Walkable). 0x0067B4D0 tests the level
+//!   layout's ChunkManager +0x7C, the `.arl`'s EnvAreaChunkIsChunk (3122), stored by the layout's
+//!   load 0x005D1290 (lib-agent-2): a chunked (terrain) area such as the Wilds, whose ground is
+//!   static geometry not marked Walkable (0x80002020), takes 0x24; an interior, whose floors are
+//!   Walkable, 0x02000000.
+//! - **A walking creature** (0x006B6880 and 0x006B2220, lib-agent-2's reading; DAOLib dev/PATHFINDING.md, "The
+//!   controller's descriptor and its move"; the controller ported from PhysX's, [`controller`]): a PhysX capsule
+//!   controller moved by (the step's xy, -9.81) with mask 0x2011134, stepOffset 0.5, skin 0.1, slope limit 0.5000017,
+//!   constrained climbing, the other creatures' controllers its obstacles: walls, placeables and creatures stop it or
+//!   turn it along them, and its x, y and z are the capsule's, read back each frame; the grid's height is never z. [`Ground::controller_step`] runs it over the
+//!   level's shapes and the placeables' that are on. [`Ground::walk_height`] is the ray a walker outside the script
+//!   world takes (a level shown alone): from the creature's z + 0.5 (the step) over the 9.81 m fall, mask 0x2011134,
+//!   the step cut into pieces of 0.25 m, each ray starting high enough for the climb a capsule makes over a piece.
+//! - **The eye-to-eye ray** (0x0067C530, DAOLib dev/COLLISION.md): mask 0x24, z + 1.8 at both ends.
+//! - **A creature's room** (0x00695D70 over ChunkManager slot 2, 0x005D1E00, DAOLib dev/COLLISION.md
+//!   section 3): a ray from (x, y, z + 2.0) straight down, unbounded, mask 0x20 (static geometry), the
+//!   first hit whose actor has a room id; the id is the actor record's EnvRoomID, the same numbering
+//!   as the layout's room list and each `.rml`'s EnvRoomVisibilityList. [`Ground::room_of`] casts it
+//!   once for a creature and keeps it while the creature stands still. INFERRED: the order hits are
+//!   taken in (nearest first here; the engine's report order is not read), the offset slot 0x1B0(0)
+//!   added to z (taken as 0), and the hit's flags bit 2 that the engine also skips (not read).
+//! - **The area query's room test** (0x00685B50, lib-agent-2's reading): [`Ground::views`], a
+//!   newcomer in the perceiver's room or in one its room sees; a perceiver in no room sees no one.
+//! - **A placeable's shapes** from its model's `.phy` placed by its place and facing; a door's are
+//!   off while its state does not block (0x0074D350), the others always on.
+//!
+//! The level's shapes are its `.opf`'s, or where it has none (the Wilds, ost100d, the add-ins'
+//! levels) the `.arl`'s EnvStatPhysData, the same collection in NXU's binary form, which core reads
+//! into the same shapes (DAOLib #197, checked equal on the 132 levels with both). Eight levels have
+//! neither (brc201d, combat2, den510c, lak519d, orz703d and three test levels): no ground scene, and
+//! the walk grid's height stays.
+
+pub mod controller;
+
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use daolib_sys::{Collision, Index};
+use std::sync::{Arc, Mutex, RwLock};
+
+/// The mask of the eye-to-eye ray: placeables and static geometry.
+pub const SIGHT_MASK: u32 = 0x24;
+/// The cursor's ray (`GameModeExplore::CastCursorRay` 0x0070B590): `World::Raycast` (0x006497A0) with mask 0x2607 and
+/// its selection-volume flag, which ORs in 0x20000 (0x00649841) before the scene's `RaycastAllRay` (0x0082E830, the
+/// AND filter of DAOLib dev/COLLISION.md section 1: a shape is met when its bits0 shares a bit with the mask).
+pub const CURSOR_MASK: u32 = 0x2607 | SELECTION;
+/// The groups of a creature's coarse selection actor (0x006A1730: "CoarseSelectionActor", groups 0x20000).
+pub const SELECTION: u32 = 0x2_0000;
+/// The most hits the cursor's ray keeps (CastCursorRay's 0x20).
+const CURSOR_HITS: usize = 32;
+/// How far the cursor's ray reaches (the engine's is unbounded).
+const CURSOR_REACH: f32 = 1000.0;
+/// The groups mask SetCollisionBlocking (0x0074D350) writes over a door's shapes while its state does not block:
+/// Items alone.
+const DOOR_OPEN_MASK: u32 = 0x1;
+const WALKABLE: u32 = 0x0200_0000;
+pub const NONWALKABLE: u32 = 0x0100_0000;
+/// GroundHeight's first ray starts this far above the input z, its second this far; both go down
+/// without end (FLT_MAX in the engine; far below any level here).
+const LIFT: f32 = 3.0;
+const RAY2_LIFT: f32 = 100.0;
+const REACH: f32 = 100_000.0;
+/// The mask of the creature's capsule controller's moves.
+const WALK_MASK: u32 = controller::MOVE_MASK;
+const STEP_OFFSET: f32 = 0.5;
+const FALL: f32 = 9.81;
+/// The controller's slope limit, 60 degrees (0x008E6020, read as a cosine; lib-agent-2): a capsule
+/// moved a horizontal distance d climbs a slope it may stand on by up to d * tan 60.
+const SLOPE_TAN: f32 = 1.732_050_8;
+/// The longest horizontal piece a step is cut into, so the climb a piece allows stays near the
+/// capsule's own (a long step, at a slow frame or a fast run, would otherwise reach a floor
+/// overhead, or lose the one it climbs).
+const SUBSTEP: f32 = 0.25;
+
+pub struct GroundScene {
+    collision: RwLock<Collision>,
+    /// SDK CCT by default; PARAGON_CONTROLLER=dao retains the comparison backend.
+    sdk_controller: bool,
+    /// A chunked (terrain) area: GroundHeight's ray is mask 0x24, else 0x02000000 (above).
+    chunked: bool,
+    /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList); empty where
+    /// the layout could not be read, and then the room test passes everyone.
+    sees: HashMap<i32, Vec<i32>>,
+    /// Each room's EnvRoomConnectivityList, for the rooms that have one (rooms.rs).
+    connects: HashMap<i32, Vec<i32>>,
+    /// A creature's room as last cast, with the position it was cast at.
+    rooms: Mutex<HashMap<u32, ([f32; 3], Option<i32>)>>,
+    /// Each placeable shape's prop, with the script object it belongs to and whether it blocks sight
+    /// (`CCPlaceable::BlocksSight`: placeable base type 1 or 8).
+    owners: Mutex<HashMap<u32, (u32, bool)>>,
+}
+
+/// The level's collision scene.
+#[derive(Resource, Clone)]
+pub struct Ground(pub Arc<GroundScene>);
+
+/// The level's shapes and the other controllers as a controller sweeps through them.
+struct Swept<'a> {
+    collision: &'a Collision,
+    others: &'a [[f32; 5]],
+}
+
+impl controller::Scene for Swept<'_> {
+    fn sweep(&self, p0: [f32; 3], height: f32, radius: f32, motion: [f32; 3]) -> Option<controller::Touch> {
+        self.collision
+            .sweep_first(p0, height, radius, motion, WALK_MASK, self.others)
+            .map(|h| controller::Touch {
+                t: h.t,
+                normal: h.normal,
+                point: h.point,
+                controller: h.other.is_some(),
+            })
+    }
+}
+
+/// The scene of the area shown, for the script host (a `Data` is made in many places).
+static CURRENT: RwLock<Option<Ground>> = RwLock::new(None);
+
+/// The scene of the area shown, where it has one.
+pub fn current() -> Option<Ground> {
+    CURRENT.read().ok().and_then(|g| g.clone())
+}
+
+/// A controller's posed capsule for stateless PhysX queries (0x006B1600, DAOLib dev/COLLISION.md section 5).
+pub fn controller_geometry(placed: paragon_script::Placed) -> daolib_sys::Geometry {
+    let c = placed.controller;
+    let [x, y, z] = placed.feet;
+    let mid = z + c.above;
+    daolib_sys::Geometry::Capsule {
+        a: [x, y, mid - c.height * 0.5],
+        b: [x, y, mid + c.height * 0.5],
+        radius: c.radius,
+    }
+}
+
+impl Ground {
+    #[cfg(any(test, feature = "remote"))]
+    pub fn controller_backend(&self) -> &'static str {
+        if self.0.sdk_controller { "physx" } else { "dao" }
+    }
+
+    /// The scene of a level (its `.opf`, or its `.arl`'s static physics); none where it has no readable shapes. Replaces
+    /// [`current`] either way.
+    pub fn read(install: &Index, level: &str) -> Option<Self> {
+        let _phase = daolib_sys::profile::phase("Ground::read");
+        // PARAGON_NO_GROUND: no collision, the walk grid's heights as before (for comparing pictures).
+        let disabled = std::env::var_os("PARAGON_NO_GROUND").is_some();
+        // The .opf's XML where there is one, else the .arl's EnvStatPhysData, the same collection in
+        // NXU's binary form (core reads both into the same shapes, DAOLib #197).
+        let physics = install
+            .read(&format!("{level}.opf"))
+            .map_err(|e| e.to_string())
+            .or_else(|_| {
+                install
+                    .read(&format!("{level}.arl"))
+                    .map_err(|e| e.to_string())
+                    .and_then(|arl| daolib_sys::Grid::parse(&arl).map_err(|e| e.to_string()))
+                    .map(|grid| grid.collision)
+                    .and_then(|c| {
+                        if c.is_empty() {
+                            Err("no static physics in its .opf or .arl".to_string())
+                        } else {
+                            Ok(c)
+                        }
+                    })
+            });
+        let ground = physics.and_then(|bytes| {
+            if disabled {
+                return Err("PARAGON_NO_GROUND".to_string());
+            }
+            let mut collision = Collision::new();
+            let shapes = collision.add_level(&bytes).map_err(|e| e.to_string())?;
+            info!(
+                "{level}: collision of {shapes} shapes, {} triangles",
+                collision.triangle_count()
+            );
+            Ok(collision)
+        });
+        let layout = install
+            .read(&format!("{level}.arl"))
+            .and_then(|bytes| daolib_sys::LevelLayout::parse(&bytes))
+            .ok();
+        let sees_connects = layout.as_ref().map(|l| room_visibility(install, l)).unwrap_or_default();
+        let ground = match ground {
+            Ok(collision) => Some(Ground(Arc::new(GroundScene {
+                chunked: layout.as_ref().is_some_and(|l| l.chunked),
+                collision: RwLock::new(collision),
+                sdk_controller: std::env::var("PARAGON_CONTROLLER").as_deref() != Ok("dao"),
+                sees: sees_connects.0,
+                connects: sees_connects.1,
+                rooms: Mutex::default(),
+                owners: Mutex::default(),
+            }))),
+            Err(e) => {
+                warn!("{level}: no collision: {e}");
+                None
+            }
+        };
+        if let Ok(mut current) = CURRENT.write() {
+            current.clone_from(&ground);
+        }
+        ground
+    }
+
+    /// The ground under a point: GroundHeight, the input z where nothing is met.
+    pub fn height(&self, at: [f32; 3]) -> f32 {
+        self.probe(at).map_or(at[2], |h| h.point[2])
+    }
+
+    /// GroundHeight's hit (its height and normal), none where nothing is met (the engine's hit flag clear).
+    /// DAOLib dev/PATHFINDING.md's GroundHeight block, 0x00685430: ray 1 from z + 3 m straight down,
+    /// unbounded, mask 0x24 in a chunked area (its hit not Nonwalkable) or 0x02000000; on a miss, ray 2
+    /// from z + 100 m down, every hit, the one nearest the input z that is not Nonwalkable. Ray 2 is what
+    /// brings a creature put below the ground back onto it (lib-agent-2, #72).
+    pub fn probe(&self, at: [f32; 3]) -> Option<daolib_sys::Hit> {
+        let c = self.0.collision.read().ok()?;
+        let mask = if self.0.chunked { SIGHT_MASK } else { WALKABLE };
+        let down = |top: f32| ([at[0], at[1], top], [at[0], at[1], top - REACH]);
+        let (from, to) = down(at[2] + LIFT);
+        if let Some(hit) = c.cast(from, to, mask)
+            && hit.bits0 & NONWALKABLE == 0
+        {
+            return Some(hit);
+        }
+        let (from, to) = down(at[2] + RAY2_LIFT);
+        c.cast_all(from, to, mask, 64)
+            .into_iter()
+            .filter(|h| h.bits0 & NONWALKABLE == 0)
+            .min_by(|a, b| (a.point[2] - at[2]).abs().total_cmp(&(b.point[2] - at[2]).abs()))
+    }
+
+    /// The floor under a walker outside the script world at `from` (see the module): the first hit of a ray from 0.5 m
+    /// above its z down 9.81 m + 0.5 m, mask 0x2011134; the z kept on a miss. The step from `from` (x, y, z) to `to`
+    /// (x, y) is taken in pieces of at most [`SUBSTEP`], each ray starting the step offset plus the piece's length times
+    /// tan 60 above the z so far: what a capsule sliding up a slope it may stand on, or stepping up 0.5 m, rises by. A
+    /// ray from 0.5 m alone lost a floor that rose faster than that within one step, and the creature walked on under the
+    /// ground for good (#72, Ostagar's tower ramp). A scripted creature walks by its controller instead
+    /// ([`Ground::controller_step`]).
+    pub fn walk_height(&self, from: [f32; 3], to: [f32; 2]) -> f32 {
+        let Ok(c) = self.0.collision.read() else { return from[2] };
+        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+        let length = dx.hypot(dy);
+        let pieces = (length / SUBSTEP).ceil().max(1.0);
+        let piece = length / pieces;
+        let mut z = from[2];
+        for i in 1..=pieces as u32 {
+            let t = i as f32 / pieces;
+            let (x, y) = (from[0] + dx * t, from[1] + dy * t);
+            let top = z + STEP_OFFSET + piece * SLOPE_TAN;
+            if let Some(hit) = c.cast([x, y, top], [x, y, z - FALL], WALK_MASK) {
+                z = hit.point[2];
+            }
+        }
+        z
+    }
+
+    /// One frame of a walking creature's controller ([`controller::step`], 0x006B6880 then 0x006B2220): its capsule
+    /// (0x006B1ED0's, `capsule`) from the feet at `feet` toward `to`, through the level's shapes and the placeables' that
+    /// are on under the move's groups 0x2011134, the other creatures' controllers (`others`: each one's feet and capsule)
+    /// its obstacles (PhysX's `Controller::move` takes every other controller its filter keeps as a capsule of its own
+    /// radius and height; the game's filter is the interaction flag, DAOLib dev/PATHFINDING.md). The ground's normal
+    /// under the creature, which the slide reads, is GroundHeight's there (the cached ground 0x006954C0); level where nothing is met (INFERRED: the cache's normal with no hit is not
+    /// read).
+    pub fn controller_step(
+        &self,
+        feet: [f32; 3],
+        to: [f32; 2],
+        capsule: paragon_script::Controller,
+        others: &[([f32; 3], paragon_script::Controller)],
+        slide: &mut controller::Slide,
+        dt: f32,
+    ) -> controller::Stepped {
+        let normal = self.probe(feet).map_or([0.0, 0.0, 1.0], |h| h.normal);
+        let others: Vec<[f32; 5]> = others
+            .iter()
+            .map(|(f, k)| [f[0], f[1], f[2] + k.above - k.height * 0.5, k.height, k.radius])
+            .collect();
+        if self.0.sdk_controller {
+            let way = controller::displacement(feet, to, normal, slide, dt);
+            let mut movement = daolib_sys::ControllerMove {
+                centre: [feet[0], feet[1], feet[2] + capsule.above],
+                radius: capsule.radius,
+                height: capsule.height,
+                motion: way,
+                step_offset: controller::STEP_OFFSET,
+                contact_offset: controller::SKIN,
+                slope_limit: controller::SLOPE_LIMIT,
+                min_distance: controller::MIN_DIST,
+                elapsed: dt,
+                mask: WALK_MASK,
+            };
+            let moved = self.0.collision.write().ok().and_then(|mut c| {
+                let result = c.move_controller(movement, &others).and_then(|first| {
+                    // The game's outer wrapper retries from the start without stepping after an overhead hit
+                    // (0x006B6A98..0x006B6B05). The SDK handles all collide/slide/step passes inside each move.
+                    if first.flags & 2 != 0 {
+                        movement.step_offset = 0.0;
+                        c.move_controller(movement, &others)
+                    } else {
+                        Ok(first)
+                    }
+                });
+                result.inspect_err(|e| error!("PhysX controller move: {e}")).ok()
+            });
+            return moved.map_or(
+                controller::Stepped {
+                    feet,
+                    grounded: true,
+                    flags: controller::Flags::default(),
+                },
+                |m| {
+                    let flags = controller::Flags {
+                        sides: m.flags & 1 != 0,
+                        up: m.flags & 2 != 0,
+                        down: m.flags & 4 != 0,
+                    };
+                    controller::Stepped {
+                        feet: [m.centre[0], m.centre[1], m.centre[2] - capsule.above],
+                        grounded: flags.down,
+                        flags,
+                    }
+                },
+            );
+        }
+        let Ok(c) = self.0.collision.read() else {
+            return controller::Stepped {
+                feet,
+                grounded: true,
+                flags: controller::Flags::default(),
+            };
+        };
+        let scene = Swept {
+            collision: &c,
+            others: &others,
+        };
+        controller::step(
+            &scene,
+            feet,
+            to,
+            capsule.above,
+            capsule.radius,
+            capsule.height,
+            normal,
+            slide,
+            dt,
+        )
+    }
+
+    /// The overlap query of SetPosition's snap (0x006B1600, `OverlapCapsule` 0x0082EC20, mask 0x02011134, DAOLib #233): a
+    /// creature's vertical capsule against the level's shapes and the placeables' that are on. Boxes, spheres and capsules
+    /// are solid in core's test, so a creature wholly inside a crate overlaps it. The creatures' controllers (the mask's
+    /// 0x10) are not in the scene: paragon-script's `placement.rs` tests those.
+    pub fn overlaps_capsule(&self, feet: [f32; 3], radius: f32, height: f32, above: f32) -> bool {
+        self.0
+            .collision
+            .read()
+            .is_ok_and(|c| c.overlaps_capsule(feet, radius, height, above, WALK_MASK))
+    }
+
+    /// IsLocationSafe's ray (0x0067CFA0 with flag 0, mask 0x02011134) against the level's shapes and the placeables': the
+    /// segment is cast closest-hit and a hit blocks it (the mover's own controller, the one hit that passes, is not in
+    /// the scene). The creatures' controllers are the caller's.
+    pub fn segment_blocked(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        self.first_cast(from, to, WALK_MASK).is_some()
+    }
+
+    /// `CCArea::LineOfSight` (0x0067C3F0) as the script commands CheckLineOfSightObject/Vector use it (DAOLib
+    /// dev/script_commands/math.md): the closest hit of the ray under mask 0x24 decides. None: seen. The level
+    /// (no prop): not. A placeable: seen unless it blocks sight (`CCPlaceable::BlocksSight`: a door, base type 1
+    /// or 8). Creatures are outside the mask. Unlike [`Ground::sees`] a see-through placeable hides what is behind it.
+    pub fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        let Some(hit) = self.first_cast(from, to, SIGHT_MASK) else {
+            return true;
+        };
+        match hit.prop {
+            None => false,
+            Some(prop) => self
+                .0
+                .owners
+                .lock()
+                .ok()
+                .and_then(|o| o.get(&prop).copied())
+                .is_none_or(|(_, blocks)| !blocks),
+        }
+    }
+
+    /// The explore camera's sweep (0x006490B0 over SweepCapsule 0x0082F600, DAOLib dev/COLLISION.md section 6): a capsule of
+    /// `radius` 0.1 m tall in z moved from `from` to `to` under `mask`; where it first touches the level's shapes or the
+    /// placeables' that are on, the point the engine makes of the hit (contact plus normal times the radius: the centre of
+    /// the part of the capsule that touched), `from` where it overlaps there.
+    pub fn camera_sweep(&self, from: [f32; 3], to: [f32; 3], radius: f32, mask: u32) -> Option<[f32; 3]> {
+        const HEIGHT: f32 = 0.1;
+        self.0
+            .collision
+            .read()
+            .ok()?
+            .sweep_capsule(from, to, radius, HEIGHT, mask)
+    }
+
+    /// Whether a ray between two points meets nothing under `mask` (0x00648DA0 with no radius).
+    pub fn ray_clear(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> bool {
+        self.first_cast(from, to, mask).is_none()
+    }
+
+    fn first_cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<daolib_sys::Hit> {
+        self.0.collision.read().ok()?.cast(from, to, mask)
+    }
+
+    /// An arrow's static ray (0x007E8C10): the closest shape under `mask` between two points, classified as the engine's
+    /// 0x00648B70 does: a placeable shape (bit 0x4, with its owner's id) is an object, any other a wall. A wall's surface is
+    /// the level actor record's sound (0x0081C4F0), none for a shape whose mask has 0x1000 (0x007E67F0 plays nothing there).
+    /// A placeable's wall shape takes its owner object's +0x2F0 (0x005429C0), which is not read: `inferred` Unknown (0).
+    pub fn arrow_ray(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<([f32; 3], paragon_script::Struck)> {
+        let hit = self.first_cast(from, to, mask)?;
+        let owner = hit.prop.filter(|_| hit.bits0 & 0x4 != 0).and_then(|p| {
+            self.0
+                .owners
+                .lock()
+                .ok()
+                .and_then(|o| o.get(&p).map(|(owner, _)| *owner))
+        });
+        let surface = (hit.bits0 & 0x1000 == 0).then_some(hit.sound);
+        Some((
+            hit.point,
+            owner.map_or(paragon_script::Struck::Wall { surface }, paragon_script::Struck::Object),
+        ))
+    }
+
+    #[cfg(feature = "remote")]
+    /// The first thing a ray meets under a mask (debugging: the remote control's `paragon/sight`).
+    pub fn first_hit(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<daolib_sys::Hit> {
+        self.first_cast(from, to, mask)
+    }
+
+    /// What the cursor's ray meets from `eye` along `direction` (CastCursorRay 0x0070B590 over `World::Raycast`
+    /// 0x006497A0): every shape [`CURSOR_MASK`] meets, nearest first (the qsort's comparator,
+    /// `World::CompareHitsByCameraDistance` 0x0070B1A0, orders by the squared distance from the camera), each with the
+    /// script object its placeable belongs to (none for the level's). Raycast keeps one hit for each object, a later
+    /// one of the same id dropped (0x006498A0..0x006498D8; level shapes carry no id and are all kept), and at most 32.
+    /// INFERRED (#169): PhysX reports its hits in its own order, and the one kept of an object's several is taken here
+    /// as its nearest; and a face seen from its back is no hit (`cast_all_front`: an explore camera inside a blocking
+    /// volume meets none of its faces, as the game's ray does not).
+    pub fn cursor_hits(&self, eye: [f32; 3], direction: [f32; 3]) -> Vec<(daolib_sys::Hit, Option<u32>)> {
+        let Ok(c) = self.0.collision.read() else {
+            return Vec::new();
+        };
+        let to = [0, 1, 2].map(|i| eye[i] + direction[i] * CURSOR_REACH);
+        let owners = self.0.owners.lock().ok();
+        let mut seen = Vec::new();
+        let mut out = Vec::new();
+        for hit in c.cast_all_front(eye, to, CURSOR_MASK, CURSOR_HITS * 4) {
+            let owner = hit
+                .prop
+                .and_then(|p| owners.as_ref().and_then(|o| o.get(&p).map(|(owner, _)| *owner)));
+            if let Some(owner) = owner {
+                if seen.contains(&owner) {
+                    continue;
+                }
+                seen.push(owner);
+            }
+            out.push((hit, owner));
+            if out.len() == CURSOR_HITS {
+                break;
+            }
+        }
+        out
+    }
+
+    /// WalkLine (0x00685920), RequestPath's last fallback (0x0073EEFF; DAOLib dev/PATHFINDING.md section 1): the segment
+    /// from `from` to `to` and its two parallels half of `radius` to either side (`radius` the controller's +4, the stamp
+    /// radius max(0.6 x PersonalSpace, 0.1): the sides about 0.3 x PersonalSpace out), each tested by 0x00685790; clear
+    /// only where all three are, the first that fails ending it. The side offset is the flattened direction made unit
+    /// (`Vector4::Normalized` 0x00451A30) turned to (-dy, dx), times `radius`, divided by 2.0 (0x004D47E0 with
+    /// 0x00AE1998).
+    ///
+    /// A segment (0x00685790, lift 0.5: the 0x00B1B7B4 RequestPath passes) runs from the start raised 0.5 to the ground
+    /// under the end raised 0.5: GroundHeight (0x00685430) asked at the end's z + 1.0 (twice the lift), the end's own z
+    /// where it meets nothing; a higher end is brought down to the start's height plus `clearance`, the walk grid's
+    /// AreaGridClearance (grid +0x34 through 0x0067C950 and 0x00A46830; 1.0 with no grid). The segment is then cast
+    /// through `RaycastAllSegment` (PhysicsScene slot 6, 0x0082E420, from 0x006851D0) under the groups filter AND 0x24
+    /// (0x00828400), the level's static geometry and the placeables (a shut door's shapes; an open one's are Items only,
+    /// DAOLib dev/COLLISION.md), as the eye-to-eye ray's: any hit answers 0 and fails it. One cast a line: with no hit the
+    /// segment's end is its target, so 0x00685790's done test holds after the first pass, answering 1.
+    pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool {
+        const LIFT: f32 = 0.5;
+        let side = (to - from).truncate().normalize_or_zero().perp() * radius / 2.0;
+        [Vec2::ZERO, side, -side].into_iter().all(|o| {
+            let (a, b) = (from + o.extend(0.0), to + o.extend(0.0));
+            let start = a.z + LIFT;
+            let mut end = self.height([b.x, b.y, b.z + 2.0 * LIFT]) + LIFT;
+            if start < end && clearance < end - start {
+                end = start + clearance;
+            }
+            self.clear([a.x, a.y, start], [b.x, b.y, end])
+        })
+    }
+
+    /// Whether the ray between two points meets nothing under the eye-to-eye mask.
+    pub fn clear(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        self.0
+            .collision
+            .read()
+            .is_ok_and(|c| c.cast(from, to, SIGHT_MASK).is_none())
+    }
+
+    /// The room a creature stands in (see the module), cast once while it stays where it is; none for no room.
+    pub fn room_of(&self, world: &paragon_script::World, id: u32) -> Option<i32> {
+        let at = world.get(id)?.position;
+        let mut kept = self.0.rooms.lock().ok()?;
+        if let Some((was, room)) = kept.get(&id)
+            && *was == at
+        {
+            return *room;
+        }
+        let room = self.0.collision.read().ok()?.room_at(at);
+        kept.insert(id, (at, room));
+        room
+    }
+
+    /// The room of a point (as [`Ground::room_of`] casts it for a creature), uncached: for a figure with no script
+    /// object.
+    pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
+        self.0.collision.read().ok()?.room_at(at)
+    }
+
+    /// Each room's `sees` and `connects` (rooms.rs).
+    pub fn room_lists(&self) -> (&HashMap<i32, Vec<i32>>, &HashMap<i32, Vec<i32>>) {
+        (&self.0.sees, &self.0.connects)
+    }
+
+    /// A chunked (terrain) area: every cell is in view (rooms.rs).
+    pub fn chunked(&self) -> bool {
+        self.0.chunked
+    }
+
+    /// The room test of the area query (0x00685B50): the second creature stands in the first's room or one it
+    /// sees; the first in no room sees no one. True where the level has no room list.
+    ///
+    /// In a chunked (terrain) area every room is a terrain chunk whose masks are all ones, so any two creatures that
+    /// each stand in a chunk pass (#240). The query tests the candidate's own bits (room +0x278) against the
+    /// perceiver room's visible mask (+0x288) through 0x0067A3C0, and a candidate in no room (+0x41C null) never passes
+    /// (0x00685B50). The exterior layout's load (0x005C8E50, taken when the ChunkManager's +0x7C is 1, 0x005C9729) makes
+    /// each chunk (`CExteriorChunk`, 0x005C8210) and calls 0x00A28FC0 with no layout on it (0x005C8EFE), which writes -1
+    /// over both masks; the pass that fills the masks from the layout's visibility lists (0x005C87F0) is called by the
+    /// interior load (0x005C8F90) alone. The hostile's room walk (0x00687EC0) also passes between chunks: a chunk has
+    /// no connectivity list, and the origin's slot 0x54 is `mov al, 1` for a chunk (0x00722AE0).
+    pub fn views(&self, world: &paragon_script::World, a: u32, b: u32) -> bool {
+        if self.0.sees.is_empty() {
+            return true;
+        }
+        let Some(from) = self.room_of(world, a) else {
+            return false;
+        };
+        let Some(to) = self.room_of(world, b) else { return false };
+        self.0.chunked || from == to || self.0.sees.get(&from).is_some_and(|s| s.contains(&to))
+    }
+
+    /// The room walk the newcomer scan asks of a hostile candidate (0x006B8540, at 0x006B88B5-0x006B88C8): where the
+    /// perceiver's room number (room +0x14) differs from the candidate's (+0x150), 0x00687EC0(perceiver's room, the
+    /// candidate's number) must pass ([`crate::world::rooms::room_test`], `blocked` saying the registered doors between two
+    /// rooms all block sight), or the candidate is skipped (unless the party's tracking has it). True where the level has
+    /// no room list, in a chunked area (a chunk's slot 0x54 is `mov al, 1`, 0x00722AE0) and in one room. A creature in
+    /// no room is [`Ground::views`]' to refuse.
+    pub fn walks(&self, world: &paragon_script::World, a: u32, b: u32, blocked: &dyn Fn(i32, i32) -> bool) -> bool {
+        if self.0.sees.is_empty() || self.0.chunked {
+            return true;
+        }
+        let (Some(from), Some(to)) = (self.room_of(world, a), self.room_of(world, b)) else {
+            return true;
+        };
+        let graph = crate::world::rooms::Graph {
+            sees: &self.0.sees,
+            connects: &self.0.connects,
+        };
+        from == to || crate::world::rooms::room_test(&graph, blocked, from, to)
+    }
+
+    /// A placeable's shape in the scene, turned `turn` about its place, on or off; its owner (the script object `owner`)
+    /// and whether it blocks sight are kept for [`Ground::placeable_clear`]. The prop's number, none for no shapes.
+    pub fn add_placeable(
+        &self,
+        owner: u32,
+        phy: &[u8],
+        mmh: &[u8],
+        position: [f32; 3],
+        turn: [f32; 4],
+        on: bool,
+        blocks_sight: bool,
+    ) -> Option<u32> {
+        let mut c = self.0.collision.write().ok()?;
+        let prop = c.add_prop(phy, mmh, position, turn)?;
+        c.set_prop_enabled(prop, on);
+        if let Ok(mut owners) = self.0.owners.lock() {
+            owners.insert(prop, (owner, blocks_sight));
+        }
+        Some(prop)
+    }
+
+    /// The model nodes a placeable's kinematic shapes hang under, lower case (`Collision::prop_nodes`).
+    pub fn prop_nodes(&self, prop: u32) -> Vec<String> {
+        self.0.collision.read().map(|c| c.prop_nodes(prop)).unwrap_or_default()
+    }
+
+    /// A placeable's kinematic shapes under `node` (lower case) put where the node now is in the model
+    /// (`Collision::set_prop_node_pose`).
+    pub fn set_node_pose(&self, prop: u32, node: &str, turn: Quat, at: Vec3) {
+        if let Ok(mut c) = self.0.collision.write() {
+            c.set_prop_node_pose(prop, node, turn.to_array(), at.to_array());
+        }
+    }
+
+    /// `Combat::LineOfSight` (0x0067C750) to a placeable, from a point: the placeable branch's ray, `CCArea::LineOfSight`
+    /// (0x0067C3F0) over the physics scene with mask 4 (placeables alone), from `from` to `to`. Read: the first thing
+    /// the ray meets decides. A level shape (no prop) blocks; the target's own shape lets the sight through; so does
+    /// any placeable that does not block sight (`CCPlaceable::BlocksSight`, base type 1 or 8 only); another that does
+    /// blocks. Where the ray ends within 0.1 of `to` the sight is clear whatever it met (0x0067C610's end test). The
+    /// mask is 0x24 instead for a door whose local string 12 is set and not "none" (0x0074D250); not modelled (a door's
+    /// is "none" in the game's files as far as read here).
+    pub fn placeable_clear(&self, from: [f32; 3], to: [f32; 3], target: u32) -> bool {
+        const MASK: u32 = 4;
+        let Ok(c) = self.0.collision.read() else {
+            return true;
+        };
+        let Some(hit) = c.cast(from, to, MASK) else {
+            return true;
+        };
+        let reached = (0..3).map(|i| (hit.point[i] - to[i]).powi(2)).sum::<f32>().sqrt() < 0.1;
+        reached
+            || match hit.prop {
+                None => false,
+                Some(prop) => self
+                    .0
+                    .owners
+                    .lock()
+                    .ok()
+                    .and_then(|o| o.get(&prop).copied())
+                    .is_none_or(|(owner, blocks)| owner == target || !blocks),
+            }
+    }
+
+    /// The attack's sight (`Combat::LineOfSight` 0x0067C750 over 0x0067C610 and 0x0067C3F0, DAOLib dev/COMBAT.md): the closest hit
+    /// under mask 0x24 between the ends as given blocks, unless it is a placeable that is `ignore` or does not block sight
+    /// (not a door or base type 8), or lies within 0.1 m of `feet` (the target's unraised place). Clear with no hit.
+    pub fn attack_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, feet: [f32; 3]) -> bool {
+        let Some(hit) = self.first_cast(from, to, SIGHT_MASK) else {
+            return true;
+        };
+        if (0..3).map(|i| (hit.point[i] - feet[i]).powi(2)).sum::<f32>().sqrt() < 0.1 {
+            return true;
+        }
+        if hit.bits0 & 0x4 != 0
+            && let Some(prop) = hit.prop
+            && let Some((owner, blocks)) = self.0.owners.lock().ok().and_then(|o| o.get(&prop).copied())
+        {
+            return owner == ignore || !blocks;
+        }
+        false
+    }
+
+    /// Whether one creature sees another (0x0067C530): the ray between their eyes, each
+    /// [`paragon_script::EYE_HEIGHT`] above its place, is clear.
+    pub fn sees(&self, world: &paragon_script::World, a: u32, b: u32) -> bool {
+        let (Some(a), Some(b)) = (world.get(a), world.get(b)) else {
+            return true;
+        };
+        let eye = |p: [f32; 3]| [p[0], p[1], p[2] + paragon_script::EYE_HEIGHT];
+        self.clear(eye(a.position), eye(b.position))
+    }
+}
+
+/// Each room's number and the rooms it sees and opens onto: the layout's room list (`<level>.arl`) gives each room's
+/// number and its definition, whose EnvRoomVisibilityList and EnvRoomConnectivityList name rooms by those numbers
+/// (core's level.h, `Room`).
+type RoomLists = (HashMap<i32, Vec<i32>>, HashMap<i32, Vec<i32>>);
+
+fn room_visibility(install: &Index, layout: &daolib_sys::LevelLayout) -> RoomLists {
+    let mut sees = HashMap::default();
+    let mut connects = HashMap::default();
+    for (id, file) in &layout.rooms {
+        if let Ok(room) = install
+            .read(&format!("{}.rml", file.to_ascii_lowercase()))
+            .and_then(|bytes| daolib_sys::Room::parse(&bytes))
+        {
+            sees.insert(
+                *id,
+                room.sees().into_iter().filter_map(|n| i32::try_from(n).ok()).collect(),
+            );
+            connects.insert(
+                *id,
+                room.connects()
+                    .into_iter()
+                    .filter_map(|n| i32::try_from(n).ok())
+                    .collect(),
+            );
+        }
+    }
+    (sees, connects)
+}
+
+/// Each placeable's shapes in the scene, a door's switched by its state. All again where the scene
+/// is new (an area entered).
+#[allow(clippy::type_complexity)]
+pub(crate) fn placeable_shapes(
+    install: Res<crate::world::level::Install>,
+    world: Res<crate::scripting::ScriptWorld>,
+    ground: Option<Res<Ground>>,
+    mut added: Local<HashMap<u32, (u32, Shapes)>>,
+    mut models: Local<HashMap<(i32, String), Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
+    mut doors: Local<HashMap<i32, bool>>,
+) {
+    let Some(ground) = ground else { return };
+    if ground.is_added() || ground.is_changed() {
+        added.clear();
+    }
+    let hero_area = world.0.get(world.0.hero()).map(|h| h.area);
+    // A placeable destroyed takes its shapes with it (#296: the Alienage's gate, removed when dead; a bricked wall
+    // DestroyObject takes): its prop out of the scene once the object is gone. INFERRED (#169): the deleting destructor
+    // (0x007515B0) and the area's remove (0x00697060) are not read for the physics object's release; that a destroyed
+    // object blocks nothing is taken as given.
+    let gone: Vec<u32> = added.keys().copied().filter(|&id| world.0.get(id).is_none()).collect();
+    for id in gone {
+        if let Some((prop, ..)) = added.remove(&id)
+            && prop != u32::MAX
+            && let Ok(mut c) = ground.0.collision.write()
+        {
+            c.set_prop_enabled(prop, false);
+        }
+    }
+    for id in world.0.ids() {
+        let Some(o) = world.0.get(id) else { continue };
+        if o.kind != paragon_script::ObjectType::Placeable || o.appearance <= 0 || Some(o.area) != hero_area {
+            continue;
+        }
+        // A bag whose corpse has decayed has a model now: its shapes are asked for again, once (a corpse model
+        // already tried, with or without a .phy, is not asked again).
+        let corpse = crate::world::level::corpse_model_of(&install.0, o);
+        if let Some(model) = &corpse
+            && added.get(&id).is_some_and(|a| a.0 == u32::MAX)
+            && !models.contains_key(&(o.appearance, model.clone()))
+        {
+            added.remove(&id);
+        }
+        let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+        let is_door = *doors
+            .entry(o.appearance)
+            .or_insert_with(|| is_door(&install.0, o.appearance));
+        // A door's shapes follow `DoorBlocks` (0x0074BCC0: active, +0x2C5, and its state's BlockVis), which
+        // 0x0074E850 hands to `SetCollisionBlocking` (0x0074D350) for a door alone (+0x638 == 1); any other placeable
+        // keeps its `.phy` mask in every state (DAOLib dev/PLACEABLES.md, 4add0c9; dev/COLLISION.md section 2). An
+        // inactive placeable of any kind is out of the walkers' way: seen in vanilla (#242, Eluvian, Ostagar's
+        // pre100ip_tower_gate_closed, BaseType 5: the hero walks through it inactive, both from a save and after
+        // SetObjectActive(FALSE) at run time, and stops at it active). Nothing on SetActive's path read so far
+        // (0x0074F200, 0x00698CD0, 0x0069A950, 0x00696F50, 0x00695A90) touches the physics object, so how the shapes
+        // leave is inferred (#169); the 0.5 s fade is not kept.
+        let shapes = shapes_of(
+            o.active,
+            is_door,
+            crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true),
+        );
+        // Where its state's animation puts a kinematic shape (a door's leaf, a secret doorway's sliding wall) is
+        // `kinematic_shapes`' to follow.
+        match added.get(&id).copied() {
+            Some((_, was)) if was == shapes => continue,
+            Some((prop, _)) => {
+                if let Ok(mut c) = ground.0.collision.write() {
+                    apply_shapes(&mut c, prop, shapes);
+                }
+                added.insert(id, (prop, shapes));
+                continue;
+            }
+            None => {}
+        }
+        // The model: the appearance's, or a decayed corpse's bag's, which the appearance leaves empty
+        // (`level::corpse_model_of`, 0x0074CB80): its Items box (plc_corpsehmn_01_0, 0x81000001) is the bag's.
+        let phy = models
+            .entry((o.appearance, corpse.clone().unwrap_or_default()))
+            .or_insert_with(|| {
+                let model = match corpse {
+                    Some(model) => model,
+                    None => install
+                        .0
+                        .table_cell("placeable_types.gda", o.appearance, "ModelName")
+                        .ok()?
+                        .text()?
+                        .to_owned(),
+                }
+                .to_ascii_lowercase();
+                (!model.is_empty())
+                    .then(|| model_shapes(&install.0, &model))
+                    .flatten()
+                    .map(Arc::new)
+            })
+            .clone();
+        let Some(phy) = phy else {
+            // No shapes: it never blocks (dev/COLLISION.md section 2). Not asked again.
+            added.insert(id, (u32::MAX, Shapes::Own));
+            continue;
+        };
+        // Its facing about z, as GetFacing has it (0 along +y).
+        let half = o.facing.to_radians() * 0.5;
+        let turn = [0.0, 0.0, half.sin(), half.cos()];
+        let blocks_sight = blocks_sight(&install.0, o.appearance);
+        match ground.add_placeable(
+            id,
+            &phy.0,
+            &phy.1,
+            o.position,
+            turn,
+            shapes != Shapes::Off,
+            blocks_sight,
+        ) {
+            Some(prop) => {
+                if let Ok(mut c) = ground.0.collision.write() {
+                    apply_shapes(&mut c, prop, shapes);
+                }
+                added.insert(id, (prop, shapes));
+            }
+            None => _ = added.insert(id, (u32::MAX, Shapes::Own)),
+        }
+    }
+}
+
+/// Each placeable's kinematic shapes (a `.phy` cobj's `MMHNodeCollisionObjType` 1: a door's leaf, Haven's sliding
+/// wall) where their model nodes now are. The engine sets a kinematic actor to its node's world matrix, scale divided
+/// out, on every node update (`ObjectNode::UpdateWorldTransform` 0x0055E9D0 -> `PhysicsActor::SetGlobalPose`
+/// 0x0081E860), and `Object::UpdateTransforms` (0x00548ED0) runs the node tree as its state's animation moves it
+/// (DAOLib dev/COLLISION.md section 2, "A kinematic actor follows its node"; #288). Here the drawn placeable's nodes of
+/// those names, posed by its state's clips (doors.rs `placeable_looks`), give their pose in the model (relative to the
+/// placeable's own place, as the shim composes it), sent when it moves: an open door's leaf no longer stands across its
+/// doorway for the cursor's ray.
+#[allow(clippy::type_complexity)]
+pub(crate) fn kinematic_shapes(
+    ground: Option<Res<Ground>>,
+    placeables: Query<
+        (Entity, &crate::scripting::ScriptObject, &GlobalTransform),
+        With<crate::world::doors::PlaceableRest>,
+    >,
+    children: Query<&Children>,
+    nodes: Query<(&Name, &GlobalTransform)>,
+    mut props: Local<HashMap<u32, Vec<String>>>,
+    mut sent: Local<HashMap<(u32, String), (Quat, Vec3)>>,
+) {
+    let Some(ground) = ground else { return };
+    if ground.is_added() || ground.is_changed() {
+        props.clear();
+        sent.clear();
+    }
+    let owned: HashMap<u32, u32> = match ground.0.owners.lock() {
+        Ok(owners) => owners.iter().map(|(&prop, &(owner, _))| (owner, prop)).collect(),
+        Err(_) => return,
+    };
+    for (entity, object, place) in &placeables {
+        let Some(&prop) = owned.get(&object.0) else { continue };
+        let names = props.entry(prop).or_insert_with(|| ground.prop_nodes(prop));
+        if names.is_empty() {
+            continue;
+        }
+        let from = place.affine().inverse();
+        for node in children.iter_descendants(entity) {
+            let Ok((name, at)) = nodes.get(node) else { continue };
+            let Some(key) = names.iter().find(|n| n.eq_ignore_ascii_case(name.as_str())) else {
+                continue;
+            };
+            let (_, turn, offset) = (from * at.affine()).to_scale_rotation_translation();
+            let entry = (prop, key.clone());
+            if sent
+                .get(&entry)
+                .is_some_and(|(t, o)| t.dot(turn).abs() > 0.999_999 && o.distance(offset) < 1e-4)
+            {
+                continue;
+            }
+            ground.set_node_pose(prop, key, turn, offset);
+            sent.insert(entry, (turn, offset));
+        }
+    }
+}
+
+/// A model's `.phy` and `.mmh`: the shapes, and the hierarchy whose nodes they hang under (empty where it has none).
+pub(crate) fn model_shapes(install: &Index, model: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+    let phy = install.read(&format!("{model}.phy")).ok()?;
+    Some((phy, install.read(&format!("{model}.mmh")).unwrap_or_default()))
+}
+
+/// A placeable's `placeable_types.BaseType`, the byte the exe keeps at +0x638.
+fn base_type(install: &Index, appearance: i32) -> Option<i32> {
+    install
+        .table_number("placeable_types.gda", appearance, "BaseType")
+        .ok()
+        .map(|b| b as i32)
+}
+
+/// `CCPlaceable::BlocksSight` (a test of the byte at +0x638, `placeable_types.BaseType`): base type 1 (door) or 8.
+pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
+    matches!(base_type(install, appearance), Some(1 | 8))
+}
+
+/// A door to the exe: +0x638 (BaseType) is 1, the test 0x0074E850 and 0x0074DBA0 make. A placeable with a door's
+/// state controller and another base type (Ostagar's tower gates, StateCnt_Door with BaseType 5) is not one.
+pub fn is_door(install: &Index, appearance: i32) -> bool {
+    base_type(install, appearance) == Some(1)
+}
+
+/// A placeable's shapes in the scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shapes {
+    /// Out of the scene: an inactive placeable (seen in vanilla, #242; how is inferred).
+    Off,
+    /// Each shape with its own `.phy` mask: any placeable but a door, in every state.
+    Own,
+    /// A door's: `CCPlaceable::SetCollisionBlocking` (0x0074D350, from 0x0074E850 for BaseType 1 alone) keeps the
+    /// shapes and writes one groups mask over all of them (PhysicsObject slot 0x58 -> `PhysicsActor::SetGroupsMask`
+    /// 0x0081E5F0, {mask, 0, 0, 0} on every shape): the OR of the shapes' own (+0x6D8) while its state blocks
+    /// (`DoorBlocks` 0x0074BCC0), else 1, Items. So an open door's shapes leave the walkers' (0x02011134), sight's
+    /// (0x24) and the arrows' (0x1024) masks and stay in the cursor's ([`CURSOR_MASK`]): its leaf is still clicked.
+    Door { blocks: bool },
+}
+
+/// A placeable's shapes in the scene by its activity, whether it is a door and whether a door's state blocks.
+pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
+    match (active, door) {
+        (false, _) => Shapes::Off,
+        (true, false) => Shapes::Own,
+        (true, true) => Shapes::Door { blocks: door_blocks },
+    }
+}
+
+fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes) {
+    c.set_prop_enabled(prop, shapes != Shapes::Off);
+    let mask = match shapes {
+        Shapes::Door { blocks: true } => c.prop_own_mask(prop),
+        Shapes::Door { blocks: false } => DOOR_OPEN_MASK,
+        Shapes::Off | Shapes::Own => 0,
+    };
+    c.set_prop_mask(prop, mask);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_script::{ObjectType, World};
+
+    fn scene(sees: &[(i32, &[i32])]) -> Ground {
+        scene_of(true, sees)
+    }
+
+    fn scene_of(chunked: bool, sees: &[(i32, &[i32])]) -> Ground {
+        Ground(Arc::new(GroundScene {
+            sdk_controller: true,
+            collision: RwLock::new(Collision::new()),
+            chunked,
+            sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
+            connects: HashMap::default(),
+            rooms: Mutex::default(),
+            owners: Mutex::default(),
+        }))
+    }
+
+    fn two() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "b", area, [5.0, 0.0, 0.0]);
+        (w, a, b)
+    }
+
+    /// #242: an inactive placeable never blocks; a door blocks by its state, any other placeable in every state.
+    #[test]
+    fn a_placeables_shapes_follow_its_activity_and_a_doors_state() {
+        assert_eq!(shapes_of(false, false, false), Shapes::Off);
+        assert_eq!(shapes_of(false, true, true), Shapes::Off);
+        assert_eq!(shapes_of(true, false, false), Shapes::Own);
+        assert_eq!(shapes_of(true, true, true), Shapes::Door { blocks: true });
+        assert_eq!(shapes_of(true, true, false), Shapes::Door { blocks: false });
+    }
+
+    /// #242: Ostagar's tower gates use a door's state controller but are not doors (BaseType 5); a door (appearance 94,
+    /// `bhm700ip_sidedoor`'s, COLLISION.md section 2) is one.
+    #[test]
+    fn the_tower_gates_are_not_doors() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        assert!(!is_door(&install, 220), "the closed gate");
+        assert!(!is_door(&install, 219), "the open gate");
+        assert!(is_door(&install, 94), "a side door");
+    }
+
+    /// #256: an invisible area exit (`PLC_invisowide_01_0`: no mesh, a `.phy` box with Placeables and Nonwalkable,
+    /// 0x81000004) is met by the cursor's ray and gives its owner; as a door whose state does not block (mask 1, Items)
+    /// it is still met by the cursor and no longer by sight's or the walkers' masks; inactive, by nothing.
+    #[test]
+    fn the_cursor_meets_a_shape_with_nothing_drawn() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let (phy, mmh) = model_shapes(&install, "plc_invisowide_01_0").expect("the exit's shapes");
+        let g = scene(&[]);
+        let prop = g
+            .add_placeable(7, &phy, &mmh, [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
+            .expect("a prop");
+        // From 10 m off, level with the box's middle (1.7 m up), toward it.
+        let (eye, along) = ([0.0, 0.0, 1.7], [1.0, 0.0, 0.0]);
+        let first = |g: &Ground| g.cursor_hits(eye, along).first().map(|(h, o)| (h.bits0, *o));
+        let sweep = || {
+            g.0.collision
+                .read()
+                .unwrap()
+                .sweep_first(eye, 0.1, 0.25, [20.0, 0.0, 0.0], SIGHT_MASK, &[])
+        };
+        let sdk_end = || {
+            g.0.collision
+                .write()
+                .unwrap()
+                .move_controller(
+                    daolib_sys::ControllerMove {
+                        centre: eye,
+                        radius: 0.25,
+                        height: 0.1,
+                        motion: [20.0, 0.0, 0.0],
+                        step_offset: 0.0,
+                        contact_offset: 0.1,
+                        slope_limit: controller::SLOPE_LIMIT,
+                        min_distance: controller::MIN_DIST,
+                        elapsed: 1.0 / 30.0,
+                        mask: SIGHT_MASK,
+                    },
+                    &[],
+                )
+                .expect("SDK controller")
+                .centre[0]
+        };
+        assert_eq!(first(&g), Some((0x8100_0004, Some(7))));
+        assert!(sweep().is_some(), "the closed leaf blocks PhysX sweeps");
+        assert!(sdk_end() < 10.0, "closed leaf blocks the SDK controller");
+        let set = |shapes| {
+            let mut c = g.0.collision.write().unwrap();
+            apply_shapes(&mut c, prop, shapes);
+        };
+        set(Shapes::Door { blocks: false });
+        assert!(sweep().is_none(), "the open door's mask filters PhysX candidates");
+        assert!(sdk_end() > 19.9, "opening invalidates the SDK controller scene");
+        assert_eq!(first(&g), Some((1, Some(7))));
+        assert!(g.clear(eye, [20.0, 0.0, 1.7]));
+        assert!(!g.segment_blocked(eye, [20.0, 0.0, 1.7]));
+        set(Shapes::Door { blocks: true });
+        assert!(
+            sweep().is_some(),
+            "restoring the mask restores collision without rebuilding the SDK index"
+        );
+        assert_eq!(first(&g), Some((0x8100_0004, Some(7))));
+        assert!(!g.clear(eye, [20.0, 0.0, 1.7]));
+        assert!(sdk_end() < 10.0, "closing restores SDK controller collision");
+        set(Shapes::Off);
+        assert!(sweep().is_none(), "inactive props are absent from every query");
+        assert!(sdk_end() > 19.9, "disabled props are absent from the SDK scene");
+        assert_eq!(first(&g), None);
+    }
+
+    /// #281: a door's leaf shape is in the frame of its leaf node (`DoorLow`, moved by its own translation in the
+    /// `.mmh`): the Dust Town house door (`PLC_DoorLgDwf_03_0`, the shape at 1 in a node at -1) spans its place, as the
+    /// running game's cursor meets it, not one side of it as the `.phy` alone puts it.
+    #[test]
+    fn a_door_leaf_is_taken_in_its_nodes_frame() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let (phy, mmh) = model_shapes(&install, "plc_doorlgdwf_03_0").expect("the door's shapes");
+        let meets = |mmh: &[u8], x: f32| {
+            let g = scene(&[]);
+            g.add_placeable(7, &phy, mmh, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
+                .expect("a prop");
+            g.cursor_hits([x, -3.0, 1.5], [0.0, 1.0, 0.0]).first().map(|(_, o)| *o) == Some(Some(7))
+        };
+        // With the hierarchy: across the place, both sides of it.
+        assert!(meets(&mmh, -0.7) && meets(&mmh, 0.0) && meets(&mmh, 0.7));
+        // The file's own position alone puts the leaf on the +x side only.
+        assert!(!meets(&[], -0.7) && meets(&[], 0.7));
+    }
+
+    /// A .phy capsule is posed as the engine hands it to PhysX: the file's pose with the capsule's own frame inside it
+    /// (a turn of -pi/2 about x, radius + height / 2 up the file's z: 0x005AF440, 0x005AF750, 0x005AF7E0, 0x0081B420;
+    /// native/daolib_shim.cpp's `ShapeLocalPose`). The Fade's pedestal (`plc_fade_pedestal_0`: one capsule, r 0.468,
+    /// h 0.722, at z -0.235, the model 0 to 1.19 m tall and 0.33 m about its axis) stands upright to the model's top,
+    /// where the capsule along the file's own y lay on its side at z -0.70 to 0.23, reaching 0.83 m to either side.
+    #[test]
+    fn a_capsule_stands_along_the_files_z() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let (phy, mmh) = model_shapes(&install, "plc_fade_pedestal_0").expect("the pedestal's shapes");
+        let shapes = daolib_sys::physics_shapes(&phy);
+        let [capsule] = shapes.as_slice() else {
+            panic!("one shape")
+        };
+        assert_eq!(capsule.kind, daolib_sys::ShapeKind::Capsule);
+        // The centre: radius + height / 2 above the file's -0.235, the middle of the model's 0 to 1.19.
+        assert!((capsule.position[2] - 0.5935).abs() < 1e-3, "{:?}", capsule.position);
+        let g = scene(&[]);
+        g.add_placeable(7, &phy, &mmh, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
+            .expect("a prop");
+        let meets =
+            |eye: [f32; 3], along: [f32; 3]| g.cursor_hits(eye, along).first().map(|(_, o)| *o) == Some(Some(7));
+        // Level with the model's top (1.15 m) and its middle, across its axis: met.
+        assert!(meets([0.0, -3.0, 1.15], [0.0, 1.0, 0.0]));
+        assert!(meets([-3.0, 0.0, 0.6], [1.0, 0.0, 0.0]));
+        // 0.7 m off the axis, beyond the radius, where the capsule on its side reached: not met.
+        assert!(!meets([-3.0, 0.7, -0.1], [1.0, 0.0, 0.0]));
+        assert!(!meets([0.7, -3.0, 0.6], [0.0, 1.0, 0.0]));
+    }
+
+    #[test]
+    fn no_room_list_passes_everyone() {
+        let (w, a, b) = two();
+        assert!(scene(&[]).views(&w, a, b));
+    }
+
+    /// Puts each creature in a room, as [`Ground::room_of`] would have cast it at its place.
+    fn put(g: &Ground, w: &World, rooms: &[(u32, Option<i32>)]) {
+        let mut kept = g.0.rooms.lock().unwrap();
+        for &(id, room) in rooms {
+            kept.insert(id, (w.get(id).unwrap().position, room));
+        }
+    }
+
+    /// #240: in a chunked area every chunk's masks are all ones (0x005C8EFE), so a creature in one chunk views a creature
+    /// in any other, though a chunk's `.rml` lists no room it sees; one in no chunk is not viewed.
+    #[test]
+    fn a_chunk_views_every_chunk() {
+        let (w, a, b) = two();
+        let g = scene_of(true, &[(65546, &[]), (65547, &[])]);
+        put(&g, &w, &[(a, Some(65546)), (b, Some(65547))]);
+        assert!(g.views(&w, a, b));
+        assert!(g.views(&w, b, a));
+        put(&g, &w, &[(b, None)]);
+        assert!(!g.views(&w, a, b), "a candidate in no room");
+        assert!(!g.views(&w, b, a), "a perceiver in no room");
+    }
+
+    /// Indoors the masks are the layout's: a room views its own and those its `.rml` lists (0x005C87F0).
+    #[test]
+    fn a_room_views_its_own_and_those_it_lists() {
+        let (w, a, b) = two();
+        let g = scene_of(false, &[(1101, &[1103]), (1103, &[]), (1325, &[])]);
+        put(&g, &w, &[(a, Some(1101)), (b, Some(1325))]);
+        assert!(!g.views(&w, a, b));
+        put(&g, &w, &[(b, Some(1103))]);
+        assert!(g.views(&w, a, b));
+        assert!(!g.views(&w, b, a), "1103 lists no room");
+        put(&g, &w, &[(b, Some(1101))]);
+        assert!(g.views(&w, b, a));
+    }
+
+    #[test]
+    fn a_perceiver_in_no_room_sees_no_one() {
+        // An empty scene puts no creature in a room.
+        let (w, a, b) = two();
+        assert!(!scene(&[(1101, &[1102])]).views(&w, a, b));
+    }
+
+    /// From `at` to `to` as a walker gets there: by the ray at `to` (`None`), or by its controller (`Some`), stepped 0.1 m
+    /// a frame from where its feet are, as walk.rs steps it, at most as many frames as the way needs and five more.
+    fn walk_to(ground: &Ground, at: [f32; 3], to: [f32; 2], capsule: Option<paragon_script::Controller>) -> [f32; 3] {
+        let Some(capsule) = capsule else {
+            return [to[0], to[1], ground.walk_height(at, to)];
+        };
+        let mut feet = at;
+        let mut slide = controller::Slide::default();
+        let frames = ((to[0] - at[0]).hypot(to[1] - at[1]) / 0.1).ceil() as u32 + 5;
+        for _ in 0..frames {
+            let way = [to[0] - feet[0], to[1] - feet[1]];
+            let left = way[0].hypot(way[1]);
+            if left < 1e-4 {
+                break;
+            }
+            let pace = left.min(0.1);
+            let next = [feet[0] + way[0] / left * pace, feet[1] + way[1] / left * pace];
+            feet = ground
+                .controller_step(feet, next, capsule, &[], &mut slide, 1.0 / 30.0)
+                .feet;
+        }
+        feet
+    }
+
+    /// Ostagar's tower ramp at night (ost000a, #72): walked up from its foot, the walker stays on the ramp's surface
+    /// (15.8 m at its top). By the ray along the straight line in long steps, as a slow frame or a follower running to
+    /// catch up takes them; by a hero's controller along the walk grid's path (the straight line runs into the ramp's
+    /// wall, which the controller does not walk through).
+    #[test]
+    fn a_walker_climbs_ostagars_ramp_in_long_steps() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = Ground::read(&install, "ost000a").expect("scene");
+        let (start, end) = ([648.0f32, 278.0], [667.0f32, 238.2]);
+        let mut at = [start[0], start[1], ground.height([start[0], start[1], 9.1])];
+        let steps = 25;
+        for i in 1..=steps {
+            let t = i as f32 / steps as f32;
+            let next = [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t];
+            at = walk_to(&ground, at, next, None);
+        }
+        assert!((at[2] - 15.8).abs() < 0.5, "the ray ended at {at:?}");
+        let grid = crate::movement::walkgrid::WalkGrid::read(&install.read("ost000a.arl").expect("arl")).expect("grid");
+        let path = grid
+            .find_path(Vec2::from_array(start), Vec2::from_array(end), Some(&ground))
+            .expect("a path up the ramp");
+        let capsule = Some(paragon_script::Controller::new(1.7, 0.5));
+        let mut at = [start[0], start[1], ground.height([start[0], start[1], 9.1])];
+        for point in &path[1..] {
+            at = walk_to(&ground, at, [point.x, point.y], capsule);
+        }
+        assert!((at[2] - 15.8).abs() < 0.5, "the controller ended at {at:?}");
+        assert!(
+            (at[0] - end[0]).hypot(at[1] - end[1]) < 0.1,
+            "the controller ended at {at:?}"
+        );
+        // Put below the ramp, as the followers of paragon-agent-2's run were (z 0.8 under a surface at
+        // 15.75 m), GroundHeight's second ray brings it back onto the ramp.
+        let up = ground.height([668.8, 238.3, 0.8]);
+        assert!((up - 15.75).abs() < 0.2, "GroundHeight from below gave {up}");
+        // Below every layer at (646, 275) (2.3 to 9.3 m), the nearest to the input z wins: 2.3.
+        let low = ground.height([646.0, 275.0, 0.5]);
+        assert!((low - 2.3).abs() < 0.2, "GroundHeight from below gave {low}");
+    }
+
+    /// The Circle tower's first floor stair (lak303d, bhm100ar_tower_level_1), walked up by an elf hero in the game
+    /// (Eluvian, 2026-10-23: an `order` move from (4, 3) to the landing, the position polled; every 12th sample here):
+    /// a hero's controller walked to the same points keeps to the game's xy and z within centimetres (#72). The ray alone
+    /// was 2.6 cm off on average along this walk.
+    #[test]
+    fn a_hero_climbs_the_tower_stair_as_the_game_has_it() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = Ground::read(&install, "lak303d").expect("scene");
+        let track: [[f32; 3]; 15] = [
+            [4.017, 3.053, 0.528],
+            [4.237, 3.350, 0.319],
+            [4.920, 4.224, 0.420],
+            [5.510, 4.920, 0.886],
+            [6.056, 5.565, 1.319],
+            [6.605, 6.214, 1.753],
+            [7.151, 6.859, 2.185],
+            [7.679, 7.452, 2.593],
+            [8.252, 8.067, 3.024],
+            [8.830, 8.687, 3.459],
+            [9.405, 9.305, 3.892],
+            [9.981, 9.923, 4.325],
+            [10.559, 10.543, 4.760],
+            [11.116, 11.116, 5.170],
+            [11.236, 11.236, 5.257],
+        ];
+        // An elf in the active party: apr_base Height 1.6, PerSpace 0.35.
+        let capsule = Some(paragon_script::Controller::new(1.6, 0.35));
+        let mut at = track[0];
+        let mut sum = 0.0;
+        for game in &track[1..] {
+            at = walk_to(&ground, at, [game[0], game[1]], capsule);
+            let z = at[2];
+            assert!((z - game[2]).abs() < 0.12, "at {game:?} the capsule gave {at:?}");
+            // Nothing on the stair stops it: its xy is the game's.
+            assert!(
+                (at[0] - game[0]).hypot(at[1] - game[1]) < 0.02,
+                "at {game:?} the capsule was at {at:?}"
+            );
+            sum += (z - game[2]).abs();
+        }
+        let mean = sum / (track.len() - 1) as f32;
+        assert!(mean < 0.03, "mean |dz| {mean}");
+    }
+
+    /// The Circle tower's first floor (lak303d) is closed by walls: a hero's controller ordered 30 m away along each axis
+    /// from the foot of the stair stops inside it, its capsule clear of every shape there (#72).
+    #[test]
+    fn the_tower_walls_stop_a_walker() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = Ground::read(&install, "lak303d").expect("scene");
+        let capsule = paragon_script::Controller::new(1.6, 0.35);
+        let start = [4.017, 3.053, 0.528];
+        for (dx, dy) in [(30.0, 0.0), (-30.0, 0.0), (0.0, 30.0), (0.0, -30.0)] {
+            let end = walk_to(&ground, start, [start[0] + dx, start[1] + dy], Some(capsule));
+            let gone = (end[0] - start[0]).hypot(end[1] - start[1]);
+            assert!(gone < 29.0, "walked through toward ({dx}, {dy}): {end:?}");
+            assert!(
+                !ground.overlaps_capsule(end, capsule.radius, capsule.height, capsule.above),
+                "ended inside a shape toward ({dx}, {dy}): {end:?}"
+            );
+        }
+    }
+
+    /// #308: Eluvian's camera.position is the raw orbit. Vanilla's rendered eye,
+    /// recovered from ten projected world points, is (5.308014, 3.053, 2.539066).
+    /// The wall pulls the actual camera in; PhysX 5 matches within three centimetres.
+    #[test]
+    fn the_tower_stair_camera_matches_vanillas_rendered_eye() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = Ground::read(&install, "lak303d").expect("scene");
+        let from = [4.017, 3.053, 2.069175];
+        let to = [6.836078, 3.053, 3.095235];
+        let hit = ground
+            .camera_sweep(from, to, 0.25, 0x1024)
+            .expect("the wall pulls the camera in");
+        let vanilla = Vec3::new(5.308_014, 3.053, 2.539_066);
+        assert!(
+            Vec3::from(hit).distance(vanilla) < 0.04,
+            "rendered eye {vanilla:?}, PhysX touch {hit:?}"
+        );
+    }
+
+    /// WalkLine (0x00685920, #266): the lines from the foot of the Circle tower's first stair 30 m out along each axis meet
+    /// the tower's walls; a short line across the floor there meets nothing.
+    #[test]
+    fn the_physics_walk_line_is_stopped_by_walls() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = Ground::read(&install, "lak303d").expect("scene");
+        let grid = crate::movement::walkgrid::WalkGrid::read(&install.read("lak303d.arl").expect("arl")).expect("grid");
+        let start = Vec3::new(4.017, 3.053, 0.528);
+        for (dx, dy) in [(30.0, 0.0), (-30.0, 0.0), (0.0, 30.0), (0.0, -30.0)] {
+            let end = start + Vec3::new(dx, dy, 0.0);
+            assert!(
+                !ground.walk_line(start, end, 0.3, grid.clearance),
+                "a line through the wall toward ({dx}, {dy})"
+            );
+        }
+        let near = Vec3::new(3.8, 2.75, 0.528);
+        assert!(ground.walk_line(start, near, 0.3, grid.clearance));
+    }
+
+    /// A walk recorded in the game (Eluvian's `creature` position polled while an `order` move runs; a JSON list of
+    /// [seconds, x, y, z]) walked again here over the same xy from the same first z, by the ray and by a capsule, and the
+    /// z of each compared with the game's (#72). `PARAGON_TRACK` names the file, `PARAGON_TRACK_LEVEL` the level, and
+    /// `PARAGON_TRACK_CAPSULE` "height,personal space" the creature's (an active party member's floors applied by the
+    /// caller). Prints the worst and the mean differences.
+    #[test]
+    #[ignore = "a comparison with a recording of the game"]
+    fn a_recorded_walk_again() {
+        let (Ok(track), Ok(level)) = (std::env::var("PARAGON_TRACK"), std::env::var("PARAGON_TRACK_LEVEL")) else {
+            return;
+        };
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = Ground::read(&install, &level).expect("scene");
+        let samples: Vec<[f32; 4]> =
+            serde_json::from_str(&std::fs::read_to_string(&track).expect("track")).expect("json");
+        let (h, r) = std::env::var("PARAGON_TRACK_CAPSULE")
+            .ok()
+            .and_then(|s| {
+                s.split_once(',')
+                    .map(|(a, b)| (a.trim().parse().ok(), b.trim().parse().ok()))
+            })
+            .and_then(|(a, b)| a.zip(b))
+            .unwrap_or((1.7f32, 0.35f32));
+        for (name, capsule) in [("ray", None), ("capsule", Some(paragon_script::Controller::new(h, r)))] {
+            let mut at = [samples[0][1], samples[0][2], samples[0][3]];
+            let (mut worst, mut sum, mut n) = (0.0f32, 0.0f32, 0u32);
+            let mut worst_at = at;
+            let mut flat = 0.0f32;
+            for s in &samples[1..] {
+                at = walk_to(&ground, at, [s[1], s[2]], capsule);
+                let z = at[2];
+                flat = flat.max((at[0] - s[1]).hypot(at[1] - s[2]));
+                let d = (z - s[3]).abs();
+                if d > worst {
+                    worst = d;
+                    worst_at = [s[1], s[2], s[3]];
+                }
+                sum += d;
+                n += 1;
+            }
+            println!(
+                "{name}: {n} samples, mean |dz| {:.3}, worst {worst:.3} at {worst_at:?}, worst xy {flat:.3}",
+                sum / n.max(1) as f32
+            );
+            if std::env::var_os("PARAGON_TRACK_ALL").is_some() {
+                let mut at = [samples[0][1], samples[0][2], samples[0][3]];
+                for s in &samples[1..] {
+                    at = walk_to(&ground, at, [s[1], s[2]], capsule);
+                    println!(
+                        "  {:8.3} {:8.3} game {:7.3} here {:8.3} {:8.3} {:7.3}",
+                        s[1], s[2], s[3], at[0], at[1], at[2]
+                    );
+                }
+            }
+        }
+    }
+
+    /// #288's cost, measured (ignored: a timing, run by hand with --ignored --nocapture): a controller move in Denerim's
+    /// market with its placeables in, steady, right after the controller scene is dropped (a rebuild of every level
+    /// mesh actor and solid), and right after a kinematic node's pose changes (a pressure plate's idle bobbing it).
+    #[test]
+    #[ignore]
+    fn controller_move_after_a_reset_and_after_a_node_pose() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let area = crate::world::area::Area::read(&install, "den200ar_market").expect("area");
+        let ground = Ground::read(&install, &area.layout).expect("ground");
+        let mut props = Vec::new();
+        for (id, placed) in area.placeables.iter().enumerate() {
+            let Some(model) = crate::world::area::placeable_model(&install, &placed.template) else {
+                continue;
+            };
+            let Some((phy, mmh)) = model_shapes(&install, &model.to_ascii_lowercase()) else {
+                continue;
+            };
+            if let Some(prop) = ground.add_placeable(
+                id as u32,
+                &phy,
+                &mmh,
+                placed.at.to_array(),
+                placed.turn.to_array(),
+                true,
+                false,
+            ) {
+                props.push(prop);
+            }
+        }
+        let feet = area.creatures.first().or(area.waypoints.first()).expect("a place").at;
+        // A pressure plate beside the place stands in for any looping kinematic idle.
+        let (phy, mmh) = model_shapes(&install, "plc_pressure01_0").expect("the plate");
+        let plate = ground
+            .add_placeable(
+                9999,
+                &phy,
+                &mmh,
+                (feet + Vec3::X * 3.0).to_array(),
+                [0.0, 0.0, 0.0, 1.0],
+                true,
+                false,
+            )
+            .expect("the plate's prop");
+        let node = ground
+            .prop_nodes(plate)
+            .first()
+            .cloned()
+            .expect("the plate is kinematic");
+        let capsule = paragon_script::Controller::new(1.8, 0.35);
+        let step = |ground: &Ground| {
+            let mut slide = controller::Slide(0.0);
+            let at = std::time::Instant::now();
+            ground.controller_step(
+                feet.to_array(),
+                [feet.x + 0.1, feet.y],
+                capsule,
+                &[],
+                &mut slide,
+                1.0 / 30.0,
+            );
+            at.elapsed().as_secs_f64() * 1000.0
+        };
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        step(&ground);
+        let steady = median((0..9).map(|_| step(&ground)).collect());
+        let reset = median(
+            (0..9)
+                .map(|_| {
+                    if let Ok(mut c) = ground.0.collision.write() {
+                        c.set_prop_enabled(plate, false);
+                        c.set_prop_enabled(plate, true);
+                    }
+                    step(&ground)
+                })
+                .collect(),
+        );
+        let posed = median(
+            (0..9)
+                .map(|i| {
+                    ground.set_node_pose(plate, &node, Quat::IDENTITY, Vec3::Z * (0.01 * i as f32));
+                    step(&ground)
+                })
+                .collect(),
+        );
+        println!(
+            "den200ar_market, {} placeable props: a move {steady:.3} ms steady, {reset:.3} ms after a reset, \
+             {posed:.3} ms after a node pose",
+            props.len()
+        );
+    }
+}

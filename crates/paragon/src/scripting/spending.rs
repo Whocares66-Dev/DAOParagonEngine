@@ -12,7 +12,7 @@ use paragon_script::{Points, Spending, Step};
 pub fn use_item(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     caster: u32,
     item: u32,
     target: Option<u32>,
@@ -39,7 +39,7 @@ pub fn level_up_points(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     creature: u32,
 ) -> Points {
     with_functions(world, install, cache, talks, |f| {
@@ -56,7 +56,7 @@ pub fn level_up(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     creature: u32,
     spend: &Spending,
 ) -> Result<LevelUpReport, String> {

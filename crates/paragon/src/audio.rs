@@ -17,7 +17,16 @@
 //! every line as one without voice) or `tone` (a tone of 1.5 s for every line, for trying the
 //! plumbing without the game's banks).
 
-use crate::audio_device::AddDeviceAudio;
+pub(crate) mod ambience;
+pub(crate) mod audio_device;
+pub(crate) mod creature_sound;
+pub(crate) mod ducking;
+pub(crate) mod gamesound;
+pub(crate) mod mixer;
+pub(crate) mod music;
+pub(crate) mod soundbank;
+
+use crate::audio::audio_device::AddDeviceAudio;
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use daolib_sys::{Codec, Fsb};
@@ -302,7 +311,7 @@ fn speak(
     playing: Query<(Entity, &Speaking)>,
     mut encoded: ResMut<Assets<AudioSource>>,
     mut pcm: ResMut<Assets<Pcm>>,
-    volumes: Option<Res<crate::mixer::Volumes>>,
+    volumes: Option<Res<crate::audio::mixer::Volumes>>,
 ) {
     let _phase = daolib_sys::profile::phase("sys audio::speak");
     let dialog = volumes.map_or(1.0, |v| v.dialog);

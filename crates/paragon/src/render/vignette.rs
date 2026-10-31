@@ -1,0 +1,209 @@
+//! The game's vignette, for the vanilla path (#25): da_vignette.dds blended over the frame's two
+//! top corners after the grade, as the engine's GUI pass draws it before the interface's movies.
+//!
+//! Read in the exe (GOG 1.05):
+//! - `IGraphicsInternal::vfunction2` (0x00529C70) makes it when the renderer starts with the GUI:
+//!   the material object `VignetteGUI` (VignetteGUI.mao: MixGUI.mat's LinearTextureInterpolation
+//!   semantic, `InputTexture` da_vignette.dds) and 0x005297B0's mesh, two quads in clip space at
+//!   the frame's left and right quarters (shaders/dao_vignette.wesl has their corners).
+//! - `IGraphicsInternal::vfunction23` (0x00528BB0), the frame's end: after the frame effects and
+//!   the grade, and only while the GUI system's byte +0x7C is set, it draws it (0x005277E0), then
+//!   the movies. The byte is 1 from `GUISystem`'s constructor (0x00524240) and is set only by
+//!   0x00523900 (slot 16 of the IGUISystem table at +8), which hands the same flag to the object at
+//!   +0x120; who calls it was not found.
+//! - Seen in frame captures of the game (Redcliffe by day, 2026-10-23, no photo cam): MixGUI.psh
+//!   over da_vignette.dds, 4 triangles and 8 vertices, SRCALPHA / INVSRCALPHA, right after the
+//!   grade's HSLMatrix draw and before the first Scaleform draw; still drawn with the HUD hidden
+//!   by `ToggleMainInterfaceMessage`.
+//!
+//! INFERRED: drawn on every vanilla frame. The game leaves it out while the GUI system's byte is
+//! clear, which only 0x00523900 sets, and who calls that was not found (#169).
+
+use crate::render::frame::GameFrameEffects;
+use bevy::asset::embedded_asset;
+use bevy::core_pipeline::fullscreen_material::fullscreen_material_system;
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::core_pipeline::tonemapping::tonemapping;
+use bevy::prelude::*;
+use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_resource::binding_types::{sampler, texture_2d};
+use bevy::render::render_resource::{
+    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation,
+    BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, FilterMode, FragmentState, LoadOp,
+    MipmapFilterMode, Operations, PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
+    RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor, ShaderStages, StoreOp, TextureFormat,
+    TextureSampleType, VertexState,
+};
+use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
+use bevy::render::texture::GpuImage;
+use bevy::render::view::ViewTarget;
+use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
+use bevy::shader::Shader;
+use std::collections::HashMap;
+
+pub struct VignettePlugin;
+
+impl Plugin for VignettePlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "shaders/dao_vignette.wesl");
+        app.add_plugins(ExtractResourcePlugin::<VignetteTexture>::default())
+            .add_systems(Startup, load_texture);
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+            return;
+        };
+        render_app
+            .add_systems(RenderStartup, init_pipeline)
+            .add_systems(Render, prepare_pipelines.in_set(RenderSystems::Prepare))
+            .add_systems(
+                Core3d,
+                vignette
+                    .in_set(Core3dSystems::PostProcess)
+                    .after(fullscreen_material_system::<crate::render::grade::GameGrade>)
+                    .before(tonemapping),
+            );
+    }
+}
+
+/// da_vignette.dds as stored (its colour near black, its alpha the darkening).
+#[derive(Resource, ExtractResource, Clone, Default)]
+#[extract_app(RenderApp)]
+struct VignetteTexture(Handle<Image>);
+
+fn load_texture(mut commands: Commands, install: Res<crate::world::level::Install>, mut images: ResMut<Assets<Image>>) {
+    let handle = match install
+        .0
+        .read("da_vignette.dds")
+        .and_then(|b| daolib_sys::Picture::decode(&b, false))
+    {
+        Ok(picture) => images.add(crate::convert::with_mips(&picture, TextureFormat::Rgba8Unorm, |_| {})),
+        Err(e) => {
+            warn!("da_vignette.dds: {e}");
+            Handle::default()
+        }
+    };
+    commands.insert_resource(VignetteTexture(handle));
+}
+
+#[derive(Resource)]
+struct VignettePipeline {
+    layout: BindGroupLayoutDescriptor,
+    /// MixGUILin.sta: linear, clamped.
+    linear: Sampler,
+    shader: Handle<Shader>,
+    ids: HashMap<TextureFormat, CachedRenderPipelineId>,
+}
+
+fn init_pipeline(mut commands: Commands, device: Res<RenderDevice>, assets: Res<AssetServer>) {
+    let layout = BindGroupLayoutDescriptor::new(
+        "dao_vignette_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::FRAGMENT,
+            (
+                texture_2d(TextureSampleType::Float { filterable: true }),
+                sampler(SamplerBindingType::Filtering),
+            ),
+        ),
+    );
+    let linear = device.create_sampler(&SamplerDescriptor {
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        mipmap_filter: MipmapFilterMode::Linear,
+        ..default()
+    });
+    commands.insert_resource(VignettePipeline {
+        layout,
+        linear,
+        shader: assets.load("embedded://paragon/render/shaders/dao_vignette.wesl"),
+        ids: HashMap::new(),
+    });
+}
+
+const MIX: BlendComponent = BlendComponent {
+    src_factor: BlendFactor::SrcAlpha,
+    dst_factor: BlendFactor::OneMinusSrcAlpha,
+    operation: BlendOperation::Add,
+};
+
+fn prepare_pipelines(
+    mut pipeline: ResMut<VignettePipeline>,
+    cache: Res<PipelineCache>,
+    views: Query<&ViewTarget, With<GameFrameEffects>>,
+) {
+    for view in &views {
+        let format = view.main_texture_format();
+        if pipeline.ids.contains_key(&format) {
+            continue;
+        }
+        let descriptor = RenderPipelineDescriptor {
+            label: Some("dao_vignette".into()),
+            layout: vec![pipeline.layout.clone()],
+            vertex: VertexState {
+                shader: pipeline.shader.clone(),
+                entry_point: Some("vertex".into()),
+                ..default()
+            },
+            fragment: Some(FragmentState {
+                shader: pipeline.shader.clone(),
+                entry_point: Some("fragment".into()),
+                targets: vec![Some(ColorTargetState {
+                    format,
+                    // MixGUILin.sta: SRCALPHA, INVSRCALPHA, for the alpha too (no separate alpha blend).
+                    blend: Some(BlendState { color: MIX, alpha: MIX }),
+                    write_mask: ColorWrites::ALL,
+                })],
+                ..default()
+            }),
+            ..default()
+        };
+        let id = cache.queue_render_pipeline(descriptor);
+        pipeline.ids.insert(format, id);
+    }
+}
+
+fn vignette(
+    view: ViewQuery<&ViewTarget, With<GameFrameEffects>>,
+    pipeline: Res<VignettePipeline>,
+    cache: Res<PipelineCache>,
+    images: Res<RenderAssets<GpuImage>>,
+    texture: Option<Res<VignetteTexture>>,
+    mut ctx: RenderContext,
+) {
+    let target = view.into_inner();
+    let (Some(render), Some(image)) = (
+        pipeline
+            .ids
+            .get(&target.main_texture_format())
+            .and_then(|id| cache.get_render_pipeline(*id)),
+        texture.and_then(|t| images.get(&t.0)),
+    ) else {
+        return;
+    };
+    let layout = cache.get_bind_group_layout(&pipeline.layout);
+    let group = ctx.render_device().create_bind_group(
+        "dao_vignette_group",
+        &layout,
+        &BindGroupEntries::sequential((&image.texture_view, &pipeline.linear)),
+    );
+    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+        label: Some("dao_vignette_pass"),
+        color_attachments: &[Some(RenderPassColorAttachment {
+            view: target.main_texture_view(),
+            depth_slice: None,
+            resolve_target: None,
+            // Over the frame as it is (Operations' default would clear it).
+            ops: Operations {
+                load: LoadOp::Load,
+                store: StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_pipeline(render);
+    pass.set_bind_group(0, &group, &[]);
+    // The two quads, six vertices each.
+    pass.draw(0..12, 0..1);
+}

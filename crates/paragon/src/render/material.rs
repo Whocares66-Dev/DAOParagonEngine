@@ -1,0 +1,1659 @@
+//! The game's materials as Bevy materials, one per shader family as the game's `.mat` files
+//! split them (dev/FEASIBILITY.md, "Rendering"). [`DaoStatic`] is static.mat's "Default"
+//! semantic, the game's Static1 shaders ported (`shaders/dao_static.wesl` says from what);
+//! [`DaoTerrain`] Terrain.mat's "HighLod", Terrain1 (`shaders/dao_terrain.wesl`); [`DaoTree`] the
+//! SpeedTree materials' branches, fronds and leaf cards (`shaders/dao_tree.wesl`).
+
+use bevy::asset::{RenderAssetUsages, embedded_asset};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
+use bevy::shader::ShaderRef;
+
+pub struct DaoMaterialPlugin;
+
+/// The game draws its blended passes in the groups of `dadefaultsub.sub.xml` (packages/core/data/subqueuefiles.erf; DAOLib
+/// dev/EFFECTS.md, "The draw order"): the sky dome (`SkyDome`, the clouds' draw among it), then after the opaque ones the
+/// water (`WaterPlanes`: "render water planes before everything else transparent"; a distortion water in
+/// `DistortionDiffuse_Water`, also ahead), and only then `TransparentGeometry`, the emitters and the transparent class
+/// sorted farthest first. Bevy sorts its one transparent phase by each mesh's view depth plus the material's bias, so the
+/// dome and the water are given biases past any depth a level has: a water plane's middle can lie behind the camera
+/// (the Fade's, 1000 m square, put it after the anvil's fire and over the flames, #212).
+pub const SKY_FIRST: f32 = -2.0e6;
+/// See [`SKY_FIRST`].
+pub const WATER_FIRST: f32 = -1.0e6;
+
+impl Plugin for DaoMaterialPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "shaders/dao_static.wesl");
+        embedded_asset!(app, "shaders/dao_character.wesl");
+        embedded_asset!(app, "shaders/dao_terrain.wesl");
+        embedded_asset!(app, "shaders/dao_sky.wesl");
+        embedded_asset!(app, "shaders/dao_clouds.wesl");
+        embedded_asset!(app, "shaders/dao_vista.wesl");
+        embedded_asset!(app, "shaders/dao_water.wesl");
+        embedded_asset!(app, "shaders/dao_flowing_water.wesl");
+        embedded_asset!(app, "shaders/dao_lava.wesl");
+        embedded_asset!(app, "shaders/dao_vfx.wesl");
+        embedded_asset!(app, "shaders/dao_vfx_mesh.wesl");
+        embedded_asset!(app, "shaders/dao_distortion.wesl");
+        embedded_asset!(app, "shaders/dao_tree.wesl");
+        app.add_plugins((
+            MaterialPlugin::<DaoStatic>::default(),
+            MaterialPlugin::<DaoCharacter>::default(),
+            MaterialPlugin::<DaoTerrain>::default(),
+            MaterialPlugin::<DaoSky>::default(),
+            MaterialPlugin::<DaoClouds>::default(),
+            MaterialPlugin::<DaoVista>::default(),
+            MaterialPlugin::<DaoWater>::default(),
+            MaterialPlugin::<DaoFlowingWater>::default(),
+            MaterialPlugin::<DaoLava>::default(),
+            MaterialPlugin::<DaoVfx>::default(),
+            MaterialPlugin::<DaoVfxMesh>::default(),
+            MaterialPlugin::<DaoDistortion>::default(),
+            MaterialPlugin::<DaoTree>::default(),
+        ))
+        .add_systems(PreStartup, make_defaults)
+        .add_systems(PostUpdate, face_heads.after(TransformSystems::Propagate));
+    }
+}
+
+/// A face's surface, with the head bone its shader shadows about (Face0.psh's v_HeadBonePositionAndIndex).
+#[derive(Component)]
+pub struct FaceHead {
+    pub head: Entity,
+    pub material: Handle<DaoCharacter>,
+}
+
+/// Gives each face material its head bone's place, in Bevy's space, as the frame draws it.
+fn face_heads(
+    faces: Query<(Entity, &FaceHead)>,
+    places: Query<&GlobalTransform>,
+    parents: Query<&ChildOf>,
+    playing: Query<&crate::creature::face::FacePlay>,
+    mut materials: ResMut<Assets<DaoCharacter>>,
+) {
+    for (entity, face) in &faces {
+        // The weights of the face animation playing on the creature this face belongs to.
+        let weights = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent))
+            .find_map(|e| playing.get(e).ok())
+            .map_or([0.0; 8], crate::creature::face::FacePlay::emotions);
+        let emotions = [
+            Vec4::new(weights[0], weights[1], weights[2], weights[3]),
+            Vec4::new(weights[4], weights[5], weights[6], weights[7]),
+        ];
+        if materials
+            .get(&face.material)
+            .is_some_and(|m| m.params.emotions != emotions)
+            && let Some(mut m) = materials.get_mut(&face.material)
+        {
+            m.params.emotions = emotions;
+        }
+        let Ok(place) = places.get(face.head) else { continue };
+        let head = place.translation().extend(1.0);
+        if materials.get(&face.material).is_some_and(|m| m.params.head != head)
+            && let Some(mut m) = materials.get_mut(&face.material)
+        {
+            m.params.head = head;
+        }
+    }
+}
+
+/// The textures a material's definition names as defaults ("Default_black", "Default_FlatNM",
+/// "Default_SpecularMask"), for a material object that leaves a slot empty.
+#[derive(Resource, Clone)]
+pub struct DefaultTextures {
+    /// default_black.dds as the install has it (core textures.erf, 4x4 B8G8R8A8, read 2026-10-24): every texel
+    /// (0, 0, 0, 255). What every .mat's Default_Black (any case) is: the tint, emissive, heraldry, emotion, tattoo
+    /// and decal masks, the lightmap of Static.mat. Not zero alpha (#257).
+    pub black: Handle<Image>,
+    /// default_blackzero.dds (every texel 0, alpha 0): named by no .mat of the install's materials.erf.
+    pub black_zero: Handle<Image>,
+    /// Default_Gray50 (default_gray50.dds, 24-bit, every texel 128): Static.mat's relief map.
+    pub gray50: Handle<Image>,
+    /// Default_White (the distortion modifiers' default): every texel (255, 255, 255, 255).
+    pub white: Handle<Image>,
+    pub flat_normal: Handle<Image>,
+    /// Default_SpecularMask: the engine binds the install's default_specularmask.dds for it (the unmodified
+    /// tower's frame captured by Eluvian's frame_capture, 2026-10-23: smpSpecularMask on the apprentice robe's
+    /// ArmourSkinTint draw, whose .mao names none, and on the rugs' Static1 draws), every texel of which is
+    /// (0, 0, 0, 12): no highlight colour of its own, and an exponent of 12/255 x 255 + 1 = 13.
+    pub specular_mask: Handle<Image>,
+    /// A cube of black, for an object with no probe's cube: no reflection.
+    pub black_cube: Handle<Image>,
+    /// Default_Missing, default_missing.dds as the install has it (32x32, read 2026-10-24): flat grey, texels
+    /// (128, 128, 128, 255) (DAOLib dev/CHARACTERS.md "A model's level of detail", 9dfe1ce): the default of every
+    /// .mat's diffuse, HairAlpha.mat's packed texture and tint noise (as uh_har_h01a_l3 names none), the terrain's
+    /// palette, the vistas' lightmap.
+    pub missing: Handle<Image>,
+}
+
+impl DefaultTextures {
+    /// The texture a .mat parameter's default names (`Default_Black`, any case), where it is one of the install's
+    /// default_*.dds this resource holds.
+    pub fn named(&self, name: &str) -> Option<&Handle<Image>> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "default_black" => &self.black,
+            "default_blackzero" => &self.black_zero,
+            "default_white" => &self.white,
+            "default_missing" => &self.missing,
+            "default_flatnm" => &self.flat_normal,
+            "default_specularmask" => &self.specular_mask,
+            "default_gray50" => &self.gray50,
+            _ => return None,
+        })
+    }
+}
+
+fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let mut black_cube = Image::new_fill(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 6,
+        },
+        TextureDimension::D2,
+        &[0, 0, 0, 255],
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    black_cube.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
+        dimension: Some(bevy::render::render_resource::TextureViewDimension::Cube),
+        ..default()
+    });
+    let black_cube = images.add(black_cube);
+    let mut one = |rgba: [u8; 4]| {
+        images.add(Image::new_fill(
+            Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &rgba,
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        ))
+    };
+    commands.insert_resource(DefaultTextures {
+        black_cube,
+        black: one([0, 0, 0, 255]),
+        black_zero: one([0, 0, 0, 0]),
+        gray50: one([128, 128, 128, 255]),
+        white: one([255, 255, 255, 255]),
+        missing: one([128, 128, 128, 255]),
+        // default_flatnm.dds, DXT5 (one block, read 2026-10-24): alpha 127 (x), the colour block's 2/3 point (126, 127,
+        // 126) (y in green): the normal straight out.
+        flat_normal: one([126, 127, 126, 127]),
+        specular_mask: one([0, 0, 0, 12]),
+    });
+}
+
+/// A point light given to an object, as the engine gives up to four (g_vLightParams).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PointLight {
+    /// In Bevy's world space.
+    pub position: Vec3,
+    pub reach: f32,
+    pub colour: Vec3,
+}
+
+/// The uniform block of [`DaoStatic`], laid out as `shaders/dao_static.wesl`'s `DaoStatic`.
+#[derive(ShaderType, Clone, Debug)]
+pub struct DaoStaticParams {
+    pub lightmap_offset_scale: Vec4,
+    pub ambient: Vec4,
+    pub sun_direction: Vec4,
+    pub sun_color: Vec4,
+    pub tint: Vec4,
+    pub falloff: Vec4,
+    pub misc: Vec4,
+    pub light_position_reach: [Vec4; 4],
+    pub light_color: [Vec4; 4],
+    /// x: the game's shader, as [`StaticVariant`]; y: mml_fReliefAspect (Static1_Relief).
+    pub variant: Vec4,
+    /// A prop's room probe: the red, green and blue irradiance matrices' rows (g_mLightParams).
+    pub irradiance: [Vec4; 12],
+    /// The fog's colour, and in w its intensity squared (mml_vFogParams[0]).
+    pub fog_colour: Vec4,
+    /// x one less the fog's cap (mml_vFogParams[1].x); y 1 where the level has fog.
+    pub fog: Vec4,
+    /// The dynamic light (g_vLightParams[9] and [11], with g_bShaderControlBooleans[0]): an
+    /// effect's light (vfx.rs), its place and reach in Bevy's space, its colour, w 1 where given.
+    pub dynamic_light: [Vec4; 2],
+}
+
+/// Which of the game's static shaders a [`DaoStatic`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StaticVariant {
+    /// Static1.psh: opaque.
+    Opaque = 0,
+    /// Static1_Alpha.psh: blended by the diffuse texture's alpha.
+    Alpha = 1,
+    /// Static1_Punch.psh: cut out where the diffuse texture's alpha is under 0.3.
+    Punch = 2,
+    /// Black.psh.
+    Black = 3,
+    /// Prop1.psh: no lightmap; the room probe's irradiance and an emissive mask.
+    Prop = 4,
+    /// PropAlpha1.psh: Prop1 blended by the diffuse texture's alpha.
+    PropAlpha = 5,
+    /// Prop1_Punch.psh: Prop1 cut out where the diffuse texture's alpha times the opacity is under 0.3.
+    PropPunch = 6,
+    /// Static1_Relief.psh: Static1 with the uv walked through a height map (smpReliefMap) first.
+    Relief = 7,
+    /// Static3.psh: the far level meshes' vertex-lit shader (static.mat's LOD3): lightmap, the
+    /// lamps and sun worked out at the vertices, no normal map or highlight.
+    Static3 = 8,
+}
+
+impl StaticVariant {
+    /// The variant drawing with a pixel shader of the game's, by its name in lower case.
+    pub fn of(pixel_shader: &str) -> Option<Self> {
+        match pixel_shader {
+            "static1.psh" => Some(Self::Opaque),
+            "static1_alpha.psh" => Some(Self::Alpha),
+            "static1_punch.psh" => Some(Self::Punch),
+            "black.psh" => Some(Self::Black),
+            "prop1.psh" => Some(Self::Prop),
+            "propalpha1.psh" => Some(Self::PropAlpha),
+            "prop1_punch.psh" => Some(Self::PropPunch),
+            "static1_relief.psh" => Some(Self::Relief),
+            "static3.psh" => Some(Self::Static3),
+            _ => None,
+        }
+    }
+
+    pub fn alpha_mode(self) -> AlphaMode {
+        match self {
+            Self::Opaque | Self::Black | Self::Prop | Self::Relief | Self::Static3 => AlphaMode::Opaque,
+            Self::Alpha | Self::PropAlpha => AlphaMode::Blend,
+            Self::Punch | Self::PropPunch => AlphaMode::Mask(0.3),
+        }
+    }
+}
+
+impl Default for DaoStaticParams {
+    /// static.mat's defaults: the lightmap whole, no tint, falloff "0 0 1.5 1.5", opaque, a
+    /// reflection multiplier of 1.
+    fn default() -> Self {
+        Self {
+            lightmap_offset_scale: Vec4::new(0.0, 0.0, 1.0, 1.0),
+            ambient: Vec4::ZERO,
+            sun_direction: Vec4::ZERO,
+            sun_color: Vec4::ZERO,
+            tint: Vec4::ZERO,
+            falloff: Vec4::new(0.0, 0.0, 1.5, 1.5),
+            misc: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            light_position_reach: [Vec4::ZERO; 4],
+            light_color: [Vec4::ZERO; 4],
+            variant: Vec4::ZERO,
+            irradiance: [Vec4::ZERO; 12],
+            fog_colour: Vec4::ZERO,
+            fog: Vec4::ZERO,
+            dynamic_light: [Vec4::ZERO; 2],
+        }
+    }
+}
+
+impl DaoStaticParams {
+    /// Gives the object its lights, the first four.
+    pub fn set_lights(&mut self, lights: &[PointLight]) {
+        let given = lights.len().min(4);
+        for (i, light) in lights.iter().take(given).enumerate() {
+            self.light_position_reach[i] = light.position.extend(light.reach);
+            self.light_color[i] = light.colour.extend(1.0);
+        }
+        self.misc.z = given as f32;
+    }
+}
+
+/// static.mat's "Default" semantic, Static1.vsh and Static1.psh, and the variants of it
+/// ([`StaticVariant`]). Every texture is bound as stored
+/// (not sRGB): the shader works in the game's gamma space.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoStatic {
+    #[uniform(0)]
+    pub params: DaoStaticParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub decal: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub lightmap: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub normal_map: Handle<Image>,
+    #[texture(7)]
+    #[sampler(8)]
+    pub specular_mask: Handle<Image>,
+    #[texture(9)]
+    #[sampler(10)]
+    pub emissive_mask: Handle<Image>,
+    /// The object's room probe's reflection cube (smpCubemap0).
+    #[texture(11, dimension = "cube")]
+    #[sampler(12)]
+    pub reflection: Handle<Image>,
+    /// smpReliefMap (Static1_Relief): the height map, 1 at the surface and less as it goes in.
+    #[texture(13)]
+    #[sampler(14)]
+    pub relief_map: Handle<Image>,
+    pub alpha_mode: AlphaMode,
+}
+
+impl Material for DaoStatic {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_static.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.alpha_mode
+    }
+}
+
+/// The uniform block of [`DaoTerrain`], laid out as `shaders/dao_terrain.wesl`'s `DaoTerrain`.
+#[derive(ShaderType, Clone, Debug, Default)]
+pub struct DaoTerrainParams {
+    pub lightmap_offset_scale: Vec4,
+    pub ambient: Vec4,
+    pub sun_direction: Vec4,
+    pub sun_color: Vec4,
+    /// mml_vPalette_dimensions: a cell's width and height, the palette's columns and rows.
+    pub palette_dimensions: Vec4,
+    /// mml_vPalette_parameters: a cell's border's width and height, its inside's width and height.
+    pub palette_parameters: Vec4,
+    /// mml_mUVScaleValues' first two rows: the eight layers' tiling.
+    pub uv_scale: [Vec4; 2],
+    pub fog_colour: Vec4,
+    pub fog: Vec4,
+}
+
+/// Terrain.mat's "HighLod" semantic, Terrain1.vsh and Terrain1.psh: a terrain tile's ground,
+/// painted from the level's palette by its masks. Every texture is bound as stored (not sRGB).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoTerrain {
+    #[uniform(0)]
+    pub params: DaoTerrainParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub palette: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub lightmap: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub mask_v: Handle<Image>,
+    #[texture(7)]
+    #[sampler(8)]
+    pub mask_a: Handle<Image>,
+    #[texture(9)]
+    #[sampler(10)]
+    pub mask_a2: Handle<Image>,
+    #[texture(11)]
+    #[sampler(12)]
+    pub normal_palette: Handle<Image>,
+}
+
+impl Material for DaoTerrain {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_terrain.wesl".into()
+    }
+}
+
+/// The uniform block of [`DaoVista`], laid out as `shaders/dao_vista.wesl`'s `DaoVista`.
+#[derive(ShaderType, Clone, Debug, Default)]
+pub struct DaoVistaParams {
+    pub ambient: Vec4,
+    pub sun_direction: Vec4,
+    pub sun_color: Vec4,
+    pub fog_colour: Vec4,
+    pub fog: Vec4,
+    /// x mml_fOpacityMultiplier.
+    pub opacity: Vec4,
+}
+
+/// Vista.mat's "Default" semantic, Vista3.vsh and Vista3.psh: the distant scenery, a picture of far country. Every
+/// texture is bound as stored (not sRGB).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoVista {
+    #[uniform(0)]
+    pub params: DaoVistaParams,
+    /// smpLowLodDiffuse, s6.
+    #[texture(1)]
+    #[sampler(2)]
+    pub diffuse: Handle<Image>,
+    /// smpLightmap, s1.
+    #[texture(3)]
+    #[sampler(4)]
+    pub lightmap: Handle<Image>,
+}
+
+impl Material for DaoVista {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_vista.wesl".into()
+    }
+}
+
+/// The uniform block of [`DaoSky`], laid out as `shaders/dao_sky.wesl`'s `DaoSky`: the sky's
+/// constants as the engine reckons them from the area's sky (`sky_params`).
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+pub struct DaoSkyParams {
+    /// mml_vSkyParams[0..4].
+    pub params: [Vec4; 5],
+    pub disc_right: Vec4,
+    pub disc_up: Vec4,
+    pub disc_toward: Vec4,
+    pub sun_direction: Vec4,
+    pub fog_colour: Vec4,
+    /// x one less the fog's cap, z its zenith (the .arl's AtmoFogZenith, in radians), w the dome's scale.
+    pub fog: Vec4,
+}
+
+/// How large the sky dome is drawn about the eye: far beyond any level, behind all under Bevy's
+/// infinite reverse-Z projection.
+pub const SKY_SCALE: f32 = 2000.0;
+
+/// The sky's constants from a level's atmosphere (its .arl's AtmoData, as dao/core/Sky.h names
+/// the values), as lib-agent-2 read the engine's fill (0x0055BFA0): the air's and the haze's
+/// scattering (Rayleigh, Mie by the turbidity), the Henyey-Greenstein lobe, the sun's colour by
+/// its intensity, the moon's disc along the way to the sun, the fog's colour, cap and zenith.
+/// `sun` is the way the sun's light travels, in the game's axes. The zenith is given as the .arl
+/// has it (39.8 in the Fade): taken as radians it fogged the Fade's dome far too little against
+/// the game's (seen side by side through Eluvian, 2026-10-18), whose sky there is the fog's dull
+/// olive nearly to the top. Corrected 2026-10-20: the engine hands the shader radians (0.6946 in
+/// elgara-agent's captures of the Fade's sky and clouds draws; dev/SKY.md; the shader's own
+/// threshold, 0.0015708, is in radians), and the olive was the missing clouds.
+pub fn sky_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sun: Vec3) -> DaoSkyParams {
+    let one = |name: &str, default: f32| value(name).and_then(|v| v.first().copied()).unwrap_or(default);
+    let three = |name: &str, default: Vec3| {
+        value(name)
+            .filter(|v| v.len() >= 3)
+            .map_or(default, |v| Vec3::new(v[0], v[1], v[2]))
+    };
+    let sun_colour = three("AtmoSunColor", Vec3::ONE) * one("AtmoSunIntensity", 1.0);
+    let turbidity = one("AtmoTurbidity", 1.0);
+    // The file lacks AtmoHG in the Fade: elgara-agent's captures of its sky and clouds draws read
+    // c0 = (1.25, -1, ...), a g of -0.5, which is the default taken where it is missing.
+    let g = one("AtmoHG", -0.5);
+    let rayleigh = Vec3::new(6.95e-6, 1.18e-5, 2.44e-5) * one("AtmoRayleighMultiplier", 1.0);
+    let inverse_wavelength = Vec3::new(1_538_461.5, 1_754_386.0, 2_105_263.2);
+    let c = (6.544 * turbidity - 6.51) * 1e-17;
+    let pi = std::f32::consts::PI;
+    let mie = inverse_wavelength
+        * inverse_wavelength
+        * (one("AtmoMieMultiplier", 1.0) * 0.67 * 0.434 * c * 4.0 * pi * pi * pi);
+    let params = [
+        Vec4::new(
+            1.0 + g * g,
+            2.0 * g,
+            one("AtmoEarthReflectance", 1.0),
+            one("AtmoDistanceMultiplier", 1.0),
+        ),
+        (rayleigh + mie).extend(sun_colour.x),
+        (mie * ((1.0 - g * g) / (4.0 * pi))).extend(sun_colour.y),
+        (rayleigh * (3.0 / (16.0 * pi))).extend(sun_colour.z),
+        Vec4::new(one("MoonAlpha", 0.0), 0.0, 0.0, 0.0),
+    ];
+    // The disc: L the way to the sun, R = normalize(z x L), U = L x R, turned about L by the
+    // moon's rotation, over its scale.
+    let sun = sun.normalize_or(Vec3::NEG_Z);
+    let toward = -sun;
+    let right = Vec3::Z.cross(toward).normalize_or(Vec3::X);
+    let up = toward.cross(right);
+    let angle = one("MoonRotation", 0.0);
+    let (s, co) = angle.sin_cos();
+    let (right, up) = (right * co + up * s, up * co - right * s);
+    let scale = one("MoonScale", 1.0).max(1e-3);
+    let fog_colour = three("AtmoFogColor", Vec3::ZERO);
+    DaoSkyParams {
+        params,
+        disc_right: right.extend(scale),
+        disc_up: up.extend(scale),
+        disc_toward: toward.extend(0.0),
+        sun_direction: sun.extend(1.0),
+        fog_colour: fog_colour.extend(1.0),
+        fog: Vec4::new(
+            1.0 - one("AtmoFogCap", 1.0),
+            0.0,
+            one("AtmoFogZenith", 0.0).to_radians(),
+            SKY_SCALE,
+        ),
+    }
+}
+
+/// Sky.mat's "Sky" semantic, Sky.vsh and Sky.psh: a level's sky dome.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoSky {
+    #[uniform(0)]
+    pub params: DaoSkyParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub disc: Handle<Image>,
+}
+
+impl Material for DaoSky {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_sky.wesl".into()
+    }
+
+    /// Sky.sta: no culling (the dome is seen from inside), depth tested and not written.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(false);
+        }
+        Ok(())
+    }
+}
+
+/// The uniform block of [`DaoClouds`], laid out as `shaders/dao_clouds.wesl`'s `DaoClouds`.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+pub struct DaoCloudsParams {
+    /// The area's sky as the sky dome has it (the scattering, the sun's way, the fog).
+    pub sky: DaoSkyParams,
+    /// mml_vCloudParams[0..2]: (density, sharpness, depth, range 1) and (colour, range 2).
+    pub cloud: [Vec4; 2],
+    /// x mml_fOpacityMultiplier.
+    pub opacity: Vec4,
+}
+
+/// The clouds' constants from a level's clouds (its .arl's CloudData, as dao/core/Sky.h names the
+/// values), as the engine hands them to the shader (DAOLib dev/SKY.md: cloud[0] = (density,
+/// sharpness, depth, range multiplier 1), cloud[1] = (colour, range multiplier 2); checked
+/// against a capture of the Fade's draw, 2026-10-19). A field the file lacks is 0.
+pub fn clouds_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sky: DaoSkyParams) -> DaoCloudsParams {
+    let one = |name: &str| value(name).and_then(|v| v.first().copied()).unwrap_or(0.0);
+    let colour = value("CloudColor")
+        .filter(|v| v.len() >= 3)
+        .map_or(Vec3::ZERO, |v| Vec3::new(v[0], v[1], v[2]));
+    DaoCloudsParams {
+        sky,
+        cloud: [
+            Vec4::new(
+                one("CloudDensity"),
+                one("CloudSharpness"),
+                one("CloudDepth"),
+                one("CloudRangeMultiplier1"),
+            ),
+            colour.extend(one("CloudRangeMultiplier2")),
+        ],
+        opacity: Vec4::new(1.0, 0.0, 0.0, 0.0),
+    }
+}
+
+/// Clouds.mat's "Clouds" semantic, Clouds.vsh and Clouds.psh: the clouds of a level's sky dome,
+/// blended over the sky.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoClouds {
+    #[uniform(0)]
+    pub params: DaoCloudsParams,
+    /// smpSkyTextureA, s0.
+    #[texture(1)]
+    #[sampler(2)]
+    pub texture_a: Handle<Image>,
+    /// smpSkyTextureB, s1.
+    #[texture(3)]
+    #[sampler(4)]
+    pub texture_b: Handle<Image>,
+    /// smpPerlinNoise, s2.
+    #[texture(5)]
+    #[sampler(6)]
+    pub perlin: Handle<Image>,
+}
+
+impl Material for DaoClouds {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_clouds.wesl".into()
+    }
+
+    /// Clouds.sta: SRCALPHA, INVSRCALPHA.
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+
+    /// The dome's draws are the `SkyDome` group's, before every other blended one ([`SKY_FIRST`]).
+    fn depth_bias(&self) -> f32 {
+        SKY_FIRST
+    }
+
+    /// Clouds.sta: no culling, depth tested and not written. Its blend has no separate alpha
+    /// (SEPARATEALPHABLENDENABLE 0 and the colour write mask 15 in elgara-agent's capture of the
+    /// draw in Redcliffe), so the frame's alpha, which the bloom's mask reads where da_dof ran, is
+    /// blended by the colour's factors: 1 - a + a^2 over the sky (DAOLib dev/FRAME_EFFECTS.md),
+    /// where Bevy's blend keeps 1.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
+        descriptor.primitive.cull_mode = None;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(false);
+        }
+        let blend = BlendComponent {
+            src_factor: BlendFactor::SrcAlpha,
+            dst_factor: BlendFactor::OneMinusSrcAlpha,
+            operation: BlendOperation::Add,
+        };
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(BlendState {
+                    color: blend,
+                    alpha: blend,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The uniform block of [`DaoWater`], laid out as `shaders/dao_water.wesl`'s `DaoWater`.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+pub struct DaoWaterParams {
+    /// mml_vSkyParams[0..3].
+    pub sky: [Vec4; 4],
+    /// g_vLightParams[2]: the way the sun's light travels, in the game's axes.
+    pub sun_direction: Vec4,
+    /// g_vLightParams[3].
+    pub sun_color: Vec4,
+    /// mat_vVSHWaterParams.
+    pub vsh: [Vec4; 3],
+    /// mat_vPSHWaterParams.
+    pub psh: [Vec4; 2],
+    /// mml_vFogParams[0].
+    pub fog_colour: Vec4,
+    /// mml_vWaterFogParams: x the density, y the least kept (a stand-in, see level.rs).
+    pub water_fog: Vec4,
+    /// The vertex colour the water's meshes lack: Direct3D's (0, 0, 0, 1).
+    pub vertex_colour: Vec4,
+    /// x 1 for Water0 (a sun highlight), 0 for Water0NoSpec.
+    pub variant: Vec4,
+}
+
+/// Water.mat's "Default" and "NoSpec" semantics: Water0.vsh with Water0.psh or Water0NoSpec.psh
+/// (`shaders/dao_water.wesl`), blended over what is behind.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoWater {
+    #[uniform(0)]
+    pub params: DaoWaterParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub normal_map: Handle<Image>,
+    /// The nearest probe's reflection cube (smpCubemap0).
+    #[texture(3, dimension = "cube")]
+    #[sampler(4)]
+    pub reflection: Handle<Image>,
+}
+
+impl Material for DaoWater {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_water.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+
+    /// `WaterPlanes`, before the transparent geometry and the emitters ([`WATER_FIRST`]).
+    fn depth_bias(&self) -> f32 {
+        WATER_FIRST
+    }
+}
+
+/// The uniform block of [`DaoFlowingWater`], laid out as `shaders/dao_flowing_water.wesl`'s.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+pub struct DaoFlowingWaterParams {
+    /// g_vLightParams[2]: the way the sun's light travels, in the game's axes.
+    pub sun_direction: Vec4,
+    /// g_vLightParams[3].
+    pub sun_color: Vec4,
+    /// mat_vVSHWaterParams.
+    pub vsh: [Vec4; 3],
+    /// mat_vPSHWaterParams.
+    pub psh: [Vec4; 2],
+    /// mml_vVSHWaterDiffuseParams.
+    pub diffuse: [Vec4; 2],
+    /// mml_vVSHWaterAlphaMaskParams.
+    pub mask: Vec4,
+    /// mml_vFogParams[0].
+    pub fog_colour: Vec4,
+    /// mml_vWaterFogParams: x the density, y the least kept.
+    pub water_fog: Vec4,
+    /// The vertex colour a mesh lacks: Direct3D's (0, 0, 0, 1).
+    pub vertex_colour: Vec4,
+}
+
+/// Water.mat's "FlowingWater" semantic: WaterFlowing0.vsh with WaterFlowing0.psh
+/// (`shaders/dao_flowing_water.wesl`), blended over what is behind. Its distortion pass is not here.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoFlowingWater {
+    #[uniform(0)]
+    pub params: DaoFlowingWaterParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub normal_map: Handle<Image>,
+    /// The nearest probe's reflection cube (smpCubemap0).
+    #[texture(3, dimension = "cube")]
+    #[sampler(4)]
+    pub reflection: Handle<Image>,
+    /// smpDecal: the foam (mml_tDecal).
+    #[texture(5)]
+    #[sampler(6)]
+    pub decal: Handle<Image>,
+    /// smpWaterMask (mml_tWaterMask).
+    #[texture(7)]
+    #[sampler(8)]
+    pub water_mask: Handle<Image>,
+}
+
+impl Material for DaoFlowingWater {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_flowing_water.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+
+    /// `WaterPlanes` or, with the distortion class, `DistortionDiffuse_Water`: either way before the transparent geometry
+    /// and the emitters ([`WATER_FIRST`]).
+    fn depth_bias(&self) -> f32 {
+        WATER_FIRST
+    }
+}
+
+/// The uniform block of [`DaoLava`], laid out as `shaders/dao_lava.wesl`'s.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+pub struct DaoLavaParams {
+    /// mml_vLavaTint.
+    pub tint: Vec4,
+    /// x mml_fLavaBrightness, y mml_fLavaContrast.
+    pub lava: Vec4,
+    /// mml_vUVScrollSpeed.
+    pub scroll: Vec4,
+    /// mml_vMaskUVScrollSpeed.
+    pub mask_scroll: Vec4,
+    /// The vertex colour a mesh lacks: Direct3D's (0, 0, 0, 1).
+    pub vertex_colour: Vec4,
+}
+
+/// Lava.mat's "Diffuse" semantic: Lava0.vsh with Lava0.psh (`shaders/dao_lava.wesl`), opaque and unlit.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoLava {
+    #[uniform(0)]
+    pub params: DaoLavaParams,
+    /// smpDecal (mml_tDiffuse).
+    #[texture(1)]
+    #[sampler(2)]
+    pub decal: Handle<Image>,
+    /// smpLavaNoise (mml_tNoise).
+    #[texture(3)]
+    #[sampler(4)]
+    pub noise: Handle<Image>,
+}
+
+impl Material for DaoLava {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_lava.wesl".into()
+    }
+}
+
+/// The uniform block of [`DaoCharacter`], laid out as `shaders/dao_character.wesl`'s.
+#[derive(ShaderType, Clone, Debug)]
+pub struct DaoCharacterParams {
+    pub ambient: Vec4,
+    pub sun_direction: Vec4,
+    pub sun_color: Vec4,
+    pub tint: Vec4,
+    pub falloff: Vec4,
+    /// x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult, z the point lights given,
+    /// w g_vCameraPosition.w.
+    pub misc: Vec4,
+    pub light_position_reach: [Vec4; 4],
+    pub light_color: [Vec4; 4],
+    /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked and lit as Ch1NoTnt; 3 HairAlpha's hair cards (Hair0.psh); 4
+    /// Face.mat's skin, its colour baked and lit by Face0.psh; 5 Ch1 (LerpedTint), its four mask channels lerping to
+    /// their tints; 6 Eye.mat's eyeball (Eye0.psh); 7 Eye.mat's lashes (Eyelash0.psh); 8 HairAlpha.mat's lower hair
+    /// (Hair2.psh). y 1 where cut out below half the texture's alpha; for hair cards (3), 0 for the solid cores
+    /// (HairAlpha.mat's passes 1 and 2) and 1 for the blended edges (passes 3 and 4).
+    pub variant: Vec4,
+    pub irradiance: [Vec4; 12],
+    /// mml_vTintMaskColours: the opacities, then a diffuse and a specular colour per mask channel.
+    pub tint_mask: [Vec4; 10],
+    pub fog_colour: Vec4,
+    pub fog: Vec4,
+    /// mml_vHairParameters (variant 3): x the white highlight's strength, y and z the two
+    /// highlights' exponents (the first's times 8), w the noise texture's scale.
+    pub hair: Vec4,
+    /// The dynamic light, as [`DaoStaticParams::dynamic_light`].
+    pub dynamic_light: [Vec4; 2],
+    /// Face0.psh (variant 4): xyz the head bone's place in Bevy's space, w 1 where it is known
+    /// (v_HeadBonePositionAndIndex), set each frame by `FaceHead`'s system.
+    pub head: Vec4,
+    /// g_vScatterData.
+    pub scatter: Vec4,
+    /// x g_fRimPower, y g_fBaseMultiplier.
+    pub face: Vec4,
+    /// mml_fEmotionsMapWeight, the eight weights a face animation writes (face.rs): against the two emotion masks
+    /// (variant 4), how much of the emotions' normal map, the face's creases, is added to its own.
+    pub emotions: [Vec4; 2],
+    /// g_vSpecularExponents (variant 4): the face's roughness by region, the emotion masks' eight channels, then the
+    /// tint mask's red (the lips) and the rest.
+    pub specular_exponents: [Vec4; 3],
+    /// mml_vRMPSettings, the remote material of an effect on the figure (vfx.rs): (tint x the effect's tint, the
+    /// effect's tint.w), then (alpha, fresnel falloff, inverted fresnel, 1). Alpha 0 is none.
+    pub rmp: [Vec4; 2],
+    /// mml_vEyeSpecularParameters (variant 6): the cornea's power and mask, the sclera's power and mask.
+    pub eye: Vec4,
+    /// g_vFacialHairWeights (variant 4): against the brow and stubble texture, the brows' weights (where the second
+    /// emotion mask covers) and the stubble's (elsewhere); how much of the brow and stubble normal map is added.
+    pub facial_hair: [Vec4; 2],
+    /// mml_fAgeBlendWeight[3] to [5] (variant 4): the age normal map's weight, [3] and [4] against the two emotion
+    /// masks and [5].w everywhere.
+    pub age_normal: [Vec4; 3],
+    /// x 1 for the Ch2 family (Char2.vsh with a Ch2 pixel shader, Character.mat's L2 and L3 semantics) and for Face2.psh
+    /// (Face.mat's LOD2 and LOD3, variant 4): lit by the vertex's normal, no normal map. y 1 where a cloth (variant 9)
+    /// has a heraldry map (bound in the noise slot).
+    pub family: Vec4,
+}
+
+impl Default for DaoCharacterParams {
+    /// Character.mat's defaults: no tint (the tint array's opacities 0, its colours 1), opaque, a
+    /// reflection multiplier of 1.
+    fn default() -> Self {
+        let mut tint_mask = [Vec4::ONE; 10];
+        tint_mask[0] = Vec4::ZERO;
+        tint_mask[1] = Vec4::ZERO;
+        Self {
+            ambient: Vec4::ZERO,
+            sun_direction: Vec4::ZERO,
+            sun_color: Vec4::ZERO,
+            tint: Vec4::ZERO,
+            falloff: Vec4::new(0.0, 0.0, 1.5, 1.5),
+            misc: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            light_position_reach: [Vec4::ZERO; 4],
+            light_color: [Vec4::ZERO; 4],
+            variant: Vec4::ZERO,
+            irradiance: [Vec4::ZERO; 12],
+            tint_mask,
+            fog_colour: Vec4::ZERO,
+            fog: Vec4::ZERO,
+            hair: Vec4::new(1.0, 1.0, 1.0, 1.0),
+            dynamic_light: [Vec4::ZERO; 2],
+            head: Vec4::ZERO,
+            // Face.mat's values as the unmodified game's draw gave them (elgara-agent's capture,
+            // 2026-10-19).
+            scatter: Vec4::new(1.0, 0.2, 0.2, 0.2),
+            face: Vec4::new(2.22, 1.0, 0.0, 0.0),
+            emotions: [Vec4::ZERO; 2],
+            // Face.mat's default (face.mat.xml, CommonFace).
+            specular_exponents: [
+                Vec4::new(0.17, 0.17, 0.15, 0.15),
+                Vec4::new(0.10, 0.10, 0.20, 0.10),
+                Vec4::new(0.10, 0.15, 0.0, 0.0),
+            ],
+            // The provider's values with no remote material (0x004F8F50).
+            rmp: [Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)],
+            // Eye.mat's default.
+            eye: Vec4::new(30.0, 0.75, 75.0, 0.75),
+            // Face.mat's defaults: none.
+            facial_hair: [Vec4::ZERO; 2],
+            age_normal: [Vec4::ZERO; 3],
+            family: Vec4::ZERO,
+        }
+    }
+}
+
+impl DaoCharacterParams {
+    /// Gives the figure its lights, the first four.
+    pub fn set_lights(&mut self, lights: &[PointLight]) {
+        let given = lights.len().min(4);
+        for (i, light) in lights.iter().take(given).enumerate() {
+            self.light_position_reach[i] = light.position.extend(light.reach);
+            self.light_color[i] = light.colour.extend(1.0);
+        }
+        self.misc.z = given as f32;
+    }
+}
+
+/// Character.mat's ArmourSkinTint and NoTint semantics: Char1.vsh with Ch1ArmTnt.psh or
+/// Ch1NoTnt.psh (`shaders/dao_character.wesl`), on a skinned mesh, in the game's gamma space.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoCharacterKey)]
+pub struct DaoCharacter {
+    #[uniform(0)]
+    pub params: DaoCharacterParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub decal: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub tint_mask: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub normal_map: Handle<Image>,
+    #[texture(7)]
+    #[sampler(8)]
+    /// (An eye's cornea normal map, Eye0.psh's smpCorneaNormalMap, s6: an eye has no specular mask.)
+    pub specular_mask: Handle<Image>,
+    /// A hair card's noise texture (mml_tTintNoise); unused by the other variants.
+    #[texture(9)]
+    #[sampler(10)]
+    pub noise: Handle<Image>,
+    /// The figure's room probe's reflection cube (smpCubemap0).
+    #[texture(11, dimension = "cube")]
+    #[sampler(12)]
+    pub reflection: Handle<Image>,
+    /// The emissive mask (smpEmissiveMask, s4) the `em` variants and Weapon1 add to the lit colour as light
+    /// (`variant.w` 1); black where a material has none.
+    #[texture(13)]
+    #[sampler(14)]
+    pub emissive: Handle<Image>,
+    /// Face0.psh's smpEmotionsMask0 and smpEmotionsMask1 (s11, s14) and smpEmotionsNormalMap (s12): a face's
+    /// regions for the emotion weights and its creases (variant 4); black, black and flat for the rest.
+    #[texture(15)]
+    #[sampler(16)]
+    pub emotions_mask0: Handle<Image>,
+    #[texture(17)]
+    #[sampler(18)]
+    pub emotions_mask1: Handle<Image>,
+    #[texture(19)]
+    #[sampler(20)]
+    pub emotions_normal: Handle<Image>,
+    /// Face0.psh's smpAgeNormalMap (s9), smpBrowStubble (s3) and smpBrowStubbleNormalMap (s4): the age's normal map,
+    /// the brows' and stubble's cover and their normal map (variant 4); flat, black and flat for the rest.
+    #[texture(21)]
+    #[sampler(22)]
+    pub age_normal: Handle<Image>,
+    #[texture(23)]
+    #[sampler(24)]
+    pub brow_stubble: Handle<Image>,
+    #[texture(25)]
+    #[sampler(26)]
+    pub brow_stubble_normal: Handle<Image>,
+    pub alpha_mode: AlphaMode,
+}
+
+/// A face's own maps, as [`DaoCharacter`] binds them: the emotions' two masks and normal map, the age's normal map,
+/// the brows' and stubble's cover and normal map.
+pub struct FaceMaps {
+    pub mask0: Handle<Image>,
+    pub mask1: Handle<Image>,
+    pub normal: Handle<Image>,
+    pub age_normal: Handle<Image>,
+    pub brow_stubble: Handle<Image>,
+    pub brow_stubble_normal: Handle<Image>,
+}
+
+impl FaceMaps {
+    /// Face.mat's defaults, for a surface with none of its own: no region, no crease, no age, no facial hair.
+    pub fn none(defaults: &DefaultTextures) -> Self {
+        Self {
+            mask0: defaults.black.clone(),
+            mask1: defaults.black.clone(),
+            normal: defaults.flat_normal.clone(),
+            age_normal: defaults.flat_normal.clone(),
+            brow_stubble: defaults.black.clone(),
+            brow_stubble_normal: defaults.flat_normal.clone(),
+        }
+    }
+}
+
+impl Material for DaoCharacter {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_character.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.alpha_mode
+    }
+
+    /// A blended part writes depth as it blends (Character_alpha.sta: DS_ZWRITEENABLE with
+    /// DS_ALPHABLENDENABLE), so a robe's folds hide one another as they do opaque; so do the lashes
+    /// (EyelashPnch.sta), which are not culled (DS_CULLMODE CULL_NONE).
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        use bevy::pbr::MeshPipelineKey;
+        if key.mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS) == MeshPipelineKey::BLEND_ALPHA
+            && let Some(depth) = descriptor.depth_stencil.as_mut()
+        {
+            depth.depth_write_enabled = Some(true);
+        }
+        if key.bind_group_data.two_sided {
+            descriptor.primitive.cull_mode = None;
+        }
+        Ok(())
+    }
+}
+
+/// What [`DaoCharacter`]'s pipeline is keyed by: whether its part is drawn from both sides (the lashes).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct DaoCharacterKey {
+    two_sided: bool,
+}
+
+impl From<&DaoCharacter> for DaoCharacterKey {
+    fn from(material: &DaoCharacter) -> Self {
+        Self {
+            two_sided: material.params.variant.x == f32::from(EYELASH_VARIANT)
+                || material.params.variant.x == f32::from(CLOTH_VARIANT)
+                || material.params.variant.x == f32::from(HAIR_VARIANT),
+        }
+    }
+}
+
+/// [`DaoCharacterParams::variant`]'s x for HairAlpha.mat's hair cards (Hair0.psh).
+pub const HAIR_VARIANT: u8 = 3;
+
+/// [`DaoCharacterParams::variant`]'s x for Eye.mat's eyeball (Eye0.psh) and its lashes (Eyelash0.psh).
+pub const EYE_VARIANT: u8 = 6;
+pub const EYELASH_VARIANT: u8 = 7;
+
+/// [`DaoCharacterParams::variant`]'s x for HairAlpha.mat's LOD2 and LOD3 semantics (Hair2.vsh with Hair2.psh,
+/// Character.sta: opaque), a head's lower hair (model_lod.rs).
+pub const HAIR2_VARIANT: u8 = 8;
+
+/// [`DaoCharacterParams::variant`]'s x for Cloth.mat's Cloth1.psh with Cloth1.vsh (DAOElgaraShaders out-asm cloth1.vsh.fxo
+/// and cloth1.psh.fxo, fxc /dumpbin, read 2026-10-24), on a level's banners, flags and tent cloth: Ch1 (variant 5)'s four
+/// tints with the vertex's normal in place of the normal map (as Ch2), a heraldry map (smpHeraldry, s6) under the colour.
+/// DAMshOpqe2S.sta and, for the Blend semantic, DAMshNorm2S.sta: both cull nothing.
+pub const CLOTH_VARIANT: u8 = 9;
+
+/// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt,
+/// 1 Ch1NoTnt, 5 Ch1 (LerpedTint: helmets, weapons), each also as its Ch1Alph twin, which differs only in taking the decal's alpha
+/// times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), blended. Each Ch2 shader is its Ch1 one's
+/// (`character_ch2`).
+pub fn character_variant(pixel_shader: &str) -> Option<u8> {
+    let pixel_shader = pixel_shader
+        .strip_prefix("ch2")
+        .map_or(pixel_shader.to_owned(), |rest| format!("ch1{rest}"));
+    match pixel_shader.as_str() {
+        "ch1armtnt.psh" | "ch1alpharmtnt.psh" | "ch1emarmtnt.psh" => Some(0),
+        "ch1notnt.psh" | "ch1alphnotnt.psh" | "ch1emnotnt.psh" => Some(1),
+        // Weapon1 (Weapon.mat) is Ch1 with a heraldry texture under the albedo (lerped to it by its alpha, the
+        // highlight by the same) and an emissive mask added to the lit colour (weapon1.psh.asm lines 188-196);
+        // the emissive mask is bound here (`character_emissive`), the heraldry is not: a shield's arms are left out.
+        "ch1.psh" | "ch1alph.psh" | "weapon1.psh" => Some(5),
+        "cloth1.psh" => Some(CLOTH_VARIANT),
+        _ => None,
+    }
+}
+
+/// Whether a character pixel shader reads the emissive mask (smpEmissiveMask, s4) and adds it to the lit colour as light:
+/// the `em` variants of Ch1, Ch2 and Weapon1 (DAOElgaraShaders' survey of Character.mat: `D * albedo + emissive`, then the
+/// highlights).
+pub fn character_emissive(pixel_shader: &str) -> bool {
+    pixel_shader.starts_with("ch1em") || pixel_shader.starts_with("ch2em") || pixel_shader == "weapon1.psh"
+}
+
+/// Whether a character pixel shader blends by the decal's alpha (a Ch1Alph or Ch2Alph one).
+pub fn character_blends(pixel_shader: &str) -> bool {
+    pixel_shader.starts_with("ch1alph") || pixel_shader.starts_with("ch2alph")
+}
+
+/// Whether a character pixel shader is of the Ch2 family, which Char2.vsh feeds (Character.mat's L2 and L3 semantics, a
+/// part's lower models: model_lod.rs). Each is its Ch1 twin with the normal map's lines taken out and the vertex's
+/// normal, normalised, in their place (DAOElgaraShaders build/scratch/materials/listings: ch2armtnt.psh.asm against
+/// ch1armtnt.psh.asm, and every other pair of the sixteen, differ in nothing else once the registers are set aside;
+/// read 2026-10-23).
+pub fn character_ch2(pixel_shader: &str) -> bool {
+    pixel_shader.starts_with("ch2")
+}
+
+/// Reads a material object's "x y z w" vector parameter.
+pub fn vector(value: &str) -> Option<Vec4> {
+    let v: Vec<f32> = value.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+    (v.len() == 4).then(|| Vec4::new(v[0], v[1], v[2], v[3]))
+}
+
+/// A particle vertex's TEXCOORD0.zw: the particle's frame (a share of its contact sheet's frames)
+/// and the alternate decal's weight (vfx.rs, `shaders/dao_vfx.wesl`).
+pub const ATTRIBUTE_VFX_FRAME: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Vfx_Frame",
+    988_540_931,
+    bevy::render::render_resource::VertexFormat::Float32x2,
+);
+
+/// The uniform block of [`DaoVfx`], laid out as `shaders/dao_vfx.wesl`'s `DaoVfx`.
+#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+pub struct DaoVfxParams {
+    /// mml_vUserColorMultiplier.
+    pub user_colour: Vec4,
+    /// mml_vContactSheetParams (columns, rows, columns times rows), w 1 for a contact sheet.
+    pub contact_sheet: Vec4,
+    /// mml_vFogParams[0]: rgb, and w the intensity squared (0 where the level has no fog).
+    pub fog_colour: Vec4,
+    /// x one less the fog's cap (mml_vFogParams[1].x); y the family: 0 vfx0.psh, 1 vfx0_addv.psh;
+    /// z 1 for a volume texture's (vfx0_volumetexture.psh, vfx0_vt_addv.psh); w 1 where alpha is
+    /// tested above 0 (the VolTex families' states).
+    pub misc: Vec4,
+}
+
+impl Default for DaoVfxParams {
+    /// VFX.mat's defaults: a multiplier of 1, no contact sheet, no fog.
+    fn default() -> Self {
+        Self {
+            user_colour: Vec4::ONE,
+            contact_sheet: Vec4::new(1.0, 1.0, 1.0, 0.0),
+            fog_colour: Vec4::ZERO,
+            misc: Vec4::ZERO,
+        }
+    }
+}
+
+/// How a VFX.mat family blends (lib-agent-2's table of its semantics, DAOLib's dev/EFFECTS.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VfxBlend {
+    /// Blend, ContactSheetBlend, Blend_Atm: SRCALPHA, INVSRCALPHA.
+    Alpha,
+    /// Addv, ContactSheetAddv, and the alternate decal's both: SRCALPHA, ONE.
+    Additive,
+}
+
+/// VFX.mat's sprite families (`shaders/dao_vfx.wesl` says which shaders): a particle emitter's
+/// quads, built each frame in the level's space, drawn with no culling, depth tested and not
+/// written (the families' render states), sorted with the transparent geometry. One for both
+/// render paths: the game's effects are their own light.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoVfxKey)]
+pub struct DaoVfx {
+    #[uniform(0)]
+    pub params: DaoVfxParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub decal: Handle<Image>,
+    /// The VolTex families' decal (smpDecalVolume), sampled at (u, v, the particle's frame); a
+    /// stand-in for the others, as `decal` is for these.
+    #[texture(3, dimension = "3d")]
+    #[sampler(4)]
+    pub volume: Handle<Image>,
+    pub blend: VfxBlend,
+}
+
+/// The pipeline [`DaoVfx`] is drawn with: its blend.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DaoVfxKey {
+    additive: bool,
+}
+
+impl From<&DaoVfx> for DaoVfxKey {
+    fn from(material: &DaoVfx) -> Self {
+        Self {
+            additive: material.blend == VfxBlend::Additive,
+        }
+    }
+}
+
+impl Material for DaoVfx {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_vfx.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_vfx.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+
+    /// No prepass nor shadow: a particle writes no depth and casts no shadow (the families'
+    /// states), and its vertex is its own (the prepass's shader would want Bevy's).
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    /// The particle's vertex (place, uv, frame, colour), the family's blend as the game sets it
+    /// (the shader's colour is not premultiplied), no culling, and no depth written.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
+        let vertex_layout = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+            ATTRIBUTE_VFX_FRAME.at_shader_location(2),
+            Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex_layout];
+        descriptor.primitive.cull_mode = None;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(false);
+        }
+        let colour = BlendComponent {
+            src_factor: BlendFactor::SrcAlpha,
+            dst_factor: if key.bind_group_data.additive {
+                BlendFactor::One
+            } else {
+                BlendFactor::OneMinusSrcAlpha
+            },
+            operation: BlendOperation::Add,
+        };
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(BlendState {
+                    color: colour,
+                    alpha: colour,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The uniform block of [`DaoVfxMesh`], laid out as `shaders/dao_vfx_mesh.wesl`'s `DaoVfxMesh`.
+#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+pub struct DaoVfxMeshParams {
+    /// mml_vUserColorMultiplier.
+    pub user_colour: Vec4,
+    /// aur_vExternalColor: the object's colour, 1 for an effect's mesh (not driven yet).
+    pub external_colour: Vec4,
+    /// mml_vFogParams[0]: rgb, and w the intensity squared (0 where the level has no fog).
+    pub fog_colour: Vec4,
+    /// x one less the fog's cap (mml_vFogParams[1].x); y mml_fOpacityMultiplier; z mml_fStartAlphaFresnel;
+    /// w mml_fEndAlphaFresnel.
+    pub misc: Vec4,
+    /// x mml_fInvertAlphaFresnel; y the family: 0 VFXChunky0.psh, 1 Reticle.psh (the texture alone), 2
+    /// ReticleTint.psh (the texture times the multiplier); z 1 where alpha is tested above 0 (Reticle.sta).
+    pub family: Vec4,
+}
+
+/// How a [`DaoVfxMesh`] is blended and depth tested, by its semantic's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VfxMeshState {
+    /// VFX.mat's Chunky: opaque, depth written.
+    Opaque,
+    /// ChunkyBlend: SRCALPHA, INVSRCALPHA, depth tested, not written.
+    Blend,
+    /// ChunkyAddv: SRCALPHA, ONE.
+    Additive,
+    /// GeneralGui.mat's Reticle.sta: SRCALPHA, INVSRCALPHA with no depth test (ZENABLE false), as the game's capture
+    /// of the selection rings' draws shows it (Eluvian's frame_capture: ZENABLE 0, ALPHATESTENABLE 1, ALPHAREF 0).
+    Reticle,
+}
+
+/// An effect model's mesh node (`mshh`) drawn by its material's family: VFX.mat's Chunky semantics (VFXChunky0.vsh
+/// and VFXChunky0.psh) or GeneralGui.mat's (Reticle.vsh with Reticle.psh or ReticleTint.psh, the selection rings).
+/// `shaders/dao_vfx_mesh.wesl` names the listings. Not culled (the states' CULL_CW is not matched yet).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoVfxMeshKey)]
+pub struct DaoVfxMesh {
+    #[uniform(0)]
+    pub params: DaoVfxMeshParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub decal: Handle<Image>,
+    pub state: VfxMeshState,
+}
+
+/// The pipeline [`DaoVfxMesh`] is drawn with: its state.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DaoVfxMeshKey {
+    state: u8,
+}
+
+impl From<&DaoVfxMesh> for DaoVfxMeshKey {
+    fn from(material: &DaoVfxMesh) -> Self {
+        Self {
+            state: material.state as u8,
+        }
+    }
+}
+
+impl Material for DaoVfxMesh {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_vfx_mesh.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_vfx_mesh.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        match self.state {
+            VfxMeshState::Opaque => AlphaMode::Opaque,
+            _ => AlphaMode::Blend,
+        }
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    /// The mesh's place, normal and uv; the state's blend and depth as the game sets them.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction};
+        let vertex_layout = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex_layout];
+        descriptor.primitive.cull_mode = None;
+        let state = key.bind_group_data.state;
+        let opaque = state == VfxMeshState::Opaque as u8;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(opaque);
+            if state == VfxMeshState::Reticle as u8 {
+                depth.depth_compare = Some(CompareFunction::Always);
+            }
+        }
+        if !opaque {
+            let colour = BlendComponent {
+                src_factor: BlendFactor::SrcAlpha,
+                dst_factor: if state == VfxMeshState::Additive as u8 {
+                    BlendFactor::One
+                } else {
+                    BlendFactor::OneMinusSrcAlpha
+                },
+                operation: BlendOperation::Add,
+            };
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                for target in fragment.targets.iter_mut().flatten() {
+                    target.blend = Some(BlendState {
+                        color: colour,
+                        alpha: colour,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A material that takes one dynamic light (vfx.rs gives each mesh its best effect light).
+pub trait TakesDynamicLight: Material + Clone {
+    fn dynamic_light(&self) -> [Vec4; 2];
+    fn set_dynamic_light(&mut self, light: [Vec4; 2]);
+}
+
+impl TakesDynamicLight for DaoStatic {
+    fn dynamic_light(&self) -> [Vec4; 2] {
+        self.params.dynamic_light
+    }
+
+    fn set_dynamic_light(&mut self, light: [Vec4; 2]) {
+        self.params.dynamic_light = light;
+    }
+}
+
+impl TakesDynamicLight for DaoCharacter {
+    fn dynamic_light(&self) -> [Vec4; 2] {
+        self.params.dynamic_light
+    }
+
+    fn set_dynamic_light(&mut self, light: [Vec4; 2]) {
+        self.params.dynamic_light = light;
+    }
+}
+
+/// The uniform block of [`DaoDistortion`], laid out as `shaders/dao_distortion.wesl`'s.
+#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+pub struct DaoDistortionParams {
+    /// mml_fdistortion_magnitude, mml_fdistortion_invert, mml_fdistortion_fade_distance,
+    /// mml_fdistortion_fade_multiplier.
+    pub params: Vec4,
+    /// mml_vContactSheetParams (columns, rows, frames), w 1 for DistortionVFX_CS.vsh.
+    pub contact_sheet: Vec4,
+}
+
+/// DADistortionMask.mat's Particle and Particle_CS with DADistortion.mat's composite, as one pass
+/// in Bevy's transmissive phase (`shaders/dao_distortion.wesl` says how): a distortion emitter's
+/// quads draw the frame behind them, offset.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoDistortionKey)]
+pub struct DaoDistortion {
+    #[uniform(0)]
+    pub params: DaoDistortionParams,
+    /// mml_tDistortion, a normal map (x in alpha, y in green), bound as stored.
+    #[texture(1)]
+    #[sampler(2)]
+    pub distortion: Handle<Image>,
+    /// mml_tDistortionModifiers (Default_White where none).
+    #[texture(3)]
+    #[sampler(4)]
+    pub modifiers: Handle<Image>,
+    /// A level mesh's DistortionGeom.vsh (position, uv, normal, tangent) in place of an emitter's particle vertex.
+    pub geometry: bool,
+}
+
+/// What [`DaoDistortion`]'s pipeline is keyed by: the vertex it reads.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct DaoDistortionKey {
+    geometry: bool,
+}
+
+impl From<&DaoDistortion> for DaoDistortionKey {
+    fn from(material: &DaoDistortion) -> Self {
+        Self {
+            geometry: material.geometry,
+        }
+    }
+}
+
+impl Material for DaoDistortion {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_distortion.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_distortion.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Opaque
+    }
+
+    /// Drawn after the opaque pass, reading its copy of the frame.
+    fn reads_view_transmission_texture(&self) -> bool {
+        true
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    /// The particle's vertex with its facing and tangent, no culling, no depth written, no blend:
+    /// the frame redrawn.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        let vertex_layout = if key.bind_group_data.geometry {
+            descriptor.vertex.shader_defs.push("DISTORTION_GEOM".into());
+            layout.0.get_layout(&[
+                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+                Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
+                Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
+            ])?
+        } else {
+            layout.0.get_layout(&[
+                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+                ATTRIBUTE_VFX_FRAME.at_shader_location(2),
+                Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
+                Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
+                Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
+            ])?
+        };
+        descriptor.vertex.buffers = vec![vertex_layout];
+        // Bevy gives the fragment stage the def that declares the frame's copy; the one file is
+        // compiled for the vertex stage too.
+        descriptor.vertex.shader_defs.push("VIEW_TRANSMISSION_TEXTURE".into());
+        descriptor.primitive.cull_mode = None;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(false);
+        }
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = None;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The uniform block of [`DaoTree`], laid out as `shaders/dao_tree.wesl`'s `DaoTree`.
+#[derive(ShaderType, Clone, Debug)]
+pub struct DaoTreeParams {
+    /// g_vColorMultiplier: the colour added to the sun's (the shaders' c14, c12 and c5), and in w the weight of the
+    /// shadow's blend. The instance's EnvTreeColorTint, as 0x52DFA0 writes it (DAOLib dev/TREES.md, 4).
+    pub color_multiplier: Vec4,
+    /// g_vLightDir as the way the light travels, in Bevy's space; w > 0 for a sun.
+    pub sun_direction: Vec4,
+    /// g_vLightDiffuse.
+    pub sun_color: Vec4,
+    pub fog_colour: Vec4,
+    pub fog: Vec4,
+    /// x the part, as [`TreePart`]; y above 0 where the part is cut by the alpha test (its reference is each
+    /// instance's, by its MeshTag: trees.rs's tree_levels).
+    pub variant: Vec4,
+    /// The 360° billboard's width and height (the tree's units), its number of images and their cross-fade
+    /// (token 75005, spt_billboards0.vsh's v2.x).
+    pub billboard_size: Vec4,
+    /// Each image's corners in the billboard atlas (g_v360TexCoords): right top and left top,
+    /// then left bottom and right bottom, (u, v) each; [`BILLBOARD_IMAGES`] at most.
+    pub billboard: [Vec4; 2 * BILLBOARD_IMAGES],
+}
+
+/// The most images of a tree's 360° billboard the material holds (the game's have 1, 4 or 8).
+pub const BILLBOARD_IMAGES: usize = 16;
+
+/// Which of a tree's parts a [`DaoTree`] draws, and so which of the SpeedTree shaders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TreePart {
+    /// SPT_Branch.mat: spt_branch.vsh/psh, the bark with its normal map.
+    Branch = 0,
+    /// SPT_Fronds.mat: spt_fronds.vsh/psh, the composite map lit per vertex, cut by its alpha.
+    Frond = 1,
+    /// SPT_LeafCards.mat: spt_leafcards.vsh/psh, cards turned to the eye.
+    Leaf = 2,
+    /// SPT_Billboards.mat: spt_billboards0.vsh/psh, the far picture, turned about Z to the eye.
+    Billboard = 3,
+}
+
+impl Default for DaoTreeParams {
+    fn default() -> Self {
+        Self {
+            color_multiplier: Vec4::ONE,
+            sun_direction: Vec4::ZERO,
+            sun_color: Vec4::ZERO,
+            fog_colour: Vec4::ZERO,
+            fog: Vec4::ZERO,
+            variant: Vec4::ZERO,
+            billboard_size: Vec4::ZERO,
+            billboard: [Vec4::ZERO; 2 * BILLBOARD_IMAGES],
+        }
+    }
+}
+
+/// The SpeedTree materials (SPT_Branch.mat, SPT_Fronds.mat, SPT_LeafCards.mat, the billboards'), their vertex
+/// shaders' placing and pixel shaders' lighting ported (`shaders/dao_tree.wesl`). Textures are
+/// bound as stored (not sRGB).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoTreeKey)]
+pub struct DaoTree {
+    #[uniform(0)]
+    pub params: DaoTreeParams,
+    /// smpDiffuseMap: the bark, or the level's composite map for fronds and leaves.
+    #[texture(1)]
+    #[sampler(2)]
+    pub diffuse: Handle<Image>,
+    /// smpNormalMap: the bark's, or the billboards' atlas of normals.
+    #[texture(3)]
+    #[sampler(4)]
+    pub normal_map: Handle<Image>,
+}
+
+impl Material for DaoTree {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_tree.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/render/shaders/dao_tree.wesl".into()
+    }
+
+    /// Cut out, not blended: the SpeedTree states test the alpha.
+    fn alpha_mode(&self) -> AlphaMode {
+        if self.params.variant.y > 0.0 {
+            AlphaMode::Mask(self.params.variant.y)
+        } else {
+            AlphaMode::Opaque
+        }
+    }
+
+    /// The vertex layout the shader reads, and no culling for fronds and leaves, which are seen
+    /// from both sides. A branch is culled as the game's are.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        let vertex_layout = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+            Mesh::ATTRIBUTE_UV_1.at_shader_location(3),
+            Mesh::ATTRIBUTE_TANGENT.at_shader_location(4),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex_layout];
+        if key.bind_group_data.two_sided {
+            descriptor.primitive.cull_mode = None;
+        }
+        Ok(())
+    }
+}
+
+/// What [`DaoTree`]'s pipeline is keyed by: whether its part is seen from both sides.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct DaoTreeKey {
+    two_sided: bool,
+}
+
+impl From<&DaoTree> for DaoTreeKey {
+    fn from(material: &DaoTree) -> Self {
+        Self {
+            two_sided: material.params.variant.x != TreePart::Branch as u8 as f32,
+        }
+    }
+}

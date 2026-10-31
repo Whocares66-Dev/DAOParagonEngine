@@ -7,137 +7,26 @@
 //! watched (PARAGON_CAMERA="x,y,z,tx,ty,tz" places the camera, in Bevy's space;
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
-mod aim;
-mod ambience;
-mod ambient;
-mod anim;
-mod area;
-mod arrows;
 mod audio;
-mod audio_device;
-mod camera;
-mod camera_fade;
-mod capture;
-mod character;
-mod controls;
+mod conversation;
+mod creature;
+mod input;
+mod movement;
+mod render;
+mod save;
+mod ui;
+mod world;
 use paragon_convert as convert;
-mod creature_sound;
-mod creature_stamps;
-mod cursor;
-mod cutscene;
-mod dialogue;
-mod dof;
-mod doors;
-mod face;
-mod figure;
-mod figure_light;
 // The explored grid is kept and saved without the interface too; its mask and counts are the map movie's.
-mod ducking;
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
-mod fog;
-mod follow;
-mod frame;
-mod gamesound;
-mod gamma;
-mod glow;
-mod grade;
-mod ground;
-#[cfg(feature = "gui")]
-mod gui;
-#[cfg(feature = "gui")]
-mod gui_abilities;
-#[cfg(feature = "gui")]
-mod gui_appearance;
-#[cfg(feature = "gui")]
-mod gui_approval;
-#[cfg(feature = "gui")]
-mod gui_army;
-#[cfg(feature = "gui")]
-mod gui_chanters;
-#[cfg(feature = "gui")]
-mod gui_crafting;
-#[cfg(feature = "gui")]
-mod gui_credits;
-#[cfg(feature = "gui")]
-mod gui_death;
-#[cfg(feature = "gui")]
-mod gui_examine;
-#[cfg(feature = "gui")]
-mod gui_fademap;
-#[cfg(feature = "gui")]
-mod gui_journal;
-#[cfg(feature = "gui")]
-mod gui_map;
-#[cfg(feature = "gui")]
-mod gui_options;
-#[cfg(feature = "gui")]
-mod gui_paperdoll;
-#[cfg(feature = "gui")]
-mod gui_party;
-#[cfg(feature = "gui")]
-mod gui_picker_stage;
-#[cfg(feature = "gui")]
-mod gui_popup;
-#[cfg(feature = "gui")]
-mod gui_portrait;
-#[cfg(feature = "gui")]
-mod gui_saves;
-#[cfg(feature = "gui")]
-mod gui_stage;
-#[cfg(feature = "gui")]
-mod gui_store;
-#[cfg(feature = "gui")]
-mod gui_tactics;
-#[cfg(feature = "gui")]
-mod gui_tree;
-#[cfg(feature = "gui")]
-mod gui_tutorials;
-#[cfg(feature = "gui")]
-mod gui_upgrade;
-mod hud;
-mod interact;
-mod irradiance;
-mod keymap;
-mod level;
-mod loadscreen;
-mod lookat;
-mod material;
-mod mixer;
-mod model_lod;
-mod music;
-mod options;
 mod plots;
-mod pool;
 #[cfg(feature = "remote")]
 mod remote;
 #[cfg(feature = "remote")]
 mod remote_input;
-mod render_path;
-mod room_anim;
-mod rooms;
-mod savecommand;
-mod savegame;
-mod savewrite;
-mod saving;
 mod scripting;
-mod shadow;
-mod sky;
-mod soundbank;
-mod steer;
 // The store screen trades through it; without the interface nothing does.
 #[cfg_attr(not(feature = "gui"), allow(dead_code, unused_imports))]
 mod store;
-mod tilt;
-mod trails;
-mod transition;
-mod trees;
-mod vfx;
-mod video;
-mod vignette;
-mod walk;
-mod walkgrid;
-mod walksmooth;
-mod worldmap_files;
 
 use bevy::camera::Exposure;
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
@@ -145,9 +34,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use daolib_sys::{Index, Materials};
-use level::{Install, LevelBounds, LevelName, MaterialDefinitions};
 use std::path::PathBuf;
 use std::sync::Arc;
+use world::level::{Install, LevelBounds, LevelName, MaterialDefinitions};
 
 const GOG_INSTALL: &str = r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins";
 
@@ -168,10 +57,10 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
             daolib_sys::profile::take_report()
         );
         // What the load made, as one number: every picture's size, format and bytes, in no order; a figure's bake shared
-        // with another figure's counted as often as it was asked for (level::REUSED_BAKES). The enhanced path's own pictures
-        // held while the vanilla path is shown are not made yet: left out (level::report_pictures counts them when made).
-        let held = level::held_ids();
-        let reused: Vec<&Image> = std::mem::take(&mut *level::REUSED_BAKES.lock().unwrap())
+        // with another figure's counted as often as it was asked for (world::level::REUSED_BAKES). The enhanced path's own pictures
+        // held while the vanilla path is shown are not made yet: left out (world::level::report_pictures counts them when made).
+        let held = world::level::held_ids();
+        let reused: Vec<&Image> = std::mem::take(&mut *world::level::REUSED_BAKES.lock().unwrap())
             .into_iter()
             .filter(|id| !held.contains(id))
             .filter_map(|id| images.get(id))
@@ -181,14 +70,14 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
             .filter(|(id, _)| !held.contains(id))
             .map(|(_, image)| image)
             .chain(reused.iter().copied())
-            .fold(0u64, |sum, image| sum.wrapping_add(level::picture_hash(image)));
+            .fold(0u64, |sum, image| sum.wrapping_add(world::level::picture_hash(image)));
         info!(
             "{} pictures ({} of them shared bakes asked again), hash {sum:016x}; {} of the enhanced path's own held",
             images.len() - held.len() + reused.len(),
             reused.len(),
             held.len()
         );
-        level::report_pictures("at the first frame");
+        world::level::report_pictures("at the first frame");
     } else if time.delta_secs() > 0.25 && at < 120.0 {
         info!("frame {} took {:.2} s (at {at:.1} s)", *frames, time.delta_secs());
         info!("{}", daolib_sys::profile::take_report());
@@ -250,8 +139,8 @@ fn main() -> AppExit {
             .is_some_and(|g| g.split(',').any(|m| m.trim() == "chargen"));
     // PARAGON_LOAD=<character>/<slot>: a saved game of the original, loaded at its area (issue #20).
     let loaded = match std::env::var("PARAGON_LOAD") {
-        Ok(name) => match savegame::open(&name) {
-            Ok(save) => Some(savegame::LoadedGame { name, save }),
+        Ok(name) => match save::savegame::open(&name) {
+            Ok(save) => Some(save::savegame::LoadedGame { name, save }),
             Err(e) => {
                 eprintln!("PARAGON_LOAD: {e}");
                 return AppExit::error();
@@ -299,23 +188,23 @@ fn main() -> AppExit {
 
     // What the shim keeps once it is asked (the merged tables, the animation trees, the table files) is asked for
     // beside the rest of the start, by drawing a creature of the core's that nothing is made of: the first creature of
-    // an area took the time otherwise (issue #93). The area waits for it (level::spawn_area).
+    // an area took the time otherwise (issue #93). The area waits for it (world::level::spawn_area).
     let warm = {
         let (index, game) = (index.clone(), game.clone());
         std::thread::spawn(move || {
             daolib_sys::profile::on_pool(|| {
                 let _phase = daolib_sys::profile::phase("warm-up");
-                let _ = character::assemble(&index, "gen00fl_alistair");
+                let _ = creature::character::assemble(&index, "gen00fl_alistair");
                 let _ = index.anim_clip(1, 1, 1);
                 let _ = game;
             })
         })
     };
     // An area (`<name>.are`) is shown on its level, with what it places; any other name is a level.
-    let (level, area) = match area::Area::read(&index, &level) {
+    let (level, area) = match world::area::Area::read(&index, &level) {
         Ok(mut area) => {
             if let Some(saved) = loaded.as_ref().and_then(|l| l.save.area(&area.tag)) {
-                savegame::overlay_area(&mut area, &saved);
+                save::savegame::overlay_area(&mut area, &saved);
             }
             info!(
                 "area {}: level {}, {} creatures, {} placeables, {} waypoints",
@@ -350,19 +239,19 @@ fn main() -> AppExit {
                 .and_then(|s| s.parse::<i32>().ok())
         })
         .and_then(|id| {
-            let _phase = daolib_sys::profile::phase("grade::of_area");
-            grade::of_area(&index, id)
+            let _phase = daolib_sys::profile::phase("render::grade::of_area");
+            render::grade::of_area(&index, id)
                 .map_err(|e| eprintln!("area {id}: no grade: {e}"))
                 .ok()
         });
 
-    // The talk tables before the world: a load reads the journal's texts (savegame::world_from_save).
+    // The talk tables before the world: a load reads the journal's texts (save::savegame::world_from_save).
     let talks = {
         let _phase = daolib_sys::profile::phase("Talks::new");
-        dialogue::Talks::new(index.clone())
+        conversation::dialogue::Talks::new(index.clone())
     };
     let script_world = match &loaded {
-        Some(l) => savegame::world_from_save(&game, &index, &talks, &l.save, 0.0),
+        Some(l) => save::savegame::world_from_save(&game, &index, &talks, &l.save, 0.0),
         None => scripting::world_of_campaign(&game, &index),
     };
     if daolib_sys::profile::enabled() {
@@ -372,7 +261,7 @@ fn main() -> AppExit {
         );
     }
     let mut app = App::new();
-    app.set_error_handler(figure::entity_gone_is_not_fatal);
+    app.set_error_handler(creature::figure::entity_gone_is_not_fatal);
     // The world's clock steps at most 0.1 s a frame, as the engine's (EC::WorldTimer::Update 0x00A358F0): below 10 fps
     // its world runs slow rather than leaping. Bevy's own cap is 0.25 s; TimePlugin keeps a Time<Virtual> already there.
     app.insert_resource(Time::<Virtual>::from_max_delta(std::time::Duration::from_millis(100)));
@@ -420,103 +309,108 @@ fn main() -> AppExit {
     )
     .add_plugins((
         FreeCameraPlugin,
-        audio_device::AudioDevicePlugin,
-        material::DaoMaterialPlugin,
-        render_path::RenderPathPlugin,
-        grade::GradePlugin,
-        frame::FramePlugin,
-        walk::WalkPlugin,
+        audio::audio_device::AudioDevicePlugin,
+        render::material::DaoMaterialPlugin,
+        render::render_path::RenderPathPlugin,
+        render::grade::GradePlugin,
+        render::frame::FramePlugin,
+        movement::walk::WalkPlugin,
         scripting::ScriptPlugin,
-        lookat::LookAtPlugin,
-        dialogue::DialoguePlugin,
-        transition::TransitionPlugin,
-        interact::InteractPlugin,
-        cutscene::CutscenePlugin,
-        follow::FollowPlugin,
+        creature::lookat::LookAtPlugin,
+        conversation::dialogue::DialoguePlugin,
+        world::transition::TransitionPlugin,
+        world::interact::InteractPlugin,
+        conversation::cutscene::CutscenePlugin,
+        movement::follow::FollowPlugin,
         #[cfg(feature = "remote")]
         remote::ParagonRemotePlugin,
     ))
     .add_plugins((
-        model_lod::ModelLodPlugin,
-        vignette::VignettePlugin,
-        saving::SavingPlugin,
+        creature::model_lod::ModelLodPlugin,
+        render::vignette::VignettePlugin,
+        save::saving::SavingPlugin,
     ))
     .add_plugins((
-        hud::HudPlugin,
-        gamma::GammaPlugin,
-        video::VideoPlugin,
-        face::FacePlugin,
-        loadscreen::LoadScreenPlugin,
-        shadow::SunShadowPlugin,
-        tilt::TiltPlugin,
-        sky::SkyPlugin,
-        doors::DoorsPlugin,
-        rooms::RoomsPlugin,
+        ui::hud::HudPlugin,
+        render::gamma::GammaPlugin,
+        ui::video::VideoPlugin,
+        creature::face::FacePlugin,
+        ui::loadscreen::LoadScreenPlugin,
+        render::shadow::SunShadowPlugin,
+        creature::tilt::TiltPlugin,
+        render::sky::SkyPlugin,
+        world::doors::DoorsPlugin,
+        world::rooms::RoomsPlugin,
         (
-            camera::GameCameraPlugin,
-            controls::ControlsPlugin,
-            keymap::KeyMapPlugin,
-            cursor::CursorPlugin,
-            glow::GlowPlugin,
-            aim::AimPlugin,
+            input::camera::GameCameraPlugin,
+            input::controls::ControlsPlugin,
+            input::keymap::KeyMapPlugin,
+            input::cursor::CursorPlugin,
+            render::glow::GlowPlugin,
+            input::aim::AimPlugin,
         ),
         audio::SoundPlugin,
-        gamesound::GameSoundPlugin(game.clone()),
-        vfx::VfxPlugin,
-        arrows::ArrowsPlugin,
+        audio::gamesound::GameSoundPlugin(game.clone()),
+        render::vfx::VfxPlugin,
+        render::arrows::ArrowsPlugin,
     ))
     .add_plugins((
-        trails::TrailsPlugin,
-        trees::TreesPlugin,
-        camera_fade::CameraFadePlugin,
-        figure_light::FigureLightPlugin,
-        room_anim::RoomAnimationPlugin,
+        render::trails::TrailsPlugin,
+        render::trees::TreesPlugin,
+        input::camera_fade::CameraFadePlugin,
+        render::figure_light::FigureLightPlugin,
+        world::room_anim::RoomAnimationPlugin,
     ))
-    .insert_resource(grade::AreaGradeSetting(area_grade))
+    .insert_resource(render::grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(index.clone()))
-    .insert_resource(keymap::KeyMap::load(&index))
-    .insert_resource(level::WarmUp(std::sync::Mutex::new(Some(warm))))
-    .insert_resource(level::GameDir(game.clone()))
+    .insert_resource(input::keymap::KeyMap::load(&index))
+    .insert_resource(world::level::WarmUp(std::sync::Mutex::new(Some(warm))))
+    .insert_resource(world::level::GameDir(game.clone()))
     .insert_resource(MaterialDefinitions(Arc::new(materials)))
     .insert_resource(LevelName(level))
     .init_resource::<LevelBounds>()
-    .insert_resource(render_path::AreaLight {
-        ambient: level::ambient_override(),
+    .insert_resource(render::render_path::AreaLight {
+        ambient: world::level::ambient_override(),
     })
     .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
-    .insert_resource(level::AreaToShow(area))
+    .insert_resource(world::level::AreaToShow(area))
     .insert_resource(scripting::ScriptWorld(script_world))
     .insert_resource(talks)
     .insert_resource({
         let _phase = daolib_sys::profile::phase("Voices::from_env");
         audio::Voices::from_env(&game)
     })
-    .add_systems(Startup, (level::spawn_level, level::spawn_area, spawn_camera).chain());
+    .add_systems(
+        Startup,
+        (world::level::spawn_level, world::level::spawn_area, spawn_camera).chain(),
+    );
     if let Some(l) = loaded {
         // The hero starts where the save left it, facing as it did.
         info!("loaded game {}", l.name);
         let h = &l.save.hero;
-        app.insert_resource(level::StartAt(
+        app.insert_resource(world::level::StartAt(
             Some(Vec2::new(h.position[0], h.position[1])),
-            Some(Quat::from_rotation_z(savegame::facing_of(h.orientation).to_radians())),
+            Some(Quat::from_rotation_z(
+                save::savegame::facing_of(h.orientation).to_radians(),
+            )),
         ));
-        app.insert_resource(level::ModuleLoaded {
+        app.insert_resource(world::level::ModuleLoaded {
             sent: false,
             from_save: true,
             held: false,
         });
-        app.insert_resource(savegame::SaveTree::of(l.save.clone()));
+        app.insert_resource(save::savegame::SaveTree::of(l.save.clone()));
         app.insert_resource(l);
     } else if start_menu {
         // No module is loaded under the start menu: New Game's LoadModule sends its events (gui.rs), and the game's explore
         // camera follows the hero creation makes.
-        app.insert_resource(level::ModuleLoaded {
+        app.insert_resource(world::level::ModuleLoaded {
             held: true,
             ..default()
         });
-        app.world_mut().resource_mut::<camera::GameCamera>().on = true;
+        app.world_mut().resource_mut::<input::camera::GameCamera>().on = true;
         // The start-up movies ([Movies] 0 to 9 of DragonAge.ini unless DisableIntroMovies), before the menu.
-        video::startup_movies(app.world_mut());
+        ui::video::startup_movies(app.world_mut());
     }
     // The game's Flash movies over the frame (issue #19, Ruffle): its HUD's set ("hud") unless PARAGON_GUI names
     // others, the start menu and creation before it when the game starts at the menu; PARAGON_GUI=off leaves them out
@@ -577,7 +471,7 @@ fn main() -> AppExit {
                 other => vec![other.to_owned()],
             })
             .collect();
-        app.add_plugins(gui::GuiPlugin(movies));
+        app.add_plugins(ui::gui::GuiPlugin(movies));
     }
     app.add_systems(Update, load_report);
     if daolib_sys::profile::enabled() {
@@ -600,7 +494,7 @@ fn main() -> AppExit {
     .run()
 }
 
-/// PARAGON_SIZE="w,h", else the game's: DragonAge.ini's resolution (options::Options::resolution, 0x00416760). The
+/// PARAGON_SIZE="w,h", else the game's: DragonAge.ini's resolution (ui::options::Options::resolution, 0x00416760). The
 /// interface is drawn unscaled against the window (NoScale) from 1024 by 768 up, and scaled down below that as the
 /// engine's view is (paragon_gui::player::view_scale); measured the same as the game's at 1280 by 800 and 1920 by 1080
 /// (the HUD and the inventory), so a window of another size than the game's shows it larger or smaller only as a
@@ -612,7 +506,7 @@ fn window_size() -> UVec2 {
             let v: Vec<u32> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
             (v.len() == 2).then(|| UVec2::new(v[0], v[1]))
         })
-        .unwrap_or_else(|| options::Options::load().resolution().into())
+        .unwrap_or_else(|| ui::options::Options::load().resolution().into())
 }
 
 fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
@@ -639,7 +533,7 @@ fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
         Exposure {
             ev100: (1.0f32 / 1.2).log2(),
         },
-        render_path::PathCamera,
+        render::render_path::PathCamera,
         // The game's vertical field of view, 60 degrees (DAOPhotoCam's play test through DAOLib's
         // dao::camera::FieldOfView; matched against a picture of the game, 2026-10-17).
         // PARAGON_FOV gives another, in degrees. Near 0.15 and far 4000, the game's in explore (its

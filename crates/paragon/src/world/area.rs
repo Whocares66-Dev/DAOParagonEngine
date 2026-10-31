@@ -1,0 +1,620 @@
+//! An area (`.are`): the level it is laid out on and what is placed in it, read by core's
+//! `area::AreaOf` (DAOLib #160, lib-agent) through the shim; this was a stopgap over the generic
+//! GFF3 access before. An object's template is a `.utc` (a creature) or a `.utp` (a placeable,
+//! whose `Appearance` is a row of placeable_types.gda, whose `ModelName` is the model); those are
+//! still read here over the generic access, until core's resolver reads templates.
+
+use bevy::prelude::*;
+use daolib_sys::{
+    Creature, CreatureInt, CreatureText, Index, Item, Placeable, PlaceableInt, PlaceableText, Store, StoreText,
+    TemplateVar, Trigger as TriggerTemplate,
+};
+
+/// Something an area places: its template (or a waypoint's tag), where, and turned how, in the
+/// game's space.
+#[derive(Clone, Debug)]
+pub struct Placed {
+    pub template: String,
+    /// Its own tag (the template's name where it has none).
+    pub tag: String,
+    pub at: Vec3,
+    pub turn: Quat,
+    pub active: bool,
+    /// The ints of its own VarTable, which the area sets over its template's.
+    pub vars: Vec<(String, i64)>,
+    /// sf-creatures (#18): the floats and texts of its own VarTable ((name, type, text): 3 a
+    /// string, 12 a resource), which the area sets over its template's as it does the ints: the
+    /// camp's vet talk trigger is a gen00tr_talk whose TRIG_TALK_SPEAKER, pre100cr_vet, is its own.
+    pub floats: Vec<(String, f32)>,
+    pub texts: Vec<(String, u8, String)>,
+    /// A creature's WeaponsDrawn as the area places it: the state its idle re-check brings it back to
+    /// (scripting.rs's `idle_twitch`). No template has the field.
+    pub weapons_drawn: bool,
+    /// A placeable's InitialState: its state controller's row (PLC_STATE_*); 0 for the others.
+    pub state: i32,
+    /// A placeable's RoomIDs, the rooms it stands between (a door's two sides), -1 for none (rooms.rs).
+    pub rooms: (i32, i32),
+    /// A waypoint's map note as the area places it (HasMapNote and the rest); none for the others.
+    pub map_note: Option<daolib_sys::MapNote>,
+    /// A creature's or placeable's own fields which the engine takes over its template's (`instance_state`, #275); all
+    /// none for the other kinds and for one restored from a save (whose values are the save's).
+    pub fields: daolib_sys::InstanceFields,
+    /// What the save it was restored from kept of it (savegame.rs); none for an object of the file.
+    pub saved: Option<crate::save::savegame::SavedObject>,
+}
+
+/// An instance's fields as script states, those it has alone (`Placed::instance_state`).
+fn instance_state_of(f: &daolib_sys::InstanceFields) -> Vec<(&'static str, i32)> {
+    [
+        ("treasure_category", f.treasure_category),
+        ("pick_lock_level", f.pick_lock),
+        ("trap_detection_difficulty", f.trap_detection),
+        ("trap_disarm_difficulty", f.trap_disarm),
+        ("interactive", f.is_selectable.map(i32::from)),
+        ("interactive", f.useable.map(i32::from)),
+        ("team", f.team),
+        ("rank", f.rank),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| value.map(|v| (key, v)))
+    .collect()
+}
+
+impl Placed {
+    /// Its own fields as script states, to be set over its template's (#275). The engine loads the template, then runs the
+    /// object's field reader over the .are instance (a placeable: 0x0074EFE0 loads the .utp through slot +0x1C0 at
+    /// 0x0074F0BE, then CCPlaceable::ReadFields 0x00750370 through slot +0x5C with flag 2 at 0x0074F0FA; a creature:
+    /// CCCreature::ReadFields 0x006C06F0), each field read with the current value as its default (0x00A37050), so a field
+    /// the instance has replaces the template's and one it lacks leaves it. The states are the getters' (paragon-script's
+    /// objects.rs FIELDS and creature.rs STATES): PickLock getter 157's, TrapDetection 411's and TrapDisarm 413's,
+    /// TreasureCategory a placeable's 817's and a creature's 315's, IsSelectable the interactive flag (SetObjectInteractive,
+    /// getter 677), Useable a placeable's interactive flag (the same), TeamId and Rank GetTeam's (807) and GetCreatureRank's
+    /// (183). InteractRadius and Trackable have no reader in Paragon yet.
+    pub fn instance_state(&self) -> Vec<(&'static str, i32)> {
+        instance_state_of(&self.fields)
+    }
+
+    /// Its own VarTable set over a template's variables: ints, floats, strings and resources.
+    pub fn set_vars(&self, locals: &mut paragon_script::Locals) {
+        for (name, value) in &self.vars {
+            locals.ints.insert(name.clone(), *value as i32);
+        }
+        for (name, value) in &self.floats {
+            locals.floats.insert(name.clone(), *value);
+        }
+        for (name, kind, value) in &self.texts {
+            if *kind == 12 {
+                locals.resources.insert(name.clone(), value.clone());
+            } else {
+                locals.strings.insert(name.clone(), value.clone());
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Area {
+    pub tag: String,
+    /// The level it is laid out on.
+    pub layout: String,
+    /// The script its events go to (ScriptResRefID).
+    pub script: String,
+    pub creatures: Vec<Placed>,
+    pub placeables: Vec<Placed>,
+    pub waypoints: Vec<Placed>,
+    /// Its StageList: where a conversation line's cut is set, by tag (cutscene.rs).
+    pub stages: Vec<Placed>,
+    /// Its StoreList: the merchants' stores (`.utm`), which the scripts find by tag and OpenStore opens (#148).
+    pub stores: Vec<Placed>,
+    pub triggers: Vec<Trigger>,
+    /// Its row of areadata.gda: the int AREA_ID in its own VarTable, which the engine reads when
+    /// the area loads (0x00688340) and grades the frame by (0x0067AFD0; lib-agent-2).
+    pub area_id: Option<i32>,
+    /// The area's own VarTable, which its object takes at its first entry (level.rs spawn_area).
+    pub variables: daolib_sys::AreaVars,
+    /// Its sound (#30): MusicPreset (`music\Mage Origin`), ReverbPreset and the sound objects of its
+    /// SoundList.
+    pub music_preset: String,
+    pub reverb_preset: String,
+    pub sounds: Vec<daolib_sys::AreaSound>,
+    /// The id a save gave the area (savegame.rs).
+    pub saved_id: Option<u32>,
+    /// What the save tree kept of the area object itself: its variables and effects.
+    pub saved_state: Option<(Vec<daolib_sys::save::Var>, Vec<daolib_sys::save::SavedEffect>)>,
+    /// The areas of effect the save tree kept (savegame.rs `restore_aoe`).
+    pub saved_aoes: Vec<daolib_sys::save::SavedAoe>,
+}
+
+/// A trigger an area places: its object, its kind (3 reverb, 4 sounds, 5 music; -1 from a
+/// template, whose .utt has its script), its region's script, and its outline on the ground in
+/// the game's x and y (its corners from its place, not turned).
+#[derive(Clone, Debug)]
+pub struct Trigger {
+    pub placed: Placed,
+    pub kind: i32,
+    pub script: String,
+    pub outline: Vec<Vec2>,
+    /// A reverb or sounds region's preset (kinds 3 and 4), a sounds region's sounds (kind 4) and a
+    /// music region's states (kind 5; the kinds core's Area.h calls 3, 4 and 5).
+    pub reverb: String,
+    pub sounds: Vec<daolib_sys::AreaSound>,
+    pub music: daolib_sys::MusicRegion,
+}
+
+impl From<&daolib_sys::AreaObject> for Placed {
+    fn from(o: &daolib_sys::AreaObject) -> Self {
+        let [x, y, z, w] = o.turn;
+        Self {
+            template: if o.template.is_empty() {
+                o.tag.clone()
+            } else {
+                o.template.clone()
+            },
+            tag: if o.tag.is_empty() {
+                o.template.clone()
+            } else {
+                o.tag.clone()
+            },
+            at: Vec3::from_array(o.at),
+            turn: Quat::from_xyzw(x, y, z, w).normalize(),
+            active: o.active,
+            vars: o.vars.clone(),
+            floats: o.floats.clone(),
+            texts: o.texts.clone(),
+            weapons_drawn: o.weapons_drawn,
+            state: o.state,
+            rooms: o.rooms,
+            map_note: o.map_note,
+            fields: o.fields,
+            saved: None,
+        }
+    }
+}
+
+impl Area {
+    /// The area named (`.are`, no extension), if the install has it.
+    pub fn read(install: &Index, name: &str) -> Result<Self, String> {
+        let _phase = daolib_sys::profile::phase("Area::read");
+        let area = install
+            .read(&format!("{name}.are"))
+            .and_then(|b| daolib_sys::Area::parse(&b))
+            .map_err(|e| format!("{name}.are: {e}"))?;
+        if area.layout.is_empty() {
+            return Err(format!("{name}.are names no layout"));
+        }
+        Ok(Self {
+            tag: area.tag,
+            layout: area.layout,
+            script: area.script,
+            creatures: area.creatures.iter().map(Placed::from).collect(),
+            placeables: area.placeables.iter().map(Placed::from).collect(),
+            waypoints: area.waypoints.iter().map(Placed::from).collect(),
+            stages: area.stages.iter().map(Placed::from).collect(),
+            stores: area.stores.iter().map(Placed::from).collect(),
+            triggers: area
+                .triggers
+                .iter()
+                .map(|t| Trigger {
+                    placed: Placed::from(&t.object),
+                    kind: t.kind,
+                    script: t.script.clone(),
+                    reverb: t.reverb.clone(),
+                    sounds: t.sounds.clone(),
+                    music: t.music,
+                    outline: t
+                        .outline
+                        .iter()
+                        .map(|p| Vec2::new(t.object.at[0] + p[0], t.object.at[1] + p[1]))
+                        .collect(),
+                })
+                .collect(),
+            area_id: area.area_id,
+            variables: area.variables.clone(),
+            music_preset: area.music_preset,
+            reverb_preset: area.reverb_preset,
+            sounds: area.sounds,
+            saved_id: None,
+            saved_state: None,
+            saved_aoes: Vec::new(),
+        })
+    }
+}
+
+/// What the script world takes of a template: its EventScript, its VarTable, and the state the
+/// script functions read (creature.rs's keys).
+pub struct TemplateScript {
+    pub script: String,
+    pub locals: paragon_script::Locals,
+    pub state: Vec<(&'static str, i32)>,
+    /// The text the script functions read (a placeable's KeyName, which GetPlaceableKeyTag answers).
+    pub strings: Vec<(&'static str, String)>,
+    /// Its conversation (a creature's DialogResRef, a placeable's Conversation); empty for none.
+    pub dialog: String,
+    /// A creature's SoundSet (the creature's template load, 0x006C06F0, string 0x00B10728 at 0x006C08DF; DAOLib
+    /// dev/AUDIO.md Q10), which paragon-script's `load_sound_set` takes; empty for none.
+    pub sound_set: String,
+    /// Its PerceptionClass, a row of ranges.gda (m2da 134), where it has one.
+    pub perception_class: Option<i32>,
+    /// A creature's abilities: its TalentList's TalentNumbers, SpellList's SpellNumbers and
+    /// SkillList's SkillIDs, each of which the exe's template load gives it (0x0071ECD0, the list
+    /// and field by the ability's kind, 1 talent, 2 spell, 3 skill, each added by 0x0071EAC0).
+    pub abilities: Vec<i32>,
+    /// Its Appearance: a placeable's row of placeable_types (m2da 93), which names its state
+    /// controller.
+    pub appearance: Option<i32>,
+}
+
+/// A template's script, VarTable and state (`<template>.<extension>`): each variable as (name,
+/// value) by its type: 1 int, 2 float, 3 string, 12 resource, 4 object (none set in a
+/// template); its GroupId, TeamId, Rank, Plot, Immortal, Combatant, gender, race and packages;
+/// its abilities.
+pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript> {
+    let kind = template.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+    match kind.as_str() {
+        "utc" => {
+            let file = install.read(template).and_then(|b| Creature::parse(&b)).ok()?;
+            Some(creature_script(&file))
+        }
+        "uti" => {
+            // An item's template carries a VarTable and nothing else of what the script world takes.
+            let file = install.read(template).and_then(|b| Item::parse(&b)).ok()?;
+            Some(TemplateScript {
+                script: String::new(),
+                locals: locals_of(file.vars()),
+                state: Vec::new(),
+                strings: Vec::new(),
+                dialog: String::new(),
+                sound_set: String::new(),
+                perception_class: None,
+                appearance: None,
+                abilities: Vec::new(),
+            })
+        }
+        "utp" => {
+            let file = install.read(template).and_then(|b| Placeable::parse(&b)).ok()?;
+            Some(placeable_script(&file))
+        }
+        "utm" => {
+            // A store's template carries a script and a VarTable and nothing else of what the script world takes.
+            let file = install.read(template).and_then(|b| Store::parse(&b)).ok()?;
+            Some(TemplateScript {
+                script: file.text(StoreText::EventScript).unwrap_or_default(),
+                locals: locals_of(file.vars()),
+                state: Vec::new(),
+                strings: Vec::new(),
+                dialog: String::new(),
+                sound_set: String::new(),
+                perception_class: None,
+                appearance: None,
+                abilities: Vec::new(),
+            })
+        }
+        "utt" => {
+            let file = install.read(template).and_then(|b| TriggerTemplate::parse(&b)).ok()?;
+            Some(trigger_script(&file))
+        }
+        _ => None,
+    }
+}
+
+fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_script::Locals {
+    let mut locals = paragon_script::Locals::default();
+    for (name, value) in vars {
+        match value {
+            TemplateVar::Int(v) => _ = locals.ints.insert(name, v),
+            TemplateVar::Float(v) => _ = locals.floats.insert(name, v),
+            TemplateVar::String(v) => _ = locals.strings.insert(name, v),
+            // A resource is GetLocalResource's, not GetLocalString's: a talk trigger's
+            // TRIG_TALK_DIALOG_OVERRIDE (sf-creatures, the basement's first door).
+            TemplateVar::Resource(v) => _ = locals.resources.insert(name, v),
+        }
+    }
+    locals
+}
+
+/// A creature template's script, VarTable, state and abilities, through core's typed view.
+fn creature_script(file: &Creature) -> TemplateScript {
+    let state = [
+        ("group", CreatureInt::GroupId),
+        ("team", CreatureInt::TeamId),
+        ("rank", CreatureInt::Rank),
+        // The treasure scripts roll its loot by it (GetCreatureProperty 315).
+        ("treasure_category", CreatureInt::TreasureCategory),
+        ("plot", CreatureInt::Plot),
+        // SetPlotGiver's flag from the template (exe +0x25A), which the area map points to.
+        ("plot_giver", CreatureInt::IsPlotGiver),
+        ("health", CreatureInt::Health),
+        ("max_health", CreatureInt::MaxHealth),
+        ("immortal", CreatureInt::Immortal),
+        ("combatant", CreatureInt::Combatant),
+        ("gender", CreatureInt::Gender),
+        ("race", CreatureInt::Race),
+        ("package", CreatureInt::Package),
+        ("package_ai", CreatureInt::PackageAI),
+        // The template load reads CharType with the creature's own as its default (0x006C0A16, stored by 0x0069E480 at
+        // 0x006C0A41), so a template without it leaves it unset (DAOLib dev/script_commands/players.md, IsHero).
+        (paragon_script::CHAR_TYPE, CreatureInt::CharType),
+    ]
+    .into_iter()
+    .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
+    .collect();
+    TemplateScript {
+        script: file.text(CreatureText::EventScript).unwrap_or_default(),
+        locals: locals_of(file.vars()),
+        state,
+        strings: Vec::new(),
+        dialog: file.text(CreatureText::DialogResRef).unwrap_or_default(),
+        sound_set: file.text(CreatureText::SoundSet).unwrap_or_default(),
+        perception_class: file.int(CreatureInt::PerceptionClass).map(|v| v as i32),
+        appearance: None,
+        abilities: file.abilities().into_iter().map(|v| v as i32).collect(),
+    }
+}
+
+/// A placeable template's script, VarTable, state, key and conversation, through core's typed view
+/// (`templates::utp::Placeable`; the creature-only fields the generic access also asked of it, such as IsPlotGiver,
+/// Race and TalentList, are in no placeable template: crates/daolib-sys/tests/templates.rs).
+fn placeable_script(file: &Placeable) -> TemplateScript {
+    let state = [
+        ("group", PlaceableInt::GroupId),
+        ("team", PlaceableInt::TeamId),
+        ("rank", PlaceableInt::Rank),
+        // The treasure scripts roll its loot by it (GetCreatureProperty 315).
+        ("treasure_category", PlaceableInt::TreasureCategory),
+        ("plot", PlaceableInt::Plot),
+        // A placeable's health and its maximum (+0x66C, +0x670; `Placeable_HandleSpawned` raises the maximum of one
+        // with 1.1 or less from placeable_types): the template's, so that IsDead (health at or below 0) is not true of
+        // every placeable at spawn (inferred: the .utp's field names are the loader's).
+        ("health", PlaceableInt::Health),
+        ("max_health", PlaceableInt::MaxHealth),
+        // A placeable's lock (the getters 154, 155 and 157, which placeable_h's unlock reads): whether a use removes
+        // the key, whether only the key opens it, and the lock's difficulty.
+        ("auto_remove_key", PlaceableInt::AutoRemoveKey),
+        ("key_required", PlaceableInt::KeyRequired),
+        ("pick_lock_level", PlaceableInt::PickLock),
+        // Its Useable, the interactive flag (+0x42C), which the field reader takes from the .utp before the .are
+        // instance's over it (CCPlaceable::ReadFields 0x00750370; DAOLib dev/PLACEABLES.md): the instance's stands
+        // where it has one (`Placed::instance_state`), this where it has none and in a placeable CreateObject makes.
+        ("interactive", PlaceableInt::Useable),
+    ]
+    .into_iter()
+    .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
+    .collect();
+    let strings = file
+        .text(PlaceableText::KeyName)
+        .filter(|t| !t.is_empty())
+        .map(|t| ("key_tag", t))
+        .into_iter()
+        .collect();
+    TemplateScript {
+        script: file.text(PlaceableText::EventScript).unwrap_or_default(),
+        locals: locals_of(file.vars()),
+        state,
+        strings,
+        // sf-creatures: the basement's cannon, bookcase, statue and phylactery talk through their Conversation.
+        dialog: file.text(PlaceableText::Conversation).unwrap_or_default(),
+        sound_set: String::new(),
+        perception_class: None,
+        appearance: file.int(PlaceableInt::Appearance).map(|v| v as i32),
+        abilities: Vec::new(),
+    }
+}
+
+/// A trigger template's script, VarTable and group, through core's typed view (`templates::utt::Trigger`; the other
+/// fields the generic access asked of it, as a creature's, are in no trigger template: crates/daolib-sys/tests/templates.rs).
+fn trigger_script(file: &TriggerTemplate) -> TemplateScript {
+    TemplateScript {
+        script: file.event_script().unwrap_or_default(),
+        locals: locals_of(file.vars()),
+        state: file.group_id().map(|v| ("group", v as i32)).into_iter().collect(),
+        strings: Vec::new(),
+        dialog: String::new(),
+        sound_set: String::new(),
+        perception_class: None,
+        appearance: None,
+        abilities: Vec::new(),
+    }
+}
+
+/// A store's template (`.utm`, DAOLib dev/script_commands/stores.md: the template load 0x007EBDD0), through core's typed
+/// view (`templates::utm::Store`): its MarkUp and MarkDown (100 where absent), the base items of its WillNotBuy and
+/// WillOnlyBuy lists, and the items of its StoreList's panels, each (InventoryRes, StackSize, Infinite). StoreGold and
+/// MaxBuyPrice are in no store template (crates/daolib-sys/tests/templates.rs) and the schema has no field for them:
+/// -1, infinite and no limit, as when absent.
+pub fn store_template(install: &Index, template: &str) -> Option<paragon_script::StoreTemplate> {
+    let file = install
+        .read(&format!("{template}.utm"))
+        .and_then(|b| Store::parse(&b))
+        .ok()?;
+    let items = file
+        .stock()
+        .into_iter()
+        .filter_map(|e| {
+            Some(paragon_script::StoreStock {
+                resref: e.inventory_res.filter(|r| !r.is_empty())?,
+                stack: e.stack_size.unwrap_or(1).max(1) as i32,
+                infinite: e.infinite.unwrap_or(0) != 0,
+            })
+        })
+        .collect();
+    let rows = |list: Vec<i64>| list.into_iter().map(|v| v as i32).collect();
+    Some(paragon_script::StoreTemplate {
+        data: paragon_script::StoreData {
+            markup: file.mark_up().map_or(100, |v| v as i32),
+            markdown: file.mark_down().map_or(100, |v| v as i32),
+            gold: -1,
+            max_buy_price: -1,
+            will_not_buy: rows(file.will_not_buy()),
+            will_only_buy: rows(file.will_only_buy()),
+        },
+        items,
+    })
+}
+
+/// A placeable's Appearance, its template's row of placeable_types.gda (m2da 93), which names its state controller.
+pub fn placeable_appearance(install: &Index, template: &str) -> Option<i32> {
+    install
+        .read(&format!("{template}.utp"))
+        .and_then(|b| Placeable::parse(&b))
+        .ok()?
+        .int(PlaceableInt::Appearance)
+        .map(|a| a as i32)
+}
+
+/// A placeable's model: its template's Appearance, a row of placeable_types.gda, its ModelName.
+pub fn placeable_model(install: &Index, template: &str) -> Option<String> {
+    let appearance = placeable_appearance(install, template)?;
+    install
+        .table_cell("placeable_types.gda", appearance, "ModelName")
+        .ok()
+        .and_then(|c| c.text().map(str::to_owned))
+        .filter(|m| !m.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_towers_first_level() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let area = Area::read(&install, "bhm100ar_tower_level_1").expect("area");
+        assert_eq!(area.layout.to_ascii_lowercase(), "lak303d");
+        assert!(area.creatures.iter().any(|c| c.template == "bhm400cr_irving"));
+        assert!(area.placeables.len() >= 20);
+        assert_eq!(area.area_id, Some(54));
+        assert_eq!(
+            placeable_model(&install, "bhm100ip_tower_entrance").as_deref(),
+            Some("PLC_DblWdDrR_01_0")
+        );
+    }
+
+    /// An area's own VarTable reaches Paragon whole (#158): the camp says it is a camp and that its party picker is enabled, which
+    /// sp_module_ppicker_closed and world_maps_h read; the tower's AREA_ID is among its variables too.
+    #[test]
+    fn an_areas_own_variables_are_read() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let camp = Area::read(&install, "cam104ar_camp_arch1").expect("area");
+        let int = |name: &str| camp.variables.ints.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
+        assert_eq!(int("AREA_PARTY_CAMP"), Some(1));
+        assert_eq!(int("PARTY_PICKER_ENABLED"), Some(1));
+        let tower = Area::read(&install, "bhm100ar_tower_level_1").expect("area");
+        assert!(tower.variables.ints.iter().any(|(n, v)| n == "AREA_ID" && *v == 54));
+    }
+
+    /// The Fade's creatures: a template's talents and spells are its abilities (the wisp's attack
+    /// is a spell), and an instance's team is its own (the plot summons the wolves by team).
+    #[test]
+    fn the_fades_creatures() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let wisp = template_script(&install, "bhm600cr_wispwraith.utc").expect("wisp");
+        assert_eq!(wisp.abilities, [150012, 11131]);
+        let area = Area::read(&install, "bhm600ar_fade_harrowing").expect("area");
+        let teams = |tag: &str| -> Vec<(i32, i32)> {
+            let mut t: Vec<_> = area
+                .creatures
+                .iter()
+                .filter(|c| c.tag == tag)
+                .filter_map(|c| c.fields.team.zip(c.fields.rank))
+                .collect();
+            t.sort_unstable();
+            t
+        };
+        assert_eq!(teams("bhm600cr_demon"), [(2, 3)]);
+        assert_eq!(
+            teams("bhm600cr_spirit_wolf"),
+            [(4, 1), (5, 1), (6, 1), (9, 1), (9, 1), (9, 1), (9, 1)]
+        );
+    }
+
+    /// A placeable's lock is its template's: the laboratory key's door keeps its KeyName, which the unlock reads, and its
+    /// flags (issue #142: the door was unlockable by nothing).
+    #[test]
+    fn a_locked_doors_key_is_its_templates() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let door = template_script(&install, "bhm200ip_to_spider_cave.utp").expect("door");
+        assert_eq!(door.strings, [("key_tag", "bhm200ip_laboratory_key".to_owned())]);
+        let state = |k: &str| door.state.iter().find(|s| s.0 == k).map(|s| s.1);
+        assert_eq!(state("key_required"), Some(1));
+        assert_eq!(state("auto_remove_key"), Some(1));
+        assert_eq!(state("pick_lock_level"), Some(10000));
+    }
+
+    /// An instance's field replaces its template's, and one it lacks leaves the template's (0x00750370 reads each with
+    /// the current value as its default, 0x00A37050; #275).
+    #[test]
+    fn an_instances_fields_over_its_templates() {
+        let mut state: std::collections::HashMap<&str, i32> = [("pick_lock_level", 1), ("treasure_category", 3)].into();
+        state.extend(instance_state_of(&daolib_sys::InstanceFields {
+            pick_lock: Some(10000),
+            ..Default::default()
+        }));
+        assert_eq!(state["pick_lock_level"], 10000);
+        assert_eq!(state["treasure_category"], 3);
+        assert!(instance_state_of(&Default::default()).is_empty());
+        // TeamId, Rank and a placeable's Useable as well: an instance without them leaves the template's (#275).
+        let mut state: std::collections::HashMap<&str, i32> = [("team", 134), ("rank", 2), ("interactive", 0)].into();
+        state.extend(instance_state_of(&daolib_sys::InstanceFields {
+            team: Some(4),
+            ..Default::default()
+        }));
+        assert_eq!((state["team"], state["rank"], state["interactive"]), (4, 2, 0));
+        let fields = daolib_sys::InstanceFields {
+            rank: Some(3),
+            useable: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(instance_state_of(&fields), [("interactive", 1), ("rank", 3)]);
+    }
+
+    /// The Circle tower's second floor's Metal Door is locked past picking in the .are (PickLock 10000) and 1 in its
+    /// .utp; Redcliffe's Harrith cannot be selected (IsSelectable 0, 1 in his template) and Hannah's TreasureCategory is 1
+    /// (13 in hers) (#275).
+    #[test]
+    fn the_areas_own_fields_over_the_templates() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let area = Area::read(&install, "cir210ar_tower_level_2").expect("area");
+        let door = area
+            .placeables
+            .iter()
+            .find(|p| p.template == "genip_door_tev_lrg_r" && p.at.truncate().distance(Vec2::new(-19.88, 6.2)) < 0.1)
+            .expect("the Metal Door");
+        let template = template_script(&install, "genip_door_tev_lrg_r.utp").expect("its template");
+        let mut state: std::collections::HashMap<&str, i32> = template.state.into_iter().collect();
+        assert_eq!(state.get("pick_lock_level"), Some(&1));
+        state.extend(door.instance_state());
+        assert_eq!(state.get("pick_lock_level"), Some(&10000));
+
+        let village = Area::read(&install, "arl100ar_redcliffe_village").expect("village");
+        let creature = |template: &str| {
+            village
+                .creatures
+                .iter()
+                .find(|c| c.template == template)
+                .expect(template)
+                .instance_state()
+        };
+        assert!(creature("lite_mage_harrith").contains(&("interactive", 0)));
+        assert!(creature("arl110cr_hannah").contains(&("treasure_category", 1)));
+    }
+}

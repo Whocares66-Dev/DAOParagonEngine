@@ -21,13 +21,15 @@ native/             daolib_shim: Paragon's C ABI over DAOLib's core (daolib_shim
                     only: the overlay port vcpkg-ports/ffmpeg, credited in THIRD-PARTY-NOTICES.md)
 crates/daolib-sys/  the shim's Rust bindings and owning wrappers; build.rs runs CMake; tests/ over the real install;
                     examples/ rooms and model: a level's rooms and a model's chunks printed, for looking at data
-crates/paragon/     the app: for now a level viewer (level.rs); two render paths (render_path.rs, Ctrl+F2 flips them): vanilla, the game's
-                    shaders ported one family at a time (material.rs, shaders/), and enhanced, Bevy's StandardMaterial over
-                    the game's textures converted to Bevy's conventions (convert.rs); the walk grid (walkgrid.rs, over core's
-                    navigation::GridOf) and a creature walking it from clicks (walk.rs; Ctrl+F3 shows the grid, F follows), animated
-                    by the game's clips (anim.rs), a character assembled from its template (character.rs, over
-                    core's character::Resolve), the SpeedTree trees and grass placed by the rooms (trees.rs, baked by
-                    tools/spt_bake, drawn by the game's SpeedTree shaders ported, shaders/dao_tree.wesl)
+crates/paragon/     the game, one folder per subsystem under src/ (#350), each folder's .rs saying what it holds:
+                    render/ (two render paths, render_path.rs, Ctrl+F2 flips them: vanilla, the game's shaders ported one
+                    family at a time, material.rs and render/shaders/, and enhanced, Bevy's StandardMaterial over the
+                    game's textures converted to Bevy's conventions; trees.rs, baked by tools/spt_bake; vfx.rs), world/
+                    (level.rs, area.rs, rooms, doors, transitions), movement/ (walkgrid.rs over core's navigation::GridOf,
+                    walk.rs, the controller in ground/), creature/ (character.rs over core's character::Resolve, anim.rs,
+                    face, look-at), input/ (camera.rs, controls.rs, keymap.rs), audio/, conversation/ (dialogue,
+                    cutscene), save/, ui/ (gui.rs, the Ruffle host, and a file per screen); scripting.rs, the script
+                    world's side, and remote.rs stay at the root
 crates/convert/     paragon-convert: the textures' conversions and the faces' bakes (opt-level 3 in the dev profile, issue #93)
 crates/script/      paragon-script: the game's script virtual machine (dev/plan.md, workstream 2), NWN's NCS machine until core's
                     reader gives Dragon Age's extensions

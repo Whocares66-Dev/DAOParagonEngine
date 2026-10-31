@@ -1,0 +1,156 @@
+//! A creature's models by its level of detail (issue #111): the game draws a creature further off with its parts'
+//! lower models, `<part>_2` and `<part>_3` (hm_arm_meda_2.mmh for hm_arm_meda_0.mmh), whose materials are the `_l2` and
+//! `_l3` .mao (pm_arm_meda_l2.mao) naming Character.mat's L2 and L3 semantics, drawn by Char2.vsh and the Ch2 family
+//! (no normal map, two bones a vertex). Read in the GOG exe, 2026-10-23:
+//!
+//! - **The level is the creature's band**, the LodManager's (0x00C33B20; DAOLib dev/PARTY.md:529 on), which the band
+//!   pass hands each object (0x006184E0, through object slot 0x144) and its model holder stores at +0x150 (`AnimBase`
+//!   slot 0x44, 0x00A5D5D0). Paragon's band is `scripting.rs`'s `lod_bands`, kept on the script world
+//!   (`paragon_script::band`), the one the AI level is made from too.
+//! - **The band gives the level** by the fallback order g_modelLodOrder (0x00B03B98, via 0x00617020: a band's row,
+//!   no band taken as 0's) and the holder's unavailable levels (0x00A5CB10: holder +0x15C, with bit 1 always set):
+//!   the first of the row not unavailable. So band 0 draws level 0, band 2 level 2, band 3 level 3; level 1 is never
+//!   drawn. A changed level reloads the model (0x00A68DB0) and, for AnimBaseWield, AnimBaseHead and AnimBaseParts
+//!   (0x00A669C0), its two held items'.
+//! - **Each level's file** is `character::lod_file` (0x00A67BE0).
+//!
+//! Here every level's files are spawned with the creature (level.rs `spawn_creature`) and the meshes of the level
+//! drawn shown, the others hidden, rather than the model loaded again.
+//!
+//! - **A head's parts** change level with the body (AnimBaseHead, the same slot): a face's and a hair's `_2` and `_3`
+//!   files, whose Face.mat and HairAlpha.mat LOD2 and LOD3 semantics are Char2.vsh with Face2.psh and Hair2.vsh with
+//!   Hair2.psh (shaders/dao_character.wesl). A morph is put on a lower head by node name: its material parameters at
+//!   every level, its vertices only where their count is the mesh's (0x005696E0, 0x0057D430; level.rs
+//!   `spawn_creature`), so a head further off has its base model's shape. The eyes and lashes have no lower files
+//!   (hf_uem_basa, hf_ulm_basa) and are drawn at level 0 throughout, as `lod_file` falls back.
+//!
+//! Not read: who else sets holder +0x15C (the portrait's clone sets 14, levels 1 to 3 unavailable: DAOLib dev/GUI.md;
+//! a creature in the world is taken to have none, inferred).
+
+use crate::scripting::{ScriptObject, ScriptWorld};
+use bevy::prelude::*;
+
+pub struct ModelLodPlugin;
+
+impl Plugin for ModelLodPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            PostUpdate,
+            show_lod.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+        );
+    }
+}
+
+/// The bit of a level of detail in a mesh's mask.
+pub const fn level_bit(lod: usize) -> u8 {
+    1 << lod
+}
+
+/// A creature's meshes, each with the levels of detail it is drawn at, and the level drawn now: a component of its figure
+/// (figure.rs).
+#[derive(Component)]
+pub struct ModelLods {
+    meshes: Vec<(Entity, u8)>,
+    lod: usize,
+}
+
+#[cfg(test)]
+impl crate::creature::figure::Holds for ModelLods {
+    fn held(&self) -> Vec<Entity> {
+        self.meshes.iter().map(|m| m.0).collect()
+    }
+}
+
+impl ModelLods {
+    pub fn new(meshes: Vec<(Entity, u8)>) -> Self {
+        Self { meshes, lod: 0 }
+    }
+
+    /// The model's first mesh: another each time the model is built (its meshes are made again).
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    pub fn first_mesh(&self) -> Option<Entity> {
+        self.meshes.first().map(|&(mesh, _)| mesh)
+    }
+}
+
+/// The level of detail a band draws (AnimBase slot 0x44, 0x00A5D5D0): its row of g_modelLodOrder, the first level not
+/// unavailable, level 1 always unavailable (0x00A5CB10's `| 2`); no band is band 0's row (0x00617020).
+pub fn lod_of_band(band: Option<i32>) -> usize {
+    const ORDER: [[usize; 4]; 4] = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
+    const UNAVAILABLE: u8 = level_bit(1);
+    let row = band
+        .and_then(|b| usize::try_from(b).ok())
+        .filter(|&b| b < 4)
+        .unwrap_or(0);
+    ORDER[row]
+        .into_iter()
+        .find(|&lod| UNAVAILABLE & level_bit(lod) == 0)
+        .unwrap_or(row)
+}
+
+/// Shows each creature's meshes of the level its band draws and hides the rest, where the level changed.
+fn show_lod(
+    world: Res<ScriptWorld>,
+    mut figures: Query<(&crate::creature::figure::FigureOf, &mut ModelLods)>,
+    objects: Query<&ScriptObject>,
+    mut visibility: Query<&mut Visibility>,
+) {
+    for (of, mut lods) in &mut figures {
+        let object = objects.get(of.0).ok();
+        let lod = lod_of_band(object.and_then(|o| paragon_script::band(&world.0, o.0)));
+        if lod == lods.lod {
+            continue;
+        }
+        lods.lod = lod;
+        for &(mesh, levels) in &lods.meshes {
+            if let Ok(mut shown) = visibility.get_mut(mesh) {
+                *shown = if levels & level_bit(lod) != 0 {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_band_draws_its_level_and_never_level_1() {
+        assert_eq!(lod_of_band(None), 0);
+        assert_eq!(lod_of_band(Some(0)), 0);
+        assert_eq!(lod_of_band(Some(1)), 0);
+        assert_eq!(lod_of_band(Some(2)), 2);
+        assert_eq!(lod_of_band(Some(3)), 3);
+        assert_eq!(lod_of_band(Some(-1)), 0);
+    }
+}
+
+#[cfg(test)]
+mod figure_tests {
+    use super::*;
+    use crate::creature::figure::fixture::{change_shape, dangling, draw};
+
+    /// The level of detail is shown on the meshes of the figure the creature has, and a figure made again has its own.
+    #[test]
+    fn the_levels_follow_the_figure() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>().add_systems(Update, show_lod);
+        let creature = app.world_mut().spawn(Transform::IDENTITY).id();
+        let mut drawn = draw(app.world_mut(), creature, false);
+        for _ in 0..3 {
+            app.update();
+            drawn = change_shape(app.world_mut(), creature, true);
+        }
+        app.update();
+        let mesh = app
+            .world()
+            .get::<ModelLods>(drawn.figure)
+            .and_then(ModelLods::first_mesh);
+        assert!(mesh.is_some_and(|m| app.world().get_entity(m).is_ok()));
+        assert!(dangling(app.world_mut()).is_empty());
+    }
+}

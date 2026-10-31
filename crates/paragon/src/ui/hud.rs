@@ -1,0 +1,506 @@
+//! The interface's first pieces (issue #19), in Bevy UI on the interface's camera: the hero's
+//! health and mana or stamina bars, the controlled creature's quickbar (its current bar's slots, by
+//! NameStrRef), the creature selected (a left click on it) with its health. No ring of its own is drawn under the creature
+//! selected: the engine's rings are its own effects (vfx.rs `selection_rings`, 0x006AAC50); #347 (a red line circle off a
+//! clicked follower's feet was this file's stand-in).
+//!
+//! 1 to 0 use the quickbar's slots 1 to 10 as a click on the quickbar does in the game (`PerformAbilityMessage`, aim.rs:
+//! on its user, the caster's attack target, or aimed). Not the game's look (its Scaleform movies, #19), nor yet its
+//! icons, tooltips, cooldowns shown or the party's portraits.
+//!
+//! Stand-in, marked: a bar's maximum is the highest value seen, until the script crate gives the
+//! properties' totals to the host.
+
+use crate::scripting::{ScriptObject, ScriptWorld};
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+
+/// The creature the player has selected, by its object.
+#[derive(Resource, Default)]
+pub struct Selected(pub Option<u32>);
+
+/// A selection of a creature gone, or left in another area by a transition, is dropped, so nothing (the quickbar's target
+/// among them) acts on it; a load clears the selection where it replaces the world (savegame.rs). Whether the engine keeps
+/// a target over a load is not read (inferred).
+fn drop_stale_selection(world: Res<ScriptWorld>, mut selected: ResMut<Selected>) {
+    let Some(id) = selected.0 else { return };
+    let w = &world.0;
+    let here = w.get(w.hero()).map(|h| h.area);
+    if w.get(id).map(|o| o.area) != here || here.is_none() {
+        selected.0 = None;
+    }
+}
+
+/// Whether this frame's left click was taken by the interface (a creature selected), so it is not a
+/// walk too.
+#[derive(Resource, Default)]
+pub struct ClickTaken(pub bool);
+
+/// Whether the game's own interface (gui.rs, the `gui` feature) took this frame's click, so it is not the world's too; and,
+/// by button (left 0, right 1, middle 2), whether it took that button's last press: the click's release, frames later, is
+/// the interface's too, not the world's (#253: the first alone is set in the frame of the press, and a release over the
+/// world after a press the interface took still picked and acted there).
+#[derive(Resource, Default)]
+pub struct GuiTaken(pub bool, pub [bool; 3]);
+
+impl GuiTaken {
+    /// Whether the interface took the press of this mouse button that is held, or was released this frame.
+    pub fn took_press(&self, button: MouseButton) -> bool {
+        match button {
+            MouseButton::Left => self.1[0],
+            MouseButton::Right => self.1[1],
+            MouseButton::Middle => self.1[2],
+            _ => false,
+        }
+    }
+}
+
+/// The pointer and the game's interface this frame, for the cursor's pick (controls.rs `update_cursor`): whether it is
+/// over something of a movie that takes the mouse (`ScaleformManager::MouseOverInterface` 0x00511420, which the pick
+/// asks first, 0x0070EAAC), and the creature a portrait's rollover wrote to `GameModeExplore.GUITargetedPlayer`
+/// (0x00C35FF0, Portrait.as:69-82), 0 and -1 being none. Both stay unset without the `gui` feature.
+#[derive(Resource, Default)]
+pub struct PointerOverGui {
+    pub over: bool,
+    pub targeted_player: Option<u32>,
+}
+
+/// Present when the game's own HUD movies are played: the placeholder below is not drawn.
+#[derive(Resource)]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub struct RealHud;
+
+#[derive(Component)]
+struct HudText;
+
+#[derive(Component)]
+enum Bar {
+    Health,
+    Mana,
+    Target,
+}
+
+#[derive(Component)]
+struct QuickbarText;
+
+#[derive(Component)]
+struct TargetText;
+
+pub struct HudPlugin;
+
+impl Plugin for HudPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Selected>()
+            .init_resource::<ClickTaken>()
+            .init_resource::<GuiTaken>()
+            .init_resource::<PointerOverGui>()
+            .add_systems(Startup, setup)
+            .add_systems(
+                Update,
+                (
+                    drop_stale_selection.before(pick).before(quickbar_keys),
+                    pick.before(crate::movement::walk::click_route),
+                    double_click.after(pick),
+                    quickbar_keys,
+                    update,
+                ),
+            );
+    }
+}
+
+fn bar(parent: &mut ChildSpawnerCommands, kind: Bar, colour: Color) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(220.0),
+                height: Val::Px(10.0),
+                margin: UiRect::top(Val::Px(4.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+        ))
+        .with_children(|b| {
+            b.spawn((
+                kind,
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(colour),
+            ));
+        });
+}
+
+fn setup(mut commands: Commands, real: Option<Res<RealHud>>) {
+    if real.is_some() {
+        return;
+    }
+    let font = |size: f32| TextFont {
+        font_size: bevy::text::FontSize::Px(size),
+        ..default()
+    };
+    // The hero: name, health, mana or stamina; bottom left.
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(16.0),
+            bottom: Val::Px(16.0),
+            flex_direction: FlexDirection::Column,
+            ..default()
+        })
+        .with_children(|p| {
+            p.spawn((HudText, Text::new(""), font(16.0), TextColor(Color::WHITE)));
+            bar(p, Bar::Health, Color::srgb(0.7, 0.1, 0.1));
+            bar(p, Bar::Mana, Color::srgb(0.2, 0.35, 0.85));
+        });
+    // The quickbar: bottom middle.
+    commands.spawn((
+        QuickbarText,
+        Text::new(""),
+        font(15.0),
+        TextColor(Color::srgb(0.95, 0.9, 0.75)),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(30.0),
+            right: Val::Percent(30.0),
+            bottom: Val::Px(16.0),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+    ));
+    // The creature selected: top middle.
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(40.0),
+            right: Val::Percent(40.0),
+            top: Val::Px(12.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|p| {
+            p.spawn((TargetText, Text::new(""), font(16.0), TextColor(Color::WHITE)));
+            bar(p, Bar::Target, Color::srgb(0.75, 0.2, 0.1));
+        });
+}
+
+/// An object's property value (properties.gda's row, value type 3 the current); none where unset.
+fn value(o: &paragon_script::Object, property: i32, kind: i32) -> Option<f32> {
+    o.properties.get(&(property, kind)).copied()
+}
+
+/// One slot of the quickbar shown: its slot on the bar, the ability, its name, and the item it is used from
+/// (`OBJECT_INVALID` for none; an id whose item is gone stays, its copies in the bar's `items`).
+pub struct QuickSlot {
+    pub slot: i32,
+    pub ability: i32,
+    pub name: String,
+    pub item: u32,
+}
+
+/// The controlled creature's quickbar: the slots of its current bar (the script world's quick bars, SetQuickslot's and the
+/// save's), in slot order. Nobody controlled, or a creature without the party's data: none.
+pub fn quickbar(
+    install: &daolib_sys::Index,
+    talks: &crate::conversation::dialogue::Talks,
+    world: &ScriptWorld,
+) -> Vec<QuickSlot> {
+    let w = &world.0;
+    let controlled = paragon_script::controlled(w);
+    let Some(bar) = w.interface.quickbars.get(&controlled) else {
+        return Vec::new();
+    };
+    let number = |id: i32, column: &str| {
+        install
+            .worksheet_cell(1, id, column)
+            .ok()
+            .and_then(|c| c.number())
+            .map(|n| n as i32)
+    };
+    let mut slots: Vec<QuickSlot> = bar
+        .slots
+        .iter()
+        .filter(|((b, _), s)| *b == bar.current && s.ability != 0)
+        .map(
+            |(&(_, slot), &paragon_script::QuickSlot { ability, item, .. })| QuickSlot {
+                slot,
+                ability,
+                name: number(ability, "NameStrRef")
+                    .and_then(|n| talks.string(n as u32))
+                    .unwrap_or_else(|| format!("ability {ability}")),
+                item,
+            },
+        )
+        .collect();
+    slots.sort_unstable_by_key(|s| s.slot);
+    slots
+}
+
+/// A left click on a creature selects it (the creature the ray meets, as the right button's action finds its target).
+#[allow(clippy::too_many_arguments)]
+pub fn pick(
+    gui: Res<GuiTaken>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    pointer: crate::input::controls::Pointer,
+    cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
+    creatures: crate::input::controls::Creatures,
+    install: Res<crate::world::level::Install>,
+    scene: crate::input::controls::PickScene,
+    mut world: ResMut<ScriptWorld>,
+    mut selected: ResMut<Selected>,
+    mut taken: ResMut<ClickTaken>,
+    buttons: Res<crate::input::controls::MouseButtons>,
+    drag: Res<crate::input::controls::DragBox>,
+    keys: Res<ButtonInput<KeyCode>>,
+    aiming: Res<crate::input::aim::AbilityTargeting>,
+) {
+    taken.0 = gui.0;
+    // The select button's release (controls.rs; SelectPartyMemberUnderCursorMessage and SelectHostileUnderCursor).
+    // A drag's release is the box's (controls.rs `drag_box`), not a click. While an ability is aimed the input context is
+    // a targeting one (0x00710120), whose release is the aim's (aim.rs `click`).
+    if aiming.aiming() {
+        taken.0 |= mouse.just_released(buttons.select);
+        return;
+    }
+    if gui.0 || !mouse.just_released(buttons.select) || drag.ended || gui.took_press(buttons.select) {
+        return;
+    }
+    let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
+        return;
+    };
+    let Some(ray) = pointer.position().and_then(|c| camera.viewport_to_world(eye, c).ok()) else {
+        return;
+    };
+    let hero = paragon_script::controlled(&world.0);
+    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, ray, hero, &scene, &creatures);
+    if let Some(object) = hit {
+        // A party member is selected (Party::Select, Shift adding); any other creature is marked.
+        let add = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+        // Only a party member: `Party::Select` (0x00639E50, reached from 0x0070C0B0 with the cursor's object) tests no
+        // more than +0x7F9 and life, and +0x7F9 is 1 from the constructor (0x006BA402) for every creature, so a hostile
+        // clicked would become the controlled creature (seen: a genlock controlled, then destroyed, and the party
+        // deaf to orders). What keeps the engine's select to the party (the binding's condition, or the hover value
+        // 0x0070F270 gives for a hostile) is not read: inferred (#169).
+        let member = paragon_script::members_in_order(&world.0).contains(&object);
+        if member && paragon_script::select(&mut world.0, object, add) {
+            taken.0 = true;
+            return;
+        }
+        // A hostile one (`SelectHostileUnderCursorMessage` 0x00712DE0, bound under the cursor over a hostile, 0x00710120):
+        // each selected member's attack target (its combat data's +4) becomes it, which an AutoTarget ability then uses
+        // (aim.rs). Its primary action sent for each member that 0x00710B60 answers is not read, not ported.
+        if paragon_script::hostile_to(&world.0, hero, object) {
+            for member in paragon_script::selection(&world.0) {
+                if let Some(o) = world.0.get_mut(member) {
+                    o.creature.attack_target = Some(object);
+                }
+            }
+        }
+        selected.0 = Some(object);
+        taken.0 = true;
+        info!("selected {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
+    }
+}
+
+/// The select button's double-click on a party member (two presses within 200 ms, 0x0088028F, the second a "double-click"
+/// event): `CenterOnObjectUnderCursorMessage` (`GameModeExplore::HandleMessage` 0x0070C100, bound under the cursor over a
+/// party member or a portrait) selects it (`CCParty::Select(id, 0)`) and snaps the camera to it
+/// (`CameraControllerExplore::SnapToTarget` 0x0076FCE0: the focus on the target, the pan zeroed by 0x0076EC00, no ease).
+/// INFERRED (#169): the member is the one the first click selected (the second press's pick passes over the controlled
+/// creature, as the pick does, so the press is taken as the double-click when the first click changed control).
+fn double_click(
+    gui: Res<GuiTaken>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    buttons: Res<crate::input::controls::MouseButtons>,
+    time: Res<Time<Real>>,
+    world: Res<ScriptWorld>,
+    mut game: ResMut<crate::input::camera::GameCamera>,
+    mut last: Local<(f64, u32)>,
+    aiming: Res<crate::input::aim::AbilityTargeting>,
+) {
+    if gui.0 || !mouse.just_pressed(buttons.select) || aiming.aiming() {
+        return;
+    }
+    let now = time.elapsed_secs_f64();
+    let controlled = paragon_script::controlled(&world.0);
+    let (at, before) = std::mem::replace(&mut *last, (now, controlled));
+    if now - at < DOUBLE_CLICK
+        && before != controlled
+        && paragon_script::members_in_order(&world.0).contains(&controlled)
+    {
+        game.snap();
+        *last = (f64::NEG_INFINITY, controlled);
+    }
+}
+
+/// Two presses of a button within this are a double-click (0x0088028F: 200 ms).
+const DOUBLE_CLICK: f64 = 0.2;
+
+/// `ActivateQuickslot1..10` (1 to 0 by default; keymap.rs): the quickbar's abilities used. The engine sends
+/// `InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose movie
+/// function presses the slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends
+/// `PerformAbilityMessage` as a click on the slot does: aim.rs `perform_ability`. In the explore and combat modes
+/// (`Input::RegisterInputMessages` 0x006DC900).
+#[allow(clippy::too_many_arguments)]
+fn quickbar_keys(
+    input: crate::input::keymap::Inputs,
+    install: Res<crate::world::level::Install>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    casts: Query<(&ScriptObject, &crate::scripting::Casting)>,
+    mut world: ResMut<ScriptWorld>,
+    mut targeting: ResMut<crate::input::aim::AbilityTargeting>,
+) {
+    if !crate::input::keymap::in_play(&world.0) {
+        return;
+    }
+    let Some(slot) = (1..=10).position(|n| input.pressed(&format!("ActivateQuickslot{n}"))) else {
+        return;
+    };
+    let Some(talks) = talks else { return };
+    // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
+    let caster = paragon_script::controlled(&world.0);
+    let conjuring = crate::scripting::conjuring_of(&casts, caster);
+    let Some(s) = quickbar(&install.0, &talks, &world)
+        .into_iter()
+        .find(|s| s.slot == slot as i32)
+    else {
+        return;
+    };
+    crate::input::aim::perform_ability(
+        &mut world,
+        &install.0,
+        Some(&talks),
+        &mut targeting,
+        s.ability,
+        caster,
+        s.item,
+        conjuring,
+    );
+}
+
+/// The player's order for `caster` to use an ability (`Orders::UseAbility` 0x007F6690, from `GameModeExplore::UseAbility`
+/// 0x00711680; its branches for a mode switched on and for `ProcessWithEvent` are not here, as before): USE_ABILITY with int 0 the ability, object 0 the target (`OBJECT_INVALID` for a point) and vector 0 the
+/// point, queued as the player's (`QueuePlayerCommand` 0x0073D060, FLAG_PLAYER) after commands.gda's add behaviour (hard
+/// behind anything else, soft behind another ability).
+pub fn order_ability(world: &mut ScriptWorld, ability: i32, caster: u32, target: u32, point: Option<[f32; 3]>) {
+    // Nothing for a caster gone or dead (its slot 0x1D0 answering 1; INFERRED that 1 is death, as glow.rs takes it).
+    if world.0.get(caster).is_none() || world.0.creature_dead(caster) {
+        info!("ability {ability}: nobody to use it");
+        return;
+    }
+    info!(
+        "use ability {ability} at {}",
+        world
+            .0
+            .get(target)
+            .map_or_else(|| format!("{point:?}"), |o| o.tag.clone())
+    );
+    // The player's order (Orders::UseAbility 0x007F6690 to QueuePlayerCommand 0x0073D060, which marks it the player's:
+    // FLAG_PLAYER) goes to the back of the queue after the add behaviour's clear (QueueCommand 0x0073CD10 with the
+    // override -1: commands.gda's row 25, AddBehavior 2, AddBehaviorSelf 1), which takes off the Wait the party's AI
+    // gives an idle controlled creature (AI_SetPartyAllowedToAttack); the AI holds off while the queue is not empty.
+    let area = world.0.get(caster).map_or(paragon_script::OBJECT_INVALID, |o| o.area);
+    let order = paragon_script::CommandData {
+        kind: paragon_script::USE_ABILITY,
+        ints: vec![ability],
+        floats: vec![-1.0],
+        objects: vec![target],
+        strings: vec![String::new()],
+        location: point.map(|position| paragon_script::Location {
+            area,
+            position,
+            ..paragon_script::Location::default()
+        }),
+        ..paragon_script::CommandData::default()
+    };
+    paragon_script::queue_player_command(&mut world.0, caster, order);
+}
+
+#[allow(clippy::type_complexity)]
+fn update(
+    world: Res<ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    selected: Res<Selected>,
+    mut highest: Local<HashMap<(u32, i32), f32>>,
+    mut texts: ParamSet<(
+        Query<&mut Text, With<HudText>>,
+        Query<&mut Text, With<QuickbarText>>,
+        Query<&mut Text, With<TargetText>>,
+    )>,
+    mut bars: Query<(&Bar, &mut Node)>,
+) {
+    let w = &world.0;
+    let hero_id = w.hero();
+    let Some(hero) = w.get(hero_id) else { return };
+    // A bar's fill: the current value over the highest seen (a stand-in for the total).
+    let mut fill = |id: u32, o: &paragon_script::Object, property: i32| -> (f32, f32) {
+        let now = value(o, property, 3).unwrap_or(0.0);
+        let top = highest.entry((id, property)).or_insert(now);
+        *top = top.max(now);
+        (now, if *top > 0.0 { now / *top } else { 0.0 })
+    };
+    let (health, health_fill) = fill(hero_id, hero, 7);
+    let (mana, mana_fill) = fill(hero_id, hero, 8);
+    let name = hero.strings.get("name").cloned().unwrap_or_else(|| "Hero".into());
+    let target = selected.0.and_then(|t| w.get(t).map(|o| (t, o)));
+    let target_fill = target.map(|(t, o)| fill(t, o, 7));
+    if let Ok(mut text) = texts.p0().single_mut() {
+        let shown = format!("{name}   {health:.0} health   {mana:.0} mana");
+        if text.0 != shown {
+            text.0 = shown;
+        }
+    }
+    if let Some(talks) = talks
+        && let Ok(mut text) = texts.p1().single_mut()
+    {
+        let shown = quickbar(&install.0, &talks, &world)
+            .iter()
+            .filter(|s| s.slot < 10)
+            .map(|s| format!("{} {}", (s.slot + 1) % 10, s.name))
+            .collect::<Vec<_>>()
+            .join("    ");
+        if text.0 != shown {
+            text.0 = shown;
+        }
+    }
+    if let Ok(mut text) = texts.p2().single_mut() {
+        let shown = match target {
+            Some((id, o)) if world.0.creature_dead(id) => format!("{} (dead)", o.tag),
+            Some((_, o)) => o.tag.clone(),
+            None => String::new(),
+        };
+        if text.0 != shown {
+            text.0 = shown;
+        }
+    }
+    for (kind, mut node) in &mut bars {
+        let f = match kind {
+            Bar::Health => health_fill,
+            Bar::Mana => mana_fill,
+            Bar::Target => target_fill.map_or(0.0, |(_, f)| f),
+        };
+        let width = Val::Percent((f * 100.0).clamp(0.0, 100.0));
+        if node.width != width {
+            node.width = width;
+        }
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    /// A selection of a creature gone from the world is dropped before anything acts on it.
+    #[test]
+    fn a_selection_of_a_creature_gone_is_dropped() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .insert_resource(Selected(Some(987_654)))
+            .add_systems(Update, drop_stale_selection);
+        app.update();
+        assert_eq!(app.world().resource::<Selected>().0, None);
+    }
+}

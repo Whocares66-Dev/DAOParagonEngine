@@ -1,0 +1,4020 @@
+//! The game's own interface, played (issue #19, the Ruffle experiment): the install's Flash movies drawn over the frame,
+//! with the engine's side of them. Built with the `gui` feature; `PARAGON_GUI=<movie>[,<movie>...]` plays those
+//! (`mainmenu`, `quickbar`, `conversation`, ...), `hud` the quickbar, the portraits and the minimap, which then take
+//! the place of the placeholder in hud.rs.
+//!
+//! A movie is Scaleform's `.gfx` (Flash 8, ActionScript 2) made a plain SWF (paragon-gui's `gfx`: its pictures cut from
+//! the install's atlases) and played by Ruffle on Bevy's own GPU device. On the vanilla path the movies are drawn in turn
+//! over the game's frame, after its effects and grade, as the engine draws them into its back buffer (#179, paragon-gui's
+//! layers.rs), so their blend modes act on the scene; else each into a texture of Ruffle's, which a render-world system
+//! copies into the image a UI node shows. The window's pointer is the movie's, in pixels, and the movie is given
+//! the window's size (NoScale, centred, as the engine does: `Stage.width` is the window's).
+//!
+//! The engine's side: the movie's `fscommand`s and `ExternalInterface` calls read the data tree (gui_tree.rs: the party,
+//! the quickbar), and the token observers it queues are served every frame as the engine serves them
+//! (`Gui::pump_tokens`), so the bars, the names and the slots show live values. `img://` pictures are served from the
+//! install's atlases and textures, the game's missing-texture picture for a name not found.
+
+use crate::conversation::dialogue::Talks;
+use crate::scripting::ScriptWorld;
+use crate::ui::hud::GuiTaken;
+use crate::ui::tree::{Member, Screen, Slot, Tree};
+use crate::world::level::Install;
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::core_pipeline::upscaling::upscaling;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::prelude::*;
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::renderer::{RenderAdapter, RenderContext, RenderDevice, RenderInstance, RenderQueue, ViewQuery};
+use bevy::render::texture::GpuImage;
+use bevy::render::view::ViewTarget;
+use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
+use bevy::window::PrimaryWindow;
+use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Store};
+use paragon_gui::atlas::Atlases;
+use paragon_gui::gfx;
+use paragon_gui::layers::Layers;
+use paragon_gui::player::{Control, Device, ExternalValue, Gui, Host, InitValue, Reply};
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
+
+/// What the render world and the main world share.
+#[derive(Resource, Clone, Default)]
+struct Shared(Arc<SharedInner>);
+
+#[derive(Default)]
+struct SharedInner {
+    /// Bevy's GPU, taken from the render world once it exists.
+    device: Mutex<Option<Device>>,
+    /// Each movie's frame (Ruffle's texture) and the image it is copied to, when the movies are not drawn over the frame.
+    frames: Mutex<Vec<Option<(paragon_gui::player::wgpu::Texture, AssetId<Image>)>>>,
+    /// The movies drawn over the game's frame (#179).
+    layers: Layers,
+}
+
+/// Whether the movies are drawn over the frame (the vanilla path, #179): the movies' own nodes then show nothing.
+#[derive(Resource, Default)]
+pub(crate) struct InterfaceFrame {
+    pub(crate) on: bool,
+}
+
+/// What the movies asked the engine for that nothing answers, kept for the log and the remote control.
+#[derive(Resource, Default)]
+pub struct GuiCalls(pub Arc<Mutex<Vec<String>>>);
+
+/// The messages the movies send the engine (`SendMessage GameModeController.PerformAbility ...`), taken by `actions`.
+#[derive(Resource, Default, Clone)]
+struct Messages(Arc<Mutex<Vec<String>>>);
+
+/// What the remote control gives the movies in place of a person at the window (paragon/gui).
+#[derive(Resource, Default)]
+pub struct GuiInput {
+    pub cursor: Option<(f64, f64)>,
+    /// The remote control's last left press, for what the world takes of it (the party picker's scene).
+    pub last_press: Option<(f64, f64)>,
+    events: Vec<RemoteEvent>,
+}
+
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
+enum RemoteEvent {
+    Button(u8, bool),
+    Wheel(f32),
+    Text(String),
+}
+
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
+impl GuiInput {
+    /// A test's pointer move, press, release or wheel notch.
+    /// A test's typing: the text, as keys.
+    pub fn type_text(&mut self, text: &str) {
+        self.events.push(RemoteEvent::Text(text.to_owned()));
+    }
+
+    pub fn push(&mut self, action: &str, x: f64, y: f64, button: u8, amount: f32) -> Result<(), String> {
+        self.cursor = Some((x, y));
+        match action {
+            "move" => {}
+            "press" => {
+                if button == 0 {
+                    self.last_press = Some((x, y));
+                }
+                self.events.push(RemoteEvent::Button(button, true));
+            }
+            "release" => self.events.push(RemoteEvent::Button(button, false)),
+            "wheel" => self.events.push(RemoteEvent::Wheel(amount)),
+            // A double click in one frame (a test's calls a frame each can be further apart than a double click's 0.4 s).
+            "double" => {
+                for down in [true, false, true, false] {
+                    self.events.push(RemoteEvent::Button(button, down));
+                }
+            }
+            "type" => {}
+            other => return Err(format!("no gui action {other}")),
+        }
+        Ok(())
+    }
+}
+
+/// The data tree, shared with the movies' hooks.
+#[derive(Resource, Clone, Default)]
+pub(crate) struct SharedTree(pub(crate) Arc<Mutex<Tree>>);
+
+pub struct GuiPlugin(pub Vec<String>);
+
+/// A movie made plain SWF, or why it could not be.
+type Converted = Result<Arc<Vec<u8>>, String>;
+
+/// Each movie made plain SWF once a run (issue #93: every open converted it again, about 0.15 s a movie and 6 s for the
+/// crafting screen's, #216, on the main thread), by its file name. The conversion is a function of the install's files
+/// alone (the movie and the atlases' pictures its tags name), so the copy is the same as a conversion at the open.
+static CONVERTED: std::sync::LazyLock<Mutex<std::collections::HashMap<String, Arc<std::sync::OnceLock<Converted>>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The atlases' lists, read once a run.
+static ATLASES: std::sync::OnceLock<Atlases> = std::sync::OnceLock::new();
+
+fn atlases(index: &Arc<daolib_sys::Index>) -> &'static Atlases {
+    ATLASES.get_or_init(|| Atlases::new(index.clone()))
+}
+
+/// The movie `file` (`quickbar.gfx`) as plain SWF, converted the first time it is asked for; a second asker while it is
+/// being converted waits for that conversion.
+fn converted(index: &Arc<daolib_sys::Index>, file: &str) -> Converted {
+    let cell = CONVERTED
+        .lock()
+        .unwrap()
+        .entry(file.to_ascii_lowercase())
+        .or_default()
+        .clone();
+    cell.get_or_init(|| {
+        let _phase = daolib_sys::profile::phase("gui to_swf");
+        let mut at = atlases(index).fresh();
+        let bytes = index.read(file).map_err(|e| e.to_string())?;
+        let (swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
+        info!(
+            "gui: {file}: {} tags, {}/{} pictures from the atlases, {} missing",
+            report.tags,
+            report.resolved,
+            report.external,
+            report.missing.len()
+        );
+        Ok(Arc::new(swf))
+    })
+    .clone()
+}
+
+/// The movies played converted ahead, in their order, on a thread of their own while the first area loads, so that the
+/// first frames and the screens' first opens find them made.
+fn convert_ahead(index: Arc<daolib_sys::Index>, movies: Vec<String>) {
+    let spawned = std::thread::Builder::new()
+        .name("gui movies converted ahead".into())
+        .spawn(move || {
+            for movie in movies {
+                let _ = daolib_sys::profile::on_pool(|| converted(&index, &format!("{movie}.gfx")));
+            }
+        });
+    if let Err(e) = spawned {
+        warn!("gui: the movies are converted as they open: {e}");
+    }
+}
+
+impl Plugin for GuiPlugin {
+    fn build(&self, app: &mut App) {
+        let shared = Shared::default();
+        shared.0.frames.lock().unwrap().resize(self.0.len(), None);
+        if let Some(install) = app.world().get_resource::<crate::world::level::Install>() {
+            convert_ahead(install.0.clone(), self.0.clone());
+        }
+        app.init_non_send::<Movies>()
+            .insert_resource(shared.clone())
+            .insert_resource(MovieNames(self.0.clone()))
+            .init_resource::<GuiCalls>()
+            .init_resource::<Messages>()
+            .init_resource::<crate::audio::gamesound::InterfaceSounds>()
+            .init_resource::<GuiInput>()
+            .init_resource::<SharedTree>()
+            // drive's Shares and the movies' names read the portraits' registry whatever movies are played; the
+            // portrait plugin, added only with the portraits movie, fills them (PARAGON_GUI=mainmenu alone panicked).
+            .init_resource::<crate::ui::portrait::Registered>()
+            .init_resource::<crate::ui::portrait::PortraitNames>()
+            .add_systems(Startup, spawn_nodes)
+            .add_systems(
+                Update,
+                (
+                    crate::ui::approval::refresh,
+                    crate::ui::tutorials::refresh,
+                    crate::ui::tactics::sync,
+                    refresh_tree,
+                    over_frame,
+                    drive.before(crate::ui::hud::pick),
+                    crate::ui::party::pointer.before(crate::ui::hud::pick),
+                )
+                    .chain(),
+            )
+            .init_resource::<TalkAsked>()
+            .init_resource::<CharGenState>()
+            .init_resource::<crate::ui::stage::Stage>()
+            .add_plugins(crate::ui::picker_stage::PickerStagePlugin)
+            .init_resource::<crate::ui::saves::SaveJob>()
+            .init_resource::<crate::ui::saves::PendingShot>()
+            .add_systems(
+                Update,
+                (
+                    crate::ui::saves::menu_shot,
+                    crate::ui::journal::journal_view,
+                    crate::ui::map::map_view,
+                    crate::ui::map::script_open,
+                    crate::ui::map::travel,
+                    crate::ui::options_menu::apply,
+                    crate::ui::credits::pregame,
+                    crate::ui::credits::show,
+                )
+                    .chain(),
+            )
+            // A save or a load needs the whole world; it runs where an area transition does (transition.rs), after the frame.
+            .add_systems(Last, crate::ui::saves::run_jobs)
+            .add_systems(
+                Update,
+                (
+                    screen_keys,
+                    levelup_chains,
+                    crate::ui::popup::show,
+                    crate::ui::store::open,
+                    crate::ui::chanters::open,
+                    (
+                        crate::ui::crafting::open,
+                        crate::ui::upgrade::open,
+                        crate::ui::fademap::open,
+                        crate::ui::army::sync,
+                    )
+                        .chain(),
+                    crate::ui::party::open,
+                    crate::ui::party::keys,
+                    crate::ui::party::hold,
+                    crate::ui::death::tell,
+                    actions,
+                    appearance_head,
+                    portrait_talk,
+                    screens,
+                    scene_events,
+                    book_blur,
+                    screen_pause,
+                    saving_scene,
+                    quit_asked,
+                    front_end,
+                )
+                    .chain(),
+            );
+        // Where the front end starts: the start menu if it is played, else creation if that is, else the game.
+        let front = if self.0.iter().any(|m| m == "startmenu2") {
+            0
+        } else {
+            u8::from(!self.0.iter().any(|m| m == "chargen")) + 1
+        };
+        {
+            let mut tree = app.world().resource::<SharedTree>().0.lock().unwrap();
+            tree.front_end = front;
+            tree.map_movie = self.0.iter().any(|m| m == "worldmap");
+        }
+        if self.0.iter().any(|m| m == "load_town" || m == "load_light") {
+            app.init_resource::<crate::ui::loadscreen::LoadScreen>()
+                .world_mut()
+                .resource_mut::<crate::ui::loadscreen::LoadScreen>()
+                .movie = true;
+        }
+        if self.0.iter().any(|m| m == "portraits") {
+            app.add_plugins(crate::ui::portrait::PortraitPlugin);
+        }
+        if self.0.iter().any(|m| m == "inventory" || m == "characterrecord") {
+            app.add_plugins(crate::ui::paperdoll::PaperdollPlugin);
+        }
+        if self.0.iter().any(|m| m == "chargen") {
+            app.add_plugins(crate::ui::stage::StagePlugin);
+        }
+        if self.0.iter().any(|m| m == "quickbar") {
+            app.insert_resource(crate::ui::hud::RealHud);
+        }
+        if self.0.iter().any(|m| m == "conversation") {
+            app.insert_resource(crate::conversation::dialogue::RealConversation);
+        }
+        if self.0.iter().any(|m| m == "savescreen") {
+            app.init_resource::<crate::save::saving::Saving>()
+                .world_mut()
+                .resource_mut::<crate::save::saving::Saving>()
+                .movie = true;
+        }
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render
+                .insert_resource(shared)
+                .add_systems(ExtractSchedule, (share_device, extract_layers))
+                .add_systems(
+                    Render,
+                    (
+                        copy_frames
+                            .after(RenderSystems::PrepareAssets)
+                            .in_set(RenderSystems::Queue),
+                        finish_layers.in_set(RenderSystems::Cleanup),
+                    ),
+                )
+                // After the vanilla view's frame effects and grade, before the frame goes to the window.
+                .add_systems(
+                    Core3d,
+                    interface_over_frame.after(Core3dSystems::PostProcess).before(upscaling),
+                );
+        }
+    }
+}
+
+#[derive(Resource)]
+pub(crate) struct MovieNames(Vec<String>);
+
+/// In the render world: Bevy's GPU handles, once, for the main world's players.
+fn share_device(
+    shared: Res<Shared>,
+    device: Option<Res<RenderDevice>>,
+    queue: Option<Res<RenderQueue>>,
+    adapter: Option<Res<RenderAdapter>>,
+    instance: Option<Res<RenderInstance>>,
+) {
+    let mut slot = shared.0.device.lock().unwrap();
+    if slot.is_some() {
+        return;
+    }
+    if let (Some(device), Some(queue), Some(adapter), Some(instance)) = (device, queue, adapter, instance) {
+        *slot = Some(Device {
+            instance: (**instance).clone(),
+            adapter: (**adapter).clone(),
+            device: device.wgpu_device().clone(),
+            queue: (**queue).clone(),
+        });
+    }
+}
+
+/// In the render world: each movie's frame into the image of its UI node (the formats differ only by sRGB).
+fn copy_frames(
+    shared: Res<Shared>,
+    images: Res<RenderAssets<GpuImage>>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+) {
+    let frames = shared.0.frames.lock().unwrap().clone();
+    let mut encoder = None;
+    for (source, id) in frames.into_iter().flatten() {
+        let Some(target) = images.get(id) else { continue };
+        let size = source.size();
+        if target.texture.size() != size {
+            continue;
+        }
+        encoder
+            .get_or_insert_with(|| device.create_command_encoder(&Default::default()))
+            .copy_texture_to_texture(source.as_image_copy(), target.texture.as_image_copy(), size);
+    }
+    if let Some(encoder) = encoder {
+        queue.submit([encoder.finish()]);
+    }
+}
+
+/// At extraction: the movies' frames recorded this frame, for the render world (layers.rs).
+fn extract_layers(shared: Res<Shared>) {
+    shared.0.layers.extract();
+}
+
+/// After the frame is submitted: the movies' frames handed on are done, their staging belts free again.
+fn finish_layers(shared: Res<Shared>) {
+    shared.0.layers.finish_frame();
+}
+
+/// Whether the movies are drawn over the game's frame this frame (#179): with the vanilla path's view up, whose frame is
+/// the game's 8-bit gamma back buffer (gamma.rs). Else (the enhanced path, or no view) each movie is laid over the frame
+/// by its node.
+fn over_frame(
+    shared: Res<Shared>,
+    views: Query<&Camera, With<crate::render::frame::GameFrameEffects>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    load: Option<ResMut<crate::ui::loadscreen::LoadScreen>>,
+    mut frame: ResMut<InterfaceFrame>,
+    mut nodes: Query<&mut ImageNode, With<MovieNode>>,
+) {
+    let Some(device) = shared.0.device.lock().unwrap().clone() else {
+        return;
+    };
+    let Ok(window) = windows.single() else { return };
+    let size = (window.physical_width(), window.physical_height());
+    let on = views.iter().any(|camera| camera.is_active);
+    let blank = load.as_ref().is_some_and(|l| l.world_hidden());
+    if let Some(mut load) = load
+        && load.over_frame != on
+    {
+        load.over_frame = on;
+    }
+    shared.0.layers.set(on, blank, &device.device, size);
+    if frame.on != on {
+        frame.on = on;
+        for mut node in &mut nodes {
+            node.color = if on { Color::NONE } else { Color::WHITE };
+        }
+    }
+}
+
+/// In the vanilla view, after its frame effects and grade: the movies drawn over the frame, in their order, as the
+/// engine's GUI pass draws each movie's view into the back buffer (paragon-gui's layers.rs). The frame is copied into the
+/// movies' picture (black while a loading screen keeps the world from being drawn), their command buffers follow, and the
+/// picture is copied back into the frame, which Bevy's last blit then takes to the window as it is.
+fn interface_over_frame(
+    view: ViewQuery<&ViewTarget, With<crate::render::frame::GameFrameEffects>>,
+    shared: Res<Shared>,
+    mut ctx: RenderContext,
+) {
+    use paragon_gui::player::wgpu;
+    let target = view.into_inner();
+    let Some(over) = shared.0.layers.take() else { return };
+    let frame: &wgpu::Texture = target.main_texture();
+    let size = frame.size();
+    if over.picture.size() != size || frame.format() != wgpu::TextureFormat::Rgba8Unorm {
+        return;
+    }
+    let encoder = ctx.command_encoder();
+    if over.blank {
+        let view = over.picture.create_view(&Default::default());
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("paragon interface: black under the loading screen"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+    } else {
+        encoder.copy_texture_to_texture(frame.as_image_copy(), over.picture.as_image_copy(), size);
+    }
+    for (_, buffer) in over.buffers {
+        ctx.add_command_buffer(buffer);
+    }
+    let encoder = ctx.command_encoder();
+    encoder.copy_texture_to_texture(over.picture.as_image_copy(), frame.as_image_copy(), size);
+}
+
+/// A movie's picture: a texture of the window's size with no bytes of its own, which wgpu clears to zero (transparent
+/// black) before its first use; the movie's frames are copied into it on the GPU. One filled on the CPU was 8 MB a movie
+/// at 1920 by 1080, 33 movies made and uploaded at every start (issue #93).
+fn blank_image(size: (u32, u32)) -> Image {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width: size.0,
+            height: size.1,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        TextureFormat::Rgba8UnormSrgb,
+        bevy::asset::RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    image
+}
+
+/// The node a movie's picture is on.
+#[derive(Component)]
+pub(crate) struct MovieNode(pub(crate) String);
+
+/// Movies that are up only while the engine has their screen open (a scene shown, hidden again): the inventory's, for the
+/// loot panel, while a container is.
+fn screen_open(name: &str, tree: &Tree) -> bool {
+    if tree.interface_hidden && MAIN_INTERFACE.contains(&name) {
+        return false;
+    }
+    match name {
+        "inventory" => tree.front_end == 2 && (tree.container.is_some() || tree.screen == Screen::Inventory),
+        "characterrecord" => tree.front_end == 2 && tree.screen == Screen::CharacterRecord,
+        "levelup" => tree.front_end == 2 && tree.screen == Screen::LevelUp,
+        "store" => tree.front_end == 2 && tree.screen == Screen::Store,
+        "partypicker" => tree.front_end == 2 && tree.screen == Screen::PartyPicker,
+        "chanters" => tree.front_end == 2 && tree.screen == Screen::Chanters,
+        "tactics" => tree.front_end == 2 && tree.screen == Screen::Tactics,
+        "crafting" => tree.front_end == 2 && tree.screen == Screen::Crafting,
+        "abilities" => tree.front_end == 2 && tree.abilities_up(),
+        "itemexamine" => tree.front_end == 2 && tree.up(Screen::ItemExamine),
+        "itemupgrade" => tree.front_end == 2 && tree.up(Screen::ItemUpgrade),
+        "fademap" => tree.front_end == 2 && tree.up(Screen::FadeMap),
+        // Pushed over the start menu by the pregame mode's enter or the menu's Credits (gui_credits.rs).
+        "credits" => tree.front_end == 0 && tree.up(Screen::Credits),
+        // GameModeDead's scene, up while the mode lasts.
+        "deathscreen" => tree.front_end == 2 && tree.game_mode == crate::ui::death::DEAD,
+        // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
+        "saveload" | "optionsmenu" => matches!(tree.front_end, 0 | 2) && tree.up(screen_of(name)),
+        "mainmenu" | "journal" | "map" | "worldmap" => tree.front_end == 2 && tree.up(screen_of(name)),
+        "bookfront" => tree.book_up(),
+        // After the start-up movies (video.rs).
+        "startmenu2" => tree.front_end == 0 && !tree.movie_playing,
+        "chargen" => tree.front_end == 1,
+        // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
+        // and the HUD's scenes are not shown then. A script's cutscene shows the Conversation scene, not the Cutscene one
+        // (0x05, cutscene.gfx): GameModeCutscene's enter calls the GUI's slot 0x88 (0x00692BE7), which is
+        // `ShowScene(4)` (0x00610860), and its leave slot 0x8C, `HideScene(4)` (0x00610870); seen in play (Eluvian's `gui`
+        // in a script's cutscene lists Conversation, id 4, and no Cutscene). The movie's subtitle is the cut's line
+        // (`Cutscene.SubtitleText`, Conversation.as's observer).
+        "conversation" => matches!(tree.game_mode, 4 | 5) && !tree.conversation.as_ref().is_some_and(|c| c.slideshow),
+        // BeginSlideshow's conversation shows the Slideshow scene (0x30) in its place (dialogue mode's enter 0x006913E0:
+        // the force byte +0x20D takes GUI slot 0x90, 0x00610880 = ShowScene(0x30)); the movie reads the line
+        // (`Conversation.NPCLine`) and its picture (`Conversation.Picture`).
+        "slideshow" => tree.game_mode == 4 && tree.conversation.as_ref().is_some_and(|c| c.slideshow),
+        // The loading screen's scene, over the rest while the area is built (loadscreen.rs).
+        "load_town" => tree.loading_up && !tree.loading_light && !tree.loading_map,
+        "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
+        // The Saving scene, from the save's mode's enter until its movie's outro has ended (saving.rs).
+        "savescreen" => tree.saving_up,
+        // (The Escape menu has the world to itself: the game hides the HUD under it.)
+        // (Nor in the party picker, whose own portraits are at the bottom.)
+        // The alerts (an approval's change among them) are shown in a conversation too, where most approval changes are
+        // made; not over the start menu or creation.
+        // In GM_DEAD the death screen has the frame to itself: seen in play (Eluvian's `gui` in the mode lists Tooltips,
+        // PopupLayer and DeathScreen alone; which call takes the HUD's scenes down was not read, #155).
+        "notifications" => {
+            tree.front_end == 2 && !tree.up(Screen::MainMenu) && tree.game_mode != crate::ui::death::DEAD
+        }
+        "quickbar" | "portraits" | "minimap" | "navbar" => {
+            !matches!(tree.game_mode, 4 | 5 | 12 | crate::ui::death::DEAD)
+                && tree.front_end == 2
+                && !tree.up(Screen::MainMenu)
+        }
+        "floatylayer" | "armycontrol" => tree.game_mode != crate::ui::death::DEAD,
+        _ => true,
+    }
+}
+
+/// The scenes `ToggleMainInterfaceMessage` takes down and puts back (`DragonAgeGUISystem::HandleMessage` 0x00606720:
+/// with +0x1F8 clear `ShowHud` 0x00606CA0 shows 0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29 and 0x2C by slot 0x34, ShowScene;
+/// else `HideHud` 0x00606D50 hides them by slot 0x3C, HideScene, after its slot 0xA4, not read).
+const MAIN_INTERFACE: [&str; 7] = [
+    "floatylayer",
+    "navbar",
+    "armycontrol",
+    "minimap",
+    "portraits",
+    "quickbar",
+    "notifications",
+];
+
+/// The world behind a full-screen screen blurred and desaturated (da_blurdesaturate, switched on by the scene's book-frame
+/// bit): in over 0.25 s, out over 1 s (lib-agent-2).
+fn book_blur(
+    tree: Res<SharedTree>,
+    time: Res<Time<Real>>,
+    mut amount: Local<f32>,
+    mut cameras: Query<&mut crate::render::frame::GameFrameEffects>,
+) {
+    let up = tree.0.lock().unwrap().book_up();
+    let step = time.delta_secs() / if up { 0.25 } else { 1.0 };
+    *amount = if up {
+        (*amount + step).min(1.0)
+    } else {
+        (*amount - step).max(0.0)
+    };
+    for mut effects in &mut cameras {
+        if effects.book.x != *amount {
+            effects.book.x = *amount;
+        }
+    }
+}
+
+fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)>) {
+    let tree = tree.0.lock().unwrap();
+    for (node, mut visibility) in &mut nodes {
+        let want = if screen_open(&node.0, &tree) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != want {
+            *visibility = want;
+        }
+    }
+}
+
+/// The scenes up in the game, by script.ldf's `GUI_*` id, each with whether it is the inventory as a container's view: the
+/// full-screen screens, the loot panel (the inventory's scene, 8), the death screen (19) and the conversation (4). (The
+/// HUD's scenes and the loading screens are not counted.)
+fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
+    if tree.front_end != 2 {
+        return Vec::new();
+    }
+    let id = |s: Screen| match s {
+        Screen::None => -1,
+        Screen::CharacterRecord => 0,
+        Screen::Inventory => 8,
+        Screen::Journal => 9,
+        Screen::Map => 15,
+        Screen::WorldMap => 16,
+        Screen::Options => 17,
+        Screen::MainMenu => 20,
+        Screen::SaveLoad => 21,
+        Screen::Chanters => 22,
+        Screen::Tactics => 23,
+        Screen::Crafting => 38,
+        Screen::Credits => crate::ui::credits::CREDITS_SCENE,
+        Screen::PartyPicker => 27,
+        Screen::Store => 32,
+        Screen::LevelUp => 46,
+        Screen::Skills | Screen::SpellsTalents => crate::ui::abilities::scene_id(s),
+        Screen::ItemExamine => crate::ui::examine::SCENE,
+        Screen::ItemUpgrade => crate::ui::upgrade::SCENE,
+        Screen::FadeMap => crate::ui::fademap::SCENE,
+    };
+    let mut up: Vec<(i32, bool)> = std::iter::once(tree.screen)
+        .chain(tree.pushed.iter().copied())
+        .map(|s| (id(s), false))
+        .filter(|&(i, _)| i >= 0)
+        .collect();
+    if tree.container.is_some() && tree.screen != Screen::Inventory {
+        up.push((8, true));
+    }
+    if tree.game_mode == crate::ui::death::DEAD {
+        up.push((19, false));
+    }
+    if matches!(tree.game_mode, 4 | 5) {
+        let slideshow = tree.conversation.as_ref().is_some_and(|c| c.slideshow);
+        up.push((if slideshow { 0x30 } else { 4 }, false));
+    }
+    up
+}
+
+/// The engine's ShowScene and its hide, told to the scripts: a scene that has come up raises EVENT_TYPE_GUI_OPENED (and the
+/// inventory's, the level-up's and the tactics' their training events; paragon_script::gui_opened), a scene gone lets go of
+/// its shown flag (gui_closed). The rules' `gui_shown` is the one record of what is up as the scripts know it.
+fn scene_events(
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Res<Talks>,
+) {
+    let up = scenes_up(&tree.0.lock().unwrap());
+    let gone: Vec<i32> = world
+        .0
+        .interface
+        .gui_shown
+        .iter()
+        .copied()
+        .filter(|s| !up.iter().any(|&(u, _)| u == *s))
+        .collect();
+    for scene in gone {
+        paragon_script::gui_closed(&mut world.0, scene);
+        debug!("gui: scene {scene} hidden");
+    }
+    for (scene, container) in up {
+        if world.0.interface.gui_shown.contains(&scene) {
+            continue;
+        }
+        crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+            paragon_script::gui_opened(f, scene, container)
+        });
+        info!("gui: scene {scene} shown (GUI_OPENED)");
+    }
+}
+
+/// One movie: its player (once the GPU is there), the picture its node shows.
+struct Movie {
+    name: String,
+    image: Handle<Image>,
+    gui: Option<Gui>,
+    size: (u32, u32),
+    /// The movie's own stage size, which its layout code is told (`_root.OriginalStageWidth`).
+    own: (u32, u32),
+    elapsed: f32,
+    started: bool,
+    /// The last press of each button: when (the movie's clock), where; and whether the press under way was a double click.
+    last_press: [Option<(f32, (f64, f64))>; 3],
+    double: [bool; 3],
+    /// The buttons this movie was sent the press of and not yet the release (see `drive`: the release is the movie's whatever
+    /// the pointer does meanwhile, as the manager's capture movie gets it, 0x00512340).
+    held: [bool; 3],
+    /// The conversation line's voice was over and the movie told.
+    line_done: bool,
+    /// The book under the inventory's pages: when it was asked for, and whether it has begun.
+    book: Option<f32>,
+    book_begun: bool,
+    /// The paperdoll's frame art has been hidden (see `PAPERDOLL_ART`).
+    art_hidden: bool,
+    /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui_paperdoll.rs).
+    picture_bound: bool,
+    /// The loading screen's Outro has been played.
+    outro_played: bool,
+    /// Where the pointer was when the movie was made, until it moves: the movie is not told of it before.
+    pointer_held: Option<(f64, f64)>,
+    /// The pointer is over something of the movie that takes the mouse (`gui.over()`, as at a press), this frame.
+    over: bool,
+    /// The screen the movie was made for, where two scenes share it (the skills' and the spells', `abilities`): the other's
+    /// show closes it and makes it again, as the engine's full-screen switch pops the one and shows the other.
+    shown_for: Screen,
+}
+
+/// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
+/// movie's (the engine's: "the front movie only") when a screen is up.
+const HUD: [&str; 15] = [
+    "load_town",
+    "load_light",
+    "savescreen",
+    "conversation",
+    "bookback",
+    "bookfront",
+    "quickbar",
+    "portraits",
+    "minimap",
+    "navbar",
+    "notifications",
+    "tooltips",
+    "floatylayer",
+    "armycontrol",
+    "popuplayer",
+];
+
+/// The clip over each page movie's paperdoll window that holds the window's frame art (365 by 485 round the 270 by 459 window;
+/// the movies name no clip, so by the instance names Ruffle gives them, which are the file's). The game's picture shows the figure
+/// on black between the page's own frame, the art being no part of what is drawn there (the figure's window is the movie's
+/// picture `paperdoll`, given the figure's render target, gui_paperdoll.rs), so it is hidden. These are also the movies whose
+/// picture `paperdoll` is that target.
+const PAPERDOLL_ART: [(&str, &str); 2] = [
+    ("inventory", "_root.instance29"),
+    ("characterrecord", "_root.instance37"),
+];
+
+/// A key pressed (true) or released.
+struct PressedKey(bool);
+
+/// The players, on the main thread (Ruffle's is not Send).
+#[derive(Default)]
+struct Movies(Vec<Movie>);
+
+fn spawn_nodes(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    names: Res<MovieNames>,
+    mut movies: NonSendMut<Movies>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+) {
+    let size = windows
+        .single()
+        .map_or((1024, 768), |w| (w.physical_width(), w.physical_height()));
+    commands.init_resource::<InterfaceFrame>();
+    for (i, name) in names.0.iter().enumerate() {
+        let handle = images.add(blank_image(size));
+        commands.spawn((
+            MovieNode(name.clone()),
+            ImageNode::new(handle.clone()),
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+            // Over the frame, in the order the movies are named.
+            GlobalZIndex(1000 + i as i32),
+        ));
+        movies.0.push(Movie {
+            name: name.clone(),
+            image: handle,
+            gui: None,
+            size,
+            own: size,
+            elapsed: 0.0,
+            started: false,
+            last_press: [None; 3],
+            double: [false; 3],
+            held: [false; 3],
+            line_done: false,
+            book: None,
+            book_begun: false,
+            art_hidden: false,
+            picture_bound: false,
+            outro_played: false,
+            shown_for: Screen::None,
+            pointer_held: None,
+            over: false,
+        });
+    }
+}
+
+/// A creature's name: the scripts' (SetName), else its template's (.utc LocName, a string reference), as GetName gives it
+/// (a follower hired by script, Ostagar's recruits, has no name of its own), else its tag; the templates' kept by resref.
+fn creature_name(
+    o: &paragon_script::Object,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+    names: &mut std::collections::HashMap<String, Option<String>>,
+) -> String {
+    o.strings
+        .get("name")
+        .cloned()
+        .or_else(|| {
+            names
+                .entry(o.resref.to_ascii_lowercase())
+                .or_insert_with(|| {
+                    let g = install
+                        .read(&format!("{}.utc", o.resref))
+                        .ok()
+                        .and_then(|b| Creature::parse(&b).ok())?;
+                    talks.text_of(|strings| g.name_text(strings))
+                })
+                .clone()
+        })
+        .unwrap_or_else(|| o.tag.clone())
+}
+
+/// The party as the script world holds it, as the interface's tree.
+fn refresh_tree(
+    tree: Res<SharedTree>,
+    world: Res<ScriptWorld>,
+    install: Res<Install>,
+    talks: Res<Talks>,
+    mut cache: Local<std::collections::HashMap<i32, Slot>>,
+    mut area_names: Local<(String, String)>,
+    portraits: Res<crate::ui::portrait::PortraitNames>,
+    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    held: Res<crate::conversation::dialogue::RepliesHeld>,
+    cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
+    mut item_names: Local<std::collections::HashMap<String, (Option<String>, String, Option<String>)>>,
+    casts: Query<(&crate::scripting::ScriptObject, &crate::scripting::Casting)>,
+    mut last_container: Local<Option<u32>>,
+    time: Res<Time>,
+    mut load_screen: ResMut<crate::ui::loadscreen::LoadScreen>,
+    mut names: Local<(
+        std::collections::HashMap<String, Option<String>>,
+        std::collections::HashMap<i32, String>,
+        std::collections::HashMap<String, i32>,
+    )>,
+) {
+    let (creature_names, class_names, tints) = &mut *names;
+    let w = &world.0;
+    let mut tree = tree.0.lock().unwrap();
+    tree.hero = w.hero();
+    // The area's display name: the .are's own Name field, a strref in the talk table (lib-agent-2); -1, 0 or a failed
+    // lookup is "", with no fallback to the tag.
+    // (A level shown alone has the hero in no area: the last one made is the area shown.)
+    let hero_area = w.get(w.get(w.hero()).map_or(0, |h| h.area));
+    let area = hero_area.or_else(|| {
+        w.ids()
+            .into_iter()
+            .rev()
+            .find_map(|id| w.get(id).filter(|o| o.kind == paragon_script::ObjectType::Area))
+    });
+    if let Some(area) = area
+        && area_names.0 != area.tag.to_ascii_lowercase()
+    {
+        let name = install
+            .0
+            .read(&format!("{}.are", area.tag.to_ascii_lowercase()))
+            .ok()
+            .and_then(|b| daolib_sys::Area::parse(&b).ok())
+            .and_then(|a| a.name)
+            .filter(|id| *id > 0)
+            .and_then(|id| talks.string(id))
+            .unwrap_or_default();
+        *area_names = (area.tag.to_ascii_lowercase(), name);
+    }
+    tree.area = area_names.1.clone();
+    tree.game_mode = w.interface.game_mode;
+    tree.loading_up = load_screen.up;
+    tree.loading_text.clone_from(&load_screen.text);
+    tree.loading_outro = load_screen.outro;
+    tree.loading_light = load_screen.kind == crate::ui::loadscreen::Kind::Light;
+    tree.loading_map = load_screen.kind == crate::ui::loadscreen::Kind::WorldMap;
+    load_screen.world_map = tree.map_movie && tree.up(Screen::WorldMap);
+    if tree.loading_closed {
+        load_screen.closed = true;
+    }
+    if !load_screen.up {
+        tree.loading_closed = false;
+    }
+    tree.conversation = dialogue.shown(&talks, held.0, time.elapsed_secs());
+    if let Some(c) = &tree.conversation
+        && c.responses.iter().any(|(_, icon)| *icon != 0)
+    {
+        debug!("gui: reply icons {:?}", c.responses);
+    }
+    // The loot panel's container: what OpenInventory opened, while it is still there.
+    let open = w.interface.open_container.filter(|c| w.get(*c).is_some());
+    // A container opened anew: the movie's own write of GUIInventory.ShowContainer 0 at its last close (Container.as:88)
+    // is the engine's to replace, as OpenInventory sets it again; kept, it hid every later container (the equipment page,
+    // no Take All).
+    if open.is_some() && tree.container.as_ref().map(|c| c.id) != open {
+        tree.written.remove("GUIInventory.ShowContainer");
+    }
+    tree.container = open.map(|c| {
+        let o = w.get(c);
+        let items = w
+            .backpack(c)
+            .iter()
+            .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+            .collect();
+        crate::ui::tree::ContainerView {
+            id: c,
+            tag: o.map_or_else(String::new, |o| o.tag.clone()),
+            // Its name: the scripts' (SetName), else its template's (.utp LocName, as the game shows it).
+            name: o
+                .and_then(|o| {
+                    o.strings.get("name").cloned().or_else(|| {
+                        let g = install
+                            .0
+                            .read(&format!("{}.utp", o.resref))
+                            .ok()
+                            .and_then(|b| Placeable::parse(&b).ok())?;
+                        talks.text_of(|strings| g.loc_text(PlaceableLoc::LocName, strings))
+                    })
+                })
+                .unwrap_or_default(),
+            items,
+            can_add: o.is_none_or(|o| o.state.get("cannot_add_items").copied().unwrap_or(0) == 0),
+        }
+    });
+    // PARAGON_GUI_FAKE_LOOT: a chest of two items and a backpack of two, for looking at the loot panel without a world.
+    if std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some() && tree.container.is_none() {
+        let item = |id: u32, name: &str, icon: &str| crate::ui::tree::ItemView {
+            id,
+            tag: name.to_owned(),
+            name: name.to_owned(),
+            icon: icon.to_owned(),
+            base_item: 29,
+            stack: 1,
+            ..Default::default()
+        };
+        tree.container = Some(crate::ui::tree::ContainerView {
+            id: 1,
+            tag: "chest".into(),
+            name: "Chest".into(),
+            items: vec![item(10, "Shaper's Amulet", "ico_amulet"), item(11, "Belt", "ico_belt")],
+            can_add: true,
+        });
+    }
+    tree.backpack = (w.backpack(w.party()).len(), paragon_script::BACKPACK_MAX);
+    tree.backpack_items = if std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some() {
+        (0..9)
+            .map(|i| crate::ui::tree::ItemView {
+                id: 100 + i,
+                name: format!("Item {i}"),
+                icon: "ico_amulet".into(),
+                base_item: 29,
+                stack: 1,
+                ..Default::default()
+            })
+            .collect()
+    } else if tree.container.is_some() || matches!(tree.screen, Screen::Inventory | Screen::Store) {
+        let category = tree.category;
+        let store_up = tree.screen == Screen::Store;
+        let mut items: Vec<crate::ui::tree::ItemView> = w
+            .backpack(w.party())
+            .iter()
+            .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+            // A store buys no plot item (its pack list is the backpack's other items).
+            .filter(|i| !(store_up && i.plot))
+            .filter(|i| in_category(i, category, false))
+            .collect();
+        match tree.sort {
+            1 => items.sort_by_key(|a| a.name.to_lowercase()),
+            2 => items.sort_by_key(|a| std::cmp::Reverse(a.id)),
+            _ => items.sort_by_key(|i| (i.panel, i.base_item)),
+        }
+        items
+    } else {
+        Vec::new()
+    };
+    // The store screen's store: what OpenStore opened, its stock under the same tabs.
+    let (store_up, category) = (tree.screen == Screen::Store, tree.category);
+    tree.store = w.interface.store.filter(|s| w.get(*s).is_some() && store_up).map(|s| {
+        let (markup, markdown) = crate::store::marks(w, s);
+        let o = w.get(s);
+        let name = o
+            .and_then(|o| {
+                o.strings.get("name").cloned().or_else(|| {
+                    let g = install
+                        .0
+                        .read(&format!("{}.utm", o.resref))
+                        .ok()
+                        .and_then(|b| Store::parse(&b).ok())?;
+                    talks.text_of(|strings| g.name_text(strings))
+                })
+            })
+            .unwrap_or_default();
+        crate::ui::tree::StoreView {
+            id: s,
+            name,
+            markup,
+            markdown,
+            items: w
+                .backpack(s)
+                .iter()
+                .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+                .filter(|i| in_category(i, category, true))
+                .collect(),
+        }
+    });
+    // The item upgrade's lists (gui_upgrade.rs): the backpack in its own order, and each member's items of the weapon set it
+    // is not using, with it.
+    tree.upgrade = tree.up(Screen::ItemUpgrade).then(|| {
+        let backpack = w
+            .backpack(w.party())
+            .iter()
+            .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+            .collect();
+        let mut inactive = Vec::new();
+        for id in paragon_script::members_in_order(w) {
+            let Some(o) = w.get(id) else { continue };
+            let active = o.state.get("weapon_set").copied().unwrap_or(0);
+            for (&(set, _), &item) in &o.weapon_sets {
+                if set != active
+                    && let Some(v) = item_view(w, &install.0, &talks, &mut item_names, item)
+                {
+                    inactive.push((v, id));
+                }
+            }
+        }
+        crate::ui::upgrade::UpgradeView { backpack, inactive }
+    });
+    tree.money = w
+        .get(w.party())
+        .and_then(|p| p.state.get("money").copied())
+        .unwrap_or(0);
+    if std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some() {
+        tree.money = 50_425;
+    }
+    if let Some(c) = &tree.container
+        && *last_container != Some(c.id)
+    {
+        info!(
+            "gui: loot panel: {} {:?}, {} items, {} in the backpack",
+            c.tag,
+            c.name,
+            c.items.len(),
+            tree.backpack_items.len()
+        );
+    }
+    *last_container = tree.container.as_ref().map(|c| c.id);
+    tree.subtitle = cutscenes
+        .subtitle(tree.subtitles)
+        .and_then(|id| talks.string(id))
+        .unwrap_or_default();
+    // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws one.
+    if let Ok(text) = std::env::var("PARAGON_GUI_TEXT") {
+        tree.written
+            .insert("GUI.TooltipText".into(), text.replace("\\r", "\r").replace("\\n", "\n"));
+    }
+    let screen_up = tree.any_screen() || tree.container.is_some();
+    // What the party bar says a command is (`Party.Members.<n>.CurrentAction` and `CurrentActionIcon`, the portraits'
+    // party action beside each portrait in combat, Portrait.as `UpdateCurrentCommand`), as the game answers them (read
+    // in play through Eluvian, #182): an ability's use its name and its icon ("Flurry", tlt_ico_flurry); another command
+    // whose commands.gda row has DisplayInGUI its StrRef and Icon ("Attacking", ic_attack); none, or any other command,
+    // blank. (Blank, not missing: a path that is not there reads undefined, and the movie loaded that as the icon, a black
+    // square beside each portrait.) Where the engine makes them was not read; an item's use is taken as its row's
+    // (inferred).
+    let shown = |command: Option<&paragon_script::CommandData>| -> (String, String) {
+        let Some(c) = command else { return Default::default() };
+        let cell = |table: i32, row: i32, column: &str| install.0.worksheet_cell(table, row, column).ok();
+        let text = |table: i32, row: i32, column: &str| {
+            cell(table, row, column)
+                .and_then(|c| c.text().map(str::to_owned))
+                .unwrap_or_default()
+        };
+        let string = |table: i32, row: i32, column: &str| {
+            cell(table, row, column)
+                .and_then(|c| c.number())
+                .and_then(|n| talks.string(n as u32))
+                .unwrap_or_default()
+        };
+        if c.kind == paragon_script::USE_ABILITY {
+            let ability = c.ints.first().copied().unwrap_or(0);
+            return (string(1, ability, "NameStrRef"), text(1, ability, "Icon"));
+        }
+        if cell(94, c.kind, "DisplayInGUI").and_then(|c| c.number()) != Some(1.0) {
+            return Default::default();
+        }
+        (string(94, c.kind, "StrRef"), text(94, c.kind, "Icon"))
+    };
+    let ids = paragon_script::members_in_order(w);
+    let data = crate::scripting::InstallData::new(&install.0, Some(&talks));
+    let mut view = |id: u32| -> Option<Member> {
+        let o = w.get(id)?;
+        let mut attributes = std::collections::HashMap::new();
+        let mut bases = std::collections::HashMap::new();
+        // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
+        let mut properties: Vec<i32> = o.properties.keys().map(|(p, _)| *p).collect();
+        properties.extend([7, 8]);
+        properties.sort_unstable();
+        properties.dedup();
+        // As the engine's producer fills each property's mirror (CCreatureStats 0x0071E300, DAOLib dev/GUI.md "A
+        // creature's Attributes.<id>.<field> tokens"): Total for every kind; an attribute's Base and Modifier; a
+        // depletable's Current and Modifier; a field it does not write reads 0.
+        for p in properties {
+            let value = |kind| paragon_script::property(w, id, p, kind);
+            let total = value(1);
+            let (current, base, modifier) = match paragon_script::property_kind(w, p) {
+                1 => (0.0, value(2), value(4)),
+                3 => (value(3), 0.0, value(4)),
+                2 => (0.0, 0.0, 0.0),
+                // The rows not read yet (no script has asked for a property): the getters' own answers.
+                _ => (value(3), value(2), value(4)),
+            };
+            attributes.insert(p, (current, total));
+            bases.insert(p, (base, modifier));
+        }
+        let equipment = if screen_up {
+            o.equipped
+                .iter()
+                .filter_map(|(slot, item)| Some((*slot, item_view(w, &install.0, &talks, &mut item_names, *item)?)))
+                .collect()
+        } else {
+            Default::default()
+        };
+        // CCCreature 0x006ACBC0, which GuiExternal::CanLevelUpFromCharacterSheet 0x00713FE0 answers: attribute, skill or
+        // talent points (properties 34, 35, 36), or a specialisation point (38) with a specialisation open (#302).
+        let points: f32 = [34, 35, 36]
+            .iter()
+            .map(|p| paragon_script::property(w, id, *p, 1))
+            .sum();
+        let can_level_up =
+            points > 0.0 || (paragon_script::property(w, id, 38, 1) > 0.0 && specialisation_open(w, &data, id));
+        Some(Member {
+            bases,
+            // The command under way, and the first that waits (`PendingAction`: the game's showed an ability ordered
+            // while the creature was knocked down; that it is the queue's first is inferred).
+            action: shown(o.current.as_ref()),
+            pending: shown(o.commands.front()),
+            race: o.state.get("race").copied().unwrap_or(0),
+            in_combat: false,
+            auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
+            can_level_up,
+            equipment,
+            weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
+            abilities: o.abilities.clone(),
+            tactics: paragon_script::tactics_of(w, id),
+            quickbar_locked: w.interface.quickbars.get(&id).is_some_and(|b| b.locked),
+            id,
+            name: creature_name(o, &install.0, &talks, creature_names),
+            tag: o.tag.clone(),
+            portrait: portraits.0.get(&id).cloned(),
+            portrait_tint: *tints
+                .entry(o.tag.clone())
+                .or_insert_with_key(|tag| crate::ui::portrait::tint_of(&install.0, tag)),
+            attributes,
+            // `Stats.ClassHasMana`: the stats' attribute +0x6C, which CCCreatureStats::SetClassHasMana (0x0071A070)
+            // sets to cla_ (table 3) BUsesMana != 0 at the class's row whenever the class is set: the script crate's
+            // rule (CanUseAbility's mana or stamina), the class being property 27's base.
+            class_has_mana: paragon_script::uses_mana(Some(&data), paragon_script::property(w, id, 27, 2) as i32),
+            // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in the
+            // talk table, set by CCCreatureStats's producer (0x0071E300) when the class changes (0x00719FC0).
+            class_name: class_names
+                .entry(paragon_script::property(w, id, 27, 1) as i32)
+                .or_insert_with_key(|class| {
+                    install
+                        .0
+                        .worksheet_cell(3, *class, "NameStrRef")
+                        .ok()
+                        .and_then(|c| c.number())
+                        .and_then(|n| talks.string(n as u32))
+                        .unwrap_or_default()
+                })
+                .clone(),
+        })
+    };
+    tree.members = ids.iter().filter_map(|&id| view(id)).collect();
+    // The creature the creation screen works on, which StartCharGen publishes as `CharGenCreature` (0x0066B0E0, its +0x18
+    // under that token; DAOLib dev/CHARGEN.md, "The creature"): the hero, whom each of the screen's events changes at once.
+    // Its tokens are a creature's own, read live, so the pages read the points the scripts left (`Attributes.34`, `35`,
+    // `36`) and the attributes as each assignment changes them (AttributeAdjuster observes `Attributes.<n>.Total`).
+    tree.chargen_creature = if tree.front_end == 1 { view(w.hero()) } else { None };
+    if tree.module_name != w.module_name {
+        tree.module_name.clone_from(&w.module_name);
+    }
+    // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
+    tree.pool = paragon_script::party_pool(w)
+        .into_iter()
+        .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
+        .collect();
+    let controlled = paragon_script::controlled(w);
+    // Nobody controlled: no member is the selected one.
+    tree.selected = ids.iter().position(|&i| i == controlled).unwrap_or(usize::MAX);
+    tree.selection = paragon_script::selection(w);
+    tree.hold = w.party_state.hold;
+    // The controlled creature's quickbar: its current bar's slots, as the party data's QuickSlots list is rebuilt from the
+    // bar (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
+    // ability row read once. An item slot shows its item (0x0062D760: SourceItem, its tag, name and template, and the item's
+    // own icon in place of the ability's).
+    let mut slots = vec![Slot::default(); paragon_script::QUICKSLOTS as usize];
+    if let Some(bar) = w.interface.quickbars.get(&controlled) {
+        for (&(b, n), record) in &bar.slots {
+            let (ability, item) = (record.ability, record.item);
+            if b != bar.current || !(0..paragon_script::QUICKSLOTS).contains(&n) || ability == 0 {
+                continue;
+            }
+            let mut slot = cache
+                .entry(ability)
+                .or_insert_with(|| ability_slot(&install.0, &talks, ability))
+                .clone();
+            // A gone item's slot keeps its copies (0x0062D760 rewrites them only while the item exists): the template's
+            // icon and name, and a stack of 0, which the movie shows as a red "x0" (DAOLib dev/GUI.md:1714).
+            let view = item_view(w, &install.0, &talks, &mut item_names, item).or_else(|| {
+                let copy = record.is_item().then_some(record)?;
+                Some(gone_item_view(&install.0, &talks, &mut item_names, item, copy))
+            });
+            if let Some(view) = view {
+                slot.icon = view.icon.clone();
+                slot.ref_template = w
+                    .get(item)
+                    .map(|o| o.resref.clone())
+                    .or_else(|| record.is_item().then(|| record.template.clone()))
+                    .unwrap_or_default();
+                slot.source = Some(view);
+            }
+            slots[n as usize] = slot;
+        }
+    }
+    // How much of its cooldown each ability has left (0 ready, (0,1] cooling), against the row's Cooldown seconds.
+    let now = w.now;
+    let cooling = |ability: i32, total: f32| -> f32 {
+        let left = w.get(controlled).map_or(0.0, |o| {
+            o.creature
+                .cooldowns
+                .iter()
+                .filter(|((a, _), _)| *a == ability)
+                .map(|(_, end)| (end - now).max(0.0))
+                .fold(0.0, f64::max)
+        });
+        if left <= 0.0 {
+            0.0
+        } else {
+            (left as f32 / total.max(left as f32).max(0.001)).clamp(0.001, 1.0)
+        }
+    };
+    let conjuring = crate::scripting::conjuring_of(&casts, controlled);
+    tree.slots = slots
+        .into_iter()
+        .enumerate()
+        .map(|(n, mut slot)| {
+            slot.cooling = cooling(slot.ability, slot.columns.get("Cooldown").copied().unwrap_or(0.0));
+            // The engine's "can use now" for the slot: the one rule the commands' checks run (CanUseAbility in the exe's
+            // order, the slot's item first), with the reason it gives.
+            let usable = if slot.ability == 0 {
+                Ok(())
+            } else {
+                paragon_script::quickslot_usable(w, Some(&data), controlled, n as i32, conjuring)
+            };
+            slot.unusable = usable.is_err();
+            slot.error = usable.err().flatten().unwrap_or(0);
+            slot
+        })
+        .collect();
+}
+
+/// A quickbar slot of an ability: its abi_base row's name, icon and the columns the movie reads.
+fn ability_slot(install: &daolib_sys::Index, talks: &Talks, ability: i32) -> Slot {
+    let number = |column: &str| {
+        install
+            .worksheet_cell(1, ability, column)
+            .ok()
+            .and_then(|c| c.number())
+            .map(|n| n as f32)
+    };
+    let mut columns = std::collections::HashMap::new();
+    for column in [
+        "UseType",
+        "AbilityType",
+        "NameStrRef",
+        "DescStrRef",
+        "TooltipStrRef",
+        "Cost",
+        "CostUpkeep",
+        "Cooldown",
+    ] {
+        if let Some(n) = number(column) {
+            columns.insert(column, n);
+        }
+    }
+    Slot {
+        ability,
+        name: number("NameStrRef")
+            .and_then(|n| talks.string(n as u32))
+            .unwrap_or_default(),
+        icon: install
+            .worksheet_cell(1, ability, "Icon")
+            .ok()
+            .and_then(|c| c.text().map(str::to_owned))
+            .unwrap_or_default(),
+        columns,
+        ..Slot::default()
+    }
+}
+
+/// Whether an item shows under a list's filter (`SetItemListFilter`'s value), as the engine's FilteredGroupedItemView keeps it
+/// (GUIStore 0x00729A00, GUIInventory 0x00731B10; lib-agent-2's reading, for DAOLib ITEMS.md). By bitm_base's EquippableSlots
+/// mask (1 << INVENTORY_SLOT_*) and the item's tag, not its StorePanel: 1 weapons, the main hand, ammunition or Shale's right
+/// arm (0x10005); 2 armour, chest, head, boots, gloves, Shale's chest, the dog's warpaint and collar (0xC80F0), or the off hand
+/// alone (2, the shields); 3 accessories, rings, amulets and belts (0x1E00); 5 crafting, a tag with "_im_cft" at its fourth
+/// character; 4 other, none of those slots (0xD9EF7) and not crafting; 6 plot; 7 the buy-back or sell-back list (what was
+/// sold to the store; for the party's list what was bought). Not done: the rebuild also hides a crafting recipe the party
+/// already holds (inferred: one already learned).
+fn in_category(i: &crate::ui::tree::ItemView, category: i32, store: bool) -> bool {
+    let mask = i.slots;
+    let crafting = i.tag.get(3..).is_some_and(|t| t.starts_with("_im_cft"));
+    match category {
+        1 => mask & 0x10005 != 0,
+        2 => mask & 0xC80F0 != 0 || mask == 2,
+        3 => mask & 0x1E00 != 0,
+        4 => mask & 0xD9EF7 == 0 && !crafting,
+        5 => crafting,
+        6 => i.plot,
+        7 => i.store_flag == if store { 2 } else { 1 },
+        _ => true,
+    }
+}
+
+/// An item as the inventory movie reads it: its name and icon from its template (`.uti`: Name, Icon), else its base item's
+/// (bitm_base's NameStrRef and DefaultIcon).
+fn item_view(
+    w: &paragon_script::World,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+    cache: &mut std::collections::HashMap<String, (Option<String>, String, Option<String>)>,
+    id: u32,
+) -> Option<crate::ui::tree::ItemView> {
+    let o = w.get(id)?;
+    let data = o.item.as_ref()?;
+    let (own_name, icon, description) = cache
+        .entry(o.resref.clone())
+        .or_insert_with(|| {
+            let file = install
+                .read(&format!("{}.uti", o.resref))
+                .ok()
+                .and_then(|b| Item::parse(&b).ok());
+            (
+                file.as_ref()
+                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::LocalizedName, strings))),
+                file.as_ref()
+                    .and_then(|g| g.text(ItemText::Icon))
+                    .map(|i| i.trim_end_matches(".dds").to_owned())
+                    .unwrap_or_default(),
+                file.as_ref()
+                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::Description, strings))),
+            )
+        })
+        .clone();
+    let base = |column: &str| install.worksheet_cell(6, data.base_item, column).ok();
+    let name = own_name
+        .or_else(|| {
+            base("NameStrRef")
+                .and_then(|c| c.number())
+                .and_then(|n| talks.string(n as u32))
+        })
+        .unwrap_or_else(|| o.tag.clone());
+    let icon = if icon.is_empty() {
+        base("DefaultIcon")
+            .and_then(|c| c.text().map(str::to_owned))
+            .unwrap_or_default()
+    } else {
+        icon
+    };
+    Some(crate::ui::tree::ItemView {
+        id,
+        tag: o.tag.clone(),
+        name,
+        description: description.unwrap_or_default(),
+        slots: base("EquippableSlots").and_then(|c| c.number()).map_or(0, |n| n as i32),
+        panel: base("StorePanel").and_then(|c| c.number()).map_or(0, |n| n as i32),
+        material: data.material,
+        ability: data.ability,
+        irremovable: data.irremovable,
+        icon,
+        base_item: data.base_item,
+        stack: data.stack,
+        cost: data.value,
+        unique: data.unique,
+        damaged: data.damaged,
+        plot: data.plot,
+        store_flag: o.state.get(crate::store::TRADE).copied().unwrap_or(0),
+        infinite: data.props.infinite,
+        rune_mask: base("RuneSlots").and_then(|c| c.number()).map_or(0, |n| n as i32),
+        runes: data
+            .runes
+            .iter()
+            .map(|&r| item_view(w, install, talks, cache, r))
+            .collect(),
+    })
+}
+
+/// A quickbar slot's item that is gone, from the copies the slot keeps (its tag and template): the template's icon and
+/// name, a stack of 0.
+fn gone_item_view(
+    install: &daolib_sys::Index,
+    talks: &Talks,
+    cache: &mut std::collections::HashMap<String, (Option<String>, String, Option<String>)>,
+    id: u32,
+    copy: &paragon_script::QuickSlot,
+) -> crate::ui::tree::ItemView {
+    let (own_name, icon, _) = cache
+        .entry(copy.template.clone())
+        .or_insert_with(|| {
+            let file = install
+                .read(&format!("{}.uti", copy.template))
+                .ok()
+                .and_then(|b| Item::parse(&b).ok());
+            (
+                file.as_ref()
+                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::LocalizedName, strings))),
+                file.as_ref()
+                    .and_then(|g| g.text(ItemText::Icon))
+                    .map(|i| i.trim_end_matches(".dds").to_owned())
+                    .unwrap_or_default(),
+                file.as_ref()
+                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::Description, strings))),
+            )
+        })
+        .clone();
+    crate::ui::tree::ItemView {
+        id,
+        tag: copy.tag.clone(),
+        name: own_name.unwrap_or_else(|| copy.tag.clone()),
+        icon,
+        stack: 0,
+        ability: -1,
+        ..Default::default()
+    }
+}
+
+/// The engine's side of a movie.
+struct Hook {
+    install: Arc<daolib_sys::Index>,
+    talks: Talks,
+    tree: Arc<Mutex<Tree>>,
+    calls: Arc<Mutex<Vec<String>>>,
+    messages: Arc<Mutex<Vec<String>>>,
+    /// The interface sounds the movie asked for (`PlayGUISound`).
+    sounds: crate::audio::gamesound::InterfaceSounds,
+    movie: String,
+    /// `dialog_tags` (table 143): DialogTag, MarkupTag, in row order.
+    tags: Vec<(String, String)>,
+    /// The tactics tables the tactics screen's lists are made from, read on its first ask.
+    tactics: crate::ui::tactics::Tables,
+}
+
+impl Hook {
+    fn log(&self, line: String) {
+        debug!("gui {}: {line}", self.movie);
+        self.calls.lock().unwrap().push(line);
+    }
+}
+
+impl Host for Hook {
+    fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply> {
+        match name {
+            // "<id> <fallback>": the talk table's string (GuiFSCommand::GetTlkString).
+            "GetTlkString" => {
+                let id: u32 = args.split_whitespace().next()?.parse().ok()?;
+                let fallback = args.split_once(' ').map_or("", |(_, f)| f);
+                let text = self.talks.string(id).unwrap_or_else(|| fallback.to_owned());
+                // The options movie's labels of what Paragon does not act on say so.
+                let text = if self.movie == "optionsmenu" {
+                    crate::ui::options::annotate(id, text)
+                } else {
+                    text
+                };
+                Some(ExternalValue::String(text).into())
+            }
+            // "<table>": how many rows the table has (the table is its m2da number).
+            "GetNum2DARows" | "GetNumM2DARows" => {
+                let table: i32 = args.trim().parse().ok()?;
+                Some(ExternalValue::Number(self.install.worksheet_rows(table).ok()?.len() as f64).into())
+            }
+            // "<table> <row> <column name>", and the by-index forms "<table> <row index> <column index or name>".
+            "Get2DAValueByColumnName"
+            | "Get2DAValueByIndex"
+            | "Get2DAValueByRowIndexColumnHash"
+            | "Get2DAValueByRowIndexColumnName"
+            | "GetM2DAValueByIndex" => {
+                let mut p = args.split_whitespace();
+                let table: i32 = p.next()?.parse().ok()?;
+                let row: i64 = p.next()?.parse().ok()?;
+                let column = p.next()?;
+                let by_index = name != "Get2DAValueByColumnName";
+                let row = if by_index {
+                    *self
+                        .install
+                        .worksheet_rows(table)
+                        .ok()?
+                        .get(usize::try_from(row).ok()?)? as i64
+                } else {
+                    row
+                };
+                let cell = match (name, column.parse::<i64>()) {
+                    ("Get2DAValueByIndex" | "GetM2DAValueByIndex", Ok(i)) => {
+                        let hash = *self
+                            .install
+                            .worksheet_columns(table)
+                            .ok()?
+                            .get(usize::try_from(i).ok()?)?;
+                        self.install.worksheet_cell_hashed(table, row as i32, hash).ok()?
+                    }
+                    (_, Ok(hash)) => self
+                        .install
+                        .worksheet_cell_hashed(table, row as i32, hash as u32)
+                        .ok()?,
+                    _ => self.install.worksheet_cell(table, row as i32, column).ok()?,
+                };
+                Some(
+                    match (cell.number(), cell.text()) {
+                        (Some(v), _) if name.starts_with("GetM") => ExternalValue::Number(v),
+                        (Some(v), _) if v.fract() == 0.0 => ExternalValue::String(format!("{}", v as i64)),
+                        (Some(v), _) => ExternalValue::String(v.to_string()),
+                        (_, Some(t)) => ExternalValue::String(t.to_owned()),
+                        _ => return None,
+                    }
+                    .into(),
+                )
+            }
+            // "<table> <row> <column hash>": a cell of the table (a worksheet), its text; the numbers as the game writes them.
+            "Get2DAValue" | "GetM2DAValue" => {
+                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+                let [table, row, column] = n.as_slice() else {
+                    return None;
+                };
+                let cell = self
+                    .install
+                    .worksheet_cell_hashed(*table as i32, *row as i32, *column as u32)
+                    .ok()?;
+                Some(
+                    match (cell.number(), cell.text()) {
+                        (Some(v), _) if name == "GetM2DAValue" => ExternalValue::Number(v),
+                        (Some(v), _) if v.fract() == 0.0 => ExternalValue::String(format!("{}", v as i64)),
+                        (Some(v), _) => ExternalValue::String(v.to_string()),
+                        (_, Some(t)) => ExternalValue::String(t.to_owned()),
+                        _ => return None,
+                    }
+                    .into(),
+                )
+            }
+            // The markup the designers wrote (`<header>`, `<b>`...) turned into what a text field takes: left as it is,
+            // the text fields' own HTML takes it.
+            "ReplaceDesignerTags" => {
+                let text = self
+                    .tree
+                    .lock()
+                    .unwrap()
+                    .replace_designer_tags(args, &self.tags, |id| self.talks.string(id));
+                self.log(format!("ReplaceDesignerTags {args:?} -> {text:?}"));
+                // The `<img>` the tooltips' header ends with (FloatingTooltip.as: HTML_HEADER_CLOSE) stays: Paragon's Ruffle (the
+                // fork Whocares66-Dev/ruffle, branch paragon-gfx-img: ea24ef78 and our commits) lays it out in the line as
+                // Scaleform does (#73).
+                Some(ExternalValue::String(text).into())
+            }
+            // "<decimals> <number>": the number with that many decimals; what is not a number is 0.
+            "FormatFloat" => {
+                let (decimals, number) = args.split_once(' ').unwrap_or(("0", args));
+                let number: f64 = number.trim().parse().unwrap_or(0.0);
+                let number = if number.is_finite() { number } else { 0.0 };
+                Some(ExternalValue::String(format!("{number:.*}", decimals.trim().parse().unwrap_or(0))).into())
+            }
+            // "<item> <stat>": itemstats at the item's base item for the stat's column (itemstatdefines' Label), times
+            // materialrules at the material's row, 1 where there is none (items.rs's stat_of, the engine's GetItemStat).
+            "GetItemStat" => {
+                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+                let [item, stat] = n.as_slice() else { return None };
+                let (base, material) = {
+                    let tree = self.tree.lock().unwrap();
+                    let i = tree.item(*item as u32)?;
+                    (i.base_item, i.material)
+                };
+                let text = |t: i32, row: i32, c: &str| {
+                    self.install
+                        .worksheet_cell(t, row, c)
+                        .ok()
+                        .and_then(|c| c.text().map(str::to_owned))
+                };
+                let number =
+                    |t: i32, row: i32, c: &str| self.install.worksheet_cell(t, row, c).ok().and_then(|c| c.number());
+                let label = text(109, *stat as i32, "Label").unwrap_or_default();
+                let value = number(110, base, &label).unwrap_or(0.0);
+                let mat = number(89, material, "Material").unwrap_or(0.0) as i32;
+                let factor = if mat > 0 { number(159, mat, &label) } else { None };
+                Some(ExternalValue::Number(value * factor.filter(|f| *f > 0.0).unwrap_or(1.0)).into())
+            }
+            // "<creature> <item>": whether it may use the item (its requirements met).
+            // A specialization's achievement and prerequisites (the level-up's class icons): both taken as met (the achievements
+            // are not kept, and the prerequisite rule is not read apart from `IsAbilityAvailable`).
+            "HasAchievement" | "HasAbilityPreRequisites" => Some(ExternalValue::Bool(true).into()),
+            "CreatureCanUseItem" => Some(ExternalValue::Bool(true).into()),
+            // "<item> <creature>": `<met>;<text>;` for each requirement: bitm_base's ReqProp1 and ReqProp2 against the
+            // creature's property (inferred: the engine's list is not read; the text is "<property name> <value>").
+            "GetItemRequirements" => {
+                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+                let item = *n.first()? as u32;
+                let creature = n.get(1).copied().unwrap_or(-1);
+                let tree = self.tree.lock().unwrap();
+                let base = tree.item(item)?.base_item;
+                let member = tree.members.iter().find(|m| i64::from(m.id) == creature);
+                let mut out = String::new();
+                for (p, v) in [("ReqProp1", "ReqProp1Val"), ("ReqProp2", "ReqProp2Val")] {
+                    let cell = |c: &str| self.install.worksheet_cell(6, base, c).ok().and_then(|c| c.number());
+                    let (Some(prop), Some(value)) = (cell(p), cell(v)) else {
+                        continue;
+                    };
+                    if prop <= 0.0 {
+                        continue;
+                    }
+                    let name = self
+                        .install
+                        .worksheet_cell(98, prop as i32, "NameStrID")
+                        .ok()
+                        .and_then(|c| c.number())
+                        .and_then(|r| self.talks.string(r as u32))
+                        .unwrap_or_default();
+                    let have = member
+                        .and_then(|m| m.attributes.get(&(prop as i32)))
+                        .map_or(0.0, |a| a.1);
+                    out += &format!("{};{} {};", u8::from(f64::from(have) >= value), name, value as i32);
+                }
+                Some(ExternalValue::String(out).into())
+            }
+            // "<ability>": whether abi_base has the row (the crafting screen hides its runes' tab without Awakening's
+            // RUNECRAFTING, 410000). Inferred: the engine's handler is not read; a row of the merged table is taken as
+            // the ability existing.
+            "AbilityExists" => Some(
+                ExternalValue::Bool(
+                    args.trim()
+                        .parse::<i32>()
+                        .is_ok_and(|id| self.install.worksheet_cell(1, id, "Label").is_ok()),
+                )
+                .into(),
+            ),
+            "HasAbility" => {
+                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+                let [creature, ability] = n.as_slice() else { return None };
+                let tree = self.tree.lock().unwrap();
+                let has = tree
+                    .members
+                    .iter()
+                    .find(|m| i64::from(m.id) == *creature)
+                    .is_some_and(|m| m.abilities.contains(&(*ability as i32)));
+                Some(ExternalValue::Bool(has).into())
+            }
+            // The tactics screen's lists (gui_tactics.rs): `_root.fsc_retval`, and for targets and conditions `fsc_retval2`.
+            "ListTacticTargets"
+            | "ListTacticBaseConditions"
+            | "ListTacticConditions"
+            | "ListTacticActions"
+            | "ListTacticAbilities"
+            | "ListTacticModalAbilities"
+            | "ListTacticItems" => {
+                self.tactics.make(&self.install);
+                let n: Vec<i64> = args
+                    .split_whitespace()
+                    .filter_map(|a| a.parse::<f64>().ok().map(|v| v as i64))
+                    .collect();
+                let at = |i: usize| n.get(i).copied().unwrap_or(0);
+                let tree = self.tree.lock().unwrap();
+                let lists = crate::ui::tactics::Lists {
+                    install: &self.install,
+                    tables: &self.tactics,
+                    members: &tree.members,
+                    pool: &tree.pool,
+                    hero: tree.hero,
+                };
+                let creature = at(0) as u32;
+                let (a, b) = match name {
+                    "ListTacticTargets" => {
+                        let (t, ids) = lists.targets(creature);
+                        (t, Some(ids))
+                    }
+                    "ListTacticBaseConditions" => (lists.base_conditions(at(0) as i32), None),
+                    "ListTacticConditions" => {
+                        let (c, ids) = lists.conditions(at(0) as i32, at(1) as i32);
+                        (c, Some(ids))
+                    }
+                    "ListTacticActions" => (lists.actions(creature, at(1) as i32, at(2) as i32), None),
+                    "ListTacticAbilities" => (lists.abilities(creature, at(1) as i32, at(2) as i32), None),
+                    "ListTacticModalAbilities" => (lists.modal_abilities(creature), None),
+                    _ => (lists.items(at(0) as i32), None),
+                };
+                drop(tree);
+                self.log(format!("{name} {args} -> {a:?} {b:?}"));
+                let list = |v: Vec<i32>| {
+                    ExternalValue::List(v.into_iter().map(|x| ExternalValue::Number(f64::from(x))).collect())
+                };
+                Some(Reply(list(a), b.map(list)))
+            }
+            // "<id>": an object's name (the per-follower targets' and conditions').
+            "GetObjectNameByID" => {
+                let id = args.trim().parse::<f64>().map_or(-1, |v| v as i64);
+                let name = crate::ui::tactics::name_of(&self.tree.lock().unwrap().pool, id);
+                Some(ExternalValue::String(name).into())
+            }
+            "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().unwrap().count(args.trim()) as f64).into()),
+            "SetValue" | "SetValueUnicode" => {
+                if let Some((path, value)) = args.split_once(' ') {
+                    debug!("gui {}: {name} {path} = {value}", self.movie);
+                    // A number attribute takes NaN (a layout not yet made) as 0.
+                    let value = if value == "NaN" { "0" } else { value };
+                    let mut tree = self.tree.lock().unwrap();
+                    // The tactics screen's rows are the creature's own (gui_tactics.rs), written through.
+                    if let Some(rest) = path.strip_prefix("GUI.SelectedChar.Tactics.") {
+                        let rest: Vec<&str> = rest.split('.').collect();
+                        let selected = tree.selected;
+                        let id = tree.members.get(selected).map(|m| m.id);
+                        if let Some(t) = tree.members.get_mut(selected).and_then(|m| m.tactics.as_mut())
+                            && crate::ui::tactics::set(t, &rest, value)
+                        {
+                            tree.tactics_written = id;
+                            return None;
+                        }
+                    }
+                    if path == "Party.HoldPositions" {
+                        // The party's own value, set on the main thread (`message`), read back through the tree.
+                        tree.hold = matches!(value, "true" | "1");
+                        self.messages
+                            .lock()
+                            .unwrap()
+                            .push(format!("Party.HoldPositions {value}"));
+                    } else if !crate::ui::approval::set(&mut tree.alerts, path, value) {
+                        tree.written.insert(path.to_owned(), value.to_owned());
+                    }
+                }
+                None
+            }
+            // The menu's New Game (the engine: GUIScene's LoadModule, then the module's creation): `LoadModule <module>`.
+            "LoadModule" => {
+                self.log(format!("LoadModule {args}"));
+                self.messages.lock().unwrap().push(format!("LoadModule {args}"));
+                None
+            }
+            // The start menu's Quit (StartMenu.as:150): the game quits (0x0051BB50).
+            "QuitGame" => {
+                info!("gui {}: QuitGame", self.movie);
+                self.tree.lock().unwrap().quit = true;
+                None
+            }
+            "SendMessage" => {
+                info!("gui {}: SendMessage {args}", self.movie);
+                crate::ui::chanters::accepted_now(&mut self.tree.lock().unwrap(), args);
+                crate::ui::crafting::crafted_now(&mut self.tree.lock().unwrap(), args);
+                crate::ui::upgrade::changed_now(&mut self.tree.lock().unwrap(), args);
+                crate::ui::saves::hero_selected_now(&mut self.tree.lock().unwrap(), args);
+                // The tactics screen's own messages, taken as they are sent: the movie reads the rows straight after.
+                self.tactics.make(&self.install);
+                if crate::ui::tactics::hook_message(
+                    &mut self.tree.lock().unwrap(),
+                    &self.tactics,
+                    Some(&self.install),
+                    args,
+                ) {
+                    return None;
+                }
+                self.messages.lock().unwrap().push(args.to_owned());
+                None
+            }
+            // "<row of sound_gui> <column>": the interface's sound (gamesound.rs plays it).
+            "PlayGUISound" => {
+                if let Some((row, column)) = args.trim().split_once(' ')
+                    && let Ok(row) = row.trim().parse::<i32>()
+                {
+                    self.sounds.push(row, column.trim());
+                }
+                None
+            }
+            // Cursors, contexts and the rest: nothing to do yet.
+            "StopGUISound" | "SetCursor" | "CreateContext" | "PushContext" | "PopContext" | "ActivateContext"
+            | "DeactivateContext" | "BlockGameMessage" | "EnableGameMessage" | "MoveToFront" | "AdvanceFrame"
+            | "SetTimeScale" | "Warning" => None,
+            _ => {
+                self.log(format!("fscommand {name} {args}"));
+                None
+            }
+        }
+    }
+
+    fn external(&mut self, name: &str, args: &[ExternalValue]) -> ExternalValue {
+        let path = match args.first() {
+            Some(ExternalValue::String(p)) => p.as_str(),
+            _ => "",
+        };
+        match name {
+            "GetValue" | "GetString" | "GetNumber" => {
+                let mut tree = self.tree.lock().unwrap();
+                match tree.get(path) {
+                    Some(text) if name == "GetNumber" => ExternalValue::Number(text.parse().unwrap_or(0.0)),
+                    Some(text) => ExternalValue::String(text),
+                    None => {
+                        if tree.missing.insert(path.to_owned()) {
+                            drop(tree);
+                            self.log(format!("{name} {path}: nothing"));
+                        }
+                        if name == "GetNumber" {
+                            ExternalValue::Number(0.0)
+                        } else {
+                            ExternalValue::Null
+                        }
+                    }
+                }
+            }
+            // The characters the front movie's text field refuses (the popups' name entry).
+            "FilterKeyboardInput" => {
+                self.tree.lock().unwrap().illegal = path.to_owned();
+                ExternalValue::Undefined
+            }
+            "CanLevelUpFromCharacterSheet" => {
+                let id = match args.first() {
+                    Some(ExternalValue::Number(n)) => *n as i64,
+                    _ => -1,
+                };
+                let tree = self.tree.lock().unwrap();
+                ExternalValue::Bool(tree.members.iter().any(|m| i64::from(m.id) == id && m.can_level_up))
+            }
+            "GetGender" => ExternalValue::Number(1.0),
+            // The module's name (GuiExternal::GetCurrentModuleName, registered by GuiCommands 0x005228E0): module +0x230 as a
+            // string, null with no module. Character creation's first page shows its backgrounds box only in the campaign's
+            // module (CharGen.as MakeNewCharacter: `== "single player"`, DAConstants.DAO_MODULE_NAME).
+            "GetCurrentModuleName" => {
+                let tree = self.tree.lock().unwrap();
+                if tree.module_name.is_empty() {
+                    ExternalValue::Null
+                } else {
+                    ExternalValue::String(tree.module_name.clone())
+                }
+            }
+            // The level-up's ability of a list member (a token path): [ID, UseType, Icon, GUIType, PrereqAbilityID,
+            // DisplayState], which the bridge puts in `_root.ReturnedAbilityAttributes` as the engine does.
+            "GetAbilityAttributes" => {
+                let tree = self.tree.lock().unwrap();
+                let parts: Vec<&str> = path.split('.').collect();
+                debug!("gui: GetAbilityAttributes {path}");
+                match parts.as_slice() {
+                    // The level-up's lists, and the skills' and the spells' (under the creature selected, gui_abilities.rs).
+                    ["CharGenCreature", "Stats", list, n] | ["GUI", "SelectedChar", "Stats", list, n] => tree
+                        .chain(list, n.parse().unwrap_or(usize::MAX))
+                        .map_or(ExternalValue::Undefined, |c| {
+                            ExternalValue::List(vec![
+                                ExternalValue::Number(f64::from(c.entry.id)),
+                                ExternalValue::Number(f64::from(c.entry.use_type)),
+                                ExternalValue::String(c.entry.icon.clone()),
+                                ExternalValue::Number(f64::from(c.entry.gui_type)),
+                                ExternalValue::Number(f64::from(c.entry.prereq)),
+                                ExternalValue::Number(f64::from(c.entry.state)),
+                            ])
+                        }),
+                    _ => ExternalValue::Undefined,
+                }
+            }
+            _ => {
+                self.log(format!("external {name} {args:?}"));
+                ExternalValue::Undefined
+            }
+        }
+    }
+}
+
+/// ActionScript's `escape` undone: `%XX` and `%uXXXX`.
+fn unescape(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let hex = |from: usize, n: usize| -> Option<u32> {
+            let s: String = chars.get(from..from + n)?.iter().collect();
+            u32::from_str_radix(&s, 16).ok()
+        };
+        if chars[i] == '%' {
+            if chars.get(i + 1) == Some(&'u')
+                && let Some(c) = hex(i + 2, 4).and_then(char::from_u32)
+            {
+                out.push(c);
+                i += 6;
+                continue;
+            }
+            if let Some(c) = hex(i + 1, 2).and_then(char::from_u32) {
+                out.push(c);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// The screen a movie is the scene of (none for a HUD movie).
+fn screen_of(movie: &str) -> Screen {
+    [
+        Screen::Inventory,
+        Screen::CharacterRecord,
+        Screen::LevelUp,
+        Screen::MainMenu,
+        Screen::SaveLoad,
+        Screen::Journal,
+        Screen::Map,
+        Screen::WorldMap,
+        Screen::Options,
+        Screen::Store,
+        Screen::PartyPicker,
+        Screen::Chanters,
+        Screen::Tactics,
+        Screen::Crafting,
+        Screen::Credits,
+        Screen::Skills,
+        Screen::ItemExamine,
+        Screen::ItemUpgrade,
+        Screen::FadeMap,
+    ]
+    .into_iter()
+    .find(|s| s.movie() == movie)
+    .unwrap_or(Screen::None)
+}
+
+fn names_have(names: &[String], wanted: &str) -> bool {
+    names.iter().any(|n| n == wanted)
+}
+
+/// What the movies share with the engine's side, in one parameter (a system takes sixteen).
+#[derive(bevy::ecs::system::SystemParam)]
+struct Shares<'w> {
+    tree: Res<'w, SharedTree>,
+    calls: Res<'w, GuiCalls>,
+    messages: Res<'w, Messages>,
+    sounds: Res<'w, crate::audio::gamesound::InterfaceSounds>,
+    registered: Res<'w, crate::ui::portrait::Registered>,
+    world: ResMut<'w, ScriptWorld>,
+    paperdoll: Option<Res<'w, crate::ui::paperdoll::FigureTarget>>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive(
+    mut movies: NonSendMut<Movies>,
+    time: Res<Time<Real>>,
+    shared: Res<Shared>,
+    install: Res<Install>,
+    shares: Shares,
+    talks: Res<Talks>,
+    mut images: ResMut<Assets<Image>>,
+    mut taken: ResMut<GuiTaken>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    mut remote: ResMut<GuiInput>,
+    mut wheel: MessageReader<MouseWheel>,
+    mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut asked: ResMut<TalkAsked>,
+    mut pointer_over: ResMut<crate::ui::hud::PointerOverGui>,
+) {
+    let Shares {
+        tree,
+        calls,
+        messages,
+        sounds,
+        registered,
+        mut world,
+        paperdoll,
+    } = shares;
+    // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
+    // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
+    // selects it (Party::Select, Shift adds).
+    let mut portrait_clicked: Option<u32> = None;
+    let mut talk_asked: Option<u32> = None;
+    taken.0 = false;
+    let Ok(window) = windows.single() else { return };
+    let size = (window.physical_width(), window.physical_height());
+    if size.0 == 0 || size.1 == 0 {
+        return;
+    }
+    let dt = time.delta_secs();
+    // The pointer: the window's, or what the remote control set (a test with no window to point at).
+    let cursor = remote.cursor.or_else(|| {
+        window
+            .physical_cursor_position()
+            .map(|c| (f64::from(c.x), f64::from(c.y)))
+    });
+    let mut notches: f32 = wheel
+        .read()
+        .map(|e| {
+            if e.unit == MouseScrollUnit::Line {
+                e.y
+            } else {
+                e.y / 40.0
+            }
+        })
+        .sum();
+    let mut button_events: Vec<(u8, bool)> = Vec::new();
+    let mut remote_typed: Vec<char> = Vec::new();
+    for (button, id) in [
+        (MouseButton::Left, 0u8),
+        (MouseButton::Right, 1),
+        (MouseButton::Middle, 2),
+    ] {
+        if mouse.just_pressed(button) {
+            button_events.push((id, true));
+        }
+        if mouse.just_released(button) {
+            button_events.push((id, false));
+        }
+    }
+    for event in std::mem::take(&mut remote.events) {
+        match event {
+            RemoteEvent::Button(id, down) => button_events.push((id, down)),
+            RemoteEvent::Wheel(n) => notches += n,
+            RemoteEvent::Text(t) => remote_typed.extend(t.chars()),
+        }
+    }
+    let typed: Vec<char> = remote_typed
+        .into_iter()
+        .chain(
+            keys.read()
+                .filter(|k| k.state.is_pressed())
+                .filter_map(|k| match &k.logical_key {
+                    bevy::input::keyboard::Key::Character(c) => c.chars().next(),
+                    bevy::input::keyboard::Key::Space => Some(' '),
+                    _ => None,
+                })
+                .collect::<Vec<char>>(),
+        )
+        .collect();
+    // A press begins: whether the interface takes it is told below, by the movie it is over.
+    for &(id, down) in &button_events {
+        if down && let Some(took) = taken.1.get_mut(usize::from(id)) {
+            *took = false;
+        }
+    }
+    let movie_names: Vec<String> = movies.0.iter().map(|m| m.name.clone()).collect();
+    let device = shared.0.device.lock().unwrap().clone();
+    // The front screen: the last of the movies up that is not one of the HUD's; the message box's while one is up.
+    let popup = tree.0.lock().unwrap().popup;
+    let front = if popup {
+        movies.0.iter().position(|m| m.name == "popuplayer")
+    } else {
+        let t = tree.0.lock().unwrap();
+        movies
+            .0
+            .iter()
+            .rposition(|m| !HUD.contains(&m.name.as_str()) && screen_open(&m.name, &t))
+    };
+    // The characters the front movie's text field cannot take (`FilterKeyboardInput`).
+    let illegal = tree.0.lock().unwrap().illegal.clone();
+    let controls: Vec<(PressedKey, Control)> = [
+        (KeyCode::Enter, Control::Enter),
+        (KeyCode::Backspace, Control::Backspace),
+        (KeyCode::Delete, Control::Delete),
+        (KeyCode::ArrowLeft, Control::Left),
+        (KeyCode::ArrowRight, Control::Right),
+    ]
+    .into_iter()
+    .flat_map(|(k, c)| {
+        let mut out = Vec::new();
+        if keyboard.just_pressed(k) {
+            out.push((PressedKey(true), c));
+        }
+        if keyboard.just_released(k) {
+            out.push((PressedKey(false), c));
+        }
+        out
+    })
+    .collect();
+    // A popped screen whose movie is not played has nothing to tell.
+    tree.0
+        .lock()
+        .unwrap()
+        .finishing
+        .retain(|s| names_have(&movie_names, s.movie()));
+    for (i, movie) in movies.0.iter_mut().enumerate() {
+        // A screen being closed is told so first (its `FinishScene`: a level-up sends its end there, an abort its refunds).
+        {
+            let mut t = tree.0.lock().unwrap();
+            let top = t.top();
+            if t.closing && !t.finished && top != Screen::None {
+                if movie.name == top.movie() {
+                    t.finished = true;
+                    drop(t);
+                    if let Some(gui) = movie.gui.as_mut() {
+                        gui.invoke(top.class(), "FinishScene", &[]);
+                    }
+                } else if !names_have(&movie_names, top.movie()) {
+                    // The screen's movie is not among those played: nothing to tell.
+                    t.finished = true;
+                }
+            }
+        }
+        // A screen a mode's leave popped is told so as it goes (its `FinishScene`, as a hide by message tells it): the world
+        // map's sends `WorldMapClosed` there, which ends the travel (0x00700610).
+        {
+            let mut t = tree.0.lock().unwrap();
+            if let Some(at) = t.finishing.iter().position(|s| s.movie() == movie.name) {
+                let screen = t.finishing.remove(at);
+                if !screen_open(&movie.name, &t) {
+                    drop(t);
+                    if let Some(gui) = movie.gui.as_mut() {
+                        gui.invoke(screen.class(), "FinishScene", &[]);
+                    }
+                }
+            }
+        }
+        // A screen the engine has closed is gone: its player is dropped, and made again when it is opened.
+        let (open, screen_now) = {
+            let t = tree.0.lock().unwrap();
+            (screen_open(&movie.name, &t), t.screen)
+        };
+        let switched = movie.name == "abilities" && movie.started && movie.shown_for != screen_now;
+        if !open || switched {
+            if movie.gui.is_some() || movie.started {
+                movie.gui = None;
+                movie.started = false;
+                movie.elapsed = 0.0;
+                // Made again with the screen: the book under it too.
+                movie.book = None;
+                movie.book_begun = false;
+                movie.art_hidden = false;
+                movie.picture_bound = false;
+                movie.outro_played = false;
+                shared.0.frames.lock().unwrap()[i] = None;
+            }
+            if !switched {
+                continue;
+            }
+        }
+        movie.shown_for = screen_now;
+        if movie.gui.is_none() && !movie.started {
+            let Some(device) = device.clone() else { return };
+            let index = install.0.clone();
+            let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
+            let mut movie_size = size;
+            let result = (|| {
+                let swf = converted(&index, &file)?;
+                // What a movie loads: other movies (the fonts), and pictures by `img://`.
+                let pictures = RefCell::new(atlases(&index).fresh().with_registered(registered.0.clone()));
+                let install = index.clone();
+                let files = Box::new(move |url: &str| {
+                    let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
+                    if let Some(name) = rest {
+                        debug!("gui: img://{name}");
+                        // A file's picture (`FILE:<path>`, the bridge having escaped it into a path).
+                        let named;
+                        let name = match name.strip_prefix("file/") {
+                            Some(escaped) => {
+                                named = format!("FILE:{}", unescape(escaped));
+                                named.as_str()
+                            }
+                            None => name,
+                        };
+                        return pictures
+                            .borrow_mut()
+                            .picture(name.trim_end_matches('/'))
+                            .map(|p| p.png());
+                    }
+                    let file = url.rsplit('/').next().unwrap_or("");
+                    // A movie loaded into a movie (the fonts', the book under the inventory's pages): its pictures resolved too.
+                    converted(&install, &file.replace(".swf", ".gfx"))
+                        .ok()
+                        .map(|s| s.as_ref().clone())
+                });
+                let hook = Hook {
+                    tactics: Default::default(),
+                    install: index.clone(),
+                    talks: talks.clone(),
+                    tree: tree.0.clone(),
+                    calls: calls.0.clone(),
+                    messages: messages.0.clone(),
+                    sounds: sounds.clone(),
+                    movie: movie.name.clone(),
+                    tags: crate::conversation::dialogue::dialog_tags(&index),
+                };
+                // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie is told its
+                // authored size (`_root.OriginalStageWidth`, from its header); the layouts are made against the window.
+                let own = gfx::stage_size(&swf).unwrap_or((1024, 768));
+                movie_size = own;
+                let init = [
+                    ("_root.OriginalStageWidth".to_owned(), InitValue::Int(own.0 as i32)),
+                    ("_root.OriginalStageHeight".to_owned(), InitValue::Int(own.1 as i32)),
+                ];
+                let _device_phase = daolib_sys::profile::phase("gui Gui::on_device");
+                let mut gui = Gui::on_device(
+                    device,
+                    &swf,
+                    &file.replace(".gfx", ".swf"),
+                    size,
+                    files,
+                    Some(Box::new(hook)),
+                    &init,
+                    (shared.0.layers.clone(), i),
+                )?;
+                // The game's two fonts, as its GFxFontMap names them.
+                if let (Ok(text), Ok(title)) = (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
+                    gui.register_font(&["$BodyFont", "Dragon Text"], &text);
+                    gui.register_font(&["$TitleFont", "Nogard"], &title);
+                }
+                Ok::<_, String>(gui)
+            })();
+            match result {
+                Ok(gui) => {
+                    movie.gui = Some(gui);
+                    movie.size = size;
+                    movie.own = movie_size;
+                    movie.pointer_held = cursor;
+                }
+                Err(e) => {
+                    error!("gui {}: {e}", movie.name);
+                    movie.started = true;
+                    if movie.name == "worldmap" {
+                        tree.0.lock().unwrap().map_movie = false;
+                    }
+                    continue;
+                }
+            }
+        }
+        let Some(gui) = movie.gui.as_mut() else { continue };
+        movie.elapsed += dt;
+        gui.tick(f64::from(dt) * 1000.0);
+        if !gui.is_ready() {
+            continue;
+        }
+        // The page's paperdoll, given its movie as the engine gives it (0x007BC600 -> 0x0051A5D0): the movie's picture
+        // `paperdoll` is the figure's render target, before the movie's first frame is drawn (gui_paperdoll.rs).
+        if !movie.picture_bound {
+            movie.picture_bound = true;
+            if let Some(target) = paperdoll
+                .as_deref()
+                .filter(|_| PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name))
+                && let Some(device) = device.as_ref()
+                && !gui.bind_bitmap(crate::ui::paperdoll::PICTURE, target.texture(&device.device))
+            {
+                warn!(
+                    "gui {}: no picture {} for the paperdoll",
+                    movie.name,
+                    crate::ui::paperdoll::PICTURE
+                );
+            }
+        }
+        // The window changed: the view is the new size and the movie is laid out again, as the engine does.
+        if movie.size != size {
+            gui.resize(size);
+            movie.size = size;
+            if let Some(mut image) = images.get_mut(&movie.image) {
+                *image = blank_image(size);
+            }
+            gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+        }
+        if !movie.started {
+            movie.started = true;
+            // PARAGON_GUI_TRACE_MOUSE: each mouse event the movie is sent, and what it lands on, in the log.
+            if std::env::var_os("PARAGON_GUI_TRACE_MOUSE").is_some() {
+                gui.set_variable("_global.daoTrace", ExternalValue::Bool(true));
+            }
+            // As the engine shows a screen: `_root.StartSceneFromGame()` (the movie asks for its platform, sets
+            // `GUISystem.RunningInGame` and begins), then the layouts, against the stage's size.
+            // The movie's own name (the engine's record name, which a message box's callbacks name the movie by).
+            gui.set_variable("_root.Filename", ExternalValue::String(movie.name.clone()));
+            gui.invoke("_root", "StartSceneFromGame", &[]);
+            gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+        }
+        // The loading screen's end: the engine plays the movie's Outro (`_root.PlayScene("Outro")`, 0x005119F0) and closes the
+        // scene when the movie names it in `_root.WaitingToBeStopped` (0x0051AE72).
+        if matches!(movie.name.as_str(), "load_town" | "load_light") {
+            let outro = tree.0.lock().unwrap().loading_outro;
+            if outro && !movie.outro_played {
+                movie.outro_played = true;
+                gui.invoke("_root", "PlayScene", &[ExternalValue::String("Outro".into())]);
+            } else if movie.outro_played
+                && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
+            {
+                tree.0.lock().unwrap().loading_closed = true;
+            }
+        }
+        // The Saving scene's end likewise: its hide plays the Outro (its scene flags' bit 4, 0x00A55910), and the movie's frame
+        // 31 names the scene to close (saving.rs).
+        if movie.name == "savescreen" {
+            let outro = tree.0.lock().unwrap().saving_outro;
+            if outro && !movie.outro_played {
+                movie.outro_played = true;
+                gui.invoke("_root", "PlayScene", &[ExternalValue::String("Outro".into())]);
+            } else if movie.outro_played
+                && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
+            {
+                tree.0.lock().unwrap().saving_closed = true;
+            }
+        }
+        if !movie.art_hidden
+            && movie.elapsed > 0.5
+            && let Some((_, clip)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name)
+        {
+            movie.art_hidden = true;
+            gui.set_variable(&format!("{clip}._visible"), ExternalValue::Bool(false));
+        }
+        // The data the movie observes, delivered as the engine delivers it.
+        tree.0.lock().unwrap().resolution = size;
+        // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
+        gui.pump_tokens(&mut |path| tree.0.lock().unwrap().observed(path));
+        // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
+        // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.
+        if movie.name == "worldmap" && tree.0.lock().unwrap().map_leg != crate::ui::map::Leg::None {
+            let travelling = matches!(gui.invoke("WorldMap", "GetTravelling", &[]), ExternalValue::Bool(true));
+            let animating = matches!(gui.invoke("WorldMap", "GetAnimating", &[]), ExternalValue::Bool(true));
+            tree.0.lock().unwrap().map_motion = Some((travelling, animating));
+        }
+        // The inventory's pages blend (multiply) with the book they are read in, which the game draws under them as another
+        // scene: here the book's movie is loaded into the inventory's own, under everything, so the blend finds it.
+        if matches!(
+            movie.name.as_str(),
+            "inventory"
+                | "characterrecord"
+                | "levelup"
+                | "journal"
+                | "map"
+                | "worldmap"
+                | "store"
+                | "crafting"
+                | "abilities"
+                | "tactics"
+        ) {
+            if movie.book.is_none() {
+                movie.book = Some(movie.elapsed);
+                gui.invoke(
+                    "_root",
+                    "createEmptyMovieClip",
+                    &[ExternalValue::String("daoBook".into()), ExternalValue::Number(-16384.0)],
+                );
+                gui.invoke(
+                    "_root.daoBook",
+                    "loadMovie",
+                    &[ExternalValue::String("bookback.swf".into())],
+                );
+            } else if !movie.book_begun && movie.book.is_some_and(|at| movie.elapsed - at > 1.0) {
+                movie.book_begun = true;
+                // Its own root, so what it does to `_root` (a jump to its intro) is to itself.
+                gui.set_variable("_root.daoBook._lockroot", ExternalValue::Bool(true));
+                gui.invoke("_root.daoBook", "StartSceneFromGame", &[]);
+                // `GUIBookback.ShowBlack` is 0: the black backing is hidden (its observer is made by an init function that
+                // runs as the clip is made, which a movie loaded in has been before it is started).
+                gui.set_variable("_root.daoBook.Background_mc._visible", ExternalValue::Bool(false));
+                // The book movie's own `GUISystem.InitMovie` made its class the scene class of the classes the two movies
+                // share: this movie's is put back, as its page turns (`SceneManager.PlayScene`) need it.
+                let class = screen_of(&movie.name).class();
+                gui.invoke("_global", "daoSceneClass", &[ExternalValue::String(class.into())]);
+            }
+        }
+        // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
+        // the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come, 5 s after.
+        if movie.name == "conversation" {
+            let over = tree
+                .0
+                .lock()
+                .unwrap()
+                .conversation
+                .as_ref()
+                .is_some_and(|c| c.voice_over);
+            if over && !movie.line_done {
+                gui.invoke("Conversation", "OnNPCLineFinished", &[]);
+            }
+            movie.line_done = over;
+        }
+        // The area map's batch of creatures, as the engine pushes it (`SharedMap.Batch*`), then the movie's update.
+        if matches!(movie.name.as_str(), "minimap" | "map") && movie.elapsed > 0.5 {
+            let (ids, positions, flags, fogged) = {
+                let t = tree.0.lock().unwrap();
+                (
+                    t.mapview.ids.clone(),
+                    t.mapview.positions.clone(),
+                    t.mapview.flags.clone(),
+                    t.mapview.fogged,
+                )
+            };
+            // The area map's fog: the clip for `mapmask` holds the picture through the explored ground (gui_map.rs, fog.rs), shown
+            // as it is, in the place of the three layers' `alpha` and `erase` blends, which Ruffle does not make of them what the
+            // game's Scaleform does: that clip is drawn normally and the two copies of the picture are hidden.
+            if movie.name == "map" && fogged {
+                let map = "Map.cm_MapContainer.Map_mc";
+                gui.set_variable(
+                    &format!("{map}.MapMask_mc.blendMode"),
+                    ExternalValue::String("normal".into()),
+                );
+                for clip in ["MapImage_mc", "MapImageAlpha_mc"] {
+                    gui.set_variable(&format!("{map}.{clip}._visible"), ExternalValue::Bool(false));
+                }
+            }
+            let list = |v: Vec<f64>| ExternalValue::List(v.into_iter().map(ExternalValue::Number).collect());
+            gui.set_variable(
+                "SharedLibrary.SharedMap.BatchCreatureIDs",
+                list(ids.iter().map(|i| f64::from(*i)).collect()),
+            );
+            gui.set_variable(
+                "SharedLibrary.SharedMap.BatchCreaturePositionsOrientations",
+                list(positions.iter().map(|f| f64::from(*f)).collect()),
+            );
+            gui.set_variable(
+                "SharedLibrary.SharedMap.BatchCreatureFlags",
+                list(flags.iter().map(|i| f64::from(*i)).collect()),
+            );
+            if movie.name == "minimap" {
+                gui.invoke("MiniMap.Instance", "UpdateMinimap", &[]);
+            } else {
+                gui.invoke("Map", "UpdateAreaMap", &[]);
+            }
+        }
+        // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
+        let calls: Vec<(String, String, String)> = {
+            let mut t = tree.0.lock().unwrap();
+            let (mine, rest) = std::mem::take(&mut t.invokes)
+                .into_iter()
+                .partition(|(m, _, _)| *m == movie.name);
+            t.invokes = rest;
+            mine
+        };
+        for (_, object, method) in calls {
+            gui.invoke(&object, &method, &[]);
+        }
+        // A message box is modal: the other movies get no pointer. A movie made under a pointer that has not moved since is
+        // told of it at its first move, press or turn of the wheel, as GFx is told of the mouse by the engine's events
+        // (inferred: no mouse event is sent where the engine makes a movie, CreateMovieView 0x00514940). Told at once, a
+        // quickbar made again under the pointer (after a conversation or a cutscene) rolled over a slot's icon before the
+        // slot's token said it was empty and hid it, and the error tooltip of an ability of none stayed up (#184).
+        let live = cursor.filter(|_| !popup || movie.name == "popuplayer");
+        // A release the movie cannot be sent at the pointer (the pointer left the window, a message box rose over the bar between
+        // the press and the release) is still sent: left unsent, the bar keeps a slot pressed, and the next move is a drag
+        // that the next click drops off the bar, removing the ability (#278). The manager sends the up to the capture movie
+        // (0x00512340, 0x00518A50; inferred: that this is the movie that took the press).
+        if live.is_none() {
+            movie.over = false;
+            let (x, y) = cursor.unwrap_or(movie.pointer_held.unwrap_or((0.0, 0.0)));
+            for &(id, down) in &button_events {
+                let slot = usize::from(id);
+                if !down && movie.held[slot] {
+                    movie.held[slot] = false;
+                    if id == 0 {
+                        gui.mouse_button(x, y, 0, false);
+                    }
+                    gui.mouse_event("onMouseUp", id);
+                }
+            }
+        }
+        if let Some((x, y)) = live
+            && (movie.pointer_held != Some((x, y)) || !button_events.is_empty() || notches != 0.0)
+        {
+            movie.pointer_held = None;
+            gui.mouse_move(x, y);
+            movie.over = gui.over();
+            for &(id, down) in &button_events {
+                let slot = usize::from(id);
+                if down {
+                    // The engine's: a second press near the first within 0.4 s is a double click, button + 4.
+                    let double = movie.last_press[slot].is_some_and(|(at, (px, py))| {
+                        movie.elapsed - at < 0.4 && (x - px).abs() < 4.0 && (y - py).abs() < 4.0
+                    });
+                    movie.double[slot] = double;
+                    movie.last_press[slot] = (!double).then_some((movie.elapsed, (x, y)));
+                    // Whether the interface or the world takes the click: the topmost thing of the movie that takes the
+                    // mouse is under it.
+                    let over = gui.over();
+                    debug!(
+                        "gui {}: press {id} at {x:.0},{y:.0}: {}",
+                        movie.name,
+                        if over { "taken" } else { "not taken" }
+                    );
+                    taken.0 |= over;
+                    if let Some(took) = taken.1.get_mut(slot) {
+                        *took |= over;
+                    }
+                    if id == 1 && taken.0 {
+                        talk_asked = tree
+                            .0
+                            .lock()
+                            .unwrap()
+                            .written
+                            .get("GameModeExplore.GUITargetedPlayer")
+                            .and_then(|v| v.trim().parse::<u32>().ok())
+                            .filter(|&c| c != 0 && c != u32::MAX);
+                    }
+                    if id == 0 && taken.0 {
+                        portrait_clicked = tree
+                            .0
+                            .lock()
+                            .unwrap()
+                            .written
+                            .get("GameModeExplore.GUITargetedPlayer")
+                            .and_then(|v| v.trim().parse::<u32>().ok())
+                            .filter(|&c| c != 0 && c != u32::MAX);
+                    }
+                    // Left goes to Ruffle's own hit areas (the movies' `onPress`), the listeners are told by the
+                    // engine's event for every button.
+                    if id == 0 {
+                        gui.mouse_button(x, y, 0, true);
+                    }
+                    gui.mouse_event("onMouseDown", if double { id + 4 } else { id });
+                    movie.held[slot] = true;
+                }
+                if !down {
+                    movie.held[slot] = false;
+                    if id == 0 {
+                        gui.mouse_button(x, y, 0, false);
+                    }
+                    // A double click's up is sent as button + 4 and then as the plain button.
+                    if movie.double[slot] {
+                        gui.mouse_event("onMouseUp", id + 4);
+                        movie.double[slot] = false;
+                    }
+                    gui.mouse_event("onMouseUp", id);
+                }
+            }
+            // The wheel and the keys go to the front screen only, the HUD's movies are not it.
+            if front == Some(i) && notches != 0.0 {
+                gui.mouse_wheel(f64::from(notches) * 3.0);
+            }
+        }
+        if front == Some(i) {
+            for c in typed.iter().filter(|c| !illegal.contains(**c)) {
+                gui.text_input(*c);
+            }
+            for (key, control) in &controls {
+                gui.control(*control, key.0);
+            }
+        }
+        for line in gui.take_traces() {
+            debug!("gui {} trace: {line}", movie.name);
+        }
+        gui.render();
+        // Drawn over the frame, the movie has no picture of its own.
+        let own = gui.texture().filter(|_| !shared.0.layers.is_on());
+        shared.0.frames.lock().unwrap()[i] = own.map(|texture| (texture, movie.image.id()));
+    }
+    // For the cursor's pick (controls.rs `update_cursor`): MouseOverInterface (0x00511420) and GUITargetedPlayer.
+    pointer_over.over = movies.0.iter().any(|m| m.over && m.gui.is_some());
+    pointer_over.targeted_player = tree
+        .0
+        .lock()
+        .unwrap()
+        .written
+        .get("GameModeExplore.GUITargetedPlayer")
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&c| c != 0 && c != -1 && c != i64::from(u32::MAX))
+        .and_then(|c| u32::try_from(c).ok());
+    if talk_asked.is_some() {
+        asked.0 = talk_asked;
+    }
+    if let Some(member) = portrait_clicked {
+        let add = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+        if paragon_script::party_members(&world.0).contains(&member) {
+            let changed = paragon_script::select(&mut world.0, member, add);
+            info!(
+                "portrait click: {} {}",
+                world.0.get(member).map_or("?", |o| o.tag.as_str()),
+                if changed { "selected" } else { "kept" }
+            );
+        }
+    }
+    scripted(&mut movies);
+}
+
+/// Scripted input for pictures and tests: `PARAGON_GUI_CLICK="x,y[,seconds]"` clicks the first movie.
+fn scripted(movies: &mut Movies) {
+    let Ok(spec) = std::env::var("PARAGON_GUI_CLICK") else {
+        return;
+    };
+    let v: Vec<f64> = spec.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+    let [x, y, rest @ ..] = v.as_slice() else { return };
+    let at = rest.first().copied().unwrap_or(3.0) as f32;
+    let Some(movie) = movies.0.first_mut() else { return };
+    let (elapsed, started) = (movie.elapsed, movie.started);
+    let Some(gui) = movie.gui.as_mut() else { return };
+    if !started {
+        return;
+    }
+    // The frame the time is crossed in: 20 ms either side is the same frame at any rate worth having.
+    if (elapsed - at).abs() < 0.02 {
+        gui.mouse_move(*x, *y);
+        gui.mouse_button(*x, *y, 0, true);
+    } else if (elapsed - at - 0.1).abs() < 0.02 {
+        gui.mouse_button(*x, *y, 0, false);
+    }
+}
+
+/// What character creation has been given so far, by the movie's messages, until its end makes the hero (the engine's
+/// GUICharGen sends each to the module as the CHARGEN_* events; make_character is what those events come to).
+#[derive(Resource, Default)]
+struct CharGenState {
+    gender: i32,
+    race: i32,
+    class: i32,
+    background: i32,
+    /// chargenmorphcfg.xml's lists (the appearance sliders' ranges), read once.
+    morph_config: Option<daolib_sys::MorphConfig>,
+    /// The head preset the sliders stand on: its place in the race and gender's `heads` (the Preset slider's value) and its
+    /// file.
+    preset_at: usize,
+    preset: Vec<u8>,
+    /// What the head was last made from (the preset and the sliders moved), so that it is made again only on a change.
+    head_made: Option<(usize, Vec<(u8, f32)>)>,
+}
+
+/// The appearance page's groups and sliders made again for the race and gender chosen (GUIPaperdoll builds them for the
+/// hero's, 0x0080ADA0), their first values read back from the head preset at `state.preset_at` (0x0080AC50,
+/// gui_appearance.rs). The movie's values written for the old ones are let go.
+fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daolib_sys::Index, talks: &Talks) {
+    if state.race == 0 {
+        return;
+    }
+    if state.morph_config.is_none() {
+        match install
+            .read("chargenmorphcfg.xml")
+            .and_then(|b| daolib_sys::MorphConfig::parse(&b))
+        {
+            Ok(c) => state.morph_config = Some(c),
+            Err(e) => {
+                warn!("character creation: chargenmorphcfg.xml: {e}");
+                return;
+            }
+        }
+    }
+    let Some(config) = &state.morph_config else { return };
+    let gender = if state.gender == 2 { 2 } else { 1 };
+    state.preset = crate::ui::appearance::preset(config, state.race, gender, state.preset_at)
+        .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
+        .unwrap_or_default();
+    let preset = daolib_sys::Morph::compose(install, &state.preset).ok();
+    let models = daolib_sys::HeadPreset::parse(&state.preset)
+        .map(|mut p| p.models())
+        .unwrap_or_default();
+    let name = |id: u32| talks.string(id).unwrap_or_default();
+    tree.appearance = crate::ui::appearance::AppearanceView {
+        groups: crate::ui::appearance::groups(&name),
+        sliders: crate::ui::appearance::sliders(
+            config,
+            state.race,
+            gender,
+            preset.as_ref(),
+            &models,
+            state.preset_at,
+            &name,
+        ),
+        beard: false,
+    };
+    tree.written
+        .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
+    state.head_made = None;
+}
+
+/// The head the appearance sliders make, made again when the movie moves one (GUIPaperdoll's setters queue
+/// CommandCreateMorph, 0x00802BF0) and given to the paperdoll's figure (character::make_head). A new place of the Preset
+/// slider loads that preset and reads the sliders back from it (0x0080AC50).
+fn appearance_head(tree: Res<SharedTree>, install: Res<Install>, talks: Res<Talks>, mut state: ResMut<CharGenState>) {
+    let mut t = tree.0.lock().unwrap();
+    if t.front_end != 1 || state.race == 0 || t.appearance.sliders.is_empty() {
+        return;
+    }
+    // The sliders the movie has moved, with their values.
+    let moved = |t: &Tree| -> Vec<(u8, f32)> {
+        t.appearance
+            .sliders
+            .iter()
+            .enumerate()
+            .filter_map(|(at, s)| {
+                let v = t
+                    .written
+                    .get(&format!("GUICharGen.AppearanceSliders.{at}.Value"))?
+                    .parse::<f32>()
+                    .ok()?;
+                ((v - s.value).abs() > 1e-4).then_some((s.id, v))
+            })
+            .collect()
+    };
+    let mut now = moved(&t);
+    if let Some(&(_, at)) = now.iter().find(|(id, _)| *id == 0x28) {
+        state.preset_at = at.round().max(0.0) as usize;
+        appearance_sliders(&mut state, &mut t, &install.0, &talks);
+        now = moved(&t);
+    }
+    let key = (state.preset_at, now);
+    if state.head_made.as_ref() == Some(&key) {
+        return;
+    }
+    let Some(config) = &state.morph_config else { return };
+    let gender = if state.gender == 2 { 2 } else { 1 };
+    let head = crate::ui::appearance::HeadOf {
+        config,
+        race: state.race,
+        gender,
+        preset: &state.preset,
+        sliders: &t.appearance.sliders,
+        moved: &key.1,
+    };
+    let beard = crate::ui::appearance::bearded(&head);
+    match crate::ui::appearance::compose(&install.0, &head) {
+        Ok(morph) => crate::creature::character::make_head(Some(morph)),
+        Err(e) => warn!("character creation: the head: {e}"),
+    }
+    t.appearance.beard = beard;
+    state.head_made = Some(key);
+    // A beard sets the mouth's, the cheeks', the chin's and the jaw's sliders to 0 in the editor (0x00809980's setters),
+    // which the movie is shown (seen in the game: they stay 0 when the beard is taken off again).
+    if beard {
+        let rg = crate::ui::appearance::race_gender(state.race, gender);
+        let Tree {
+            appearance, written, ..
+        } = &mut *t;
+        for (at, s) in appearance.sliders.iter_mut().enumerate() {
+            if crate::ui::appearance::BEARD_ZEROED.contains(&s.id) {
+                s.stored = crate::ui::appearance::weight(rg, s.id, 0.0);
+                s.value = 0.0;
+                written.remove(&format!("GUICharGen.AppearanceSliders.{at}.Value"));
+            }
+        }
+    }
+}
+
+/// The party member a right click on a portrait is for: the portrait's rollover made it the cursor's target
+/// (`GameModeExplore.GUITargetedPlayer`), and the engine's primary action on another member of the party is to talk to it
+/// (0x0070CAD0's kind 3, lib-agent-2's reading of 0x00712830; DAOLib dev/GUI.md).
+#[derive(Resource, Default)]
+struct TalkAsked(Option<u32>);
+
+fn portrait_talk(
+    mut asked: ResMut<TalkAsked>,
+    world: Res<ScriptWorld>,
+    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    creatures: Query<(&crate::scripting::ScriptObject, &crate::conversation::dialogue::Dialog)>,
+    mut starts: MessageWriter<crate::conversation::dialogue::StartConversation>,
+) {
+    let Some(member) = asked.0.take() else { return };
+    // Another member than the one controlled, the controlled creature having no order (the engine's rule), and no
+    // conversation playing.
+    if dialogue.is_playing()
+        || member == paragon_script::controlled(&world.0)
+        || !world.0.idle(paragon_script::controlled(&world.0))
+        || !paragon_script::party_members(&world.0).contains(&member)
+    {
+        return;
+    }
+    if let Some((_, dialog)) = creatures.iter().find(|(o, _)| o.0 == member) {
+        let tag = world.0.get(member).map_or_else(String::new, |o| o.tag.clone());
+        info!("portrait right click: talk to {tag}");
+        starts.write(crate::conversation::dialogue::StartConversation {
+            owner: member,
+            tag,
+            file: dialog.0.clone(),
+            forced: false,
+        });
+    }
+}
+
+/// One of the creation screen's events, run as the engine raises it on each choice (the hero it changes is what the
+/// paperdoll is made from).
+fn chargen_event(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    kind: i32,
+    ints: Vec<i32>,
+) {
+    if let Err(e) = crate::scripting::chargen_event(world, install, cache, Some(talks), kind, ints, Vec::new()) {
+        warn!("character creation: {e}");
+    }
+}
+
+/// One of the creation screen's events that carries strings (the sound set, the name).
+fn chargen_strings_event(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    kind: i32,
+    strings: Vec<String>,
+) {
+    if let Err(e) = crate::scripting::chargen_event(world, install, cache, Some(talks), kind, Vec::new(), strings) {
+        warn!("character creation: {e}");
+    }
+}
+
+/// Whether a creation screen's message raises an event that changes the hero (its choices, points and abilities).
+fn changes_hero(message: &str) -> bool {
+    matches!(
+        message.split_once(' ').map_or(message, |(name, _)| name),
+        "GUICharGen.CharGenStart"
+            | "GUICharGen.CharGenSelectGender"
+            | "GUICharGen.CharGenSelectRace"
+            | "GUICharGen.CharGenSelectClass"
+            | "GUICharGen.CharGenSelectBackground"
+            | "GUICharGen.CharGenAssignAttribute"
+            | "GUICharGen.CharGenAssignAbility"
+    )
+}
+
+/// The front end's and character creation's messages. True where it was one.
+fn chargen_message(
+    message: &str,
+    state: &mut CharGenState,
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+) -> bool {
+    let (name, args) = message.split_once(' ').unwrap_or((message, ""));
+    let tokens: Vec<&str> = args.split_whitespace().collect();
+    // CharGenSelectX <creature> <old> <new> <update the appearance>.
+    let chosen = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+    let mut tree = tree.0.lock().unwrap();
+    match name {
+        // New Game (`LoadModule single player`): the module is loaded and its start events sent (front_end below); its start
+        // script plays the intro, whose end opens creation (StartCharGen). The other campaigns are not played.
+        "LoadModule" => {
+            if tree.front_end == 0 {
+                if args.trim().eq_ignore_ascii_case("single player") {
+                    tree.front_end = 3;
+                    tree.module_asked = true;
+                    tree.pushed.clear();
+                    tree.screen = Screen::None;
+                    info!("front end: new game, the module loaded");
+                } else {
+                    warn!("front end: no campaign {args} but the single player one");
+                }
+            }
+        }
+        "GUICharGen.CharGenSelectGender" => {
+            state.gender = chosen;
+            state.preset_at = 0;
+            appearance_sliders(state, &mut tree, install, talks);
+            drop(tree);
+            chargen_event(
+                world,
+                install,
+                cache,
+                talks,
+                crate::scripting::CHARGEN_GENDER,
+                vec![chosen],
+            );
+        }
+        "GUICharGen.CharGenSelectRace" => {
+            state.race = chosen;
+            tree.chargen_race = chosen;
+            state.preset_at = 0;
+            appearance_sliders(state, &mut tree, install, talks);
+            drop(tree);
+            chargen_event(
+                world,
+                install,
+                cache,
+                talks,
+                crate::scripting::CHARGEN_RACE,
+                vec![chosen, 1],
+            );
+        }
+        "GUICharGen.CharGenSelectClass" => {
+            state.class = chosen;
+            tree.chargen_class = chosen;
+            drop(tree);
+            chargen_event(
+                world,
+                install,
+                cache,
+                talks,
+                crate::scripting::CHARGEN_CLASS,
+                vec![chosen, 1],
+            );
+        }
+        "GUICharGen.CharGenSelectBackground" => {
+            state.background = chosen;
+            tree.chargen_background = chosen;
+            drop(tree);
+            chargen_event(
+                world,
+                install,
+                cache,
+                talks,
+                crate::scripting::CHARGEN_BACKGROUND,
+                vec![chosen, 1],
+            );
+        }
+        // The voice page's pick (the hero's set is the script's, from CharGenSelectAppearanceAndSoundSet's event below; what
+        // the engine does with this message itself, a preview, is not read).
+        "GUI.SetSoundSet" => {}
+        // The page begun going forward (`CharGenStartAppearanceScene 1 <seeded>`): the head is reset (0x00739D20's
+        // 0x0074BA60), so the sliders go back to the first preset's values. Coming back from a later page (0) keeps
+        // them, as the movie's bHeadHasChanges does (inferred: whether 0x00739D20 tests its first argument before the
+        // reset is not read).
+        "GUICharGen.CharGenStartAppearanceScene" if tokens.first() == Some(&"1") => {
+            state.preset_at = 0;
+            appearance_sliders(state, &mut tree, install, talks);
+        }
+        // The screen's other events, each raised at once on the module with the hero as object 0, as the engine raises them
+        // (AIMaster::DeliverNow; DAOLib dev/CHARGEN.md, "The events"): sys_chargen applies each to the hero, whose tokens
+        // the pages read back (the attribute page shows `Attributes.<n>.Total` as the assignment changed it, the skills'
+        // and the talents' lists come from FindAbilityChains over what the hero has learned). `CharGenStart <creature>
+        // <mode>` (0x00736680): CHARGEN_START, int 0 the mode.
+        "GUICharGen.CharGenStart" => {
+            let mode = tokens.get(1).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+            drop(tree);
+            chargen_event(
+                world,
+                install,
+                cache,
+                talks,
+                crate::scripting::CHARGEN_START,
+                vec![mode],
+            );
+        }
+        // `CharGenAssignAttribute <creature> <attribute> <points>` (0x007FCD90): ASSIGN_ATTRIBUTES, one per change (the
+        // points negative for a refund).
+        "GUICharGen.CharGenAssignAttribute" => {
+            if let (Some(a), Some(n)) = (
+                tokens.get(1).and_then(|t| t.parse::<i32>().ok()),
+                tokens.get(2).and_then(|t| t.parse::<i32>().ok()),
+            ) {
+                drop(tree);
+                chargen_event(world, install, cache, talks, 50, vec![a, n]);
+            }
+        }
+        // `CharGenAssignAbility <creature> <ability> <specialization>` (0x007FCE60): ASSIGN_ABILITIES, the ability
+        // negative where it is taken back; int 1 is 0 for a skill, talent or spell.
+        "GUICharGen.CharGenAssignAbility" => {
+            if let (Some(a), Some(kind)) = (
+                tokens.get(1).and_then(|t| t.parse::<i32>().ok()),
+                tokens.get(2).and_then(|t| t.parse::<i32>().ok()),
+            ) {
+                drop(tree);
+                chargen_event(world, install, cache, talks, 51, vec![a, kind]);
+            }
+        }
+        // `CharGenSelectAppearanceAndSoundSet <creature> 0 <sound set>` (0x00736E10): SELECT_SOUNDSET, string 0 the set.
+        "GUICharGen.CharGenSelectAppearanceAndSoundSet" => {
+            let set = tokens.get(2).map(|t| (*t).to_owned()).unwrap_or_default();
+            drop(tree);
+            chargen_strings_event(world, install, cache, talks, 48, vec![set]);
+        }
+        // `CharGenSelectName <creature>` (0x00736F00): SELECT_NAME, string 0 the name the screen keeps
+        // (`GUICharGen.TempCharName`, which the movie writes first), or "Hero" (0x00B1B250) where it is empty.
+        "GUICharGen.CharGenSelectName" => {
+            let name = tree
+                .written
+                .get("GUICharGen.TempCharName")
+                .filter(|n| !n.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "Hero".to_owned());
+            drop(tree);
+            chargen_strings_event(world, install, cache, talks, 49, vec![name]);
+        }
+        // Creation's screen hidden (Quick Play's or Play's difficulty asked, CharGen.PromptDifficulty, or the review's Play):
+        // the engine closes the movie, which is told so (`FinishSceneFromGame`, SceneManager.EndMovie), and the movie's
+        // FinishScene sends CharGenEnd with its exit point when the player ended it (CharGen.bUserExit; DAOLib
+        // dev/CHARGEN.md, "CharGenEnd's int 1").
+        "GUI.HideFullScreenGUI" if tree.front_end == 1 => {
+            tree.invokes
+                .push(("chargen".into(), "_root".into(), "FinishSceneFromGame".into()));
+        }
+        // `CharGenEnd <creature> 0 <exit point>` (CharGenEndMessage, 0x007FCA90): the end of creation, CHARGEN_END in
+        // create mode with the movie's exit point (1 Quick Play, 2 every page).
+        "GUICharGen.CharGenEnd" if tree.front_end == 1 => {
+            let exit = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(1);
+            tree.front_end = 2;
+            drop(tree);
+            // Every choice was run as it was made: only the end is left.
+            match crate::scripting::end_character(world, install, cache, Some(talks), exit) {
+                Ok(_) => info!(
+                    "front end: the hero made (race {}, class {}, background {}, exit {exit})",
+                    state.race, state.class, state.background
+                ),
+                Err(e) => warn!("front end: {e}"),
+            }
+        }
+        // Creation's exit to the start menu: the game made again from the start (gui_saves::run_jobs).
+        "GameModeController.ExitToStartMenu" | "GameModeController.ExitToStartMenuMessage" => {
+            tree.to_start_menu = true;
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// `SetFullScreenGUIMessage` (GOG 0x0060B260) does nothing for the world map (scene 0x10) while the world map's GUI status
+/// (`SetWorldMapGuiStatus`, which 0x00700150 reads) is 0. Hiding the one up is not an open.
+fn world_map_refused(asked: Option<Screen>, up: Screen, gui_status: i32) -> bool {
+    asked == Some(Screen::WorldMap) && up != Screen::WorldMap && gui_status == 0
+}
+
+/// The book screens' messages (the inventory, the character record, the level-up): which is up, and what the inventory's
+/// equip, unequip, drop, tabs, sort and character arrows do. True where it was one.
+fn screen_message(
+    message: &str,
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+) -> bool {
+    let (name, args) = message.split_once(' ').unwrap_or((message, ""));
+    let name = name.strip_prefix("GUI.").unwrap_or(name);
+    let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+    let who = paragon_script::controlled(&world.0);
+    match name {
+        // `ToggleFullScreenGUI <scene>`: hides the scene if it is the one up, else shows it (any other full-screen
+        // GUI is hidden first).
+        "ToggleFullScreenGUI" | "ToggleFullScreenGUIMessage" | "SetFullScreenGUIMessage" | "SetFullScreenGUI" => {
+            let shared = tree;
+            let mut tree = shared.0.lock().unwrap();
+            // Not in a conversation or a cutscene (the key is not bound there, and the navbar is not shown).
+            if matches!(tree.game_mode, 4 | 5) || tree.front_end != 2 {
+                return true;
+            }
+            // The key N and a script's open alike (`world_map_refused`).
+            if world_map_refused(Screen::named(args), tree.screen, world.0.interface.world_map.gui_status) {
+                debug!("gui: the world map's GUI status is 0: no world map");
+                return true;
+            }
+            match Screen::named(args) {
+                // The screen up is hidden (its `FinishScene` first, as a hide does).
+                Some(screen) if tree.screen == screen && !name.starts_with("SetFullScreenGUI") => {
+                    if tree.pushed.is_empty() {
+                        tree.closing = true;
+                    }
+                }
+                Some(screen) => {
+                    tree.screen = screen;
+                    tree.pushed.clear();
+                    tree.closing = false;
+                    tree.finished = false;
+                    world.0.interface.open_container = None;
+                    // The skills' and the spells' list is there before the movie's first read of it.
+                    let selected = tree.members.get(tree.selected).map(|m| m.id);
+                    drop(tree);
+                    if let Some(creature) = selected {
+                        abilities_chains(shared, world, install, cache, talks, creature);
+                    }
+                }
+                None => debug!("gui: no screen {args} yet"),
+            }
+        }
+        // A screen over the one up (the Escape menu's Save Game and Load Game), and a hide of one by its name.
+        "GameModeController.PushGUIScreen" | "PushGUIScreenMessage" => {
+            let mut tree = tree.0.lock().unwrap();
+            match Screen::named(args) {
+                Some(screen) if !tree.up(screen) => tree.pushed.push(screen),
+                Some(_) => {}
+                // A screen Paragon has not (the start menu's downloadable content and player profile): the menu, which hid
+                // its buttons for it, has them back, as if it had been closed at once.
+                None if tree.front_end == 0 => {
+                    debug!("gui: no screen {args}: the start menu's buttons back");
+                    tree.invokes
+                        .push(("startmenu2".into(), "StartMenu".into(), "ShowContents".into()));
+                }
+                None => warn!("gui: no screen {args} to push"),
+            }
+        }
+        // (The item examined's Close sends `GUI.HideGUIScreen ItemExamine`, ItemExamine.as.)
+        "GameModeController.HideGUIScreen" | "HideGuiScene" | "HideGUIScreen" => {
+            let mut tree = tree.0.lock().unwrap();
+            if let Some(screen) = Screen::named(args) {
+                if tree.top() == screen {
+                    tree.closing = true;
+                } else {
+                    tree.pushed.retain(|s| *s != screen);
+                    if tree.screen == screen {
+                        tree.screen = Screen::None;
+                    }
+                }
+            }
+        }
+        // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer): the popup movie is told to
+        // show it, and takes the pointer and the keys until a button is pressed.
+        "ShowDialogBox" => {
+            let mut tree = tree.0.lock().unwrap();
+            tree.popup = true;
+            tree.invokes
+                .push(("popuplayer".into(), "PopupLayer".into(), "ShowDialogBoxFromGame".into()));
+        }
+        // `<movie> <function path>`: a button's callback (`_root.DialogBoxCallback0` of the movie that asked) or a movie's own call.
+        "InvokeCallback" | "GameModeController.InvokeCallbackMessage" | "InvokeCallbackMessage" => {
+            let mut tree = tree.0.lock().unwrap();
+            if let Some((movie, path)) = args.split_once(' ') {
+                let movie = movie
+                    .trim()
+                    .trim_end_matches(".swf")
+                    .trim_end_matches(".gfx")
+                    .to_ascii_lowercase();
+                let path = path.trim();
+                let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
+                tree.invokes.push((movie, object.to_owned(), method.to_owned()));
+            }
+            if name == "InvokeCallback" {
+                tree.popup = false;
+            }
+        }
+        // The Escape menu's Quit (MainMenu.as:170): back to the start menu, the game let go (gui_saves::run_jobs).
+        "GameModeController.ExitToStartMenuMessage" | "GameModeController.ShutDownToStartMenuMessage" => {
+            tree.0.lock().unwrap().to_start_menu = true;
+        }
+        // Spending the points: the level-up screen, for a creature (`GoToLevelUp <creature> <0>`).
+        "GoToLevelUp" => {
+            let mut tree = tree.0.lock().unwrap();
+            if matches!(tree.game_mode, 4 | 5) {
+                return true;
+            }
+            let c = n.first().and_then(|c| u32::try_from(*c).ok()).unwrap_or(who);
+            if paragon_script::party_members(&world.0).contains(&c) {
+                paragon_script::select(&mut world.0, c, false);
+            }
+            tree.levelup = c;
+            tree.screen = Screen::LevelUp;
+            world.0.interface.open_container = None;
+        }
+        // The level-up screen's events, as the engine raises them from its messages (DAOLib dev/CHARGEN.md): each is run at once
+        // on the module with the creature as object 0, and sys_chargen applies it.
+        "GUILevelUp.CharGenStart"
+        | "GUILevelUp.AutoLevelUp"
+        | "GUILevelUp.CharGenEnd"
+        | "GUILevelUp.CharGenAssignAbility"
+        | "GUILevelUp.CharGenSelectLevelupClass" => {
+            let Some(&creature) = n.first() else { return true };
+            let (kind, ints) = match name {
+                "GUILevelUp.CharGenStart" => (crate::scripting::CHARGEN_START, vec![1]),
+                "GUILevelUp.AutoLevelUp" => (56, vec![]),
+                "GUILevelUp.CharGenEnd" => (59, vec![n.get(1).copied().unwrap_or(1), n.get(2).copied().unwrap_or(1)]),
+                "GUILevelUp.CharGenAssignAbility" => {
+                    (51, vec![n.get(1).copied().unwrap_or(0), n.get(2).copied().unwrap_or(0)])
+                }
+                _ => (52, vec![n.get(1).copied().unwrap_or(0)]),
+            };
+            run_chargen(world, install, cache, talks, creature as u32, kind, ints);
+        }
+        "GUICharGen.CharGenAssignAttribute" | "GUICharGen.CharGenAssignAbility"
+            if tree.0.lock().unwrap().screen == Screen::LevelUp =>
+        {
+            let (Some(&creature), Some(&a), Some(&b)) = (n.first(), n.get(1), n.get(2)) else {
+                return true;
+            };
+            let kind = if name == "GUICharGen.CharGenAssignAttribute" {
+                50
+            } else {
+                51
+            };
+            run_chargen(world, install, cache, talks, creature as u32, kind, vec![a, b]);
+        }
+        // The portraits' select-all toggle (Portraits.as SelectAllToggle_mc: both buttons send it), as `=` does
+        // (follow.rs): ToggleFullPartySelectMessage (0x00636E40).
+        "Party.ToggleFullPartySelectMessage" | "ToggleFullPartySelectMessage" => {
+            paragon_script::select_all(&mut world.0);
+        }
+        // The portraits' hold toggle writes the party's HoldPositions (Portraits.as HoldPositionToggle_mc: SetValue
+        // Party.HoldPositions true, the second button false; party +0xA4, as H toggles it, 0x0062F1F0).
+        // `HideMainInterface` (V, Alt+Z; keymap.rs): the HUD's scenes down, or back (0x00606720 flips +0x1F8).
+        "ToggleMainInterfaceMessage" => {
+            let mut tree = tree.0.lock().unwrap();
+            tree.interface_hidden = !tree.interface_hidden;
+        }
+        "Party.HoldPositions" => {
+            world.0.party_state.hold = matches!(args.trim(), "true" | "1");
+        }
+        "SelectNextCharacterMessage" | "SelectPreviousCharacterMessage" => {
+            let members = paragon_script::members_in_order(&world.0);
+            if let Some(at) = members.iter().position(|&m| m == who) {
+                let step = if name == "SelectNextCharacterMessage" {
+                    1
+                } else {
+                    members.len() - 1
+                };
+                let next = members[(at + step) % members.len()];
+                paragon_script::select(&mut world.0, next, false);
+                // The skills' and the spells' screen reads the new creature's list as soon as it is told of it.
+                abilities_chains(tree, world, install, cache, talks, next);
+            }
+        }
+        "SelectedChar.EquipItem" | "SelectedChar.UnequipItem" | "SelectedChar.DropItem" => {
+            let Some(&item) = n.first() else { return true };
+            let item = item as u32;
+            let slot = n.get(1).copied().unwrap_or(255);
+            let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match name {
+                "SelectedChar.EquipItem" => paragon_script::equip_item(f, who, item, slot),
+                "SelectedChar.UnequipItem" => paragon_script::unequip_item(f, item),
+                _ => {
+                    paragon_script::destroy_item(f, item);
+                    true
+                }
+            });
+            info!("gui: {name} {item} {slot}: {done}");
+        }
+        // The quickbar's swap button (EffectBar.as `OnButtonAction`) and the swap key through it (keymap.rs
+        // `SwapWeaponSets` → `Quickbar.SwitchWeaponSet` → the button's push): `CCCreature::HandleMessage` for
+        // SwitchWeaponSetMessage (0x006AB380) clears the creature's commands (ClearAllCommands(1)) when the one it is
+        // doing (+0x2DC's first, its byte +2, 0x0073C600) is an attack (1) or an ability (0x19), switches to the next set
+        // (ForScript_SwitchWeaponSet(-1): the set the movie sends is not read) and refreshes its quickbar (0x0071D4A0).
+        // INFERRED (#169): that the GUI's SelectedChar message reaches that handler (the data path's routing not read).
+        "SelectedChar.SwitchWeaponSet" => {
+            let busy = world
+                .0
+                .get(who)
+                .and_then(|o| o.current.as_ref())
+                .is_some_and(|c| matches!(c.kind, paragon_script::ATTACK | paragon_script::USE_ABILITY));
+            if busy {
+                world.0.clear_all_commands_hard(who);
+            }
+            crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                paragon_script::switch_weapon_set(f, who, -1);
+            });
+        }
+        "SelectedChar.SwitchWeaponSetNow" => {
+            if let Some(&set) = n.first() {
+                crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                    paragon_script::switch_weapon_set(f, who, set);
+                });
+            }
+        }
+        // `FindAbilityChains <creature> <type> <mode>`: the level-up's list of that type for the creature, made by
+        // paragon-script's `ability_chains` (the one rule of what it has and can learn) and served under `CharGenCreature.Stats`.
+        "GameModeController.FindAbilityChains" => {
+            let (Some(&c), Some(&kind), Some(&mode)) = (n.first(), n.get(1), n.get(2)) else {
+                return true;
+            };
+            make_chains(tree, world, install, cache, talks, c as u32, kind, mode);
+        }
+        // The inventory's gift (its radial menu's Gift, or a gift dropped on the paperdoll): `GiftItem <follower> <item>`, the
+        // follower the one selected in the party bar (gui_approval.rs).
+        "GameModeController.GiftItem" => {
+            let (Some(&follower), Some(&item)) = (n.first(), n.get(1)) else {
+                return true;
+            };
+            info!("gui: gift {item} to {follower}");
+            paragon_script::gift_item(&mut world.0, follower as u32, item as u32);
+        }
+        // An alert faded out or clicked (notifications.gfx's `Alert.Hide`).
+        "Party.HideAlert" => {
+            if let Some(&kind) = n.first() {
+                crate::ui::approval::hide(&mut tree.0.lock().unwrap().alerts, kind);
+            }
+        }
+        // The tutorial box's Next or Close (popuplayer's `Tutorials.ConsumeTutorial`, 0 the head, else all).
+        "Tutorials.ConsumeTutorial" => crate::ui::tutorials::consume(world, n.first().copied().unwrap_or(0)),
+        "GUIItemExamine.ShowItemExamine" => crate::ui::examine::show(&mut tree.0.lock().unwrap(), args),
+        "GUIInventory.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0),
+        "GUIInventory.SetBackpackSort" => tree.0.lock().unwrap().sort = n.first().copied().unwrap_or(0),
+        "GUIInventory.ClearNewlyAcquiredFlag" => {}
+        _ => return false,
+    }
+    true
+}
+
+/// The level-up's list of a type for a creature, made by paragon-script's `ability_chains` (the one rule of what it has and can
+/// learn) and served under `CharGenCreature.Stats`.
+#[allow(clippy::too_many_arguments)]
+fn make_chains(
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    creature: u32,
+    kind: i32,
+    mode: i32,
+) {
+    let entries = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+        paragon_script::ability_chains(f, creature, kind, mode)
+    });
+    let views = entries
+        .into_iter()
+        .map(|entry| {
+            let cell = |column: &str| {
+                install
+                    .worksheet_cell(1, entry.id, column)
+                    .ok()
+                    .and_then(|c| c.number())
+                    .map(|n| n as f32)
+            };
+            let mut columns = std::collections::HashMap::new();
+            for (name, column) in [
+                ("AbilityType", "AbilityType"),
+                ("Conditions", "Conditions"),
+                ("ConditionMode", "Condition_Mode"),
+                ("Cooldown", "Cooldown"),
+                ("Cost", "Cost"),
+                ("CostUpkeep", "CostUpkeep"),
+                ("PrereqLevel", "PrereqLevel"),
+                ("PrereqAttributeID", "PrereqAttribute"),
+                ("PrereqAttributeValue", "PrereqAttValue"),
+                ("Speed", "Speed"),
+                ("NameStrRef", "NameStrRef"),
+                ("DescStrRef", "DescStrRef"),
+                ("TooltipStrRef", "ToolTipStrRef"),
+            ] {
+                if let Some(v) = cell(column) {
+                    columns.insert(name, v);
+                }
+            }
+            let name = install
+                .worksheet_cell(1, entry.id, "Label")
+                .ok()
+                .and_then(|c| c.text().map(str::to_owned))
+                .unwrap_or_default();
+            crate::ui::tree::ChainView { entry, name, columns }
+        })
+        .collect::<Vec<_>>();
+    debug!(
+        "level-up: {} abilities of type {kind} listed for {creature} (mode {mode})",
+        views.len()
+    );
+    let mut t = tree.0.lock().unwrap();
+    t.chains.insert(kind, views);
+    t.chains_made = t.chains_made.wrapping_add(1);
+}
+
+/// The skills' or the spells' list for a creature, made now where that screen is up (gui_abilities.rs).
+fn abilities_chains(
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    creature: u32,
+) {
+    let kind = {
+        let t = tree.0.lock().unwrap();
+        match t.screen {
+            Screen::Skills => 3,
+            Screen::SpellsTalents => match t.members.iter().find(|m| m.id == creature) {
+                Some(m) if m.class_has_mana => 2,
+                Some(_) => 1,
+                None => return,
+            },
+            _ => return,
+        }
+    };
+    make_chains(
+        tree,
+        world,
+        install,
+        cache,
+        talks,
+        creature,
+        kind,
+        crate::ui::abilities::SPELLBOOK,
+    );
+}
+
+/// While the level-up screen is up its three lists are kept for the creature (the engine answers `FindAbilityChains` as the
+/// message is sent, before the movie's next statement reads the list, which a message taken a frame later cannot do): made again
+/// when the creature's abilities, level or attributes change. The skills' and the spells' screen likewise, for the creature
+/// selected, in the book's mode (gui_abilities.rs).
+#[allow(clippy::too_many_arguments)]
+fn levelup_chains(
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Res<Talks>,
+    mut last: Local<Option<(u32, u64)>>,
+) {
+    let (creature, mode, kinds) = {
+        let tree = tree.0.lock().unwrap();
+        if tree.screen == Screen::LevelUp {
+            (tree.levelup, 2, vec![1, 2, 3])
+        } else if let Some(kind) = crate::ui::abilities::kind(&tree)
+            && let Some(m) = tree.members.get(tree.selected)
+        {
+            (m.id, crate::ui::abilities::SPELLBOOK, vec![kind])
+        } else {
+            *last = None;
+            return;
+        }
+    };
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    if let Some(o) = world.0.get(creature) {
+        let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
+        abilities.sort_unstable();
+        abilities.hash(&mut h);
+        for p in 1..=6 {
+            paragon_script::property(&world.0, creature, p, 1)
+                .to_bits()
+                .hash(&mut h);
+        }
+        paragon_script::property(&world.0, creature, 15, 1)
+            .to_bits()
+            .hash(&mut h);
+    }
+    mode.hash(&mut h);
+    kinds.hash(&mut h);
+    let now = (creature, h.finish());
+    if *last == Some(now) {
+        return;
+    }
+    *last = Some(now);
+    for kind in kinds {
+        make_chains(&tree, &mut world, &install.0, &mut cache, &talks, creature, kind, mode);
+    }
+}
+
+/// One of the level-up screen's events on the module, its errors logged.
+fn run_chargen(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    creature: u32,
+    kind: i32,
+    ints: Vec<i32>,
+) {
+    match crate::scripting::chargen_event_on(
+        world,
+        install,
+        cache,
+        Some(talks),
+        creature,
+        kind,
+        ints.clone(),
+        Vec::new(),
+    ) {
+        Ok(_) => info!("level-up: event {kind} {ints:?} for {creature}"),
+        Err(e) => warn!("level-up: event {kind}: {e}"),
+    }
+}
+
+/// The keys of the screens and of the explore and combat modes' other messages (keymap.rs: the player's bindings), as
+/// the messages they send (`Input::RegisterActions` 0x006E30D0): the `Toggle<Screen>` actions'
+/// `ToggleFullScreenGUIMessage <Screen>` (the screen mode's context binds them too, so a screen's key closes it),
+/// `ToggleMainMenu` (Escape) the Escape menu, `QuickLoad` (F9) `LoadGameMessage -1 2` and `SwapWeaponSets` (/)
+/// `InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet`, these two in the explore and combat modes only
+/// (`Input::RegisterInputMessages` 0x006DC900). INFERRED (#169): Escape closing the screen up (the screen mode's
+/// `HideFullScreenGUIMessage` and `PopGUIScreenMessage`, whose key codes were not read).
+fn screen_keys(
+    input: crate::input::keymap::Inputs,
+    tree: Res<SharedTree>,
+    messages: Res<Messages>,
+    world: Res<ScriptWorld>,
+    targeting: Res<crate::input::aim::AbilityTargeting>,
+) {
+    let tree = tree.0.lock().unwrap();
+    if tree.front_end != 2 || matches!(tree.game_mode, 4 | 5) {
+        return;
+    }
+    let keys = &input.keys;
+    let mut out = messages.0.lock().unwrap();
+    // Dead, the one binding is PopGUIScreenMessage: Escape closes the load screen pushed over the death screen.
+    if tree.game_mode == crate::ui::death::DEAD {
+        if keys.just_pressed(KeyCode::Escape)
+            && let Some(top) = tree.pushed.last()
+        {
+            out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
+        }
+        return;
+    }
+    for (action, scene) in [
+        ("ToggleInventory", "Inventory"),
+        ("ToggleCharacterRecord", "CharacterRecord"),
+        ("ToggleJournal", "Journal"),
+        ("ToggleMap", "Map"),
+        // No navbar button: the navbar's are CharacterRecord to MainMenu, Map the area's.
+        ("ToggleWorldMap", "WorldMap"),
+        ("ToggleTactics", "Tactics"),
+        ("ToggleSkills", "Skills"),
+        ("ToggleSpellsTalents", "SpellsTalents"),
+    ] {
+        if input.pressed(action) && !tree.popup && tree.screen != Screen::MainMenu && tree.pushed.is_empty() {
+            out.push(format!("GUI.ToggleFullScreenGUI {scene}"));
+        }
+    }
+    let playing =
+        crate::input::keymap::in_play(&world.0) && !tree.popup && !tree.any_screen() && tree.container.is_none();
+    if crate::input::keymap::in_play(&world.0) && input.pressed("HideMainInterface") {
+        out.push("ToggleMainInterfaceMessage".into());
+    }
+    if playing && input.pressed("QuickLoad") {
+        out.push("LoadGameMessage -1 2".into());
+    }
+    if playing && input.pressed("SwapWeaponSets") {
+        out.push("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet".into());
+    }
+    // Escape that cancelled an aimed ability this frame is the aim's (aim.rs `escape`).
+    if targeting.escape_taken {
+        return;
+    }
+    let menu = input.pressed("ToggleMainMenu");
+    // (Nor while the world map animates a travel: its movie has pushed the DisableAll context.)
+    if (keys.just_pressed(KeyCode::Escape) || menu)
+        && !tree.closing
+        && !tree.popup
+        && tree.screen != Screen::PartyPicker
+        && tree.map_leg == crate::ui::map::Leg::None
+    {
+        if let Some(top) = tree.pushed.last() {
+            out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
+        } else if tree.screen == Screen::MainMenu {
+            out.push("GameModeController.HideGUIScreen MainMenu".into());
+        } else if tree.screen != Screen::None || tree.container.is_some() {
+            out.push("GUI.HideFullScreenGUI".into());
+        } else if menu {
+            // The explore context's own binding: the Escape menu.
+            out.push("GUI.ToggleFullScreenGUI MainMenu".into());
+        }
+    }
+}
+
+/// The Saving scene's state between the save (saving.rs) and the tree the movie is shown by, and the quicksave key
+/// (keymap.rs's QuickSave, F5: `SaveGameMessage -1 2`), which only the explore mode's input context allows
+/// (`Input::RegisterInputMessages` 0x006DC900: the explore group and the training tutorial's, not combat's), with no
+/// screen or message box up.
+fn saving_scene(world: &mut World) {
+    let tree = world.resource::<SharedTree>().clone();
+    let quick = {
+        let t = tree.0.lock().unwrap();
+        world.resource::<crate::input::keymap::KeyMap>().pressed(
+            "QuickSave",
+            world.resource::<ButtonInput<KeyCode>>(),
+            world.resource::<ButtonInput<MouseButton>>(),
+        ) && t.front_end == 2
+            && world.resource::<ScriptWorld>().0.interface.game_mode == 0
+            && !t.popup
+            && !t.any_screen()
+            && t.container.is_none()
+    };
+    if quick {
+        crate::save::saving::quicksave(world);
+    }
+    let mut saving = world.resource_mut::<crate::save::saving::Saving>();
+    let mut t = tree.0.lock().unwrap();
+    if std::mem::take(&mut t.saving_key_frame) {
+        saving.key_frame = true;
+    }
+    if std::mem::take(&mut t.saving_closed) {
+        saving.scene_up = false;
+        saving.outro = false;
+    }
+    t.saving_up = saving.scene_up;
+    t.saving_outro = saving.outro;
+}
+
+/// Exit Game (the Escape menu's): the application quits.
+fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>) {
+    if tree.0.lock().unwrap().quit {
+        exit.write(AppExit::Success);
+    }
+}
+
+/// GameModeGUI's leave (0x007188C0) popping every full-screen screen (the GUI's slot 0x40), behind the mode's byte +0x95:
+/// the enter sets it (0x0071880C), and GameModeLoading clears it (0x006C60A8, in 0x006C6060) when the world map serves as
+/// the loading screen (loading kinds 4, 5 and 7), so a travel's map stays up (DAOLib dev/GUI.md, c9091d3).
+///
+/// Each is closed (0x0060F240 pops the stack top first, 0x0060F1E0 → the GUI's slot 14, `DragonAgeGUISystem::CloseScene`
+/// 0x00606650 → the scene's slot 6, Close): `GUIScene`'s Close (0x00A55910) drops a scene whose mask has no outro bit through
+/// `GUISystem::CloseScreen`, and so its movie is finished (`FinishSceneFromGame` → its `FinishScene`). The world map's
+/// Close is `GUIWorldMap::Close` (0x0072EF40), the base's and more; its mask is 8 (0x0072ECE0), and its
+/// `FinishScene` sends `WorldMapClosed`, which ends the travel (0x00700610). The screens are taken away here at once; each
+/// is told by its movie before the movie is dropped (`finishing`). A screen already being told (`closing`) is not told again.
+pub(crate) fn pop_full_screens(t: &mut Tree) {
+    let told = (t.closing && t.finished).then(|| t.top());
+    let popped: Vec<Screen> = t
+        .pushed
+        .iter()
+        .rev()
+        .copied()
+        .chain(std::iter::once(t.screen))
+        .filter(|s| *s != Screen::None && Some(*s) != told)
+        .collect();
+    t.finishing.extend(popped);
+    t.pushed.clear();
+    t.screen = Screen::None;
+    t.closing = false;
+    t.finished = false;
+    t.store = None;
+    t.chanters = None;
+    t.crafting = None;
+}
+
+/// A full-screen screen up runs GameModeGUI (3, #202): its coming enters the mode (`World::enter_gui_mode`, 0x007187D0,
+/// which pauses, recording whether the game was paused already) and its going leaves it for the standing base mode
+/// (`World::leave_gui_mode`, 0x007188C0: the tutorial box goes off, #200), unpausing unless the game was paused at the
+/// entry (0x007189A4). A mode that takes 3 away by itself (a conversation, a cutscene, a load) is that leave too: the
+/// screens popped ([`pop_full_screens`]) and the pause let go, but for a load whose loading screen is the world map
+/// (kinds 4, 5, 7), which keeps the map up and the pause its own.
+fn screen_pause(
+    tree: Res<SharedTree>,
+    mut time: ResMut<Time<Virtual>>,
+    mut world: ResMut<ScriptWorld>,
+    mut ours: Local<bool>,
+    mut was_up: Local<bool>,
+    mut entered: Local<bool>,
+) {
+    let up = {
+        let tree = tree.0.lock().unwrap();
+        // The party picker is its own mode (12, gui_party.rs), not GameModeGUI.
+        tree.front_end == 2 && tree.screen != Screen::PartyPicker && (tree.any_screen() || tree.container.is_some())
+    };
+    if std::mem::replace(&mut *was_up, up) == up {
+        let interface = &world.0.interface;
+        if up && *entered && interface.game_mode != paragon_script::tutorials::GM_GUI {
+            *entered = false;
+            // GameModeGUI::Leave (0x007188C0) unpauses what entering paused in every case; a world map's load (loading
+            // kinds 4, 5, 7) only keeps its screens up for the load's own steps.
+            let map_loading = interface.game_mode == 9 && matches!(interface.loading_kind, 4 | 5 | 7);
+            if !map_loading {
+                pop_full_screens(&mut tree.0.lock().unwrap());
+            }
+            if *ours && !interface.gui_was_paused {
+                time.unpause();
+            }
+            *ours = false;
+        }
+        return;
+    }
+    if up {
+        *entered = true;
+        world.0.enter_gui_mode(time.is_paused());
+        if !time.is_paused() {
+            time.pause();
+            *ours = true;
+        }
+    } else {
+        *entered = false;
+        // A mode that took 3 away in the frame the screen went (Take All's acquire starting a conversation, the Shield of
+        // Aeducan's UT_Talk) has made the leave already (`World::set_game_mode`), and that leave unpauses as this one would
+        // (0x007189A4): without this the pause outlived the screen and froze the conversation.
+        let unpause = if world.0.interface.game_mode == paragon_script::tutorials::GM_GUI {
+            world.0.leave_gui_mode()
+        } else {
+            !world.0.interface.gui_was_paused
+        };
+        if unpause && std::mem::take(&mut *ours) {
+            time.unpause();
+        } else {
+            *ours = false;
+        }
+    }
+}
+
+/// The front end's steps the engine takes outside the movies: the module's load New Game asked for (MODULE_LOAD and
+/// MODULE_START sent to the module, whose start plays the intro), creation opened when a script starts it (StartCharGen,
+/// mode 0, at the intro's end: sp_module_start's `GEN_START_CHARGEN`, DAOLib dev/CHARGEN.md), and the hero list the menu's
+/// Load Game and Resume are enabled by. (The screens the menu pushes show its buttons again themselves as they close:
+/// SaveLoad.as:295, the options' likewise.)
+#[allow(clippy::too_many_arguments)]
+fn front_end(
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    mut module: ResMut<crate::world::level::ModuleLoaded>,
+    video: Res<crate::ui::video::Movies>,
+    install: Res<Install>,
+    talks: Res<Talks>,
+    mut state: ResMut<CharGenState>,
+    mut listed: Local<bool>,
+) {
+    let request = world.0.interface.start_chargen.take();
+    let front = {
+        let mut t = tree.0.lock().unwrap();
+        t.movie_playing = video.busy();
+        if std::mem::take(&mut t.module_asked) && module.held {
+            module.held = false;
+            module.sent = true;
+            crate::world::level::send_module_events(&mut world.0, false);
+        }
+        match request {
+            Some((_, 0)) if t.front_end == 3 => {
+                t.front_end = 1;
+                *state = CharGenState::default();
+                crate::creature::character::make_head(None);
+                state.gender = 1;
+                info!("front end: character creation");
+            }
+            Some((creature, mode)) => debug!("front end: StartCharGen {creature} mode {mode} not answered"),
+            None => {}
+        }
+        t.front_end
+    };
+    // The hero list, and its first character chosen, as the start menu comes up (GameModePregame's start, 0x0064CB50 →
+    // 0x006D0720).
+    if front == 0 && !*listed {
+        crate::ui::saves::refresh(&tree, &world, &install.0, &talks, true);
+    }
+    *listed = front == 0;
+}
+
+/// A message as a movie sends it, for a test (the remote control's `gui` action `send`).
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
+pub fn send(world: &mut World, text: &str) {
+    world.resource::<Messages>().0.lock().unwrap().push(text.to_owned());
+}
+
+/// What the movies asked the engine to do. A click on a quickbar slot is `GameModeController.PerformAbility <ability>
+/// <creature> <item>`: aim.rs `perform_ability`, as the engine's `PerformAbilityMessage` handler (0x00711B50).
+fn actions(
+    messages: Res<Messages>,
+    install: Res<Install>,
+    (casts, mut targeting): (
+        Query<(&crate::scripting::ScriptObject, &crate::scripting::Casting)>,
+        ResMut<crate::input::aim::AbilityTargeting>,
+    ),
+    mut world: ResMut<ScriptWorld>,
+    mut input: ResMut<crate::conversation::dialogue::DialogueInput>,
+    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Res<Talks>,
+    tree: Res<SharedTree>,
+    mut chargen: ResMut<CharGenState>,
+    mut stage: ResMut<crate::ui::stage::Stage>,
+    time: Res<Time>,
+    mut job: ResMut<crate::ui::saves::SaveJob>,
+) {
+    let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
+    let was_finished = tree.0.lock().unwrap().finished;
+    for message in taken {
+        if stage.message(&message, time.delta_secs()) {
+            continue;
+        }
+        if crate::ui::options_menu::message(&message, &tree) {
+            continue;
+        }
+        if crate::ui::map::message(&message, &tree, &mut world) {
+            continue;
+        }
+        if crate::ui::popup::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if crate::ui::store::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if crate::ui::party::message(&message, &tree, &mut world) {
+            continue;
+        }
+        if crate::ui::credits::message(&message, &tree) {
+            continue;
+        }
+        if crate::ui::chanters::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if crate::ui::tactics::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if crate::ui::crafting::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if crate::ui::upgrade::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if crate::ui::army::message(&message, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if crate::ui::death::message(&message, &mut world) {
+            continue;
+        }
+        if crate::ui::journal::message(&message, &mut world, &tree) {
+            continue;
+        }
+        if crate::ui::saves::message(&message, &tree, &world, &install.0, &talks, &mut job) {
+            continue;
+        }
+        if screen_message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if chargen_message(
+            &message,
+            &mut chargen,
+            &tree,
+            &mut world,
+            &install.0,
+            &mut cache,
+            &talks,
+        ) {
+            // The pages read the hero's lists in the same call that asks for them (SkillsScene's list, and
+            // AlmightyContainer.LoadAbilityContainers, read `CharGenCreature.Stats.*Chains` straight after their
+            // FindAbilityChains), which the engine answers at once; Paragon takes the movie's messages a frame later, so the
+            // lists are made again as each of the screen's events changes the hero, ready before the page reads them.
+            if changes_hero(&message) && tree.0.lock().unwrap().front_end == 1 {
+                let hero = world.0.hero();
+                // FindAbilityChains' types (3 skills, 1 talents, 2 spells) in DISPLAYMODE_CHARGEN (1).
+                for kind in [3, 1, 2] {
+                    make_chains(&tree, &mut world, &install.0, &mut cache, &talks, hero, kind, 1);
+                }
+            }
+            continue;
+        }
+        if let Some(args) = message.strip_prefix("GameModeController.PerformAbility ")
+            && let Some(ability) = args.split_whitespace().next().and_then(|a| a.parse::<i32>().ok())
+        {
+            // `PerformAbilityMessage` (ability, caster, item: the slot's SourceItem.ID, -1 or 0 for none), aim.rs.
+            let word = |n: usize| args.split_whitespace().nth(n).and_then(|a| a.parse::<i64>().ok());
+            let caster = word(1)
+                .map(|c| c as u32)
+                .filter(|c| world.0.get(*c).is_some())
+                .unwrap_or_else(|| paragon_script::controlled(&world.0));
+            let item = word(2)
+                .map(|i| i as u32)
+                .filter(|i| world.0.get(*i).is_some_and(|o| o.item.is_some()))
+                .unwrap_or(paragon_script::OBJECT_INVALID);
+            let conjuring = crate::scripting::conjuring_of(&casts, caster);
+            crate::input::aim::perform_ability(
+                &mut world,
+                &install.0,
+                Some(&talks),
+                &mut targeting,
+                ability,
+                caster,
+                item,
+                conjuring,
+            );
+        } else if message.trim() == "GameModeController.SkipDialogMessage" {
+            // The slideshow's click, Enter or Space (Slideshow.as's listener): the line skipped, as Space skips one
+            // (inferred: the handler is not read).
+            input.0 = Some(0);
+        } else if let Some(n) = message
+            .strip_prefix("Conversation.SelectResponse ")
+            .and_then(|n| n.trim().parse::<usize>().ok())
+        {
+            // A reply by its index, or the continue (0) of a line that has none: a skip as Space is.
+            input.0 = Some(if dialogue.reply_count() == 0 { 0 } else { n + 1 });
+        } else if let Some(id) = message
+            .strip_prefix("GUI.SelectedChar.AcquireAllItems ")
+            .or_else(|| message.strip_prefix("SelectedChar.AcquireAllItems "))
+            .and_then(|n| n.trim().parse::<u32>().ok())
+        {
+            // The loot panel's Take All: everything the container holds into the controlled creature's backpack.
+            let to = paragon_script::controlled(&world.0);
+            crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+                paragon_script::acquire_all_items(f, to, id)
+            });
+        } else if let Some(id) = message
+            .strip_prefix("GUI.SelectedChar.AcquireItem ")
+            .or_else(|| message.strip_prefix("SelectedChar.AcquireItem "))
+            .and_then(|n| n.trim().parse::<u32>().ok())
+        {
+            let to = paragon_script::controlled(&world.0);
+            crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+                paragon_script::acquire_item(f, to, id)
+            });
+        } else if let Some(id) = message
+            .strip_prefix("Container.AcquireItem ")
+            .and_then(|n| n.trim().parse::<u32>().ok())
+        {
+            if let Some(container) = world.0.interface.open_container {
+                crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+                    paragon_script::container_acquire_item(f, container, id)
+                });
+            }
+        } else if message == "Container.InventoryClosedMessage" || message == "GUI.HideFullScreenGUI" {
+            // The panel closed runs the container's emptied check (an empty body bag is no more interactive).
+            if let Some(container) = world.0.interface.open_container.take() {
+                crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+                    paragon_script::close_container(f, container)
+                });
+            }
+            // The screen is told it is closing (its `FinishScene`, where a level-up sends its end) before it is taken away.
+            let mut tree = tree.0.lock().unwrap();
+            if tree.any_screen() {
+                tree.closing = true;
+            }
+        } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
+            // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the creature's
+            // SetQuickslotMessage, whose handler (0x006A74B0) runs SetQuickslot's rule (0x0071F230: ability 0 empties the
+            // slot, the item found by its tag) and rebuilds the bar shown (0x00719AB0).
+            let mut p = args.split_whitespace();
+            let creature = p.next().and_then(|a| a.parse::<u32>().ok());
+            let slot = p.next().and_then(|a| a.parse::<i32>().ok());
+            let ability = p.next().and_then(|a| a.parse::<i32>().ok());
+            let tag = p.next().unwrap_or_default();
+            if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
+                let data = crate::scripting::InstallData::new(&install.0, Some(&talks));
+                paragon_script::set_quickslot(&mut world.0, Some(&data), creature, slot, ability, tag);
+            }
+        } else {
+            debug!("gui: unhandled message {message}");
+        }
+    }
+    // The screen told it is closing has had its messages taken: it is gone.
+    if was_finished {
+        let mut tree = tree.0.lock().unwrap();
+        // The top one goes; what is under it (the Escape menu under the save screen) shows again.
+        if tree.pushed.pop().is_none() {
+            tree.screen = Screen::None;
+        }
+        tree.closing = false;
+        tree.finished = false;
+    }
+}
+
+/// What each movie's `Mouse.getTopMostEntity` answers at the pointer: (movie, any clip, a clip that takes the mouse), as
+/// target paths; for a test to see the pointer is where it thinks.
+/// A variable of a movie, read by its path in the movie (`_root.ButtonContainer_mc._visible`), for a test.
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
+pub fn variable(world: &mut World, movie: &str, path: &str) -> String {
+    let mut movies = world.non_send_mut::<Movies>();
+    movies
+        .0
+        .iter_mut()
+        .find(|m| m.name == movie)
+        .and_then(|m| m.gui.as_mut())
+        .map_or_else(
+            || "(no such movie)".to_owned(),
+            |gui| format!("{:?}", gui.get_variable(path)),
+        )
+}
+
+/// A method of an object in a movie called, for a test (the remote control's `gui` action `invoke`).
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
+pub fn invoke(world: &mut World, movie: &str, object: &str, method: &str, args: &[ExternalValue]) -> String {
+    let mut movies = world.non_send_mut::<Movies>();
+    movies
+        .0
+        .iter_mut()
+        .find(|m| m.name == movie)
+        .and_then(|m| m.gui.as_mut())
+        .map_or_else(
+            || "(no such movie)".to_owned(),
+            |gui| format!("{:?}", gui.invoke(object, method, args)),
+        )
+}
+
+/// A variable of a movie set by its path, for a test (the remote control's `gui` action `set`): a number, a bool or a string.
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
+pub fn set_variable(world: &mut World, movie: &str, path: &str, value: ExternalValue) -> bool {
+    let mut movies = world.non_send_mut::<Movies>();
+    movies
+        .0
+        .iter_mut()
+        .find(|m| m.name == movie)
+        .and_then(|m| m.gui.as_mut())
+        .map(|gui| gui.set_variable(path, value))
+        .is_some()
+}
+
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
+pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
+    let mut movies = world.non_send_mut::<Movies>();
+    movies
+        .0
+        .iter_mut()
+        .filter_map(|m| {
+            let gui = m.gui.as_mut()?;
+            Some((m.name.clone(), gui.top_entity(true), gui.top_entity(false)))
+        })
+        .collect()
+}
+
+/// Whether a specialisation is open to the creature (0x006ACBC0's second branch, DAOLib dev/GUI.md): a row of the classes
+/// table (3, `cla_`) whose BaseClass is the creature's class (property 27, 0x0071B010), whose StartingAbility1 the
+/// creature lacks (0x0071BEC0) and whose Achievement is unlocked (0x0047A610, the OnlineFeatures list's +0x10C, filled
+/// from the profile and by `UnlockAchievement`; Paragon's is the script world's `achievement_names`). A base class's
+/// Achievement is empty, so it never counts. Not read: the profile's own unlocks (Profile.dap's LocalAchievementData), so
+/// a vanilla profile's earlier unlocks are not known here.
+fn specialisation_open(w: &paragon_script::World, data: &crate::scripting::InstallData, id: u32) -> bool {
+    use paragon_script::Data;
+    const TABLE_CLASSES: i32 = 3;
+    let Some(o) = w.get(id) else { return false };
+    let class = paragon_script::property(w, id, 27, 1) as i32;
+    let rows = data.m2da_rows(TABLE_CLASSES, "").unwrap_or(0);
+    (0..rows)
+        .filter_map(|i| data.m2da_row_id(TABLE_CLASSES, i, ""))
+        .any(|row| {
+            data.m2da_int(TABLE_CLASSES, "BaseClass", row, "") == Some(class)
+                && data
+                    .m2da_string(TABLE_CLASSES, "Achievement", row, "")
+                    .is_some_and(|a| !a.is_empty() && w.interface.achievement_names.contains(&a))
+                && data
+                    .m2da_int(TABLE_CLASSES, "StartingAbility1", row, "")
+                    .is_some_and(|a| !o.abilities.contains(&a))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_world_map_opens_only_with_a_gui_status() {
+        assert!(world_map_refused(Some(Screen::WorldMap), Screen::None, 0));
+        assert!(!world_map_refused(Some(Screen::WorldMap), Screen::None, 1));
+        assert!(!world_map_refused(Some(Screen::WorldMap), Screen::WorldMap, 0));
+        assert!(!world_map_refused(Some(Screen::Map), Screen::None, 0));
+    }
+
+    use super::*;
+
+    #[test]
+    fn a_mode_leave_pops_every_screen_and_tells_each_to_finish() {
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::WorldMap,
+            pushed: vec![Screen::MainMenu],
+            ..Tree::default()
+        };
+        pop_full_screens(&mut t);
+        assert_eq!((t.screen, t.pushed.len()), (Screen::None, 0));
+        // The stack's top first, as 0x0060F240 pops it.
+        assert_eq!(t.finishing, [Screen::MainMenu, Screen::WorldMap]);
+    }
+
+    #[test]
+    fn a_screen_already_told_is_not_told_again() {
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::WorldMap,
+            closing: true,
+            finished: true,
+            ..Tree::default()
+        };
+        pop_full_screens(&mut t);
+        assert!(t.finishing.is_empty());
+        // Being closed but not yet told: told by the pop.
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::Store,
+            closing: true,
+            ..Tree::default()
+        };
+        pop_full_screens(&mut t);
+        assert_eq!(t.finishing, [Screen::Store]);
+        assert!(!t.closing);
+    }
+}

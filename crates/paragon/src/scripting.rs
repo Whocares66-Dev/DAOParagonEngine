@@ -39,7 +39,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
     let hero = world.hero();
     if let (Some(h), Some(t)) = (
         world.get_mut(hero),
-        crate::area::template_script(install, "default_player.utc"),
+        crate::world::area::template_script(install, "default_player.utc"),
     ) {
         h.script = t.script;
         h.locals = t.locals;
@@ -89,7 +89,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             }));
             // The world's maps and their pins, objects of the module from the start (SetWorldMapPrimary is among the first things
             // sp_module_start does); they are made in the same order each time, so their ids are the same in a saved game.
-            world.add_world_maps(crate::worldmap_files::map_defs(install));
+            world.add_world_maps(crate::world::worldmap_files::map_defs(install));
             info!(
                 "campaign: module script {}, starts in {}, {lists} areas in lists",
                 campaign.script, campaign.entry_area
@@ -103,8 +103,8 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
 /// The graphics detail option into the script world (`GetGraphicsDetailLevel`, 0x00654CE0): the player's DragonAge.ini
 /// with Paragon's kept changes over it (options.rs), read once; set again whenever the world is a new one (a load).
 fn graphics_detail(mut world: ResMut<ScriptWorld>, mut level: Local<Option<i32>>) {
-    let level =
-        *level.get_or_insert_with(|| crate::options::Options::load().number("VideoOptions.GraphicsDetailLevel") as i32);
+    let level = *level
+        .get_or_insert_with(|| crate::ui::options::Options::load().number("VideoOptions.GraphicsDetailLevel") as i32);
     if world.0.interface.graphics_detail_level != level {
         world.0.interface.graphics_detail_level = level;
     }
@@ -152,7 +152,7 @@ pub fn run_now(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     name: &str,
     caller: u32,
 ) -> Result<Option<i32>, String> {
@@ -184,7 +184,7 @@ pub fn event_now(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     target: u32,
     event: paragon_script::EventData,
 ) -> Result<Vec<String>, String> {
@@ -257,7 +257,7 @@ pub fn make_character(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     c: &Chargen,
 ) -> Result<Vec<String>, String> {
     let mut log = Vec::new();
@@ -301,7 +301,7 @@ pub fn chargen_event(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     kind: i32,
     ints: Vec<i32>,
     strings: Vec<String>,
@@ -317,7 +317,7 @@ pub fn chargen_event_on(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     creature: u32,
     kind: i32,
     ints: Vec<i32>,
@@ -339,7 +339,7 @@ pub fn finish_character(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     c: &Chargen,
 ) -> Result<Vec<String>, String> {
     let module = world.0.module();
@@ -381,7 +381,7 @@ pub fn end_character(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     exit: i32,
 ) -> Result<Vec<String>, String> {
     let log = chargen_event(world, install, cache, talks, 59, vec![0, exit], Vec::new())?;
@@ -399,7 +399,7 @@ pub fn plot_flag(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     plot: &str,
     flag: i32,
     owner: u32,
@@ -414,7 +414,7 @@ pub fn set_plot_flag(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     plot: &str,
     flag: i32,
     value: bool,
@@ -431,7 +431,7 @@ pub(crate) fn with_functions<T>(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     call: impl FnOnce(&mut paragon_script::Functions<'_>) -> T,
 ) -> T {
     let mut scripts = InstallScripts {
@@ -718,7 +718,7 @@ fn move_weapons(
     world: Res<ScriptWorld>,
     mut commands: Commands,
     mut creatures: Query<(Entity, &ScriptObject, &mut Performer)>,
-    weapons: crate::figure::Figured<&crate::level::Weapons>,
+    weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
 ) {
     let now = creature_clock(&world);
     for (entity, &ScriptObject(object), mut performer) in &mut creatures {
@@ -854,7 +854,10 @@ fn additive_animations(
 /// The target must face the attacker within 30 degrees. Then Evade v1 (181) or v2 (176) by the parity of rand(): the engine adds a
 /// PlayAnimation command in front with override 2 (`0x0073D150`: flags 1, 0, 2 call `ClearAllCommands(1, 0)` first), so the target's
 /// whole queue is cleared (its own swing cancelled, -2) and the evade is its one command.
-fn evade(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&ScriptObject, &mut Performer, &crate::level::Walker)>) {
+fn evade(
+    mut world: ResMut<ScriptWorld>,
+    mut creatures: Query<(&ScriptObject, &mut Performer, &crate::world::level::Walker)>,
+) {
     let now = creature_clock(&world);
     let asked: Vec<(u32, u32)> = creatures
         .iter_mut()
@@ -943,10 +946,10 @@ const DEATHBLOW_DEFAULT_CAST: i32 = 107;
 /// row 1. Not done: the large creatures' own spots (tables 118 to 122) and the slow motion (0x00745DF0).
 #[allow(clippy::type_complexity)]
 fn deathblow(
-    install: Res<crate::level::Install>,
+    install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
     mut creatures: Query<(
@@ -954,10 +957,10 @@ fn deathblow(
         &mut Performer,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
-        &mut crate::level::Walker,
+        &mut crate::world::level::Walker,
         &AnimationGraphHandle,
-        &crate::level::ClipRest,
-        &crate::level::ClipTree,
+        &crate::world::level::ClipRest,
+        &crate::world::level::ClipTree,
         &mut Transform,
     )>,
 ) {
@@ -1121,7 +1124,7 @@ struct PoseClip {
 impl PoseClip {
     fn new(
         install: &daolib_sys::Index,
-        tree: &crate::level::ClipTree,
+        tree: &crate::world::level::ClipTree,
         row: i32,
         length: f32,
         repeat: bool,
@@ -1174,7 +1177,7 @@ impl PoseClip {
 /// in time order; none for a creature with no clip for the row. Werewolf A's Overwhelm (`c_shka.tal_ovlm_en_w`, row
 /// 2019) has six (0.00, 0.60, 1.43, 1.90, 2.53, 3.13 s), its loop (2053) two a cycle (0.27, 0.77) and its exit (2054)
 /// two (0.23, 0.97).
-fn ability_impacts(install: &daolib_sys::Index, tree: &crate::level::ClipTree, row: i32) -> Vec<(f32, String)> {
+fn ability_impacts(install: &daolib_sys::Index, tree: &crate::world::level::ClipTree, row: i32) -> Vec<(f32, String)> {
     install
         .anim_clip(tree.appearance, tree.gender, row)
         .map_or_else(Vec::new, |file| ability_impacts_of(install, &file))
@@ -1270,7 +1273,7 @@ fn top_effect(
 /// move or an attack begins again after it); the effects' rules are not touched. A creature whose trees lack the row shows nothing.
 #[allow(clippy::type_complexity)]
 fn effect_poses(
-    install: Res<crate::level::Install>,
+    install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
@@ -1279,14 +1282,14 @@ fn effect_poses(
         &mut Performer,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
-        &mut crate::level::Walker,
+        &mut crate::world::level::Walker,
         &AnimationGraphHandle,
-        &crate::level::ClipRest,
-        &crate::level::ClipTree,
+        &crate::world::level::ClipRest,
+        &crate::world::level::ClipTree,
         &mut Transform,
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
-    bodies: Query<(&ScriptObject, &crate::level::ClipTree), With<Performer>>,
+    bodies: Query<(&ScriptObject, &crate::world::level::ClipTree), With<Performer>>,
 ) {
     use paragon_script::Data;
     let now = creature_clock(&world);
@@ -1624,7 +1627,7 @@ fn end_execute_effect(world: &mut paragon_script::World, object: u32, now: f32, 
 /// 80 % of the clip, and a Wait plays nothing over it.
 #[allow(clippy::type_complexity)]
 fn appear_clips(
-    install: Res<crate::level::Install>,
+    install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
@@ -1634,8 +1637,8 @@ fn appear_clips(
         &mut AnimationPlayer,
         &mut AnimationTransitions,
         &AnimationGraphHandle,
-        &crate::level::ClipRest,
-        &crate::level::ClipTree,
+        &crate::world::level::ClipRest,
+        &crate::world::level::ClipTree,
     )>,
 ) {
     if world.0.appear_clips.is_empty() {
@@ -1683,7 +1686,7 @@ const ROW_TYPE_ONE_SHOT: i32 = 4;
 /// Flags agree, lib-agent-2).
 #[allow(clippy::type_complexity)]
 fn play_rows(
-    install: Res<crate::level::Install>,
+    install: Res<crate::world::level::Install>,
     world: Res<ScriptWorld>,
     mut asked: MessageReader<PlayRow>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
@@ -1694,8 +1697,8 @@ fn play_rows(
         &mut AnimationPlayer,
         &mut AnimationTransitions,
         &AnimationGraphHandle,
-        &crate::level::ClipRest,
-        &crate::level::ClipTree,
+        &crate::world::level::ClipRest,
+        &crate::world::level::ClipTree,
     )>,
 ) {
     use paragon_script::Data;
@@ -1720,7 +1723,7 @@ fn play_rows(
             let length = install
                 .0
                 .anim_clip(tree.appearance, tree.gender, 1)
-                .and_then(|f| crate::anim::read_clip(&install.0, &f).ok())
+                .and_then(|f| crate::creature::anim::read_clip(&install.0, &f).ok())
                 .map_or(0.0, |c| c.length);
             (performer.pause, length)
         } else {
@@ -1777,7 +1780,7 @@ fn idle_twitch(
         &mut Performer,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
-        &mut crate::level::Walker,
+        &mut crate::world::level::Walker,
     )>,
 ) {
     let now = creature_clock(&world);
@@ -2092,7 +2095,7 @@ impl Performer {
     /// MvmtSetOffset gives. A walk has no start clip (85 has no node): the cycle plays at once.
     fn begin_move(
         &self,
-        walker: &mut crate::level::Walker,
+        walker: &mut crate::world::level::Walker,
         player: &mut AnimationPlayer,
         transitions: &mut AnimationTransitions,
         now: f32,
@@ -2157,7 +2160,7 @@ impl Plugin for ScriptPlugin {
         app.init_resource::<ScriptWorld>()
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
-            .add_message::<crate::creature_sound::ProjectileSound>()
+            .add_message::<crate::audio::creature_sound::ProjectileSound>()
             .add_message::<PlayRow>()
             .add_systems(
                 Update,
@@ -2175,10 +2178,10 @@ impl Plugin for ScriptPlugin {
                     deathblow,
                     die,
                     places_to_world,
-                    crate::creature_stamps::sync,
-                    crate::savegame::end_loading,
+                    crate::movement::creature_stamps::sync,
+                    crate::save::savegame::end_loading,
                     validate_attack_targets,
-                    crate::capture::autosave,
+                    crate::save::capture::autosave,
                 )
                     .chain(),
             )
@@ -2225,10 +2228,10 @@ impl Plugin for ScriptPlugin {
 fn lod_bands(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
-    install: Res<crate::level::Install>,
-    game_camera: Option<Res<crate::camera::GameCamera>>,
-    cameras: Query<&Transform, With<crate::render_path::PathCamera>>,
-    figures: Query<(&ScriptObject, Option<&crate::level::ClipTree>, &Transform)>,
+    install: Res<crate::world::level::Install>,
+    game_camera: Option<Res<crate::input::camera::GameCamera>>,
+    cameras: Query<&Transform, With<crate::render::render_path::PathCamera>>,
+    figures: Query<(&ScriptObject, Option<&crate::world::level::ClipTree>, &Transform)>,
     mut since: Local<f32>,
     mut sizes: Local<HashMap<(i32, i32), f32>>,
 ) {
@@ -2241,7 +2244,7 @@ fn lod_bands(
     let cutscene = world.0.interface.game_mode == 5;
     let eye = match game_camera.as_ref().and_then(|c| c.eye_and_focus()) {
         Some((_, focus)) if !cutscene => focus,
-        _ => crate::mixer::to_game(camera.translation),
+        _ => crate::audio::mixer::to_game(camera.translation),
     };
     let explore = world.0.interface.game_mode == 0;
     let area = world.0.get(paragon_script::controlled(&world.0)).map(|c| c.area);
@@ -2267,7 +2270,7 @@ fn lod_bands(
                 let size = (*look).map_or(0.0, |(appearance, gender)| {
                     *sizes
                         .entry((appearance, gender))
-                        .or_insert_with(|| crate::level::appearance_size(&install.0, appearance, gender))
+                        .or_insert_with(|| crate::world::level::appearance_size(&install.0, appearance, gender))
                 });
                 d * size_factor(size)
             }
@@ -2333,7 +2336,7 @@ fn tutorial_pause(world: Res<ScriptWorld>, mut time: ResMut<Time<Virtual>>, mut 
 /// tutorials' control; on until the options are loaded, as the game starts. Without the interface (PARAGON_GUI=off) there is no
 /// tree, and the option stays on.
 #[cfg(feature = "gui")]
-fn tutorial_option(tree: Option<Res<crate::gui::SharedTree>>, mut world: ResMut<ScriptWorld>) {
+fn tutorial_option(tree: Option<Res<crate::ui::gui::SharedTree>>, mut world: ResMut<ScriptWorld>) {
     let Some(tree) = tree else { return };
     let t = tree.0.lock().unwrap();
     if t.options.loaded() {
@@ -2357,8 +2360,8 @@ fn fade_corpses(
     world: Res<ScriptWorld>,
     creatures: Query<(Entity, &ScriptObject)>,
     children: Query<&Children>,
-    mut meshes: Query<(&mut crate::render_path::PathMaterials, Has<Fading>)>,
-    mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
+    mut meshes: Query<(&mut crate::render::render_path::PathMaterials, Has<Fading>)>,
+    mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
 ) {
     for (entity, object) in &creatures {
@@ -2387,24 +2390,24 @@ fn fade_corpses(
 pub(crate) fn fade_part(
     commands: &mut Commands,
     part: Entity,
-    materials: &mut crate::render_path::PathMaterials,
+    materials: &mut crate::render::render_path::PathMaterials,
     fading: bool,
     alpha: f32,
-    characters: &mut Assets<crate::material::DaoCharacter>,
+    characters: &mut Assets<crate::render::material::DaoCharacter>,
     standard: &mut Assets<StandardMaterial>,
 ) {
     if !fading {
-        if let crate::render_path::Vanilla::Character(handle) = &materials.vanilla
+        if let crate::render::render_path::Vanilla::Character(handle) = &materials.vanilla
             && let Some(own) = characters.get(handle).cloned()
         {
-            materials.vanilla = crate::render_path::Vanilla::Character(characters.add(own));
+            materials.vanilla = crate::render::render_path::Vanilla::Character(characters.add(own));
         }
         if let Some(own) = standard.get(&materials.enhanced).cloned() {
             materials.enhanced = standard.add(own);
         }
         commands.entity(part).insert(Fading);
     }
-    if let crate::render_path::Vanilla::Character(handle) = &materials.vanilla
+    if let crate::render::render_path::Vanilla::Character(handle) = &materials.vanilla
         && let Some(mut m) = characters.get_mut(handle)
     {
         m.params.misc.x = alpha;
@@ -2537,7 +2540,7 @@ pub(crate) fn body_states(install: &daolib_sys::Index, appearance: i32) -> [(&'s
 
 pub(crate) struct InstallData<'a> {
     install: &'a daolib_sys::Index,
-    talks: Option<&'a crate::dialogue::Talks>,
+    talks: Option<&'a crate::conversation::dialogue::Talks>,
     /// Each table's row IDs in order, as asked for (`GetM2DARowIdFromRowIndex` walks a table
     /// index by index).
     rows: RefCell<HashMap<(i32, String), Option<Rc<[i32]>>>>,
@@ -2588,7 +2591,7 @@ pub(crate) fn placeable_blocks(install: &daolib_sys::Index, appearance: i32, sta
 }
 
 impl<'a> InstallData<'a> {
-    pub(crate) fn new(install: &'a daolib_sys::Index, talks: Option<&'a crate::dialogue::Talks>) -> Self {
+    pub(crate) fn new(install: &'a daolib_sys::Index, talks: Option<&'a crate::conversation::dialogue::Talks>) -> Self {
         Self {
             install,
             talks,
@@ -2671,7 +2674,9 @@ impl paragon_script::Data for InstallData<'_> {
     /// clip for the row, as the creature plays it, read from the clip file.
     fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
         let file = self.install.anim_clip(appearance, gender, row)?;
-        crate::anim::read_clip(self.install, &file).ok().map(|clip| clip.length)
+        crate::creature::anim::read_clip(self.install, &file)
+            .ok()
+            .map(|clip| clip.length)
     }
 
     /// Whether the module has an area of this tag (command 745's check, 0x00600A40). The engine's area map is keyed by the
@@ -2726,19 +2731,19 @@ impl paragon_script::Data for InstallData<'_> {
     }
 
     fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> Option<bool> {
-        crate::ground::current().map(|g| g.line_of_sight(from, to))
+        crate::movement::ground::current().map(|g| g.line_of_sight(from, to))
     }
 
     fn attack_line_of_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, feet: [f32; 3]) -> Option<bool> {
-        crate::ground::current().map(|g| g.attack_sight(from, to, ignore, feet))
+        crate::movement::ground::current().map(|g| g.attack_sight(from, to, ignore, feet))
     }
 
     fn room_views(&self, world: &paragon_script::World, a: u32, b: u32) -> Option<bool> {
-        crate::ground::current().map(|g| g.views(world, a, b))
+        crate::movement::ground::current().map(|g| g.views(world, a, b))
     }
 
     fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
-        crate::ground::current().map(|g| g.height(at))
+        crate::movement::ground::current().map(|g| g.height(at))
     }
 
     fn safe_location(
@@ -2747,7 +2752,8 @@ impl paragon_script::Data for InstallData<'_> {
         max_radius: f32,
         probe: &paragon_script::SafeProbe,
     ) -> Option<Option<[f32; 3]>> {
-        crate::walk::current().map(|grid| crate::walk::safe_spot(&grid, at, max_radius, true, None, probe))
+        crate::movement::walk::current()
+            .map(|grid| crate::movement::walk::safe_spot(&grid, at, max_radius, true, None, probe))
     }
 
     fn snap_location(
@@ -2757,16 +2763,17 @@ impl paragon_script::Data for InstallData<'_> {
         toward: Option<[f32; 2]>,
         probe: &paragon_script::SafeProbe,
     ) -> Option<Option<[f32; 3]>> {
-        crate::walk::current()
-            .map(|grid| crate::walk::safe_spot(&grid, at, max_radius, false, toward.map(Vec2::from_array), probe))
+        crate::movement::walk::current().map(|grid| {
+            crate::movement::walk::safe_spot(&grid, at, max_radius, false, toward.map(Vec2::from_array), probe)
+        })
     }
 
     fn capsule_overlaps(&self, feet: [f32; 3], radius: f32, height: f32, above: f32) -> Option<bool> {
-        crate::ground::current().map(|g| g.overlaps_capsule(feet, radius, height, above))
+        crate::movement::ground::current().map(|g| g.overlaps_capsule(feet, radius, height, above))
     }
 
     fn controllers_overlap(&self, a: paragon_script::Placed, b: paragon_script::Placed) -> Option<bool> {
-        Some(crate::ground::controller_geometry(a).overlaps(crate::ground::controller_geometry(b)))
+        Some(crate::movement::ground::controller_geometry(a).overlaps(crate::movement::ground::controller_geometry(b)))
     }
 
     /// apr_base's `DecayBehaviour` (0x006A3A80): 0 and 3 decay, 1 and 2 never.
@@ -2831,7 +2838,7 @@ impl paragon_script::Data for InstallData<'_> {
     /// (ranges.gda's PrimaryRange at its PerceptionClass); a creature's `humanoid` and `parts_built`
     /// states as `body_states` gives a placed one's.
     fn object_template(&self, resref: &str) -> Option<paragon_script::ObjectTemplate> {
-        let t = crate::area::template_script(self.install, resref)?;
+        let t = crate::world::area::template_script(self.install, resref)?;
         let bytes = self.install.read(resref).ok()?;
         let creature = resref.ends_with(".utc");
         // Each kind by core's typed view.
@@ -2874,7 +2881,7 @@ impl paragon_script::Data for InstallData<'_> {
 
     /// A store's `.utm`: its values and stock (area.rs reads it; paragon-script's store.rs makes the store from it).
     fn store_template(&self, resref: &str) -> Option<paragon_script::StoreTemplate> {
-        crate::area::store_template(self.install, resref)
+        crate::world::area::store_template(self.install, resref)
     }
 
     // -- Items' templates (paragon-script's items.rs).
@@ -2917,7 +2924,7 @@ impl paragon_script::Data for InstallData<'_> {
             heraldry: int(ItemInt::Heraldry).unwrap_or(0),
             ability: int(ItemInt::AbilityID).unwrap_or(-1),
             script: file.text(ItemText::Script).unwrap_or_default(),
-            locals: crate::area::template_script(self.install, &name)
+            locals: crate::world::area::template_script(self.install, &name)
                 .map(|t| t.locals)
                 .unwrap_or_default(),
             properties,
@@ -2992,9 +2999,9 @@ pub struct AmbientClock(f32);
 fn ambient_continue(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
-    cameras: Query<&GlobalTransform, With<crate::render_path::PathCamera>>,
+    cameras: Query<&GlobalTransform, With<crate::render::render_path::PathCamera>>,
     mut creatures: Query<(&ScriptObject, &mut AmbientClock)>,
-    player: Query<(), With<crate::level::Player>>,
+    player: Query<(), With<crate::world::level::Player>>,
 ) {
     let hero = world.0.hero();
     // With no creature walked, the hero stands where the camera is (Bevy's (x, y, z) is the
@@ -3044,11 +3051,11 @@ fn ambient_continue(
 /// written (`paragon_script::controlled_exits_area`: 0x0068B050, reached from the area-list swap's first step and from a
 /// transition within the list's arrival alike).
 pub(crate) fn exit_area(
-    install: Res<crate::level::Install>,
+    install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
     mut trace: ResMut<ScriptTrace>,
-    talks: Option<Res<crate::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
 ) {
     let mut scripts = InstallScripts {
         install: &install.0,
@@ -3074,12 +3081,12 @@ pub(crate) fn exit_area(
 /// The world's clock to the game's (held in a cutscene: `World::tick`), and every event due delivered.
 pub(crate) fn run_scripts(
     time: Res<Time>,
-    install: Res<crate::level::Install>,
+    install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
     mut trace: ResMut<ScriptTrace>,
-    talks: Option<Res<crate::dialogue::Talks>>,
-    ground: Option<Res<crate::ground::Ground>>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
     mut door_kinds: Local<HashMap<(i32, i32), Option<bool>>>,
 ) {
     world.0.tick(time.elapsed_secs_f64());
@@ -3104,15 +3111,15 @@ pub(crate) fn run_scripts(
         match &ground {
             Some(ground) => {
                 let hero_area = world.0.get(world.0.hero()).map(|h| h.area);
-                let doors: Vec<crate::rooms::Door> = world
+                let doors: Vec<crate::world::rooms::Door> = world
                     .0
                     .ids()
                     .into_iter()
                     .filter_map(|id| world.0.get(id))
                     .filter(|o| o.kind == paragon_script::ObjectType::Placeable && Some(o.area) == hero_area)
-                    .filter_map(|o| crate::rooms::door_of(o, &install.0, &mut door_kinds))
+                    .filter_map(|o| crate::world::rooms::door_of(o, &install.0, &mut door_kinds))
                     .collect();
-                let blocked = |a: i32, b: i32| crate::rooms::pair_blocked(&doors, a, b);
+                let blocked = |a: i32, b: i32| crate::world::rooms::pair_blocked(&doors, a, b);
                 paragon_script::perceive_with(&mut world.0, &|w, a, b| ground.views(w, a, b), &|w, a, b| {
                     ground.walks(w, a, b, &blocked) && ground.sees(w, a, b)
                 })
@@ -3203,7 +3210,7 @@ pub(crate) struct Dying {
 
 #[allow(clippy::type_complexity)]
 fn die(
-    install: Res<crate::level::Install>,
+    install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
@@ -3214,9 +3221,13 @@ fn die(
         &mut Performer,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
-        &mut crate::level::Walker,
+        &mut crate::world::level::Walker,
         Option<&mut Dying>,
-        Option<(&AnimationGraphHandle, &crate::level::ClipRest, &crate::level::ClipTree)>,
+        Option<(
+            &AnimationGraphHandle,
+            &crate::world::level::ClipRest,
+            &crate::world::level::ClipTree,
+        )>,
     )>,
 ) {
     use paragon_script::Data;
@@ -3307,11 +3318,11 @@ fn stance(
         Entity,
         &ScriptObject,
         &mut Performer,
-        &mut crate::level::Walker,
+        &mut crate::world::level::Walker,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
     )>,
-    weapons: crate::figure::Figured<&crate::level::Weapons>,
+    weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
 ) {
     let now = creature_clock(&world);
     for (entity, object, mut performer, mut walker, mut player, mut transitions) in &mut creatures {
@@ -3454,7 +3465,7 @@ fn stance(
 /// destroyed (DestroyObject) hidden too (sf-creatures: the entity is kept, only not drawn).
 pub(crate) fn show_active(
     world: Res<ScriptWorld>,
-    rooms: Res<crate::rooms::RoomVisibility>,
+    rooms: Res<crate::world::rooms::RoomVisibility>,
     mut objects: Query<(&ScriptObject, &mut Visibility)>,
 ) {
     if !world.is_changed() && !rooms.is_changed() {
@@ -3480,23 +3491,23 @@ pub(crate) fn show_active(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn carry_out(
     time: Res<Time>,
-    grid: Option<Res<crate::walk::Grid>>,
+    grid: Option<Res<crate::movement::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
-    install: Res<crate::level::Install>,
+    install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
         &mut Transform,
-        &mut crate::level::Walker,
+        &mut crate::world::level::Walker,
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
-    ground: Option<Res<crate::ground::Ground>>,
-    mut projectile_sounds: MessageWriter<crate::creature_sound::ProjectileSound>,
-    mut arrows_seen: MessageWriter<crate::arrows::ArrowSeen>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
+    mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
 ) {
     let now = creature_clock(&world);
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
@@ -4243,8 +4254,16 @@ pub(crate) fn carry_out(
             let ask = |world: &ScriptWorld, retry: bool| {
                 grid.as_ref().map_or(Some(there.truncate()), |g| {
                     let target = world.0.get(target)?;
-                    let ground = crate::ground::current();
-                    crate::doors::use_spot(&install.0, &g.0, target, ground.as_ref(), here, personal_space, retry)
+                    let ground = crate::movement::ground::current();
+                    crate::world::doors::use_spot(
+                        &install.0,
+                        &g.0,
+                        target,
+                        ground.as_ref(),
+                        here,
+                        personal_space,
+                        retry,
+                    )
                 })
             };
             let Some(spot) = ask(&world, false) else {
@@ -4426,13 +4445,15 @@ pub(crate) fn carry_out(
                     f.safe_probe(object.0, true)
                 });
                 let target = match grid.as_ref() {
-                    Some(g) => match crate::walk::safe_spot(&g.0, target.to_array(), reach, true, None, &probe) {
-                        Some(spot) => Vec3::from_array(spot),
-                        None => {
-                            world.0.complete(object.0, FAILED);
-                            continue;
+                    Some(g) => {
+                        match crate::movement::walk::safe_spot(&g.0, target.to_array(), reach, true, None, &probe) {
+                            Some(spot) => Vec3::from_array(spot),
+                            None => {
+                                world.0.complete(object.0, FAILED);
+                                continue;
+                            }
                         }
-                    },
+                    }
                     None => target,
                 };
                 // The jump ends in SetPosition, whose snap (0x006B1790, placement.rs) moves the creature off a shape or
@@ -4542,11 +4563,11 @@ pub(crate) fn carry_out(
 fn new_game(
     time: Res<Time>,
     mut done: Local<bool>,
-    install: Res<crate::level::Install>,
-    talks: Option<Res<crate::dialogue::Talks>>,
+    install: Res<crate::world::level::Install>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
-    mut cutscenes: ResMut<crate::cutscene::Cutscenes>,
+    mut cutscenes: ResMut<crate::conversation::cutscene::Cutscenes>,
 ) {
     if *done || time.elapsed_secs() < 1.0 {
         return;
@@ -4707,7 +4728,7 @@ fn goal_moved(goal: Option<Vec2>, here: Vec2, now: Vec2, melee: bool) -> bool {
 /// unwalkable or under a creature's stamp: IsFree 0x00A46FC0 with flags 1 and 0, `WalkGrid::is_free_with`; the radius is the
 /// claim's `space`, passed by `MeleeRing::Claim` 0x007CC2B0 through `MeleeRing::StandPoint` 0x007CBA90, read 2026-10-24; the
 /// slope is not tested). Any point where the level has no walk grid.
-fn ring_fits(grid: Option<&crate::walk::Grid>, p: [f32; 2], space: f32) -> bool {
+fn ring_fits(grid: Option<&crate::movement::walk::Grid>, p: [f32; 2], space: f32) -> bool {
     let Some(g) = grid else {
         return true;
     };
@@ -4717,7 +4738,7 @@ fn ring_fits(grid: Option<&crate::walk::Grid>, p: [f32; 2], space: f32) -> bool 
 /// The walls of a melee ring as `CCCreature::RefreshMeleeRing` (0x006AC510) asks the walk grid for them: the whole ring clear
 /// (0x00A46FC0 with the ring's radius and flags 0 and 0) and a place's wedge clear (0x00A471E0, `WalkGrid::triangle_clear`).
 /// Open everywhere where the level has no walk grid (as `ring_fits`).
-fn ring_walls_refresh(grid: Option<&crate::walk::Grid>, f: &mut paragon_script::Functions<'_>) {
+fn ring_walls_refresh(grid: Option<&crate::movement::walk::Grid>, f: &mut paragon_script::Functions<'_>) {
     let ring_clear = |c: [f32; 2], r: f32| grid.is_none_or(|g| g.0.is_free_with(Vec2::from_array(c), r, false, false));
     let wedge_clear = |t: [[f32; 2]; 3]| grid.is_none_or(|g| g.0.triangle_clear(t.map(Vec2::from_array)));
     paragon_script::refresh_melee_bodies(
@@ -4732,20 +4753,20 @@ fn ring_walls_refresh(grid: Option<&crate::walk::Grid>, f: &mut paragon_script::
 /// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
 /// appearance, `paragon_script::per_space`: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), whether it is
 /// wide follows from it (`Mover::is_wide`, section 12), and its class is the ghost flag (`creature+0xC90`: which of the
-/// creature stamps it minds, `crate::creature_stamps`).
+/// creature stamps it minds, `crate::movement::creature_stamps`).
 pub(crate) fn mover_of(
     install: &daolib_sys::Index,
     world: &paragon_script::World,
     object: u32,
-) -> crate::walkgrid::Mover {
+) -> crate::movement::walkgrid::Mover {
     let data = InstallData::new(install, None);
     let o = world.get(object);
-    crate::walkgrid::Mover {
+    crate::movement::walkgrid::Mover {
         size: paragon_script::per_space_of(Some(&data), o.map_or(0, |o| o.appearance)),
-        class: u8::from(o.is_some_and(crate::creature_stamps::is_ghost)),
+        class: u8::from(o.is_some_and(crate::movement::creature_stamps::is_ghost)),
         // RequestPath's limit (0x0073EDEA): 0.003 s, twice that over AI level 3, counted in expansions.
         budget: Some(
-            crate::walkgrid::EXPANSIONS_IN_3_MS
+            crate::movement::walkgrid::EXPANSIONS_IN_3_MS
                 * if paragon_script::ai_level(world, object) <= 3 {
                     1
                 } else {
@@ -4761,7 +4782,7 @@ pub(crate) fn mover_of(
 fn find_route(
     world: &mut paragon_script::World,
     install: &daolib_sys::Index,
-    grid: &crate::walk::Grid,
+    grid: &crate::movement::walk::Grid,
     object: u32,
     from: Vec2,
     to: Vec2,
@@ -4775,12 +4796,12 @@ fn find_route(
 /// What a walker's path search answers ([`request_path`]).
 enum PathAnswer {
     /// A path, the start first (one point: already there), first walked on the search's `call`th call (the first
-    /// leg's 3, or the straight walk's 1 on the first: [`crate::walkgrid::Route::call`]).
+    /// leg's 3, or the straight walk's 1 on the first: [`crate::movement::walkgrid::Route::call`]).
     Path { points: Vec<Vec3>, call: usize },
     /// No path (the answers 5 and 8, as `complete_no_path` ends a command with -4).
     NoPath,
     /// The answer 6, a shut door on the way (the creature's PathBlocker noted), on the search's `call`th call
-    /// ([`crate::walkgrid::Route::call`]).
+    /// ([`crate::movement::walkgrid::Route::call`]).
     Barred { call: usize },
 }
 
@@ -4800,9 +4821,9 @@ impl PathAnswer {
         calls >= self.call()
     }
 
-    /// The answer of a route ([`crate::walkgrid::WalkGrid::find_route_on`]): none is no path, a barred one the 6.
+    /// The answer of a route ([`crate::movement::walkgrid::WalkGrid::find_route_on`]): none is no path, a barred one the 6.
     #[cfg(test)]
-    fn of(route: Option<crate::walkgrid::Route>) -> PathAnswer {
+    fn of(route: Option<crate::movement::walkgrid::Route>) -> PathAnswer {
         match route {
             None => PathAnswer::NoPath,
             Some(r) if r.barred.is_some() => PathAnswer::Barred { call: r.call },
@@ -4872,8 +4893,8 @@ fn step_search(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
-    grid: Option<&crate::walk::Grid>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    grid: Option<&crate::movement::walk::Grid>,
     object: u32,
     body: &mut Body<'_>,
     now: f32,
@@ -4965,8 +4986,8 @@ fn step_search(
                 && world.0.path_blockers.get(&object) == Some(&target)
                 && let Some(g) = grid
                 && let Some(spot) = world.0.get(target).and_then(|t| {
-                    let ground = crate::ground::current();
-                    crate::doors::use_spot(install, &g.0, t, ground.as_ref(), here, personal_space, true)
+                    let ground = crate::movement::ground::current();
+                    crate::world::doors::use_spot(install, &g.0, t, ground.as_ref(), here, personal_space, true)
                 })
             {
                 body.performer.searching = Some(Searching {
@@ -5147,7 +5168,7 @@ fn step_search(
 fn request_path(
     world: &mut paragon_script::World,
     install: &daolib_sys::Index,
-    grid: &crate::walk::Grid,
+    grid: &crate::movement::walk::Grid,
     object: u32,
     from: Vec2,
     to: Vec2,
@@ -5161,7 +5182,7 @@ fn request_path(
         from,
         to,
         mover_of(install, world, object),
-        crate::ground::current().as_ref(),
+        crate::movement::ground::current().as_ref(),
     ) else {
         return PathAnswer::NoPath;
     };
@@ -5194,8 +5215,8 @@ fn melee_place(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
-    grid: Option<&crate::walk::Grid>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    grid: Option<&crate::movement::walk::Grid>,
     attacker: u32,
     target: u32,
 ) -> Option<Vec2> {
@@ -5327,7 +5348,7 @@ fn arrow_aim_of(world: &World, target: u32) -> Option<[f32; 3]> {
 /// ray of the attack's own ends (mask 0x24, creatures not blocking); a placeable by the placeable branch's ray (mask 4, `Ground::placeable_clear`),
 /// from the attacker's eye to its place. Clear where the level has no collision.
 fn shot_sight(
-    ground: Option<&crate::ground::Ground>,
+    ground: Option<&crate::movement::ground::Ground>,
     world: &World,
     attacker: u32,
     target: u32,
@@ -5350,21 +5371,21 @@ fn shot_sight(
 
 /// What an attack needs of the frame besides the attacker's own components.
 struct Attacking<'a> {
-    ground: Option<&'a crate::ground::Ground>,
+    ground: Option<&'a crate::movement::ground::Ground>,
     now: f32,
     /// The frame's milliseconds, the creature's own (`Time`).
     ms: f32,
-    grid: Option<&'a crate::walk::Grid>,
+    grid: Option<&'a crate::movement::walk::Grid>,
     world: &'a mut ScriptWorld,
     install: &'a daolib_sys::Index,
     cache: &'a mut ScriptCache,
-    talks: Option<&'a crate::dialogue::Talks>,
+    talks: Option<&'a crate::conversation::dialogue::Talks>,
     trace: &'a mut ScriptTrace,
     log: bool,
     /// The projectiles' sounds of the frame, written once the creatures are done.
-    shots: &'a mut Vec<crate::creature_sound::ProjectileSound>,
+    shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
     /// The arrows of the frame, for their drawing (arrows.rs).
-    arrows: &'a mut Vec<crate::arrows::ArrowSeen>,
+    arrows: &'a mut Vec<crate::render::arrows::ArrowSeen>,
 }
 
 impl Attacking<'_> {
@@ -5448,11 +5469,11 @@ impl Attacking<'_> {
                 && now < shot.launch_at
             {
                 shot.held = true;
-                self.arrows.push(crate::arrows::ArrowSeen {
+                self.arrows.push(crate::render::arrows::ArrowSeen {
                     shooter: object,
                     key: shot.key(),
                     row: shot.row,
-                    phase: crate::arrows::ArrowPhase::Held,
+                    phase: crate::render::arrows::ArrowPhase::Held,
                 });
             }
             if let Some(shot) = s.shot.as_mut()
@@ -5495,11 +5516,11 @@ impl Attacking<'_> {
                         .map(|o| Vec3::from_array(o.position) + Vec3::Z * PROJECTILE_HEIGHT)
                 };
                 if let (Some(from), Some(to)) = (at(object), at(target)) {
-                    self.shots.push(crate::creature_sound::ProjectileSound {
+                    self.shots.push(crate::audio::creature_sound::ProjectileSound {
                         shooter: object,
                         target,
                         row: shot.row,
-                        phase: crate::creature_sound::ProjectilePhase::Launched {
+                        phase: crate::audio::creature_sound::ProjectilePhase::Launched {
                             from,
                             to,
                             seconds: shot.seconds,
@@ -5552,16 +5573,16 @@ impl Attacking<'_> {
                         None if shot.miss.is_some() => (None, true),
                         None => (Some(target), false),
                     };
-                    crate::arrows::ArrowPhase::Arrived {
+                    crate::render::arrows::ArrowPhase::Arrived {
                         at,
                         heading,
                         target,
                         kept,
                     }
                 } else {
-                    crate::arrows::ArrowPhase::Flying { at, heading }
+                    crate::render::arrows::ArrowPhase::Flying { at, heading }
                 };
-                self.arrows.push(crate::arrows::ArrowSeen {
+                self.arrows.push(crate::render::arrows::ArrowSeen {
                     shooter: object,
                     key: shot.key(),
                     row: shot.row,
@@ -5580,11 +5601,11 @@ impl Attacking<'_> {
                     shot.stuck = Some(stop);
                     // A wall's surface sounds at the static hit, before the arrival (0x007E8CCE calls 0x007E67F0).
                     if let Some(surface) = stop.surface {
-                        self.shots.push(crate::creature_sound::ProjectileSound {
+                        self.shots.push(crate::audio::creature_sound::ProjectileSound {
                             shooter: object,
                             target,
                             row: shot.row,
-                            phase: crate::creature_sound::ProjectilePhase::Wall {
+                            phase: crate::audio::creature_sound::ProjectilePhase::Wall {
                                 at: Vec3::from_array(stop.point),
                                 surface,
                             },
@@ -5616,11 +5637,11 @@ impl Attacking<'_> {
                 if let Some(shot) = s.shot.as_ref() {
                     // The arrow's impact is the target's when it struck it (0x007E90B0; a miss flies past, a block stops short).
                     let hit = blow.hands.first().is_some_and(|h| !matches!(h.result, 0 | 3 | 5 | 8));
-                    self.shots.push(crate::creature_sound::ProjectileSound {
+                    self.shots.push(crate::audio::creature_sound::ProjectileSound {
                         shooter: object,
                         target,
                         row: shot.row,
-                        phase: crate::creature_sound::ProjectilePhase::Arrived { hit },
+                        phase: crate::audio::creature_sound::ProjectilePhase::Arrived { hit },
                     });
                 }
                 paragon_script::attack_impact(&mut self.world.0, object, target, &blow);
@@ -6006,7 +6027,7 @@ struct Body<'a> {
     player: &'a mut AnimationPlayer,
     transitions: &'a mut AnimationTransitions,
     at: &'a Transform,
-    walker: &'a mut crate::level::Walker,
+    walker: &'a mut crate::world::level::Walker,
 }
 
 impl Body<'_> {
@@ -6078,7 +6099,7 @@ const MISSING_NODE_MS: i32 = -1000;
 /// them: DAOLib dev/ANIMATION.md, "Drawing", 0x006C1812 -> 0x006B78D0). #304: without the weapon set's tree every melee
 /// talent's cast row (WS's `talent_charge` 147, Shield Bash; `talent_flurry` 2001, Assault) counted as missing, so the
 /// hurlocks' talents lasted -0.8 s and struck at once, where vanilla's last 1.25 s and 2.75 s.
-fn has_own_node(install: &daolib_sys::Index, tree: &crate::level::ClipTree, row: i32) -> bool {
+fn has_own_node(install: &daolib_sys::Index, tree: &crate::world::level::ClipTree, row: i32) -> bool {
     let (appearance, gender) = (tree.appearance, tree.gender);
     if tree
         .style
@@ -6242,7 +6263,7 @@ struct OwnCast {
 /// 0x006B78D0, DAOLib dev/ANIMATION.md "Drawing"; `HasAnimation` 0x00694E70 asks each of its trees), and the talents'
 /// cast rows are there (#304). Inferred (#169): the weapon set's tree before the base trees for a row both have, as
 /// level.rs loads the swings and casts.
-fn own_cast_clip(install: &daolib_sys::Index, tree: &crate::level::ClipTree, row: i32) -> Option<String> {
+fn own_cast_clip(install: &daolib_sys::Index, tree: &crate::world::level::ClipTree, row: i32) -> Option<String> {
     if let Some(file) = tree.style.and_then(|style| install.anim_clip_in_tree(style, row)) {
         return Some(file);
     }
@@ -6343,15 +6364,15 @@ fn current_of(world: &World, object: u32, property: i32) -> Option<f32> {
 
 /// What an ability's frame needs besides the caster's own components.
 struct Abilities<'a> {
-    ground: Option<&'a crate::ground::Ground>,
+    ground: Option<&'a crate::movement::ground::Ground>,
     now: f32,
     /// The frame's milliseconds, the creature's own (`Time`).
     ms: f32,
-    grid: Option<&'a crate::walk::Grid>,
+    grid: Option<&'a crate::movement::walk::Grid>,
     world: &'a mut ScriptWorld,
     install: &'a daolib_sys::Index,
     cache: &'a mut ScriptCache,
-    talks: Option<&'a crate::dialogue::Talks>,
+    talks: Option<&'a crate::conversation::dialogue::Talks>,
     trace: &'a mut ScriptTrace,
     log: bool,
 }
@@ -6360,8 +6381,8 @@ struct Abilities<'a> {
 struct Caster<'a> {
     at: &'a Transform,
     /// The trees its animations are looked up by (its weapon set's among them), where it has a body.
-    tree: Option<crate::level::ClipTree>,
-    walker: &'a mut crate::level::Walker,
+    tree: Option<crate::world::level::ClipTree>,
+    walker: &'a mut crate::world::level::Walker,
     performer: Option<&'a mut Performer>,
     player: Option<&'a mut AnimationPlayer>,
     transitions: Option<&'a mut AnimationTransitions>,
@@ -7045,7 +7066,7 @@ impl Abilities<'_> {
     /// impacts (event 7), each raised in its turn (`CCCreature::OnAnimationEvent` 0x006C0BF0's case 7 ->
     /// `RaiseAbilityImpact` 0x006AF430): Assault's `sw_tal_aslt` has four, at 0.60, 1.23, 1.80 and 2.43 s, vanilla's
     /// four ABILITY_CAST_IMPACTs at those times with nHit 1 to 4 (Eluvian, #304).
-    fn own_cast_timing(&self, object: u32, row: i32, tree: Option<crate::level::ClipTree>) -> Option<OwnCast> {
+    fn own_cast_timing(&self, object: u32, row: i32, tree: Option<crate::world::level::ClipTree>) -> Option<OwnCast> {
         let tree = tree.or_else(|| self.clip_tree(object))?;
         let file = own_cast_clip(self.install, &tree, row)?;
         let command = self.cast_command_seconds(object, row, None, Some(tree))?;
@@ -7062,9 +7083,9 @@ impl Abilities<'_> {
 
     /// The trees an object's animations are looked up by, from the world where its body gives none: its appearance and
     /// gender, no weapon set.
-    fn clip_tree(&self, object: u32) -> Option<crate::level::ClipTree> {
+    fn clip_tree(&self, object: u32) -> Option<crate::world::level::ClipTree> {
         let o = self.world.0.get(object)?;
-        Some(crate::level::ClipTree {
+        Some(crate::world::level::ClipTree {
             appearance: o.appearance,
             gender: o.state.get("gender").copied().unwrap_or(1),
             style: None,
@@ -7081,7 +7102,7 @@ impl Abilities<'_> {
         object: u32,
         row: i32,
         loaded: Option<&dyn Fn(i32) -> Option<f32>>,
-        tree: Option<crate::level::ClipTree>,
+        tree: Option<crate::world::level::ClipTree>,
     ) -> Option<f32> {
         use paragon_script::Data;
         let tree = tree.or_else(|| self.clip_tree(object))?;
@@ -7096,7 +7117,7 @@ impl Abilities<'_> {
                 // The weapon set's node first (#304), then apr_base's trees'.
                 None => match tree.style.and_then(|style| self.install.anim_clip_in_tree(style, r)) {
                     Some(file) => Some(
-                        crate::anim::read_clip(self.install, &file)
+                        crate::creature::anim::read_clip(self.install, &file)
                             .ok()
                             .map_or(0.0, |clip| clip.length),
                     ),
@@ -7245,12 +7266,12 @@ impl Abilities<'_> {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn use_abilities(
     time: Res<Time>,
-    ground: Option<Res<crate::ground::Ground>>,
-    grid: Option<Res<crate::walk::Grid>>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    grid: Option<Res<crate::movement::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
-    install: Res<crate::level::Install>,
+    install: Res<crate::world::level::Install>,
     mut cache: ResMut<ScriptCache>,
-    talks: Option<Res<crate::dialogue::Talks>>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut trace_lines: ResMut<ScriptTrace>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -7259,26 +7280,31 @@ fn use_abilities(
         Entity,
         &ScriptObject,
         &Transform,
-        &mut crate::level::Walker,
+        &mut crate::world::level::Walker,
         Option<&mut Performer>,
         Option<&mut AnimationPlayer>,
         Option<&mut AnimationTransitions>,
         Option<&Casting>,
         Option<&ChildOf>,
-        Option<&crate::level::ClipTree>,
+        Option<&crate::world::level::ClipTree>,
     )>,
     mut projectiles: Query<
-        (Entity, &mut Projectile, &mut Transform, Has<crate::vfx::ModelEffect>),
+        (
+            Entity,
+            &mut Projectile,
+            &mut Transform,
+            Has<crate::render::vfx::ModelEffect>,
+        ),
         Without<ScriptObject>,
     >,
     (children, hooks, names, globals, roots): (
         Query<&Children>,
-        Query<&crate::vfx::CrustHook>,
+        Query<&crate::render::vfx::CrustHook>,
         Query<&Name>,
         Query<&GlobalTransform>,
-        Query<&GlobalTransform, With<crate::level::LevelRoot>>,
+        Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
     ),
-    mut projectile_sounds: MessageWriter<crate::creature_sound::ProjectileSound>,
+    mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
 ) {
     let to_level = roots
         .single()
@@ -7316,7 +7342,7 @@ fn use_abilities(
                 commands
                     .entity(entity)
                     .remove::<Projectile>()
-                    .insert(crate::vfx::Landed::of_row(&install.0, p.row));
+                    .insert(crate::render::vfx::Landed::of_row(&install.0, p.row));
             } else {
                 commands.entity(entity).despawn();
             }
@@ -7351,11 +7377,11 @@ fn use_abilities(
             );
             abilities.say(line);
             p.struck = Some(health);
-            projectile_sounds.write(crate::creature_sound::ProjectileSound {
+            projectile_sounds.write(crate::audio::creature_sound::ProjectileSound {
                 shooter: p.caster,
                 target: p.target,
                 row: p.row,
-                phase: crate::creature_sound::ProjectilePhase::Arrived { hit: true },
+                phase: crate::audio::creature_sound::ProjectilePhase::Arrived { hit: true },
             });
             if !drawn_as_model {
                 at.scale = Vec3::ZERO;
@@ -7415,14 +7441,16 @@ fn use_abilities(
         }
         if let Some(mut p) = launched {
             // Released from where the caster held it (0x007E80E0 reads the hold node's place).
-            if let Some(hold) = crate::vfx::hold_point(entity, p.crust, &children, &hooks, &names, &globals, to_level) {
+            if let Some(hold) =
+                crate::render::vfx::hold_point(entity, p.crust, &children, &hooks, &names, &globals, to_level)
+            {
                 p.start = hold;
             }
-            projectile_sounds.write(crate::creature_sound::ProjectileSound {
+            projectile_sounds.write(crate::audio::creature_sound::ProjectileSound {
                 shooter: p.caster,
                 target: p.target,
                 row: p.row,
-                phase: crate::creature_sound::ProjectilePhase::Launched {
+                phase: crate::audio::creature_sound::ProjectilePhase::Launched {
                     from: p.start,
                     to: p.to + Vec3::Z * PROJECTILE_HEIGHT,
                     seconds: p.arrives - p.launched,
@@ -7444,7 +7472,7 @@ fn use_abilities(
                     p,
                     start,
                     Visibility::default(),
-                    crate::vfx::ModelEffect(model),
+                    crate::render::vfx::ModelEffect(model),
                 ));
                 if let Some(parent) = parent {
                     spawned.insert(ChildOf(parent.parent()));
@@ -7530,14 +7558,14 @@ fn places_to_world(
         Entity,
         &ScriptObject,
         &mut Transform,
-        Option<&mut crate::level::Walker>,
-        Has<crate::cutscene::Acting>,
+        Option<&mut crate::world::level::Walker>,
+        Has<crate::conversation::cutscene::Acting>,
     )>,
     (parents, hooks, named, roots): (
         Query<&ChildOf>,
-        Query<(Entity, &crate::vfx::CrustHook, &GlobalTransform)>,
+        Query<(Entity, &crate::render::vfx::CrustHook, &GlobalTransform)>,
         Query<(Entity, &NamedNode, &GlobalTransform)>,
-        Query<&GlobalTransform, With<crate::level::LevelRoot>>,
+        Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
     ),
 ) {
     let to_level = roots
@@ -7593,7 +7621,7 @@ fn places_to_world(
         o.creature.crust_nodes = crust;
         // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
         o.creature.head = head.map(|h| h.z - at.translation.z);
-        // Its node Prop01, where a plain ranged attack's arrow is held (as `crate::vfx::hold_point` finds it, crust 0).
+        // Its node Prop01, where a plain ranged attack's arrow is held (as `crate::render::vfx::hold_point` finds it, crust 0).
         o.creature.prop01 = prop01.map(|p| p.to_array());
     }
 }
@@ -7677,7 +7705,7 @@ fn use_placeable(
     script: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
-    talks: Option<&crate::dialogue::Talks>,
+    talks: Option<&crate::conversation::dialogue::Talks>,
     target: u32,
     user: u32,
 ) {
@@ -7721,7 +7749,7 @@ const TABLE_APPEARANCE_ROWS: i32 = 2;
 /// so played none of the other.
 #[allow(clippy::type_complexity)]
 fn fetch_clips(
-    install: Res<crate::level::Install>,
+    install: Res<crate::world::level::Install>,
     world: Res<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
@@ -7729,8 +7757,8 @@ fn fetch_clips(
         &ScriptObject,
         &mut Performer,
         &AnimationGraphHandle,
-        &crate::level::ClipRest,
-        &crate::level::ClipTree,
+        &crate::world::level::ClipRest,
+        &crate::world::level::ClipTree,
     )>,
 ) {
     use paragon_script::Data;
@@ -7788,8 +7816,8 @@ fn load_row(
     graphs: &mut Assets<AnimationGraph>,
     clip_assets: &mut Assets<AnimationClip>,
     graph: &AnimationGraphHandle,
-    rest: &crate::level::ClipRest,
-    tree: &crate::level::ClipTree,
+    rest: &crate::world::level::ClipRest,
+    tree: &crate::world::level::ClipTree,
     performer: &mut Performer,
     row: i32,
 ) -> Option<(AnimationNodeIndex, f32)> {
@@ -7812,10 +7840,10 @@ fn load_row(
     let file = borrowed
         .or_else(|| tree.style.and_then(|style| install.anim_clip_in_tree(style, row)))
         .or_else(|| install.anim_clip(tree.appearance, tree.gender, row))?;
-    let clip = crate::anim::read_clip(install, &file).ok()?;
+    let clip = crate::creature::anim::read_clip(install, &file).ok()?;
     let mut animations = graphs.get_mut(&graph.0)?;
-    let (mut made, _) = crate::anim::bevy_clip(&clip, &rest.0);
-    crate::creature_sound::add_events(install, &file, &mut made);
+    let (mut made, _) = crate::creature::anim::bevy_clip(&clip, &rest.0);
+    crate::audio::creature_sound::add_events(install, &file, &mut made);
     let root = animations.root;
     let node = animations.add_clip(clip_assets.add(made), 1.0, root);
     if from_partner {
@@ -7860,7 +7888,7 @@ fn step_animation(
         borrowed.is_some_and(|tree| install.anim_clip_in_tree(tree, a).is_some())
             || has_own_node(
                 install,
-                &crate::level::ClipTree {
+                &crate::world::level::ClipTree {
                     appearance,
                     gender,
                     style: None,
@@ -8704,7 +8732,7 @@ mod step_length_tests {
         }
         let install =
             daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let horror = crate::level::ClipTree {
+        let horror = crate::world::level::ClipTree {
             appearance: 12,
             gender: 1,
             style: None,
@@ -8766,7 +8794,7 @@ mod acting_places {
         let moved = Transform::from_xyz(9.0, 9.0, 0.0);
         let drawn = app
             .world_mut()
-            .spawn((ScriptObject(acting), moved, crate::cutscene::Acting))
+            .spawn((ScriptObject(acting), moved, crate::conversation::cutscene::Acting))
             .id();
         app.world_mut().spawn((ScriptObject(walking), moved));
         app.update();
@@ -8907,13 +8935,13 @@ mod execute_effect_tests {
 #[cfg(test)]
 mod search_tests {
     use super::PathAnswer;
-    use crate::walkgrid::Mover;
-    use crate::walkgrid::tests::row_of_blocks;
+    use crate::movement::walkgrid::Mover;
+    use crate::movement::walkgrid::tests::row_of_blocks;
 
     /// The answers a walk's search gives update by update (one RequestPath call each, the move update 0x007A9130), over
     /// the grid as it is at each call; the call they come on and what they are.
     fn calls(
-        grid: impl Fn(usize) -> crate::walkgrid::WalkGrid,
+        grid: impl Fn(usize) -> crate::movement::walkgrid::WalkGrid,
         from: (i32, i32),
         to: (i32, i32),
     ) -> (usize, PathAnswer) {
@@ -8928,7 +8956,7 @@ mod search_tests {
         panic!("no answer in 20 calls");
     }
 
-    fn walled(door: Option<(i32, i32)>) -> crate::walkgrid::WalkGrid {
+    fn walled(door: Option<(i32, i32)>) -> crate::movement::walkgrid::WalkGrid {
         let mut g = row_of_blocks();
         for r in 0..25 {
             g.set_kind(r, 8, 8);
@@ -9054,7 +9082,7 @@ mod cast_end_tests {
             log: false,
         };
         let at = Transform::default();
-        let mut walker = crate::level::Walker::default();
+        let mut walker = crate::world::level::Walker::default();
         let mut body = Caster {
             at: &at,
             tree: None,
@@ -9128,7 +9156,7 @@ mod cast_end_tests {
             log: false,
         };
         let at = Transform::default();
-        let mut walker = crate::level::Walker::default();
+        let mut walker = crate::world::level::Walker::default();
         let mut body = Caster {
             at: &at,
             tree: None,
@@ -9173,7 +9201,7 @@ mod cast_end_tests {
             trace: &mut trace,
             log: false,
         };
-        let hurlock = crate::level::ClipTree {
+        let hurlock = crate::world::level::ClipTree {
             appearance: 16,
             gender: 1,
             style: Some("ws.anb"),
@@ -9194,7 +9222,7 @@ mod cast_end_tests {
             assert!((got - want).abs() < 0.02, "{:?}", assault.impacts);
         }
         // Without its weapon set (the trees apr_base gives alone) the row is missing: the -1 s node, no clip.
-        let bare = crate::level::ClipTree { style: None, ..hurlock };
+        let bare = crate::world::level::ClipTree { style: None, ..hurlock };
         assert!(
             abilities
                 .own_cast_timing(1, 147, Some(bare))
@@ -9304,8 +9332,8 @@ mod run_tests {
 #[cfg(test)]
 mod figure_tests {
     use super::*;
-    use crate::figure::fixture::{Drawn, change_shape, dangling, draw};
-    use crate::level::Weapons;
+    use crate::creature::figure::fixture::{Drawn, change_shape, dangling, draw};
+    use crate::world::level::Weapons;
     use paragon_script::ObjectType;
 
     /// A creature in the script world and drawn, with what its commands keep on its entity.
@@ -9321,7 +9349,7 @@ mod figure_tests {
             .spawn((
                 ScriptObject(id),
                 Performer::new(node, HashMap::default()),
-                crate::level::Walker::default(),
+                crate::world::level::Walker::default(),
                 AnimationPlayer::default(),
                 AnimationTransitions::new(),
                 Transform::IDENTITY,

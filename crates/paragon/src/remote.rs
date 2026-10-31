@@ -7,7 +7,7 @@
 //! Positions are the game's (x, y, z with z up), as the scripts and Eluvian give them; facings
 //! the game's degrees.
 
-use crate::dialogue::{Dialog, Dialogue, DialogueInput, StartConversation, Talks};
+use crate::conversation::dialogue::{Dialog, Dialogue, DialogueInput, StartConversation, Talks};
 use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld};
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::prelude::*;
@@ -150,7 +150,7 @@ fn status_of(world: &World, loading: bool) -> Value {
     let time = world.resource::<Time<Virtual>>();
     let (elapsed, paused) = (time.elapsed_secs_f64(), time.is_paused());
     let area = world
-        .resource::<crate::level::AreaToShow>()
+        .resource::<crate::world::level::AreaToShow>()
         .0
         .as_ref()
         .map(|a| a.tag.clone());
@@ -160,9 +160,9 @@ fn status_of(world: &World, loading: bool) -> Value {
     // A conversation's participants, whose update stops (World.frozen).
     let mut frozen: Vec<u32> = world.resource::<ScriptWorld>().0.frozen.iter().copied().collect();
     frozen.sort_unstable();
-    let cutscene = cutscene_status(world.resource::<crate::cutscene::Cutscenes>());
+    let cutscene = cutscene_status(world.resource::<crate::conversation::cutscene::Cutscenes>());
     let controller = world
-        .get_resource::<crate::ground::Ground>()
+        .get_resource::<crate::movement::ground::Ground>()
         .map(|g| g.controller_backend());
     json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
         "frozen": frozen, "cutscene": cutscene, "loading": loading, "controllerBackend": controller })
@@ -258,14 +258,14 @@ fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         }
     };
     let gate = LoadGate::open(world);
-    let area = crate::savegame::load_game(world, &name).map_err(bad);
+    let area = crate::save::savegame::load_game(world, &name).map_err(bad);
     if let Some(gate) = gate {
         gate.close(world);
     }
     let area = area?;
     // As the load screen's load: the screens let go, the front end the game's (#159).
     #[cfg(feature = "gui")]
-    crate::gui_saves::into_game(world);
+    crate::ui::saves::into_game(world);
     Ok(json!({ "loaded": name, "area": area }))
 }
 
@@ -278,8 +278,8 @@ fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // As the game saves, in the loading mode under the Saving scene (saving.rs): `quick` as the quicksave key does.
     if param(&params, "kind").and_then(Value::as_str) == Some("quick") {
-        crate::saving::quicksave(world);
-        return Ok(json!({ "asked": "quick", "busy": world.resource::<crate::saving::Saving>().busy() }));
+        crate::save::saving::quicksave(world);
+        return Ok(json!({ "asked": "quick", "busy": world.resource::<crate::save::saving::Saving>().busy() }));
     }
     let name = param(&params, "name")
         .and_then(Value::as_str)
@@ -288,7 +288,7 @@ fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if param(&params, "format").and_then(Value::as_str) == Some("original") {
         let base = param(&params, "base").and_then(Value::as_str);
         let slot = param(&params, "slot").and_then(Value::as_str);
-        let made = crate::savewrite::save_original(world, base, slot, &name).map_err(bad)?;
+        let made = crate::save::savewrite::save_original(world, base, slot, &name).map_err(bad)?;
         let w = &made.written;
         return Ok(json!({
             "saved": name, "format": "original", "character": made.character, "slot": made.slot,
@@ -298,7 +298,7 @@ fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             "unwritten": w.unwritten, "report": w.report, "duplicateIds": w.duplicate_ids,
         }));
     }
-    let path = crate::capture::save_game(world, &name).map_err(bad)?;
+    let path = crate::save::capture::save_game(world, &name).map_err(bad)?;
     Ok(
         json!({ "saved": name, "path": path.display().to_string(), "bytes": std::fs::metadata(&path).map_or(0, |m| m.len()) }),
     )
@@ -312,14 +312,14 @@ fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let from = match (float3(param(&params, "origin")), float3(param(&params, "direction"))) {
         (Some(origin), Some(direction)) => {
             let direction = Dir3::new(bevy_space(direction)).map_err(|_| bad("pick's direction is not a direction"))?;
-            crate::controls::PickFrom::Ray(Ray3d::new(bevy_space(origin), direction))
+            crate::input::controls::PickFrom::Ray(Ray3d::new(bevy_space(origin), direction))
         }
         _ => {
             let c = float3(param(&params, "cursor")).ok_or_else(|| bad("pick wants a cursor [x, y]"))?;
-            crate::controls::PickFrom::Cursor(Vec2::new(c[0], c[1]))
+            crate::input::controls::PickFrom::Cursor(Vec2::new(c[0], c[1]))
         }
     };
-    let (kind, id, walkable, hits) = crate::controls::pick_at(world, from).map_err(bad)?;
+    let (kind, id, walkable, hits) = crate::input::controls::pick_at(world, from).map_err(bad)?;
     let object = id.and_then(|id| {
         world
             .resource::<ScriptWorld>()
@@ -359,7 +359,7 @@ fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     };
     let at = float3(param(&params, "at")).unwrap_or(here);
     let kind = if placeable { 512 } else { 32 };
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     let id = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
@@ -395,7 +395,7 @@ fn select(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         (None, Some(tag)) => Some(object_of(world, tag)?),
         (None, None) => None,
     };
-    world.resource_mut::<crate::hud::Selected>().0 = id;
+    world.resource_mut::<crate::ui::hud::Selected>().0 = id;
     Ok(json!({ "selected": id }))
 }
 
@@ -479,7 +479,7 @@ fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // With yaw, pitch (degrees) or zoom (the controller's setting, -1 tactical to 1 close, as Eluvian's camera zoom), the game's camera is set and
     // drives the camera; with a position and target, the camera is placed and the game's let go.
     if ["yaw", "pitch", "zoom"].iter().any(|k| param(&params, k).is_some()) {
-        let mut game = world.resource_mut::<crate::camera::GameCamera>();
+        let mut game = world.resource_mut::<crate::input::camera::GameCamera>();
         game.on = true;
         if let Some(yaw) = param(&params, "yaw").and_then(Value::as_f64) {
             game.yaw = (yaw as f32).to_radians();
@@ -494,11 +494,11 @@ fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         return Ok(json!({ "game": true }));
     }
     if param(&params, "position").is_some() {
-        world.resource_mut::<crate::camera::GameCamera>().on = false;
+        world.resource_mut::<crate::input::camera::GameCamera>().on = false;
     }
     let mut cameras = world.query_filtered::<
         (&mut Transform, &mut Projection, Option<&mut FreeCameraState>),
-        With<crate::render_path::PathCamera>,
+        With<crate::render::render_path::PathCamera>,
     >();
     let Some((mut at, mut projection, state)) = cameras.iter_mut(world).next() else {
         return Err(bad("no camera"));
@@ -547,8 +547,8 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let mut placed = world.query::<(&ScriptObject, Option<&Dialog>)>();
     let listed: Vec<(u32, Option<String>)> = placed.iter(world).map(|(o, d)| (o.0, d.map(|d| d.0.clone()))).collect();
     let script = &world.resource::<ScriptWorld>().0;
-    let ground = world.get_resource::<crate::ground::Ground>().cloned();
-    let rooms = world.resource::<crate::rooms::RoomVisibility>();
+    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+    let rooms = world.resource::<crate::world::rooms::RoomVisibility>();
     let mut out = Vec::new();
     for (id, dialog) in listed {
         let Some(o) = script.get(id) else { continue };
@@ -602,7 +602,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         ("ability" | "talk" | "use", Some(t)) => Some(object_of(world, t)?),
         _ => None,
     };
-    let grid = world.get_resource::<crate::walk::Grid>().map(|g| g.0.clone());
+    let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     // The controlled creature's player move is the click's: the party's group move (0x00764020, 0x006389F0), which also
     // plans the follow at once and swaps the formation's sides for a point behind the leader (`group_move`), as Eluvian's
@@ -621,7 +621,8 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         let run = param(&params, "run")
             .and_then(Value::as_bool)
             .unwrap_or(script.party_state.run);
-        let ground = |spot: [f32; 3], toward: [f32; 3]| crate::follow::free_toward(grid.as_ref()?, spot, toward);
+        let ground =
+            |spot: [f32; 3], toward: [f32; 3]| crate::movement::follow::free_toward(grid.as_ref()?, spot, toward);
         let z = script.get(object).map_or(0.0, |o| o.position[2]);
         paragon_script::group_move(script, [to[0], to[1], z], run, Some(&ground));
         return Ok(json!({ "object": object }));
@@ -811,7 +812,7 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let ai = switch("ai")?;
     let order = float3(param(&params, "order"));
     let attack = param(&params, "attack").map(|v| who(world, v)).transpose()?;
-    let grid = world.get_resource::<crate::walk::Grid>().map(|g| g.0.clone());
+    let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     if let Some(o) = control {
         paragon_script::select(script, o, false);
@@ -841,7 +842,8 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         let z = script
             .get(paragon_script::controlled(script))
             .map_or(0.0, |o| o.position[2]);
-        let ground = |spot: [f32; 3], toward: [f32; 3]| crate::follow::free_toward(grid.as_ref()?, spot, toward);
+        let ground =
+            |spot: [f32; 3], toward: [f32; 3]| crate::movement::follow::free_toward(grid.as_ref()?, spot, toward);
         let run = script.party_state.run;
         paragon_script::group_move(script, [point[0], point[1], z], run, Some(&ground));
     }
@@ -975,7 +977,7 @@ fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         .to_owned();
     let count = param(&params, "count").and_then(Value::as_i64).unwrap_or(1) as i32;
     let object = object_of(world, tag)?;
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
@@ -1002,7 +1004,7 @@ fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let count = param(&params, "count").and_then(Value::as_i64).unwrap_or(1) as i32;
     let mark = |name: &str| param(&params, name).and_then(Value::as_i64).map(|v| v as i32);
     let (markup, markdown) = (mark("markup"), mark("markdown"));
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     let trades = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
@@ -1051,7 +1053,7 @@ fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         .ok_or_else(|| bad("equip wants an item id"))? as u32;
     let slot = param(&params, "slot").and_then(Value::as_i64).unwrap_or(0) as i32;
     let object = object_of(world, tag)?;
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
@@ -1079,7 +1081,7 @@ fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         None => None,
     };
     let ability = param(&params, "ability").and_then(Value::as_i64).map(|a| a as i32);
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, talks: Mut<Talks>| {
         let mut script = world.resource_mut::<ScriptWorld>();
         crate::scripting::spending::use_item(&mut script, &install, Some(&talks), caster, item, target, ability, None)
@@ -1104,7 +1106,7 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             .find(|(s, _)| s.0 == o)
             .and_then(|(_, c)| c.conjuring())
     };
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, talks: Mut<Talks>| {
         let data = crate::scripting::InstallData::new(&install, Some(&talks));
         let mut script = world.resource_mut::<ScriptWorld>();
@@ -1192,7 +1194,7 @@ fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         specializations: ids("specializations"),
     };
     let points = |p: paragon_script::Points| json!({ "attribute": p.attribute, "skill": p.skill, "talent": p.talent, "specialization": p.specialization });
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
@@ -1233,7 +1235,7 @@ fn run(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         world,
         param(&params, "tag").and_then(Value::as_str).unwrap_or("#module"),
     )?;
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     let result = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
@@ -1311,7 +1313,7 @@ fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     };
     // With `line`, the conversation opens at that line, its conditions not asked.
     if let Some(at) = param(&params, "line").and_then(Value::as_u64) {
-        world.resource_mut::<crate::dialogue::OpenAt>().0 = Some(at as u32);
+        world.resource_mut::<crate::conversation::dialogue::OpenAt>().0 = Some(at as u32);
     }
     world.write_message(StartConversation {
         owner: object,
@@ -1342,7 +1344,7 @@ fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // A reply is refused, not kept, while none is on offer (the line still playing, its cut holding them): the game shows
     // none to choose, and a choice silently dropped hid a driver's mistake. Going on (no reply) is always taken.
     let held = world
-        .get_resource::<crate::dialogue::RepliesHeld>()
+        .get_resource::<crate::conversation::dialogue::RepliesHeld>()
         .is_some_and(|h| h.0);
     let now = world.resource::<Time>().elapsed_secs();
     if reply.is_some() && !world.resource::<Dialogue>().offering(held, now) {
@@ -1361,7 +1363,7 @@ fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         script.0.load_cutscene(name.to_owned(), Vec::new());
         return Ok(json!({ "loading": name }));
     }
-    let mut cutscenes = world.resource_mut::<crate::cutscene::Cutscenes>();
+    let mut cutscenes = world.resource_mut::<crate::conversation::cutscene::Cutscenes>();
     if param(&params, "skip").and_then(Value::as_bool) == Some(true) {
         cutscenes.skip = true;
     }
@@ -1390,7 +1392,7 @@ fn movie(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         script.0.interface.movies.push(name.to_owned());
         script.0.set_game_mode(10, false);
     }
-    let mut movies = world.resource_mut::<crate::video::Movies>();
+    let mut movies = world.resource_mut::<crate::ui::video::Movies>();
     if param(&params, "skip").and_then(Value::as_bool) == Some(true) {
         movies.skip = true;
     }
@@ -1402,7 +1404,7 @@ fn movie(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     })
 }
 
-fn cutscene_status(cutscenes: &crate::cutscene::Cutscenes) -> Value {
+fn cutscene_status(cutscenes: &crate::conversation::cutscene::Cutscenes) -> Value {
     match &cutscenes.playing {
         Some(p) => json!({ "name": p.name, "seconds": p.t, "runTime": p.run_time(), "line": p.is_line_cut(),
             "ended": p.ended, "holdingReplies": p.holding_replies() }),
@@ -1461,7 +1463,7 @@ fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     };
     let log = world.resource_scope(|world, mut script_world: Mut<ScriptWorld>| {
         world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
-            let install = world.resource::<crate::level::Install>().0.clone();
+            let install = world.resource::<crate::world::level::Install>().0.clone();
             let talks = world.get_resource::<Talks>();
             crate::scripting::make_character(&mut script_world, &install, &mut cache, talks, &c)
         })
@@ -1812,7 +1814,7 @@ fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// The plots asked of a snapshot, {plot: {flag name: set}}: every flag the plot names, its stored flags as kept and its
 /// defined ones as its script answers them (GetPartyPlotFlag with nCallScript FALSE, which Eluvian's snapshot calls).
 fn snapshot_plots(world: &mut World, names: &[String]) -> Result<Value, BrpError> {
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     let mut plots = serde_json::Map::new();
     for name in names {
         let plot = crate::plots::plot(&install, name).ok_or_else(|| bad(format!("snapshot: no plot {name}")))?;
@@ -1851,10 +1853,10 @@ fn use_placeable(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
                 .ok_or_else(|| bad("use wants a tag or an id"))?,
         )?,
     };
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     let mut script = world.resource_mut::<ScriptWorld>();
     let hero = script.0.hero();
-    crate::interact::use_object(&mut script, &install, object, hero);
+    crate::world::interact::use_object(&mut script, &install, object, hero);
     Ok(json!({ "object": object }))
 }
 
@@ -1895,11 +1897,12 @@ fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// Issue #130, debug: the creatures' stamps on the walk grid: how many, what the sync system has cost, and with `at` ([x, y],
 /// the game's) the kinds and ring counters of the cells about it (rows from the north) and with `tag` that creature's stamp.
 fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let Some(grid) = world.get_resource::<crate::walk::Grid>() else {
+    let Some(grid) = world.get_resource::<crate::movement::walk::Grid>() else {
         return Err(bad("no walk grid"));
     };
     let grid = &grid.0;
-    let mut out = json!({ "stamped": grid.stamped_creatures().count(), "cost": crate::creature_stamps::cost() });
+    let mut out =
+        json!({ "stamped": grid.stamped_creatures().count(), "cost": crate::movement::creature_stamps::cost() });
     if let Some(at) = param(&params, "at").and_then(Value::as_array) {
         let at = Vec2::new(
             at.first().and_then(Value::as_f64).unwrap_or(0.0) as f32,
@@ -1925,7 +1928,7 @@ fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
     if let Some(tag) = param(&params, "tag").and_then(Value::as_str) {
         let object = object_of(world, tag)?;
-        let grid = &world.resource::<crate::walk::Grid>().0;
+        let grid = &world.resource::<crate::movement::walk::Grid>().0;
         out["stamp"] = grid.creature_stamp(object).map_or(
             Value::Null,
             |s| json!({ "at": [s.position.x, s.position.y], "soft": s.soft, "ghost": s.ghost, "ps": s.personal_space }),
@@ -1952,9 +1955,9 @@ fn sight(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let to = float3(param(&params, "to")).ok_or_else(|| bad("sight wants to: [x, y, z]"))?;
     let mask = param(&params, "mask")
         .and_then(Value::as_u64)
-        .map_or(crate::ground::SIGHT_MASK, |m| m as u32);
+        .map_or(crate::movement::ground::SIGHT_MASK, |m| m as u32);
     let ground = world
-        .get_resource::<crate::ground::Ground>()
+        .get_resource::<crate::movement::ground::Ground>()
         .cloned()
         .ok_or_else(|| bad("no collision in this area"))?;
     Ok(match ground.first_hit(from, to, mask) {
@@ -1974,7 +1977,7 @@ fn set_position(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         .ok_or_else(|| bad("setposition wants a tag"))?;
     let object = object_of(world, tag)?;
     let to = float3(param(&params, "to")).ok_or_else(|| bad("setposition wants `to`: [x, y, z]"))?;
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     let landed = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
@@ -2018,7 +2021,7 @@ fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let kind = param(&params, "type")
         .and_then(Value::as_i64)
         .ok_or_else(|| bad("effect wants a type (or remove)"))? as i32;
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     let id = 900_000 + script.effect_poses.len() as i32 + script.get(object).map_or(0, |o| o.effects.len() as i32);
     // Its row's flags and animation as the effect's constructor copies them (effects.gda), so what it disables is disabled.
@@ -2088,7 +2091,7 @@ fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // With no `value` the flag is read (a defined flag asks its plot's script, as GetPlotFlag does); with one it
     // is set (paragon-agent-2, 2026-10-19: a call meant as a read used to set the flag).
     let value = param(&params, "value").and_then(Value::as_bool);
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     let now = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
@@ -2162,7 +2165,7 @@ fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if into.is_none() && to_default == paragon_script::OBJECT_INVALID {
         return Err(bad("nobody is controlled, give `into`"));
     }
-    let install = world.resource::<crate::level::Install>().0.clone();
+    let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
@@ -2221,12 +2224,12 @@ fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if action == "var" {
         let movie = param(&params, "movie").and_then(Value::as_str).unwrap_or("").to_owned();
         let path = param(&params, "path").and_then(Value::as_str).unwrap_or("").to_owned();
-        return Ok(json!({ "value": crate::gui::variable(world, &movie, &path) }));
+        return Ok(json!({ "value": crate::ui::gui::variable(world, &movie, &path) }));
     }
     if action == "probe" {
-        world.resource_mut::<crate::gui::GuiInput>().cursor = Some((x, y));
+        world.resource_mut::<crate::ui::gui::GuiInput>().cursor = Some((x, y));
         // The pointer is given to the movies on the next frame: the answer is of the one before. Ask again.
-        let found: Vec<Value> = crate::gui::probe(world)
+        let found: Vec<Value> = crate::ui::gui::probe(world)
             .into_iter()
             .map(|(movie, any, handler)| json!({ "movie": movie, "any": any, "handler": handler }))
             .collect();
@@ -2241,7 +2244,7 @@ fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             Some(Value::String(t)) => paragon_gui::player::ExternalValue::String(t.clone()),
             _ => paragon_gui::player::ExternalValue::Undefined,
         };
-        return Ok(json!({ "set": crate::gui::set_variable(world, &movie, &path, value) }));
+        return Ok(json!({ "set": crate::ui::gui::set_variable(world, &movie, &path, value) }));
     }
     if action == "invoke" {
         let text = |name: &str| param(&params, name).and_then(Value::as_str).unwrap_or("").to_owned();
@@ -2258,21 +2261,21 @@ fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     .collect()
             })
             .unwrap_or_default();
-        let value = crate::gui::invoke(world, &text("movie"), &text("object"), &text("method"), &args);
+        let value = crate::ui::gui::invoke(world, &text("movie"), &text("object"), &text("method"), &args);
         return Ok(json!({ "value": value }));
     }
     if action == "send" {
         let text = param(&params, "text").and_then(Value::as_str).unwrap_or("").to_owned();
-        crate::gui::send(world, &text);
+        crate::ui::gui::send(world, &text);
         return Ok(json!({ "ok": true }));
     }
     if action == "type" {
         let text = param(&params, "text").and_then(Value::as_str).unwrap_or("").to_owned();
-        world.resource_mut::<crate::gui::GuiInput>().type_text(&text);
+        world.resource_mut::<crate::ui::gui::GuiInput>().type_text(&text);
         return Ok(json!({ "ok": true }));
     }
     world
-        .resource_mut::<crate::gui::GuiInput>()
+        .resource_mut::<crate::ui::gui::GuiInput>()
         .push(
             &action,
             x,

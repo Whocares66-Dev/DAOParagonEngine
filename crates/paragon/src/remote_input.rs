@@ -173,8 +173,8 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         // A pointer of its own, not the window's: setting the window's moves the player's mouse (#311). The readers
         // take it before the window's (controls.rs `Pointer`, gui.rs), Bevy's own from the message.
         let scale = world.get::<Window>(window).map_or(1.0, Window::scale_factor);
-        world.init_resource::<crate::gui::GuiInput>();
-        world.resource_mut::<crate::gui::GuiInput>().cursor = Some((f64::from(x * scale), f64::from(y * scale)));
+        world.init_resource::<crate::ui::gui::GuiInput>();
+        world.resource_mut::<crate::ui::gui::GuiInput>().cursor = Some((f64::from(x * scale), f64::from(y * scale)));
         world.write_message(CursorMoved {
             window,
             position: Vec2::new(x, y),
