@@ -566,11 +566,11 @@ ControllerScene::ControllerScene() : impl_(std::make_unique<Impl>())
 
 ControllerScene::~ControllerScene() = default;
 
-void ControllerScene::Add(const Mesh &mesh, std::uint32_t mask)
+void ControllerScene::Add(const Mesh &mesh, std::uint32_t mask, const core::collision::Pose &pose)
 {
     const physx::PxTriangleMeshGeometry geometry(mesh.impl_->mesh, physx::PxMeshScale(),
                                                  physx::PxMeshGeometryFlag::eDOUBLE_SIDED);
-    impl_->Add(geometry, physx::PxTransform(physx::PxIdentity), mask);
+    impl_->Add(geometry, Transform(pose), mask);
 }
 
 std::optional<std::size_t> ControllerScene::Add(core::collision::Kind kind, const core::Point &dimensions,
@@ -654,25 +654,27 @@ std::uint32_t ControllerScene::Move(const core::Point &centre, float radius, flo
     return flags;
 }
 
-bool Mesh::Overlaps(const core::Capsule &capsule) const
+bool Mesh::Overlaps(const core::Capsule &capsule, const core::collision::Pose &pose) const
 {
     const physx::PxTriangleMeshGeometry geometry(impl_->mesh);
-    return Overlap(capsule, geometry, physx::PxTransform(physx::PxIdentity));
+    return Overlap(capsule, geometry, Transform(pose));
 }
 
-std::optional<RayHit> Mesh::Ray(const core::Point &from, const core::Point &unit, float least, float most) const
+std::optional<RayHit> Mesh::Ray(const core::Point &from, const core::Point &unit, float least, float most,
+                              const core::collision::Pose &pose) const
 {
     const physx::PxTriangleMeshGeometry geometry(impl_->mesh);
-    return Raycast(from, unit, least, most, geometry, physx::PxTransform(physx::PxIdentity));
+    return Raycast(from, unit, least, most, geometry, Transform(pose));
 }
 
-std::optional<core::SweepHit> Mesh::Sweep(const core::Capsule &capsule, const core::Point &motion) const
+std::optional<core::SweepHit> Mesh::Sweep(const core::Capsule &capsule, const core::Point &motion,
+                                         const core::collision::Pose &pose) const
 {
     // The controller and camera mesh sweeps are two-sided. Ray backface policy
     // is separate: Ray() recovers authored winding from the SDK's hit triangle.
     const physx::PxTriangleMeshGeometry geometry(impl_->mesh, physx::PxMeshScale(),
                                                  physx::PxMeshGeometryFlag::eDOUBLE_SIDED);
-    return Cast(capsule, motion, geometry, physx::PxTransform(physx::PxIdentity));
+    return Cast(capsule, motion, geometry, Transform(pose));
 }
 
 std::optional<core::SweepHit> Sweep(const core::Capsule &capsule, const core::Point &motion, core::collision::Kind kind,

@@ -64,10 +64,12 @@ class Mesh
     ~Mesh();
     Mesh(const Mesh &) = delete;
     Mesh &operator=(const Mesh &) = delete;
-    std::optional<dao::core::SweepHit> Sweep(const dao::core::Capsule &capsule, const dao::core::Point &motion) const;
-    bool Overlaps(const dao::core::Capsule &capsule) const;
+    // Each query takes the mesh's pose: a cooked mesh is kept in its own frame and shared by every placement.
+    std::optional<dao::core::SweepHit> Sweep(const dao::core::Capsule &capsule, const dao::core::Point &motion,
+                                             const dao::core::collision::Pose &pose = {}) const;
+    bool Overlaps(const dao::core::Capsule &capsule, const dao::core::collision::Pose &pose = {}) const;
     std::optional<RayHit> Ray(const dao::core::Point &from, const dao::core::Point &unit, float least,
-                              float most) const;
+                              float most, const dao::core::collision::Pose &pose = {}) const;
 
   private:
     struct Impl;
@@ -83,7 +85,7 @@ class ControllerScene
     ~ControllerScene();
     ControllerScene(const ControllerScene &) = delete;
     ControllerScene &operator=(const ControllerScene &) = delete;
-    void Add(const Mesh &mesh, std::uint32_t mask);
+    void Add(const Mesh &mesh, std::uint32_t mask, const dao::core::collision::Pose &pose = {});
     // A solid; a kinematic one (a .phy cobj of MMHNodeCollisionObjType 1, which PhysicsActor::Create makes with
     // NX_BF_KINEMATIC) is a kinematic actor that SetPose moves. Its actor's number, none for a solid with no geometry.
     std::optional<std::size_t> Add(dao::core::collision::Kind kind, const dao::core::Point &dimensions, float radius,

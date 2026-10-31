@@ -64,6 +64,7 @@
 #include <exception>
 #include <filesystem>
 #include <map>
+#include <string_view>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -481,6 +482,9 @@ struct MaskedMeshes
         std::int32_t room;
         std::int32_t sound;
         std::shared_ptr<const paragon::physics::Mesh> mesh;
+        // Where the mesh is: identity for the level's, baked into world space; a placeable's mesh shape is cooked once
+        // in its own frame and shared by every placement of its model, posed here.
+        Pose pose{};
     };
     std::vector<Entry> entries;
 
@@ -496,12 +500,17 @@ struct MaskedMeshes
         }
     }
 
+    void AddShared(std::uint32_t bits0, std::shared_ptr<const paragon::physics::Mesh> mesh, const Pose &pose)
+    {
+        entries.push_back({bits0, -1, 0, std::move(mesh), pose});
+    }
+
     void Build()
     {
         for (auto &[key, tris] : pending)
             if (!tris.empty())
                 entries.push_back({std::get<0>(key), std::get<1>(key), std::get<2>(key),
-                                   std::make_shared<const paragon::physics::Mesh>(tris)});
+                                   std::make_shared<const paragon::physics::Mesh>(tris), Pose{}});
         pending.clear();
     }
 };
@@ -566,6 +575,9 @@ struct dl_collision
     };
     std::vector<Prop> props;
     size_t triangles = 0;
+    // Cooked mesh shapes of placeables' models, each once: keyed by the hash of the model's .phy bytes and the shape's
+    // place in ShapesOf, so that placeables of one model share a cooking.
+    std::map<std::pair<std::size_t, std::size_t>, std::shared_ptr<const paragon::physics::Mesh>> meshCache;
     std::unique_ptr<paragon::physics::ControllerScene> controllerScene;
 };
 
@@ -579,7 +591,7 @@ bool CapsuleMeets(const dl_collision &c, const core::Capsule &capsule, std::uint
                      std::uint32_t over) {
         auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
         for (const auto &tree : trees.entries)
-            if (core::collision::Meets(bits(tree.bits0), mask) && tree.mesh->Overlaps(capsule))
+            if (core::collision::Meets(bits(tree.bits0), mask) && tree.mesh->Overlaps(capsule, tree.pose))
                 return true;
         for (const auto at : index.Overlap(capsule))
         {
@@ -624,7 +636,7 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
         auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
         for (const auto &entry : meshes.entries)
             if (core::collision::Meets(bits(entry.bits0), mask))
-                keep(entry.mesh->Ray(from, dir, least, best), bits(entry.bits0), entry.room, entry.sound, prop);
+                keep(entry.mesh->Ray(from, dir, least, best, entry.pose), bits(entry.bits0), entry.room, entry.sound, prop);
         for (const auto at : index.Ray(from, dir, best))
         {
             const auto &shape = solids[at];
@@ -5974,11 +5986,31 @@ extern "C"
             const auto placed = PoseOf({turn[0], turn[1], turn[2], turn[3]}, {at[0], at[1], at[2]});
             dl_collision::Prop prop;
             prop.placed = placed;
-            for (const auto &shape : shapes)
+            const auto phyHash = std::hash<std::string_view>{}(
+                std::string_view(reinterpret_cast<const char *>(phy), len));
+            for (std::size_t index = 0; index < shapes.size(); ++index)
             {
+                const auto &shape = shapes[index];
+                const auto pose = core::collision::Compose(placed, core::collision::LocalPoseOf(shape));
+                if (shape.kind == core::collision::Kind::Mesh)
+                {
+                    // A triangle-mesh shape (DAOLib #275: points and triangles in the shape's own frame, posed by
+                    // LocalPoseOf as a box is), cooked once per model and shared. It stands at its rest pose: a mesh under a
+                    // moving node (a door's leaf) is not followed (inferred: the scene moves primitives only).
+                    auto &cooked = c->meshCache[{phyHash, index}];
+                    if (!cooked)
+                    {
+                        const auto local = MeshTriangles(&shape.mesh);
+                        if (local.empty())
+                            continue;
+                        cooked = std::make_shared<const paragon::physics::Mesh>(local);
+                        c->triangles += local.size();
+                    }
+                    prop.meshes.AddShared(shape.mask, cooked, pose);
+                    continue;
+                }
                 if (!PrimitiveKind(shape.kind))
                     continue;
-                const auto pose = core::collision::Compose(placed, core::collision::LocalPoseOf(shape));
                 if (hierarchy && shape.objectType == 1 && !shape.node.empty())
                 {
                     // Its pose under its node: LocalPoseOf without the node's rest frame.
@@ -6138,7 +6170,7 @@ extern "C"
             auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
             for (const auto &tree : trees.entries)
                 if (core::collision::Meets(bits(tree.bits0), mask))
-                    if (auto h = tree.mesh->Sweep(capsule, motion))
+                    if (auto h = tree.mesh->Sweep(capsule, motion, tree.pose))
                         hits.push_back(core::collision::ShapeHit{*h, bits(tree.bits0)});
             for (const auto at : index.Sweep(capsule, motion))
             {
@@ -6200,7 +6232,7 @@ extern "C"
                 auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
                 for (const auto &tree : trees.entries)
                     if (tree.mesh && core::collision::Meets(bits(tree.bits0), mask))
-                        keep(tree.mesh->Sweep(capsule, move), bits(tree.bits0), -1);
+                        keep(tree.mesh->Sweep(capsule, move, tree.pose), bits(tree.bits0), -1);
                 for (const auto at : index.Sweep(capsule, move))
                 {
                     const auto &s = solids[at];
@@ -6263,7 +6295,7 @@ extern "C"
                 auto scene = std::make_unique<paragon::physics::ControllerScene>();
                 auto add = [&](const MaskedMeshes &meshes, const std::vector<Solid> &solids, uint32_t mask) {
                     for (const auto &mesh : meshes.entries)
-                        scene->Add(*mesh.mesh, mask != 0 ? mask : mesh.bits0);
+                        scene->Add(*mesh.mesh, mask != 0 ? mask : mesh.bits0, mesh.pose);
                     for (const auto &s : solids)
                         scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, mask != 0 ? mask : s.bits0);
                 };
@@ -6276,7 +6308,7 @@ extern "C"
                         continue;
                     const auto bits = [&](uint32_t own) { return prop.mask != 0 ? prop.mask : own; };
                     for (const auto &mesh : prop.meshes.entries)
-                        scene->Add(*mesh.mesh, bits(mesh.bits0));
+                        scene->Add(*mesh.mesh, bits(mesh.bits0), mesh.pose);
                     for (std::size_t i = 0; i < prop.solids.size(); ++i)
                     {
                         const auto &s = prop.solids[i];

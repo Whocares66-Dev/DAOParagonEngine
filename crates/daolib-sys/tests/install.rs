@@ -985,3 +985,116 @@ fn an_addins_string_is_found_where_the_addins_are_given() {
     assert_eq!(found.0, "Cailan's Breastplate");
     assert!(!strings.tables()[found.1].0.starts_with("core_"));
 }
+
+/// A placeable whose only shape is a triangle mesh (DAOLib #275, #334 part 2): the bone pile of a decayed body bag is
+/// met by a ray and a capsule, each placement is posed apart, and the model is cooked once for both.
+#[test]
+fn a_mesh_shaped_placeable_is_met_and_cooked_once() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let phy = index.read("plc_bonepile_01_0.phy").expect("the bone pile's shapes");
+    let mut scene = daolib_sys::Collision::new();
+    let a = [10.0f32, 20.0, 5.0];
+    let b = [30.0f32, 20.0, 5.0];
+    let first = scene
+        .add_prop(&phy, &[], a, [0.0, 0.0, 0.0, 1.0])
+        .expect("a mesh shape");
+    let triangles = scene.triangle_count();
+    assert!(triangles > 0, "the mesh's triangles are counted");
+    let second = scene
+        .add_prop(&phy, &[], b, [0.0, 0.0, 0.0, 1.0])
+        .expect("a mesh shape");
+    assert_eq!(scene.triangle_count(), triangles, "one cooking for two placements");
+    let mask = scene.prop_own_mask(first);
+    assert_ne!(mask, 0);
+    for (prop, at) in [(first, a), (second, b)] {
+        let hit = scene
+            .cast([at[0], at[1], at[2] + 3.0], [at[0], at[1], at[2] - 1.0], mask)
+            .unwrap_or_else(|| panic!("a ray down the pile at {at:?}"));
+        assert_eq!(hit.prop, Some(prop));
+        assert!(hit.point[2] > at[2] && hit.point[2] < at[2] + 2.0, "{:?}", hit.point);
+    }
+    // A walking capsule is stopped by it (the movement queries see the mesh as the ray does) and not by empty ground.
+    let wall = scene.sweep_first([a[0] - 3.0, a[1], a[2] + 0.1], 1.0, 0.3, [6.0, 0.0, 0.0], mask, &[]);
+    assert!(
+        wall.is_some_and(|h| h.t > 0.0 && h.t < 0.5),
+        "a capsule walking into the pile: {wall:?}"
+    );
+    assert!(
+        scene
+            .sweep_first(
+                [a[0] - 3.0, a[1] + 40.0, a[2] + 0.1],
+                1.0,
+                0.3,
+                [6.0, 0.0, 0.0],
+                mask,
+                &[]
+            )
+            .is_none()
+    );
+    assert!(
+        scene.cast([50.0, 20.0, 8.0], [50.0, 20.0, 4.0], mask).is_none(),
+        "beside both"
+    );
+    scene.set_prop_enabled(first, false);
+    assert!(
+        scene
+            .cast([a[0], a[1], a[2] + 3.0], [a[0], a[1], a[2] - 1.0], mask)
+            .is_none()
+    );
+}
+
+/// A mesh-shaped placeable blocks the SDK character controller (#334 part 2): plc_shelf_01_0 (a 3 m high mesh box, group
+/// Nonwalkable | placeable bit 4) stops a capsule walked into its side, and a capsule walked beside it goes through.
+#[test]
+fn a_mesh_shaped_placeable_blocks_the_character_controller() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let phy = index.read("plc_shelf_01_0.phy").expect("the shelf's shapes");
+    let mut scene = daolib_sys::Collision::new();
+    let at = [0.0f32, 0.0, 0.0];
+    let prop = scene
+        .add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0])
+        .expect("a mesh shape");
+    let mask = scene.prop_own_mask(prop);
+    let walk = |scene: &mut daolib_sys::Collision, from: [f32; 3], motion: [f32; 3]| {
+        scene
+            .move_controller(
+                daolib_sys::ControllerMove {
+                    centre: from,
+                    radius: 0.3,
+                    height: 1.0,
+                    motion,
+                    step_offset: 0.4,
+                    contact_offset: 0.01,
+                    slope_limit: 0.7,
+                    min_distance: 0.001,
+                    elapsed: 0.1,
+                    mask,
+                },
+                &[],
+            )
+            .expect("the controller moves")
+    };
+    // Find the shelf's side by casting at it, then walk at it from a metre off along the same ray.
+    let hit = scene
+        .cast([-20.0, 0.0, 1.0], [20.0, 0.0, 1.0], mask)
+        .expect("a ray along x meets the shelf");
+    let start = [hit.point[0] - 1.5, 0.0, 1.0];
+    let blocked = walk(&mut scene, start, [3.0, 0.0, 0.0]);
+    assert!(
+        blocked.centre[0] < hit.point[0],
+        "stopped by the mesh: {:?} against {:?}",
+        blocked.centre,
+        hit.point
+    );
+    assert_ne!(blocked.flags & 1, 0, "a side touch: {}", blocked.flags);
+    let beside = walk(&mut scene, [start[0], 30.0, 1.0], [3.0, 0.0, 0.0]);
+    assert!(
+        (beside.centre[0] - (start[0] + 3.0)).abs() < 1e-3,
+        "{:?}",
+        beside.centre
+    );
+}
