@@ -394,6 +394,21 @@ fn main() -> AppExit {
                 filter: format!("{},bevy_render::view::composition=error", bevy::log::DEFAULT_FILTER),
                 ..default()
             })
+            // Vulkan, the backend wgpu has picked on Windows in every run (issue #93: all 876 logs kept), unless
+            // WGPU_BACKEND names another. Bevy's default asks for every backend, and wgpu then makes a D3D12 device on
+            // each adapter and an OpenGL context to compare them before taking Vulkan's: 0.4 s on a quiet machine, 4 to
+            // 6 s when other games hold the GPU, which made the start 10 to 12 s in place of 5 to 6.
+            .set(bevy::render::RenderPlugin {
+                render_creation: bevy::render::settings::WgpuSettings {
+                    backends: Some(
+                        bevy::render::settings::Backends::from_env()
+                            .unwrap_or(bevy::render::settings::Backends::VULKAN),
+                    ),
+                    ..default()
+                }
+                .into(),
+                ..default()
+            })
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: format!("Paragon - {level}"),
