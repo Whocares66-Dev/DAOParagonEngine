@@ -19,9 +19,9 @@
 //! first level's block regions and a fine A* between each two of its points ([`WalkGrid::search_route`]); the
 //! fine A* keeps the node nearest the goal where it fails, and two stretches in a row that fail end the search short
 //! of the goal, as found; the second coarse level restricts and halves the first's search (see [`WalkGrid::coarse_route`]).
-//! The committed points are smoothed as the engine does ([`crate::walksmooth`]). What is not matched: the searches'
-//! time budgets (a 3 ms stopwatch per A* call, machine-dependent: a free improvement, DAOLib's dev/PATHFINDING.md
-//! section 11). Creature stamps (`PlaceObstacle` 0x006A3BC0: kind 6, kind 5 for a ghost, and the crowding ring in bits 6 and 7;
+//! The committed points are smoothed as the engine does ([`crate::walksmooth`]). Each A* call's 3 ms stopwatch
+//! (DAOLib's dev/PATHFINDING.md section 11) is counted in expansions ([`Mover::budget`], [`EXPANSIONS_IN_3_MS`]).
+//! Creature stamps (`PlaceObstacle` 0x006A3BC0: kind 6, kind 5 for a ghost, and the crowding ring in bits 6 and 7;
 //! DAOLib's dev/PATHFINDING.md section 12) are written by the `stamps` module alone, for the host's `creature_stamps`; the
 //! readers here ([`Mover::class`], the kind 5 and 6 tests, the ring) see them. Not ported: the physics rays (stand-ins are marked).
 
@@ -1485,11 +1485,10 @@ impl WalkGrid {
     /// [`WalkGrid::search_route`] with the exact ends, whose points the path starts and (reached) ends with, and the
     /// engine's smoothing ([`crate::walksmooth`]) of the points as the legs commit them, or none of it.
     ///
-    /// The search has no time budget. The engine's is a wall-clock stopwatch restarted at each A* call, 3 ms (6 ms for
-    /// an AI level 4 creature) read in a millisecond clock (0x00A53440, 0x00A555B0, RequestPath 0x0073EA80; DAOLib's
-    /// dev/PATHFINDING.md section 11), so what it gives up on depends on the machine, and a fine leg that runs out
-    /// counts as a failed one. That is not ported: Paragon finding the long routes vanilla times out on is an accepted
-    /// improvement, kept as the two failed legs in a row of the walled-in pockets alone.
+    /// Each A* call stops at the mover's budget ([`Mover::budget`]): the engine's wall-clock stopwatch restarted at each
+    /// call, 3 ms (6 ms over AI level 3; RequestPath 0x0073EA80, 0x0073EDEA; DAOLib's dev/PATHFINDING.md section 11),
+    /// counted in expansions ([`EXPANSIONS_IN_3_MS`]); a fine leg that runs out counts as a failed one. A mover with no
+    /// budget (the stand-in's, the tests') searches without one.
     pub fn search_route_from(
         &self,
         start: (i32, i32),
