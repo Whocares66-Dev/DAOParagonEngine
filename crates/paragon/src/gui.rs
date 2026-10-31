@@ -545,9 +545,9 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
     }
 }
 
-/// The scenes `ToggleMainInterfaceMessage` takes down and puts back (`DragonAgeGUISystem::HandleMessage` 0x00606720: slot
-/// 0x6C, 0x00606CA0, hides 0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29 and 0x2C by slot 0x34; slot 0x74, 0x00606D50, shows them by
-/// slot 0x3C after its slot 0xA4, not read).
+/// The scenes `ToggleMainInterfaceMessage` takes down and puts back (`DragonAgeGUISystem::HandleMessage` 0x00606720:
+/// with +0x1F8 clear `ShowHud` 0x00606CA0 shows 0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29 and 0x2C by slot 0x34, ShowScene;
+/// else `HideHud` 0x00606D50 hides them by slot 0x3C, HideScene, after its slot 0xA4, not read).
 const MAIN_INTERFACE: [&str; 7] = [
     "floatylayer",
     "navbar",
