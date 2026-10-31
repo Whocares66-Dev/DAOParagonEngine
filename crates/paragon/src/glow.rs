@@ -107,13 +107,15 @@ fn hover(
     let w = &world.0;
     let drawn = |id: u32| shown.iter().any(|(o, v)| o.0 == id && *v != Visibility::Hidden);
     let now = match *under {
-        UnderCursor::Object(id) if crate::keymap::in_play(w) && !over.over && drawn(id) => w.get(id).and_then(|o| match o.kind {
-            paragon_script::ObjectType::Creature => {
-                (!w.creature_dead(id) || paragon_script::lootable_body_bag(w, id).is_some()).then_some(id)
-            }
-            paragon_script::ObjectType::Placeable => interactive(o).then_some(id),
-            _ => None,
-        }),
+        UnderCursor::Object(id) if crate::keymap::in_play(w) && !over.over && drawn(id) => {
+            w.get(id).and_then(|o| match o.kind {
+                paragon_script::ObjectType::Creature => {
+                    (!w.creature_dead(id) || paragon_script::lootable_body_bag(w, id).is_some()).then_some(id)
+                }
+                paragon_script::ObjectType::Placeable => interactive(o).then_some(id),
+                _ => None,
+            })
+        }
         _ => None,
     };
     if glow.hover != now {

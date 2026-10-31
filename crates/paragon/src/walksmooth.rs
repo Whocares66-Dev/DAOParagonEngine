@@ -5,8 +5,8 @@
 //! - [`Smoother::smooth`] (0x00A4C790) grows a run while the polyline's length equals the octile distance within
 //!   [`TOLERANCE`]; at the break it collapses the run, the breaking point included, and goes on from there.
 //! - [`Smoother::collapse`] (0x00A4C2A0) erases the interior points of a range when the straight walk
-//!   ([`WalkGrid::direct`], 0x00A4BB80 with flags 0, 0) between its ends passes (re-spacing the points every `size`
-//!   when the gap is over twice that), else halves the range.
+//!   ([`WalkGrid::direct`], 0x00A4BB80 with flags 0, 0) between its ends passes (re-spacing the points every
+//!   [`SMOOTH_SIZE`] when the gap is over twice that), else halves the range.
 //! - [`Smoother::corner_pass`] (0x00A4C930, run by 0x00A4D030 and 0x00A4D110) works near the follower: it drops
 //!   duplicates, spikes and collinear points and cuts a corner to the midpoints of its edges.
 //!
@@ -24,6 +24,10 @@ const CORNER: f32 = 1.5;
 /// How far in from a corner a blocked cut goes, and the shortest edge it applies to (0x00AE70F8, 0x00B2B578).
 const SETBACK: f32 = 0.5;
 const SETBACK_MIN: f32 = 0.55;
+/// The search object's +0xC8 (the search object at world+4), set once by its constructor (0x00A4E3E2) from the float at
+/// 0x00B59318: collapse's re-spacing and the corner pass's collinear reach (DAOLib's dev/PATHFINDING.md, "Why a committed
+/// path is sparse", b26d38b). Not the mover's size, which is the straight walk's wide test alone (+0xC4, 0x00A4BC2D).
+const SMOOTH_SIZE: f32 = 2.0;
 
 /// Euclid (0x00A4BF00): the length in x and y.
 fn euclid(a: Vec3, b: Vec3) -> f32 {
@@ -139,10 +143,9 @@ impl<'a> Smoother<'a> {
         let (p0, p1) = (self.points[lo as usize], self.points[hi as usize]);
         if self.walks(p0, p1) {
             self.points.drain(lo as usize + 1..hi as usize);
-            let size = self.mover.size;
             let mut added = 0;
-            if far(p0, p1, 2.0 * size) {
-                let k = (euclid(p0, p1) / size) as i64;
+            if far(p0, p1, 2.0 * SMOOTH_SIZE) {
+                let k = (euclid(p0, p1) / SMOOTH_SIZE) as i64;
                 for j in 1..=k {
                     let point = p1 - (p1 - p0) * (j as f32 / (k + 1) as f32);
                     self.points.insert(lo as usize + 1, point);
@@ -175,7 +178,7 @@ impl<'a> Smoother<'a> {
         }
         let cross = ((c.x - b.x) * (a.y - b.y) - (c.y - b.y) * (a.x - b.x)).abs();
         if cross < 0.01 {
-            if far(a, c, self.mover.size) {
+            if far(a, c, SMOOTH_SIZE) {
                 return (0, false);
             }
             self.points.remove(cur as usize);
@@ -354,8 +357,8 @@ mod tests {
     #[test]
     fn collapse_erases_the_interior_of_a_clear_line_and_respaces_a_long_one() {
         let g = open(30);
-        // Four points on a clear line 1.5 m long, size 0.25: the interior goes, and the gap (over 2 * size) is
-        // respaced by k = 1.5 / 0.25 = 6 points, so the net removal is 2 - 6.
+        // Four points on a clear line 9 m long: the interior goes, and the gap (over 2 * SMOOTH_SIZE, whatever the
+        // mover's size) is respaced by k = trunc(9 / 2) = 4 points, so the net removal is 2 - 4.
         let mut s = Smoother::new(
             &g,
             Mover {
@@ -365,14 +368,18 @@ mod tests {
             },
             true,
         );
-        s.points = pts(&[(2.0, 2.0), (2.5, 2.0), (3.0, 2.0), (3.5, 2.0)]);
-        assert_eq!(s.collapse(0, 3), -4);
-        assert_eq!(s.points.len(), 8);
+        s.points = pts(&[(2.0, 2.0), (5.0, 2.0), (8.0, 2.0), (11.0, 2.0)]);
+        assert_eq!(s.collapse(0, 3), -2);
+        assert_eq!(s.points.len(), 6);
         assert!(
             s.points
                 .windows(2)
-                .all(|w| (euclid(w[0], w[1]) - 1.5 / 7.0).abs() < 1e-4)
+                .all(|w| (euclid(w[0], w[1]) - 9.0 / 5.0).abs() < 1e-4)
         );
+        // A line under 4 m: just the two ends, a small mover's size notwithstanding.
+        s.points = pts(&[(2.0, 2.0), (3.5, 2.0), (5.0, 2.0), (5.5, 2.0)]);
+        assert_eq!(s.collapse(0, 3), 2);
+        assert_eq!(s.points.len(), 2);
         // A short line: just the two ends.
         let mut s = Smoother::new(
             &g,
@@ -476,11 +483,11 @@ mod tests {
         s.points = pts(&[(1.0, 1.0), (1.0, 1.0), (3.0, 1.0)]);
         assert_eq!(s.corner_pass(0, 1, 2, CORNER), (0, true));
         assert_eq!(s.points.len(), 2);
-        // Collinear with the ends within the size: dropped; farther than the size: kept.
-        s.points = pts(&[(1.0, 1.0), (1.3, 1.0), (1.6, 1.0)]);
+        // Collinear with the ends within SMOOTH_SIZE (2 m): dropped; farther: kept.
+        s.points = pts(&[(1.0, 1.0), (2.0, 1.0), (3.0, 1.0)]);
         assert_eq!(s.corner_pass(0, 1, 2, CORNER), (0, true));
         assert_eq!(s.points.len(), 2);
-        s.points = pts(&[(1.0, 1.0), (2.0, 1.0), (3.0, 1.0)]);
+        s.points = pts(&[(1.0, 1.0), (2.5, 1.0), (4.0, 1.0)]);
         assert_eq!(s.corner_pass(0, 1, 2, CORNER), (0, false));
         assert_eq!(s.points.len(), 3);
         // A right-angle corner with 6 m edges, cut to the midpoints of its edges.
