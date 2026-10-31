@@ -2627,35 +2627,32 @@ extern "C"
     int dl_table_number(const dl_index *index, const char *table, int32_t id, const char *column, double *out)
     {
         return Guard([&]() -> int {
-            const auto *copies = index->index->Find(table);
-            if (!copies || copies->empty())
+            const auto gda = index->index->Table(table);
+            if (!gda)
             {
                 Fail(std::string("no table ") + table);
                 return 0;
             }
-            const auto gda = index->index->Table(table);
-            const auto key = gda ? gda->ColumnOf("ID") : std::nullopt;
-            const auto wanted = gda ? gda->ColumnOf(column) : std::nullopt;
-            if (!key || !wanted)
+            const auto wanted = gda->ColumnOf(column);
+            if (!gda->ColumnOf("ID") || !wanted)
             {
                 Fail(std::string(table) + " has no ID or no " + column + " column");
                 return 0;
             }
-            for (const auto &row : gda->Rows())
+            // The row by its ID and the column by its hash, both kept on the table as it is read (DAOLib #274).
+            const auto *row = gda->Row(id);
+            if (!row)
             {
-                const auto *rowId = std::get_if<std::int64_t>(&row[*key]);
-                if (!rowId || *rowId != id)
-                    continue;
-                if (const auto *f = std::get_if<double>(&row[*wanted]))
-                    *out = *f;
-                else if (const auto *n = std::get_if<std::int64_t>(&row[*wanted]))
-                    *out = static_cast<double>(*n);
-                else
-                    return 0;
-                return 1;
+                Fail(std::string(table) + " has no row " + std::to_string(id));
+                return 0;
             }
-            Fail(std::string(table) + " has no row " + std::to_string(id));
-            return 0;
+            if (const auto *f = std::get_if<double>(&(*row)[*wanted]))
+                *out = *f;
+            else if (const auto *n = std::get_if<std::int64_t>(&(*row)[*wanted]))
+                *out = static_cast<double>(*n);
+            else
+                return 0;
+            return 1;
         });
     }
 
@@ -3638,15 +3635,10 @@ std::string MergedText(const core::m2da::Merged *table, std::int64_t row, std::s
 {
     if (table == nullptr)
         return {};
-    const auto hash = core::GdaColumnHash(column);
-    const auto wanted = std::ranges::find(table->columns, hash, &core::GdaFile::Column::hash);
-    if (wanted == table->columns.end())
-        return {};
-    const auto at = static_cast<std::size_t>(wanted - table->columns.begin());
-    for (const auto &r : table->rows)
-        if (r.taken && r.id && *r.id == row && at < r.cells.size())
-            if (const auto *text = std::get_if<std::wstring>(&r.cells[at]))
-                return Utf8(*text);
+    const auto *taken = core::m2da::Taken(*table, row);
+    const auto *cell = taken ? core::m2da::CellOf(*table, *taken, column) : nullptr;
+    if (const auto *text = cell ? std::get_if<std::wstring>(cell) : nullptr)
+        return Utf8(*text);
     return {};
 }
 
@@ -3664,16 +3656,15 @@ extern "C"
     {
         return Guard([&]() -> int {
             const auto gda = index->index->Table(table);
-            const auto key = gda ? gda->ColumnOf("ID") : std::nullopt;
             const auto wanted = gda ? gda->ColumnOf(column) : std::nullopt;
-            if (!key || !wanted)
+            if (!wanted || !gda->ColumnOf("ID"))
             {
                 Fail(std::string("no ID or ") + column + " in " + table);
                 return 0;
             }
-            for (const auto &r : gda->Rows())
-                if (const auto *id = std::get_if<std::int64_t>(&r[*key]); id && *id == row)
-                    return WriteCell(r[*wanted], number, text, capacity);
+            // The row by its ID and the column by its hash, both kept on the table as it is read (DAOLib #274).
+            if (const auto *r = gda->Row(row))
+                return WriteCell((*r)[*wanted], number, text, capacity);
             Fail(std::string(table) + " has no row " + std::to_string(row));
             return 0;
         });
@@ -4949,17 +4940,16 @@ extern "C"
                 Fail("m2da_base names no worksheet " + std::to_string(worksheet));
                 return 0;
             }
-            const auto wanted = std::ranges::find(merged->columns, column, &core::GdaFile::Column::hash);
-            if (wanted == merged->columns.end())
+            // The taken row by its ID and the column by its hash, both kept on the merged table (DAOLib #274).
+            const auto *taken = core::m2da::Taken(*merged, row);
+            if (taken == nullptr)
             {
-                Fail("worksheet " + std::to_string(worksheet) + " has no column of hash " + std::to_string(column));
+                Fail("worksheet " + std::to_string(worksheet) + " has no row " + std::to_string(row));
                 return 0;
             }
-            const auto at = static_cast<std::size_t>(wanted - merged->columns.begin());
-            for (const auto &r : merged->rows)
-                if (r.taken && r.id && *r.id == row && at < r.cells.size())
-                    return WriteCell(r.cells[at], number, text, capacity);
-            Fail("worksheet " + std::to_string(worksheet) + " has no row " + std::to_string(row));
+            if (const auto *cell = core::m2da::CellOf(*merged, *taken, column))
+                return WriteCell(*cell, number, text, capacity);
+            Fail("worksheet " + std::to_string(worksheet) + " has no column of hash " + std::to_string(column));
             return 0;
         });
     }
