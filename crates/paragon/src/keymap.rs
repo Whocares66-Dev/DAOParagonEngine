@@ -243,6 +243,7 @@ impl KeyMap {
     }
 
     /// The action's key went down this frame, for a system that has the world (the wheel not counted).
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the quicksave's (gui.rs `saving_scene`)
     pub fn pressed(&self, action: &str, keys: &ButtonInput<KeyCode>, mouse: &ButtonInput<MouseButton>) -> bool {
         self.asks(action, Edge::Pressed, keys, mouse, 0.0)
     }
