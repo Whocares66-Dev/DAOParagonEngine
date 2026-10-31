@@ -54,6 +54,7 @@ impl Plugin for VfxPlugin {
                     fog_to_materials,
                     start_effects,
                     selection_rings,
+                    aim_ring.after(crate::aim::AimSystems),
                     land_projectiles,
                     advance_effects,
                     remote_materials,
@@ -697,17 +698,24 @@ impl EffectLibrary {
         if !effect.items.iter().any(|i| i.kind == "mshh") {
             return Vec::new();
         }
-        let Ok(model) = install.read(file).and_then(|b| daolib_sys::Model::parse(&b)) else {
+        let Ok(bytes) = install.read(file) else {
             return Vec::new();
         };
-        let mut mesh_file = model.mesh_file().to_ascii_lowercase();
-        if !mesh_file.ends_with(".msh") {
-            mesh_file.push_str(".msh");
-        }
-        let Ok(chunks) = install.read(&mesh_file).and_then(|b| daolib_sys::Mesh::parse(&b)) else {
-            warn!("{file}: its meshes' {mesh_file} not read");
+        let Ok(model) = daolib_sys::Model::parse(&bytes) else {
             return Vec::new();
         };
+        let msh = |name: &str| {
+            let mut name = name.trim().to_ascii_lowercase();
+            if !name.ends_with(".msh") {
+                name.push_str(".msh");
+            }
+            name
+        };
+        let mesh_file = msh(&model.mesh_file());
+        // A VFX mesh node (MMHMeshIsVFXMesh) names the .msh its chunk is in (MMHNodeMeshName): the aimed ability's marks
+        // (fxg_aoe_p's Indicator, in fx_l_plane.msh; #340), whose model's own .msh is empty.
+        let own_files = node_mesh_files(&bytes);
+        let mut files: HashMap<String, Option<daolib_sys::Mesh>> = HashMap::new();
         let mut made = Vec::new();
         for node in model.nodes() {
             let Some(mesh) = node.mesh.as_ref() else { continue };
@@ -718,12 +726,23 @@ impl EffectLibrary {
             else {
                 continue;
             };
+            let name = own_files
+                .get(&node.name.to_ascii_lowercase())
+                .map_or_else(|| mesh_file.clone(), |f| msh(f));
+            let chunks = files.entry(name.clone()).or_insert_with(|| {
+                install
+                    .read(&name)
+                    .and_then(|b| daolib_sys::Mesh::parse(&b))
+                    .map_err(|e| warn!("{file}: its meshes' {name} not read: {e}"))
+                    .ok()
+            });
+            let Some(chunks) = chunks.as_ref() else { continue };
             let Some(chunk) =
                 (0..chunks.chunk_count()).find(|&c| chunks.chunk_name(c).eq_ignore_ascii_case(&mesh.chunk))
             else {
                 continue;
             };
-            let Some((built, _, _)) = crate::level::build_chunk(&chunks, chunk, false) else {
+            let Some((built, _, _)) = crate::level::build_chunk(chunks, chunk, false) else {
                 continue;
             };
             let Some(material) = self.mesh_material(install, definitions, assets, look, &mesh.material) else {
@@ -1610,6 +1629,83 @@ fn selection_rings(
             RingOf { creature: entity, row },
         ));
     }
+}
+
+/// The aimed ability's mark (aim.rs [`crate::aim::Mark`]; `UpdateAim` 0x00710F80): the engine's effect `g_aimRing`
+/// (0x00C0679C), made by `VfxManager::Place` at a location with the model's scale (the record's +8) when its row changes
+/// or a new aim begins (0x00C35E74), else moved there (`CCObject::SetPosition`) and, a cone's, turned to its direction
+/// (slot 0x1C0); taken away (`VfxManager::Remove`) when there is none. Its rows have no size models (Size1 0), so the
+/// owner's size changes nothing. The direction is the location's orientation (from the point back to the caster): the
+/// model's +y laid along it, so that the cone (fxg_cone_p, opening along its -y) opens toward the point. INFERRED: the
+/// slot 0x1C0's turn is not read; the cone was seen opening toward the cursor in vanilla, as here.
+#[allow(clippy::too_many_arguments)]
+fn aim_ring(
+    mut commands: Commands,
+    area: Res<crate::aim::AimArea>,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    look: Res<AreaLook>,
+    mut library: ResMut<EffectLibrary>,
+    mut assets: VfxAssets,
+    effects: Query<&VisualEffect>,
+    mut anchors: Query<&mut Transform, With<LocationAnchor>>,
+    roots: Query<Entity, With<LevelRoot>>,
+    mut placed: Local<Option<(Entity, Entity, i64, u32)>>,
+) {
+    let wanted = area.mark;
+    let same = |p: &(Entity, Entity, i64, u32)| wanted.is_some_and(|m| (m.row, m.generation) == (p.2, p.3));
+    if let Some(p) = placed.as_ref().filter(|p| !same(p)).copied() {
+        if let Ok(effect) = effects.get(p.0) {
+            end(&mut commands, p.0, effect);
+        } else if let Ok(mut e) = commands.get_entity(p.1) {
+            e.try_despawn();
+        }
+        *placed = None;
+    }
+    let Some(mark) = wanted else { return };
+    let rotation = mark
+        .direction
+        .filter(|d| *d != Vec2::ZERO)
+        .map_or(Quat::IDENTITY, |d| Quat::from_rotation_z((-d.x).atan2(d.y)));
+    if let Some((_, anchor, _, _)) = *placed {
+        if let Ok(mut place) = anchors.get_mut(anchor) {
+            place.translation = mark.at;
+            place.rotation = rotation;
+        }
+        return;
+    }
+    let Ok(level_root) = roots.single() else { return };
+    let Some((asset, ratio)) = library.effect(&install.0, &definitions.0, &mut assets, &look, mark.row, 0.0) else {
+        return;
+    };
+    let anchor = commands
+        .spawn((
+            Name::new(format!("aim mark {}", mark.row)),
+            LocationAnchor,
+            Transform::from_translation(mark.at).with_rotation(rotation),
+            Visibility::default(),
+            ChildOf(level_root),
+        ))
+        .id();
+    let mut effect = spawn_effect(
+        &mut commands,
+        &mut assets.meshes,
+        asset,
+        anchor,
+        &[],
+        level_root,
+        None,
+        mark.scale * ratio,
+    );
+    effect.held = true;
+    effect.anchor = Some(anchor);
+    if effect.asset.phases[DURATION].is_some() {
+        effect.phase = DURATION;
+    }
+    let entity = commands
+        .spawn((Name::new(format!("vfx {} aim", mark.row)), effect))
+        .id();
+    *placed = Some((entity, anchor, mark.row, mark.generation));
 }
 
 /// The scripts' EFFECT_TYPE_AOE: an area of effect.
@@ -3676,4 +3772,27 @@ mod ring_tests {
         world.entity_mut(effect).despawn();
         assert!(world.get::<Ring>(creature).is_none());
     }
+}
+
+/// The mesh nodes of a model hierarchy that name a .msh of their own (MMHNodeMeshName, 6307; a VFX mesh's), by node name
+/// (MMHName, 6000) in lower case, walked through MMHChildren (6999). Read with core's generic GFF4 reader, as core's model
+/// reader does not give the field.
+fn node_mesh_files(bytes: &[u8]) -> HashMap<String, String> {
+    const NAME: u32 = 6000;
+    const NODE_MESH_NAME: u32 = 6307;
+    const CHILDREN: u32 = 6999;
+    let mut found = HashMap::new();
+    let Ok(file) = daolib_sys::Gff4::parse(bytes) else {
+        return found;
+    };
+    let mut stack: Vec<daolib_sys::Gff4Node<'_>> = file.root().into_iter().collect();
+    while let Some(node) = stack.pop() {
+        if let (Some(name), Some(mesh)) = (node.string(NAME), node.string(NODE_MESH_NAME))
+            && !mesh.trim().is_empty()
+        {
+            found.insert(name.to_ascii_lowercase(), mesh);
+        }
+        stack.extend(node.list(CHILDREN));
+    }
+    found
 }

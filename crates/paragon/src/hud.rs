@@ -2,9 +2,8 @@
 //! health and mana or stamina bars, the controlled creature's quickbar (its current bar's slots, by
 //! NameStrRef), the creature selected (a left click on it) with its health, and a ring under it.
 //!
-//! 1 to 0 use the quickbar's slots 1 to 10 at the creature selected, or at the hero for one that
-//! targets its user (TargetType 1), as a click on the quickbar does in the game: what the hero was
-//! doing cleared, then USE_ABILITY. Not the game's look (its Scaleform movies, #19), nor yet its
+//! 1 to 0 use the quickbar's slots 1 to 10 as a click on the quickbar does in the game (`PerformAbilityMessage`, aim.rs:
+//! on its user, the caster's attack target, or aimed). Not the game's look (its Scaleform movies, #19), nor yet its
 //! icons, tooltips, cooldowns shown or the party's portraits.
 //!
 //! Stand-in, marked: a bar's maximum is the highest value seen, until the script crate gives the
@@ -191,34 +190,23 @@ fn value(o: &paragon_script::Object, property: i32, kind: i32) -> Option<f32> {
     o.properties.get(&(property, kind)).copied()
 }
 
-/// One slot of the quickbar shown: its slot on the bar, the ability, its name, whether it targets its user, the item it is
-/// used from (`OBJECT_INVALID` for none; an id whose item is gone stays, its copies in the bar's `items`), and whether it
-/// may be used now with `CanUseAbility`'s reason where not (`paragon_script::quickslot_usable`: 244342 for a gone item;
-/// none for a refusal without text, such as a cooldown).
+/// One slot of the quickbar shown: its slot on the bar, the ability, its name, and the item it is used from
+/// (`OBJECT_INVALID` for none; an id whose item is gone stays, its copies in the bar's `items`).
 pub struct QuickSlot {
     pub slot: i32,
     pub ability: i32,
     pub name: String,
-    pub on_self: bool,
     pub item: u32,
-    pub usable: Result<(), Option<i32>>,
 }
 
 /// The controlled creature's quickbar: the slots of its current bar (the script world's quick bars, SetQuickslot's and the
-/// save's), in slot order. Nobody controlled, or a creature without the party's data: none. `conjuring` is the ability the
-/// controlled creature's use is conjuring (`scripting::conjuring_of`).
-pub fn quickbar(
-    install: &daolib_sys::Index,
-    talks: &crate::dialogue::Talks,
-    world: &ScriptWorld,
-    conjuring: Option<i32>,
-) -> Vec<QuickSlot> {
+/// save's), in slot order. Nobody controlled, or a creature without the party's data: none.
+pub fn quickbar(install: &daolib_sys::Index, talks: &crate::dialogue::Talks, world: &ScriptWorld) -> Vec<QuickSlot> {
     let w = &world.0;
     let controlled = paragon_script::controlled(w);
     let Some(bar) = w.interface.quickbars.get(&controlled) else {
         return Vec::new();
     };
-    let data = crate::scripting::InstallData::new(install, Some(talks));
     let number = |id: i32, column: &str| {
         install
             .worksheet_cell(1, id, column)
@@ -237,9 +225,7 @@ pub fn quickbar(
                 name: number(ability, "NameStrRef")
                     .and_then(|n| talks.string(n as u32))
                     .unwrap_or_else(|| format!("ability {ability}")),
-                on_self: number(ability, "TargetType") == Some(1),
                 item,
-                usable: paragon_script::quickslot_usable(w, Some(&data), controlled, slot, conjuring),
             },
         )
         .collect();
@@ -263,10 +249,16 @@ pub fn pick(
     buttons: Res<crate::controls::MouseButtons>,
     drag: Res<crate::controls::DragBox>,
     keys: Res<ButtonInput<KeyCode>>,
+    aiming: Res<crate::aim::AbilityTargeting>,
 ) {
     taken.0 = gui.0;
     // The select button's release (controls.rs; SelectPartyMemberUnderCursorMessage and SelectHostileUnderCursor).
-    // A drag's release is the box's (controls.rs `drag_box`), not a click.
+    // A drag's release is the box's (controls.rs `drag_box`), not a click. While an ability is aimed the input context is
+    // a targeting one (0x00710120), whose release is the aim's (aim.rs `click`).
+    if aiming.aiming() {
+        taken.0 |= mouse.just_released(buttons.select);
+        return;
+    }
     if gui.0 || !mouse.just_released(buttons.select) || drag.ended || gui.took_press(buttons.select) {
         return;
     }
@@ -311,8 +303,9 @@ fn double_click(
     world: Res<ScriptWorld>,
     mut game: ResMut<crate::camera::GameCamera>,
     mut last: Local<(f64, u32)>,
+    aiming: Res<crate::aim::AbilityTargeting>,
 ) {
-    if gui.0 || !mouse.just_pressed(buttons.select) {
+    if gui.0 || !mouse.just_pressed(buttons.select) || aiming.aiming() {
         return;
     }
     let now = time.elapsed_secs_f64();
@@ -332,15 +325,17 @@ const DOUBLE_CLICK: f64 = 0.2;
 
 /// `ActivateQuickslot1..10` (1 to 0 by default; keymap.rs): the quickbar's abilities used. The engine sends
 /// `InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose movie
-/// function presses the slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`); here the slot is used at once. In
-/// the explore and combat modes (`Input::RegisterInputMessages` 0x006DC900).
+/// function presses the slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends
+/// `PerformAbilityMessage` as a click on the slot does: aim.rs `perform_ability`. In the explore and combat modes
+/// (`Input::RegisterInputMessages` 0x006DC900).
+#[allow(clippy::too_many_arguments)]
 fn quickbar_keys(
     input: crate::keymap::Inputs,
     install: Res<crate::level::Install>,
     talks: Option<Res<crate::dialogue::Talks>>,
-    selected: Res<Selected>,
     casts: Query<(&ScriptObject, &crate::scripting::Casting)>,
     mut world: ResMut<ScriptWorld>,
+    mut targeting: ResMut<crate::aim::AbilityTargeting>,
 ) {
     if !crate::keymap::in_play(&world.0) {
         return;
@@ -350,71 +345,62 @@ fn quickbar_keys(
     };
     let Some(talks) = talks else { return };
     // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
-    let conjuring = crate::scripting::conjuring_of(&casts, paragon_script::controlled(&world.0));
-    let Some(s) = quickbar(&install.0, &talks, &world, conjuring)
+    let caster = paragon_script::controlled(&world.0);
+    let conjuring = crate::scripting::conjuring_of(&casts, caster);
+    let Some(s) = quickbar(&install.0, &talks, &world)
         .into_iter()
         .find(|s| s.slot == slot as i32)
     else {
         return;
     };
-    // The player's order asks CanUseAbility before it issues a command (GameModeExplore's PerformAbilityMessage handler,
-    // 0x00711C38; `dao/Addresses.h`, kCCCreatureStats_CanUseAbility): a greyed slot does nothing.
-    if let Err(reason) = s.usable {
-        let why = reason
-            .and_then(|r| talks.string(r as u32))
-            .unwrap_or_else(|| "not now".into());
-        info!("{}: {why}", s.name);
-        return;
-    }
-    if s.item != paragon_script::OBJECT_INVALID {
-        let caster = paragon_script::controlled(&world.0);
-        let target = if s.on_self { None } else { selected.0 };
-        if let Err(e) = crate::scripting::spending::use_item(
-            &mut world,
-            &install.0,
-            Some(&talks),
-            caster,
-            s.item,
-            target,
-            Some(s.ability),
-            None,
-        ) {
-            info!("{}: {e}", s.name);
-        }
-    } else {
-        use_ability(&mut world, s.ability, &s.name, s.on_self, selected.0);
-    }
+    crate::aim::perform_ability(
+        &mut world,
+        &install.0,
+        Some(&talks),
+        &mut targeting,
+        s.ability,
+        caster,
+        s.item,
+        conjuring,
+    );
 }
 
-/// The controlled creature uses an ability, on itself or on the creature selected, as a click on the quickbar does in the
-/// game: USE_ABILITY as the player's order, after commands.gda's add behaviour (hard behind anything else, soft behind
-/// another ability).
-pub fn use_ability(world: &mut ScriptWorld, ability: i32, name: &str, on_self: bool, selected: Option<u32>) {
-    // The user is the controlled creature (the selection's first), as the quickbar's click acts for it.
-    let hero = paragon_script::controlled(&world.0);
-    if world.0.get(hero).is_none() {
-        info!("{name}: nobody is controlled");
+/// The player's order for `caster` to use an ability (`Orders::UseAbility` 0x007F6690, from `GameModeExplore::UseAbility`
+/// 0x00711680; its branches for a mode switched on and for `ProcessWithEvent` are not here, as before): USE_ABILITY with int 0 the ability, object 0 the target (`OBJECT_INVALID` for a point) and vector 0 the
+/// point, queued as the player's (`QueuePlayerCommand` 0x0073D060, FLAG_PLAYER) after commands.gda's add behaviour (hard
+/// behind anything else, soft behind another ability).
+pub fn order_ability(world: &mut ScriptWorld, ability: i32, caster: u32, target: u32, point: Option<[f32; 3]>) {
+    // Nothing for a caster gone or dead (its slot 0x1D0 answering 1; INFERRED that 1 is death, as glow.rs takes it).
+    if world.0.get(caster).is_none() || world.0.creature_dead(caster) {
+        info!("ability {ability}: nobody to use it");
         return;
     }
-    let target = if on_self { Some(hero) } else { selected };
-    let Some(target) = target.filter(|t| world.0.get(*t).is_some() && !world.0.creature_dead(*t)) else {
-        info!("{name}: nothing selected");
-        return;
-    };
-    info!("use {name} at {}", world.0.get(target).map_or("?", |o| o.tag.as_str()));
+    info!(
+        "use ability {ability} at {}",
+        world
+            .0
+            .get(target)
+            .map_or_else(|| format!("{point:?}"), |o| o.tag.clone())
+    );
     // The player's order (Orders::UseAbility 0x007F6690 to QueuePlayerCommand 0x0073D060, which marks it the player's:
     // FLAG_PLAYER) goes to the back of the queue after the add behaviour's clear (QueueCommand 0x0073CD10 with the
     // override -1: commands.gda's row 25, AddBehavior 2, AddBehaviorSelf 1), which takes off the Wait the party's AI
     // gives an idle controlled creature (AI_SetPartyAllowedToAttack); the AI holds off while the queue is not empty.
+    let area = world.0.get(caster).map_or(paragon_script::OBJECT_INVALID, |o| o.area);
     let order = paragon_script::CommandData {
         kind: paragon_script::USE_ABILITY,
         ints: vec![ability],
         floats: vec![-1.0],
         objects: vec![target],
         strings: vec![String::new()],
+        location: point.map(|position| paragon_script::Location {
+            area,
+            position,
+            ..paragon_script::Location::default()
+        }),
         ..paragon_script::CommandData::default()
     };
-    paragon_script::queue_player_command(&mut world.0, hero, order);
+    paragon_script::queue_player_command(&mut world.0, caster, order);
 }
 
 #[allow(clippy::type_complexity)]
@@ -423,7 +409,6 @@ fn update(
     install: Res<crate::level::Install>,
     talks: Option<Res<crate::dialogue::Talks>>,
     selected: Res<Selected>,
-    casts: Query<(&ScriptObject, &crate::scripting::Casting)>,
     mut highest: Local<HashMap<(u32, i32), f32>>,
     mut texts: ParamSet<(
         Query<&mut Text, With<HudText>>,
@@ -456,8 +441,7 @@ fn update(
     if let Some(talks) = talks
         && let Ok(mut text) = texts.p1().single_mut()
     {
-        let conjuring = crate::scripting::conjuring_of(&casts, paragon_script::controlled(w));
-        let shown = quickbar(&install.0, &talks, &world, conjuring)
+        let shown = quickbar(&install.0, &talks, &world)
             .iter()
             .filter(|s| s.slot < 10)
             .map(|s| format!("{} {}", (s.slot + 1) % 10, s.name))

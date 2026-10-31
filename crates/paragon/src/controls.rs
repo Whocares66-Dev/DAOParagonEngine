@@ -270,6 +270,10 @@ fn act_button(
     dialogs: Query<&ScriptObject, With<crate::dialogue::Dialog>>,
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
+    (mut aiming, sounds): (
+        ResMut<crate::aim::AbilityTargeting>,
+        Res<crate::gamesound::InterfaceSounds>,
+    ),
 ) {
     ground.0 = None;
     if mouse.just_pressed(buttons.act) {
@@ -301,6 +305,15 @@ fn act_button(
     }
     let acts = orbit.held && !was_latched && !orbit.latched && !gui.0 && !gui.took_press(buttons.act);
     orbit.held = false;
+    // While an ability is aimed, the targeting contexts bind the act button's release to the cancel (0x006E68BD), over
+    // the interface too; the camera's look (`CursorLookMode`) is a context of its own, chosen first (0x00710120), so a
+    // release that ends a look does not cancel.
+    if aiming.aiming() {
+        if !was_latched {
+            crate::aim::cancel(&mut aiming, &sounds);
+        }
+        return;
+    }
     if !acts {
         return;
     }
@@ -1015,10 +1028,12 @@ fn drag_box(
     creatures: Query<(&ScriptObject, &GlobalTransform)>,
     mut outline: Query<(&mut Node, &mut Visibility), With<DragOutline>>,
     mut world: ResMut<ScriptWorld>,
+    aiming: Res<crate::aim::AbilityTargeting>,
 ) {
     drag.ended = false;
     let cursor = pointer.position();
-    if mouse.just_pressed(buttons.select) && !gui.0 {
+    // The targeting contexts bind no drag (0x00710120 chooses them while an ability is aimed).
+    if mouse.just_pressed(buttons.select) && !gui.0 && !aiming.aiming() {
         *drag = DragBox {
             from: cursor,
             ..DragBox::default()

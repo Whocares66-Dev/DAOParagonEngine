@@ -20,7 +20,8 @@
 //!   5. The ground: "invalid_move" where none was met or it cannot be walked to; else "standard", or
 //!      "standard_pressed" while the pre-move byte (0x00C35E77, the act button's press) is armed.
 //!
-//!   While an ability is aimed (`g_abilityTargeting`) the target_* shapes are chosen instead (0x0070F7F0-0x007100E6).
+//!   While an ability is aimed (`g_abilityTargeting`) the target_* shapes are chosen instead (0x0070F7F0-0x007100E6;
+//!   aim.rs `cursor_name`, #340), "standard_targeting" over the interface.
 //! - **An object's name** (0x0070CDA0): a creature (type byte 6) by the click's kind (0x0070CAD0; with input 0x32
 //!   `ShowSecondaryInteraction` held, the secondary's, 0x0070CC50): 4 "attack" (but "standard" while bit 4 of the
 //!   party's flags, 0x0062FFC0, is set), 3 "converse" (or "examine" with the creature's byte +0xC94), 8 "chest", -1
@@ -36,8 +37,7 @@
 //! party's flags bit 4, the creature's +0xC94 and +0x4F8 taken as clear; 0x0071BEC0 taken as "has the ability" and
 //! 0x007613A0 as "a backpack item of that tag"; the controller's +0x20 == 1 taken as the tactical view and the slot
 //! 0x48 as the middle button's grab being under way (camera.rs); outside the explore and combat modes (a
-//! conversation, a screen, the start menu) "standard". Not ported: the aimed ability's shapes (Paragon aims none yet),
-//! and the other modes' own cursor choices.
+//! conversation, a screen, the start menu) "standard". Not ported: the other modes' own cursor choices.
 
 use crate::controls::{KIND_ATTACK, KIND_NONE, KIND_TALK, KIND_USE, UnderCursor};
 use crate::scripting::ScriptWorld;
@@ -278,6 +278,7 @@ fn choose(
     dialogs: Query<&crate::scripting::ScriptObject, With<crate::dialogue::Dialog>>,
     install: Res<crate::level::Install>,
     world: Res<ScriptWorld>,
+    targeting: Res<crate::aim::AbilityTargeting>,
 ) {
     let w = &world.0;
     let name = if !matches!(w.interface.game_mode, GM_EXPLORE | GM_COMBAT) {
@@ -289,7 +290,14 @@ fn choose(
             "panning1".to_owned()
         }
     } else if over.over && !matches!(*under, UnderCursor::Object(_)) {
-        STANDARD.to_owned()
+        if targeting.aiming() {
+            "standard_targeting".to_owned()
+        } else {
+            STANDARD.to_owned()
+        }
+    } else if let Some(aim) = targeting.aim.as_ref() {
+        let portrait = over.targeted_player.filter(|id| w.get(*id).is_some());
+        crate::aim::cursor_name(w, aim, &under, portrait, mouse.pressed(buttons.select))
     } else if mouse.pressed(buttons.select) {
         "standard_pressed".to_owned()
     } else {

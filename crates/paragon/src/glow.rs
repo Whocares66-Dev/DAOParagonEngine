@@ -34,9 +34,8 @@
 //! Here: the vanilla path's Static and Character materials of the object's meshes, the tint's rgb set and its alpha (the
 //! room's darkness or the fade) kept. INFERRED (#169): +0x238/+0x428 and the slot 28 taken as the object active and
 //! interactive, 0x006A7D30 and +0x4F8 as clear, +0x4E8 as hostile to the controlled creature, the combat word as the
-//! creature's `combat_state`, a bag's +0x600 as its being lootable, +0x23C as the object not hidden. Not ported: the
-//! aimed ability's area (+0x42E; Paragon aims none yet), the enhanced path, and the families with no tint here (trees,
-//! water).
+//! creature's `combat_state`, a bag's +0x600 as its being lootable, +0x23C as the object not hidden. The aimed ability's area (+0x42E) is
+//! aim.rs's (#340). Not ported: the enhanced path, and the families with no tint here (trees, water).
 
 use crate::controls::UnderCursor;
 use crate::render_path::{PathMaterials, Vanilla};
@@ -178,6 +177,7 @@ fn draw(
     mut commands: Commands,
     glow: Res<ObjectGlow>,
     drag: Res<crate::controls::DragBox>,
+    aimed: Res<crate::aim::AimArea>,
     world: Res<ScriptWorld>,
     ground: Option<Res<crate::ground::Ground>>,
     rooms: Res<crate::rooms::RoomVisibility>,
@@ -188,8 +188,10 @@ fn draw(
     mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
 ) {
     let w = &world.0;
+    // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs): both light an object alike.
+    let inside: Vec<u32> = drag.inside().iter().chain(&aimed.inside).copied().collect();
     for (entity, object, glowing) in &objects {
-        let colour = colour_of(w, ground.as_deref(), &rooms, &glow, drag.inside(), object.0);
+        let colour = colour_of(w, ground.as_deref(), &rooms, &glow, &inside, object.0);
         if colour == Vec3::ZERO && glowing.is_none() {
             continue;
         }

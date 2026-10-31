@@ -50,7 +50,6 @@ impl Plugin for GameSoundPlugin {
 pub struct InterfaceSounds(Arc<std::sync::Mutex<Vec<(i32, String)>>>);
 
 impl InterfaceSounds {
-    #[cfg(feature = "gui")]
     pub fn push(&self, row: i32, column: &str) {
         self.0
             .lock()

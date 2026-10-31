@@ -3424,7 +3424,13 @@ fn run_chargen(
 /// `InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet`, these two in the explore and combat modes only
 /// (`Input::RegisterInputMessages` 0x006DC900). INFERRED (#169): Escape closing the screen up (the screen mode's
 /// `HideFullScreenGUIMessage` and `PopGUIScreenMessage`, whose key codes were not read).
-fn screen_keys(input: crate::keymap::Inputs, tree: Res<SharedTree>, messages: Res<Messages>, world: Res<ScriptWorld>) {
+fn screen_keys(
+    input: crate::keymap::Inputs,
+    tree: Res<SharedTree>,
+    messages: Res<Messages>,
+    world: Res<ScriptWorld>,
+    targeting: Res<crate::aim::AbilityTargeting>,
+) {
     let tree = tree.0.lock().unwrap();
     if tree.front_end != 2 || matches!(tree.game_mode, 4 | 5) {
         return;
@@ -3464,6 +3470,10 @@ fn screen_keys(input: crate::keymap::Inputs, tree: Res<SharedTree>, messages: Re
     }
     if playing && input.pressed("SwapWeaponSets") {
         out.push("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet".into());
+    }
+    // Escape that cancelled an aimed ability this frame is the aim's (aim.rs `escape`).
+    if targeting.escape_taken {
+        return;
     }
     let menu = input.pressed("ToggleMainMenu");
     // (Nor while the world map animates a travel: its movie has pushed the DisableAll context.)
@@ -3671,11 +3681,14 @@ pub fn send(world: &mut World, text: &str) {
 }
 
 /// What the movies asked the engine to do. A click on a quickbar slot is `GameModeController.PerformAbility <ability>
-/// <creature> <item>`: the hero uses it, as a click on the placeholder's quickbar did.
+/// <creature> <item>`: aim.rs `perform_ability`, as the engine's `PerformAbilityMessage` handler (0x00711B50).
 fn actions(
     messages: Res<Messages>,
     install: Res<Install>,
-    selected: Res<crate::hud::Selected>,
+    (casts, mut targeting): (
+        Query<(&crate::scripting::ScriptObject, &crate::scripting::Casting)>,
+        ResMut<crate::aim::AbilityTargeting>,
+    ),
     mut world: ResMut<ScriptWorld>,
     mut input: ResMut<crate::dialogue::DialogueInput>,
     dialogue: Res<crate::dialogue::Dialogue>,
@@ -3763,37 +3776,27 @@ fn actions(
         if let Some(args) = message.strip_prefix("GameModeController.PerformAbility ")
             && let Some(ability) = args.split_whitespace().next().and_then(|a| a.parse::<i32>().ok())
         {
-            let on_self = install
-                .0
-                .worksheet_cell(1, ability, "TargetType")
-                .ok()
-                .and_then(|c| c.number())
-                == Some(1.0);
-            // An item slot's click carries its SourceItem.ID (-1 for an ability's): the item is used, as the remote
-            // control's use_item does it.
-            let item = args
-                .split_whitespace()
-                .nth(2)
-                .and_then(|a| a.parse::<u32>().ok())
-                .filter(|i| world.0.get(*i).is_some_and(|o| o.item.is_some()));
-            if let Some(item) = item {
-                let caster = paragon_script::controlled(&world.0);
-                let target = if on_self { None } else { selected.0 };
-                if let Err(e) = crate::scripting::spending::use_item(
-                    &mut world,
-                    &install.0,
-                    Some(&talks),
-                    caster,
-                    item,
-                    target,
-                    Some(ability),
-                    None,
-                ) {
-                    info!("item {item}: {e}");
-                }
-            } else {
-                crate::hud::use_ability(&mut world, ability, &format!("ability {ability}"), on_self, selected.0);
-            }
+            // `PerformAbilityMessage` (ability, caster, item: the slot's SourceItem.ID, -1 or 0 for none), aim.rs.
+            let word = |n: usize| args.split_whitespace().nth(n).and_then(|a| a.parse::<i64>().ok());
+            let caster = word(1)
+                .map(|c| c as u32)
+                .filter(|c| world.0.get(*c).is_some())
+                .unwrap_or_else(|| paragon_script::controlled(&world.0));
+            let item = word(2)
+                .map(|i| i as u32)
+                .filter(|i| world.0.get(*i).is_some_and(|o| o.item.is_some()))
+                .unwrap_or(paragon_script::OBJECT_INVALID);
+            let conjuring = crate::scripting::conjuring_of(&casts, caster);
+            crate::aim::perform_ability(
+                &mut world,
+                &install.0,
+                Some(&talks),
+                &mut targeting,
+                ability,
+                caster,
+                item,
+                conjuring,
+            );
         } else if message.trim() == "GameModeController.SkipDialogMessage" {
             // The slideshow's click, Enter or Space (Slideshow.as's listener): the line skipped, as Space skips one
             // (inferred: the handler is not read).

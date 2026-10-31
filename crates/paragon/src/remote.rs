@@ -1067,7 +1067,7 @@ fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// A creature's quick bars (`tag`, else the controlled creature): the bar shown, the lock, and each slot's bar, number,
 /// ability, item id (whether it still exists), its copies (tag and template), and on the bar shown whether it may be used
-/// now with CanUseAbility's reason and its text (`paragon_script::quickslot_usable`). `set` {slot, ability, tag} first puts
+/// now with CanUseAbility's reason and its text (`paragon_script::quickslot_usable`). `set` {slot, ability, tag, learn} first puts
 /// a slot as SetQuickslot does (`paragon_script::set_quickslot`, on the bar shown).
 fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let o = match param(&params, "tag").and_then(Value::as_str) {
@@ -1089,6 +1089,13 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         if let Some(set) = param(&params, "set") {
             let int = |k: &str| set.get(k).and_then(Value::as_i64).map(|v| v as i32);
             let tag = set.get("tag").and_then(Value::as_str).unwrap_or("");
+            // `learn`: the creature is given the ability first, as AddAbility's insert does (a test's spell, #340; no
+            // passive is synced, so not for a passive ability).
+            if set.get("learn").and_then(Value::as_bool) == Some(true)
+                && let (Some(ability), Some(c)) = (int("ability"), w.get_mut(o))
+            {
+                c.abilities.insert(ability);
+            }
             paragon_script::set_quickslot(
                 w,
                 Some(&data),

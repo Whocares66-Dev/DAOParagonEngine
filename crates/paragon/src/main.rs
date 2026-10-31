@@ -7,6 +7,7 @@
 //! watched (PARAGON_CAMERA="x,y,z,tx,ty,tz" places the camera, in Bevy's space;
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
+mod aim;
 mod ambience;
 mod ambient;
 mod anim;
@@ -436,6 +437,7 @@ fn main() -> AppExit {
             keymap::KeyMapPlugin,
             cursor::CursorPlugin,
             glow::GlowPlugin,
+            aim::AimPlugin,
         ),
         audio::SoundPlugin,
         gamesound::GameSoundPlugin(game.clone()),
