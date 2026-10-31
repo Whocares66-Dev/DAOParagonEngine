@@ -283,13 +283,14 @@ impl RenderTarget for MovieTarget {
         queue: &wgpu::Queue,
         command_buffers: I,
         _frame: Self::Frame,
-    ) -> wgpu::SubmissionIndex {
+    ) -> Option<wgpu::SubmissionIndex> {
         if self.over.is_some() {
+            // Nothing is submitted now, so there is no index (an empty submission for one ran the device's maintenance
+            // for every movie every frame, #333).
             self.layers.record(self.place, self.player, command_buffers);
-            // Nothing is submitted now; the index is the queue's latest.
-            queue.submit([])
+            None
         } else {
-            queue.submit(command_buffers)
+            Some(queue.submit(command_buffers))
         }
     }
 
