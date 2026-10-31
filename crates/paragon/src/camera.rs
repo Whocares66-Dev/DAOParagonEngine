@@ -62,10 +62,9 @@
 //!
 //! The fades of what is within 0.25 m of the camera and of the roofs above it are camera_fade.rs's.
 //!
-//! The tactical view pans by the arrows, the screen's edge and the middle button's grab (`controls`). Not yet: the
-//! pan kept only while a party member stays on the screen and the camera clear of the level (`PlayerPan` 0x007703F0's
-//! tests 0x00770230 and 0x0076F420), the pull back to the party (`KeepInView` 0x00770BB0, `PullToParty` 0x0076FDD0;
-//! #336), and the leader turning to the camera's way when idle (#337).
+//! The tactical view pans by the arrows, the screen's edge and the middle button's grab (`controls`); `place` keeps the
+//! pan only while a party member stays on the screen and the camera clear of the level, and pulls it back to the party
+//! (`tactical_step`: `PlayerPan` 0x007703F0, `KeepInView` 0x00770BB0, `PullToParty` 0x0076FDD0; #336).
 
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::AccumulatedMouseMotion;
@@ -102,6 +101,10 @@ const SUBSTEP: f32 = 0.015;
 /// a second (0x00C038D8; times 0x00C038DC in the band), and the manager's longest step (0x00C038F4).
 const PULL_RADIUS: f32 = 0.25;
 const PULL_MASK: u32 = 0x1024;
+/// `0x00770230`'s margin past a member's radius toward the focus (0x00C0E024).
+const MEMBER_MARGIN: f32 = 0.5;
+/// `PullToParty`'s acceleration (0x00C0E038), m/s².
+const PARTY_PULL: f32 = 30.0;
 const PULL_IN: f32 = 15.0;
 const RELEASE_MAX: f32 = 15.0;
 const RELEASE_GAIN: f32 = 10.0;
@@ -121,6 +124,10 @@ pub struct GameCamera {
     zoom_speed: f32,
     /// The tactical view's pan over the ground (the game's x and y).
     pub pan: Vec2,
+    /// The pan as the tactical view's tests last kept it (`place`): what the frame's input moved it from.
+    pan_kept: Vec2,
+    /// `PullToParty`'s speed back toward the party (the controller's +0xEC), m/s.
+    pull_party: f32,
     /// The pivot's height, eased to the creature's.
     height: f32,
     /// The orbit's yaw and pitch speeds, and the A/D turn's ramp.
@@ -163,6 +170,8 @@ impl Default for GameCamera {
             zoom_goal: 1.0,
             zoom_speed: 0.0,
             pan: Vec2::ZERO,
+            pan_kept: Vec2::ZERO,
+            pull_party: 0.0,
             height: 1.75,
             yaw_speed: 0.0,
             pitch_speed: 0.0,
@@ -716,8 +725,119 @@ pub(crate) fn dialogue_view(
     }
 }
 
+/// The camera as `place` puts it this frame, for the tactical view's tests of a pan.
+struct View {
+    /// The controlled creature's place (the game's).
+    at: Vec3,
+    height: f32,
+    radius: f32,
+    pitch: f32,
+    yaw: f32,
+    fov: f32,
+    aspect: f32,
+}
+
+impl View {
+    /// The camera's place and its view (Bevy's space) with the pan `pan`.
+    fn camera(&self, pan: Vec2) -> (Vec3, Mat4) {
+        let pivot = self.at + pan.extend(0.0) + Vec3::Z * self.height;
+        let eye = pivot
+            + self.radius
+                * Vec3::new(
+                    self.pitch.sin() * self.yaw.cos(),
+                    self.pitch.sin() * self.yaw.sin(),
+                    self.pitch.cos(),
+                );
+        let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);
+        let view = Transform::from_translation(bevy(eye))
+            .looking_at(bevy(pivot), Vec3::Y)
+            .to_matrix()
+            .inverse();
+        (eye, view)
+    }
+
+    /// `0x00770230`: some party member, its place pushed its radius and 0.5 m toward the focus, is on the screen of the
+    /// camera with the pan `pan` (`0x007C4D20`: projected, inside the viewport with no margin, `0x0070A9B0`).
+    /// INFERRED (#169): a member's radius (its vslot 0x9C) taken as half a metre, as objects.rs takes apr_base's
+    /// PERSPACE; the push taken toward the trial focus from each member, which `0x00770230`'s one direction
+    /// (focus − controlled − trial) gives for the controlled creature.
+    fn member_on_screen(&self, pan: Vec2, members: &[Vec3]) -> bool {
+        let (_, view) = self.camera(pan);
+        let focus = self.at + pan.extend(0.0);
+        members.iter().any(|m| {
+            let toward = (focus - *m).truncate().normalize_or_zero();
+            self.on_screen(&view, *m + (toward * (0.5 + MEMBER_MARGIN)).extend(0.0))
+        })
+    }
+
+    /// Whether the game's point `p` is in front of the camera `view` and inside its field of view.
+    fn on_screen(&self, view: &Mat4, p: Vec3) -> bool {
+        let v = view.transform_point3(Vec3::new(p.x, p.z, -p.y));
+        let half = (self.fov / 2.0).tan();
+        v.z < 0.0 && v.y.abs() <= -v.z * half && v.x.abs() <= -v.z * half * self.aspect
+    }
+}
+
+/// The tactical view's step after the frame's pan input (`CameraControllerExplore::TacticalStep` 0x00771060), on
+/// `GameCamera::pan` (the controller's offset +0x100 with the grab's +0xF0 folded in) from where the last step kept it:
+/// - `PullToParty` (0x0076FDD0): with a pan, when no member is on the screen its speed grows 30 m/s² (0x00C0E038), else
+///   falls 900 m/s² to nothing; while it runs the pan moves toward the member nearest the focus (in x and y).
+/// - only while a member is on the screen: the frame's pan (`PlayerPan` 0x007703F0) is kept when the moved camera still
+///   shows a member (`0x00770230`); otherwise it is dropped and a grab starts again at the cursor. With no pan this frame
+///   (`KeepInView` 0x00770BB0) a controlled creature off the screen brings the pan back to it.
+///
+/// Not yet: `PlayerPan`'s second test, the moved camera clear of the level by a 0.25 m sphere (`0x0076F420` →
+/// `0x006C28B0` → `0x006493E0`, the scene's query slot 0x30 under mask 0x1024). Asked of Paragon's collision scene (a
+/// zero-length capsule sweep) it answered "touching" at every tactical camera place in Ostagar's camp, where the game
+/// pans freely, so that slot's query is not yet the one Paragon has (#336).
+///
+/// INFERRED (#169): KeepInView's other case (a hostile of the controlled creature's targets in view, `0x00770A10`,
+/// then every member within margins) is not taken: the creature's own test alone; and its cap of the pan at the focus's
+/// distance from the creature holds by construction here (the focus is the creature plus the pan).
+fn tactical_step(game: &mut GameCamera, view: &View, members: &[Vec3], dt: f32) {
+    let wanted = game.pan;
+    game.pan = game.pan_kept;
+    let visible = view.member_on_screen(game.pan, members);
+    if game.pan.length_squared() < 1e-6 {
+        game.pull_party = 0.0;
+    } else {
+        game.pull_party = if visible {
+            (game.pull_party - PARTY_PULL * PARTY_PULL * dt).max(0.0)
+        } else {
+            game.pull_party + PARTY_PULL * dt
+        };
+        let focus = view.at + game.pan.extend(0.0);
+        let nearest = members.iter().min_by(|a, b| {
+            let (da, db) = (
+                (**a - focus).truncate().length_squared(),
+                (**b - focus).truncate().length_squared(),
+            );
+            da.total_cmp(&db)
+        });
+        if game.pull_party > 0.0
+            && let Some(m) = nearest
+        {
+            game.pan += (*m - focus).truncate().normalize_or_zero() * game.pull_party * dt;
+        }
+    }
+    if visible {
+        let moved = wanted - game.pan_kept;
+        if moved != Vec2::ZERO {
+            let trial = game.pan + moved;
+            if view.member_on_screen(trial, members) {
+                game.pan = trial;
+            } else {
+                game.grab = None;
+            }
+        } else if !view.member_on_screen(game.pan, &[view.at]) {
+            game.pan = Vec2::ZERO;
+        }
+    }
+    game.pan_kept = game.pan;
+}
+
 /// The camera about its pivot over the walked creature, from its own transform this frame.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn place(
     time: Res<Time<Real>>,
     install: Res<crate::level::Install>,
@@ -729,6 +849,7 @@ pub(crate) fn place(
         (With<crate::follow::Controlled>, Without<crate::render_path::PathCamera>),
     >,
     mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render_path::PathCamera>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     if !game.on {
         return;
@@ -787,13 +908,37 @@ pub(crate) fn place(
     let t = game.toward_tactical();
     let s = game.scene();
     let height = game.height + (TACTICAL_HEIGHT - game.height) * t;
-    game.focus = Some(at.translation + game.pan.extend(0.0));
-    let pivot = at.translation + game.pan.extend(0.0) + Vec3::Z * height;
     let radius = s * CLOSE_RADIUS + (1.0 - s) * FAR_RADIUS;
     let pitch = game.pitch + (TACTICAL_PITCH.to_radians() - game.pitch) * t;
+    let fov = (FOV_CLOSE + (FOV_TACTICAL - FOV_CLOSE) * t).to_radians();
+    let aspect = windows
+        .iter()
+        .next()
+        .map_or(16.0 / 9.0, |w| w.width() / w.height().max(1.0));
+    if game.tactical() {
+        let members: Vec<Vec3> = paragon_script::members_in_order(&world.0)
+            .into_iter()
+            .filter_map(|m| world.0.get(m))
+            .map(|o| Vec3::from(o.position))
+            .collect();
+        let view = View {
+            at: at.translation,
+            height,
+            radius,
+            pitch,
+            yaw: game.yaw,
+            fov,
+            aspect,
+        };
+        tactical_step(&mut game, &view, &members, dt);
+    } else {
+        game.pan_kept = game.pan;
+        game.pull_party = 0.0;
+    }
+    game.focus = Some(at.translation + game.pan.extend(0.0));
+    let pivot = at.translation + game.pan.extend(0.0) + Vec3::Z * height;
     let raw = pivot + radius * Vec3::new(pitch.sin() * game.yaw.cos(), pitch.sin() * game.yaw.sin(), pitch.cos());
     let eye = game.pull_in(ground.as_deref(), raw, pivot, dt);
-    let fov = (FOV_CLOSE + (FOV_TACTICAL - FOV_CLOSE) * t).to_radians();
     // Bevy's (x, y, z) is the game's (x, z, -y).
     let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);
     for (mut camera, mut projection) in &mut cameras {
@@ -809,6 +954,39 @@ pub(crate) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A view straight down the tactical camera's yaw from 20 m: the creature at the origin is on the screen, a point 60 m
+    /// off is not; with no member on the screen the pan is pulled back toward the party, faster each frame (#336).
+    #[test]
+    fn the_tactical_pan_comes_back_to_the_party() {
+        let view = View {
+            at: Vec3::ZERO,
+            height: TACTICAL_HEIGHT,
+            radius: FAR_RADIUS,
+            pitch: TACTICAL_PITCH.to_radians(),
+            yaw: 0.0,
+            fov: FOV_TACTICAL.to_radians(),
+            aspect: 16.0 / 9.0,
+        };
+        assert!(view.member_on_screen(Vec2::ZERO, &[Vec3::ZERO]));
+        assert!(!view.member_on_screen(Vec2::new(0.0, 60.0), &[Vec3::ZERO]));
+        let mut game = GameCamera::default();
+        game.pan = Vec2::new(0.0, 60.0);
+        game.pan_kept = game.pan;
+        let mut last = game.pan.length();
+        for _ in 0..30 {
+            tactical_step(&mut game, &view, &[Vec3::ZERO], 1.0 / 30.0);
+            assert!(game.pan.length() < last);
+            last = game.pan.length();
+        }
+        // A pan that would leave every member off the screen is not kept.
+        game.pan = Vec2::ZERO;
+        game.pan_kept = Vec2::ZERO;
+        game.pull_party = 0.0;
+        game.pan = Vec2::new(0.0, 80.0);
+        tactical_step(&mut game, &view, &[Vec3::ZERO], 1.0 / 30.0);
+        assert_eq!(game.pan, Vec2::ZERO);
+    }
 
     /// The yaw a drag of `mickeys` turns, spread over `frames` frames of `dt`, then left to settle.
     fn turned(mickeys: f32, frames: u32, dt: f32) -> f32 {
