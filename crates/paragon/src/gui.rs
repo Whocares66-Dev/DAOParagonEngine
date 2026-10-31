@@ -1051,7 +1051,10 @@ fn refresh_tree(
         );
     }
     *last_container = tree.container.as_ref().map(|c| c.id);
-    tree.subtitle = cutscenes.subtitle().and_then(|id| talks.string(id)).unwrap_or_default();
+    tree.subtitle = cutscenes
+        .subtitle(tree.subtitles)
+        .and_then(|id| talks.string(id))
+        .unwrap_or_default();
     // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws one.
     if let Ok(text) = std::env::var("PARAGON_GUI_TEXT") {
         tree.written

@@ -59,7 +59,7 @@
 //! Not yet: a stage camera's LookingFrom and LookingAt targets; frame-buffer effects (19:
 //! da_dof, da_colorfade), shakes (20), head tracking, links to another actor, visibility (32), drawn
 //! weapons (41), sounds, faces; effects' models (fxm_, fxa_: #28); the clips' events;
-//! the subtitles option (a voiced line's subtitle is hidden with it off, 0x00691FF0).
+//! the subtitle cleared as a line's voice ends (0x006920B0).
 //!
 //! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line, which
 //! observes `Cutscene.SubtitleText`), not the Cutscene scene (0x05, cutscene.gfx): GameModeCutscene's enter shows scene 4
@@ -155,12 +155,17 @@ pub struct Cutscenes {
 }
 
 impl Cutscenes {
-    /// The string reference of the subtitle a script's cutscene shows now.
+    /// The string reference of the subtitle a script's cutscene shows now, with the subtitles option `level`
+    /// (`ClientOptions.GameOptions.SubtitlesLevel`): a line whose voice plays shows no text below 1, as
+    /// `ActionSpeakLine`'s update (0x007CFA94) asks the cutscene's GUI (0x00691FF0: with the voice playing, +0x49, and
+    /// the option's attribute under 1, an empty text; else the line).
+    /// Not yet: the text cleared when the voice ends (0x006920B0 from the same update's end).
     #[cfg(feature = "gui")]
-    pub fn subtitle(&self) -> Option<u32> {
+    pub fn subtitle(&self, level: i32) -> Option<u32> {
         self.playing
             .as_ref()
             .filter(|p| p.line.is_none())
+            .filter(|p| level >= 1 || p.voiced.is_none() || p.voiced != p.subtitle)
             .and_then(|p| p.subtitle)
     }
 }
@@ -210,6 +215,8 @@ pub struct Playing {
     started: std::collections::HashSet<(usize, usize)>,
     movie_requests: Vec<crate::video::Request>,
     voice_requests: Vec<(String, u32, Option<u32>)>,
+    /// The line (a string reference) whose voice was found and started last.
+    voiced: Option<u32>,
     /// The sound actions (ACSP) started since the host took them: the event's path and its actor's place (the game's).
     sound_requests: Vec<(String, Option<Vec3>)>,
 }
@@ -366,6 +373,7 @@ impl Playing {
             started: Default::default(),
             movie_requests: Vec::new(),
             voice_requests: Vec::new(),
+            voiced: None,
             sound_requests: Vec::new(),
         }
     }
@@ -1476,6 +1484,7 @@ fn advance(
     for (bank, text, speaker) in playing.voice_requests.drain(..) {
         if let Some(clip) = voices.voice(&bank, text, female) {
             info!("cutscene {}: voice {} at {:.2} s", playing.name, clip.name, playing.t);
+            playing.voiced = Some(text);
             speak.write(crate::audio::Speak {
                 slot: crate::audio::VoiceSlot::Cutscene,
                 clip,
