@@ -377,6 +377,7 @@ fn quickbar_keys(
             s.item,
             target,
             Some(s.ability),
+            None,
         ) {
             info!("{}: {e}", s.name);
         }

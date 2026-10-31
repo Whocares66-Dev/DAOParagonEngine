@@ -481,8 +481,10 @@ pub fn uses_mana(data: Option<&dyn crate::game::Data>, class: i32) -> bool {
 }
 
 /// One use of an item, ordered as the quickbar's click or the remote control does: the item's ability (`ability`, or
-/// where `None` the item's own, `GetItemAbilityId`) on `target` (the caster itself where `None`), as a
-/// `CommandUseAbility` carrying the item (object 1 and its tag), put in place of what the caster was doing. Err is the
+/// where `None` the item's own, `GetItemAbilityId`) on `target` (the caster itself where `None`), or at `point` with no
+/// target (the ground the player aimed at, #340: `Orders::UseAbility` 0x007F6690 puts the point in the command's vector 0
+/// and target -1 in its object 0), as a `CommandUseAbility` carrying the item (object 1 and its tag), put in place of
+/// what the caster was doing. Err is the
 /// reason in words when the use is refused at once (the item not the caster's, with no ability, no stack, a cooldown,
 /// a disabling effect, a target the ability does not take); the scripts' own refusals (COMMAND_PENDING) come later, as
 /// the command's status. Ok is the ability used.
@@ -493,6 +495,7 @@ pub fn use_item(
     item: u32,
     target: Option<u32>,
     ability: Option<i32>,
+    point: Option<[f32; 3]>,
 ) -> Result<i32, String> {
     let tag = {
         let o = world
@@ -510,7 +513,11 @@ pub fn use_item(
         return Err("the item is not in the caster's inventory".into());
     }
     let (row, _) = check_use_why(world, data, caster, ability, &tag, item).map_err(|(_, why)| why)?;
-    let target = target.unwrap_or(caster);
+    let target = match (target, point) {
+        (Some(t), _) => t,
+        (None, Some(_)) => OBJECT_INVALID,
+        (None, None) => caster,
+    };
     if !target_valid(world, caster, target, row.target_type) {
         return Err(format!(
             "the target is not valid for the ability (its TargetType is {})",
@@ -526,6 +533,11 @@ pub fn use_item(
             floats: vec![-1.0],
             objects: vec![target, item],
             strings: vec![tag],
+            location: point.map(|position| Location {
+                area: world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+                position,
+                ..Location::default()
+            }),
             ..crate::commands::CommandData::default()
         },
     );
@@ -1711,7 +1723,7 @@ mod item_tests {
         let (mut world, hero, item) = scene(2);
         // The ability is the item's, the target the user.
         assert_eq!(
-            use_item(&mut world, Some(&ItemRows), hero, item, None, None),
+            use_item(&mut world, Some(&ItemRows), hero, item, None, None, None),
             Ok(POULTICE)
         );
         let cmd = world.get(hero).unwrap().commands.front().cloned().expect("a command");
@@ -1720,15 +1732,27 @@ mod item_tests {
         assert_eq!(cmd.objects, [hero, item]);
         assert_eq!(cmd.strings, ["gen_im_cns_pot_hlt_01"]);
         // Not an item; an item of nobody's here; an item with no ability.
-        let why = use_item(&mut world, Some(&ItemRows), hero, hero, None, None).unwrap_err();
+        let why = use_item(&mut world, Some(&ItemRows), hero, hero, None, None, None).unwrap_err();
         assert!(why.contains("not an item"), "{why}");
         let other = world.add(ObjectType::Creature, "other", "other", world.module(), [0.0; 3]);
-        let why = use_item(&mut world, Some(&ItemRows), other, item, None, None).unwrap_err();
+        let why = use_item(&mut world, Some(&ItemRows), other, item, None, None, None).unwrap_err();
         assert!(why.contains("not in the caster's inventory"), "{why}");
         world.get_mut(item).unwrap().item.as_mut().unwrap().ability = -1;
-        let why = use_item(&mut world, Some(&ItemRows), hero, item, None, None).unwrap_err();
+        let why = use_item(&mut world, Some(&ItemRows), hero, item, None, None, None).unwrap_err();
         assert!(why.contains("no ability"), "{why}");
         // An ability given is checked as any.
-        assert!(use_item(&mut world, Some(&ItemRows), hero, item, None, Some(POULTICE)).is_ok());
+        assert!(use_item(&mut world, Some(&ItemRows), hero, item, None, Some(POULTICE), None).is_ok());
+        // At a point with no target: target -1, which an ability without the ground bit does not take.
+        let why = use_item(
+            &mut world,
+            Some(&ItemRows),
+            hero,
+            item,
+            None,
+            Some(POULTICE),
+            Some([1.0, 2.0, 0.0]),
+        )
+        .unwrap_err();
+        assert!(why.contains("not valid"), "{why}");
     }
 }

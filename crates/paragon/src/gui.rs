@@ -3787,6 +3787,7 @@ fn actions(
                     item,
                     target,
                     Some(ability),
+                    None,
                 ) {
                     info!("item {item}: {e}");
                 }

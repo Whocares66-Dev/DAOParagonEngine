@@ -1059,7 +1059,7 @@ fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let install = world.resource::<crate::level::Install>().0.clone();
     world.resource_scope(|world, talks: Mut<Talks>| {
         let mut script = world.resource_mut::<ScriptWorld>();
-        crate::scripting::spending::use_item(&mut script, &install, Some(&talks), caster, item, target, ability)
+        crate::scripting::spending::use_item(&mut script, &install, Some(&talks), caster, item, target, ability, None)
             .map(|ability| json!({ "object": caster, "item": item, "ability": ability }))
             .map_err(bad)
     })

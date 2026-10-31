@@ -17,9 +17,10 @@ pub fn use_item(
     item: u32,
     target: Option<u32>,
     ability: Option<i32>,
+    point: Option<[f32; 3]>,
 ) -> Result<i32, String> {
     let data = InstallData::new(install, talks);
-    paragon_script::use_item(&mut world.0, Some(&data), caster, item, target, ability)
+    paragon_script::use_item(&mut world.0, Some(&data), caster, item, target, ability, point)
 }
 
 /// What a level-up spending did.
