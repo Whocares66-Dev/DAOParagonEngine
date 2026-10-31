@@ -109,6 +109,18 @@ fn interactive(o: &paragon_script::Object) -> bool {
 
 /// A placeable's use action in a state, by its template (sf-objects; see `use_object`).
 fn placeable_action(install: &daolib_sys::Index, resref: &str, state: i32) -> Option<i32> {
+    placeable_action_n(install, resref, state, 0)
+}
+
+/// A placeable's action `n` (0 the primary, 1 the secondary) in its present state: `CCPlaceable` slot 0x100
+/// (0x0074C720), its state controller's row (+0x654, the state +0x658) through 0x00A3BAE0, Action0 or Action1. An
+/// Action1 of 4 (Destroy) is 0 when the byte +0x2C4 is set; INFERRED (#169): +0x2C4 not read, taken as clear.
+pub fn placeable_action_of(install: &daolib_sys::Index, o: &paragon_script::Object, n: u8) -> i32 {
+    let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+    placeable_action_n(install, &o.resref, state, n).unwrap_or(0)
+}
+
+fn placeable_action_n(install: &daolib_sys::Index, resref: &str, state: i32, n: u8) -> Option<i32> {
     let appearance = crate::area::placeable_appearance(install, resref)?;
     let controller = install
         .table_cell("placeable_types.gda", appearance, "StateController")
@@ -116,7 +128,7 @@ fn placeable_action(install: &daolib_sys::Index, resref: &str, state: i32) -> Op
         .text()?
         .to_ascii_lowercase();
     install
-        .table_number(&format!("{controller}.gda"), state, "Action0")
+        .table_number(&format!("{controller}.gda"), state, &format!("Action{n}"))
         .ok()
         .map(|a| a as i32)
 }

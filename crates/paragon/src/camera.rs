@@ -188,6 +188,16 @@ impl GameCamera {
         self.on.then_some(self.placed.zip(self.focus)).flatten()
     }
 
+    /// The tactical view (the pan's and the middle button's grab's, `pan`): the scene's zoom short of the close view.
+    pub fn tactical(&self) -> bool {
+        self.scene() < CLOSE_FROM
+    }
+
+    /// The middle button's grab of the tactical view is under way.
+    pub fn grabbing(&self) -> bool {
+        self.grab.is_some()
+    }
+
     /// The scene's zoom s, 0 tactical to 1 close.
     fn scene(&self) -> f32 {
         (self.zoom + 1.0) / 2.0

@@ -54,6 +54,16 @@ impl GuiTaken {
     }
 }
 
+/// The pointer and the game's interface this frame, for the cursor's pick (controls.rs `update_cursor`): whether it is
+/// over something of a movie that takes the mouse (`ScaleformManager::MouseOverInterface` 0x00511420, which the pick
+/// asks first, 0x0070EAAC), and the creature a portrait's rollover wrote to `GameModeExplore.GUITargetedPlayer`
+/// (0x00C35FF0, Portrait.as:69-82), 0 and -1 being none. Both stay unset without the `gui` feature.
+#[derive(Resource, Default)]
+pub struct PointerOverGui {
+    pub over: bool,
+    pub targeted_player: Option<u32>,
+}
+
 /// Present when the game's own HUD movies are played: the placeholder below is not drawn.
 #[derive(Resource)]
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
@@ -82,6 +92,7 @@ impl Plugin for HudPlugin {
         app.init_resource::<Selected>()
             .init_resource::<ClickTaken>()
             .init_resource::<GuiTaken>()
+            .init_resource::<PointerOverGui>()
             .add_systems(Startup, setup)
             .add_systems(
                 Update,

@@ -26,7 +26,7 @@
 //! the plain one, and the table binds MoveCameraLeft to both A and Shift+A, which an "extra modifiers ignored" rule
 //! would not need); the dispatch that compares the event's key word with the mapping was not read. The ini key names
 //! beyond those the table and the player's file use (taken from DirectInput's DIK_ names) are inferred too. Not
-//! ported: `HighlightObjects`' glow (#339), `Screenshot` and `OpenConsole`.
+//! ported: `Screenshot` and `OpenConsole`. `HighlightObjects`' glow is glow.rs's (#339).
 
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;

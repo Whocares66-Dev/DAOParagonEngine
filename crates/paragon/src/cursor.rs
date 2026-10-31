@@ -1,0 +1,456 @@
+//! The mouse cursor's shapes (#338), the game's own `.cur` files chosen as the exe chooses them, read in the GOG exe:
+//!
+//! - **The load** (`Eclipse::PlatformWin32::LoadCursors` 0x004158C0, from the platform's start-up 0x00416760): 69
+//!   names, each loaded by 0x00415740 from the alias `CURSORS:` (packages/core/data/cursors) with
+//!   `LoadImageW(.., IMAGE_CURSOR, 0, 0, LR_LOADFROMFILE)`, at the file's own size, into a map by name. The install's
+//!   files are 32 x 32, 8 bits a pixel with an AND mask, each with its hotspot.
+//! - **The set** (`PlatformWin32` slot 15, 0x00415490, reached through `GUISystem` slot 0x110, 0x00523960): the name
+//!   given, ".cur" put on, its handle from the map, `SetCursor` only when it differs from the last; nothing while the
+//!   orbit holds the cursor (+0x5A, camera.rs). An empty name is the interface's own cursor, `GUISystem` +0x104, which
+//!   its constructor makes "standard" (0x00524379) and nothing else was found writing.
+//! - **The choice**, each frame (`GameModeExplore` slot 0x70, 0x0070F600, which `GameModeCombat` inherits), over what
+//!   `UpdateCursor` (0x0070F270) left (controls.rs `UnderCursor`):
+//!   1. The middle button held (input 0x10 `CameraPanMode`) with the camera controller's slot 0x44 true
+//!      (`CameraControllerExplore` 0x0076EF50: its +0x20 is 1): "panning" when its slot 0x48 (0x0076EF60: its +0x70,
+//!      +0x74 not both 0x80000000) is true, else "panning1".
+//!   2. The pointer over the interface with no cursor object: "" (the interface's, "standard"), or
+//!      "standard_targeting" while an ability is aimed.
+//!   3. The select button held (input 0x4B `Pre_Selection`, bound to button 0xC at 0x006E6344): "standard_pressed".
+//!   4. An object: 0x0070CDA0's name for it (below).
+//!   5. The ground: "invalid_move" where none was met or it cannot be walked to; else "standard", or
+//!      "standard_pressed" while the pre-move byte (0x00C35E77, the act button's press) is armed.
+//!
+//!   While an ability is aimed (`g_abilityTargeting`) the target_* shapes are chosen instead (0x0070F7F0-0x007100E6).
+//! - **An object's name** (0x0070CDA0): a creature (type byte 6) by the click's kind (0x0070CAD0; with input 0x32
+//!   `ShowSecondaryInteraction` held, the secondary's, 0x0070CC50): 4 "attack" (but "standard" while bit 4 of the
+//!   party's flags, 0x0062FFC0, is set), 3 "converse" (or "examine" with the creature's byte +0xC94), 8 "chest", -1
+//!   "invalid" (unless the creature's +0x4F8), else "standard". A placeable (type byte 10) whose +0x42C (interactive)
+//!   is set: `placeable_interactions` (table 100) at its action (slot 0x100: Action0, or Action1 with input 0x32
+//!   held), column `CursorID`, or `Disabledcursorid` where 0x006A8860 says the controlled creature cannot (only an
+//!   Action0 of 3, Unlock: a placeable not needing its key (+0x5E4) whose lock is under 10000 (+0x5E0) with a creature
+//!   that has ability 4020 HIDDEN_ROGUE, else the key (+0x574's tag) in the creature's backpack, +0xBF0). Anything else
+//!   "standard". Then, but for "standard", "_pressed" is put on while the act button is held (input 0x49
+//!   `Pre_PerformAction`, bound to button 0xD at 0x006E6A38).
+//!
+//! INFERRED (#169): the device of input 0x32 (`ShowSecondaryInteraction`, bound at 0x006E6B6C) taken as Shift; the
+//! party's flags bit 4, the creature's +0xC94 and +0x4F8 taken as clear; 0x0071BEC0 taken as "has the ability" and
+//! 0x007613A0 as "a backpack item of that tag"; the controller's +0x20 == 1 taken as the tactical view and the slot
+//! 0x48 as the middle button's grab being under way (camera.rs); outside the explore and combat modes (a
+//! conversation, a screen, the start menu) "standard". Not ported: the aimed ability's shapes (Paragon aims none yet),
+//! and the other modes' own cursor choices.
+
+use crate::controls::{KIND_ATTACK, KIND_NONE, KIND_TALK, KIND_USE, UnderCursor};
+use crate::scripting::ScriptWorld;
+use bevy::asset::RenderAssetUsages;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow};
+use std::collections::HashMap;
+
+/// The names `LoadCursors` (0x004158C0) loads, in its order (the strings at 0x00AE0218..0x00AE0540).
+const NAMES: [&str; 69] = [
+    "area_transition",
+    "area_transition_pressed",
+    "attack",
+    "attack_pressed",
+    "chest",
+    "chest_pressed",
+    "close",
+    "close_pressed",
+    "converse",
+    "converse_pressed",
+    "destroy",
+    "destroy_pressed",
+    "dialog",
+    "dialog_pressed",
+    "disabled_unlock",
+    "disabled_unlock_pressed",
+    "disarm",
+    "disarm_pressed",
+    "door",
+    "door_pressed",
+    "dragging",
+    "examine",
+    "examine_pressed",
+    "flip_cover",
+    "flip_cover_pressed",
+    "hand",
+    "hand2",
+    "ibeam",
+    "ibeam_pressed",
+    "invalid",
+    "invalid_pressed",
+    "invalid_move",
+    "open",
+    "open_inventory",
+    "open_inventory_pressed",
+    "open_pressed",
+    "panning",
+    "panning1",
+    "panning1_h",
+    "panning1_v",
+    "panning_h",
+    "panning_v",
+    "party_member",
+    "standard",
+    "standard_pressed",
+    "standard_targeting",
+    "standard_targeting_pressed",
+    "target_circle",
+    "target_circle_invalid",
+    "target_circle_pressed",
+    "target_cone",
+    "target_cone_invalid",
+    "target_cone_pressed",
+    "target_creature",
+    "target_creatureLock",
+    "target_creatureLock_pressed",
+    "target_creature_invalid",
+    "target_creature_pressed",
+    "target_inactive",
+    "target_pressed",
+    "topple",
+    "topple_pressed",
+    "trigger_trap",
+    "trigger_trap_pressed",
+    "unlock",
+    "unlock_pressed",
+    "use",
+    "use_pressed",
+    "hidden_cursor",
+];
+
+/// The interface's own cursor (`GUISystem` +0x104, "standard" from its constructor, 0x00524379).
+const STANDARD: &str = "standard";
+
+/// GM_EXPLORE and GM_COMBAT, whose mode chooses the cursor (0x0070F600, `GameModeCombat` inheriting it).
+const GM_EXPLORE: i32 = 0;
+const GM_COMBAT: i32 = 1;
+
+/// HIDDEN_ROGUE: the ability 0x006A8860 asks for (0xFB4) before a lock may be picked.
+const HIDDEN_ROGUE: i32 = 4020;
+/// The lock level under which it may be picked (0x006A8860: +0x5E0 < 10000).
+const LOCK_LIMIT: i32 = 10000;
+/// `placeable_interactions`' Unlock row, the one action 0x006A8860 can refuse.
+const ACTION_UNLOCK: i32 = 3;
+
+/// The loaded cursors by their lower-case names (Windows' file names are not case-sensitive), and the name last set.
+#[derive(Resource, Default)]
+struct Cursors {
+    by_name: HashMap<String, CustomCursorImage>,
+    current: String,
+}
+
+pub struct CursorPlugin;
+
+impl Plugin for CursorPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Cursors>()
+            .add_systems(Startup, load_cursors)
+            .add_systems(
+                PreUpdate,
+                choose
+                    .after(bevy::input::InputSystems)
+                    .after(crate::controls::update_cursor),
+            );
+    }
+}
+
+/// `LoadCursors` (0x004158C0): each name's `.cur` from the install's cursors folder; one that is missing or unreadable is
+/// left out, as `LoadImageW`'s failure leaves a null handle that the set passes over.
+fn load_cursors(
+    game: Option<Res<crate::level::GameDir>>,
+    mut cursors: ResMut<Cursors>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(game) = game else { return };
+    let folder = game.0.join("packages").join("core").join("data").join("cursors");
+    for name in NAMES {
+        let path = folder.join(format!("{name}.cur"));
+        let Some((rgba, size, hotspot)) = std::fs::read(&path).ok().and_then(|b| read_cur(&b)) else {
+            warn!("cursor {} not read", path.display());
+            continue;
+        };
+        let image = Image::new(
+            Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            rgba,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::MAIN_WORLD,
+        );
+        cursors.by_name.insert(
+            name.to_ascii_lowercase(),
+            CustomCursorImage {
+                handle: images.add(image),
+                hotspot,
+                ..default()
+            },
+        );
+    }
+    info!("{} cursors loaded", cursors.by_name.len());
+}
+
+/// A `.cur` file's first image as RGBA, its size and its hotspot: the ICONDIR (type 2, a cursor), its first entry's
+/// hotspot and offset, and there a BITMAPINFOHEADER of 1, 4, 8, 24 or 32 bits a pixel, the height counting the AND mask
+/// below the colours, both bottom-up with rows padded to four bytes. A pixel the mask sets is transparent; a 32-bit
+/// image's own alpha is taken where the mask leaves it. A PNG entry is not read.
+fn read_cur(b: &[u8]) -> Option<(Vec<u8>, (u32, u32), (u16, u16))> {
+    let u16_at = |o: usize| Some(u16::from_le_bytes(b.get(o..o + 2)?.try_into().ok()?));
+    let u32_at = |o: usize| Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?));
+    if u16_at(2)? != 2 || u16_at(4)? == 0 {
+        return None;
+    }
+    let hotspot = (u16_at(10)?, u16_at(12)?);
+    let at = u32_at(18)? as usize;
+    let header = u32_at(at)? as usize;
+    let width = u32_at(at + 4)?;
+    let height = u32_at(at + 8)? / 2;
+    let bits = u32::from(u16_at(at + 14)?);
+    if u32_at(at + 16)? != 0 || width == 0 || height == 0 || width > 256 || height > 256 {
+        return None;
+    }
+    let used = u32_at(at + 32)?;
+    let colours = if bits <= 8 {
+        if used == 0 { 1 << bits } else { used as usize }
+    } else {
+        0
+    };
+    let palette = at + header;
+    let pixels = palette + colours * 4;
+    let stride = (width * bits).div_ceil(32) as usize * 4;
+    let mask_at = pixels + stride * height as usize;
+    let mask_stride = width.div_ceil(32) as usize * 4;
+    let (w, h) = (width as usize, height as usize);
+    let mut rgba = vec![0u8; w * h * 4];
+    for y in 0..h {
+        // Bottom-up: the file's last row is the top.
+        let row = pixels + (h - 1 - y) * stride;
+        let mask_row = mask_at + (h - 1 - y) * mask_stride;
+        for x in 0..w {
+            let bgra = match bits {
+                32 => b.get(row + x * 4..row + x * 4 + 4)?.try_into().ok()?,
+                24 => {
+                    let p = b.get(row + x * 3..row + x * 3 + 3)?;
+                    [p[0], p[1], p[2], 255]
+                }
+                1 | 4 | 8 => {
+                    let bit = x * bits as usize;
+                    let byte = *b.get(row + bit / 8)?;
+                    let shift = 8 - bits as usize - bit % 8;
+                    let index = (usize::from(byte) >> shift) & ((1 << bits) - 1);
+                    let p = b.get(palette + index * 4..palette + index * 4 + 3)?;
+                    [p[0], p[1], p[2], 255]
+                }
+                _ => return None,
+            };
+            let masked = b.get(mask_row + x / 8).is_some_and(|m| m & (0x80 >> (x % 8)) != 0);
+            let alpha = if masked {
+                0
+            } else if bits == 32 && bgra[3] != 0 {
+                bgra[3]
+            } else {
+                255
+            };
+            let o = (y * w + x) * 4;
+            rgba[o..o + 4].copy_from_slice(&[bgra[2], bgra[1], bgra[0], alpha]);
+        }
+    }
+    Some((rgba, (width, height), hotspot))
+}
+
+/// The frame's cursor (0x0070F600) set on the window when it changes (0x00415490 sets it only then too).
+#[allow(clippy::too_many_arguments)]
+fn choose(
+    mut commands: Commands,
+    mut cursors: ResMut<Cursors>,
+    windows: Query<Entity, With<PrimaryWindow>>,
+    under: Res<UnderCursor>,
+    over: Res<crate::hud::PointerOverGui>,
+    buttons: Res<crate::controls::MouseButtons>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    orbit: Res<crate::controls::Orbit>,
+    camera: Option<Res<crate::camera::GameCamera>>,
+    dialogs: Query<&crate::scripting::ScriptObject, With<crate::dialogue::Dialog>>,
+    install: Res<crate::level::Install>,
+    world: Res<ScriptWorld>,
+) {
+    let w = &world.0;
+    let name = if !matches!(w.interface.game_mode, GM_EXPLORE | GM_COMBAT) {
+        STANDARD.to_owned()
+    } else if mouse.pressed(MouseButton::Middle) && camera.as_ref().is_some_and(|c| c.on && c.tactical()) {
+        if camera.as_ref().is_some_and(|c| c.grabbing()) {
+            "panning".to_owned()
+        } else {
+            "panning1".to_owned()
+        }
+    } else if over.over && !matches!(*under, UnderCursor::Object(_)) {
+        STANDARD.to_owned()
+    } else if mouse.pressed(buttons.select) {
+        "standard_pressed".to_owned()
+    } else {
+        match *under {
+            UnderCursor::Object(id) => {
+                let secondary = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+                let dialog = dialogs.iter().any(|o| o.0 == id);
+                let name = object_cursor(w, &install.0, id, secondary, dialog);
+                if name != STANDARD && mouse.pressed(buttons.act) {
+                    format!("{name}_pressed")
+                } else {
+                    name
+                }
+            }
+            UnderCursor::Ground { walkable: true, .. } | UnderCursor::Cursor { walkable: true, .. } => {
+                if orbit.armed() {
+                    "standard_pressed".to_owned()
+                } else {
+                    STANDARD.to_owned()
+                }
+            }
+            _ => "invalid_move".to_owned(),
+        }
+    };
+    if name == cursors.current {
+        return;
+    }
+    let Some(image) = cursors.by_name.get(&name.to_ascii_lowercase()).cloned() else {
+        // A name with no cursor (a table's empty cell): the set passes over a null handle, leaving the last.
+        return;
+    };
+    debug!("cursor {name}");
+    cursors.current = name;
+    for window in &windows {
+        commands
+            .entity(window)
+            .insert(CursorIcon::Custom(CustomCursor::Image(image.clone())));
+    }
+}
+
+/// 0x0070CDA0's name for an object under the cursor: a creature's by the click's kind, an interactive placeable's by its
+/// action's row of `placeable_interactions`, else "standard" (the "_pressed" is the caller's).
+fn object_cursor(
+    w: &paragon_script::World,
+    install: &daolib_sys::Index,
+    id: u32,
+    secondary: bool,
+    has_dialog: bool,
+) -> String {
+    let Some(o) = w.get(id) else {
+        return STANDARD.to_owned();
+    };
+    match o.kind {
+        paragon_script::ObjectType::Creature => {
+            let mut kind = crate::controls::creature_kind(w, id, has_dialog);
+            // The secondary's kind (0x0070CC50; DAOLib dev/GUI.md's table): nothing for a member of the party; otherwise
+            // the primary's (a corpse's use for its body bag).
+            if secondary && kind != KIND_ATTACK && paragon_script::members_in_order(w).contains(&id) {
+                kind = 0;
+            }
+            match kind {
+                KIND_ATTACK => "attack",
+                KIND_TALK => "converse",
+                KIND_USE => "chest",
+                KIND_NONE => "invalid",
+                _ => STANDARD,
+            }
+            .to_owned()
+        }
+        paragon_script::ObjectType::Placeable => {
+            if o.state.get("interactive").copied().unwrap_or(1) == 0 {
+                return STANDARD.to_owned();
+            }
+            let action = crate::interact::placeable_action_of(install, o, u8::from(secondary));
+            let column = if secondary || can_do(w, o, action) {
+                "CursorID"
+            } else {
+                "Disabledcursorid"
+            };
+            install
+                .table_cell("placeable_interactions.gda", action, column)
+                .ok()
+                .and_then(|c| c.text().map(str::to_owned))
+                .unwrap_or_default()
+        }
+        _ => STANDARD.to_owned(),
+    }
+}
+
+/// 0x006A8860 (the controlled creature, the placeable): false only for an Unlock the creature can neither pick (no
+/// key needed, the lock under 10000, HIDDEN_ROGUE known) nor open with the key in its backpack.
+fn can_do(w: &paragon_script::World, placeable: &paragon_script::Object, action: i32) -> bool {
+    if action != ACTION_UNLOCK {
+        return true;
+    }
+    let state = |k: &str| placeable.state.get(k).copied().unwrap_or(0);
+    let controlled = paragon_script::controlled(w);
+    let Some(creature) = w.get(controlled) else {
+        return false;
+    };
+    if state("key_required") == 0 && state("pick_lock_level") < LOCK_LIMIT && creature.abilities.contains(&HIDDEN_ROGUE)
+    {
+        return true;
+    }
+    let Some(key) = placeable.strings.get("key_tag").filter(|k| !k.is_empty()) else {
+        return false;
+    };
+    w.backpack(controlled)
+        .iter()
+        .any(|i| w.get(*i).is_some_and(|i| i.tag.eq_ignore_ascii_case(key)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 2 x 2 8-bit cursor: palette black and white, the top-left pixel masked, hotspot (1, 0).
+    #[test]
+    fn an_eight_bit_cursor_reads_its_mask_hotspot_and_rows_bottom_up() {
+        let mut b = vec![0u8, 0, 2, 0, 1, 0];
+        // The entry: 2 x 2, 0 colours, hotspot 1, 0, size, offset 22.
+        b.extend([2, 2, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 22, 0, 0, 0]);
+        // BITMAPINFOHEADER: 40, 2 wide, 4 high (two of colour), 1 plane, 8 bits, no compression, 2 colours used.
+        let mut header = vec![0u8; 40];
+        header[0] = 40;
+        header[4] = 2;
+        header[8] = 4;
+        header[12] = 1;
+        header[14] = 8;
+        header[32] = 2;
+        b.extend(header);
+        b.extend([0, 0, 0, 0, 255, 255, 255, 0]);
+        // The colours, bottom row first (white, black), then the top (black, white); rows padded to 4 bytes.
+        b.extend([1, 0, 0, 0, 0, 1, 0, 0]);
+        // The mask, bottom row first (none), then the top (the first pixel).
+        b.extend([0, 0, 0, 0, 0x80, 0, 0, 0]);
+        let (rgba, size, hotspot) = read_cur(&b).unwrap();
+        assert_eq!(size, (2, 2));
+        assert_eq!(hotspot, (1, 0));
+        assert_eq!(&rgba[0..4], &[0, 0, 0, 0]);
+        assert_eq!(&rgba[4..8], &[255, 255, 255, 255]);
+        assert_eq!(&rgba[8..12], &[255, 255, 255, 255]);
+        assert_eq!(&rgba[12..16], &[0, 0, 0, 255]);
+    }
+
+    /// The install's own, where this machine has it: every name loads, 32 x 32.
+    #[test]
+    fn the_install_cursors_read() {
+        let game = std::env::var("PARAGON_GAME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
+            });
+        let folder = game.join("packages").join("core").join("data").join("cursors");
+        if !folder.exists() {
+            return;
+        }
+        for name in NAMES {
+            let b = std::fs::read(folder.join(format!("{name}.cur"))).unwrap();
+            let (_, size, _) = read_cur(&b).unwrap_or_else(|| panic!("{name}"));
+            assert_eq!(size, (32, 32), "{name}");
+        }
+    }
+}

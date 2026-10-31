@@ -704,6 +704,8 @@ struct Movie {
     outro_played: bool,
     /// Where the pointer was when the movie was made, until it moves: the movie is not told of it before.
     pointer_held: Option<(f64, f64)>,
+    /// The pointer is over something of the movie that takes the mouse (`gui.over()`, as at a press), this frame.
+    over: bool,
     /// The screen the movie was made for, where two scenes share it (the skills' and the spells', `abilities`): the other's
     /// show closes it and makes it again, as the engine's full-screen switch pops the one and shows the other.
     shown_for: Screen,
@@ -790,6 +792,7 @@ fn spawn_nodes(
             outro_played: false,
             shown_for: Screen::None,
             pointer_held: None,
+            over: false,
         });
     }
 }
@@ -1949,6 +1952,7 @@ fn drive(
     mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
     keyboard: Res<ButtonInput<KeyCode>>,
     mut asked: ResMut<TalkAsked>,
+    mut pointer_over: ResMut<crate::hud::PointerOverGui>,
 ) {
     let Shares {
         tree,
@@ -2422,6 +2426,7 @@ fn drive(
         // that the next click drops off the bar, removing the ability (#278). The manager sends the up to the capture movie
         // (0x00512340, 0x00518A50; inferred: that this is the movie that took the press).
         if live.is_none() {
+            movie.over = false;
             let (x, y) = cursor.unwrap_or(movie.pointer_held.unwrap_or((0.0, 0.0)));
             for &(id, down) in &button_events {
                 let slot = usize::from(id);
@@ -2439,6 +2444,7 @@ fn drive(
         {
             movie.pointer_held = None;
             gui.mouse_move(x, y);
+            movie.over = gui.over();
             for &(id, down) in &button_events {
                 let slot = usize::from(id);
                 if down {
@@ -2522,6 +2528,17 @@ fn drive(
         let own = gui.texture().filter(|_| !shared.0.layers.is_on());
         shared.0.frames.lock().unwrap()[i] = own.map(|texture| (texture, movie.image.id()));
     }
+    // For the cursor's pick (controls.rs `update_cursor`): MouseOverInterface (0x00511420) and GUITargetedPlayer.
+    pointer_over.over = movies.0.iter().any(|m| m.over && m.gui.is_some());
+    pointer_over.targeted_player = tree
+        .0
+        .lock()
+        .unwrap()
+        .written
+        .get("GameModeExplore.GUITargetedPlayer")
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .filter(|&c| c != 0 && c != -1 && c != i64::from(u32::MAX))
+        .and_then(|c| u32::try_from(c).ok());
     if talk_asked.is_some() {
         asked.0 = talk_asked;
     }

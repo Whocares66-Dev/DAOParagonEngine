@@ -1,0 +1,244 @@
+//! The objects' glow (#339): Tab (`HighlightObjects`) lights every object that can be used or talked to, the one
+//! under the cursor glows too, and a detected trap glows red. Read in the GOG exe:
+//!
+//! - **The key** (`Input::RegisterActions` 0x006E30D0): `HighlightObjects`' press sends `EnableObjectGlowMessage`, its
+//!   release `DisableObjectGlowMessage`, both taken in the explore and combat modes. Their handlers
+//!   (`GameModeExplore` 0x0070D6A0, 0x0070D6C0) set or clear the byte 0x00C3525C and call `RefreshObjectGlow`
+//!   (0x0070D2B0), which runs `CCObject::UpdateGlow` (0x006965E0) on every object of the area (its +0x694 list) whose
+//!   slot 0x19C answers true.
+//! - **The hover** (0x0070D170, from the mode's update 0x00712F90 at 0x00713143, after `UpdateCursor`): with no pad
+//!   target selected, the cursor object (+0xCC) when the pointer is not over the interface and it is drawn (+0x23C and
+//!   its model's slot 0x6C): a creature alive, or dead with a lootable body bag (0x006AB100); a placeable whose +0x42C
+//!   is set; else none. 0x0070C040 keeps it in the attribute 0x00C36048 and calls the old one's slot 0x1B4 with 0 and
+//!   the new one's with 1: the mouse-over byte +0x42F and `UpdateGlow` (0x0069A110; a creature's, 0x0069FFF0, passes
+//!   it on to its body bag, +0x790, where the bag's +0x600 is set).
+//! - **The box** (0x00712450): the select button's drag marks the members inside it with +0x430 (0x0070C900).
+//! - **`UpdateGlow`** (0x006965E0): level 0 unless slots 0x19C and 0x1A4 answer true; 2 when the object's slot 0x24
+//!   (a placeable itself, 0x0079AF30; a creature none) has a detected trap (+0x5EC, `SetTrapDetected` 0x0074FBD0);
+//!   else 1 with the key's byte, +0x42F or +0x430 set, or +0x42E (inside an aimed ability's area, 0x00710B90); else 0.
+//!   Its slot 0x1B8 draws it.
+//!   - A placeable: 0x19C is `CCObject` 0x00695640 (+0x238, its slot 28 and +0x428); 0x1A4 (0x0074CA70) its rooms in
+//!     view (+0x6E4 == 1). Drawn (0x0074BD00) at 1 in (70, 70, 170)/255 (0x00C0CBCC), at 2 in (130, 40, 40)/255
+//!     (0x00C0CBD8).
+//!   - A creature: 0x19C (0x006AD200) is 0x00695640, then for a corpse its lootable body bag, else true when
+//!     0x006A7D30, +0x4E8 (hostile), +0x4F8, the game mode not combat (0x005D5E70) or its combat word (+0xC60) not 0;
+//!     0x1A4 true. Drawn (0x006A1B80) at 1 in (130, 40, 40)/255 when +0x4E8 (0x00C0220C), else (120, 100, 50)/255
+//!     (0x00C02218); there is no 2.
+//!   - Anything else: never.
+//! - **The drawing**: the model (the object's +0x154, an `AnimBase`; its slot 0x24, 0x00A5D730 and the wielded parts'
+//!   0x00A67010) gives the colour, with the object's own alpha, to every mesh node (0x005452C0), each setting its
+//!   material's `mml_vTintColor` (`ObjectNodeMesh` 0x0055A970; a channel of 1 or more made 0.98). Level 0 gives black.
+//!   The shaders divide the lit colour by one less the tint's rgb (dao_static.wesl, dao_character.wesl): the glow is
+//!   the object brightened toward its colour, nothing drawn around it.
+//!
+//! Here: the vanilla path's Static and Character materials of the object's meshes, the tint's rgb set and its alpha (the
+//! room's darkness or the fade) kept. INFERRED (#169): +0x238/+0x428 and the slot 28 taken as the object active and
+//! interactive, 0x006A7D30 and +0x4F8 as clear, +0x4E8 as hostile to the controlled creature, the combat word as the
+//! creature's `combat_state`, a bag's +0x600 as its being lootable, +0x23C as the object not hidden. Not ported: the
+//! aimed ability's area (+0x42E; Paragon aims none yet), the enhanced path, and the families with no tint here (trees,
+//! water).
+
+use crate::controls::UnderCursor;
+use crate::render_path::{PathMaterials, Vanilla};
+use crate::scripting::{ScriptObject, ScriptWorld};
+use bevy::prelude::*;
+
+/// `CCPlaceable` slot 0x1B8's colours: level 1 (0x00C0CBCC) and 2 (0x00C0CBD8).
+const PLACEABLE: Vec3 = Vec3::new(70.0 / 255.0, 70.0 / 255.0, 170.0 / 255.0);
+const TRAPPED: Vec3 = Vec3::new(130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0);
+/// `CCCreature` slot 0x1B8's: a hostile one (0x00C0220C), another (0x00C02218).
+const HOSTILE: Vec3 = Vec3::new(130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0);
+const CREATURE: Vec3 = Vec3::new(120.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0);
+
+/// GM_COMBAT (0x005D5E70's 1).
+const GM_COMBAT: i32 = 1;
+
+/// The glow's two globals: the key's byte (0x00C3525C) and the object under the cursor (0x00C36048).
+#[derive(Resource, Default)]
+pub struct ObjectGlow {
+    pub key: bool,
+    pub hover: Option<u32>,
+}
+
+/// An object whose meshes were given a glow colour: the colour, so that black is given back once.
+#[derive(Component)]
+struct Glowing(Vec3);
+
+/// A mesh whose vanilla material was made its own for the glow (a placeable's are shared by key).
+#[derive(Component)]
+struct GlowOwn;
+
+pub struct GlowPlugin;
+
+impl Plugin for GlowPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ObjectGlow>()
+            .add_systems(Update, (highlight_key, hover, draw).chain());
+    }
+}
+
+/// `HighlightObjects`' press and release in the explore and combat modes (0x0070D6A0, 0x0070D6C0).
+fn highlight_key(
+    input: crate::keymap::Inputs,
+    world: Res<ScriptWorld>,
+    mut glow: ResMut<ObjectGlow>,
+    mut held: Local<bool>,
+) {
+    let now = input.held("HighlightObjects");
+    if crate::keymap::in_play(&world.0) {
+        if input.pressed("HighlightObjects") {
+            glow.key = true;
+        } else if *held && !now {
+            glow.key = false;
+        }
+    }
+    *held = now;
+}
+
+/// 0x0070D170: the object under the cursor that glows for it.
+fn hover(
+    under: Res<UnderCursor>,
+    over: Res<crate::hud::PointerOverGui>,
+    world: Res<ScriptWorld>,
+    shown: Query<(&ScriptObject, &Visibility)>,
+    mut glow: ResMut<ObjectGlow>,
+) {
+    let w = &world.0;
+    let drawn = |id: u32| shown.iter().any(|(o, v)| o.0 == id && *v != Visibility::Hidden);
+    let now = match *under {
+        UnderCursor::Object(id) if !over.over && drawn(id) => w.get(id).and_then(|o| match o.kind {
+            paragon_script::ObjectType::Creature => {
+                (!w.creature_dead(id) || paragon_script::lootable_body_bag(w, id).is_some()).then_some(id)
+            }
+            paragon_script::ObjectType::Placeable => interactive(o).then_some(id),
+            _ => None,
+        }),
+        _ => None,
+    };
+    if glow.hover != now {
+        glow.hover = now;
+    }
+}
+
+fn interactive(o: &paragon_script::Object) -> bool {
+    o.active && o.state.get("interactive").copied().unwrap_or(1) != 0
+}
+
+/// `UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives: black for none.
+fn colour_of(
+    w: &paragon_script::World,
+    ground: Option<&crate::ground::Ground>,
+    rooms: &crate::rooms::RoomVisibility,
+    glow: &ObjectGlow,
+    inside: &[u32],
+    id: u32,
+) -> Vec3 {
+    let Some(o) = w.get(id) else { return Vec3::ZERO };
+    let controlled = paragon_script::controlled(w);
+    // The mouse-over byte +0x42F: the hovered object, and a hovered corpse's lootable body bag.
+    let hovered = glow
+        .hover
+        .is_some_and(|h| h == id || (w.creature_dead(h) && paragon_script::lootable_body_bag(w, h) == Some(id)));
+    let lit = glow.key || hovered || inside.contains(&id);
+    match o.kind {
+        paragon_script::ObjectType::Placeable => {
+            if !interactive(o) || !crate::controls::placeable_in_view(w, ground, rooms, id) {
+                Vec3::ZERO
+            } else if o.state.get("trap_detected").copied().unwrap_or(0) != 0 {
+                TRAPPED
+            } else if lit {
+                PLACEABLE
+            } else {
+                Vec3::ZERO
+            }
+        }
+        paragon_script::ObjectType::Creature => {
+            let hostile = paragon_script::hostile_to(w, controlled, id);
+            let can = interactive(o)
+                && if w.creature_dead(id) {
+                    paragon_script::lootable_body_bag(w, id).is_some()
+                } else {
+                    hostile
+                        || w.interface.game_mode != GM_COMBAT
+                        || o.state.get("combat_state").copied().unwrap_or(0) != 0
+                };
+            match (can && lit, hostile) {
+                (false, _) => Vec3::ZERO,
+                (true, true) => HOSTILE,
+                (true, false) => CREATURE,
+            }
+        }
+        _ => Vec3::ZERO,
+    }
+}
+
+/// Each object's glow to its meshes' `mml_vTintColor` rgb (0x0055A970), where it changed or a mesh does not have it yet.
+#[allow(clippy::too_many_arguments)]
+fn draw(
+    mut commands: Commands,
+    glow: Res<ObjectGlow>,
+    drag: Res<crate::controls::DragBox>,
+    world: Res<ScriptWorld>,
+    ground: Option<Res<crate::ground::Ground>>,
+    rooms: Res<crate::rooms::RoomVisibility>,
+    objects: Query<(Entity, &ScriptObject, Option<&Glowing>)>,
+    children: Query<&Children>,
+    mut meshes: Query<(&mut PathMaterials, Has<GlowOwn>)>,
+    mut statics: ResMut<Assets<crate::material::DaoStatic>>,
+    mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
+) {
+    let w = &world.0;
+    for (entity, object, glowing) in &objects {
+        let colour = colour_of(w, ground.as_deref(), &rooms, &glow, drag.inside(), object.0);
+        if colour == Vec3::ZERO && glowing.is_none() {
+            continue;
+        }
+        for part in children.iter_descendants(entity) {
+            let Ok((mut materials, own)) = meshes.get_mut(part) else {
+                continue;
+            };
+            let current = match &materials.vanilla {
+                Vanilla::Static(h) => statics.get(h).map(|m| m.params.tint.truncate()),
+                Vanilla::Character(h) => characters.get(h).map(|m| m.params.tint.truncate()),
+                _ => None,
+            };
+            if current.is_none_or(|c| c == colour) {
+                continue;
+            }
+            if !own {
+                match &materials.vanilla {
+                    Vanilla::Static(h) => {
+                        if let Some(copy) = statics.get(h).cloned() {
+                            materials.vanilla = Vanilla::Static(statics.add(copy));
+                        }
+                    }
+                    Vanilla::Character(h) => {
+                        if let Some(copy) = characters.get(h).cloned() {
+                            materials.vanilla = Vanilla::Character(characters.add(copy));
+                        }
+                    }
+                    _ => {}
+                }
+                commands.entity(part).insert(GlowOwn);
+            }
+            match &materials.vanilla {
+                Vanilla::Static(h) => {
+                    if let Some(mut m) = statics.get_mut(h) {
+                        m.params.tint = colour.extend(m.params.tint.w);
+                    }
+                }
+                Vanilla::Character(h) => {
+                    if let Some(mut m) = characters.get_mut(h) {
+                        m.params.tint = colour.extend(m.params.tint.w);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if colour == Vec3::ZERO {
+            commands.entity(entity).remove::<Glowing>();
+        } else if glowing.is_none_or(|g| g.0 != colour) {
+            commands.entity(entity).insert(Glowing(colour));
+        }
+    }
+}

@@ -22,6 +22,7 @@ mod controls;
 use paragon_convert as convert;
 mod creature_sound;
 mod creature_stamps;
+mod cursor;
 mod cutscene;
 mod dialogue;
 mod dof;
@@ -37,6 +38,7 @@ mod follow;
 mod frame;
 mod gamesound;
 mod gamma;
+mod glow;
 mod grade;
 mod ground;
 #[cfg(feature = "gui")]
@@ -427,7 +429,13 @@ fn main() -> AppExit {
         sky::SkyPlugin,
         doors::DoorsPlugin,
         rooms::RoomsPlugin,
-        (camera::GameCameraPlugin, controls::ControlsPlugin, keymap::KeyMapPlugin),
+        (
+            camera::GameCameraPlugin,
+            controls::ControlsPlugin,
+            keymap::KeyMapPlugin,
+            cursor::CursorPlugin,
+            glow::GlowPlugin,
+        ),
         audio::SoundPlugin,
         gamesound::GameSoundPlugin(game.clone()),
         vfx::VfxPlugin,
