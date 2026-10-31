@@ -283,6 +283,16 @@ pub fn pick(
             taken.0 = true;
             return;
         }
+        // A hostile one (`SelectHostileUnderCursorMessage` 0x00712DE0, bound under the cursor over a hostile, 0x00710120):
+        // each selected member's attack target (its combat data's +4) becomes it, which an AutoTarget ability then uses
+        // (aim.rs). Its primary action sent for each member that 0x00710B60 answers is not read, not ported.
+        if paragon_script::hostile_to(&world.0, hero, object) {
+            for member in paragon_script::selection(&world.0) {
+                if let Some(o) = world.0.get_mut(member) {
+                    o.creature.attack_target = Some(object);
+                }
+            }
+        }
         selected.0 = Some(object);
         taken.0 = true;
         info!("selected {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
