@@ -3,7 +3,10 @@
 //! "The sun, [2] and [3]") and DAOElgaraShaders dev/NOTES.md ("What lights a figure"):
 //!
 //! - **Who chooses.** `ChooseForMoving` (0x00464560, ID 2694) runs for each moving object's mesh node, once a
-//!   frame (its state's +0x218 against the manager's frame count +0xD8). It takes the node's bounding sphere
+//!   frame (its state's +0x218 against the manager's frame count +0xD8), of those the camera sees: the scene's
+//!   pass (0x00467050) resolves the camera's visibility (`Umbra::Camera::resolveVisibility`), then 0x0045BDB0
+//!   calls `ChooseLightsOf` (0x004654E0) for each renderable of the list that gave it (0x0045BE65) and draws
+//!   that list. A mesh hidden or out of view keeps its held lights unchanged until it is seen again. It takes the node's bounding sphere
 //!   (0x00462520: the renderable's slot +0x70, the centre at +0x10 and the radius at +0x20) and its room (slot
 //!   +0x6C), and chooses through `LightList::ChooseFor` (0x00463E40, ID 2691): the figures' static lights
 //!   (+0x6C, the rooms' `_lc` lamps of affect domain 1) into group +0x10, three at most; the figures' dynamic
@@ -56,7 +59,15 @@ pub struct FigureLightPlugin;
 
 impl Plugin for FigureLightPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, light_figures.after(TransformSystems::Propagate));
+        // After the cameras' culling and before the lights' (which marks visible what only a shadow sees): the meshes
+        // a camera draws this frame, as the engine's visible list.
+        app.add_systems(
+            PostUpdate,
+            light_figures
+                .after(TransformSystems::Propagate)
+                .after(bevy::camera::visibility::VisibilitySystems::CheckVisibility)
+                .before(bevy::light::SimulationLightSystems::CheckLightVisibility),
+        );
     }
 }
 
@@ -254,6 +265,7 @@ fn light_figures(
         Option<&MeshMaterial3d<DaoCharacter>>,
         &GlobalTransform,
         &Aabb,
+        &ViewVisibility,
         Option<&mut FigureLit>,
     )>,
     mut materials: ResMut<Assets<DaoCharacter>>,
@@ -265,10 +277,14 @@ fn light_figures(
     let ground = crate::ground::current();
     let to_level = root.affine().inverse();
     let mut places: HashMap<Entity, Place> = HashMap::default();
-    for (entity, path, bound, global, aabb, lit) in &mut meshes {
+    for (entity, path, bound, global, aabb, seen, lit) in &mut meshes {
         let Vanilla::Character(vanilla) = &path.vanilla else {
             continue;
         };
+        // Only what a camera draws this frame (0x0045BE65).
+        if !seen.get() {
+            continue;
+        }
         // The figure the mesh is a part of: the creature under the level's root.
         let Some(figure) = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent))
             .find(|e| figures.contains(*e))
