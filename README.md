@@ -1,24 +1,13 @@
 # DAOParagonEngine
 
-Dragon Age: Origins reimplemented on [Bevy](https://bevyengine.org): 64-bit, a modern renderer, the game's own files read from your install. Parity with the game comes first, improvement after. Early days: today it draws a level from the game's files. `dev/FEASIBILITY.md` is the study and the roadmap.
+Dragon Age: Origins reimplemented on [Bevy](https://bevyengine.org): 64-bit, a modern renderer, and the game's own files read from your install. The aim is a game that plays as the original does, then improves on it everywhere it can.
 
-## Building
+Today it starts at the game's own menu, makes a hero through character creation, loads the original's saved games, and plays areas, conversations, cutscenes and fights with the game's own interface, music and voices. Much of it is still incomplete or not quite right; the work is to reverse engineer each part of the original engine in full and rebuild it.
 
-Windows, Visual Studio 2022 with the C++ tools, vcpkg at `C:\vcpkg` (or `VCPKG_ROOT`), rustup, and a checkout of [DAOLib](../DAOLib) beside this one (or `DAOLIB_DIR`), whose core reads the game's formats.
+You need your own copy of Dragon Age: Origins. Paragon reads it from where it is installed; none of the game's files are part of this project.
 
-```powershell
-.\tools\build.ps1 run -p paragon -- lak303d    # the Circle tower; WASD, QE, right mouse to look
-.\tools\check.ps1                              # format, lint and test, as before a merge
-```
-
-The game is read from GOG's install unless `PARAGON_GAME` names another. No file of the game is in this repository.
-
-The first native configure downloads a checksum-pinned PhysX 5.9.1 source archive. Its CPU geometry, cooking and BVH queries are linked statically for collision, static/animated-body picking, camera obstruction and near fading; CUDA and an NVIDIA GPU are not required. `dev/PHYSX.md` records the migration's current scope and remaining work.
-
-Movement uses the SDK capsule controller by default (`PARAGON_CONTROLLER=physx`). `PARAGON_CONTROLLER=dao` selects the previous DAO-compatible Rust controller for comparison. The SDK source remains unmodified; game-specific displacement, masks and dimensions are supplied by the engine.
+Building needs Windows, Visual Studio 2022 with its C++ tools, vcpkg and Rust, and a checkout of [DAOLib](https://github.com/Whocares66-Dev/DAOLib), whose core reads the game's formats.
 
 ## Licence
 
-GPL-3.0-or-later (`LICENSE`), as DAOLib's core, which Paragon links, is.
-
-Paragon links [FFmpeg](https://ffmpeg.org) (LGPL-2.1-or-later, built with the Bink demuxer and decoders alone) to play the game's Bink movies, and DirectXTex and Ruffle; `THIRD-PARTY-NOTICES.md` gives each one's licence, version and source, and `licenses/` the LGPL text.
+GPL-3.0-or-later, as DAOLib's core, which Paragon links, is. Paragon also uses FFmpeg (LGPL-2.1-or-later) for the game's movies, PhysX, DirectXTex and Ruffle; the third-party notices give each one's licence, version and source.
