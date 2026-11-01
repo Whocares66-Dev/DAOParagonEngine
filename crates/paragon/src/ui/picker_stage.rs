@@ -485,7 +485,7 @@ fn animate(
                 .0
                 .table_number("anim_base.gda", animation, "Type")
                 .is_ok_and(|t| t as i32 & 1 != 0);
-            handles.push(clips.add(crate::creature::anim::bevy_clip(&clip, &rest.0).0));
+            handles.push(clips.add(crate::creature::anim::bevy_clip(&clip, &rest.0)));
             rows.push((animation, clip.length, repeat));
         };
         add(1, install.0.anim_clip(look.appearance, look.gender, 1));

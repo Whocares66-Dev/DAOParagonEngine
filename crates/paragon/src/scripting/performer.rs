@@ -1537,7 +1537,7 @@ pub(super) fn load_row(
         .or_else(|| install.anim_clip(tree.appearance, tree.gender, row))?;
     let clip = crate::creature::anim::read_clip(install, &file).ok()?;
     let mut animations = graphs.get_mut(&graph.0)?;
-    let (mut made, _) = crate::creature::anim::bevy_clip(&clip, &rest.0);
+    let mut made = crate::creature::anim::bevy_clip(&clip, &rest.0);
     crate::audio::creature_sound::add_events(install, &file, &mut made);
     let root = animations.root;
     let node = animations.add_clip(clip_assets.add(made), 1.0, root);

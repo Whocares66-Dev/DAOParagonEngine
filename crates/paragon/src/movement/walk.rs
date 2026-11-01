@@ -577,9 +577,39 @@ fn walk(
             } else {
                 1.0
             };
+            // The run's lean into a turn (creature/lean.rs; 0x00A6A9A0, 0x00A6B7A0): while running forward, out of combat
+            // and unstrafed, at the run's speed, its weights `runf` 1 - |lean| and the lean's side |lean|, under the run's
+            // own weight (the tree's `Run` over them: inferred, #169); not turning, the controller reset. The walk is
+            // weighed by 1 - |lean| too.
+            let heading = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
+            // Out of combat: its run is its exploring stance's (a creature with no commands has no combat).
+            let exploring =
+                performer.is_none_or(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) == walker.run);
+            let leaning = run && exploring && walker.run_lean.is_some() && walker.speed >= walker.run_speed - 1e-6;
+            if leaning {
+                walker.lean.update(dt, heading);
+            } else {
+                walker.lean.reset();
+            }
+            let (straight, left, right) = walker.lean.weights();
+            if let Some((left_node, right_node)) = walker.run_lean {
+                for (node, weight) in [(left_node, left), (right_node, right)] {
+                    if walking && leaning && weight > 0.0 {
+                        if !player.is_playing_animation(node) {
+                            player.play(node).repeat();
+                        }
+                        if let Some(active) = player.animation_mut(node) {
+                            active.set_speed(rate);
+                            active.set_weight(weight * run_weight);
+                        }
+                    } else if player.is_playing_animation(node) {
+                        player.stop(node);
+                    }
+                }
+            }
             for (node, weight) in [
-                (walker.walk, if blended { 1.0 - run_weight } else { 1.0 }),
-                (walker.run, run_weight),
+                (walker.walk, (if blended { 1.0 - run_weight } else { 1.0 }) * straight),
+                (walker.run, run_weight * straight),
             ] {
                 let Some(node) = node else { continue };
                 let wanted = walking && (Some(node) == cycle || blended);
@@ -589,7 +619,7 @@ fn walk(
                     }
                     if let Some(active) = player.animation_mut(node) {
                         active.set_speed(rate);
-                        if blended {
+                        if blended || straight < 1.0 {
                             active.set_weight(weight);
                         }
                     }

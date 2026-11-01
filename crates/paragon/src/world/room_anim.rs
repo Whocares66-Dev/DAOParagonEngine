@@ -142,7 +142,7 @@ fn start_room_animations(
         let Ok(clip) = crate::creature::anim::read_clip(&install.0, &animation.clip) else {
             continue;
         };
-        let (made, _) = crate::creature::anim::bevy_clip(&clip, &animation.rest);
+        let made = crate::creature::anim::bevy_clip(&clip, &animation.rest);
         let mut graph = AnimationGraph::new();
         let node = graph.add_clip(clips.add(made), 1.0, graph.root);
         let mut player = AnimationPlayer::default();

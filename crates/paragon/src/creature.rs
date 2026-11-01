@@ -5,6 +5,7 @@ pub(crate) mod anim;
 pub(crate) mod character;
 pub(crate) mod face;
 pub(crate) mod figure;
+pub(crate) mod lean;
 pub(crate) mod lookat;
 pub(crate) mod model_lod;
 pub(crate) mod tilt;

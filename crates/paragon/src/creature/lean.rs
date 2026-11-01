@@ -1,0 +1,131 @@
+//! The run's lean into a turn (#353; `LeanController`, read for #351: its update 0x00A6DEE0, its decay 0x00A6DDC0,
+//! and the movement controller's weights 0x00A6B7A0 → 0x00A69BD0).
+//!
+//! Each frame of a run forward out of combat with no strafe (the movement controller, 0x00A6A9A0), the lean follows the
+//! turn: the angle between last frame's heading and this one's over the frame's time, a full lean at 90 degrees a
+//! second, signed by the turn's side (a left turn negative). It moves toward that at a rate that grows by half each
+//! frame, up to 0.002 a millisecond, or up to 0.05 when the turn reverses; when the heading holds it decays to 0 the
+//! same way. The run's `runleanl` takes the negative lean, `runleanr` the positive, and `runf` (and `walkf`) the rest,
+//! 1 - |lean|. Turning stopped, the controller is reset (0x00A6E200).
+
+use bevy::math::Vec2;
+
+/// A full lean at a turn of 90 degrees a second (0x00B59BF0, pi / 2).
+const FULL_TURN: f32 = std::f32::consts::FRAC_PI_2;
+/// The rate's caps, per millisecond: toward the turn (0x00B0FC00) and on a reversal or a decay (0x00AF70B0).
+const RATE_CAP: f32 = 0.002;
+const RATE_CAP_REVERSE: f32 = 0.05;
+/// The rate's growth a frame (0x00B03BE8).
+const GROWTH: f32 = 1.5;
+
+/// The lean of one creature: its last heading, the lean and the rate it moves at.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lean {
+    heading: Option<Vec2>,
+    pub value: f32,
+    rate: f32,
+}
+
+impl Lean {
+    /// The controller's update (0x00A6DEE0) with the frame's time in seconds and the creature's heading (a unit vector
+    /// in the ground's plane); with no turn this frame, its decay (0x00A6DDC0). Returns the lean.
+    pub fn update(&mut self, dt: f32, heading: Vec2) -> f32 {
+        let Some(prev) = self.heading.replace(heading) else {
+            return self.value;
+        };
+        let angle = prev.dot(heading).clamp(-1.0, 1.0).acos();
+        // No turn this frame (the angle in thousandths rounds to 0): the decay.
+        if (angle * 1000.0).round() == 0.0 {
+            return self.decay(dt);
+        }
+        let mut target = (angle / (FULL_TURN * dt.max(1e-6))).clamp(0.0, 1.0);
+        // The z of prev x cur: positive is a turn to the left, a negative lean.
+        if prev.perp_dot(heading) > 0.0 {
+            target = -target;
+        }
+        if target == self.value {
+            self.rate = 0.0;
+            return self.value;
+        }
+        let ms = dt * 1000.0;
+        self.rate = if self.rate == 0.0 {
+            dt
+        } else if self.value * target < 0.0 {
+            (self.rate * GROWTH).max(ms * RATE_CAP_REVERSE)
+        } else {
+            (self.rate * GROWTH).min(ms * RATE_CAP)
+        };
+        self.value += (target - self.value).clamp(-self.rate, self.rate);
+        self.value
+    }
+
+    /// The decay toward 0 (0x00A6DDC0).
+    fn decay(&mut self, dt: f32) -> f32 {
+        if self.value == 0.0 {
+            return 0.0;
+        }
+        let ms = dt * 1000.0;
+        self.rate = if self.rate == 0.0 {
+            dt
+        } else {
+            (self.rate * GROWTH).min(ms * RATE_CAP_REVERSE)
+        };
+        self.value -= self.value.clamp(-self.rate, self.rate);
+        self.value
+    }
+
+    /// Turning stopped: the controller reset (0x00A6E200).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The run's three weights from the lean: `runf`, `runleanl`, `runleanr` (0x00A69BD0).
+    pub fn weights(&self) -> (f32, f32, f32) {
+        (1.0 - self.value.abs(), (-self.value).max(0.0), self.value.max(0.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A heading turned by `degrees` from +y, anticlockwise (to the left) positive.
+    fn heading(degrees: f32) -> Vec2 {
+        let a = degrees.to_radians();
+        Vec2::new(-a.sin(), a.cos())
+    }
+
+    #[test]
+    fn a_left_turn_leans_left_and_a_straight_run_decays() {
+        let mut lean = Lean::default();
+        let dt = 1.0 / 60.0;
+        lean.update(dt, heading(0.0));
+        // 90 degrees a second to the left: the target is a full lean, negative.
+        let mut a = 0.0;
+        for _ in 0..120 {
+            a += 90.0 * dt;
+            lean.update(dt, heading(a));
+        }
+        assert!(lean.value < -0.9, "{}", lean.value);
+        let (runf, left, right) = lean.weights();
+        assert!(left > 0.9 && right == 0.0 && runf < 0.1);
+        // Straight again: back to 0.
+        for _ in 0..120 {
+            lean.update(dt, heading(a));
+        }
+        assert_eq!(lean.value, 0.0);
+    }
+
+    #[test]
+    fn a_right_turn_leans_right_by_half_at_45_degrees_a_second() {
+        let mut lean = Lean::default();
+        let dt = 1.0 / 60.0;
+        lean.update(dt, heading(0.0));
+        let mut a = 0.0;
+        for _ in 0..240 {
+            a -= 45.0 * dt;
+            lean.update(dt, heading(a));
+        }
+        assert!((lean.value - 0.5).abs() < 0.02, "{}", lean.value);
+    }
+}

@@ -1345,7 +1345,7 @@ fn prepare(
                 let clip = crate::creature::anim::read_clip(&install.0, &file);
                 match clip {
                     Ok(clip) => {
-                        let handle = clip_assets.add(crate::creature::anim::bevy_clip_travelling(&clip, &rest.0));
+                        let handle = clip_assets.add(crate::creature::anim::bevy_clip(&clip, &rest.0));
                         let overlay = clip.additive || file.to_ascii_lowercase().contains("_o.");
                         // An overlay's keys are deltas (an eye's jitter is a few degrees about the rest, its
                         // first key the identity): they go on an additive node over what the rest plays, not

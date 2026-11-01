@@ -146,6 +146,10 @@ pub struct Walker {
     pub run: Option<AnimationNodeIndex>,
     pub run_speed: f32,
     pub run_clip_speed: f32,
+    /// Its run's lean clips, left and right (anim_base rows 66 runleanl and 65 runleanr), where its trees have both,
+    /// and its lean into a turn (creature/lean.rs).
+    pub run_lean: Option<(AnimationNodeIndex, AnimationNodeIndex)>,
+    pub lean: crate::creature::lean::Lean,
     pub running: bool,
     pub speed: f32,
     pub facing: f32,
@@ -178,6 +182,8 @@ impl Walker {
         self.run = figure.run;
         self.run_speed = figure.run_speed;
         self.run_clip_speed = figure.run_clip_speed;
+        self.run_lean = figure.run_lean;
+        self.lean.reset();
         self.start = None;
     }
 }
@@ -4457,7 +4463,7 @@ impl Drawing<'_, '_, '_, '_> {
                         daolib_sys::profile::on_pool(|| {
                             let mut c = {
                                 let _phase = daolib_sys::profile::phase("anim::bevy_clip");
-                                crate::creature::anim::bevy_clip(&clip, &rest).0
+                                crate::creature::anim::bevy_clip(&clip, &rest)
                             };
                             let _phase = daolib_sys::profile::phase("creature_sound::add_events");
                             crate::audio::creature_sound::add_events(&install, &name, &mut c);
@@ -4587,6 +4593,15 @@ impl Drawing<'_, '_, '_, '_> {
             chosen.push(r);
             chosen.len() - 1
         });
+        // The run's lean clips (0x00A6A9A0 asks the trees for anims 66 and 65).
+        let lean_at = match (clip_of(66).and_then(&mut make), clip_of(65).and_then(&mut make)) {
+            (Some(left), Some(right)) => {
+                chosen.push(left);
+                chosen.push(right);
+                Some((chosen.len() - 2, chosen.len() - 1))
+            }
+            _ => None,
+        };
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
         let (graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
         let mut draw =
@@ -4684,6 +4699,7 @@ impl Drawing<'_, '_, '_, '_> {
                 run: run_at.map(|i| nodes[i]),
                 run_speed,
                 run_clip_speed,
+                run_lean: lean_at.map(|(l, r)| (nodes[l], nodes[r])),
                 facing: placed.turn.to_euler(EulerRot::ZYX).0,
                 ..Walker::default()
             },
@@ -6352,7 +6368,7 @@ pub fn spawn_character(
     let mut animated = false;
     match walk {
         Ok(clip) => {
-            let (mut bevy_clip, _) = crate::creature::anim::bevy_clip(&clip, &built.rest);
+            let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &walk_file, &mut bevy_clip);
             state.walk = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
             animated = true;
@@ -6365,7 +6381,7 @@ pub fn spawn_character(
         Err(e) => warn!("{walk_file}: {e}"),
     }
     if let Some(clip) = &pause {
-        let (mut bevy_clip, _) = crate::creature::anim::bevy_clip(clip, &built.rest);
+        let mut bevy_clip = crate::creature::anim::bevy_clip(clip, &built.rest);
         if let Some(f) = &pause_file {
             crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
         }
@@ -6408,7 +6424,7 @@ pub fn spawn_character(
                 .as_ref()
                 .and_then(|f| crate::creature::anim::read_clip(&install.0, f).ok());
             if let Some(clip) = clip {
-                let (mut bevy_clip, _) = crate::creature::anim::bevy_clip(&clip, &built.rest);
+                let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
                 if let Some(f) = &file {
                     crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
                 }
@@ -6423,7 +6439,7 @@ pub fn spawn_character(
             continue;
         };
         if let Ok(clip) = crate::creature::anim::read_clip(&install.0, &file) {
-            let (mut bevy_clip, _) = crate::creature::anim::bevy_clip(&clip, &built.rest);
+            let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             own_clips.insert(
                 row,
@@ -6442,7 +6458,7 @@ pub fn spawn_character(
             continue;
         };
         if let Ok(clip) = crate::creature::anim::read_clip(&install.0, &file) {
-            let (mut bevy_clip, _) = crate::creature::anim::bevy_clip(&clip, &built.rest);
+            let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             own_clips.insert(
                 row,
@@ -6460,7 +6476,7 @@ pub fn spawn_character(
             .as_ref()
             .and_then(|f| crate::creature::anim::read_clip(&install.0, f).ok());
         if let Some(clip) = clip {
-            let (mut bevy_clip, _) = crate::creature::anim::bevy_clip(&clip, &built.rest);
+            let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             if let Some(f) = &transition {
                 crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
             }
@@ -6481,7 +6497,7 @@ pub fn spawn_character(
             .and_then(|style| install.0.anim_clip_in_tree(style, id))
             .or_else(|| install.0.anim_clip_combat(appearance, built.gender, id))?;
         let clip = crate::creature::anim::read_clip(&install.0, &file).ok()?;
-        let (mut bevy_clip, _) = crate::creature::anim::bevy_clip(&clip, &built.rest);
+        let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
         crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
         Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root))
     };
@@ -6494,13 +6510,23 @@ pub fn spawn_character(
         .as_ref()
         .and_then(|f| crate::creature::anim::read_clip(&install.0, f).ok())
     {
-        let (mut bevy_clip, _) = crate::creature::anim::bevy_clip(&clip, &built.rest);
+        let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
         if let Some(f) = &run_file {
             crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
         }
         run_length = clip.length;
         state.run = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
     }
+    // The run's lean clips (anim_base 66 runleanl, 65 runleanr), where its trees have both.
+    let mut lean_node = |row: i32| -> Option<AnimationNodeIndex> {
+        let file = built
+            .appearance
+            .and_then(|a| install.0.anim_clip(a, built.gender, row))?;
+        let clip = crate::creature::anim::read_clip(&install.0, &file).ok()?;
+        let bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+        Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root))
+    };
+    state.run_lean = lean_node(66).zip(lean_node(65));
     if animated {
         commands.entity(walker).insert(walker_clips(
             graphs.add(graph),

@@ -8,15 +8,10 @@
 //! clip's god_rotation replacing the model's turned GOD as any rotation channel replaces its
 //! node's rotation). A rotation key is the node's rotation outright.
 //!
-//! Root motion: a clip's root carries the creature forward as it plays, while
-//! Paragon moves the creature itself along its path, so the root's travel in the
-//! ground's plane is taken out of the curve and kept as the clip's speed (metres
-//! a second), at which the creature is then moved: the feet keep to the ground.
-//! (The game's own speeds, apr_base.gda's Game_WalkSpeed against Anim_WalkSpeed,
-//! are lib-agent's lead, not yet read in the exe.) A cutscene's clips keep their root's travel
-//! (`bevy_clip_travelling`): there the clip carries the figure from where its track puts it (a
-//! templar thrown back, Jowan running off; inferred, how the cutscene player composes the two is
-//! not read).
+//! Root motion: a clip's channels are bound to the model's nodes by name and played as they are, the root's
+//! with them (`ModelAnimation::BindTracks` 0x008164C0, read for #353): nothing of its travel is taken out. A
+//! walk or run loop's root does not travel (the creature is moved at apr_base's Game_*Speed, the loop played
+//! at speed / Anim_*Speed); a start, stop or turn moves the creature by its `.gad`'s gob channels (#353).
 
 use bevy::animation::{AnimationTargetId, animated_field};
 use bevy::platform::collections::HashMap;
@@ -40,9 +35,6 @@ pub fn read_clip(install: &daolib_sys::Index, name: &str) -> daolib_sys::Result<
     }
     made
 }
-
-/// The node the clips' root motion is on.
-const ROOT: &str = "root";
 
 /// A clip's node's target, the same for the clip's channel and the model's node of that name.
 pub fn target_of(node: &str) -> AnimationTargetId {
@@ -69,21 +61,13 @@ pub fn rest_key(clip: &Clip, rest: &HashMap<String, Vec3>) -> String {
     format!("{:016x}/{count}", hasher.finish())
 }
 
-/// A game clip as a Bevy one for a model whose nodes rest at `rest` (their translations, by name in
-/// lower case), and its root's speed over the ground (metres a second; 0 for a clip that doesn't
-/// travel).
-pub fn bevy_clip(clip: &Clip, rest: &HashMap<String, Vec3>) -> (AnimationClip, f32) {
-    clip_of(clip, rest, false)
+/// A game clip as a Bevy one for a model whose nodes rest at `rest` (their translations, by name in lower case).
+pub fn bevy_clip(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
+    clip_of(clip, rest)
 }
 
-/// A game clip as a Bevy one with its root's travel kept (a cutscene's).
-pub fn bevy_clip_travelling(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
-    clip_of(clip, rest, true).0
-}
-
-fn clip_of(clip: &Clip, rest: &HashMap<String, Vec3>, travelling: bool) -> (AnimationClip, f32) {
+fn clip_of(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
     let mut out = AnimationClip::default();
-    let mut speed = 0.0;
     for channel in &clip.channels {
         if channel.keys.is_empty() {
             continue;
@@ -106,21 +90,10 @@ fn clip_of(clip: &Clip, rest: &HashMap<String, Vec3>, travelling: bool) -> (Anim
             }
         } else if channel.what == "translation" {
             let base = rest.get(&channel.node).copied().unwrap_or(Vec3::ZERO);
-            let mut points: Vec<(f32, Vec3)> = keys
+            let points: Vec<(f32, Vec3)> = keys
                 .iter()
                 .map(|(t, v)| (*t, base + Vec3::new(v[0], v[1], v[2])))
                 .collect();
-            if channel.node == ROOT && !travelling {
-                let (first, last) = (points[0], points[points.len() - 1]);
-                let travel = (last.1 - first.1).truncate();
-                let span = (last.0 - first.0).max(1e-3);
-                speed = travel.length() / span;
-                // Taken out as the clip goes: the root stays over its first place in the plane.
-                for (t, p) in &mut points {
-                    let along = travel * ((*t - first.0) / span);
-                    *p -= along.extend(0.0);
-                }
-            }
             if let Ok(curve) = UnevenSampleAutoCurve::new(points) {
                 out.add_curve_to_target(
                     target,
@@ -129,7 +102,7 @@ fn clip_of(clip: &Clip, rest: &HashMap<String, Vec3>, travelling: bool) -> (Anim
             }
         }
     }
-    (out, speed)
+    out
 }
 
 #[cfg(test)]
@@ -171,10 +144,6 @@ mod tests {
         let mut other = rest(Vec3::splat(9.0), Vec3::Y, Vec3::Z);
         other.insert("not_in_the_clip".into(), Vec3::ONE);
         assert_eq!(rest_key(&clip, &base), rest_key(&clip, &other));
-        assert_eq!(
-            bevy_clip(&clip, &base).1.to_bits(),
-            bevy_clip(&clip, &other).1.to_bits()
-        );
         // One it translates does.
         assert_ne!(
             rest_key(&clip, &base),

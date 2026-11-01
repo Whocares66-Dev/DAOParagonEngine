@@ -89,7 +89,7 @@ fn clip_of(
     };
     let file = install.anim_clip_in_tree(&tree, animation)?;
     let clip = crate::creature::anim::read_clip(install, &file).ok()?;
-    let mut made = crate::creature::anim::bevy_clip(&clip, rest).0;
+    let mut made = crate::creature::anim::bevy_clip(&clip, rest);
     if sounds {
         crate::audio::creature_sound::add_placeable_events(install, &file, &mut made);
     }
