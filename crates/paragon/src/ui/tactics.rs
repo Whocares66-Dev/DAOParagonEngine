@@ -511,7 +511,11 @@ pub fn hook_message(
                 return true;
             };
             if slot < t.custom.len() {
-                t.custom[slot] = t.entries.clone();
+                let rows = &mut t.custom[slot];
+                rows.resize(t.entries.len(), Tactic::default());
+                for (to, from) in rows.iter_mut().zip(&t.entries) {
+                    copy_preset_fields(from, to);
+                }
                 t.preset_index = slot as u8;
                 t.preset_type = 1;
                 t.dirty = false;
@@ -534,9 +538,10 @@ pub fn hook_message(
                 t.entries.iter_mut().for_each(Tactic::reset);
             } else if let Some(rows) = usize::try_from(index).ok().and_then(|i| t.custom.get(i)).cloned() {
                 t.enabled = true;
-                // The slot's rows over the list's, which keeps its length (SetNumTactics resizes both).
+                // The slot's rows over the list's, which keeps its length (SetNumTactics resizes both); a row past the
+                // slot's end takes a default row's fields (inferred: the reading doesn't say).
                 for (i, e) in t.entries.iter_mut().enumerate() {
-                    *e = rows.get(i).cloned().unwrap_or_default();
+                    copy_preset_fields(rows.get(i).unwrap_or(&Tactic::default()), e);
                 }
                 t.preset_index = index as u8;
                 t.preset_type = 1;
@@ -546,6 +551,18 @@ pub fn hook_message(
     }
     tree.tactics_written = Some(at);
     true
+}
+
+/// The preset copy (0x007AE160): Command, CommandParam, Condition, ConditionID, Enabled, Target and TargetID, as raw
+/// words with no notification; a row's item (`command_item`, its tag and resref) is left as it was.
+fn copy_preset_fields(from: &Tactic, to: &mut Tactic) {
+    to.command = from.command;
+    to.param = from.param;
+    to.condition = from.condition;
+    to.condition_object = from.condition_object;
+    to.enabled = from.enabled;
+    to.target_type = from.target_type;
+    to.target_object = from.target_object;
 }
 
 /// The rows the interface changed put into the script world (the screen's writes are the creature's own attributes, so
