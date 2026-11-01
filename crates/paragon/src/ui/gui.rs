@@ -3123,6 +3123,28 @@ fn screen_message(
                 None => debug!("gui: no screen {args} yet"),
             }
         }
+        // Tab and Shift+Tab in a menu: the next or previous of the ring, only while exactly one full-screen GUI is up (the
+        // stack +0x1E8..+0x1EC holds one id, 0x006118AC), shown as SetFullScreenGUI shows it (ShowOnlyFullScreen
+        // 0x00611740); a screen not in the ring does not cycle.
+        "CycleFullScreenGUIRightMessage" | "CycleFullScreenGUILeftMessage" => {
+            let next = {
+                let t = tree.0.lock().unwrap();
+                t.pushed
+                    .is_empty()
+                    .then(|| t.screen.cycled(name.contains("Right")))
+                    .flatten()
+            };
+            if let Some(next) = next {
+                return screen_message(
+                    &format!("SetFullScreenGUI {}", next.name()),
+                    tree,
+                    world,
+                    install,
+                    cache,
+                    talks,
+                );
+            }
+        }
         // A screen over the one up (the Escape menu's Save Game and Load Game), and a hide of one by its name.
         "GameModeController.PushGUIScreen" | "PushGUIScreenMessage" => {
             let mut tree = tree.0.lock().unwrap();
@@ -3549,6 +3571,14 @@ fn screen_keys(
                     out.push(format!("GUI.ToggleFullScreenGUI {scene}"));
                 }
             }
+            KeyMessage::CycleScreen(right) => out.push(
+                if right {
+                    "CycleFullScreenGUIRightMessage"
+                } else {
+                    "CycleFullScreenGUILeftMessage"
+                }
+                .into(),
+            ),
             KeyMessage::ToggleMainInterface => out.push("ToggleMainInterfaceMessage".into()),
             KeyMessage::QuickLoad if playing => out.push("LoadGameMessage -1 2".into()),
             KeyMessage::QuickSave if playing => quicksave.0 = true,

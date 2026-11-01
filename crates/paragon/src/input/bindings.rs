@@ -304,6 +304,8 @@ pub enum KeyMessage {
     UserTogglePause,
     /// `ToggleFullScreenGUIMessage <screen>`: the screen's name.
     ToggleScreen(&'static str),
+    /// `CycleFullScreenGUIRightMessage` (true) or `...LeftMessage` (false): the next or previous menu of the ring.
+    CycleScreen(bool),
     PerformPrimaryActionUnderCursor,
     PerformSecondaryActionUnderCursor,
     /// `SaveGameMessage -1 2`.
@@ -356,6 +358,8 @@ impl KeyMessage {
             ("CameraZoomOutMessage", []) => Self::CameraZoomOut,
             ("UserTogglePauseMessage", []) => Self::UserTogglePause,
             ("ToggleFullScreenGUIMessage", [screen]) => Self::ToggleScreen(screen),
+            ("CycleFullScreenGUIRightMessage", []) => Self::CycleScreen(true),
+            ("CycleFullScreenGUILeftMessage", []) => Self::CycleScreen(false),
             ("PerformPrimaryActionOnTargetUnderCursorMessage", []) => Self::PerformPrimaryActionUnderCursor,
             ("PerformSecondaryActionOnTargetUnderCursorMessage", []) => Self::PerformSecondaryActionUnderCursor,
             ("SaveGameMessage", ["-1", "2"]) => Self::QuickSave,

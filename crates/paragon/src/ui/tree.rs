@@ -86,7 +86,53 @@ pub enum Screen {
     FadeMap,
 }
 
+/// The menus Tab and Shift+Tab step through, in order, wrapping (the ring DragonAgeGUISystem's constructor fills at +0x1D4:
+/// scenes 0, 8, 9, 0xF, 0x11, 0x14; 0x006164F8-0x0061671E).
+pub const CYCLE: [Screen; 6] = [
+    Screen::CharacterRecord,
+    Screen::Inventory,
+    Screen::Journal,
+    Screen::Map,
+    Screen::Options,
+    Screen::MainMenu,
+];
+
 impl Screen {
+    /// The menu after (`right`) or before this one in [`CYCLE`], wrapping; none for a screen not in it, which does not
+    /// cycle (HandleMessage_CycleFullScreenGUIRight 0x00611890: (i + 1) mod n; Left 0x006117B0: (n + i - 1) mod n).
+    pub fn cycled(self, right: bool) -> Option<Self> {
+        let i = CYCLE.iter().position(|s| *s == self)?;
+        let n = CYCLE.len();
+        Some(CYCLE[if right { (i + 1) % n } else { (n + i - 1) % n }])
+    }
+
+    /// The scene's name as `ToggleFullScreenGUI` is given it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Inventory => "Inventory",
+            Self::CharacterRecord => "CharacterRecord",
+            Self::LevelUp => "LevelUp",
+            Self::MainMenu => "MainMenu",
+            Self::SaveLoad => "SaveLoad",
+            Self::Journal => "Journal",
+            Self::Map => "Map",
+            Self::WorldMap => "WorldMap",
+            Self::Options => "Options",
+            Self::Store => "Store",
+            Self::PartyPicker => "PartyPicker",
+            Self::Chanters => "Chanters",
+            Self::Tactics => "Tactics",
+            Self::Crafting => "Crafting",
+            Self::Credits => "Credits",
+            Self::Skills => "Skills",
+            Self::SpellsTalents => "SpellsTalents",
+            Self::ItemExamine => "ItemExamine",
+            Self::ItemUpgrade => "ItemUpgrade",
+            Self::FadeMap => "FadeMap",
+        }
+    }
+
     /// The scene's name as `ToggleFullScreenGUI` is given it.
     pub fn named(name: &str) -> Option<Self> {
         Some(match name.trim() {
@@ -1746,6 +1792,21 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tab steps the ring forward and Shift+Tab back, wrapping at both ends (0x00611890, 0x006117B0); a screen not in
+    /// the ring does not cycle; every ring member's name is one `named` knows.
+    #[test]
+    fn the_menus_cycle_in_a_ring() {
+        assert_eq!(Screen::CharacterRecord.cycled(true), Some(Screen::Inventory));
+        assert_eq!(Screen::MainMenu.cycled(true), Some(Screen::CharacterRecord));
+        assert_eq!(Screen::CharacterRecord.cycled(false), Some(Screen::MainMenu));
+        assert_eq!(Screen::Map.cycled(false), Some(Screen::Journal));
+        assert_eq!(Screen::Skills.cycled(true), None);
+        assert_eq!(Screen::None.cycled(true), None);
+        for s in CYCLE {
+            assert_eq!(Screen::named(s.name()), Some(s));
+        }
+    }
 
     fn tree() -> Tree {
         let mut m = Member {
