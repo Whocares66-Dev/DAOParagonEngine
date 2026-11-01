@@ -811,7 +811,7 @@ pub fn restore_events(world: &mut World, save: &Save) {
         event.objects = s.data.objects.clone();
         event.strings = s.data.strings.clone();
         let at = world.now + due_ms.max(0) as f64 / 1000.0;
-        world.queue_to(
+        world.queue_restored(
             e.target,
             paragon_script::Queued {
                 at,

@@ -291,7 +291,7 @@ pub struct World {
     pub random: u64,
     /// The events waiting: the order queued, the object each is delivered to, the event, and whether it is a delayed one
     /// (`World::queue_to`).
-    queue: Vec<(u64, u32, Queued, bool)>,
+    queue: Vec<(u32, Queued, bool)>,
     /// The world held: a script's cutscene (game mode 5) is playing. Its enter (0x00692980) calls 0x005D5540(1) at
     /// 0x00692B17, which pauses the world timer (app+0xD4) and sets app+0x100, then unpauses the animation manager and
     /// the renderer again (0x00692B29, 0x00692B5B); its leave (0x00692450) calls 0x005D5540(0) at 0x006925F5,
@@ -302,7 +302,6 @@ pub struct World {
     held: bool,
     /// How far `now` is behind the host's clock: the seconds the world has been held so far ([`Self::tick`]).
     held_for: f64,
-    queued: u64,
     // Handles are never freed yet: a script's stack, a saved action or a local may hold one, and
     // what holds them is not tracked. Bounded by what the scripts make; to be collected later.
     engines: HashMap<u64, EngineData>,
@@ -462,7 +461,6 @@ impl Default for World {
             step: 0,
             random: 0x9E37_79B9_7F4A_7C15,
             queue: Vec::new(),
-            queued: 0,
             held: false,
             held_for: 0.0,
             engines: HashMap::new(),
@@ -1226,24 +1224,22 @@ impl World {
         (total.div_euclid(DAY_MS) as i32, total.rem_euclid(DAY_MS) as i32)
     }
 
-    /// The events waiting, each with the object it is delivered to, in the order queued: what a save writes
+    /// The events waiting, each with the object it is delivered to, in the list's order, the front first (the next delivered): what a save writes
     /// (`AIMaster::Save`, 0x0064A9D0).
     pub fn pending_events(&self) -> Vec<(u32, &Queued)> {
-        let mut all: Vec<_> = self.queue.iter().collect();
-        all.sort_by_key(|(a, ..)| *a);
-        all.into_iter().map(|(_, to, q, _)| (*to, q)).collect()
+        self.queue.iter().map(|(to, q, _)| (*to, q)).collect()
     }
 
     /// The events waiting, taken, for a test.
     #[cfg(test)]
     pub(crate) fn take_due_events_for_test(&mut self) -> Vec<crate::vm::events::EventData> {
-        self.queue.drain(..).map(|(_, _, q, _)| q.event).collect()
+        self.queue.drain(..).map(|(_, q, _)| q.event).collect()
     }
 
     /// The events waiting, taken with the object each is to be delivered to, for a test.
     #[cfg(test)]
     pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, crate::vm::events::EventData)> {
-        self.queue.drain(..).map(|(_, to, q, _)| (to, q.event)).collect()
+        self.queue.drain(..).map(|(to, q, _)| (to, q.event)).collect()
     }
 
     /// Queues an event for its time, delivered to its target.
@@ -1274,8 +1270,8 @@ impl World {
     /// The last event queued to `to`, taken back off the queue where it is of `kind`: an end's COMMAND_COMPLETE that is
     /// to run at once rather than wait for the next drain (`events::end_finished_commands`).
     pub(crate) fn take_last_queued(&mut self, to: u32, kind: i32) -> Option<Queued> {
-        let i = self.queue.iter().rposition(|(_, t, _, _)| *t == to)?;
-        (self.queue[i].2.event.kind == kind).then(|| self.queue.remove(i).2)
+        let i = self.queue.iter().rposition(|(t, ..)| *t == to)?;
+        (self.queue[i].1.event.kind == kind).then(|| self.queue.remove(i).1)
     }
 
     /// `queue_delayed` to `to` whatever the event's target: an area of effect's ENTER and EXIT, whose target is the
@@ -1284,9 +1280,48 @@ impl World {
         self.push_queued(to, queued, true);
     }
 
+    /// Puts an event in the queue by the engine's rule. The queue is the AI master's one list, ordered by time (the
+    /// front is delivered first). An event due now (`at` is the world's time) goes through `AddEventNow`, any other
+    /// through `AddEventLater`: the choice `AIMaster::AddEventDeltaTime` (0x0064ACE0) makes, a delay of exactly 0
+    /// to Now (0x0064AD56) and the rest, a past time included, to Later. `delayed` is whether the event waits while
+    /// the world is held (it went through AddEventDeltaTime) and has no bearing on the order. Paths that queue an
+    /// event due now without AddEventDeltaTime (an engine event raised in a handler, a SPAWN) are taken as
+    /// `AddEventNow` (inferred: DAOLib dev/PARTY.md names AddEventNow for the engine's event 104).
     fn push_queued(&mut self, to: u32, queued: Queued, delayed: bool) {
-        self.queued += 1;
-        self.queue.push((self.queued, to, queued, delayed));
+        if queued.at == self.now {
+            self.insert_now(to, queued, delayed);
+        } else {
+            self.insert_later(to, queued, delayed);
+        }
+    }
+
+    /// `AddEventLater` (0x0064A740; the client master's 0x00649FA0): the new event goes before every queued event of
+    /// its time (the scan runs from the back and stops after the first strictly earlier, `CompareTimes` 0x00A35BE0
+    /// answering -1), so events due together come out newest first. Times compare as the engine's do, day first and
+    /// then the time of day, here the one count of seconds.
+    fn insert_later(&mut self, to: u32, queued: Queued, delayed: bool) {
+        let at = self
+            .queue
+            .partition_point(|(_, q, _)| q.at.total_cmp(&queued.at).is_lt());
+        self.queue.insert(at, (to, queued, delayed));
+    }
+
+    /// `AddEventNow` (0x0064A630; the client master's 0x00649E40): the new event goes after every queued event of its
+    /// time (the scan runs from the front and stops at the first strictly later, `CompareTimes` answering +1), so
+    /// events due together come out oldest first, behind any `AddEventLater` event of that time.
+    fn insert_now(&mut self, to: u32, queued: Queued, delayed: bool) {
+        let at = self
+            .queue
+            .partition_point(|(_, q, _)| q.at.total_cmp(&queued.at).is_le());
+        self.queue.insert(at, (to, queued, delayed));
+    }
+
+    /// An event read back from a save, put behind the queue's equal-time events whatever its time, so that a list
+    /// saved in order (`pending_events`) is restored in the same order (inferred: the engine's load of its events,
+    /// `AIMaster::Load`, is not read).
+    pub fn queue_restored(&mut self, to: u32, queued: Queued) {
+        let delayed = queued.at > self.now;
+        self.insert_now(to, queued, delayed);
     }
 
     /// An area's objects let go (the party left it; the host wrote them to the save tree first): destroyed with what they
@@ -1317,7 +1352,7 @@ impl World {
 
     /// Whether an event of this kind waits in the queue (a load ends its game mode when its last event has run).
     pub fn has_queued(&self, kind: i32) -> bool {
-        self.queue.iter().any(|(_, _, q, _)| q.event.kind == kind)
+        self.queue.iter().any(|(_, q, _)| q.event.kind == kind)
     }
 
     /// How many events wait.
@@ -1403,7 +1438,8 @@ impl World {
         }
     }
 
-    /// Takes the next event due by now: the earliest, and of those the first queued. The
+    /// Takes the next event due by now: the front of the time-ordered queue, the first that is due (see `insert_later`
+    /// and `insert_now` for the order of events due together). The
     /// objects due to be destroyed go first. While the world is held only those delivered at once are (`held`).
     pub fn next_due(&mut self) -> Option<Queued> {
         self.next_due_to().map(|(_, q)| q)
@@ -1413,20 +1449,14 @@ impl World {
     pub fn next_due_to(&mut self) -> Option<(u32, Queued)> {
         crate::effects::projectiles::land_projectiles(self);
         self.destroy_due();
-        let at = self
-            .queue
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, _, q, delayed))| {
-                q.at <= self.now && !(self.held && *delayed) && !self.world_map_holds(q.event.kind)
-            })
-            .min_by(|(_, (a, _, qa, _)), (_, (b, _, qb, _))| qa.at.total_cmp(&qb.at).then(a.cmp(b)))
-            .map(|(i, _)| i);
+        let at = self.queue.iter().position(|(_, q, delayed)| {
+            q.at <= self.now && !(self.held && *delayed) && !self.world_map_holds(q.event.kind)
+        });
         let Some(at) = at else {
             self.load_step_pause(None);
             return None;
         };
-        let (_, to, queued, _) = self.queue.remove(at);
+        let (to, queued, _) = self.queue.remove(at);
         self.load_step_pause(Some(queued.event.kind));
         Some((to, queued))
     }
@@ -1622,7 +1652,7 @@ mod clock_tests {
     }
 
     /// A load puts the world timer and the time played to the save's whatever the host's clock says, and the clocks
-    /// go on from there; the queue is read back in the order it was made.
+    /// go on from there; the queue is read back in the list's order (time first).
     #[test]
     fn the_clocks_go_on_from_a_save() {
         let mut w = World {
@@ -1652,7 +1682,8 @@ mod clock_tests {
         let pending = w.pending_events();
         assert_eq!(
             pending.iter().map(|(to, q)| (*to, q.event.kind)).collect::<Vec<_>>(),
-            [(7, 1), (8, 2)]
+            [(8, 2), (7, 1)],
+            "the list is ordered by time: what a save writes is the order of delivery"
         );
     }
 
@@ -1776,5 +1807,46 @@ mod clock_tests {
             [w.next_command_id(), w.next_command_id(), w.next_command_id()],
             [65535, 1, 2]
         );
+    }
+
+    /// Events due together: `AddEventLater` (0x0064A740) puts the new one before those of its time, `AddEventNow`
+    /// (0x0064A630) after them (DAOLib dev/LOAD_EVENTS.md, #357).
+    #[test]
+    fn events_due_together_come_out_in_the_engines_order() {
+        let mut w = World {
+            now: 10.0,
+            ..World::default()
+        };
+        // Later: newest first.
+        w.queue_delayed(event(1, 12.0));
+        w.queue_delayed(event(2, 12.0));
+        w.queue_delayed(event(3, 11.0));
+        w.now = 12.0;
+        assert_eq!(due(&mut w), [3, 2, 1]);
+        // Now: oldest first.
+        w.queue_delayed(event(4, w.now));
+        w.queue_delayed(event(5, w.now));
+        assert_eq!(due(&mut w), [4, 5]);
+        // Mixed: the Later ones newest first, then the Now ones oldest first, however they were queued.
+        w.now = 20.0;
+        w.queue_delayed(event(10, 20.0));
+        w.queue_delayed(event(11, 22.0));
+        w.queue_delayed(event(12, 22.0));
+        w.queue_delayed(event(13, 20.0));
+        w.now = 22.0;
+        assert_eq!(due(&mut w), [10, 13, 12, 11]);
+        w.now = 30.0;
+        w.queue_delayed(event(20, 31.0));
+        w.queue_delayed(event(21, 31.0));
+        w.queue_delayed(event(22, 30.0));
+        w.now = 31.0;
+        assert_eq!(due(&mut w), [22, 21, 20]);
+        // A Now event due at a later time (the world's clock got there) goes behind a Later one queued before.
+        w.queue_delayed(event(30, 33.0));
+        w.now = 33.0;
+        w.queue_delayed(event(31, 33.0));
+        w.queue_delayed(event(32, 34.0));
+        w.queue_delayed(event(33, 33.0));
+        assert_eq!(due(&mut w), [30, 31, 33]);
     }
 }
