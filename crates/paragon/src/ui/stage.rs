@@ -26,7 +26,8 @@
 //! at first, and `Paperdoll.RotatePaperdollCamera -60` turns it 60 degrees to face the screen's right).
 
 use crate::render::render_path::PathCamera;
-use crate::scripting::{Performer, ScriptWorld};
+use crate::scripting::ScriptWorld;
+use crate::scripting::performer::Performer;
 use crate::ui::gui::SharedTree;
 use crate::world::level::{AreaToShow, Paperdoll};
 use bevy::animation::AnimationPlayer;
@@ -203,7 +204,7 @@ fn keep_figure(
         if let Ok(bytes) = install.0.read("default_player.utc") {
             let gff = daolib_sys::Creature::parse(&bytes).ok();
             let resolved = daolib_sys::Resolved::resolve(&install.0, &bytes).ok();
-            crate::scripting::give_template_items(&mut world.0, &install.0, hero, "default_player");
+            crate::scripting::install_data::give_template_items(&mut world.0, &install.0, hero, "default_player");
             if let Some(h) = world.0.get_mut(hero) {
                 if let Some(r) = resolved {
                     h.appearance = r.appearance;
@@ -220,12 +221,12 @@ fn keep_figure(
         }
         // CHARGEN_START, as the screen raises it on opening; each choice after is run as it is made (gui.rs), the
         // scripts changing the hero the paperdoll is made from.
-        if let Err(e) = crate::scripting::chargen_event(
+        if let Err(e) = crate::scripting::chargen::chargen_event(
             &mut world,
             &install.0,
             &mut cache,
             Some(&talks),
-            crate::scripting::CHARGEN_START,
+            crate::scripting::chargen::CHARGEN_START,
             vec![0],
             Vec::new(),
         ) {
@@ -308,7 +309,7 @@ fn twitch_figure(
         return;
     }
     stage.twitch_in = 10.0 + (stage.random() % 40) as f32;
-    let row = crate::scripting::TWITCHES[(stage.random() % 5) as usize];
+    let row = crate::scripting::performer::TWITCHES[(stage.random() % 5) as usize];
     if let Some(&(node, seconds)) = performer.clips.get(&row) {
         transitions.play(&mut player, node, Duration::from_millis(200));
         stage.twitching = Some((seconds - 0.2).max(0.1));

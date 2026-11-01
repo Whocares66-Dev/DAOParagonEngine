@@ -1,11 +1,13 @@
 //! The game's plots, for the scripts (paragon-script's plots.rs): every `.plo` the install has,
 //! read by core (plot::PlotOf) once, on the first plot asked for, and found by GUID (as the
 //! scripts' plt_* constants and the conversations name a plot) or by resref, with or without
-//! its "plt_". The plots are the game's files and never change while it runs.
+//! its "plt_". The plots are the game's files and never change while it runs. A plot's flag is read and set here
+//! as the engine does for a conversation's conditions and actions.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+use super::{ScriptCache, ScriptWorld, with_functions};
 use bevy::log::{info, warn};
 use paragon_script::{PlotData, PlotFlagData};
 
@@ -90,4 +92,38 @@ fn sorted(plots: &HashMap<String, Arc<PlotData>>) -> Vec<Arc<PlotData>> {
         .collect();
     out.sort_by(|a, b| (a.entry_type, a.priority, &a.resref).cmp(&(b.entry_type, b.priority, &b.resref)));
     out
+}
+
+/// A plot's flag as the engine reads it for a conversation's condition (0x007F0D30, the plot's
+/// script always called): a stored flag as kept, a defined one (128 and up) the plot script's
+/// answer, the script run as the hero with `owner` as the event's object 0 (paragon-script's
+/// plots.rs, after DAOLib dev/PLOTS.md).
+pub fn plot_flag(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    plot: &str,
+    flag: i32,
+    owner: u32,
+) -> bool {
+    with_functions(world, install, cache, talks, |f| f.plot_flag(plot, flag, owner, true))
+}
+
+/// A plot's flag set as the engine sets it for a conversation's action (0x007F0560): the plot's
+/// script told first, then a stored flag kept.
+#[allow(clippy::too_many_arguments)]
+pub fn set_plot_flag(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    plot: &str,
+    flag: i32,
+    value: bool,
+    owner: u32,
+) {
+    with_functions(world, install, cache, talks, |f| {
+        f.set_plot_flag(plot, flag, value, owner, true)
+    });
 }

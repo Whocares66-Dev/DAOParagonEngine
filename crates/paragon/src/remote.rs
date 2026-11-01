@@ -1100,7 +1100,7 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         None => paragon_script::controlled(&world.resource::<ScriptWorld>().0),
     };
     let conjuring = {
-        let mut casts = world.query::<(&ScriptObject, &crate::scripting::Casting)>();
+        let mut casts = world.query::<(&ScriptObject, &crate::scripting::abilities::Casting)>();
         casts
             .iter(world)
             .find(|(s, _)| s.0 == o)
@@ -1108,7 +1108,7 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     };
     let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, talks: Mut<Talks>| {
-        let data = crate::scripting::InstallData::new(&install, Some(&talks));
+        let data = crate::scripting::install_data::InstallData::new(&install, Some(&talks));
         let mut script = world.resource_mut::<ScriptWorld>();
         let w = &mut script.0;
         if let Some(set) = param(&params, "set") {
@@ -1444,7 +1444,7 @@ fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             })
             .unwrap_or_default()
     };
-    let c = crate::scripting::Chargen {
+    let c = crate::scripting::chargen::Chargen {
         gender: int("gender", 1),
         race: int("race", 3),
         class: int("class", 2),
@@ -1465,7 +1465,7 @@ fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
             let install = world.resource::<crate::world::level::Install>().0.clone();
             let talks = world.get_resource::<Talks>();
-            crate::scripting::make_character(&mut script_world, &install, &mut cache, talks, &c)
+            crate::scripting::chargen::make_character(&mut script_world, &install, &mut cache, talks, &c)
         })
     });
     let log = log.map_err(bad)?;
@@ -1817,7 +1817,8 @@ fn snapshot_plots(world: &mut World, names: &[String]) -> Result<Value, BrpError
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let mut plots = serde_json::Map::new();
     for name in names {
-        let plot = crate::plots::plot(&install, name).ok_or_else(|| bad(format!("snapshot: no plot {name}")))?;
+        let plot =
+            crate::scripting::plots::plot(&install, name).ok_or_else(|| bad(format!("snapshot: no plot {name}")))?;
         let flags: Vec<(String, i32)> = plot
             .flags
             .iter()
@@ -2027,7 +2028,7 @@ fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // Its row's flags and animation as the effect's constructor copies them (effects.gda), so what it disables is disabled.
     let (flags, animation) = {
         use paragon_script::Data;
-        let data = crate::scripting::InstallData::new(&install, None);
+        let data = crate::scripting::install_data::InstallData::new(&install, None);
         let column = |c: &str| data.m2da_int(136, c, kind, "").unwrap_or(0);
         (column("Flags"), column("Animation"))
     };
@@ -2098,7 +2099,7 @@ fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             let hero = script.0.hero();
             match value {
                 Some(value) => {
-                    crate::scripting::set_plot_flag(
+                    crate::scripting::plots::set_plot_flag(
                         &mut script,
                         &install,
                         &mut cache,
@@ -2110,7 +2111,15 @@ fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     );
                     value
                 }
-                None => crate::scripting::plot_flag(&mut script, &install, &mut cache, Some(&talks), &name, flag, hero),
+                None => crate::scripting::plots::plot_flag(
+                    &mut script,
+                    &install,
+                    &mut cache,
+                    Some(&talks),
+                    &name,
+                    flag,
+                    hero,
+                ),
             }
         })
     });

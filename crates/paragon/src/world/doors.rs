@@ -30,7 +30,7 @@ impl Plugin for DoorsPlugin {
             (
                 placeable_patches
                     .after(crate::scripting::run_scripts)
-                    .before(crate::scripting::carry_out),
+                    .before(crate::scripting::commands::carry_out),
                 placeable_looks,
             ),
         );
@@ -503,7 +503,7 @@ mod tests {
         // `PARAGON_SURVEY_CREATURES=1`: the area's creatures standing where it places them, stamped as the engine does (#130),
         // for the vanilla samples that were taken with creatures about.
         if std::env::var_os("PARAGON_SURVEY_CREATURES").is_some() {
-            let data = crate::scripting::InstallData::new(&install, None);
+            let data = crate::scripting::install_data::InstallData::new(&install, None);
             for (id, c) in area.creatures.iter().enumerate().filter(|(_, c)| c.active) {
                 let appearance = install
                     .read(&format!("{}.utc", c.template))
@@ -986,7 +986,8 @@ mod tests {
                     .and_then(|m| crate::movement::ground::model_shapes(&install, &m.to_ascii_lowercase()))
             {
                 let half = z * 0.5;
-                let on = crate::scripting::placeable_blocks(&install, appearance, p.state).unwrap_or(true);
+                let on =
+                    crate::scripting::install_data::placeable_blocks(&install, appearance, p.state).unwrap_or(true);
                 ground.add_placeable(
                     id,
                     &phy,
@@ -1379,7 +1380,7 @@ mod haven_walk_tests {
             };
             let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
             let on = !crate::movement::ground::is_door(install, o.appearance)
-                || crate::scripting::placeable_blocks(install, o.appearance, state) == Some(true);
+                || crate::scripting::install_data::placeable_blocks(install, o.appearance, state) == Some(true);
             let half = o.facing.to_radians() * 0.5;
             ground.add_placeable(
                 id,

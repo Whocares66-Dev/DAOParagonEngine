@@ -763,7 +763,7 @@ pub(crate) fn placeable_shapes(
         let shapes = shapes_of(
             o.active,
             is_door,
-            crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true),
+            crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true),
         );
         // Where its state's animation puts a kinematic shape (a door's leaf, a secret doorway's sliding wall) is
         // `kinematic_shapes`' to follow.

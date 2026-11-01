@@ -596,7 +596,7 @@ pub fn world_from_save(
     // add-in's not read) is kept, as an add-in's items are.
     let texted = |t: u32| t != u32::MAX && talks.string(t).is_some_and(|s| !s.is_empty());
     let filed = |q: &&daolib_sys::save::SavedQuest| {
-        crate::plots::plot(install, &q.resref).is_none_or(|p| p.flags.iter().any(|f| texted(f.journal)))
+        crate::scripting::plots::plot(install, &q.resref).is_none_or(|p| p.flags.iter().any(|f| texted(f.journal)))
     };
     world.journal = paragon_script::Journal {
         active: save.campaign.journal_active.iter().filter(filed).map(fresh).collect(),
@@ -664,7 +664,7 @@ pub fn world_from_save(
     }
     let hero = world.hero();
     let party = world.party();
-    crate::scripting::with_install_data(&mut world, install, |f| {
+    crate::scripting::install_data::with_install_data(&mut world, install, |f| {
         let h = &save.hero;
         // The hero's follower state as saved (SavegamePartyMembers 16203, as any creature's: each creature's restore
         // calls SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of the active party, as Fort Drakon's rescue
@@ -1628,7 +1628,9 @@ mod tests {
             paragon_script::OBJECT_INVALID,
             save.hero.position,
         );
-        crate::scripting::with_install_data(&mut world, &install, |f| apply_creature(f, hero, &save.hero));
+        crate::scripting::install_data::with_install_data(&mut world, &install, |f| {
+            apply_creature(f, hero, &save.hero)
+        });
         let (attack, defense) = (
             paragon_script::property(&world, hero, 9, 1),
             paragon_script::property(&world, hero, 10, 1),
@@ -1669,7 +1671,7 @@ mod tests {
         );
         let talks = crate::conversation::dialogue::Talks::new(install.clone());
         for plot in ["gwb000pt_main", "shl000pt_main"] {
-            let data = crate::plots::plot(&install, plot).unwrap_or_else(|| panic!("{plot} read"));
+            let data = crate::scripting::plots::plot(&install, plot).unwrap_or_else(|| panic!("{plot} read"));
             let flag = data
                 .flags
                 .iter()
@@ -1684,7 +1686,7 @@ mod tests {
             let mut world = crate::scripting::ScriptWorld(crate::scripting::world_of_campaign(&game, &install));
             let mut cache = crate::scripting::ScriptCache::default();
             let hero = world.0.hero();
-            crate::scripting::set_plot_flag(
+            crate::scripting::plots::set_plot_flag(
                 &mut world,
                 &install,
                 &mut cache,

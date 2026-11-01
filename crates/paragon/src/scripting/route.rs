@@ -1,0 +1,540 @@
+//! A walker's path, as the engine's RequestPath finds it on the walk grid: the mover a creature is, the search spread over
+//! frames, and its answer.
+
+use super::attack::{Body, TIMEOUT, fighting};
+use super::commands::{speak_to, use_placeable, within};
+use super::install_data::InstallData;
+use super::performer::{MOVE_BLEND, run_flag, runs};
+use super::{ScriptCache, ScriptWorld};
+use bevy::prelude::*;
+use paragon_script::SUCCESSFUL;
+
+/// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
+/// appearance, `paragon_script::per_space`: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), whether it is
+/// wide follows from it (`Mover::is_wide`, section 12), and its class is the ghost flag (`creature+0xC90`: which of the
+/// creature stamps it minds, `crate::movement::creature_stamps`).
+pub(crate) fn mover_of(
+    install: &daolib_sys::Index,
+    world: &paragon_script::World,
+    object: u32,
+) -> crate::movement::walkgrid::Mover {
+    let data = InstallData::new(install, None);
+    let o = world.get(object);
+    crate::movement::walkgrid::Mover {
+        size: paragon_script::per_space_of(Some(&data), o.map_or(0, |o| o.appearance)),
+        class: u8::from(o.is_some_and(crate::movement::creature_stamps::is_ghost)),
+        // RequestPath's limit (0x0073EDEA): 0.003 s, twice that over AI level 3, counted in expansions.
+        budget: Some(
+            crate::movement::walkgrid::EXPANSIONS_IN_3_MS
+                * if paragon_script::ai_level(world, object) <= 3 {
+                    1
+                } else {
+                    2
+                },
+        ),
+    }
+}
+
+/// A path for a creature, RequestPath's ends included (`WalkGrid::find_route_on`, 0x0073EA80): a start that was not
+/// free and was moved by NearestFree puts the creature there, as SetPosition does (the script world's `placed`,
+/// applied to its drawn place in the next frame by `places_to_world`).
+fn find_route(
+    world: &mut paragon_script::World,
+    install: &daolib_sys::Index,
+    grid: &crate::movement::walk::Grid,
+    object: u32,
+    from: Vec2,
+    to: Vec2,
+) -> Option<Vec<Vec3>> {
+    match request_path(world, install, grid, object, from, to) {
+        PathAnswer::Path { points, .. } => Some(points),
+        PathAnswer::NoPath | PathAnswer::Barred { .. } => None,
+    }
+}
+
+/// What a walker's path search answers ([`request_path`]).
+pub(super) enum PathAnswer {
+    /// A path, the start first (one point: already there), first walked on the search's `call`th call (the first
+    /// leg's 3, or the straight walk's 1 on the first: [`crate::movement::walkgrid::Route::call`]).
+    Path { points: Vec<Vec3>, call: usize },
+    /// No path (the answers 5 and 8, as `complete_no_path` ends a command with -4).
+    NoPath,
+    /// The answer 6, a shut door on the way (the creature's PathBlocker noted), on the search's `call`th call
+    /// ([`crate::movement::walkgrid::Route::call`]).
+    Barred { call: usize },
+}
+
+impl PathAnswer {
+    /// The call of the search on which this answer comes: before it the walker's search answers 4, still searching
+    /// (the setup's calls, 0x00A4D8E0, and the legs before a door's), and the move update neither walks nor counts the
+    /// standing (0x007A9240 returns 0).
+    fn call(&self) -> usize {
+        match self {
+            PathAnswer::Path { call, .. } | PathAnswer::Barred { call } => *call,
+            PathAnswer::NoPath => 1,
+        }
+    }
+
+    /// Whether a search that has had `calls` calls gives this answer now; else it answers 4.
+    pub(super) fn due(&self, calls: usize) -> bool {
+        calls >= self.call()
+    }
+
+    /// The answer of a route ([`crate::movement::walkgrid::WalkGrid::find_route_on`]): none is no path, a barred one the 6.
+    #[cfg(test)]
+    fn of(route: Option<crate::movement::walkgrid::Route>) -> PathAnswer {
+        match route {
+            None => PathAnswer::NoPath,
+            Some(r) if r.barred.is_some() => PathAnswer::Barred { call: r.call },
+            Some(r) => PathAnswer::Path {
+                points: r.points,
+                call: r.call,
+            },
+        }
+    }
+}
+
+/// What a walk is for, done once its search answers ([`step_search`]): the sub-action's own end of the move update's
+/// answer.
+pub(super) enum Then {
+    /// A move to a location (`location`, its goal kept for a retarget in place) or to a creature: sub-action 14 or 15.
+    /// `retarget`: a move under way given a new goal in place, its walker going on along the old path while the new
+    /// search answers 4, the new path swapped in when due.
+    Move { location: bool, retarget: bool },
+    /// A use's walk to its spot (ApproachMelee 0x007AA560), then sub-action 21's use; `retried` once the spot was asked
+    /// again for a barred path whose blocker is the target.
+    Use {
+        target: u32,
+        personal_space: f32,
+        retried: bool,
+    },
+    /// A conversation's walk (sub-action 15, or 14 to a placeable), then sub-action 12's EVENT_TYPE_DIALOGUE; `reach`
+    /// ends a walk to a creature within its reach.
+    Talk {
+        target: u32,
+        file: String,
+        reach: Option<(Vec2, f32)>,
+    },
+    /// A move to an object (sub-action 4 to a placeable, 15 to anything else), `within` its range of a creature, with
+    /// its approach's `deadline`.
+    Object {
+        within: Option<(Vec2, f32)>,
+        deadline: Option<f32>,
+    },
+    /// A move through several points (sub-action 52): the points after the first.
+    Points { rest: Vec<Vec2> },
+    /// A walk under way searched afresh to its goal for a creature in its way (state 2, the move update 0x007A9190): the
+    /// same sub-action walks on along the new path, its standing count kept.
+    Repath,
+}
+
+/// A walk's path search under way ([`super::performer::Performer::searching`]).
+pub(super) struct Searching {
+    /// The command whose sub-action asked: a search outlives no command.
+    pub(super) command: u64,
+    /// The search's goal (its ends are kept while it answers 4: RequestPath 0x0073EA80 takes the controller's own
+    /// start and goal while 0x0073D6E0 says a search is under way).
+    pub(super) goal: Vec3,
+    /// The calls it has had.
+    pub(super) calls: usize,
+    pub(super) then: Then,
+}
+
+/// One update of a walk's search: the move update 0x007A9130 calls RequestPath 0x0073EA80 once (DAOLib
+/// dev/PATHFINDING.md, "The move update's calls of RequestPath"). While the answer is not due ([`PathAnswer::call`]) it
+/// answers 4: the walker stands, its standing not counted, and asks again on the next update from the same start. Once
+/// due: a path is walked (the answers 1 and 3 walk, 0x007A935F); a 6 stops the walker and fails the command with -9 and
+/// the creature's PathBlocker (0x007A92F8), the scripts' to answer (AI_DeterminePathBlockedAction's use of the door
+/// and the command put back, DAOLib dev/PLACEABLES.md (b)); a 5 or 8 fails it with -4. The search reads the live grid at
+/// each call, so a door opened by its USE before the call that would have barred it is open (#259, #263).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn step_search(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    grid: Option<&crate::movement::walk::Grid>,
+    object: u32,
+    body: &mut Body<'_>,
+    now: f32,
+) {
+    let Some(mut search) = body.performer.searching.take() else {
+        return;
+    };
+    let Some(command) = world.0.get(object).and_then(|o| o.current.as_ref()) else {
+        return;
+    };
+    if command.id != search.command {
+        return;
+    }
+    // #277: the sub-action's flag 1 and the combat state, for the run decided on the path found (`runs`).
+    let (flag, fighting) = (run_flag(command), fighting(&world.0, object));
+    // A move to a location retargeted while its search runs (the follow's, flag 3) starts a new search (0x007A9240:
+    // MovementController::Free 0x00A625B0, then RequestPath afresh).
+    if let Then::Move { location: true, .. } = search.then
+        && let Some(to) = command.location.map(|l| Vec3::from_array(l.position))
+        && to.truncate().distance(search.goal.truncate()) > 0.01
+    {
+        search.goal = to;
+        search.calls = 0;
+    }
+    // ApproachMelee's and ApproachRanged's later runs give -10 for a timeout run out before the move update
+    // (0x007A2210); the first run does not test it.
+    if let Then::Object {
+        deadline: Some(deadline),
+        ..
+    } = search.then
+        && search.calls > 0
+        && now >= deadline
+    {
+        world.0.complete(object, TIMEOUT);
+        return;
+    }
+    search.calls += 1;
+    // A fresh search (flag 3, or state 2) settles the blocked state for 200 ms (0x007A92A1-0x007A92A7). INFERRED for the
+    // walks whose first run sets no flag 3 (the goal choosers of sub-actions 4 and 15 are taken to set it as 0x007A6CA0
+    // does for 14).
+    if search.calls == 1 {
+        body.performer.blocked.searched();
+    }
+    let here = body.at.translation;
+    let answer = grid.map_or(PathAnswer::NoPath, |g| {
+        request_path(
+            &mut world.0,
+            install,
+            g,
+            object,
+            here.truncate(),
+            search.goal.truncate(),
+        )
+    });
+    let retarget = matches!(search.then, Then::Move { retarget: true, .. });
+    if !answer.due(search.calls) {
+        if !retarget {
+            body.walker.path.clear();
+            body.walker.next = 0;
+        }
+        body.performer.searching = Some(search);
+        return;
+    }
+    // A move under way that fails stops where it is, its pause playing (the retarget's: 0x00A62BC0, 0x006A9430).
+    let fail = |world: &mut ScriptWorld, body: &mut Body<'_>| {
+        body.performer.using = None;
+        body.performer.talking = None;
+        if body.performer.moving {
+            body.performer.moving = false;
+            body.performer.goal = None;
+            body.stand();
+        }
+        world.0.complete_no_path(object);
+    };
+    let points = match answer {
+        PathAnswer::Path { points, .. } => points,
+        PathAnswer::Barred { .. } => {
+            // ApproachMelee (0x007AA560, 0x007AA7D1): a -9 whose blocker (CCCreature::PathBlocker 0x006A7E10) is the
+            // target itself, not a creature, asks the spot again with the 5th argument set (it skips the first
+            // candidate's test; the far side's spot taken here, UseRing::retry, is inferred) and answers 0; the new
+            // goal's search (flag 3, set by 0x007A6CA0 when its chooser succeeds, 0x007A6D82) starts on the next update.
+            // A known difference: asked once here; the engine asks again on every such -9, and its int 3 = 1500 is a
+            // countdown in ms between re-asks of the spot (5th argument 0) on the later runs, not ported.
+            if let Then::Use {
+                target,
+                personal_space,
+                retried: false,
+            } = search.then
+                && world.0.path_blockers.get(&object) == Some(&target)
+                && let Some(g) = grid
+                && let Some(spot) = world.0.get(target).and_then(|t| {
+                    let ground = crate::movement::ground::current();
+                    crate::world::doors::use_spot(install, &g.0, t, ground.as_ref(), here, personal_space, true)
+                })
+            {
+                body.performer.searching = Some(Searching {
+                    command: search.command,
+                    goal: spot.extend(0.0),
+                    calls: 0,
+                    then: Then::Use {
+                        target,
+                        personal_space,
+                        retried: true,
+                    },
+                });
+                return;
+            }
+            fail(world, body);
+            return;
+        }
+        PathAnswer::NoPath => {
+            fail(world, body);
+            return;
+        }
+    };
+    let performer = &mut *body.performer;
+    let walker = &mut *body.walker;
+    match search.then {
+        Then::Move { location, retarget } => {
+            if retarget {
+                // The new path in place of the old, the walk going on (the clip as it plays); none to walk, the move
+                // ends as it arrives (its stop as a move's arrival plays it).
+                performer.moving = true;
+                performer.goal = location.then_some(search.goal);
+                if points.len() < 2 {
+                    walker.path.clear();
+                    walker.next = 0;
+                } else {
+                    // #277: run or walk decided again on the new path (INFERRED: the flag-3 stop 0x006A9430 leaves the
+                    // controller not moving, so the move update's SetMoving runs again, 0x007A9370).
+                    walker.running = runs(flag, fighting, &points);
+                    walker.path = points;
+                    walker.next = 1;
+                    // A new path starts the standing count again (0x007A9130).
+                    performer.stall.restart(here.truncate().to_array());
+                }
+                return;
+            }
+            if points.len() < 2 {
+                // Already there.
+                world.0.complete(object, SUCCESSFUL);
+                return;
+            }
+            walker.running = runs(flag, fighting, &points);
+            walker.path = points;
+            walker.next = 1;
+            performer.moving = true;
+            // #34: kept for a retarget in place.
+            performer.goal = location.then_some(search.goal);
+            // A new path starts the standing count again (0x007A9130).
+            performer.stall.restart(here.truncate().to_array());
+            let way = walker.path.get(walker.next).map(|t| t.truncate() - here.truncate());
+            performer.begin_move(walker, body.player, body.transitions, now, way);
+        }
+        Then::Use { target, .. } => {
+            let spot = search.goal.truncate();
+            if points.len() < 2 {
+                // Already on the spot.
+                use_placeable(world, install, cache, talks, target, object);
+                world.0.complete(object, SUCCESSFUL);
+                return;
+            }
+            walker.running = runs(flag, fighting, &points);
+            walker.path = points;
+            walker.next = 1;
+            performer.moving = true;
+            performer.using = Some((target, spot));
+            if let Some((walk, rate)) = performer.cycle(walker.running) {
+                body.transitions
+                    .play(body.player, walk, MOVE_BLEND)
+                    .repeat()
+                    .set_speed(rate);
+            }
+        }
+        Then::Talk { target, file, reach } => {
+            // #277: decided on the path to the goal, before it is cut where the range is reached (the engine's goal,
+            // MovementPath +0x30, is the chooser's, the band stopping the walk short of it).
+            walker.running = runs(flag, fighting, &points);
+            let points = match reach {
+                Some((there, range)) => within(points, there, range),
+                None => points,
+            };
+            if points.len() < 2 {
+                speak_to(&mut world.0, target, object, file);
+                return;
+            }
+            walker.path = points;
+            walker.next = 1;
+            performer.moving = true;
+            performer.talking = Some((target, file));
+            if let Some((walk, rate)) = performer.cycle(walker.running) {
+                body.transitions
+                    .play(body.player, walk, MOVE_BLEND)
+                    .repeat()
+                    .set_speed(rate);
+            }
+        }
+        Then::Object {
+            within: range,
+            deadline,
+        } => {
+            // #277: decided on the path to the goal, before it is cut where the range is reached.
+            walker.running = runs(flag, fighting, &points);
+            let points = match range {
+                Some((there, range)) => within(points, there, range),
+                None => points,
+            };
+            if points.len() < 2 {
+                world.0.complete(object, SUCCESSFUL);
+                return;
+            }
+            walker.path = points;
+            walker.next = 1;
+            performer.moving = true;
+            performer.deadline = deadline;
+            if let Some((walk, rate)) = performer.cycle(walker.running) {
+                body.transitions
+                    .play(body.player, walk, MOVE_BLEND)
+                    .repeat()
+                    .set_speed(rate);
+            }
+        }
+        Then::Repath => {
+            if points.len() < 2 {
+                // Already there: the walk ends as it arrives.
+                walker.path.clear();
+                walker.next = 0;
+                return;
+            }
+            // #277: a search afresh (state 2's forced flag 3) decides again, as a retarget does (INFERRED, as there).
+            walker.running = runs(flag, fighting, &points);
+            walker.path = points;
+            walker.next = 1;
+            let way = walker.path.get(walker.next).map(|t| t.truncate() - here.truncate());
+            performer.begin_move(walker, body.player, body.transitions, now, way);
+        }
+        Then::Points { rest } => {
+            let mut path = points;
+            let mut from = search.goal.truncate();
+            let mut whole = true;
+            for goal in rest {
+                match grid.and_then(|g| find_route(&mut world.0, install, g, object, from, goal)) {
+                    Some(leg) => {
+                        path.extend(leg.into_iter().skip(usize::from(!path.is_empty())));
+                        from = goal;
+                    }
+                    None => whole = false,
+                }
+            }
+            if !whole || path.len() < 2 {
+                world.0.complete(object, if whole { SUCCESSFUL } else { -4 });
+                return;
+            }
+            // #277: INFERRED: decided once on the whole way (sub-action 52, 0x007A9BD0, which calls the move update at
+            // 0x007A9E46 and 0x007AA05D, is not read: whether it decides again at each place).
+            walker.running = runs(flag, fighting, &path);
+            walker.path = path;
+            walker.next = 1;
+            performer.moving = true;
+            if let Some((walk, rate)) = performer.cycle(walker.running) {
+                body.transitions
+                    .play(body.player, walk, MOVE_BLEND)
+                    .repeat()
+                    .set_speed(rate);
+            }
+        }
+    }
+}
+
+/// [`find_route`] with the answer 6's call kept, for a caller that asks again each update while the search answers 4.
+pub(super) fn request_path(
+    world: &mut paragon_script::World,
+    install: &daolib_sys::Index,
+    grid: &crate::movement::walk::Grid,
+    object: u32,
+    from: Vec2,
+    to: Vec2,
+) -> PathAnswer {
+    // The creature's note of a barred path is made afresh by each search (0x00A476B0).
+    world.path_blockers.remove(&object);
+    // RequestPath lifts the mover's own stamp before it searches and puts it back after, whatever the answer (0x0073ED63,
+    // 0x0073EF7B): its search reads the grid without it, and the stamp stays as the creature's life leaves it.
+    let lifted = grid.0.lifted(object);
+    let Some(route) = lifted.as_ref().unwrap_or(&grid.0).find_route_on(
+        from,
+        to,
+        mover_of(install, world, object),
+        crate::movement::ground::current().as_ref(),
+    ) else {
+        return PathAnswer::NoPath;
+    };
+    if let Some(barred) = route.barred {
+        // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object
+        // COMMAND_COMPLETE (-9) then carries (a stand-in cell of the stamps, see WalkGrid::stamper).
+        let (row, column) = grid.0.cell_of(barred);
+        let blocker = grid.0.stamper(row, column).unwrap_or(paragon_script::OBJECT_INVALID);
+        world.path_blockers.insert(object, blocker);
+        debug!("object {object}: path from {from:?} to {to:?} barred at {barred:?}, blocker {blocker}");
+        return PathAnswer::Barred { call: route.call };
+    }
+    if let Some(start) = route.moved_start {
+        if let Some(o) = world.get_mut(object) {
+            o.position = [start.x, start.y, route.points[0].z];
+        }
+        if !world.placed.contains(&object) {
+            world.placed.push(object);
+        }
+    }
+    PathAnswer::Path {
+        points: route.points,
+        call: route.call,
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::PathAnswer;
+    use crate::movement::walkgrid::Mover;
+    use crate::movement::walkgrid::tests::row_of_blocks;
+
+    /// The answers a walk's search gives update by update (one RequestPath call each, the move update 0x007A9130), over
+    /// the grid as it is at each call; the call they come on and what they are.
+    fn calls(
+        grid: impl Fn(usize) -> crate::movement::walkgrid::WalkGrid,
+        from: (i32, i32),
+        to: (i32, i32),
+    ) -> (usize, PathAnswer) {
+        for call in 1..20 {
+            let g = grid(call);
+            let (a, b) = (g.centre(from.0, from.1).truncate(), g.centre(to.0, to.1).truncate());
+            let answer = PathAnswer::of(g.find_route(a, b, Mover::default()));
+            if answer.due(call) {
+                return (call, answer);
+            }
+        }
+        panic!("no answer in 20 calls");
+    }
+
+    fn walled(door: Option<(i32, i32)>) -> crate::movement::walkgrid::WalkGrid {
+        let mut g = row_of_blocks();
+        for r in 0..25 {
+            g.set_kind(r, 8, 8);
+        }
+        if let Some((open, gap)) = door {
+            g.set_kind(2, 8, open as u8);
+            g.set_kind(3, 8, open as u8);
+            if gap > 0 {
+                g.set_kind(gap, 8, 1);
+            }
+        }
+        g
+    }
+
+    /// A shut door on the way: the search answers 4 until the leg that ends on it (0x00A4D1F0, call 3 or later on a
+    /// one-level grid), then 6, no path (#263).
+    #[test]
+    fn a_shut_door_bars_the_walk_only_on_its_legs_call() {
+        let (call, answer) = calls(|_| walled(Some((7, 0))), (2, 1), (2, 23));
+        assert!(matches!(answer, PathAnswer::Barred { .. }));
+        assert!(call >= 3, "{call}");
+    }
+
+    /// The door opened by its USE in the event pass of the update after the search's first call (DAOLib
+    /// dev/PLACEABLES.md (b), frame N+1's drain before the objects' updates): the search's second call reads the open
+    /// grid and walks, no 6 and no second order.
+    #[test]
+    fn a_door_opened_after_the_first_call_is_walked_through() {
+        let (call, answer) = calls(|c| walled(Some((if c >= 2 { 1 } else { 7 }, 0))), (2, 1), (2, 23));
+        assert!(matches!(&answer, PathAnswer::Path { points, .. } if points.len() >= 2));
+        assert_eq!(call, 2);
+    }
+
+    /// No door: a detour's path is walked on its first leg's call, the setup's call before it answering 4 (0x00A4D8E0,
+    /// then the leg's 3, 0x007A935F walks it); a straight walk on the first call (0x00A4BB80's 1).
+    #[test]
+    fn a_detour_waits_out_the_setup_and_a_straight_walk_does_not() {
+        let (call, answer) = calls(|_| walled(Some((8, 20))), (2, 1), (2, 23));
+        assert!(matches!(&answer, PathAnswer::Path { points, .. } if points.len() > 2));
+        assert_eq!(call, 2);
+        let (call, answer) = calls(|_| row_of_blocks(), (2, 1), (2, 23));
+        assert!(matches!(&answer, PathAnswer::Path { points, .. } if points.len() == 2));
+        assert_eq!(call, 1);
+    }
+}

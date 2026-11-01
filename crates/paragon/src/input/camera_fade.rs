@@ -9,7 +9,7 @@
 //! then moves toward its target at 5 a second (0x00C038EC) and is written to the object (+0x190, 0x00695060), whose
 //! model takes it as its opacity (0x00695080 -> the model's slot 8); an object back at 1 leaves the list. Inferred: the
 //! step is the manager's (at most 0.15 s, as the pull-in's), and only creatures are met (a placeable's .phy shapes
-//! carry the Placeables flag, not Creatures). Drawn as the corpse's fade is (scripting.rs's `fade_part`):
+//! carry the Placeables flag, not Creatures). Drawn as the corpse's fade is (scripting/death.rs's `fade_part`):
 //! mml_fOpacityMultiplier on the character materials, blended.
 //!
 //! The roofs (the cutoff system; DAOLib dev/CAMERA.md called it the roof fade): the explore controller's update
@@ -511,7 +511,7 @@ fn fade_near(
     let step = NEAR_SPEED * time.delta_secs().min(MANAGER_STEP);
     let mut done = Vec::new();
     for (&entity, (alpha, target)) in near.alphas.iter_mut() {
-        // A corpse's own fade (scripting.rs's `fade_corpses`) takes its materials: the camera's lets go of them.
+        // A corpse's own fade (scripting/death.rs's `fade_corpses`) takes its materials: the camera's lets go of them.
         let decaying = objects
             .get(entity)
             .ok()
@@ -637,7 +637,8 @@ fn fade_doors(
             continue;
         }
         let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
-        let blocks = o.active && crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true);
+        let blocks =
+            o.active && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
         let alpha = if blocks || on { 1.0 } else { OPEN_DOOR_ALPHA };
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {
             continue;

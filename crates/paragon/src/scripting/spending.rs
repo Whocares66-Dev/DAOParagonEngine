@@ -2,7 +2,9 @@
 //! level-up screen's confirm does. The rules are paragon-script's (`ability.rs`'s `use_item`, `levelup.rs`'s `plan`); this is
 //! the host side, which gives them the install's tables and scripts and runs the events a spending raises on the module.
 
-use super::{InstallData, ScriptCache, ScriptWorld, chargen_event_on, with_functions};
+use super::chargen::chargen_event_on;
+use super::install_data::InstallData;
+use super::{ScriptCache, ScriptWorld, with_functions};
 use paragon_script::{Points, Spending, Step};
 
 /// One use of an item ordered, as the quickbar's click does: the item's own ability (or `ability` where given) on `target` (the
@@ -73,7 +75,7 @@ pub fn level_up(
     let mut run = |kind: i32, ints: Vec<i32>| {
         chargen_event_on(world, install, cache, talks, creature, kind, ints, Vec::new()).map(|_| ())
     };
-    run(super::CHARGEN_START, vec![1])?;
+    run(super::chargen::CHARGEN_START, vec![1])?;
     for (kind, ints) in &steps {
         run(*kind, ints.clone()).map_err(|e| format!("{e} (after some of the events were applied)"))?;
     }

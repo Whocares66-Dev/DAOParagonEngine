@@ -583,7 +583,7 @@ fn pins(
         for (tag, guids) in &w.interface.plot_destinations {
             let (mut tooltip, mut active) = (String::new(), false);
             for (i, guid) in guids.iter().enumerate() {
-                let Some(plot) = crate::plots::plot(install, guid) else {
+                let Some(plot) = crate::scripting::plots::plot(install, guid) else {
                     continue;
                 };
                 let name = talks.string(plot.name).unwrap_or_default();

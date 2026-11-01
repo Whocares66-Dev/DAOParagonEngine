@@ -92,7 +92,7 @@ pub struct Mover {
 }
 
 impl Default for Mover {
-    /// Stand-in size, for a walk with no creature to give its own (`crate::scripting::mover_of` does): a click's path in a
+    /// Stand-in size, for a walk with no creature to give its own (`crate::scripting::route::mover_of` does): a click's path in a
     /// level shown without scripts, the formation's spots and a safe place a script asks (their callbacks carry no creature).
     fn default() -> Self {
         Self {
@@ -193,7 +193,7 @@ pub struct Route {
     /// the leg that ended on the door ([`Found::calls`]); for a path the call of its first leg ([`Found::first_leg`]),
     /// whose answer 3 (0x00A4D1F0's every successful return) the move update walks (0x007A935F), the setup's calls
     /// before it answering 4 (0x00A4D8E0: the super A* and the first level's plan, a call each). The host asks again
-    /// each update and takes the answer once its search has had this many calls (scripting.rs, `request_path`). The
+    /// each update and takes the answer once its search has had this many calls (scripting/route.rs, `request_path`). The
     /// physics line's call is taken as 1 (inferred: not read which call a search that fails gets there on).
     pub call: usize,
 }

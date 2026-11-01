@@ -24,7 +24,7 @@
 //! State of every clip (sleep, wounded on the floor, the death blows are not played yet).
 
 use crate::movement::ground::Ground;
-use crate::scripting::Dying;
+use crate::scripting::death::Dying;
 use crate::world::level::{DrawnAs, Install, Walker};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;

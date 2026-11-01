@@ -284,7 +284,7 @@ fn change_area(world: &mut World) {
                         install
                             .as_ref()
                             .map_or_else(crate::movement::walkgrid::Mover::default, |install| {
-                                crate::scripting::mover_of(install, &script.0, member)
+                                crate::scripting::route::mover_of(install, &script.0, member)
                             }),
                         true,
                     )

@@ -1606,7 +1606,7 @@ fn settle(
             &Transform,
             Option<&mut AnimationPlayer>,
             Option<&mut AnimationTransitions>,
-            Option<&crate::scripting::Performer>,
+            Option<&crate::scripting::performer::Performer>,
             Option<&mut crate::world::level::Walker>,
         ),
         With<Released>,

@@ -28,7 +28,7 @@ pub struct Placed {
     pub floats: Vec<(String, f32)>,
     pub texts: Vec<(String, u8, String)>,
     /// A creature's WeaponsDrawn as the area places it: the state its idle re-check brings it back to
-    /// (scripting.rs's `idle_twitch`). No template has the field.
+    /// (scripting/performer.rs's `idle_twitch`). No template has the field.
     pub weapons_drawn: bool,
     /// A placeable's InitialState: its state controller's row (PLC_STATE_*); 0 for the others.
     pub state: i32,

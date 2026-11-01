@@ -839,7 +839,7 @@ fn refresh_tree(
     held: Res<crate::conversation::dialogue::RepliesHeld>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     mut item_names: Local<std::collections::HashMap<String, (Option<String>, String, Option<String>)>>,
-    casts: Query<(&crate::scripting::ScriptObject, &crate::scripting::Casting)>,
+    casts: Query<(&crate::scripting::ScriptObject, &crate::scripting::abilities::Casting)>,
     mut last_container: Local<Option<u32>>,
     time: Res<Time>,
     mut load_screen: ResMut<crate::ui::loadscreen::LoadScreen>,
@@ -986,7 +986,7 @@ fn refresh_tree(
     // The store screen's store: what OpenStore opened, its stock under the same tabs.
     let (store_up, category) = (tree.screen == Screen::Store, tree.category);
     tree.store = w.interface.store.filter(|s| w.get(*s).is_some() && store_up).map(|s| {
-        let (markup, markdown) = crate::store::marks(w, s);
+        let (markup, markdown) = paragon_script::store::marks(w, s);
         let o = w.get(s);
         let name = o
             .and_then(|o| {
@@ -1095,7 +1095,7 @@ fn refresh_tree(
         (string(94, c.kind, "StrRef"), text(94, c.kind, "Icon"))
     };
     let ids = paragon_script::members_in_order(w);
-    let data = crate::scripting::InstallData::new(&install.0, Some(&talks));
+    let data = crate::scripting::install_data::InstallData::new(&install.0, Some(&talks));
     let mut view = |id: u32| -> Option<Member> {
         let o = w.get(id)?;
         let mut attributes = std::collections::HashMap::new();
@@ -1249,7 +1249,7 @@ fn refresh_tree(
             (left as f32 / total.max(left as f32).max(0.001)).clamp(0.001, 1.0)
         }
     };
-    let conjuring = crate::scripting::conjuring_of(&casts, controlled);
+    let conjuring = crate::scripting::abilities::conjuring_of(&casts, controlled);
     tree.slots = slots
         .into_iter()
         .enumerate()
@@ -1393,7 +1393,7 @@ fn item_view(
         unique: data.unique,
         damaged: data.damaged,
         plot: data.plot,
-        store_flag: o.state.get(crate::store::TRADE).copied().unwrap_or(0),
+        store_flag: o.state.get(paragon_script::store::TRADE).copied().unwrap_or(0),
         infinite: data.props.infinite,
         rune_mask: base("RuneSlots").and_then(|c| c.number()).map_or(0, |n| n as i32),
         runes: data
@@ -2768,7 +2768,8 @@ fn chargen_event(
     kind: i32,
     ints: Vec<i32>,
 ) {
-    if let Err(e) = crate::scripting::chargen_event(world, install, cache, Some(talks), kind, ints, Vec::new()) {
+    if let Err(e) = crate::scripting::chargen::chargen_event(world, install, cache, Some(talks), kind, ints, Vec::new())
+    {
         warn!("character creation: {e}");
     }
 }
@@ -2782,7 +2783,9 @@ fn chargen_strings_event(
     kind: i32,
     strings: Vec<String>,
 ) {
-    if let Err(e) = crate::scripting::chargen_event(world, install, cache, Some(talks), kind, Vec::new(), strings) {
+    if let Err(e) =
+        crate::scripting::chargen::chargen_event(world, install, cache, Some(talks), kind, Vec::new(), strings)
+    {
         warn!("character creation: {e}");
     }
 }
@@ -2842,7 +2845,7 @@ fn chargen_message(
                 install,
                 cache,
                 talks,
-                crate::scripting::CHARGEN_GENDER,
+                crate::scripting::chargen::CHARGEN_GENDER,
                 vec![chosen],
             );
         }
@@ -2857,7 +2860,7 @@ fn chargen_message(
                 install,
                 cache,
                 talks,
-                crate::scripting::CHARGEN_RACE,
+                crate::scripting::chargen::CHARGEN_RACE,
                 vec![chosen, 1],
             );
         }
@@ -2870,7 +2873,7 @@ fn chargen_message(
                 install,
                 cache,
                 talks,
-                crate::scripting::CHARGEN_CLASS,
+                crate::scripting::chargen::CHARGEN_CLASS,
                 vec![chosen, 1],
             );
         }
@@ -2883,7 +2886,7 @@ fn chargen_message(
                 install,
                 cache,
                 talks,
-                crate::scripting::CHARGEN_BACKGROUND,
+                crate::scripting::chargen::CHARGEN_BACKGROUND,
                 vec![chosen, 1],
             );
         }
@@ -2911,7 +2914,7 @@ fn chargen_message(
                 install,
                 cache,
                 talks,
-                crate::scripting::CHARGEN_START,
+                crate::scripting::chargen::CHARGEN_START,
                 vec![mode],
             );
         }
@@ -2970,7 +2973,7 @@ fn chargen_message(
             tree.front_end = 2;
             drop(tree);
             // Every choice was run as it was made: only the end is left.
-            match crate::scripting::end_character(world, install, cache, Some(talks), exit) {
+            match crate::scripting::chargen::end_character(world, install, cache, Some(talks), exit) {
                 Ok(_) => info!(
                     "front end: the hero made (race {}, class {}, background {}, exit {exit})",
                     state.race, state.class, state.background
@@ -3127,7 +3130,7 @@ fn screen_message(
         | "GUILevelUp.CharGenSelectLevelupClass" => {
             let Some(&creature) = n.first() else { return true };
             let (kind, ints) = match name {
-                "GUILevelUp.CharGenStart" => (crate::scripting::CHARGEN_START, vec![1]),
+                "GUILevelUp.CharGenStart" => (crate::scripting::chargen::CHARGEN_START, vec![1]),
                 "GUILevelUp.AutoLevelUp" => (56, vec![]),
                 "GUILevelUp.CharGenEnd" => (59, vec![n.get(1).copied().unwrap_or(1), n.get(2).copied().unwrap_or(1)]),
                 "GUILevelUp.CharGenAssignAbility" => {
@@ -3412,7 +3415,7 @@ fn run_chargen(
     kind: i32,
     ints: Vec<i32>,
 ) {
-    match crate::scripting::chargen_event_on(
+    match crate::scripting::chargen::chargen_event_on(
         world,
         install,
         cache,
@@ -3682,7 +3685,7 @@ fn actions(
     messages: Res<Messages>,
     install: Res<Install>,
     (casts, mut targeting): (
-        Query<(&crate::scripting::ScriptObject, &crate::scripting::Casting)>,
+        Query<(&crate::scripting::ScriptObject, &crate::scripting::abilities::Casting)>,
         ResMut<crate::input::aim::AbilityTargeting>,
     ),
     mut world: ResMut<ScriptWorld>,
@@ -3782,7 +3785,7 @@ fn actions(
                 .map(|i| i as u32)
                 .filter(|i| world.0.get(*i).is_some_and(|o| o.item.is_some()))
                 .unwrap_or(paragon_script::OBJECT_INVALID);
-            let conjuring = crate::scripting::conjuring_of(&casts, caster);
+            let conjuring = crate::scripting::abilities::conjuring_of(&casts, caster);
             crate::input::aim::perform_ability(
                 &mut world,
                 &install.0,
@@ -3853,7 +3856,7 @@ fn actions(
             let ability = p.next().and_then(|a| a.parse::<i32>().ok());
             let tag = p.next().unwrap_or_default();
             if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
-                let data = crate::scripting::InstallData::new(&install.0, Some(&talks));
+                let data = crate::scripting::install_data::InstallData::new(&install.0, Some(&talks));
                 paragon_script::set_quickslot(&mut world.0, Some(&data), creature, slot, ability, tag);
             }
         } else {
@@ -3936,7 +3939,7 @@ pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
 /// from the profile and by `UnlockAchievement`; Paragon's is the script world's `achievement_names`). A base class's
 /// Achievement is empty, so it never counts. Not read: the profile's own unlocks (Profile.dap's LocalAchievementData), so
 /// a vanilla profile's earlier unlocks are not known here.
-fn specialisation_open(w: &paragon_script::World, data: &crate::scripting::InstallData, id: u32) -> bool {
+fn specialisation_open(w: &paragon_script::World, data: &crate::scripting::install_data::InstallData, id: u32) -> bool {
     use paragon_script::Data;
     const TABLE_CLASSES: i32 = 3;
     let Some(o) = w.get(id) else { return false };

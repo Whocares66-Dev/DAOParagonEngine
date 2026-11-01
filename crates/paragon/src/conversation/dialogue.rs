@@ -619,7 +619,7 @@ impl Runner<'_> {
             return true;
         }
         // As the engine reads it, the plot's script called: a defined flag is its answer.
-        let set = crate::scripting::plot_flag(
+        let set = crate::scripting::plots::plot_flag(
             self.world,
             self.install,
             self.cache,
@@ -646,7 +646,7 @@ impl Runner<'_> {
             warn!("conversation action {}: {e}", check.script);
         }
         if !check.plot.is_empty() && check.flag >= 0 {
-            crate::scripting::set_plot_flag(
+            crate::scripting::plots::set_plot_flag(
                 self.world,
                 self.install,
                 self.cache,
@@ -811,7 +811,7 @@ fn start(
     mut dialogue: ResMut<Dialogue>,
     barks: Query<(Entity, &Bark)>,
     mut open_at: ResMut<OpenAt>,
-    mut rows: MessageWriter<crate::scripting::PlayRow>,
+    mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
     mut waiting: ResMut<WaitingConversations>,
     mut tags: Local<Vec<(String, String)>>,
 ) {
@@ -1203,7 +1203,7 @@ fn voice_line(
     mut dialogue: ResMut<Dialogue>,
     mut speak: MessageWriter<Speak>,
     mut hush: MessageWriter<Hush>,
-    mut rows: MessageWriter<crate::scripting::PlayRow>,
+    mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
     mut was_playing: Local<bool>,
     mut revert: Local<Option<u32>>,
 ) {
@@ -1213,7 +1213,7 @@ fn voice_line(
         }
         // The conversation's last reply taken (inferred: that its end goes through the reply taken, 0x0068D8F0).
         if let Some(object) = revert.take() {
-            rows.write(crate::scripting::PlayRow { object, row: 1 });
+            rows.write(crate::scripting::performer::PlayRow { object, row: 1 });
         }
         return;
     };
@@ -1222,16 +1222,16 @@ fn voice_line(
         return;
     }
     playing.voiced = Some(playing.line);
-    // The body's gestures (crate::scripting::PlayRow): the reply taken after a line with no cut marked RevertAnim puts its
+    // The body's gestures (crate::scripting::performer::PlayRow): the reply taken after a line with no cut marked RevertAnim puts its
     // speaker back in its pause (0x0068D8F0, at 0x0068D98C), then a line with no cut plays its Animation on its speaker
     // (ShowLine 0x0068E250, at 0x0068E973). A line's cut has its own actions.
     if let Some(object) = revert.take() {
-        rows.write(crate::scripting::PlayRow { object, row: 1 });
+        rows.write(crate::scripting::performer::PlayRow { object, row: 1 });
     }
     if let Some(l) = line(&playing.conversation, playing.line).filter(|l| !l.cutscene) {
         let speaker = speaker_of(&world, playing.owner, l);
         if let Some(row) = l.animation {
-            rows.write(crate::scripting::PlayRow {
+            rows.write(crate::scripting::performer::PlayRow {
                 object: speaker,
                 row: row as i32,
             });
@@ -1330,9 +1330,9 @@ fn show(
 /// speaker's slot 44 with speed 1.0 and blend -2.0), whether or not the hero is near. Its RevertAnim, kept at +0x24, puts
 /// the speaker back in its pause the same way when the line's timer runs out, before the bark goes on (the manager's
 /// update, 0x006FF570, then Conversation::Advance).
-fn bark_gesture(rows: &mut MessageWriter<crate::scripting::PlayRow>, speaker: u32, l: &ConversationLine) {
+fn bark_gesture(rows: &mut MessageWriter<crate::scripting::performer::PlayRow>, speaker: u32, l: &ConversationLine) {
     if let Some(row) = l.animation {
-        rows.write(crate::scripting::PlayRow {
+        rows.write(crate::scripting::performer::PlayRow {
             object: speaker,
             row: row as i32,
         });
@@ -1351,7 +1351,7 @@ fn bark_on(
     voices: Res<Voices>,
     mut speak: MessageWriter<Speak>,
     mut barks: Query<(Entity, &mut Bark, &mut Text)>,
-    mut rows: MessageWriter<crate::scripting::PlayRow>,
+    mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
     mut tags: Local<Vec<(String, String)>>,
 ) {
     if tags.is_empty() {
@@ -1371,7 +1371,7 @@ fn bark_on(
             owner,
         };
         if line(&bark.conversation, bark.line).is_some_and(|l| l.revert_animation) {
-            rows.write(crate::scripting::PlayRow {
+            rows.write(crate::scripting::performer::PlayRow {
                 object: bark.speaker,
                 row: 1,
             });

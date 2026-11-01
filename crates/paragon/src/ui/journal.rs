@@ -113,7 +113,7 @@ pub fn journal_view(
     watch.next = time.elapsed_secs() + 0.5;
     let types = types.get_or_insert_with(|| codex_types(&install.0, &talks));
     let ids: Vec<i32> = types.iter().map(|(r, _)| *r).collect();
-    let plots: &[std::sync::Arc<paragon_script::PlotData>] = crate::plots::all(&install.0);
+    let plots: &[std::sync::Arc<paragon_script::PlotData>] = crate::scripting::plots::all(&install.0);
     let now = unlocked(&world.0, plots, &ids);
     if watch.known.is_none() {
         // The first look: what is unlocked is read.
@@ -133,7 +133,7 @@ pub fn journal_view(
         if groups.iter().any(|g| g.resref == q.group) {
             continue;
         }
-        let plot = crate::plots::plot(&install.0, &q.group);
+        let plot = crate::scripting::plots::plot(&install.0, &q.group);
         groups.push(GroupView {
             resref: q.group.clone(),
             name: plot

@@ -23,7 +23,8 @@
 //! stamp until it moves, as the engine's (the death handler does not lift it; the IsDead gate refuses the next).
 
 use crate::movement::walkgrid::CreatureStamp;
-use crate::scripting::{InstallData, ScriptObject, ScriptWorld};
+use crate::scripting::install_data::InstallData;
+use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::Walker;
 use bevy::prelude::*;
 use paragon_script::Data;

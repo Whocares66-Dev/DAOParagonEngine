@@ -130,7 +130,7 @@ pub struct RoomEffect {
     pub cut_away: bool,
 }
 
-/// A projectile arrived (scripting.rs), as `CProjectile`'s states 3 and 4 run it (0x007E6C60,
+/// A projectile arrived (scripting/abilities.rs), as `CProjectile`'s states 3 and 4 run it (0x007E6C60,
 /// 0x007E6B40, 0x007E6CB0; lib-agent-2's reading): it stays where it stopped for prj_base's
 /// ImpactTimeout, then plays its model's cessation, fading over the last 0.75 s with AlphaFade
 /// (the cessation's length at least 0.75 s then), and is deleted, its particles with it.

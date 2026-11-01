@@ -5,7 +5,7 @@
 //!
 //! - **The level is the creature's band**, the LodManager's (0x00C33B20; DAOLib dev/PARTY.md:529 on), which the band
 //!   pass hands each object (0x006184E0, through object slot 0x144) and its model holder stores at +0x150 (`AnimBase`
-//!   slot 0x44, 0x00A5D5D0). Paragon's band is `scripting.rs`'s `lod_bands`, kept on the script world
+//!   slot 0x44, 0x00A5D5D0). Paragon's band is `scripting/performer.rs`'s `lod_bands`, kept on the script world
 //!   (`paragon_script::band`), the one the AI level is made from too.
 //! - **The band gives the level** by the fallback order g_modelLodOrder (0x00B03B98, via 0x00617020: a band's row,
 //!   no band taken as 0's) and the holder's unavailable levels (0x00A5CB10: holder +0x15C, with bit 1 always set):

@@ -348,7 +348,7 @@ fn quickbar_keys(
     mut messages: MessageReader<crate::input::KeyMessage>,
     install: Res<crate::world::level::Install>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
-    casts: Query<(&ScriptObject, &crate::scripting::Casting)>,
+    casts: Query<(&ScriptObject, &crate::scripting::abilities::Casting)>,
     mut world: ResMut<ScriptWorld>,
     mut targeting: ResMut<crate::input::aim::AbilityTargeting>,
 ) {
@@ -363,7 +363,7 @@ fn quickbar_keys(
     let Some(talks) = talks else { return };
     // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
     let caster = paragon_script::controlled(&world.0);
-    let conjuring = crate::scripting::conjuring_of(&casts, caster);
+    let conjuring = crate::scripting::abilities::conjuring_of(&casts, caster);
     let Some(s) = quickbar(&install.0, &talks, &world)
         .into_iter()
         .find(|s| s.slot == slot as i32)

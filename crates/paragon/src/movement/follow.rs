@@ -2,7 +2,7 @@
 //! engine's rule. paragon-script's follow.rs is the rule, as lib-agent-2 read the exe: every 0.5 s
 //! each member and non-party follower is given (or has retargeted) a MoveToLocation, run, to its
 //! slot of the walking formation, or a jump when the controlled creature no longer perceives it;
-//! `carry_out` (scripting.rs) carries those out as any command. Here, each frame:
+//! `carry_out` (scripting/commands.rs) carries those out as any command. Here, each frame:
 //!
 //! - the creatures walking a path give the script world their movement (`Motion`: the path's end
 //!   and the way), which turns the formation and sets the start distance;
@@ -15,7 +15,7 @@
 //!
 //! This replaced paragon-agent's stand-in, which walked followers directly to 2 m of the leader.
 //! A move that runs (the follow's always; a click's as the party's run/walk toggle says) runs at
-//! the appearance's Game_RunSpeed with its runf cycle (walk.rs, scripting.rs's `runs`).
+//! the appearance's Game_RunSpeed with its runf cycle (walk.rs, scripting/performer.rs's `runs`).
 
 use crate::input::KeyMessage;
 use crate::scripting::{ScriptObject, ScriptWorld};

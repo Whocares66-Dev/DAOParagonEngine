@@ -4220,7 +4220,7 @@ impl crate::creature::figure::Holds for Weapons {
 pub struct DrawnAs(pub i32);
 
 /// What a creature's animations are looked up by (core's anb::ClipOf over its appearance's trees), kept
-/// for the clips its commands ask for after it is drawn (scripting.rs's `fetch_clips`).
+/// for the clips its commands ask for after it is drawn (scripting/performer.rs's `fetch_clips`).
 #[derive(Component, Clone, Copy)]
 pub struct ClipTree {
     pub appearance: i32,
@@ -4497,32 +4497,36 @@ impl Drawing<'_, '_, '_, '_> {
         let walk = clip_of(56)
             .and_then(&mut make)
             .or_else(|| make("mov.walkf.ani".to_owned()));
-        // S5: the swings of its attack commands (scripting.rs), anim_combat's Attack v1 and Miss
+        // S5: the swings of its attack commands (scripting/attack.rs), anim_combat's Attack v1 and Miss
         // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
-        // S5: the conjures and casts of its abilities (scripting.rs, "S5: abilities").
-        // sf-creatures: and its death (scripting.rs, `die`).
+        // S5: the conjures and casts of its abilities (scripting/abilities.rs).
+        // sf-creatures: and its death (scripting/death.rs, `die`).
         let mut swing_events = HashMap::default();
         let mut cast_events = HashMap::default();
-        for id in crate::scripting::SWINGS
+        for id in crate::scripting::attack::SWINGS
             .into_iter()
-            .chain(crate::scripting::CASTS)
-            .chain(crate::scripting::DEATHS)
-            .chain(crate::scripting::TWITCHES)
-            .chain(crate::scripting::OVERLAYS)
+            .chain(crate::scripting::abilities::CASTS)
+            .chain(crate::scripting::death::DEATHS)
+            .chain(crate::scripting::performer::TWITCHES)
+            .chain(crate::scripting::performer::OVERLAYS)
         {
             // An ability's clip is the creature's own: core's lookup falls back to the pause where its trees have
             // none (the rat's and the stone golem's have no cast), and the engine plays nothing then, so no
             // impact comes (the use ends at once, cost paid: seen in Eluvian, a mage in mouse form).
-            let file = crate::scripting::own_clip(id, style_of(id).or_else(|| clip_of(id)), pause_file_name.as_deref());
-            if crate::scripting::SWINGS.contains(&id)
+            let file = crate::scripting::performer::own_clip(
+                id,
+                style_of(id).or_else(|| clip_of(id)),
+                pause_file_name.as_deref(),
+            );
+            if crate::scripting::attack::SWINGS.contains(&id)
                 && let Some(file) = &file
             {
-                swing_events.insert(id, crate::scripting::swing_events(install, file));
+                swing_events.insert(id, crate::scripting::attack::swing_events(install, file));
             }
-            if crate::scripting::CASTS.contains(&id)
+            if crate::scripting::abilities::CASTS.contains(&id)
                 && let Some(file) = &file
             {
-                cast_events.insert(id, crate::scripting::cast_events(install, file));
+                cast_events.insert(id, crate::scripting::abilities::cast_events(install, file));
             }
             if let Some(made) = file.and_then(&mut make) {
                 chosen.push(made);
@@ -4530,30 +4534,30 @@ impl Drawing<'_, '_, '_, '_> {
             }
         }
         // Its draw and its sheathing (anim_combat 100, 101, and 177, 178 while fighting) in the tree of
-        // its weapon style, with the events that move its weapons (scripting.rs's `move_weapons`).
+        // its weapon style, with the events that move its weapons (scripting/performer.rs's `move_weapons`).
         let mut draw_events = HashMap::default();
-        for row in crate::scripting::DRAWS {
+        for row in crate::scripting::performer::DRAWS {
             let Some(file) = built.style.and_then(|style| install.anim_clip_in_tree(style, row)) else {
                 continue;
             };
             if let Some(made) = make(file.clone()) {
                 chosen.push(made);
                 ids.push(row);
-                draw_events.insert(row, crate::scripting::weapon_events(install, &file));
+                draw_events.insert(row, crate::scripting::performer::weapon_events(install, &file));
             }
         }
         // The moving draw and sheathe: the upper body's equip and unequip (108, 109) in the style's overlay tree.
-        for row in crate::scripting::UPPER {
+        for row in crate::scripting::performer::UPPER {
             let Some(file) = built
                 .style
-                .and_then(|style| install.anim_clip_in_tree(&crate::scripting::overlay_tree(style), row))
+                .and_then(|style| install.anim_clip_in_tree(&crate::scripting::performer::overlay_tree(style), row))
             else {
                 continue;
             };
             if let Some(made) = make(file.clone()) {
                 chosen.push(made);
                 ids.push(row);
-                draw_events.insert(row, crate::scripting::weapon_events(install, &file));
+                draw_events.insert(row, crate::scripting::performer::weapon_events(install, &file));
             }
         }
         let walk_at = walk.map(|w| {
@@ -4570,10 +4574,10 @@ impl Drawing<'_, '_, '_, '_> {
         });
         let run_length = run.as_ref().map_or(0.0, |r| r.1);
         let run_events = clip_of(70)
-            .map(|file| crate::scripting::stop_events(install, &file))
+            .map(|file| crate::scripting::performer::stop_events(install, &file))
             .unwrap_or_default();
         let mut stop_ids = Vec::new();
-        for row in crate::scripting::TRANSITIONS {
+        for row in crate::scripting::performer::TRANSITIONS {
             if let Some(made) = clip_of(row).and_then(&mut make) {
                 chosen.push(made);
                 stop_ids.push((row, chosen.len() - 1));
@@ -4612,7 +4616,7 @@ impl Drawing<'_, '_, '_, '_> {
         let clip_speed = speed_of("Anim_WalkSpeed").unwrap_or(1.0);
         let run_speed = speed_of("Game_RunSpeed").filter(|v| *v > 0.0).unwrap_or(walk_speed);
         let run_clip_speed = speed_of("Anim_RunSpeed").filter(|v| *v > 0.0).unwrap_or(run_speed);
-        let mut performer = crate::scripting::Performer::new(nodes[0], clips_by_id);
+        let mut performer = crate::scripting::performer::Performer::new(nodes[0], clips_by_id);
         performer.events = draw_events;
         performer.swing_events = swing_events;
         performer.cast_events = cast_events;
@@ -4629,12 +4633,12 @@ impl Drawing<'_, '_, '_, '_> {
             if let Some(file) = clip_of(row) {
                 performer
                     .offsets
-                    .insert(row, crate::scripting::start_offset(install, &file));
+                    .insert(row, crate::scripting::performer::start_offset(install, &file));
             }
         }
         performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
         performer.run = run_at.map(|i| (nodes[i], run_speed / run_clip_speed.max(0.01)));
-        performer.exploring = Some(crate::scripting::Stance {
+        performer.exploring = Some(crate::scripting::performer::Stance {
             pause: nodes[0],
             walk: performer.walk,
             speed: walk_speed,
@@ -4653,7 +4657,7 @@ impl Drawing<'_, '_, '_, '_> {
         } else {
             (walk_speed, clip_speed)
         };
-        performer.fighting = Some(crate::scripting::Stance {
+        performer.fighting = Some(crate::scripting::performer::Stance {
             pause: combat_pause_at.map_or(nodes[0], |i| nodes[i]),
             walk: fighting_walk,
             speed: fighting_speed,
@@ -4672,7 +4676,7 @@ impl Drawing<'_, '_, '_, '_> {
                 gender: built.gender,
                 style: built.style,
             },
-            crate::scripting::AmbientClock::default(),
+            crate::scripting::ambient::AmbientClock::default(),
             performer,
             Walker {
                 walk_speed,
@@ -4700,7 +4704,7 @@ impl Drawing<'_, '_, '_, '_> {
         }
         // Its batches are the scripts' (creature_core, rules_core, sys_ambient_h's
         // Ambient_DoSomething), given as commands; the clips of those are fetched as they are asked
-        // for (scripting.rs's `fetch_clips`).
+        // for (scripting/performer.rs's `fetch_clips`).
     }
 }
 
@@ -5492,7 +5496,7 @@ fn spawn_creature(
     }
     // Weapons, sheathed: each model's tree under the body's prop node it hangs from.
     // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
-    // (scripting.rs's `stance`).
+    // (scripting/commands.rs's `stance`).
     let mut wielded = Vec::new();
     for weapon in &weapons {
         // A body without the node (the revenant's cn_bdy_reva_0 has no prop10 or prop11: its sword and shield are its
@@ -5767,7 +5771,7 @@ pub fn spawn_area(
             t.placed.set_vars(&mut o.locals);
         }
         if let Some(saved) = &t.placed.saved {
-            crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
                 crate::save::savegame::apply_saved(f, id, saved)
             });
         }
@@ -5794,7 +5798,7 @@ pub fn spawn_area(
             crate::ui::fog::set_map_note(o, wp.map_note);
         }
         if let Some(saved) = &wp.saved {
-            crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
                 crate::save::savegame::apply_saved(f, id, saved)
             });
         }
@@ -5824,11 +5828,13 @@ pub fn spawn_area(
             if let Some(o) = world.0.get_mut(id) {
                 o.store = Some(template.map(|t| t.data).unwrap_or_default());
             }
-            crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
                 crate::save::savegame::apply_saved(f, id, saved)
             });
         } else if let Some(t) = template {
-            crate::scripting::with_install_data(&mut world.0, &install.0, |f| paragon_script::store::stock(f, id, &t));
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                paragon_script::store::stock(f, id, &t)
+            });
         }
     }
     if !area.stores.is_empty() {
@@ -5937,7 +5943,7 @@ pub fn spawn_area(
         // items come first, as the template's load makes them before the object is added to the area
         // (exe 0x007503a0 calling 0x00761ec0); a restored one's inventory is the save's.
         if placed.saved.is_none() {
-            crate::scripting::give_placeable_items(&mut world.0, &install.0, object, &placed.template);
+            crate::scripting::install_data::give_placeable_items(&mut world.0, &install.0, object, &placed.template);
             world.0.add_to_area(object);
         } else {
             world.0.mark_spawned(object);
@@ -5982,7 +5988,7 @@ pub fn spawn_area(
             o.state.extend(placed.instance_state());
         }
         if let Some(saved) = &placed.saved {
-            crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
                 crate::save::savegame::apply_saved(f, object, saved)
             });
         }
@@ -6028,7 +6034,8 @@ pub fn spawn_area(
             o.active = placed.active;
             o.appearance = built.appearance.unwrap_or(0);
             if let Some(a) = built.appearance {
-                o.state.extend(crate::scripting::body_states(&install.0, a));
+                o.state
+                    .extend(crate::scripting::install_data::body_states(&install.0, a));
             }
             if let Some(t) = template {
                 if !t.dialog.is_empty() {
@@ -6071,7 +6078,7 @@ pub fn spawn_area(
             // Restored from a save: its values as saved over its template's, and no SPAWN, no template items
             // (its equipment and backpack are the save's) and no CREATURE_SPAWN_DEAD.
             world.0.mark_spawned(object);
-            crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
                 crate::save::savegame::apply_saved(f, object, saved)
             });
         } else {
@@ -6080,7 +6087,7 @@ pub fn spawn_area(
             world.0.add_to_area(object);
             {
                 let _phase = daolib_sys::profile::phase("give_template_items");
-                crate::scripting::give_template_items(&mut world.0, &install.0, object, &placed.template);
+                crate::scripting::install_data::give_template_items(&mut world.0, &install.0, object, &placed.template);
             }
             // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.
             world.0.spawn_dead_pending.push(object);
@@ -6144,7 +6151,7 @@ pub fn spawn_area(
 
 /// The walked creature's (the hero's) player, graph and what its clips are made by: its ClipRest and, as any placed
 /// creature's (`animate_creature`: apr_base's row, 1 when none), its ClipTree. The systems that load a row of its trees
-/// when asked (scripting.rs's `deathblow`, `fetch_clips`, `play_rows`, `effect_poses`, `appear_clips`) take only creatures
+/// when asked (scripting/performer.rs's `deathblow`, `fetch_clips`, `play_rows`, `appear_clips`, and performer/effects.rs's `effect_poses`) take only creatures
 /// that have one: without it the hero's CommandDeathBlow was never carried out, begun again each frame with the hero
 /// immortal the while (IsImmortal answers true in a deathblow) and its target never killed (#223: Vaughan at 3.41 HP).
 fn walker_clips(
@@ -6192,7 +6199,7 @@ pub fn spawn_character(
     (start_at, redraw): (Option<Res<StartAt>>, Option<Res<Redraw>>),
     mut drawn: Query<(
         &Transform,
-        Option<&mut crate::scripting::Performer>,
+        Option<&mut crate::scripting::performer::Performer>,
         Option<&mut Walker>,
     )>,
 ) {
@@ -6366,20 +6373,20 @@ pub fn spawn_character(
         animated = true;
     }
     // Its swings, casts and death from its trees, as any creature's, for the commands it is given
-    // and its death (scripting.rs), the weapon style's tree's first (animate_creature's).
+    // and its death (scripting/death.rs), the weapon style's tree's first (animate_creature's).
     let mut own_clips: HashMap<i32, (AnimationNodeIndex, f32)> = HashMap::default();
     let mut swing_events = HashMap::default();
     let mut cast_events = HashMap::default();
     if let Some(appearance) = built.appearance {
-        for id in crate::scripting::SWINGS
+        for id in crate::scripting::attack::SWINGS
             .into_iter()
-            .chain(crate::scripting::CASTS)
-            .chain(crate::scripting::DEATHS)
-            .chain(crate::scripting::TWITCHES)
-            .chain(crate::scripting::OVERLAYS)
+            .chain(crate::scripting::abilities::CASTS)
+            .chain(crate::scripting::death::DEATHS)
+            .chain(crate::scripting::performer::TWITCHES)
+            .chain(crate::scripting::performer::OVERLAYS)
         {
             // An ability's clip is the creature's own, not core's fallback to the pause (see animate_creature).
-            let file = crate::scripting::own_clip(
+            let file = crate::scripting::performer::own_clip(
                 id,
                 built
                     .style
@@ -6387,15 +6394,15 @@ pub fn spawn_character(
                     .or_else(|| install.0.anim_clip(appearance, built.gender, id)),
                 pause_file.as_deref(),
             );
-            if crate::scripting::SWINGS.contains(&id)
+            if crate::scripting::attack::SWINGS.contains(&id)
                 && let Some(file) = &file
             {
-                swing_events.insert(id, crate::scripting::swing_events(&install.0, file));
+                swing_events.insert(id, crate::scripting::attack::swing_events(&install.0, file));
             }
-            if crate::scripting::CASTS.contains(&id)
+            if crate::scripting::abilities::CASTS.contains(&id)
                 && let Some(file) = &file
             {
-                cast_events.insert(id, crate::scripting::cast_events(&install.0, file));
+                cast_events.insert(id, crate::scripting::abilities::cast_events(&install.0, file));
             }
             let clip = file
                 .as_ref()
@@ -6411,7 +6418,7 @@ pub fn spawn_character(
     }
     // Its draw and its sheathing from the tree of its weapon style, with their events.
     let mut draw_events = HashMap::default();
-    for row in crate::scripting::DRAWS {
+    for row in crate::scripting::performer::DRAWS {
         let Some(file) = built.style.and_then(|style| install.0.anim_clip_in_tree(style, row)) else {
             continue;
         };
@@ -6422,15 +6429,16 @@ pub fn spawn_character(
                 row,
                 (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
             );
-            draw_events.insert(row, crate::scripting::weapon_events(&install.0, &file));
+            draw_events.insert(row, crate::scripting::performer::weapon_events(&install.0, &file));
         }
     }
     // The upper body's equip and unequip (108, 109) of its style's overlay tree, for a draw on the move.
-    for row in crate::scripting::UPPER {
-        let Some(file) = built
-            .style
-            .and_then(|style| install.0.anim_clip_in_tree(&crate::scripting::overlay_tree(style), row))
-        else {
+    for row in crate::scripting::performer::UPPER {
+        let Some(file) = built.style.and_then(|style| {
+            install
+                .0
+                .anim_clip_in_tree(&crate::scripting::performer::overlay_tree(style), row)
+        }) else {
             continue;
         };
         if let Ok(clip) = crate::creature::anim::read_clip(&install.0, &file) {
@@ -6440,13 +6448,13 @@ pub fn spawn_character(
                 row,
                 (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
             );
-            draw_events.insert(row, crate::scripting::weapon_events(&install.0, &file));
+            draw_events.insert(row, crate::scripting::performer::weapon_events(&install.0, &file));
         }
     }
     // The movement tree's transition clips (the run's stops and starts, the standing turns) and the
     // offsets the starts leave the cycle at.
     let mut offsets = HashMap::default();
-    for row in crate::scripting::TRANSITIONS {
+    for row in crate::scripting::performer::TRANSITIONS {
         let transition = install.0.anim_clip(built.appearance.unwrap_or(1), built.gender, row);
         let clip = transition
             .as_ref()
@@ -6461,7 +6469,7 @@ pub fn spawn_character(
                 (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
             );
             if let Some(file) = install.0.anim_clip(built.appearance.unwrap_or(1), built.gender, row) {
-                offsets.insert(row, crate::scripting::start_offset(&install.0, &file));
+                offsets.insert(row, crate::scripting::performer::start_offset(&install.0, &file));
             }
         }
     }
@@ -6527,9 +6535,9 @@ pub fn spawn_character(
         .unwrap_or(state.run_speed);
     // The commands the scripts (and the remote control) give the hero are carried out as any
     // creature's: its pause between them; its walk cycle is walk's, as for a click. Its stances,
-    // exploring's and combat's (scripting.rs's `stance` swaps them).
+    // exploring's and combat's (scripting/commands.rs's `stance` swaps them).
     if let Some(pause) = state.pause {
-        let mut performer = crate::scripting::Performer::new(pause, own_clips.into_iter().collect());
+        let mut performer = crate::scripting::performer::Performer::new(pause, own_clips.into_iter().collect());
         performer.events = draw_events;
         performer.offsets = offsets;
         performer.swing_events = swing_events;
@@ -6543,7 +6551,7 @@ pub fn spawn_character(
         performer.stop_events = built
             .appearance
             .and_then(|a| install.0.anim_clip(a, built.gender, 70))
-            .map(|file| crate::scripting::stop_events(&install.0, &file))
+            .map(|file| crate::scripting::performer::stop_events(&install.0, &file))
             .unwrap_or_default();
         performer.run_length = run_length;
         // Each cycle at its rate: the speed it moves at over the speed it was authored at
@@ -6552,7 +6560,7 @@ pub fn spawn_character(
         let run_rate = state.run_speed / state.run_clip_speed.max(0.01);
         performer.walk = state.walk.map(|w| (w, walk_rate));
         performer.run = state.run.map(|r| (r, run_rate));
-        performer.exploring = Some(crate::scripting::Stance {
+        performer.exploring = Some(crate::scripting::performer::Stance {
             pause,
             walk: performer.walk,
             speed: state.walk_speed,
@@ -6571,7 +6579,7 @@ pub fn spawn_character(
             (state.walk_speed, state.clip_speed)
         };
         let fighting_walk = combat_run.or(state.walk).map(|w| (w, 1.0));
-        performer.fighting = Some(crate::scripting::Stance {
+        performer.fighting = Some(crate::scripting::performer::Stance {
             pause: combat_pause.unwrap_or(pause),
             walk: fighting_walk,
             speed: fighting_speed,
@@ -6635,7 +6643,7 @@ mod walker_clips_tests {
     use super::{ClipRest, ClipTree, walker_clips};
     use bevy::prelude::*;
 
-    /// #223: the walked hero carries what the row-loading systems ask of a creature (scripting.rs's `deathblow` among
+    /// #223: the walked hero carries what the row-loading systems ask of a creature (scripting/performer.rs's `deathblow` among
     /// them: AnimationGraphHandle, ClipRest and ClipTree), so its deathblow is carried out; its ClipTree is its appearance's,
     /// 1 when it has none, as `animate_creature` gives a placed creature's.
     #[test]

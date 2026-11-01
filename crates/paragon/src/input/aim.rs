@@ -63,7 +63,8 @@
 //! while aiming, so the aim's own `_pressed` shapes show (cursor.rs).
 
 use crate::input::controls::UnderCursor;
-use crate::scripting::{InstallData, ScriptWorld};
+use crate::scripting::ScriptWorld;
+use crate::scripting::install_data::InstallData;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_script::OBJECT_INVALID;
@@ -228,7 +229,7 @@ pub fn valid_target(w: &paragon_script::World, id: u32, target_type: i32) -> boo
 
 /// The player's order to use an ability (`PerformAbilityMessage`, 0x00711B50): used at once on whatever the row allows,
 /// or the aim begun. `item` is the slot's item (`OBJECT_INVALID` for none); `conjuring` the ability the caster's use is
-/// conjuring (scripting.rs `conjuring_of`), for CanUseAbility.
+/// conjuring (scripting/abilities.rs `conjuring_of`), for CanUseAbility.
 #[allow(clippy::too_many_arguments)]
 pub fn perform_ability(
     world: &mut ScriptWorld,

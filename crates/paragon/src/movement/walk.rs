@@ -451,7 +451,7 @@ fn walk(
             &mut Transform,
             &mut Walker,
             Option<&mut AnimationPlayer>,
-            Option<&crate::scripting::Performer>,
+            Option<&crate::scripting::performer::Performer>,
             Option<&crate::scripting::ScriptObject>,
         ),
         Without<crate::conversation::cutscene::Acting>,
@@ -465,7 +465,7 @@ fn walk(
     }
     let data = install
         .as_deref()
-        .map(|i| crate::scripting::InstallData::new(&i.0, None));
+        .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
     let dt = time.delta_secs();
     let clock = crate::scripting::creature_clock(&script);
     // Where each drawn creature stands this frame, kept as each walker moves: the obstacles of the walkers after it.

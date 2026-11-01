@@ -70,7 +70,7 @@ impl Plugin for RoomsPlugin {
                 Update,
                 (update_rooms, apply_rooms)
                     .chain()
-                    .before(crate::scripting::show_active),
+                    .before(crate::scripting::commands::show_active),
             );
     }
 }
@@ -241,7 +241,7 @@ pub(crate) fn door_of(
     let mut blocks_in = |state: i32| {
         *kinds
             .entry((o.appearance, state))
-            .or_insert_with(|| crate::scripting::placeable_blocks(install, o.appearance, state))
+            .or_insert_with(|| crate::scripting::install_data::placeable_blocks(install, o.appearance, state))
     };
     let registered = (0..8).any(|s| blocks_in(s) == Some(true));
     registered.then(|| Door {

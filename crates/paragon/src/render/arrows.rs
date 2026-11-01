@@ -2,7 +2,7 @@
 //! impact"; dev/COMBAT.md, "An arrow's flight"): prj_base's ModelName (`w_arr_la01a_0` for row 1, the arrow) made at the
 //! shot's ProjectileLoad and held at the shooter's Prop01 (0x007E6F70, at (0, 0, ProjectileOffset) in the node, 0 for
 //! the bows), detached at ProjectileFire (0x007E80E0), then moved each update and turned along its velocity (0x007E9170),
-//! where scripting.rs's `Shot` flies it. At the arrival (0x007E90B0) it is made a child of the object it ends on at that
+//! where scripting/attack.rs's `Shot` flies it. At the arrival (0x007E90B0) it is made a child of the object it ends on at that
 //! object's aim hook (0x007E79D0), or left where it stopped; it stays prj_base's ImpactTimeout and fades with AlphaFade
 //! (vfx.rs's `Landed`, states 3 and 4), then is deleted. Its sounds are creature_sound.rs's (`ProjectileSound`).
 
@@ -21,7 +21,7 @@ const PROJECTILES: i32 = 1006;
 /// is not read.
 const CUT_OFF: f32 = 0.5;
 
-/// One frame of an arrow, from the shot that flies it (scripting.rs's `Attacking::carry_out`). `key` tells the shooter's
+/// One frame of an arrow, from the shot that flies it (scripting/attack.rs's `Attacking::carry_out`). `key` tells the shooter's
 /// arrows apart (the shot's launch time).
 #[derive(Message, Clone, Debug)]
 pub struct ArrowSeen {
@@ -67,7 +67,7 @@ impl Plugin for ArrowsPlugin {
         app.add_message::<ArrowSeen>().add_systems(
             Update,
             (
-                draw_arrows.after(crate::scripting::carry_out),
+                draw_arrows.after(crate::scripting::commands::carry_out),
                 crate::world::level::draw_models.after(draw_arrows),
                 fade_arrows,
                 arrow_trails.after(crate::world::level::draw_models),
@@ -77,7 +77,7 @@ impl Plugin for ArrowsPlugin {
 }
 
 /// The model turned along `heading`: its +y, the way it points (the arrow's tip, as a spell projectile's way,
-/// scripting.rs). Inferred: the turn 0x007E9170 makes (its roll) is not read; the shortest arc from +y is taken.
+/// scripting/abilities.rs). Inferred: the turn 0x007E9170 makes (its roll) is not read; the shortest arc from +y is taken.
 fn along(heading: Vec3) -> Quat {
     Quat::from_rotation_arc(Vec3::Y, heading.try_normalize().unwrap_or(Vec3::Y))
 }
@@ -325,7 +325,7 @@ fn fade_arrows(
     children: Query<&Children>,
     mut meshes: Query<(
         &mut crate::render::render_path::PathMaterials,
-        Has<crate::scripting::Fading>,
+        Has<crate::scripting::death::Fading>,
     )>,
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
@@ -334,7 +334,7 @@ fn fade_arrows(
         let Some(alpha) = landed.alpha() else { continue };
         for part in children.iter_descendants(entity) {
             if let Ok((mut materials, fading)) = meshes.get_mut(part) {
-                crate::scripting::fade_part(
+                crate::scripting::death::fade_part(
                     &mut commands,
                     part,
                     &mut materials,

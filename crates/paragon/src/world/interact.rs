@@ -1,7 +1,7 @@
 //! Using the world (issue #18): placeables used, triggers entered and left. A placeable is used
 //! with E (the nearest within 2.5 m of the creature controlled, or of the camera with none): a use
 //! order to it, as a click gives one, which walks it to the placeable and sends its script
-//! EVENT_TYPE_USE (14) with it as creator (scripting.rs, carry_out). A trigger is an outline
+//! EVENT_TYPE_USE (14) with it as creator (scripting/commands.rs, carry_out). A trigger is an outline
 //! on the ground: a creature stepping inside sends the trigger's script EVENT_TYPE_ENTER (8),
 //! stepping out EVENT_TYPE_EXIT (9), the creature the creator and target, as the scripts read them
 //! (GetEventCreator in the .utt scripts); its height is not looked at.

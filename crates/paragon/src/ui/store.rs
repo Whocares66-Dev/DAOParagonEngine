@@ -1,5 +1,5 @@
 //! The store screen (#148): the game's store movie (store.gfx, scene 0x20) over the store OpenStore opened, its buying and
-//! selling done as the engine's `Store` does them (store.rs).
+//! selling done as the engine's `Store` does them (paragon-script's store.rs).
 //!
 //! What was taken from where:
 //! - OpenStore (0x0065A8B0) sends the store OpenStoreMessage, which binds it to the data tree's `Store` and opens the
@@ -80,9 +80,9 @@ pub(crate) fn message(
             let (who, item) = (who as u32, item as u32);
             let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 if name == "Store.BuyItem" {
-                    crate::store::buy(f, store, who, item, count)
+                    paragon_script::store::buy(f, store, who, item, count)
                 } else {
-                    crate::store::sell(f, store, item, count)
+                    paragon_script::store::sell(f, store, item, count)
                 }
             });
             match done {

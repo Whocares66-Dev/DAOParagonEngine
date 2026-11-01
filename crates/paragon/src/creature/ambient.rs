@@ -9,7 +9,7 @@
 //! 32, on first entering the tower's second floor, her template having none): a batch of animations
 //! drawn from its pattern (AMBIENT_ANIM_PATTERN, a row of ambient_anim_patterns.gda), each given as
 //! a PlayAnimation command. The scripts do this themselves (scripting.rs runs them), and the clip
-//! of each animation is fetched when its command asks (scripting.rs's `fetch_clips`), the pattern
+//! of each animation is fetched when its command asks (scripting/performer.rs's `fetch_clips`), the pattern
 //! being a variable the scripts may set at any time; what is here is the pause's phase.
 
 /// A small generator of its own (xorshift), so each creature draws its own.

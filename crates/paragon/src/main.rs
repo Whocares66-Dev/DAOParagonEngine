@@ -17,16 +17,11 @@ mod save;
 mod ui;
 mod world;
 use paragon_convert as convert;
-// The explored grid is kept and saved without the interface too; its mask and counts are the map movie's.
-mod plots;
 #[cfg(feature = "remote")]
 mod remote;
 #[cfg(feature = "remote")]
 mod remote_input;
 mod scripting;
-// The store screen trades through it; without the interface nothing does.
-#[cfg_attr(not(feature = "gui"), allow(dead_code, unused_imports))]
-mod store;
 
 use bevy::camera::Exposure;
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
