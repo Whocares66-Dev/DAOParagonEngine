@@ -555,7 +555,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
 /// interface's (`ShowHud`/`HideHud` below), the conversation's (GameModeCutscene's enter and leave, `ShowScene(4)` and
 /// `HideScene(4)`, 0x00610860, 0x00610870) and the slideshow's (0x30, 0x00610880). INFERRED (#169): the notifications'
 /// and the tooltips' layers, up the whole game, never closed.
-const HIDDEN_NOT_CLOSED: [&str; 10] = [
+const HIDDEN_NOT_CLOSED: [&str; 9] = [
     "floatylayer",
     "navbar",
     "armycontrol",
@@ -563,7 +563,8 @@ const HIDDEN_NOT_CLOSED: [&str; 10] = [
     "portraits",
     "quickbar",
     "notifications",
-    "conversation",
+    // Not "conversation": its show closes the old movie first (GUIConversation::OnShow 0x00733840 calls
+    // GUISystem::CloseScreen("conversation") before the base show; #351's gui-29), so each show is a fresh movie.
     "slideshow",
     "tooltips",
 ];
