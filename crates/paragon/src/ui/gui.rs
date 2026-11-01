@@ -190,6 +190,7 @@ impl Plugin for GuiPlugin {
             .insert_resource(MovieNames(self.0.clone()))
             .init_resource::<GuiCalls>()
             .init_resource::<Messages>()
+            .init_resource::<QuickSaveKey>()
             .init_resource::<crate::audio::gamesound::InterfaceSounds>()
             .init_resource::<GuiInput>()
             .init_resource::<SharedTree>()
@@ -3426,68 +3427,62 @@ fn run_chargen(
     }
 }
 
-/// The keys of the screens and of the explore and combat modes' other messages (keymap.rs: the player's bindings), as
-/// the messages they send (`Input::RegisterActions` 0x006E30D0): the `Toggle<Screen>` actions'
-/// `ToggleFullScreenGUIMessage <Screen>` (the screen mode's context binds them too, so a screen's key closes it),
-/// `ToggleMainMenu` (Escape) the Escape menu, `QuickLoad` (F9) `LoadGameMessage -1 2` and `SwapWeaponSets` (/)
-/// `InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet`, these two in the explore and combat modes only
-/// (`Input::RegisterInputMessages` 0x006DC900). INFERRED (#169): Escape closing the screen up (the screen mode's
-/// `HideFullScreenGUIMessage` and `PopGUIScreenMessage`, whose key codes were not read).
+/// The keys' messages of the screens and of the explore and combat modes (input.rs; `Input::RegisterActions`
+/// 0x006E30D0), each let through only by the groups on (`RegisterInputMessages` 0x006DC900): a `Toggle<Screen>`
+/// action's `ToggleFullScreenGUIMessage <Screen>`, `ToggleMainMenu`'s `ToggleFullScreenGUIMessage MainMenu` (Escape,
+/// barred while an ability is aimed), Escape's fixed `PopGUIScreenMessage` (the screen and death modes'),
+/// `QuickLoad`'s `LoadGameMessage -1 2`, `SwapWeaponSets`' `InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet`
+/// and `HideMainInterface`'s `ToggleMainInterfaceMessage`.
+///
+/// INFERRED (#169), until the interface pushes its own contexts (the gate's slot 1): a popup, a pushed screen, the
+/// Escape menu and the world map's travel keep the screens' keys from opening another, as the movies' contexts would.
 fn screen_keys(
-    input: crate::input::keymap::Inputs,
+    mut keys: MessageReader<crate::input::KeyMessage>,
     tree: Res<SharedTree>,
     messages: Res<Messages>,
     world: Res<ScriptWorld>,
-    targeting: Res<crate::input::aim::AbilityTargeting>,
+    mut quicksave: ResMut<QuickSaveKey>,
 ) {
+    use crate::input::KeyMessage;
     let tree = tree.0.lock().unwrap();
-    if tree.front_end != 2 || matches!(tree.game_mode, 4 | 5) {
+    if tree.front_end != 2 {
         return;
     }
-    let keys = &input.keys;
     let mut out = messages.0.lock().unwrap();
+    let playing = crate::input::contexts::explore_or_combat(&world.0)
+        && !tree.popup
+        && !tree.any_screen()
+        && tree.container.is_none();
+    let mut escape = false;
+    let mut menu = false;
+    for m in keys.read() {
+        match *m {
+            KeyMessage::PopGUIScreen => escape = true,
+            KeyMessage::ToggleScreen("MainMenu") => menu = true,
+            // No navbar button for the world map: the navbar's are CharacterRecord to MainMenu, Map the area's.
+            KeyMessage::ToggleScreen(scene) => {
+                if !tree.popup && tree.screen != Screen::MainMenu && tree.pushed.is_empty() {
+                    out.push(format!("GUI.ToggleFullScreenGUI {scene}"));
+                }
+            }
+            KeyMessage::ToggleMainInterface => out.push("ToggleMainInterfaceMessage".into()),
+            KeyMessage::QuickLoad if playing => out.push("LoadGameMessage -1 2".into()),
+            KeyMessage::QuickSave if playing => quicksave.0 = true,
+            KeyMessage::SwitchWeaponSet if playing => {
+                out.push("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet".into())
+            }
+            _ => {}
+        }
+    }
     // Dead, the one binding is PopGUIScreenMessage: Escape closes the load screen pushed over the death screen.
     if tree.game_mode == crate::ui::death::DEAD {
-        if keys.just_pressed(KeyCode::Escape)
-            && let Some(top) = tree.pushed.last()
-        {
+        if escape && let Some(top) = tree.pushed.last() {
             out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
         }
         return;
     }
-    for (action, scene) in [
-        ("ToggleInventory", "Inventory"),
-        ("ToggleCharacterRecord", "CharacterRecord"),
-        ("ToggleJournal", "Journal"),
-        ("ToggleMap", "Map"),
-        // No navbar button: the navbar's are CharacterRecord to MainMenu, Map the area's.
-        ("ToggleWorldMap", "WorldMap"),
-        ("ToggleTactics", "Tactics"),
-        ("ToggleSkills", "Skills"),
-        ("ToggleSpellsTalents", "SpellsTalents"),
-    ] {
-        if input.pressed(action) && !tree.popup && tree.screen != Screen::MainMenu && tree.pushed.is_empty() {
-            out.push(format!("GUI.ToggleFullScreenGUI {scene}"));
-        }
-    }
-    let playing =
-        crate::input::keymap::in_play(&world.0) && !tree.popup && !tree.any_screen() && tree.container.is_none();
-    if crate::input::keymap::in_play(&world.0) && input.pressed("HideMainInterface") {
-        out.push("ToggleMainInterfaceMessage".into());
-    }
-    if playing && input.pressed("QuickLoad") {
-        out.push("LoadGameMessage -1 2".into());
-    }
-    if playing && input.pressed("SwapWeaponSets") {
-        out.push("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet".into());
-    }
-    // Escape that cancelled an aimed ability this frame is the aim's (aim.rs `escape`).
-    if targeting.escape_taken {
-        return;
-    }
-    let menu = input.pressed("ToggleMainMenu");
     // (Nor while the world map animates a travel: its movie has pushed the DisableAll context.)
-    if (keys.just_pressed(KeyCode::Escape) || menu)
+    if (escape || menu)
         && !tree.closing
         && !tree.popup
         && tree.screen != Screen::PartyPicker
@@ -3506,25 +3501,16 @@ fn screen_keys(
     }
 }
 
-/// The Saving scene's state between the save (saving.rs) and the tree the movie is shown by, and the quicksave key
-/// (keymap.rs's QuickSave, F5: `SaveGameMessage -1 2`), which only the explore mode's input context allows
-/// (`Input::RegisterInputMessages` 0x006DC900: the explore group and the training tutorial's, not combat's), with no
-/// screen or message box up.
+/// `QuickSave`'s `SaveGameMessage -1 2` (F5), which only the explore mode's group lets through
+/// (`Input::RegisterInputMessages` 0x006DC900: the explore group and the training tutorial's, not combat's), asked
+/// with no screen or message box up (`screen_keys`), for the save, which needs the whole world.
+#[derive(Resource, Default)]
+pub struct QuickSaveKey(bool);
+
+/// The Saving scene's state between the save (saving.rs) and the tree the movie is shown by, and the quicksave key.
 fn saving_scene(world: &mut World) {
     let tree = world.resource::<SharedTree>().clone();
-    let quick = {
-        let t = tree.0.lock().unwrap();
-        world.resource::<crate::input::keymap::KeyMap>().pressed(
-            "QuickSave",
-            world.resource::<ButtonInput<KeyCode>>(),
-            world.resource::<ButtonInput<MouseButton>>(),
-        ) && t.front_end == 2
-            && world.resource::<ScriptWorld>().0.interface.game_mode == 0
-            && !t.popup
-            && !t.any_screen()
-            && t.container.is_none()
-    };
-    if quick {
+    if std::mem::take(&mut world.resource_mut::<QuickSaveKey>().0) {
         crate::save::saving::quicksave(world);
     }
     let mut saving = world.resource_mut::<crate::save::saving::Saving>();

@@ -76,22 +76,14 @@ impl Plugin for GlowPlugin {
     }
 }
 
-/// `HighlightObjects`' press and release in the explore and combat modes (0x0070D6A0, 0x0070D6C0).
-fn highlight_key(
-    input: crate::input::keymap::Inputs,
-    world: Res<ScriptWorld>,
-    mut glow: ResMut<ObjectGlow>,
-    mut held: Local<bool>,
-) {
-    let now = input.held("HighlightObjects");
-    if crate::input::keymap::in_play(&world.0) {
-        if input.pressed("HighlightObjects") {
-            glow.key = true;
-        } else if *held && !now {
-            glow.key = false;
+/// `HighlightObjects`' press and release: `EnableObjectGlowMessage` and `DisableObjectGlowMessage` (0x0070D6A0,
+/// 0x0070D6C0), let through by the explore and combat modes.
+fn highlight_key(mut messages: MessageReader<crate::input::KeyMessage>, mut glow: ResMut<ObjectGlow>) {
+    for m in messages.read() {
+        if let crate::input::KeyMessage::ObjectGlow(on) = *m {
+            glow.key = on;
         }
     }
-    *held = now;
 }
 
 /// 0x0070D170: the object under the cursor that glows for it. The explore mode's update marks it (0x0070F600 →
@@ -107,7 +99,7 @@ fn hover(
     let w = &world.0;
     let drawn = |id: u32| shown.iter().any(|(o, v)| o.0 == id && *v != Visibility::Hidden);
     let now = match *under {
-        UnderCursor::Object(id) if crate::input::keymap::in_play(w) && !over.over && drawn(id) => {
+        UnderCursor::Object(id) if crate::input::contexts::explore_or_combat(w) && !over.over && drawn(id) => {
             w.get(id).and_then(|o| match o.kind {
                 paragon_script::ObjectType::Creature => {
                     (!w.creature_dead(id) || paragon_script::lootable_body_bag(w, id).is_some()).then_some(id)

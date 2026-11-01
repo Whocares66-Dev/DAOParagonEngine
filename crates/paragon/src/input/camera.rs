@@ -16,7 +16,7 @@
 //! (and tilts close in), each through the engine's lag, 0.006 radians a mickey; A and D turn the
 //! camera, ramping to 3 radians a second; W and S move the leader forward and back, Q and E strafe,
 //! relative to the camera (in the tactical view too); the arrows pan the tactical view at 20 m/s. The keys are the
-//! player's bindings (keymap.rs).
+//! player's bindings, read as numbered inputs through the gate (input.rs).
 //!
 //! The mouse's orbit (#335), as `CameraControllerBase::ReadInput` (0x007EDC60) reads it and the base update
 //! (0x007EEB70) hands it on: once the right button's drag has latched (controls.rs), the frame's whole mickeys of x and
@@ -66,6 +66,7 @@
 //! pan only while a party member stays on the screen and the camera clear of the level, and pulls it back to the party
 //! (`tactical_step`: `PlayerPan` 0x007703F0, `KeepInView` 0x00770BB0, `PullToParty` 0x0076FDD0; #336).
 
+use crate::input::{KeyMessage, NumberedInput};
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
@@ -342,13 +343,23 @@ fn hold_cursor(game: &mut GameCamera, hold: bool, cursor: &mut Query<&mut Cursor
     }
 }
 
-/// The player's turning, tilting, zooming and panning; F between it and the free camera. The keys are the player's
-/// (keymap.rs): `MoveCameraLeft`/`Right` (inputs 26, 27), `PanCamera<Up|Down|Left|Right>` (19 to 22), `ZoomIn`/`ZoomOut`
-/// held (23, 24: Page Down, Page Up); Home and End (9, 10) are bound in code.
+/// A numbered input pair as an axis: 1 for the first down, -1 for the second, 0 for both or neither.
+fn axis(inputs: &crate::input::Inputs, plus: NumberedInput, minus: NumberedInput) -> f32 {
+    f32::from(i8::from(inputs.down(plus)) - i8::from(inputs.down(minus)))
+}
+
+/// The player's turning, tilting, zooming and panning; F between it and the free camera. The numbered inputs, through
+/// the gate (input.rs): `MoveCameraLeft`/`Right` (26, 27), `ControlCamera<Up|Down|Left|Right>` (19 to 22, the
+/// `PanCamera*` actions'), `ControlCameraZoomIn`/`Out` held (23, 24: Page Down, Page Up), `ControlCameraIncreasePitch`
+/// and `DecreasePitch` (9, 10: Home and End, bound in code); the wheel's `CameraZoomInMessage` and
+/// `CameraZoomOutMessage` (the `ZoomIn` and `ZoomOut` actions' scroll).
 #[allow(clippy::too_many_arguments)]
 fn controls(
     time: Res<Time<Real>>,
-    input: crate::input::keymap::Inputs,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    inputs: Res<crate::input::Inputs>,
+    mut zooms: MessageReader<crate::input::KeyMessage>,
     orbit: Res<crate::input::controls::Orbit>,
     buttons: Res<crate::input::controls::MouseButtons>,
     mouse_options: Res<crate::input::controls::MouseOptions>,
@@ -361,8 +372,6 @@ fn controls(
     mut game: ResMut<GameCamera>,
     mut free: Query<&mut FreeCameraState>,
 ) {
-    let keys = &input.keys;
-    let mouse = &input.mouse;
     if keys.just_pressed(KeyCode::KeyF) {
         game.on = !game.on;
         game.behind_of = None;
@@ -386,8 +395,20 @@ fn controls(
     // MouseZoomSensitivity x dt x 5 of them (ReadInput 0x007EE1E0-0x007EE250, 5.0 at 0x00B02CD0), and the setting moved
     // by those times the step MouseZoomSensitivity x 0.05 (`CameraControllerExplore::Update` 0x007714B0, 0.05 at
     // 0x00C0E008): a notch a tenth of z at the default 2. Out past the close view all the way, in from it to at least 0.5.
-    let keys_zoom = (input.held("ZoomIn") as i32 - input.held("ZoomOut") as i32) as f32;
-    let notches = input.notches() + keys_zoom * mouse_options.zoom_sensitivity * dt * ZOOM_KEY_RATE;
+    let wheel: f32 = zooms
+        .read()
+        .map(|m| match m {
+            KeyMessage::CameraZoomIn => 1.0,
+            KeyMessage::CameraZoomOut => -1.0,
+            _ => 0.0,
+        })
+        .sum();
+    let keys_zoom = axis(
+        &inputs,
+        NumberedInput::ControlCameraZoomIn,
+        NumberedInput::ControlCameraZoomOut,
+    );
+    let notches = wheel + keys_zoom * mouse_options.zoom_sensitivity * dt * ZOOM_KEY_RATE;
     if notches != 0.0 && !dialogue.is_playing() {
         let step = mouse_options.zoom_sensitivity * ZOOM_STEP;
         let mut goal = (game.zoom_goal + notches * step).clamp(-1.0, 1.0);
@@ -420,7 +441,7 @@ fn controls(
     let mut rate_y = if held { rate(motion.delta.y) } else { 0.0 };
     // A and D while no drag is on and the mouse turns nothing (0x007EE26D-0x007EE3F9): the turn's rate itself, at once
     // 0.1 and growing 3 a second to 1, A's negative (the view turned left).
-    let turning = (input.held("MoveCameraRight") as i32 - input.held("MoveCameraLeft") as i32) as f32;
+    let turning = axis(&inputs, NumberedInput::MoveCameraRight, NumberedInput::MoveCameraLeft);
     if orbit.latched || turning == 0.0 || dialogue.is_playing() {
         game.turn_ramp = 0.0;
     } else if rate_x == 0.0 {
@@ -434,9 +455,9 @@ fn controls(
     if mouse_options.invert_y {
         rate_y = -rate_y;
     }
-    if keys.pressed(KeyCode::Home) {
+    if inputs.down(NumberedInput::ControlCameraIncreasePitch) {
         rate_y += TILT_KEY_RATE;
-    } else if keys.pressed(KeyCode::End) {
+    } else if inputs.down(NumberedInput::ControlCameraDecreasePitch) {
         rate_y -= TILT_KEY_RATE;
     }
     // The tilt is the close view's only.
@@ -467,8 +488,16 @@ fn controls(
     let forward = -Vec2::new(game.yaw.cos(), game.yaw.sin());
     let right = Vec2::new(forward.y, -forward.x);
     let mut way = Vec2::new(
-        (input.held("PanCameraRight") as i32 - input.held("PanCameraLeft") as i32) as f32,
-        (input.held("PanCameraUp") as i32 - input.held("PanCameraDown") as i32) as f32,
+        axis(
+            &inputs,
+            NumberedInput::ControlCameraRight,
+            NumberedInput::ControlCameraLeft,
+        ),
+        axis(
+            &inputs,
+            NumberedInput::ControlCameraUp,
+            NumberedInput::ControlCameraDown,
+        ),
     );
     let middle = mouse.pressed(MouseButton::Middle);
     let at = pointer.position();
@@ -543,7 +572,8 @@ fn ground_under(camera: &Camera, eye: &GlobalTransform, at: Vec2, z: f32) -> Opt
 /// for input 11's value), and the run's start and stop clips.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn drive_leader(
-    input: crate::input::keymap::Inputs,
+    mouse: Res<ButtonInput<MouseButton>>,
+    inputs: Res<crate::input::Inputs>,
     buttons: Res<crate::input::controls::MouseButtons>,
     orbit: Res<crate::input::controls::Orbit>,
     time: Res<Time>,
@@ -572,14 +602,13 @@ fn drive_leader(
     };
     let forward = -Vec2::new(game.yaw.cos(), game.yaw.sin());
     let right = Vec2::new(forward.y, -forward.x);
-    let mouse = &input.mouse;
     let look = mouse.pressed(buttons.act);
-    let both = mouse.pressed(MouseButton::Left) && mouse.pressed(MouseButton::Right);
+    let down = |input| inputs.down(input);
     let driving = [
-        input.held("RunCharacterForward") || both,
-        input.held("RunCharacterBackward"),
-        input.held("RunCharacterRight") || (look && input.held("MoveCameraRight")),
-        input.held("RunCharacterLeft") || (look && input.held("MoveCameraLeft")),
+        down(NumberedInput::MoveCharacterForward) || down(NumberedInput::LookAndRunForward),
+        down(NumberedInput::MoveCharacterBackward),
+        down(NumberedInput::MoveCharacterRight) || (look && down(NumberedInput::MoveCameraRight)),
+        down(NumberedInput::MoveCharacterLeft) || (look && down(NumberedInput::MoveCameraLeft)),
     ];
     let wanted = crate::movement::steer::scale(driving, world.0.party_state.run);
     let length = wanted.length();
@@ -592,7 +621,8 @@ fn drive_leader(
     // The camera's way and the player's turning of it (0x00763CD0): when that ends with the leader standing, past 90 degrees
     // from the camera's way, the leader turns to it.
     let camera = crate::movement::steer::to_angle(forward);
-    let turning = (orbit.latched && look) || input.held("MoveCameraLeft") || input.held("MoveCameraRight");
+    let turning =
+        (orbit.latched && look) || down(NumberedInput::MoveCameraLeft) || down(NumberedInput::MoveCameraRight);
     if turning {
         *turning_camera = true;
     } else if std::mem::take(&mut *turning_camera)

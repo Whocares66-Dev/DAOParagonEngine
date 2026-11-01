@@ -996,6 +996,11 @@ impl DragBox {
     pub fn inside(&self) -> &[u32] {
         if self.on { &self.taken } else { &[] }
     }
+
+    /// A box being dragged (the dragging flag 0x00C35E75): the input's `DragSelectMode` (contexts.rs).
+    pub fn dragging(&self) -> bool {
+        self.on
+    }
 }
 
 /// The pixels across the pointer moves before a press is a drag.

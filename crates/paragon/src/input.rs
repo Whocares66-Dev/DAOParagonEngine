@@ -1,8 +1,84 @@
-//! The player's hands: the explore camera and its fades, the mouse in the world, the cursor, the key bindings and aiming an ability.
+//! The player's hands: the keyboard and mouse as the engine reads them (#352, DAOLib dev/INPUT.md), the explore camera
+//! and its fades, the mouse in the world, the cursor and aiming an ability.
+//!
+//! The engine's input is read whole and built here as one plugin ([`InputPlugin`]), each frame in `PreUpdate` after
+//! Bevy's own input:
+//!
+//! 1. [`InputSet::Contexts`]: which of the gate's groups are on (contexts.rs, modes.rs): the game mode's, the
+//!    cursor's, the overlays'.
+//! 2. [`InputSet::Read`]: each key event's messages through the gate, sent as [`KeyMessage`]s, and each numbered
+//!    input's state through the gate, kept in [`Inputs`] (bindings.rs, from tables.rs, the exe's registrations).
+//!
+//! Systems read [`Inputs`] and [`KeyMessage`] in place of the keyboard and mouse.
 
 pub(crate) mod aim;
+pub(crate) mod bindings;
 pub(crate) mod camera;
 pub(crate) mod camera_fade;
+pub(crate) mod contexts;
 pub(crate) mod controls;
 pub(crate) mod cursor;
-pub(crate) mod keymap;
+pub(crate) mod modes;
+pub(crate) mod tables;
+pub(crate) mod word;
+
+pub use bindings::{ActionKeys, Inputs, KeyMessage};
+pub use tables::NumberedInput;
+
+use bevy::prelude::*;
+
+/// The input's two steps, in `PreUpdate` after Bevy's input.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub enum InputSet {
+    /// Which groups are on.
+    Contexts,
+    /// The frame's messages and numbered inputs, through the gate.
+    Read,
+}
+
+/// The actions' keys are inserted by the caller ([`ActionKeys::load`], which needs the install).
+pub struct InputPlugin;
+
+impl Plugin for InputPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<modes::InputModes>()
+            .init_resource::<contexts::ModeContext>()
+            .init_resource::<bindings::Registered>()
+            .init_resource::<Inputs>()
+            .add_message::<KeyMessage>()
+            .configure_sets(
+                PreUpdate,
+                (InputSet::Contexts, InputSet::Read)
+                    .chain()
+                    .after(bevy::input::InputSystems)
+                    .after(controls::update_cursor),
+            )
+            .add_systems(
+                PreUpdate,
+                (contexts::game_mode, contexts::cursor).in_set(InputSet::Contexts),
+            )
+            .add_systems(
+                PreUpdate,
+                (bindings::register, bindings::read).chain().in_set(InputSet::Read),
+            )
+            .add_systems(Update, user_pause);
+    }
+}
+
+/// `UserTogglePauseMessage` (`GameModeController::HandleMessage` 0x006403C0): `CClientExoApp::SetPaused(!paused, user)`
+/// (0x005D6740), one flag for the game whoever paused, so the game's clock stops or goes on (the pause's sound event,
+/// `OnGamePause`, is ducking.rs's). The gate lets it through in the modes that take it.
+/// Not kept (#169): SetPaused's refusal to unpause while a training tutorial waits (module +0x498, its +0x88 set and its
+/// event +0x9C not 0x42D), which refreshes the tutorial's box instead (0x006931E0): Paragon has no training tutorial.
+fn user_pause(mut messages: MessageReader<KeyMessage>, mut time: ResMut<Time<Virtual>>) {
+    for m in messages.read() {
+        if *m == KeyMessage::UserTogglePause {
+            if time.is_paused() {
+                time.unpause();
+            } else {
+                time.pause();
+            }
+            info!("user pause: {}", time.is_paused());
+        }
+    }
+}

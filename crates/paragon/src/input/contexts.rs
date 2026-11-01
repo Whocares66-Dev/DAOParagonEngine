@@ -1,0 +1,185 @@
+//! Which of the gate's groups are on (modes.rs), kept as the engine keeps them (read for #352):
+//!
+//! - **The game mode's** ([`Slot::GameMode`]): each mode's Enter puts its group and its Leave takes it if it is still
+//!   there. The conversation's goes on at its first line (`Conversation::PlayLine` → 0x00691716), not on entering
+//!   the mode. Loading has none. CharGen's Leave takes only `GameModeCharGen`, so the level-up's stays until the
+//!   next mode's Enter replaces it; Paragon's level-up does not enter that mode yet, so its group is never put. The combat mode runs the explore mode's Enter and Leave.
+//! - **`PostCutsceneInputFilter`**: the explore (or combat) mode's Enter after a conversation or a cutscene sets a timer
+//!   of 2 s (0x00C35E78, 0x0070E9B4) and pushes the group; the mode's update pops it when the timer runs out
+//!   (0x0071300F), and its Leave (0x00711640).
+//! - **The cursor's** ([`Slot::Cursor`]), each frame: in the explore and combat modes `UpdateInputContext`
+//!   (0x00710120) puts the first that holds of mouse-look, a box being dragged, the interface, the aim, nothing under
+//!   the cursor, and what is under it; in the other modes 0x00694730 only puts `CursorOverGUI` over the interface and
+//!   takes it off it, so what the explore mode left stays.
+
+use super::modes::{InputModes, Slot};
+use super::tables::Group;
+use crate::input::controls::{DragBox, Orbit, UnderCursor};
+use crate::scripting::ScriptWorld;
+use bevy::prelude::*;
+
+/// `SetGameMode`'s modes (script.ldf's `GM_*`).
+const GM_EXPLORE: i32 = 0;
+const GM_COMBAT: i32 = 1;
+const GM_DIALOG: i32 = 4;
+const GM_CUTSCENE: i32 = 5;
+const GM_CHARGEN: i32 = 11;
+
+/// The explore and combat modes, whose update marks what is under the cursor and whose groups take the game's own
+/// keys; not a conversation, a cutscene, a movie, a screen or the start menu.
+pub fn explore_or_combat(world: &paragon_script::World) -> bool {
+    matches!(world.interface.game_mode, GM_EXPLORE | GM_COMBAT)
+}
+
+/// A game mode's group (each mode's Enter, 0x00890CA0 with its class's name); none for loading (9) and an unknown one.
+fn mode_group(mode: i32, level_up: bool) -> Option<Group> {
+    Some(match mode {
+        GM_EXPLORE => Group::GameModeExplore,
+        GM_COMBAT => Group::GameModeCombat,
+        2 => Group::GameModeDead,
+        3 => Group::GameModeGUI,
+        GM_DIALOG => Group::GameModeDialog,
+        GM_CUTSCENE => Group::GameModeCutscene,
+        6 => Group::GameModeFlyCam,
+        7 => Group::GameModeFixed,
+        8 => Group::GameModePregame,
+        10 => Group::GameModeMovie,
+        GM_CHARGEN if level_up => Group::GameModeCharGenLevelUp,
+        GM_CHARGEN => Group::GameModeCharGen,
+        12 => Group::GameModePartyPicker,
+        _ => return None,
+    })
+}
+
+/// The mode the slot last followed, and the post-cutscene filter's time left.
+#[derive(Resource, Debug, Default)]
+pub struct ModeContext {
+    mode: Option<i32>,
+    filter_left: f32,
+}
+
+/// The game mode's group, on the mode's change; the conversation's on its first line; the post-cutscene filter.
+pub fn game_mode(
+    world: Res<ScriptWorld>,
+    lines: Res<crate::conversation::dialogue::Dialogue>,
+    time: Res<Time>,
+    mut context: ResMut<ModeContext>,
+    mut modes: ResMut<InputModes>,
+) {
+    let w = &world.0;
+    let mode = w.interface.game_mode;
+    if context.mode != Some(mode) {
+        let previous = context.mode;
+        // The old mode's Leave: its group taken if still there (CharGen's takes only its own).
+        if let Some(group) = previous.and_then(|m| mode_group(m, false)) {
+            modes.deactivate(Slot::GameMode, group);
+        }
+        if matches!(previous, Some(GM_EXPLORE | GM_COMBAT)) {
+            modes.pop(Group::PostCutsceneInputFilter);
+            context.filter_left = 0.0;
+        }
+        // The new mode's Enter: its group, but the conversation's, which waits for its first line.
+        if mode != GM_DIALOG
+            && let Some(group) = mode_group(mode, false)
+        {
+            modes.activate(Slot::GameMode, group);
+        }
+        if matches!(mode, GM_EXPLORE | GM_COMBAT) && matches!(previous, Some(GM_DIALOG | GM_CUTSCENE)) {
+            context.filter_left = 2.0;
+            modes.push(Group::PostCutsceneInputFilter);
+        }
+        context.mode = Some(mode);
+    }
+    // Paragon's conversation shows its first line as it starts playing.
+    if mode == GM_DIALOG && lines.is_playing() {
+        modes.activate(Slot::GameMode, Group::GameModeDialog);
+    }
+    if context.filter_left > 0.0 {
+        context.filter_left -= time.delta_secs();
+        if context.filter_left <= 0.0 {
+            modes.pop(Group::PostCutsceneInputFilter);
+        }
+    }
+}
+
+/// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the
+/// others).
+///
+/// INFERRED (#169): a creature's slot 0x1D0 (through its +0x10), which makes it `CursorOverUsableObject`, taken as
+/// never set; its byte (+0x4E8)+0xC taken as its hostility to the controlled creature; the interface's slot 0x11C
+/// taken as the pointer being over it.
+#[allow(clippy::too_many_arguments)]
+pub fn cursor(
+    world: Res<ScriptWorld>,
+    under: Res<UnderCursor>,
+    over: Res<crate::ui::hud::PointerOverGui>,
+    orbit: Res<Orbit>,
+    drag: Res<DragBox>,
+    targeting: Res<crate::input::aim::AbilityTargeting>,
+    mut modes: ResMut<InputModes>,
+) {
+    let w = &world.0;
+    if !matches!(w.interface.game_mode, GM_EXPLORE | GM_COMBAT) {
+        if over.over {
+            modes.activate(Slot::Cursor, Group::CursorOverGUI);
+        } else {
+            modes.deactivate(Slot::Cursor, Group::CursorOverGUI);
+        }
+        return;
+    }
+    let object = match *under {
+        UnderCursor::Object(id) => w.get(id).map(|o| (id, o)),
+        _ => None,
+    };
+    let group = if orbit.latched {
+        Group::CursorLookMode
+    } else if drag.dragging() {
+        Group::DragSelectMode
+    } else if over.over && object.is_none() {
+        if targeting.aiming() {
+            Group::TargetingModeOverGUI
+        } else {
+            Group::CursorOverGUI
+        }
+    } else if let Some(aim) = targeting.aim.as_ref() {
+        let valid = object.is_some_and(|(id, _)| crate::input::aim::valid_target(w, id, aim.target_type));
+        if valid {
+            Group::TargetingModeOverValidTarget
+        } else {
+            Group::TargetingModeOverInvalidTarget
+        }
+    } else {
+        match object {
+            None => match *under {
+                UnderCursor::Ground { walkable: true, .. } | UnderCursor::Cursor { walkable: true, .. } => {
+                    Group::CursorOverStaticGeometry
+                }
+                _ => Group::CursorOverNull,
+            },
+            Some((id, o)) if o.kind == paragon_script::ObjectType::Creature => {
+                let controlled = paragon_script::controlled(w);
+                let party = id == controlled || paragon_script::members_in_order(w).contains(&id);
+                if party {
+                    if over.over {
+                        Group::CursorOverPortrait
+                    } else {
+                        Group::CursorOverPartyMember
+                    }
+                } else if paragon_script::hostile_to(w, controlled, id) {
+                    Group::CursorOverHostileNPC
+                } else {
+                    Group::CursorOverFriendlyNPC
+                }
+            }
+            Some((_, o)) if o.kind == paragon_script::ObjectType::Placeable => {
+                if o.state.get("interactive").copied().unwrap_or(1) != 0 {
+                    Group::CursorOverUsableObject
+                } else {
+                    Group::CursorOverNull
+                }
+            }
+            Some(_) => Group::CursorOverNull,
+        }
+    };
+    modes.activate(Slot::Cursor, group);
+}

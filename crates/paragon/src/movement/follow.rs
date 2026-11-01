@@ -17,6 +17,7 @@
 //! A move that runs (the follow's always; a click's as the party's run/walk toggle says) runs at
 //! the appearance's Game_RunSpeed with its runf cycle (walk.rs, scripting.rs's `runs`).
 
+use crate::input::KeyMessage;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Player, Walker};
 use bevy::prelude::*;
@@ -59,32 +60,22 @@ impl Plugin for FollowPlugin {
 /// - H, `ToggleHoldParty` (0x0062F1F0): the party's HoldPositions;
 /// - the keypad's `/` (Divide), `ToggleRunWalk` (0x0062EC60): the party's run/walk toggle.
 ///
-/// The keys are the player's (keymap.rs: keymap.gda with KeyBindings.ini over it), Shift+F1 being its own binding
-/// (`SelectPartyMember1Inclusive`, mapped to `SelectPartyMemberIndexMessage 0 1` by `Input::RegisterActions`
-/// 0x006E30D0). Taken in the explore and combat modes, whose input contexts allow these messages
-/// (`Input::RegisterInputMessages` 0x006DC900).
-fn party_keys(input: crate::input::keymap::Inputs, mut world: ResMut<ScriptWorld>) {
-    if !crate::input::keymap::in_play(&world.0) {
-        return;
-    }
+/// The keys' messages (input.rs: `SelectPartyMember1Inclusive`, Shift+F1, sends `SelectPartyMemberIndexMessage 0 1`),
+/// let through by the modes that take them (`Input::RegisterInputMessages` 0x006DC900).
+fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptWorld>) {
     let w = &mut world.0;
-    for i in 0..4 {
-        let plain = input.pressed(&format!("SelectPartyMember{}", i + 1));
-        let inclusive = input.pressed(&format!("SelectPartyMember{}Inclusive", i + 1));
-        if (plain || inclusive)
-            && let Some(&member) = paragon_script::members_in_order(w).get(i)
-        {
-            paragon_script::select(w, member, inclusive);
+    for m in messages.read() {
+        match *m {
+            KeyMessage::SelectPartyMember { index, inclusive } => {
+                if let Some(&member) = paragon_script::members_in_order(w).get(usize::from(index)) {
+                    paragon_script::select(w, member, inclusive);
+                }
+            }
+            KeyMessage::ToggleFullPartySelect => paragon_script::select_all(w),
+            KeyMessage::ToggleHoldParty => w.party_state.hold = !w.party_state.hold,
+            KeyMessage::ToggleRunWalk => w.party_state.run = !w.party_state.run,
+            _ => {}
         }
-    }
-    if input.pressed("ToggleFullPartySelect") {
-        paragon_script::select_all(w);
-    }
-    if input.pressed("ToggleHoldParty") {
-        w.party_state.hold = !w.party_state.hold;
-    }
-    if input.pressed("ToggleRunWalk") {
-        w.party_state.run = !w.party_state.run;
     }
 }
 

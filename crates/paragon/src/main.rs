@@ -344,7 +344,7 @@ fn main() -> AppExit {
         (
             input::camera::GameCameraPlugin,
             input::controls::ControlsPlugin,
-            input::keymap::KeyMapPlugin,
+            input::InputPlugin,
             input::cursor::CursorPlugin,
             render::glow::GlowPlugin,
             input::aim::AimPlugin,
@@ -363,7 +363,7 @@ fn main() -> AppExit {
     ))
     .insert_resource(render::grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(index.clone()))
-    .insert_resource(input::keymap::KeyMap::load(&index))
+    .insert_resource(input::ActionKeys::load(&index))
     .insert_resource(world::level::WarmUp(std::sync::Mutex::new(Some(warm))))
     .insert_resource(world::level::GameDir(game.clone()))
     .insert_resource(MaterialDefinitions(Arc::new(materials)))

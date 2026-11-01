@@ -338,26 +338,28 @@ fn double_click(
 /// Two presses of a button within this are a double-click (0x0088028F: 200 ms).
 const DOUBLE_CLICK: f64 = 0.2;
 
-/// `ActivateQuickslot1..10` (1 to 0 by default; keymap.rs): the quickbar's abilities used. The engine sends
-/// `InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose movie
-/// function presses the slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends
-/// `PerformAbilityMessage` as a click on the slot does: aim.rs `perform_ability`. In the explore and combat modes
-/// (`Input::RegisterInputMessages` 0x006DC900).
+/// `ActivateQuickslot1..10` (1 to 0 by default): the quickbar's abilities used. The key sends `InvokeCallbackMessage
+/// Quickbar Quickbar.ActivateQuickslot <n>` (`Input::RegisterActions` 0x006E30D0), whose movie function presses the
+/// slot (Quickbar.as `ActivateQuickslot`: the slot's `UseAbility`), which sends `PerformAbilityMessage` as a click on
+/// the slot does: aim.rs `perform_ability`. Let through by the explore and combat modes (`RegisterInputMessages`
+/// 0x006DC900).
 #[allow(clippy::too_many_arguments)]
 fn quickbar_keys(
-    input: crate::input::keymap::Inputs,
+    mut messages: MessageReader<crate::input::KeyMessage>,
     install: Res<crate::world::level::Install>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     casts: Query<(&ScriptObject, &crate::scripting::Casting)>,
     mut world: ResMut<ScriptWorld>,
     mut targeting: ResMut<crate::input::aim::AbilityTargeting>,
 ) {
-    if !crate::input::keymap::in_play(&world.0) {
-        return;
-    }
-    let Some(slot) = (1..=10).position(|n| input.pressed(&format!("ActivateQuickslot{n}"))) else {
+    let Some(n) = messages.read().find_map(|m| match *m {
+        crate::input::KeyMessage::ActivateQuickslot(n) => Some(n),
+        _ => None,
+    }) else {
         return;
     };
+    // Message n is the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
+    let slot = usize::from(n.saturating_sub(1));
     let Some(talks) = talks else { return };
     // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
     let caster = paragon_script::controlled(&world.0);
