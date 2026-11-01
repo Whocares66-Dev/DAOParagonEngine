@@ -175,6 +175,38 @@ impl Collision {
         unsafe { ffi::dl_collision_prop_own_mask(self.0, prop) }
     }
 
+    /// The box shapes of a placeable (a `.phy` box whose own groups mask has a bit of `mask_bit`) whose trigger twin a
+    /// creature's capsule at `feet` overlaps, each box grown by `margin` on every half-extent (the engine's 0.2:
+    /// `PhysicsActor::CreateTriggerShapes` 0x00820120). The shapes' numbers in the prop; a prop with no such box gives none.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prop_trigger_overlaps(
+        &self,
+        prop: u32,
+        feet: [f32; 3],
+        radius: f32,
+        height: f32,
+        centre_above: f32,
+        margin: f32,
+        mask_bit: u32,
+    ) -> Vec<u32> {
+        let mut out = [0u32; 16];
+        let n = unsafe {
+            ffi::dl_collision_prop_trigger_overlaps(
+                self.0,
+                prop,
+                feet.as_ptr(),
+                radius,
+                height,
+                centre_above,
+                margin,
+                mask_bit,
+                out.as_mut_ptr(),
+                out.len() as u32,
+            )
+        };
+        out[..(n as usize).min(out.len())].to_vec()
+    }
+
     /// The model nodes a placeable's kinematic shapes hang under (a cobj's `MMHNodeCollisionObjType` 1: a door's
     /// leaf, a sliding wall), lower case, each once.
     pub fn prop_nodes(&self, prop: u32) -> Vec<String> {

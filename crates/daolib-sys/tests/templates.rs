@@ -394,6 +394,7 @@ fn placeable_templates_read_the_same_both_ways() {
             (PlaceableInt::HasInventory, "HasInventory"),
             (PlaceableInt::IsBodyBag, "IsBodyBag"),
             (PlaceableInt::Type, "Type"),
+            (PlaceableInt::TrapFlag, "TrapFlag"),
         ];
         for (field, path) in ints {
             diff.check(path, name, g.int(path), t.int(field));

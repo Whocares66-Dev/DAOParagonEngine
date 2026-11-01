@@ -1263,6 +1263,18 @@ pub mod ffi {
         pub fn dl_collision_prop_enable(collision: *mut Collision, prop: u32, enabled: i32);
         pub fn dl_collision_prop_set_mask(collision: *mut Collision, prop: u32, mask: u32);
         pub fn dl_collision_prop_own_mask(collision: *const Collision, prop: u32) -> u32;
+        pub fn dl_collision_prop_trigger_overlaps(
+            collision: *const Collision,
+            prop: u32,
+            feet: *const f32,
+            radius: f32,
+            height: f32,
+            centre_above: f32,
+            margin: f32,
+            mask_bit: u32,
+            out: *mut u32,
+            capacity: u32,
+        ) -> u32;
         pub fn dl_collision_prop_node_count(collision: *const Collision, prop: u32) -> u32;
         pub fn dl_collision_prop_node(collision: *const Collision, prop: u32, at: u32) -> *const c_char;
         pub fn dl_collision_prop_set_node_pose(
@@ -4571,6 +4583,8 @@ pub enum PlaceableInt {
     HasInventory,
     IsBodyBag,
     Type,
+    /// TrapFlag (+0x628): the placeable has a trap.
+    TrapFlag,
 }
 
 /// A placeable template's text and resource-name fields.

@@ -948,6 +948,7 @@ extern "C"
         DL_UTP_HAS_INVENTORY,
         DL_UTP_IS_BODY_BAG,
         DL_UTP_TYPE,
+        DL_UTP_TRAP_FLAG, // +0x628
         // .utm 301..: a store's (templates::utm::Store)
         DL_UTM_MARK_UP = 301,
         DL_UTM_MARK_DOWN,
@@ -2043,6 +2044,13 @@ extern "C"
     void dl_collision_prop_set_mask(dl_collision *collision, uint32_t prop, uint32_t mask);
     // The OR of a placeable's shapes' own masks (the engine's placeable +0x6D8); 0 for no such placeable.
     uint32_t dl_collision_prop_own_mask(const dl_collision *collision, uint32_t prop);
+    // The box shapes of a placeable whose own groups mask has a bit of `mask_bit` and whose trigger twin
+    // a creature's capsule overlaps: each box with `margin` added to every half-extent (CCPlaceable::AddToScene 0x0074F7A0
+    // -> PhysicsActor::CreateTriggerShapes 0x00820120, 0.2). Writes the shapes' indexes among the prop's solids to `out`,
+    // up to `capacity`; returns how many overlap.
+    uint32_t dl_collision_prop_trigger_overlaps(const dl_collision *collision, uint32_t prop, const float feet[3],
+                                                float radius, float height, float centre_above, float margin,
+                                                uint32_t mask_bit, uint32_t *out, uint32_t capacity);
     // Actual asset mesh triangles; analytic primitives do not generate proxy triangles.
     uint64_t dl_collision_triangle_count(const dl_collision *collision);
     // Whether any of the level's own shapes (not the placeables') meets a ray of this mask.

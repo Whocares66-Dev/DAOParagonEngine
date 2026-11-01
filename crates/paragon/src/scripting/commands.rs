@@ -1348,6 +1348,13 @@ pub(super) fn use_placeable(
         paragon_script::fill_body_bag(f, target)
     });
     let world = &mut script.0;
+    // A creature using a placeable with TrapFlag 1 springs its trap (event 16, where enabled) and the use returns without
+    // USE (`CSSubActionHandler::UseObject` 0x007A78F0). INFERRED: after the body bag's fill, which is the creature's
+    // (0x006B9620), before UseObject's own action check.
+    if paragon_script::traps::trap_on_use(world, target, user) {
+        info!("trap {}", world.get(target).map_or("?", |o| o.tag.as_str()));
+        return;
+    }
     let front = match (world.get(target), world.get(user)) {
         (Some(p), Some(u)) => {
             let facing = p.facing.to_radians();

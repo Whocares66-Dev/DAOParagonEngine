@@ -365,6 +365,38 @@ impl Ground {
             .is_ok_and(|c| c.overlaps_capsule(feet, radius, height, above, WALK_MASK))
     }
 
+    /// The trigger boxes of the placeables `wanted` names that a creature's controller `capsule` at `feet` overlaps, as
+    /// (script object, shape number) pairs: the engine's trigger twins of a placeable's `.phy` boxes with the box's own
+    /// groups mask having `PLACEABLE_MASK`, grown by `TRIGGER_MARGIN` (`CCPlaceable::AddToScene` 0x0074F7A0; paragon_script's
+    /// `PlaceableCollisions`). INFERRED: the controller is the vertical capsule `overlaps_capsule` takes, not PhysX's own
+    /// character controller shape.
+    pub fn trigger_overlaps(
+        &self,
+        capsule: paragon_script::Controller,
+        feet: [f32; 3],
+        wanted: &dyn Fn(u32) -> bool,
+    ) -> std::collections::HashSet<(u32, u32)> {
+        use paragon_script::traps::{PLACEABLE_MASK, TRIGGER_MARGIN};
+        let mut found = std::collections::HashSet::new();
+        let (Ok(c), Ok(owners)) = (self.0.collision.read(), self.0.owners.lock()) else {
+            return found;
+        };
+        for (&prop, &(owner, _)) in owners.iter().filter(|(_, (owner, _))| wanted(*owner)) {
+            for shape in c.prop_trigger_overlaps(
+                prop,
+                feet,
+                capsule.radius,
+                capsule.height,
+                capsule.above,
+                TRIGGER_MARGIN,
+                PLACEABLE_MASK,
+            ) {
+                found.insert((owner, shape));
+            }
+        }
+        found
+    }
+
     /// IsLocationSafe's ray (0x0067CFA0 with flag 0, mask 0x02011134) against the level's shapes and the placeables': the
     /// segment is cast closest-hit and a hit blocks it (the mover's own controller, the one hit that passes, is not in
     /// the scene). The creatures' controllers are the caller's.

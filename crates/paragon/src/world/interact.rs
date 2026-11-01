@@ -21,7 +21,67 @@ pub struct InteractPlugin;
 
 impl Plugin for InteractPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Triggers>().add_systems(Update, cross_triggers);
+        app.init_resource::<Triggers>().add_systems(
+            Update,
+            (
+                cross_triggers,
+                placeable_collisions.after(crate::scripting::run_scripts),
+            ),
+        );
+    }
+}
+
+/// What `placeable_collisions` keeps between frames.
+#[derive(Default)]
+struct CollisionState {
+    tracker: paragon_script::traps::PlaceableCollisions,
+    /// Whether a placeable_types row has a non-zero EnableCollisionEvent, by row.
+    enabled: std::collections::HashMap<i32, bool>,
+}
+
+/// EVENT_TYPE_PLACEABLE_COLLISION (77): the controlled creature, moving, entering a trigger box of a placeable whose
+/// `placeable_types` row has a non-zero EnableCollisionEvent (`CCPlaceable::AddToScene` 0x0074F7A0 makes the boxes'
+/// trigger twins, `PhysicsActor::CreateTriggerShapes` 0x00820120 with 0.2; `CPhysicsTriggerReport::OnTrigger` 0x007E96B0
+/// -> `RaisePlaceableCollisionEvent` 0x0074DAA0). A per-frame overlap test of the creature's capsule with each box stands
+/// for PhysX's trigger reports (INFERRED), and the rule on the overlaps is `paragon_script::traps::PlaceableCollisions`'.
+/// The event is delivered at the next drain, `AIMaster::Update` coming before the physics step in the world pass, so this
+/// runs after `run_scripts`. The creature's movement state is `World::moving` (the host keeps it as the walkers move).
+/// Unpaused is the game's clock running and the world not held by a cutscene (INFERRED for the cutscene: no creature is
+/// updated while it is).
+fn placeable_collisions(
+    time: Res<Time<Virtual>>,
+    install: Option<Res<crate::world::level::Install>>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    mut script: ResMut<ScriptWorld>,
+    mut state: Local<CollisionState>,
+) {
+    let (Some(install), Some(ground)) = (install, ground) else {
+        return;
+    };
+    let paused = time.is_paused() || script.0.world_held();
+    let who = paragon_script::controlled(&script.0);
+    let moving = script.0.moving.contains(&who);
+    let mut overlapping = std::collections::HashSet::new();
+    if !paused && let Some(feet) = script.0.get(who).map(|o| o.position) {
+        let capsule = paragon_script::Functions::new(&mut script.bypass_change_detection().0).controller_of(who);
+        let CollisionState { enabled, .. } = &mut *state;
+        let enabled = std::cell::RefCell::new(enabled);
+        let world = &script.0;
+        let wanted = |owner: u32| {
+            let Some(o) = world.get(owner) else { return false };
+            *enabled.borrow_mut().entry(o.appearance).or_insert_with(|| {
+                install
+                    .0
+                    .table_cell("placeable_types.gda", o.appearance, "EnableCollisionEvent")
+                    .ok()
+                    .and_then(|c| c.number())
+                    .is_some_and(|n| n != 0.0)
+            })
+        };
+        overlapping = ground.trigger_overlaps(capsule, feet, &wanted);
+    }
+    for placeable in state.tracker.step(paused, who, moving, &overlapping) {
+        paragon_script::traps::raise_collision(&mut script.0, placeable, who);
     }
 }
 

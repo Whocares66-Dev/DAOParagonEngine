@@ -3253,6 +3253,7 @@ extern "C"
                 case DL_UTP_HAS_INVENTORY: return put(p->HasInventory());
                 case DL_UTP_IS_BODY_BAG: return put(p->IsBodyBag());
                 case DL_UTP_TYPE: return put(p->Type());
+                case DL_UTP_TRAP_FLAG: return put(p->TrapFlag());
                 default: break;
                 }
             }
@@ -6171,6 +6172,34 @@ extern "C"
         }
         if (moved)
             p.solidIndex = SolidIndex(p.solids);
+    }
+
+    uint32_t dl_collision_prop_trigger_overlaps(const dl_collision *c, uint32_t prop, const float feet[3],
+                                                float radius, float height, float centre_above, float margin,
+                                                uint32_t mask_bit, uint32_t *out, uint32_t capacity)
+    {
+        // The trigger twin of each box of the .phy: its half-extents plus the margin, at the box's pose, kept when its
+        // own groups mask has the bit (the collision branch of CPhysicsTriggerReport::OnTrigger 0x007E96B0). Whether the
+        // prop is enabled does not matter: a door's blocking is a groups mask on the solid shapes, not on the triggers.
+        std::uint32_t found = 0;
+        if (prop >= c->props.size())
+            return 0;
+        const auto capsule =
+            core::collision::CreatureCapsule({feet[0], feet[1], feet[2]}, radius, height, centre_above);
+        const auto &solids = c->props[prop].solids;
+        for (std::size_t at = 0; at < solids.size(); ++at)
+        {
+            const auto &s = solids[at];
+            if (s.kind != core::collision::Kind::Box || (s.bits0 & mask_bit) == 0)
+                continue;
+            const core::Point grown{s.dimensions[0] + margin, s.dimensions[1] + margin, s.dimensions[2] + margin};
+            if (!paragon::physics::Overlaps(capsule, s.kind, grown, s.radius, s.height, s.pose))
+                continue;
+            if (found < capacity && out != nullptr)
+                out[found] = static_cast<std::uint32_t>(at);
+            ++found;
+        }
+        return found;
     }
 
     uint32_t dl_collision_prop_own_mask(const dl_collision *c, uint32_t prop)

@@ -26,6 +26,7 @@ pub mod runes;
 pub mod screens;
 pub mod store;
 pub mod sync;
+pub mod traps;
 pub mod tutorials;
 mod vm;
 mod world;
