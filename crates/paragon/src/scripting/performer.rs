@@ -110,12 +110,8 @@ pub struct Performer {
     pub(super) upper: Option<(AnimationNodeIndex, f32, f32)>,
     /// A Sheathing command waiting out its delay (the draw's 0 to 99 ms, the sheathing's 1 to 3 s).
     pub(super) deferred: Option<CommandData>,
-    /// The run cycle's events that choose the stop clip's foot (25 MvmtSetTransition: its time and
-    /// whether the transition named is the left foot's, `runpausefl`), and the cycle's length.
-    pub stop_events: Vec<(f32, bool)>,
     /// Where a turned start's clip leaves the run cycle (its MvmtSetOffset event, in seconds), by row.
     pub offsets: HashMap<i32, f32>,
-    pub run_length: f32,
     /// When the one-shot under way (a run's stop clip, a cast's end) hands back to the pause, and that clip: the hand-back
     /// is the clip's own TransitionTo, so it comes whatever the creature's command or stance, unless another clip has
     /// taken over meanwhile.
@@ -146,8 +142,9 @@ pub(super) struct Blow {
 /// anim2-move): the stops of a run, `runpausefl` (anim_base 74) and `runpausefr` (75), which play in
 /// place as the creature comes to rest, on the foot that is down; the starts of a run, `pauserunf` (84,
 /// 0.2 s) and the turned ones, 91 and 87 (right 90, 180) and 92 and 88 (left); and the standing turns,
-/// `turnr90` (59) and `turnl90` (61).
-pub const TRANSITIONS: [i32; 9] = [74, 75, 84, 87, 88, 91, 92, 59, 61];
+/// `turnr90` (59) and `turnl90` (61); and `shuffle` (97), the stop a start clip names before its run's foot. The
+/// movement controller plays them (movement/walk.rs, movement/transition.rs).
+pub const TRANSITIONS: [i32; 10] = [74, 75, 84, 87, 88, 91, 92, 59, 61, 97];
 
 /// Where a start clip leaves the cycle it hands to: its MvmtSetOffset event (26), the string a number
 /// of frames at 30 a second, in seconds; 0 for none.
@@ -163,22 +160,6 @@ pub fn start_offset(install: &daolib_sys::Index, file: &str) -> f32 {
         .find(|e| e.id == 26)
         .and_then(|e| e.text.trim().parse::<f32>().ok())
         .map_or(0.0, |frames| frames / 30.0)
-}
-
-/// A run cycle's events that pick its stop clip (25 MvmtSetTransition, its text the transition's name:
-/// `runpausefl` the left foot's, `runpausefr` the right's), each its time and whether it is the left.
-pub fn stop_events(install: &daolib_sys::Index, run_file: &str) -> Vec<(f32, bool)> {
-    let _phase = daolib_sys::profile::phase("stop_events");
-    let stem = run_file.strip_suffix(".ani").unwrap_or(run_file);
-    install
-        .read(&format!("{stem}.evt"))
-        .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|e| e.id == 25 && e.text.starts_with("runpausef"))
-        .map(|e| (e.time as f32, e.text.ends_with("fl")))
-        .collect()
 }
 
 /// The draw and the sheathing of anim_combat: 100 enter, 101 exit, and 177, 178 their quick ones, which
@@ -810,30 +791,11 @@ pub(super) fn idle_twitch(
         &mut Performer,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
-        &mut crate::world::level::Walker,
     )>,
 ) {
     let now = creature_clock(&world);
     let party = paragon_script::members_in_order(&world.0);
-    for (object, mut performer, mut player, mut transitions, mut walker) in &mut creatures {
-        // A run's start clip over: the cycle takes up (a move cancelled meanwhile has its pause
-        // from the command's end).
-        if let Some((_, end)) = walker.start
-            && now >= end
-        {
-            walker.start = None;
-            if performer.moving
-                && let Some((cycle, rate)) = performer.cycle(walker.running)
-            {
-                transitions
-                    .play(&mut player, cycle, MOVE_BLEND)
-                    .repeat()
-                    .set_speed(rate)
-                    // Without the events between (a cycle still fading out may stand later than the offset: seeking it
-                    // back with seek_to panicked bevy_animation's event step).
-                    .set_seek_time(walker.start_offset);
-            }
-        }
+    for (object, mut performer, mut player, mut transitions) in &mut creatures {
         // A one-shot's end hands back to the pause (the animation set's Done, 0x00696C50, at 3.0: the game's Pause after a
         // cast's end comes 0.8 s after Cast Direct end 290 while the caster's AI Wait runs, Eluvian's animation.played).
         if let Some((back, clip, blend)) = performer.stopping
@@ -1027,9 +989,7 @@ impl Performer {
             upper: None,
             drawing: None,
             deferred: None,
-            stop_events: Vec::new(),
             offsets: HashMap::default(),
-            run_length: 0.0,
             stopping: None,
             evade_for: None,
             wield: 1,
@@ -1053,9 +1013,7 @@ impl Performer {
         self.swing_events = figure.swing_events;
         self.cast_events = figure.cast_events;
         self.dual_wield = figure.dual_wield;
-        self.stop_events = figure.stop_events;
         self.offsets = figure.offsets;
-        self.run_length = figure.run_length;
         self.wield = figure.wield;
         self.flinch = None;
         self.upper = None;
@@ -1099,70 +1057,34 @@ impl Performer {
         pool[index]
     }
 
-    /// The stop clip a run ends in, on the foot the run cycle's last event named (animmove: the
-    /// cycle's MvmtSetTransition events pick `runpausefl` or `runpausefr` as the foot that is down;
-    /// rows 74 and 75 of movement.anb), its node and seconds; none outside the non-combat trees.
-    pub(super) fn stop_clip(&self, player: &AnimationPlayer) -> Option<(AnimationNodeIndex, f32)> {
-        if self.in_combat || self.stop_events.is_empty() || self.run_length <= 0.0 {
-            return None;
-        }
-        let (run, _) = self.run?;
-        let phase = player.animation(run)?.seek_time() % self.run_length;
-        let left = self
-            .stop_events
-            .iter()
-            .rev()
-            .find(|e| e.0 <= phase)
-            .or(self.stop_events.last())?
-            .1;
-        self.clips.get(&if left { 74 } else { 75 }).copied()
-    }
-
-    /// A move's start (animmove, mode 4, and anim2-move): a run begun standing, out of combat, plays a
-    /// start clip and the cycle follows when it ends (`idle_twitch`'s hand-over): `pauserunf` (anim_base
-    /// 84) for a way within 45 degrees of the facing, the 90 degree starts (91 right, 92 left) up to
-    /// 157.5, the 180 degree ones (87, 88) beyond; the cycle then takes up at the offset the start's
-    /// MvmtSetOffset gives. A walk has no start clip (85 has no node): the cycle plays at once.
+    /// A move's cycle, where the creature is already moving (a move retargeted, a path found again): from a standstill
+    /// the movement controller sets off (movement/walk.rs: a run's start clip, else the cycle), as the engine's anim
+    /// controller does when its motion begins (`MovementAnimController::UpdateMotion` 0x00A6BD80, `EnterStart`
+    /// 0x00A6AE30), whatever the command.
     pub(super) fn begin_move(
         &self,
         walker: &mut crate::world::level::Walker,
         player: &mut AnimationPlayer,
         transitions: &mut AnimationTransitions,
-        now: f32,
-        way: Option<Vec2>,
     ) {
-        let Some((cycle, rate)) = self.cycle(walker.running) else {
+        if walker.motion != crate::movement::transition::Motion::Moving {
             return;
-        };
-        if walker.running && walker.speed < 0.01 && !self.in_combat {
-            let angle = way.filter(|w| w.length_squared() > 1e-6).map_or(0.0, |w| {
-                let to = f32::atan2(-w.x, w.y);
-                (to - walker.facing + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
-            });
-            let degrees = angle.abs().to_degrees();
-            let left = angle > 0.0;
-            let row = if degrees < 45.0 {
-                84
-            } else if degrees < 157.5 {
-                if left { 92 } else { 91 }
-            } else if left {
-                88
-            } else {
-                87
-            };
-            if let Some(&(node, seconds)) = self.clips.get(&row) {
-                transitions.play(player, node, MOVE_BLEND);
-                walker.start = Some((node, now + seconds));
-                walker.start_offset = self.offsets.get(&row).copied().unwrap_or(0.0);
-                walker.hold_until = now + seconds + 0.06;
-                return;
-            }
         }
-        transitions.play(player, cycle, MOVE_BLEND).repeat().set_speed(rate);
+        if let Some((cycle, rate)) = self.cycle(walker.running)
+            && transitions.get_main_animation() != Some(cycle)
+            && walker.held.is_none()
+        {
+            transitions.play(player, cycle, MOVE_BLEND).repeat().set_speed(rate);
+        }
+    }
+
+    /// Whether it fights (its combat trees and the movement controller's combat flag, +0xF9): no transition clips.
+    pub fn in_combat(&self) -> bool {
+        self.in_combat
     }
 
     /// #34: the cycle a move plays, its run's where it runs and has one.
-    pub(super) fn cycle(&self, running: bool) -> Option<(AnimationNodeIndex, f32)> {
+    pub(crate) fn cycle(&self, running: bool) -> Option<(AnimationNodeIndex, f32)> {
         if running { self.run.or(self.walk) } else { self.walk }
     }
 }
@@ -1181,7 +1103,7 @@ pub(super) const TRANSITION_BLEND: Duration = Duration::from_nanos(333_333_333);
 
 /// The movement tree's blend (rate 4.0, 0.25 s: animmove, MovementAnimController's [+0x50]), for its
 /// cycles and the pause it goes back to.
-pub(super) const MOVE_BLEND: Duration = Duration::from_millis(250);
+pub(crate) const MOVE_BLEND: Duration = Duration::from_millis(250);
 
 /// The LodManager's band pass (0x006184E0, tick 0x00619060; DAOLib dev/PARTY.md:529 on), every 1/3 s of game time
 /// (0x00B03C10): each creature's 3-D distance from the camera's point to its model, where it is drawn (another area or no model counts

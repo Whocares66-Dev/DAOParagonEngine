@@ -155,14 +155,17 @@ pub struct Walker {
     pub facing: f32,
     /// A facing it turns to while it stands (a turn command's), until it faces it.
     pub turning: Option<f32>,
-    /// Its start clip under way (the run's, `Performer::begin_move`): its node and when it ends; the
-    /// cycles are held back (`walk`) a little longer, until `hold_until`.
-    pub start: Option<(AnimationNodeIndex, f32)>,
-    /// Where in its cycle the cycle takes up after it (the start clip's MvmtSetOffset), seconds.
-    pub start_offset: f32,
-    pub hold_until: f32,
-    /// Its angular speed in a standing turn, radians a second.
-    pub turn_speed: f32,
+    /// Its movement controller's state (`MovementController` +0xF0: movement/transition.rs).
+    pub motion: crate::movement::transition::Motion,
+    /// Its start, stop or turn clip under way, which its root motion places (movement/transition.rs).
+    pub held: Option<crate::movement::transition::Held>,
+    /// The stop clip's row its clips' event 25 last named (`MovementAnimController` +0x60), 0 for none.
+    pub stop_row: i32,
+    /// Whether its run weighs at least its walk (`OnAnimEvent`'s test for the run set's event 25).
+    pub run_dominant: bool,
+    /// Where it was going when its stop began, the facing its fast turn turns to while it stops
+    /// (`MovementController` +0x90).
+    pub heading: Option<f32>,
     /// The slide its controller carries on ground too steep to stand on (creature+0x788, walk.rs).
     pub slide: crate::movement::ground::controller::Slide,
     /// Where its controller's capsule stands (its feet) when that is not where the creature is, with the creature's place
@@ -173,7 +176,7 @@ pub struct Walker {
 
 impl Walker {
     /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its path, its
-    /// facing, its speed now); a start clip of the old graph's is dropped.
+    /// facing, its speed now); a transition clip of the old graph's is dropped.
     fn refigure(&mut self, figure: Walker) {
         self.walk = figure.walk;
         self.pause = figure.pause;
@@ -184,7 +187,8 @@ impl Walker {
         self.run_clip_speed = figure.run_clip_speed;
         self.run_lean = figure.run_lean;
         self.lean.reset();
-        self.start = None;
+        // A clip of the old graph's is dropped (its root motion runs out on its own).
+        self.held = None;
     }
 }
 
@@ -4578,10 +4582,6 @@ impl Drawing<'_, '_, '_, '_> {
             chosen.push(c);
             chosen.len() - 1
         });
-        let run_length = run.as_ref().map_or(0.0, |r| r.1);
-        let run_events = clip_of(70)
-            .map(|file| crate::scripting::performer::stop_events(install, &file))
-            .unwrap_or_default();
         let mut stop_ids = Vec::new();
         for row in crate::scripting::performer::TRANSITIONS {
             if let Some(made) = clip_of(row).and_then(&mut make) {
@@ -4641,8 +4641,6 @@ impl Drawing<'_, '_, '_, '_> {
             Some("tw.anb") => 3,
             _ => 1,
         };
-        performer.stop_events = run_events;
-        performer.run_length = run_length;
         for (row, at) in stop_ids {
             performer.clips.insert(row, (nodes[at], lengths[at]));
             if let Some(file) = clip_of(row) {
@@ -6503,7 +6501,6 @@ pub fn spawn_character(
     };
     let combat_pause = combat_node(1);
     let combat_run = combat_node(70);
-    let mut run_length = 0.0;
     // #34: its run cycle, its trees' runf (anim_base row 70), for the moves that run.
     let run_file = built.appearance.and_then(|a| install.0.anim_clip(a, built.gender, 70));
     if let Some(clip) = run_file
@@ -6514,7 +6511,6 @@ pub fn spawn_character(
         if let Some(f) = &run_file {
             crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
         }
-        run_length = clip.length;
         state.run = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
     }
     // The run's lean clips (anim_base 66 runleanl, 65 runleanr), where its trees have both.
@@ -6574,12 +6570,6 @@ pub fn spawn_character(
             Some("tw.anb") => 3,
             _ => 1,
         };
-        performer.stop_events = built
-            .appearance
-            .and_then(|a| install.0.anim_clip(a, built.gender, 70))
-            .map(|file| crate::scripting::performer::stop_events(&install.0, &file))
-            .unwrap_or_default();
-        performer.run_length = run_length;
         // Each cycle at its rate: the speed it moves at over the speed it was authored at
         // (animmove: `rate = x / Anim_*Speed`; the game's human row walks at 1.0, runs at 6.0 / 3.62).
         let walk_rate = state.walk_speed / state.clip_speed.max(0.01);

@@ -80,7 +80,7 @@ fn wall_impact(install: &Index, material: Option<i32>, surface: i32) -> Option<S
     cell_text(install, "sound_weapon_hits.gda", material, column)
 }
 
-/// A clip's sound events (`<stem>.evt`) put into the Bevy clip.
+/// A clip's sound events (`<stem>.evt`) put into the Bevy clip, and the movement controller's (event 25).
 pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     let events = install
@@ -88,6 +88,8 @@ pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
         .ok()
         .and_then(|b| daolib_sys::clip_events(&b).ok())
         .unwrap_or_default();
+    // The movement controller's own among them (25, MvmtSetTransition: movement/transition.rs).
+    crate::movement::transition::add_events(install, file, &events, clip);
     for e in events.into_iter().filter(|e| SOUND_IDS.contains(&e.id)) {
         let (id, text) = (e.id, e.text);
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {

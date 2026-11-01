@@ -17,7 +17,6 @@ use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
 use std::sync::{Arc, Mutex, OnceLock};
 
-#[cfg_attr(not(test), allow(dead_code))] // Its caller is the movement controller's transitions (paragon-agent-2, #353).
 /// A clip's root motion as the controller needs it before the clip plays.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GadTotals {
@@ -29,7 +28,6 @@ pub struct GadTotals {
     pub end_yaw: f32,
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Its caller is the movement controller's transitions (paragon-agent-2, #353).
 /// A clip's `.gad` of the install (`<clip>.gad` beside `<clip>.ani`), read once a run; none for a clip without one.
 pub fn gad(install: &Index, clip_file: &str) -> Option<Arc<Gad>> {
     type Cache = OnceLock<Mutex<std::collections::HashMap<String, Option<Arc<Gad>>>>>;
@@ -47,7 +45,6 @@ pub fn gad(install: &Index, clip_file: &str) -> Option<Arc<Gad>> {
         .clone()
 }
 
-#[cfg_attr(not(test), allow(dead_code))] // Its caller is the movement controller's transitions (paragon-agent-2, #353).
 /// A clip's totals (the summary DAOLib's `SummaryOf` gives), where it moves the creature at all.
 pub fn totals(install: &Index, clip_file: &str) -> Option<GadTotals> {
     let gad = gad(install, clip_file).filter(|g| g.has_gob_anim())?;
@@ -77,7 +74,6 @@ pub struct RootMotion {
 }
 
 impl RootMotion {
-    #[cfg_attr(not(test), allow(dead_code))] // Its caller is the movement controller's transitions (paragon-agent-2, #353).
     /// The clip's root motion from the creature's place and facing now, scaled by the controller's translation and yaw
     /// scales, its time running at the clip's play rate.
     pub fn start(gad: Arc<Gad>, from: Vec3, facing: f32, translation_scale: f32, yaw_scale: f32, rate: f32) -> Self {
@@ -95,10 +91,13 @@ impl RootMotion {
         }
     }
 
-    /// The place and facing at `t` seconds into the clip.
+    /// The place and facing at `t` seconds into the clip. The translation's frame is the base turned by what the yaw
+    /// scale adds to the clip's end turn, end_yaw x (scale - 1) (RootMotion +0x20, 0x00A65D10), so a start scaled to a
+    /// wider angle sets off along the scaled way.
     fn at(&self, t: f32) -> (Vec3, f32) {
         let gob = self.gad.position_at(t).map_or(Vec3::ZERO, Vec3::from_array);
-        let place = self.from + Quat::from_rotation_z(self.facing) * (gob * self.translation_scale);
+        let frame = self.facing + self.gad.yaw_degrees().to_radians() * (self.yaw_scale - 1.0);
+        let place = self.from + Quat::from_rotation_z(frame) * (gob * self.translation_scale);
         let yaw = self.gad.orientation_at(t).map_or(0.0, |q| {
             Quat::from_xyzw(q[0], q[1], q[2], q[3]).to_euler(EulerRot::ZYX).0
         });
@@ -137,13 +136,22 @@ fn apply(
     mut commands: Commands,
     time: Res<Time<Real>>,
     mut ran_out: ResMut<RanOut>,
-    mut moved: Query<(
-        Entity,
-        &mut RootMotion,
-        &mut Transform,
-        Option<&mut crate::world::level::Walker>,
-    )>,
+    script: Res<crate::scripting::ScriptWorld>,
+    mut moved: Query<
+        (
+            Entity,
+            &mut RootMotion,
+            &mut Transform,
+            Option<&mut crate::world::level::Walker>,
+        ),
+        Without<crate::conversation::cutscene::Acting>,
+    >,
 ) {
+    // Held with the world, as the movement controller that began it is (movement/walk.rs; inferred: the engine's anim
+    // update under a held world is not read).
+    if script.0.world_held() {
+        return;
+    }
     let dt = time.delta_secs();
     for (entity, mut motion, mut transform, walker) in &mut moved {
         // The controller's turn this frame, for a clip that does not turn by itself.
@@ -152,11 +160,12 @@ fn apply(
             motion.facing += delta;
         }
         motion.time += dt * motion.rate;
-        let t = motion.time;
-        if t >= motion.gad.length() {
+        let length = motion.gad.length();
+        // Its last frame is applied before it ends (RootMotion::Update), so the clip's whole travel is made.
+        let t = motion.time.min(length);
+        if motion.time >= length {
             ran_out.0.push(entity);
             commands.entity(entity).remove::<RootMotion>();
-            continue;
         }
         let (place, facing) = motion.at(t);
         transform.translation = place;

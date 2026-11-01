@@ -4,7 +4,7 @@
 use super::attack::{Body, TIMEOUT, fighting};
 use super::commands::{speak_to, use_placeable, within};
 use super::install_data::InstallData;
-use super::performer::{MOVE_BLEND, run_flag, runs};
+use super::performer::{run_flag, runs};
 use super::{ScriptCache, ScriptWorld};
 use bevy::prelude::*;
 use paragon_script::SUCCESSFUL;
@@ -305,8 +305,7 @@ pub(super) fn step_search(
             performer.goal = location.then_some(search.goal);
             // A new path starts the standing count again (0x007A9130).
             performer.stall.restart(here.truncate().to_array());
-            let way = walker.path.get(walker.next).map(|t| t.truncate() - here.truncate());
-            performer.begin_move(walker, body.player, body.transitions, now, way);
+            performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Use { target, .. } => {
             let spot = search.goal.truncate();
@@ -321,12 +320,7 @@ pub(super) fn step_search(
             walker.next = 1;
             performer.moving = true;
             performer.using = Some((target, spot));
-            if let Some((walk, rate)) = performer.cycle(walker.running) {
-                body.transitions
-                    .play(body.player, walk, MOVE_BLEND)
-                    .repeat()
-                    .set_speed(rate);
-            }
+            performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Talk { target, file, reach } => {
             // #277: decided on the path to the goal, before it is cut where the range is reached (the engine's goal,
@@ -344,12 +338,7 @@ pub(super) fn step_search(
             walker.next = 1;
             performer.moving = true;
             performer.talking = Some((target, file));
-            if let Some((walk, rate)) = performer.cycle(walker.running) {
-                body.transitions
-                    .play(body.player, walk, MOVE_BLEND)
-                    .repeat()
-                    .set_speed(rate);
-            }
+            performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Object {
             within: range,
@@ -369,12 +358,7 @@ pub(super) fn step_search(
             walker.next = 1;
             performer.moving = true;
             performer.deadline = deadline;
-            if let Some((walk, rate)) = performer.cycle(walker.running) {
-                body.transitions
-                    .play(body.player, walk, MOVE_BLEND)
-                    .repeat()
-                    .set_speed(rate);
-            }
+            performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Repath => {
             if points.len() < 2 {
@@ -387,8 +371,7 @@ pub(super) fn step_search(
             walker.running = runs(flag, fighting, &points);
             walker.path = points;
             walker.next = 1;
-            let way = walker.path.get(walker.next).map(|t| t.truncate() - here.truncate());
-            performer.begin_move(walker, body.player, body.transitions, now, way);
+            performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Points { rest } => {
             let mut path = points;
@@ -413,12 +396,7 @@ pub(super) fn step_search(
             walker.path = path;
             walker.next = 1;
             performer.moving = true;
-            if let Some((walk, rate)) = performer.cycle(walker.running) {
-                body.transitions
-                    .play(body.player, walk, MOVE_BLEND)
-                    .repeat()
-                    .set_speed(rate);
-            }
+            performer.begin_move(walker, body.player, body.transitions);
         }
     }
 }

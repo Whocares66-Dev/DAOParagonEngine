@@ -314,13 +314,7 @@ pub(crate) fn carry_out(
             performer.start_at = None;
             performer.moving = true;
             performer.goal = Some(at.translation);
-            {
-                let way = walker
-                    .path
-                    .get(walker.next)
-                    .map(|t| t.truncate() - at.translation.truncate());
-                performer.begin_move(&mut walker, &mut player, &mut transitions, now, way);
-            }
+            performer.begin_move(&mut walker, &mut player, &mut transitions);
         }
         // A walk whose path search answered 4 on its last call asks again (the move update 0x007A9130 calls RequestPath
         // once an update, the search keeping its ends): neither walking nor counting the standing until it answers
@@ -587,17 +581,9 @@ pub(crate) fn carry_out(
             if trace {
                 info!("{now:.2} s: object {} arrives", object.0);
             }
-            // A run ends in its stop clip, in place; a walk crossfades to the pause (the movement tree
-            // has no walk stop).
-            let stop = if walker.running {
-                performer.stop_clip(&player)
-            } else {
-                None
-            };
-            if let Some((node, seconds)) = stop {
-                transitions.play(&mut player, node, MOVE_BLEND);
-                performer.stopping = Some((now + (seconds - BLEND.as_secs_f32()).max(0.1), node, BLEND));
-            } else {
+            // A walk stops dead, the pause fading in (the anim controller's stop with no clip goes to its idle,
+            // `EndTransition` 0x00A6BF70); a run's stop clip (movement/walk.rs) hands back to the pause itself.
+            if walker.held.is_none() {
                 let pause = performer.pause;
                 transitions.play(&mut player, pause, MOVE_BLEND).repeat();
             }
@@ -832,21 +818,9 @@ pub(crate) fn carry_out(
             let to = paragon_script::mirror_facing(command.floats.first().copied().unwrap_or(0.0)).to_radians();
             walker.turning = Some(to);
             performer.moving = true;
-            // A creature standing out of combat that turns more than 30 degrees steps the turn clip
-            // (anim_base 61 turnl90 to the left, 59 turnr90 to the right) at a rate that makes it
-            // take angle / 120 s, at most 1.3, the model itself turning by the mover's fast turn
-            // (animmove, anim2-move); the pause fades it out when the facing is reached.
+            // The standing turn, its clip over 30 degrees out of combat, is the movement controller's (state 4:
+            // movement/walk.rs); the command is done once faced.
             walker.running = false;
-            let angle =
-                (to - walker.facing + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-            let degrees = angle.abs().to_degrees();
-            if degrees > 30.0
-                && !performer.in_combat
-                && let Some(&(node, seconds)) = performer.clips.get(&if angle > 0.0 { 61 } else { 59 })
-            {
-                let rate = (120.0 * seconds / degrees).min(1.3);
-                transitions.play(&mut player, node, MOVE_BLEND).set_speed(rate);
-            }
             continue;
         }
         // Sheathing (sub-action 48, commands.md): see `sheathing`.
@@ -1105,9 +1079,7 @@ pub(crate) fn carry_out(
                     // The approach's timeout, only where the command carries one in its float 5 (DAOLib dev/TURN_BASED.md,
                     // "What ends an approach otherwise": from the approach's first run, -10 when it runs out).
                     performer.deadline = deadline;
-                    if let Some((walk, rate)) = performer.cycle(walker.running) {
-                        transitions.play(&mut player, walk, MOVE_BLEND).repeat().set_speed(rate);
-                    }
+                    performer.begin_move(&mut walker, &mut player, &mut transitions);
                 }
                 Some(_) => world.0.complete(object.0, SUCCESSFUL),
                 None => world.0.complete_no_path(object.0),

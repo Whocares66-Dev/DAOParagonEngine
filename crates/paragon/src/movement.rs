@@ -4,6 +4,7 @@ pub(crate) mod creature_stamps;
 pub(crate) mod follow;
 pub(crate) mod ground;
 pub(crate) mod steer;
+pub(crate) mod transition;
 pub(crate) mod walk;
 pub(crate) mod walkgrid;
 pub(crate) mod walksmooth;
