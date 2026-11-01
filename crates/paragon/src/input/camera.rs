@@ -80,6 +80,10 @@ const RESET_PITCH: f32 = 85.0;
 const PITCH_MIN: f32 = 30.0;
 const PITCH_MAX: f32 = 150.0;
 const TACTICAL_HEIGHT: f32 = 1.8;
+/// How far under the party's highest member its height may be (0.25 x 20 m x cos 45: 0x00C0E00C, 0x00C0E014,
+/// 0x00C0E034), and the time its ease closes the gap over (0x00C0E03C).
+const PARTY_MARGIN: f32 = 0.25 * 20.0 * std::f32::consts::FRAC_1_SQRT_2;
+const PARTY_EASE: f32 = 0.33;
 const FOV_CLOSE: f32 = 60.0;
 const FOV_TACTICAL: f32 = 42.5;
 /// The wheel's step a notch over MouseZoomSensitivity (0x00C0E008), and the zoom keys' notches a second over it
@@ -131,6 +135,8 @@ pub struct GameCamera {
     pull_party: f32,
     /// The pivot's height, eased to the creature's.
     height: f32,
+    /// The party's height the tactical blend takes the focus to (the controller's +0xE8), eased; none until placed.
+    party_z: Option<f32>,
     /// The orbit's yaw and pitch speeds, and the A/D turn's ramp.
     yaw_speed: f32,
     pitch_speed: f32,
@@ -174,6 +180,7 @@ impl Default for GameCamera {
             pan_kept: Vec2::ZERO,
             pull_party: 0.0,
             height: 1.75,
+            party_z: None,
             yaw_speed: 0.0,
             pitch_speed: 0.0,
             turn_ramp: 0.0,
@@ -245,7 +252,11 @@ impl GameCamera {
         }
         let camera = raw + dir * self.pull;
         self.placed = Some(camera);
-        // The release (0x006C35A0).
+        // The release (0x006C35A0), skipped while a switch of control's ease runs: the explore set-up clears the scene
+        // camera's +0x3C then (0x0076EFA0), which the release tests (0x006C35AC).
+        if self.easing.is_some() {
+            return camera;
+        }
         if self.pull > 1e-6 {
             let out = (self.pull - self.release.min(RELEASE_MAX) * dt).max(0.0);
             if close
@@ -880,6 +891,17 @@ fn tactical_step(game: &mut GameCamera, view: &View, members: &[Vec3], dt: f32) 
     game.pan_kept = game.pan;
 }
 
+/// The party's height the tactical view looks at (0x00770030): max(the highest member's z less [`PARTY_MARGIN`], the
+/// members' mean z); none without members.
+fn party_height(members: &[Vec3]) -> Option<f32> {
+    if members.is_empty() {
+        return None;
+    }
+    let top = members.iter().map(|m| m.z).fold(f32::MIN, f32::max);
+    let mean = members.iter().map(|m| m.z).sum::<f32>() / members.len() as f32;
+    Some((top - PARTY_MARGIN).max(mean))
+}
+
 /// The camera about its pivot over the walked creature, from its own transform this frame.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn place(
@@ -904,13 +926,22 @@ pub(crate) fn place(
     let Ok((walker, at, object)) = walkers.single() else {
         return;
     };
-    // #34: control switched (0x00637220's FocusCameraOnObject, SetTarget): within 15 m the pivot
-    // eases from the old creature over max(0.3, 0.6 (1 - d / 15)) s, beyond it cuts; the view is
-    // not reset behind the new one (src/dao/Camera.h).
+    // #34: control switched (0x00637220's FocusCameraOnObject, SetTarget; `OnTargetChanged` 0x007709B0), the view not
+    // reset behind the new creature. In the tactical view the pan becomes the focus less the new creature's place, so
+    // the view stays where it was; in the close view, within 15 m the pivot eases from the old creature over
+    // max(0.3, 0.6 (1 - d / 15)) s (`BeginFocusEase` 0x007707D0), beyond it cuts.
     if let Some(from) = game.switched_from.take() {
         game.behind_of = Some(walker);
-        let d = from.distance(at.translation);
-        game.easing = (d < 15.0).then(|| (from, 0.0, (0.6 * (1.0 - d / 15.0)).max(0.3)));
+        if game.tactical()
+            && let Some(focus) = game.focus
+        {
+            game.pan = (focus - at.translation).truncate();
+            game.pan_kept = game.pan;
+            game.easing = None;
+        } else {
+            let d = from.distance(at.translation);
+            game.easing = (d < 15.0).then(|| (from, 0.0, (0.6 * (1.0 - d / 15.0)).max(0.3)));
+        }
     }
     if game.snap > 0 {
         game.snap -= 1;
@@ -948,6 +979,8 @@ pub(crate) fn place(
         game.release = 0.0;
         game.placed = None;
         game.reset = true;
+        // The explore reset passes a step of 65505 s to the party's height (0x00770FF0, 0x00B07ECC): it snaps.
+        game.party_z = None;
     }
     let dt = time.delta_secs();
     let d = tall - game.height;
@@ -962,12 +995,24 @@ pub(crate) fn place(
         .iter()
         .next()
         .map_or(16.0 / 9.0, |w| w.width() / w.height().max(1.0));
+    let members: Vec<Vec3> = paragon_script::members_in_order(&world.0)
+        .into_iter()
+        .filter_map(|m| world.0.get(m))
+        .map(|o| Vec3::from(o.position))
+        .collect();
+    // The party's height (0x00770030, each frame): toward the highest member's less the margin, never under the mean.
+    if let Some(goal) = party_height(&members) {
+        let z = game.party_z.unwrap_or(goal);
+        let gap = goal - z;
+        game.party_z = Some(z + gap.signum() * (gap.abs() / PARTY_EASE * dt).min(gap.abs()));
+    }
+    // The focus's height blended toward the party's as the view goes tactical (`UpdateFocus` 0x00771250).
+    let mut at = *at;
+    if let Some(z) = game.party_z {
+        at.translation.z += (z - at.translation.z) * t;
+    }
+    let at = &at;
     if game.tactical() {
-        let members: Vec<Vec3> = paragon_script::members_in_order(&world.0)
-            .into_iter()
-            .filter_map(|m| world.0.get(m))
-            .map(|o| Vec3::from(o.position))
-            .collect();
         let view = View {
             at: at.translation,
             height,
@@ -1001,6 +1046,19 @@ pub(crate) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tactical view's party height (0x00770030): a member high above takes it up to its height less 3.54 m, never
+    /// under the members' mean; no members, none.
+    #[test]
+    fn the_party_height_is_the_highest_less_the_margin_never_under_the_mean() {
+        let ground = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+        assert_eq!(party_height(&ground), Some(0.0));
+        let ledge = [Vec3::ZERO, Vec3::new(2.0, 0.0, 10.0)];
+        assert!((party_height(&ledge).unwrap() - (10.0 - 3.5355)).abs() < 1e-3);
+        let step = [Vec3::ZERO, Vec3::new(2.0, 0.0, 2.0)];
+        assert_eq!(party_height(&step), Some(1.0));
+        assert_eq!(party_height(&[]), None);
+    }
 
     /// A view straight down the tactical camera's yaw from 20 m: the creature at the origin is on the screen, a point 60 m
     /// off is not; with no member on the screen the pan is pulled back toward the party, faster each frame (#336).

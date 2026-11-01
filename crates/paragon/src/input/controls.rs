@@ -270,9 +270,10 @@ fn act_button(
     dialogs: Query<&ScriptObject, With<crate::conversation::dialogue::Dialog>>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
-    (mut aiming, sounds): (
+    (mut aiming, sounds, camera): (
         ResMut<crate::input::aim::AbilityTargeting>,
         Res<crate::audio::gamesound::InterfaceSounds>,
+        Option<Res<crate::input::camera::GameCamera>>,
     ),
 ) {
     ground.0 = None;
@@ -290,7 +291,10 @@ fn act_button(
         if pan || both {
             orbit.latched = true;
         } else {
-            orbit.travel += motion.delta.x.round() + motion.delta.y.round();
+            // In the tactical view the mouse's y adds nothing (ReadInput asks `IsTacticalView` 0x0076EF10 at 0x007EDEBF).
+            let tactical = camera.as_ref().is_some_and(|c| c.tactical());
+            let y = if tactical { 0.0 } else { motion.delta.y.round() };
+            orbit.travel += motion.delta.x.round() + y;
             orbit.latched = orbit.travel.abs() > ORBIT_LATCH;
         }
         if orbit.latched {
