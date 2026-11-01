@@ -5,7 +5,9 @@ Each subsystem of the exe (DAOAddressLibrary's data/subsystems.csv), with:
 - its functions, leaving out the pieces of exception handling (how=owner);
 - how many are placed only through the call graph (callers, callees: leads, not evidence);
 - how many are named in the address library;
-- how many are read: their GOG address cited in a DAOLib note (at its origin/master);
+- how many are read: their GOG address cited in a DAOLib note (at its origin/master), or the function named in a
+  reconciled final of the systematic reading (#351; optional local input, see below);
+- of those, how many are reconciled (named in such a final);
 - how many are ported: their GOG address cited in Paragon's code (crates/, native/), as the code's rule (CLAUDE.md,
   "Read before port") has a port cite it;
 - Paragon's decision for it, where and why (dev/coverage.csv, kept by hand).
@@ -15,11 +17,17 @@ compiler's) are counted on one line.
 
     python tools/coverage.py
 
+The reconciled finals are local files, not in the repository: READINGS_DIR (default: the temp folder) holds
+readings/*/final/*-names.tsv, lib-agent-final-*.tsv and lib-agent-2-c2/*-final.tsv, and
+DAOLIB_FINALS (default C:/project/DAOLib-paragon/build/lib-agent-3-names/final) the DAOLib-side finals. Each row
+starts with the function's ID, then its name. Any that are absent are skipped (read then means the notes alone).
+
 The siblings are found beside this checkout unless DAOLIB_DIR and DAOADDR_DIR say otherwise.
 """
 
 import collections
 import csv
+import glob
 import io
 import os
 import re
@@ -53,6 +61,26 @@ def notes():
     return cited
 
 
+def reconciled():
+    """The IDs named in the systematic reading's reconciled finals (local files; absent ones are skipped)."""
+    base = os.environ.get("READINGS_DIR", os.environ.get("TEMP", os.environ.get("TMPDIR", "/tmp")))
+    lib3 = os.environ.get("DAOLIB_FINALS", r"C:\project\DAOLib-paragon\build\lib-agent-3-names\final")
+    patterns = [os.path.join(base, "readings", "*", "final", "*-names.tsv"),
+                os.path.join(base, "lib-agent-final-*.tsv"),
+                os.path.join(base, "lib-agent-2-c2", "*-final.tsv"),
+                os.path.join(lib3, "*.tsv")]
+    ids, files = set(), 0
+    for pattern in patterns:
+        for path in glob.glob(pattern):
+            files += 1
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    cols = line.rstrip("\n").split("\t")
+                    if len(cols) >= 2 and cols[0].isdigit() and cols[1].strip():
+                        ids.add(cols[0])
+    return ids, files
+
+
 def ported():
     """The addresses Paragon's code cites, in lower case, each with the first file citing it."""
     cited = {}
@@ -80,6 +108,7 @@ def main():
         decisions = {r["subsystem"]: r for r in csv.DictReader(f)}
     cited = notes()
     code = ported()
+    final, nfiles = reconciled()
     ledger = []
 
     count = collections.defaultdict(lambda: collections.Counter())
@@ -92,11 +121,14 @@ def main():
         c["leads"] += p["how"] in LEADS
         c["named"] += bool(row.get("name"))
         address = row.get("gog-1.05", "").lower()
-        c["read"] += address in cited
+        done = address in cited or p["id"] in final
+        c["read"] += done
+        c["reconciled"] += p["id"] in final
         c["ported"] += address in code
         if ":" not in p["subsystem"]:
-            state = "ported" if address in code else "read" if address in cited else "unread"
-            ledger.append((p["subsystem"], address, p["id"], row.get("name", ""), state, code.get(address, "")))
+            state = "ported" if address in code else "read" if done else "unread"
+            ledger.append((p["subsystem"], address, p["id"], row.get("name", ""), state, code.get(address, ""),
+                           "yes" if p["id"] in final else ""))
 
     out = io.StringIO()
     w = out.write
@@ -104,17 +136,17 @@ def main():
     w("Written by `python tools/coverage.py` from DAOAddressLibrary's data/subsystems.csv and data/addresses.csv, "
       f"DAOLib's notes at its {REVISION}, and this repository's dev/coverage.csv (the decisions, kept by hand). "
       "See dev/BASELINE.md. Functions leave out the pieces of exception handling. Leads are placed only through "
-      "the call graph, about 9 in 10 right. Read means the function's GOG address is cited in a DAOLib note; ported, cited in Paragon's code. Each function's state is in dev/exe_ledger.csv. "
+      "the call graph, about 9 in 10 right. Read means the function's GOG address is cited in a DAOLib note, or the function is named in a reconciled final of the systematic reading (#351; the Reconciled column counts those, whether or not a note also cites them); ported, cited in Paragon's code. Each function's state is in dev/exe_ledger.csv. "
       "The script functions are counted on their own by `cargo run -p paragon-script --example coverage`.\n\n")
     w("Decisions: needed (not begun), partial, done, checked (against the game), replaced (by Paragon's or "
       "core's own means, the reason given), not needed (the reason given), deferred, undecided, to sort.\n\n")
 
     def table(names):
-        w("| Subsystem | Functions | Leads | Named | Read | Ported | Decision | Where | Why |\n")
-        w("|---|---:|---:|---:|---:|---:|---|---|---|\n")
+        w("| Subsystem | Functions | Leads | Named | Read | Reconciled | Ported | Decision | Where | Why |\n")
+        w("|---|---:|---:|---:|---:|---:|---:|---|---|---|\n")
         for name in names:
             c, d = count[name], decisions.get(name, {})
-            w(f"| {name} | {c['functions']} | {c['leads']} | {c['named']} | {c['read']} | {c['ported']} | "
+            w(f"| {name} | {c['functions']} | {c['leads']} | {c['named']} | {c['read']} | {c['reconciled']} | {c['ported']} | "
               f"{d.get('decision', '**undecided**')} | {d.get('where', '')} | {d.get('reason', '')} |\n")
 
     engine = sorted((n for n in count if ":" not in n), key=lambda n: -count[n]["functions"])
@@ -139,11 +171,11 @@ def main():
     ledger.sort()
     with open(os.path.join(HERE, "dev", "exe_ledger.csv"), "w", encoding="utf-8", newline="") as f:
         out_csv = csv.writer(f, lineterminator="\n")
-        out_csv.writerow(("subsystem", "gog", "id", "name", "state", "cited_in"))
+        out_csv.writerow(("subsystem", "gog", "id", "name", "state", "cited_in", "reconciled"))
         out_csv.writerows(ledger)
     e = [count[n] for n in engine if n != "unknown"]
     print(f"engine: {sum(c['functions'] for c in e)} functions, {sum(c['named'] for c in e)} named, "
-          f"{sum(c['read'] for c in e)} read, {sum(c['ported'] for c in e)} ported", file=sys.stderr)
+          f"{sum(c['read'] for c in e)} read ({sum(c['reconciled'] for c in e)} reconciled, {nfiles} final files), {sum(c['ported'] for c in e)} ported", file=sys.stderr)
 
 
 if __name__ == "__main__":
