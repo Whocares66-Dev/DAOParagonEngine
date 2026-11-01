@@ -20,11 +20,9 @@
 //!   creatures' controllers (0x10), static shapes and placeables do. A short move onto free ground runs no search.
 //!
 //! - **IsLocationSafe** [C] (PATHFINDING.md :61, 266466d): the grid's IsFree and one diagonal ray from pos + (-s, -s, 0) to
-//!   pos + (s, s, 2 s) (:409, mask 0x02011134, s = max(0.6 PerSpace, 0.1)); with creatureCheck also the segment test
-//!   0x0073D780 (:415), which IsLocationSafe calls with its four trailing arguments 0, so the per-object verdict 0x0073D570
-//!   (`CCArea::CreatureContactTest`) answers 0 ("does not block": a6 = 0 skips the radius test, a9 != 1 skips the disc
-//!   test) and the test reports no creature [C] (DAOLib bc9e44d). No creature disc is tested, whatever creatureCheck is;
-//!   only IsFree and the ray (with the other creatures' controllers) decide. Their `mc` is creature+0xA40, not +0xA30.
+//!   pos + (s, s, 2 s) (:409, mask 0x02011134, s = max(0.6 PerSpace, 0.1)); with creatureCheck also 0x0073D780, a 2-D segment
+//!   against creatures' discs (:415). The snap passes creatureCheck 0 (:423); the script SetPosition's 5 m search (safe
+//!   flag, 0x006554B0, :808) passes 1, so `safe_probe(object, true)` there. Their `mc` is creature+0xA40, not +0xA30.
 //! - **The search's kind** [C] (PATHFINDING.md:953): NearestFree for a creature whose movement controller is "moving" (0x00A630E0: not held by a
 //!   scene or conversation, and its movement state +0xF0 not 0: walking, running, stopping, turning in place), else
 //!   GetSafeLocation. `World::moving` is kept by walk.rs; `World::frozen` is the scene bind.
@@ -106,6 +104,22 @@ pub struct SafeProbe {
     /// s: the ray runs from (-s, -s, 0) to (+s, +s, 2 s) about the spot.
     pub half: f32,
     pub others: Vec<Placed>,
+    /// creatureCheck's discs (0x0073D780): other creatures' xy and radius, empty when the check is off.
+    pub discs: Vec<([f32; 2], f32)>,
+}
+
+impl SafeProbe {
+    /// 0x0073D780 for the spot: the segment (x - s, y - s) to (x + s, y + s) in xy against each disc, the mover's radius
+    /// s + 0.01 (0xAE7FF0) and the disc's summed; true when none blocks. The exact distance arithmetic is INFERRED (the
+    /// segment's distance to the centre within the sum of the radii).
+    pub fn creatures_clear(&self, at: [f32; 2]) -> bool {
+        let s = self.half;
+        let a = [at[0] - s, at[1] - s, 0.0];
+        let b = [at[0] + s, at[1] + s, 0.0];
+        self.discs
+            .iter()
+            .all(|(c, r)| segment_distance(a, b, [c[0], c[1], 0.0], [c[0], c[1], 0.0]) > r + s + 0.01)
+    }
 }
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -170,9 +184,12 @@ impl Functions<'_> {
 
     /// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6 PerSpace,
     /// 0.1) (the movement parameters' +4, :249/:306), and the other living creatures' controllers in its area, which the
-    /// ray's hit test counts besides the level's shapes (the mover's own passes). The creatures' discs are not tested,
-    /// for creatureCheck 1 either: 0x0073D780 with zero trailing arguments reports no creature (0x0073D570 answers 0).
-    pub fn safe_probe(&self, object: u32) -> SafeProbe {
+    /// ray's hit test counts besides the level's shapes (the mover's own passes).
+    ///
+    /// With `creature_check` (the script SetPosition's GetSafeLocation passes creatureCheck 1, PATHFINDING.md :808) the
+    /// spot is also tested against the creatures' discs (0x0073D780, [`SafeProbe::discs`]); the snap, jumps and
+    /// GETSAFELOCATION pass 0.
+    pub fn safe_probe(&self, object: u32, creature_check: bool) -> SafeProbe {
         let appearance = self.world.get(object).map_or(0, |o| o.appearance);
         let half = (0.6 * crate::combat::attack::per_space_of(self.data, appearance)).max(0.1);
         let area = self.world.get(object).map_or(OBJECT_INVALID, |o| o.area);
@@ -196,7 +213,30 @@ impl Functions<'_> {
                 })
             })
             .collect();
-        SafeProbe { half, others }
+        // 0x0073D780: creatures not dead, invisible or inactive, each a disc of its own movement parameters' +4 (max(0.6
+        // PerSpace, 0.1) here) at its xy; the mover's walk target is left out ([mc+0x94], not modelled), and a stealthed
+        // creature is not skipped (INFERRED meaning of the visibility slot, not read).
+        let discs = if creature_check {
+            self.world
+                .ids()
+                .into_iter()
+                .filter_map(|id| {
+                    let o = self.world.get(id)?;
+                    (id != object
+                        && o.kind == ObjectType::Creature
+                        && o.area == area
+                        && o.active
+                        && !self.world.creature_dead(id))
+                    .then(|| {
+                        let space = crate::combat::attack::per_space_of(self.data, o.appearance);
+                        ([o.position[0], o.position[1]], (0.6 * space).max(0.1))
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        SafeProbe { half, others, discs }
     }
 
     /// Whether the creature's capsule at `feet` overlaps a shape of the level or another creature's controller (its own is
@@ -272,7 +312,7 @@ impl Functions<'_> {
                     ground,
                     SNAP_REACH,
                     self.toward(object, was, ground),
-                    &self.safe_probe(object),
+                    &self.safe_probe(object, false),
                 )
             })
         {
@@ -311,6 +351,19 @@ mod tests {
         assert!(!beside.meets_segment([-0.3, -0.3, 0.5], [0.3, 0.3, 1.1]));
         // Over its head.
         assert!(!here.meets_segment([-0.3, -0.3, 3.0], [0.3, 0.3, 3.6]));
+    }
+
+    #[test]
+    fn creatures_discs_block_the_diagonal_and_the_check_is_off_by_default() {
+        let near = SafeProbe {
+            half: 0.3,
+            others: vec![],
+            discs: vec![([0.5, 0.0], 0.3)],
+        };
+        // The segment's nearest point is 0.35 from the disc's centre, inside the radii summed (0.3 + 0.3 + 0.01).
+        assert!(!near.creatures_clear([0.0, 0.0]));
+        assert!(near.creatures_clear([-2.0, 0.0]));
+        assert!(SafeProbe::default().creatures_clear([0.0, 0.0]));
     }
 
     #[test]

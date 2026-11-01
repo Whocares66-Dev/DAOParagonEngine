@@ -1120,15 +1120,21 @@ pub(crate) fn carry_out(
                 };
                 let reach = if command.kind == JUMP_TO_LOCATION { 20.0 } else { 5.0 };
                 // Both executors call GetSafeLocation with creatureCheck 1 (0x007A4100 and JumpToObject's, DAOLib
-                // dev/PATHFINDING.md section 8B), but its segment test 0x0073D780 has its trailing arguments 0, so the
-                // per-object verdict 0x0073D570 answers 0 and no creature disc blocks (DAOLib bc9e44d): only IsFree and
-                // the ray decide, so a party sent to one waypoint may stack.
+                // dev/PATHFINDING.md section 8B): the spot is clear of the other creatures' discs, so a party sent to
+                // one waypoint stands apart, not stacked. Read 2026-11-01 (paragon-agent-2, two readings): the segment
+                // test 0x0073D780 returns blocked where CreatureContactTest 0x0073D570 answers false for a disc it
+                // crosses, and with its modes 0 (the trailing arguments here) it always does: any disc blocks.
                 let probe = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                    f.safe_probe(object.0)
+                    f.safe_probe(object.0, true)
                 });
                 let target = match grid.as_ref() {
                     Some(g) => {
-                        match crate::movement::walk::safe_spot(&g.0, target.to_array(), reach, true, None, &probe) {
+                        // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
+                        // 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0
+                        // (`push 0` at 0x007A3F20). DAOLib PATHFINDING.md a91beef.
+                        let reachable = command.kind == JUMP_TO_LOCATION && command.flag(0);
+                        match crate::movement::walk::safe_spot(&g.0, target.to_array(), reach, reachable, None, &probe)
+                        {
                             Some(spot) => Vec3::from_array(spot),
                             None => {
                                 world.0.complete(object.0, FAILED);
@@ -1146,7 +1152,7 @@ pub(crate) fn carry_out(
                 let target = Vec3::from_array(target);
                 at.translation = target;
                 // SetPositionBase stores the place at once: the next creature's jump this frame (a party sent to one
-                // waypoint) reads it among the other creatures' controllers (the ray and the snap).
+                // waypoint) reads it among the creatures' discs.
                 if let Some(o) = world.0.get_mut(object.0) {
                     o.position = target.to_array();
                 }

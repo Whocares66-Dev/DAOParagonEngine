@@ -135,7 +135,23 @@ fn ray_clear(
             crate::movement::ground::controller_geometry(c)
                 .raycast(from, direction.to_array(), reach)
                 .is_some()
-        }))
+        })
+        || !creatures_clear(probe, [at[0], at[1]]))
+}
+
+/// The existing inferred 2-D disc safety policy (0x0073D780, placement.rs), evaluated by PhysX.
+/// A sphere against this flat capsule gives the same summed radii without a custom segment-distance kernel.
+fn creatures_clear(probe: &paragon_script::SafeProbe, at: [f32; 2]) -> bool {
+    let s = probe.half;
+    let segment = daolib_sys::Geometry::Capsule {
+        a: [at[0] - s, at[1] - s, 0.0],
+        b: [at[0] + s, at[1] + s, 0.0],
+        radius: s + 0.01,
+    };
+    probe
+        .discs
+        .iter()
+        .all(|(centre, radius)| !segment.overlaps_sphere([centre[0], centre[1], 0.0], *radius))
 }
 
 /// The overlay of walkable cells.
@@ -1106,11 +1122,29 @@ mod physics_tests {
                 controller,
                 feet: [0.0; 3],
             }],
+            discs: vec![],
         };
         assert!(!ray_clear(None, &probe, [0.0; 3]));
         assert!(ray_clear(None, &probe, [2.0, 0.0, 0.0]));
         assert!(ray_clear(None, &probe, [0.0, 0.0, 3.0]));
         let point_probe = paragon_script::SafeProbe { half: 0.0, ..probe };
         assert!(!ray_clear(None, &point_probe, [0.0; 3]));
+    }
+
+    #[test]
+    fn physx_safety_discs_keep_the_existing_flat_policy() {
+        let probe = paragon_script::SafeProbe {
+            half: 0.3,
+            others: vec![],
+            discs: vec![([0.5, 0.0], 0.3), ([2.0, 3.0], 0.1)],
+        };
+        assert!(!creatures_clear(&probe, [0.0; 2]));
+        assert!(creatures_clear(&probe, [-2.0, 0.0]));
+        for x in -15..=15 {
+            for y in -15..=15 {
+                let at = [x as f32 * 0.17, y as f32 * 0.17];
+                assert_eq!(creatures_clear(&probe, at), probe.creatures_clear(at), "at {at:?}");
+            }
+        }
     }
 }

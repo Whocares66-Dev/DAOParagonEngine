@@ -323,7 +323,9 @@ impl Functions<'_> {
                     (flags[FLAG_RUN], flags[FLAG_DEACTIVATE]) = (run, deactivate);
                     (vec![i32::from(run)], flags)
                 } else {
-                    (Vec::new(), Vec::new())
+                    // CommandJumpToLocation (0x00670010): flag 0 set, the jump's GetSafeLocation asked reachable
+                    // (`SetFlag(0, 1)`; 0x007A4100 reads it with GetFlag(0), DAOLib PATHFINDING.md a91beef).
+                    (Vec::new(), vec![true])
                 };
                 let v = self.keep_command(CommandData {
                     kind: if command == 559 {
