@@ -1657,3 +1657,40 @@ impl From<&DaoTree> for DaoTreeKey {
         }
     }
 }
+
+#[cfg(test)]
+mod shader_tests {
+    /// A shader's `import paragon::<path>::<module>::<item>` is the embedded file `src/<path>/<module>.wesl`
+    /// (`embedded_asset!` keys each by its place under src/): a file moved without its importers fixed leaves the
+    /// family that imports it uncompiled and its meshes undrawn (the rooms after #350's move), which nothing else checks.
+    #[test]
+    fn every_shader_import_of_ours_names_a_shader_there_is() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let shaders = src.join("render").join("shaders");
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(&shaders).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "wesl") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for line in text.lines() {
+                let Some(import) = line.trim().strip_prefix("import paragon::") else {
+                    continue;
+                };
+                // The path up to the item: the last segment, or a `{...}` list of items, is not part of the file's.
+                let import = import.split(['{', ';']).next().unwrap_or("").trim_end_matches("::");
+                let segments: Vec<&str> = import.split("::").collect();
+                let module = &segments[..segments.len().saturating_sub(1)];
+                let file = module.iter().fold(src.clone(), |p, s| p.join(s)).with_extension("wesl");
+                if !file.exists() {
+                    missing.push(format!(
+                        "{}: paragon::{import}",
+                        path.file_name().unwrap().to_string_lossy()
+                    ));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "shader imports naming no shader: {missing:?}");
+    }
+}

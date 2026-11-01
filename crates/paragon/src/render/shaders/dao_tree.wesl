@@ -26,7 +26,7 @@
 
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon::shaders::dao_shadow::sun_shadow;
+import paragon::render::shaders::dao_shadow::sun_shadow;
 
 struct DaoTree {
     color_multiplier: vec4<f32>, // g_vColorMultiplier
