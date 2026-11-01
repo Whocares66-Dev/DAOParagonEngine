@@ -4,13 +4,14 @@
 // spt_branch and spt_fronds (their constants and taps are the same: DAOElgaraShaders,
 // build/scratch/materials/listings), and from the engine's blur of the maps
 // (twopassblurshadows.psh with horizontalblurshadows.vsh and verticalblurshadows.vsh, fBlurWidth
-// 0.35, run by the stages 0x00454510 makes). The maps themselves are fitted by shadow.rs as the
+// 0.35, run by the stages 0x00454510 makes, on the near map alone and at graphics detail 2 and 3
+// alone: 0x004518E0). The maps themselves are fitted by shadow.rs as the
 // engine fits them (0x00453240); here they are Bevy's two cascades of the vanilla path's sun.
 //
 // The game's map holds, for a texel, x the depth from the sun (0 at the figures' near side, 1 at
 // their far side and where nothing was drawn: the map is cleared to 1, 0x00454F60) and y the
-// figures' cover (pssm.psh writes (z, 0, 0, 0), so 0 under a figure and 1 elsewhere), y blurred
-// twice. Bevy's map holds the depth the other way about (reverse Z: 1 at the sun's side, 0 for
+// figures' cover (pssm.psh writes (z, 0, 0, 0), so 0 under a figure and 1 elsewhere), the near
+// map's y blurred twice at detail 2 and 3. Bevy's map holds the depth the other way about (reverse Z: 1 at the sun's side, 0 for
 // nothing), so the game's depth is 1 less Bevy's, and the cover is whether anything was drawn.
 //
 // The maps are read linearly, the blur's taps and the receivers' alike (inferred: the materials
@@ -106,12 +107,24 @@ fn depth_at(layer: i32, uv: vec2<f32>) -> f32 {
         stored(layer, t + vec2<i32>(1, 1)), c.past);
 }
 
-// The map's blurred y read linearly at a uv.
+// The near map's y at a texel as the receivers find it: blurred at graphics detail 2 and 3, else as
+// it was drawn (BlurPartition 0x004518E0 runs only on partition 0 and only
+// at detail [0x00BF22C8] >= 2). SHADOW_NEAR_BLUR is shadow.rs's, given to every importer.
+@if(SHADOW_NEAR_BLUR)
+fn near_cover(layer: i32, t: vec2<i32>) -> f32 {
+    return blurred(layer, t);
+}
+@else
+fn near_cover(layer: i32, t: vec2<i32>) -> f32 {
+    return cover(layer, t);
+}
+
+// The near map's y read linearly at a uv.
 fn cover_at(layer: i32, uv: vec2<f32>) -> f32 {
     let c = corner_of(uv);
     let t = c.texel;
-    return mix4(blurred(layer, t), blurred(layer, t + vec2<i32>(1, 0)), blurred(layer, t + vec2<i32>(0, 1)),
-        blurred(layer, t + vec2<i32>(1, 1)), c.past);
+    return mix4(near_cover(layer, t), near_cover(layer, t + vec2<i32>(1, 0)), near_cover(layer, t + vec2<i32>(0, 1)),
+        near_cover(layer, t + vec2<i32>(1, 1)), c.past);
 }
 
 // Whether a tap's figures leave the place lit (`add, cmp`: the map's depth at least the place's).
@@ -120,7 +133,7 @@ fn tap_lit(layer: i32, uv: vec2<f32>, depth: f32) -> f32 {
 }
 
 // The near map (smpShadowPartition1, c12 to c15): 1 where the place's own tap is lit, else the
-// mean of the blurred cover at the place and its four taps.
+// mean of the cover (blurred at detail 2 and 3) at the place and its four taps.
 fn near_shadow(layer: i32, at: MapPlace) -> f32 {
     if (depth_at(layer, at.uv) - at.depth >= 0.0) {
         return 1.0;

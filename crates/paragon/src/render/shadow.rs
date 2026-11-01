@@ -6,11 +6,14 @@
 //!   SetPartitions, 0x00455420): a near one for the view from the camera's near plane to 10 m and
 //!   a far one from 10 m to 30 m (sqrt of the 900 at 0x00BF20B4), 512 a side at graphics detail 1
 //!   and 2 and 1024 at 3, none at 0 (0x00BF20E0, set from VideoOptions.GraphicsDetailLevel by
-//!   0x00458EB0). A detail other than the one the maps were made with (2, the global's start)
-//!   gives the reaches 5 and 15, 7 and 20, 10 and 30 for 1 to 3 (0x004556E0); so, the options being
-//!   given once the maps are made (inferred), detail 1 has 5 and 15 and 2 and 3 have 10 and 30, as
-//!   the running game read at detail 3 had. The slices move out by up to 10 m as the camera's own
-//!   factor (its vfunction 0x98, 0x00453740) grows: not read, so not done.
+//!   SetGraphicsDetailLevel 0x00458EB0 through SetDetailLevel 0x004556E0). The options' detail is
+//!   given at start-up (0x0040E5F9, in 0x0040E4F0) before the renderer starts (the same function's
+//!   call of IGraphicsInternal slot 1, StartRenderer 0x00529C70, which makes the maps: Create at
+//!   0x00529DD1), so SetDetailLevel only stores it (0x004557A0) and Create takes its size from it and
+//!   always the reaches 10 and 30 (0x004555E6). Only a detail changed while the game runs gives the
+//!   reaches 5 and 15, 7 and 20, 10 and 30 for 1 to 3 (0x004556E0); Paragon reads the options once,
+//!   so its maps are always 10 and 30. The slices move out by up to 10 m as the camera's own factor
+//!   (its vfunction 0x98, 0x00453740) grows: not read, so not done.
 //! - Only figures and what they carry are drawn into them (pssmmesh.vsh, pssmskinmesh.vsh; the
 //!   pssmtree* shaders exist and never draw; a building's shadow is the lightmaps' alpha). The
 //!   level's shaders read them (static1 and its variants, prop1, terrain1 to 3, spt_branch and
@@ -29,7 +32,10 @@
 //!   the bounds' own depth (0x004524D0). No figure in the slice: the map is the identity's and
 //!   empty.
 //! - The map is cleared to (1, 1, 1, 1) (0x00454F60), drawn by state PSSM (less-equal depth,
-//!   culling CW, no bias), its cover blurred twice (0x00454510: dao_shadow.wesl).
+//!   culling CW, no bias). The near map's cover is blurred twice (0x00454510: dao_shadow.wesl),
+//!   and only at graphics detail 2 and 3: BlurPartition (0x004518E0) runs for partition 0 alone and
+//!   only when the detail [0x00BF22C8] is at least 2 (0x004518E0 to 0x004518F0). The far map is
+//!   never blurred (its receivers read only its depth, which the blur leaves as it is).
 //!
 //! Stand-ins: the maps are Bevy's cascades of a shadow-only sun, their matrices replaced by the
 //! engine's fit; a figure's sphere is its meshes' (each mesh's bounds, as figure_light.rs takes
@@ -51,9 +57,10 @@ use bevy::light::{
 };
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy::shader::{ShaderDefVal, ShaderSettings};
 
-/// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions), at graphics
-/// detail 2 and 3.
+/// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions, 0x004555E6),
+/// at every detail the game starts with.
 const NEAR_REACH: f32 = 10.0;
 const FAR_REACH: f32 = 30.0;
 /// The most a sun's way is from straight up before it is held there (0x00BF2090), in radians.
@@ -69,7 +76,7 @@ pub struct SunShadowPlugin;
 impl Plugin for SunShadowPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_shadow.wesl");
-        app.add_systems(Startup, (load_library, read_quality))
+        app.add_systems(Startup, (read_quality, load_library).chain())
             .add_systems(PostUpdate, (classify, apply).chain())
             .add_systems(
                 PostUpdate,
@@ -84,45 +91,46 @@ impl Plugin for SunShadowPlugin {
 #[expect(dead_code, reason = "held for the shader cache, never read")]
 struct ShadowLibrary(Handle<Shader>);
 
-fn load_library(mut commands: Commands, assets: Res<AssetServer>) {
+/// The shadow module's switch for the near map's blur (BlurPartition 0x004518E0). A module's own
+/// shader defs are given to every shader that imports it, so the level's materials all see it.
+const NEAR_BLUR: &str = "SHADOW_NEAR_BLUR";
+
+fn load_library(mut commands: Commands, assets: Res<AssetServer>, quality: Res<Quality>) {
+    let blur = quality.0.is_some_and(|maps| maps.near_blurred);
     commands.insert_resource(ShadowLibrary(
-        assets.load("embedded://paragon/render/shaders/dao_shadow.wesl"),
+        assets
+            .load_builder()
+            .with_settings(move |settings: &mut ShaderSettings| {
+                settings.shader_defs = vec![ShaderDefVal::Bool(NEAR_BLUR.into(), blur)];
+            })
+            .load("embedded://paragon/render/shaders/dao_shadow.wesl"),
     ));
 }
 
-/// The maps by the game's options (0x00455580, 0x004556E0): their side and the near and far
-/// reaches, VideoOptions.GraphicsDetailLevel 1 giving 512 and 5 and 15 m, 2 giving 512 and 10 and
-/// 30, 3 giving 1024 and 10 and 30, 0 none; none too with VideoOptions.EnableShadows off (inferred:
-/// the option's reader, CClientOptions at 0x005EBB11, is not followed to the maps).
+/// The maps by the game's options as it starts (0x00455580, with the detail stored first by
+/// 0x004556E0): their side, VideoOptions.GraphicsDetailLevel 1 and 2 giving 512 and 3 giving 1024,
+/// the reaches 10 and 30 m at each, 0 none; none too with VideoOptions.EnableShadows off (inferred:
+/// the option's reader, CClientOptions at 0x005EBB11, is not followed to the maps). The near map
+/// is blurred at 2 and 3 (0x004518E0).
 #[derive(Resource, Clone, Copy)]
 struct Quality(Option<Maps>);
 
 #[derive(Clone, Copy, Debug)]
 struct Maps {
     size: usize,
-    near: f32,
-    far: f32,
+    near_blurred: bool,
 }
 
 fn read_quality(mut commands: Commands) {
     let options = crate::ui::options::Options::load();
-    let maps = match options.number("VideoOptions.GraphicsDetailLevel") as i32 {
+    // Clamped to 0 to 3 as the start-up's reader does before giving it (0x0040E4F0).
+    let detail = (options.number("VideoOptions.GraphicsDetailLevel") as i32).clamp(0, 3);
+    let maps = match detail {
         _ if options.number("VideoOptions.EnableShadows") == 0.0 => None,
         0 => None,
-        1 => Some(Maps {
-            size: 512,
-            near: 5.0,
-            far: 15.0,
-        }),
-        2 => Some(Maps {
-            size: 512,
-            near: NEAR_REACH,
-            far: FAR_REACH,
-        }),
-        _ => Some(Maps {
-            size: 1024,
-            near: NEAR_REACH,
-            far: FAR_REACH,
+        detail => Some(Maps {
+            size: if detail == 3 { 1024 } else { 512 },
+            near_blurred: detail >= 2,
         }),
     };
     info!("sun's shadow maps on the vanilla path: {maps:?}");
@@ -200,15 +208,12 @@ fn apply(
     path: Res<RenderPath>,
     quality: Res<Quality>,
     mut map: ResMut<DirectionalLightShadowMap>,
-    mut suns: Query<(&mut DirectionalLight, &mut CascadeShadowConfig), Added<VanillaSun>>,
+    mut suns: Query<&mut DirectionalLight, Added<VanillaSun>>,
     all: Query<Entity, (With<Scenery>, Without<Dome>)>,
     added: Query<Entity, (Added<Scenery>, Without<Dome>)>,
 ) {
-    for (mut sun, mut config) in &mut suns {
+    for mut sun in &mut suns {
         sun.shadow_maps_enabled = quality.0.is_some();
-        if let Some(maps) = quality.0 {
-            config.bounds = vec![maps.near, maps.far];
-        }
     }
     if path.is_changed() {
         map.size = match *path {
