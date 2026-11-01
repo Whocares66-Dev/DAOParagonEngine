@@ -727,6 +727,8 @@ struct Movie {
     outro_played: bool,
     /// The movie was told `_root.FinishSceneFromGame` (a screen closed): not told again as it is dropped.
     finished: bool,
+    /// The scene is hidden (HideMovie done): frozen until shown again.
+    hid: bool,
     /// Where the pointer was when the movie was made, until it moves: the movie is not told of it before.
     pointer_held: Option<(f64, f64)>,
     /// The pointer is over something of the movie that takes the mouse (`gui.over()`, as at a press), this frame.
@@ -816,6 +818,7 @@ fn spawn_nodes(
             picture_bound: false,
             outro_played: false,
             finished: false,
+            hid: false,
             shown_for: Screen::None,
             pointer_held: None,
             over: false,
@@ -2159,19 +2162,30 @@ fn drive(
                 }
             }
         }
-        // A scene the engine hides keeps its movie running and tells it nothing (`GUISystem::HideScreen` 0x00523CB0): its
-        // picture only is taken away, its contexts staying pushed, and it is not started again when shown. A screen the
-        // engine closes is gone (`CloseScreen` 0x00523FF0): its movie told `_root.FinishSceneFromGame` if nothing has told
-        // it yet, then its player dropped, and made again when it is opened.
+        // A scene the engine hides is frozen, not closed (`GUISystem::HideScreen` 0x00523CB0, `HideMovie` 0x00511990): the
+        // pointer moved off it to (-999, -999) so every rollover lets go (0x00518860, 0x005188FD), one zero-time frame
+        // for the roll-outs to land, then it is neither drawn nor stepped, its contexts staying pushed, and not started
+        // again when shown. A screen the engine closes is gone (`CloseScreen` 0x00523FF0): its movie told
+        // `_root.FinishSceneFromGame` if nothing has told it yet, then its player dropped, and made again when it is
+        // opened.
         let (open, screen_now) = {
             let t = tree.0.lock().unwrap();
             (screen_open(&movie.name, &t), t.screen)
         };
         let switched = movie.name == "abilities" && movie.started && movie.shown_for != screen_now;
         if !open && !switched && HIDDEN_NOT_CLOSED.contains(&movie.name.as_str()) && movie.gui.is_some() {
+            if !movie.hid {
+                movie.hid = true;
+                movie.held = [false; 3];
+                if let Some(gui) = movie.gui.as_mut() {
+                    gui.mouse_move(-999.0, -999.0);
+                    gui.tick(0.0);
+                }
+            }
             shared.0.frames.lock().unwrap()[i] = None;
             continue;
         }
+        movie.hid = false;
         if !open || switched {
             if movie.gui.is_some() || movie.started {
                 if movie.started
