@@ -548,6 +548,23 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
     }
 }
 
+/// The scenes the engine hides and shows rather than closes (`ShowScene`/`HideScene`, slots 0x34 and 0x3C): the main
+/// interface's (`ShowHud`/`HideHud` below), the conversation's (GameModeCutscene's enter and leave, `ShowScene(4)` and
+/// `HideScene(4)`, 0x00610860, 0x00610870) and the slideshow's (0x30, 0x00610880). INFERRED (#169): the notifications'
+/// and the tooltips' layers, up the whole game, never closed.
+const HIDDEN_NOT_CLOSED: [&str; 10] = [
+    "floatylayer",
+    "navbar",
+    "armycontrol",
+    "minimap",
+    "portraits",
+    "quickbar",
+    "notifications",
+    "conversation",
+    "slideshow",
+    "tooltips",
+];
+
 /// The scenes `ToggleMainInterfaceMessage` takes down and puts back (`DragonAgeGUISystem::HandleMessage` 0x00606720:
 /// with +0x1F8 clear `ShowHud` 0x00606CA0 shows 0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29 and 0x2C by slot 0x34, ShowScene;
 /// else `HideHud` 0x00606D50 hides them by slot 0x3C, HideScene, after its slot 0xA4, not read).
@@ -705,6 +722,8 @@ struct Movie {
     picture_bound: bool,
     /// The loading screen's Outro has been played.
     outro_played: bool,
+    /// The movie was told `_root.FinishSceneFromGame` (a screen closed): not told again as it is dropped.
+    finished: bool,
     /// Where the pointer was when the movie was made, until it moves: the movie is not told of it before.
     pointer_held: Option<(f64, f64)>,
     /// The pointer is over something of the movie that takes the mouse (`gui.over()`, as at a press), this frame.
@@ -793,6 +812,7 @@ fn spawn_nodes(
             art_hidden: false,
             picture_bound: false,
             outro_played: false,
+            finished: false,
             shown_for: Screen::None,
             pointer_held: None,
             over: false,
@@ -2112,6 +2132,7 @@ fn drive(
                     drop(t);
                     if let Some(gui) = movie.gui.as_mut() {
                         gui.invoke("_root", "FinishSceneFromGame", &[]);
+                        movie.finished = true;
                     }
                 } else if !names_have(&movie_names, top.movie()) {
                     // The screen's movie is not among those played: nothing to tell.
@@ -2129,18 +2150,33 @@ fn drive(
                     drop(t);
                     if let Some(gui) = movie.gui.as_mut() {
                         gui.invoke("_root", "FinishSceneFromGame", &[]);
+                        movie.finished = true;
                     }
                 }
             }
         }
-        // A screen the engine has closed is gone: its player is dropped, and made again when it is opened.
+        // A scene the engine hides keeps its movie running and tells it nothing (`GUISystem::HideScreen` 0x00523CB0): its
+        // picture only is taken away, its contexts staying pushed, and it is not started again when shown. A screen the
+        // engine closes is gone (`CloseScreen` 0x00523FF0): its movie told `_root.FinishSceneFromGame` if nothing has told
+        // it yet, then its player dropped, and made again when it is opened.
         let (open, screen_now) = {
             let t = tree.0.lock().unwrap();
             (screen_open(&movie.name, &t), t.screen)
         };
         let switched = movie.name == "abilities" && movie.started && movie.shown_for != screen_now;
+        if !open && !switched && HIDDEN_NOT_CLOSED.contains(&movie.name.as_str()) && movie.gui.is_some() {
+            shared.0.frames.lock().unwrap()[i] = None;
+            continue;
+        }
         if !open || switched {
             if movie.gui.is_some() || movie.started {
+                if movie.started
+                    && !movie.finished
+                    && let Some(gui) = movie.gui.as_mut()
+                {
+                    gui.invoke("_root", "FinishSceneFromGame", &[]);
+                }
+                movie.finished = false;
                 movie.gui = None;
                 movie.started = false;
                 movie.elapsed = 0.0;
