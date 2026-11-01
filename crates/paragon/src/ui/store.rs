@@ -98,10 +98,10 @@ pub(crate) fn message(
         "GUI.ShowItemSplitDialog" => {
             let mut t = tree.0.lock().unwrap();
             t.popup = true;
-            t.invokes.push((
-                "popuplayer".into(),
-                "PopupLayer".into(),
-                "ShowItemSplitDialogFromGame".into(),
+            t.invokes.push(crate::ui::tree::Invoke::new(
+                "popuplayer",
+                "PopupLayer",
+                "ShowItemSplitDialogFromGame",
             ));
         }
         _ => return false,

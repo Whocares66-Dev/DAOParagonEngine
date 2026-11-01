@@ -764,7 +764,7 @@ pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Lo
             t.map_notified = true;
             info!("world map: the route is drawn and the load waits: AreaLoadedNotify");
             t.invokes
-                .push(("worldmap".into(), "WorldMap".into(), "AreaLoadedNotify".into()));
+                .push(crate::ui::tree::Invoke::new("worldmap", "WorldMap", "AreaLoadedNotify"));
         }
         return;
     }

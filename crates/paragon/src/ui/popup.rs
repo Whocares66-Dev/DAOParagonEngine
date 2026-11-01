@@ -88,8 +88,11 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
     }
     info!("gui: popup {} (row {}): {:?}", p.message, p.kind, text(p.message));
     t.popup = true;
-    t.invokes
-        .push(("popuplayer".into(), "PopupLayer".into(), "ShowDialogBoxFromGame".into()));
+    t.invokes.push(crate::ui::tree::Invoke::new(
+        "popuplayer",
+        "PopupLayer",
+        "ShowDialogBoxFromGame",
+    ));
 }
 
 /// A script box's button: the box is down and the module told at once (EVENT_TYPE_POPUP_RESULT, run on the module as the

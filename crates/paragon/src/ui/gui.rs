@@ -18,7 +18,7 @@
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::hud::GuiTaken;
-use crate::ui::tree::{Member, Screen, Slot, Tree};
+use crate::ui::tree::{Invoke, Member, Screen, Slot, Tree};
 use crate::world::level::Install;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -2489,16 +2489,17 @@ fn drive(
             }
         }
         // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
-        let calls: Vec<(String, String, String)> = {
+        let calls: Vec<Invoke> = {
             let mut t = tree.0.lock().unwrap();
             let (mine, rest) = std::mem::take(&mut t.invokes)
                 .into_iter()
-                .partition(|(m, _, _)| *m == movie.name);
+                .partition(|c| c.movie == movie.name);
             t.invokes = rest;
             mine
         };
-        for (_, object, method) in calls {
-            gui.invoke(&object, &method, &[]);
+        for call in calls {
+            let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
+            gui.invoke(&call.object, &call.method, &args);
         }
         // A message box is modal: the other movies get no pointer. A movie made under a pointer that has not moved since is
         // told of it at its first move, press or turn of the wheel, as GFx is told of the mouse by the engine's events
@@ -3038,7 +3039,7 @@ fn chargen_message(
         // dev/CHARGEN.md, "CharGenEnd's int 1").
         "GUI.HideFullScreenGUI" if tree.front_end == 1 => {
             tree.invokes
-                .push(("chargen".into(), "_root".into(), "FinishSceneFromGame".into()));
+                .push(Invoke::new("chargen", "_root", "FinishSceneFromGame"));
         }
         // `CharGenEnd <creature> 0 <exit point>` (CharGenEndMessage, 0x007FCA90): the end of creation, CHARGEN_END in
         // create mode with the movie's exit point (1 Quick Play, 2 every page).
@@ -3133,7 +3134,7 @@ fn screen_message(
                 None if tree.front_end == 0 => {
                     debug!("gui: no screen {args}: the start menu's buttons back");
                     tree.invokes
-                        .push(("startmenu2".into(), "StartMenu".into(), "ShowContents".into()));
+                        .push(Invoke::new("startmenu2", "StartMenu", "ShowContents"));
                 }
                 None => warn!("gui: no screen {args} to push"),
             }
@@ -3158,20 +3159,26 @@ fn screen_message(
             let mut tree = tree.0.lock().unwrap();
             tree.popup = true;
             tree.invokes
-                .push(("popuplayer".into(), "PopupLayer".into(), "ShowDialogBoxFromGame".into()));
+                .push(Invoke::new("popuplayer", "PopupLayer", "ShowDialogBoxFromGame"));
         }
-        // `<movie> <function path>`: a button's callback (`_root.DialogBoxCallback0` of the movie that asked) or a movie's own call.
+        // `<movie> <function path> <argument>`: a button's callback (`_root.DialogBoxCallback0` of the movie that asked) or
+        // a movie's own call. As HandleMessage_InvokeCallbackMessage (0x0060ED40) runs it: the argument is the rest of the
+        // line trimmed of spaces and tabs (0x004C3310, " \t"), and always passed as one string, empty when there is none
+        // (0x0060EDC1-0x0060EDF8).
         "InvokeCallback" | "GameModeController.InvokeCallbackMessage" | "InvokeCallbackMessage" => {
             let mut tree = tree.0.lock().unwrap();
-            if let Some((movie, path)) = args.split_once(' ') {
+            if let Some((movie, rest)) = args.trim_start().split_once(' ') {
                 let movie = movie
-                    .trim()
                     .trim_end_matches(".swf")
                     .trim_end_matches(".gfx")
                     .to_ascii_lowercase();
-                let path = path.trim();
+                let rest = rest.trim_start();
+                let (path, argument) = rest.split_once(' ').unwrap_or((rest, ""));
                 let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
-                tree.invokes.push((movie, object.to_owned(), method.to_owned()));
+                tree.invokes.push(Invoke {
+                    argument: Some(argument.trim_matches([' ', '\t']).to_owned()),
+                    ..Invoke::new(&movie, object, method)
+                });
             }
             if name == "InvokeCallback" {
                 tree.popup = false;

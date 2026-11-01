@@ -489,6 +489,27 @@ impl HeroEntry {
     }
 }
 
+/// A call the engine makes into a movie: `object.method` on the movie named, with its arguments.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Invoke {
+    pub movie: String,
+    pub object: String,
+    pub method: String,
+    /// A string argument: InvokeCallbackMessage always passes one (0x0060EDC1); the engine's own calls none.
+    pub argument: Option<String>,
+}
+
+impl Invoke {
+    pub fn new(movie: &str, object: &str, method: &str) -> Self {
+        Self {
+            movie: movie.into(),
+            object: object.into(),
+            method: method.into(),
+            argument: None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Tree {
     /// The save and load screens' data.
@@ -515,8 +536,8 @@ pub struct Tree {
     pub popup: bool,
     /// Exit Game was chosen: the application quits.
     pub quit: bool,
-    /// Calls the engine makes into movies, taken by the player of the movie named first: (movie, object, method).
-    pub invokes: Vec<(String, String, String)>,
+    /// Calls the engine makes into movies, taken by the player of the movie each names.
+    pub invokes: Vec<Invoke>,
     /// The creature the level-up screen works on (`CharGenCreature`, as the engine publishes it for `StartCharGen`'s creature).
     pub levelup: u32,
     /// A hide of the full-screen screen was asked: the screen gets its `FinishScene` before it is gone.
