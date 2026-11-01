@@ -455,6 +455,12 @@ impl Playing {
         self.line.is_some()
     }
 
+    /// A line's cut that does not wait on its voice (CutscenePlayUntilVoCompletes 0, the player's +0x11C).
+    #[cfg(feature = "gui")]
+    pub fn runs_on_past_voice(&self) -> bool {
+        self.is_line_cut() && !self.cut.play_until_vo
+    }
+
     /// The head tracking live at t, by the entity that draws each actor that has one (the latest begun): the action
     /// ([`Headtrack`]: its start and speed, core's reading of 5621, DAOLib #245), and the
     /// entity of the actor it looks at (none for an id of none, of its own, or of an actor not drawn: neutral).

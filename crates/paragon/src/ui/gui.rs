@@ -914,7 +914,8 @@ fn refresh_tree(
     if !load_screen.up {
         tree.loading_closed = false;
     }
-    tree.conversation = dialogue.shown(&talks, held.0, time.elapsed_secs());
+    let cut_runs_on = cutscenes.playing.as_ref().is_some_and(|p| p.runs_on_past_voice());
+    tree.conversation = dialogue.shown(&talks, held.0, cut_runs_on, time.elapsed_secs());
     if let Some(c) = &tree.conversation
         && c.responses.iter().any(|(_, icon)| *icon != 0)
     {

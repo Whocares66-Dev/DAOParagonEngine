@@ -118,6 +118,46 @@ impl Talks {
         self.strings()?.lookup(id)
     }
 
+    /// A reply icon's label (`GameModeDialog::DialogIconLabel` 0x0068CD80): the row of table 202 `toolset_dlgicons`,
+    /// its StrRef as text, else its Name: "Persuade" for 3.
+    #[cfg(feature = "gui")]
+    fn icon_label(&self, icon: i32) -> Option<String> {
+        let index = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .index
+            .clone()?;
+        let text = |column| index.table_cell("toolset_dlgicons.gda", icon, column).ok();
+        text("StrRef")
+            .and_then(|c| c.number())
+            .filter(|&n| n > 0.0)
+            .and_then(|n| self.string(n as u32))
+            .filter(|t| !t.is_empty())
+            .or_else(|| text("Name").and_then(|c| c.text().map(str::to_owned)))
+            .filter(|t| !t.is_empty())
+    }
+
+    /// A reply's text and icon as `GameModeDialog::AddResponse` (0x00690810) gives them to the movie: an empty reply's
+    /// icon is 0 and its text "(Continue.)" (string 181162) when `continue_text` (dialog +0x1B4), else nothing; any
+    /// other's is "(<label>) " and its text when its icon is above 0 (0x00690921-0x006909E1), its own text otherwise.
+    #[cfg(feature = "gui")]
+    fn reply(&self, line: &ConversationLine, continue_text: bool) -> (String, i32) {
+        let text = self.text(line.text);
+        if text.is_empty() {
+            let shown = if continue_text {
+                self.text(CONTINUE)
+            } else {
+                String::new()
+            };
+            return (shown, 0);
+        }
+        match (line.icon > 0).then(|| self.icon_label(line.icon)).flatten() {
+            Some(label) => (format!("({label}) {text}"), line.icon),
+            None => (text, line.icon),
+        }
+    }
+
     /// A template's localised text as the game shows it (core's `install::TextOf`, which `read` asks of the tables
     /// given): none where the template has no such field or the text is empty.
     #[cfg(feature = "gui")]
@@ -246,12 +286,22 @@ impl Dialogue {
     }
 
     /// What the conversation movie shows (`gui_tree::ConversationView`): the NPC line's text, the replies offered with their
-    /// icons (an empty text for a lone continue), whether they are offered yet (not while the line's cut holds them back).
+    /// icons, whether they are offered yet (not while the line's cut holds them back). `cut_runs_on` is a line cut that
+    /// does not wait on its voice (PlayUntilVo 0): it takes away an empty reply's "(Continue.)" (ShowResponses 0x00690B70
+    /// clears +0x1B4).
     #[cfg(feature = "gui")]
-    pub fn shown(&self, talks: &Talks, held: bool, now: f32) -> Option<crate::ui::tree::ConversationView> {
+    pub fn shown(
+        &self,
+        talks: &Talks,
+        held: bool,
+        cut_runs_on: bool,
+        now: f32,
+    ) -> Option<crate::ui::tree::ConversationView> {
         let playing = self.0.as_ref()?;
         let npc = line(&playing.conversation, playing.line)?;
         let offered = playing.offered && !held;
+        // OfferReplies (0x007F1E19) passes the NPC line's NoVOIngame as +0x1B4.
+        let continue_text = npc.no_vo_in_game && !cut_runs_on;
         Some(crate::ui::tree::ConversationView {
             line: talks.text(npc.text),
             responses: playing
@@ -259,7 +309,7 @@ impl Dialogue {
                 .iter()
                 .filter(|_| offered)
                 .filter_map(|r| line(&playing.conversation, *r))
-                .map(|l| (talks.text(l.text), l.icon))
+                .map(|l| talks.reply(l, continue_text))
                 .collect(),
             ready: offered,
             has_voice: playing.voice_until.is_some(),
@@ -400,6 +450,10 @@ pub struct RealConversation;
 
 /// How near the hero must be to a bark's speaker for its line to show (and its voice to play).
 const BARK_RANGE: f32 = 35.0;
+
+/// "(Continue.)": an empty reply's text after a line with no voice in game (AddResponse 0x00690ABC).
+#[cfg(feature = "gui")]
+const CONTINUE: u32 = 181162;
 
 /// A bark under way: its text over its speaker, the line shown and when it ends.
 #[derive(Component)]
@@ -1463,6 +1517,44 @@ fn bark_place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #355: a reply's text as AddResponse (0x00690810) gives it, against the install's tables: a Persuade reply (icon 3,
+    /// toolset_dlgicons) prefixed "(Persuade) ", an empty one "(Continue.)" after a line with no voice in game, else
+    /// nothing, its icon 0 either way.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn a_reply_reads_as_the_engine_builds_it() {
+        let game = std::env::var("PARAGON_GAME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
+            });
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let index =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let talks = Talks::new(Arc::new(index));
+        // "What do you know of this place?", Leliana's reply in den211.
+        let asked = ConversationLine {
+            player: true,
+            text: 34700,
+            icon: 3,
+            ..Default::default()
+        };
+        let (text, icon) = talks.reply(&asked, false);
+        assert_eq!(icon, 3);
+        assert!(text.starts_with("(Persuade) "), "{text}");
+        assert!(text.len() > "(Persuade) ".len(), "{text}");
+        let empty = ConversationLine {
+            player: true,
+            text: u32::MAX,
+            icon: 5,
+            ..Default::default()
+        };
+        assert_eq!(talks.reply(&empty, true), ("(Continue.)".to_owned(), 0));
+        assert_eq!(talks.reply(&empty, false), (String::new(), 0));
+    }
 
     /// #297: PLAYER is the party's leader (the resolver 0x007F2D80, party +0x1E8), so at the city gates the reserve's
     /// leader answers, and the hero, left inactive by the area, is not woken by speaking.
