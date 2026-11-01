@@ -3,8 +3,8 @@
 
 use super::death::death_animation;
 use super::{
-    DURATION_DEATH, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, LAST_NATIVE, TABLE_EFFECTS,
-    TYPE_AOE, TYPE_DEATH, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put, removable,
+    DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, LAST_NATIVE,
+    TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put, removable,
 };
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
@@ -191,6 +191,14 @@ impl Functions<'_> {
             o.effects.retain(|x| x.id != id);
         }
         self.world.effect_poses.push((holder, id, false));
+        // The death effect's remove handler (0x007A1410, table entry 7) walks the three matchers (duration type 5, type 4,
+        // not invalid) with the apply 0x007A0E30 as callback: each innate visual effect applied again, its start
+        // (0x007A00A0, since +0x74 is -1) making a new visual. The removal 0x007A0A90 marked the death effect invalid
+        // first (above), so the "dead" refusal 0x0079F4A0 does not hold. [I] "applied again" is `start_visual` and a new
+        // `applied_visuals` entry for the host; the handler's order against REMOVE_EFFECT is not read.
+        if e.kind == TYPE_DEATH {
+            self.restart_innate_visuals(holder);
+        }
         // EFFECT_TYPE_AOE's remove handler (0x007A0520, from the manager's table at 0x007A1840; DAOLib
         // dev/script_commands/aoe.md) asks the area of effect its apply made, the effect's object 0, to be destroyed.
         if e.kind == TYPE_AOE
@@ -198,6 +206,23 @@ impl Functions<'_> {
         {
             self.area_of_effect_effect_removed(aoe);
         }
+    }
+
+    /// The death effect's removal putting a creature's crust back (0x007A1410): each valid innate visual effect applied
+    /// again, its stopped mark cleared and its visual started.
+    fn restart_innate_visuals(&mut self, holder: u32) {
+        let Some(o) = self.world.get_mut(holder) else { return };
+        let mut started = Vec::new();
+        for e in o
+            .effects
+            .iter_mut()
+            .filter(|e| e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && !e.invalid)
+        {
+            e.visual_stopped = false;
+            start_visual(e, holder);
+            started.push((holder, e.id, e.ints.first().copied().unwrap_or(0)));
+        }
+        self.world.applied_visuals.extend(started);
     }
 
     /// The apply's sync rules (`crate::sync::refusal`, 0x007A0E30 at 0x007A0F21..0x007A10FA), before the APPLY_EFFECT:

@@ -211,6 +211,7 @@ fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
             vectors: vectors(&e.engine.vectors),
         },
         invalid: false,
+        visual_stopped: false,
         ends: (e.duration_type == paragon_script::DURATION_TEMPORARY)
             .then(|| now + f64::from((e.duration - e.time_index).max(0.0))),
     }

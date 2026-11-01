@@ -143,6 +143,11 @@ pub struct EffectData {
     /// Its invalid word (+0x48): set by `SetIsCurrentEffectValid(FALSE)` and by its removal, as
     /// its REMOVE_EFFECT begins; `IsEffectValid` and `GetHasEffects` pass over an invalid one.
     pub invalid: bool,
+    /// A visual effect's visual stopped while the effect stays listed and valid: +0x74's handle killed by the type-4
+    /// remove handler (0x007A0150), which the death effect's apply runs on the innate ones through the walker's callback
+    /// 0x007A0C50 (it returns 3: kept). The host draws nothing of a stopped effect ([`Self::visual_row`] is `None`); the
+    /// death effect's removal (0x007A1410) starts it again.
+    pub visual_stopped: bool,
     /// When a temporary effect ends, on the world's clock (`World::now`, seconds): set when it is
     /// applied, its duration on.
     pub ends: Option<f64>,
@@ -169,7 +174,7 @@ impl EffectData {
             .ints
             .get(2)
             .copied()
-            .filter(|&row| shows && row > 0 && !self.invalid)
+            .filter(|&row| shows && row > 0 && !self.invalid && !self.visual_stopped)
     }
 }
 

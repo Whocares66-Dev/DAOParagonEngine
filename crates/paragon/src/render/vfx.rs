@@ -1734,6 +1734,12 @@ const EFFECT_TYPE_AOE: i32 = 5;
 /// the holder (its slot +0x40), keeping the handle at +0x74. So the cones' EffectConeCasting (1030, its vfx the ability's
 /// VFX_Impact0) is drawn on the caster, its crust row at the caster's hooks (#225), and a DOT's fire on its target.
 fn visual_of(e: &paragon_script::EffectData) -> Option<i64> {
+    // An innate visual stopped by its holder's death draws nothing: the diff above plays its cessation, and its
+    // restart at revival starts it fresh (death's apply 0x007A12E0 / 0x007A0C50, its removal 0x007A1410; DAOLib
+    // EFFECTS.md 06c6d5b).
+    if e.visual_stopped {
+        return None;
+    }
     match e.kind {
         paragon_script::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
         EFFECT_TYPE_AOE => e.ints.get(2).filter(|&&r| r > 0).map(|&r| i64::from(r)),

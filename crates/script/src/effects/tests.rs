@@ -128,13 +128,14 @@ fn visual_effects_kept_handed_over_and_taken_at_death() {
     assert_eq!(world.instant_visuals[0].1.ints, [1514]);
     assert_eq!(world.instant_visuals[0].1.ability, 200_254);
 
-    // Death takes the crust, and it is not put back on the corpse.
+    // Death stops the crust (kept, valid), and a script's innate apply on the corpse adds none.
     Functions::new(&mut world).apply_death_natively(c, c);
-    assert!(world.get(c).unwrap().effects.is_empty());
+    assert_eq!(world.get(c).unwrap().effects.len(), 1);
+    assert!(world.get(c).unwrap().effects[0].visual_stopped);
     let mut again = call(3006, DURATION_INNATE, 0);
     again.push(Op::Retn);
     run(&mut world, c, again);
-    assert!(world.get(c).unwrap().effects.is_empty());
+    assert_eq!(world.get(c).unwrap().effects.len(), 1);
 }
 
 #[test]
@@ -1615,21 +1616,51 @@ fn the_apply_and_remove_events_carry_no_creator() {
     }
 }
 
-/// The death effect's apply removes the effects that are innate AND visual AND valid (0x00A64770 over the
-/// matchers of 0x007A137D-0x007A13D2): an invalid one stays.
+/// The death effect's apply stops the effects that are innate AND visual AND valid (0x00A64770 over the matchers of
+/// 0x007A137D-0x007A13D2; callback 0x007A0C50 returns 3): they stay listed and valid, stopped; an invalid one and a
+/// non-innate one are untouched.
 #[test]
-fn the_deaths_removal_leaves_an_invalid_innate_visual_effect() {
+fn the_death_stops_an_innate_visual_effect_and_keeps_it_listed() {
     let mut world = World::default();
     let killer = creature(&mut world, "");
     let c = creature(&mut world, "");
     let mut stale = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
     stale.invalid = true;
-    world.get_mut(c).unwrap().effects = vec![held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1), stale];
+    let temporary = held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, c, 3);
+    world.get_mut(c).unwrap().effects = vec![held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1), stale, temporary];
     Functions::new(&mut world).apply_death_natively(c, killer);
-    assert_eq!(
-        world.get(c).unwrap().effects.iter().map(|e| e.id).collect::<Vec<_>>(),
-        [2]
-    );
+    let stopped: Vec<_> = world
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .map(|e| (e.id, e.invalid, e.visual_stopped))
+        .collect();
+    assert_eq!(stopped, [(1, false, true), (2, true, false), (3, false, false)]);
+}
+
+/// The death effect's removal (0x007A1410) applies each valid innate visual effect again: a revived creature has its
+/// crust back; an invalid one is not applied again.
+#[test]
+fn the_deaths_removal_restarts_the_valid_innate_visual_effects() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
+    vfx.ints = vec![77];
+    vfx.visual_stopped = true;
+    let mut stale = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
+    stale.visual_stopped = true;
+    stale.invalid = true;
+    let mut other = held(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0, c, 3);
+    other.visual_stopped = true;
+    let death = held(TYPE_DEATH, DURATION_DEATH, 0, c, 4);
+    world.get_mut(c).unwrap().effects = vec![vfx, stale, other, death];
+    Functions::new(&mut world).remove_effect(c, 4);
+    let o = world.get(c).unwrap();
+    let state: Vec<_> = o.effects.iter().map(|e| (e.id, e.visual_stopped)).collect();
+    assert_eq!(state, [(1, false), (2, true), (3, true)]);
+    assert_eq!(o.effects[0].engine.ints.get(2), Some(&77));
+    assert_eq!(world.applied_visuals, [(c, 1, 77)]);
 }
 
 /// GetEffectsFlags adds the appearance's base flags (0x006A9000; the column DefaultEffectFlags, 0x00748434), for a
