@@ -344,6 +344,27 @@ pub fn unequip_item(f: &mut Functions<'_>, item: u32) -> bool {
     f.unequip(item)
 }
 
+/// The inventory's close (`GUIInventory::Close` 0x007315E0, 0x007317B9-0x0073189E): for each active party member whose
+/// active set's main hand is empty and whose off hand holds anything but a shield (bitm_base `Type` 3), that item
+/// is unequipped (`CCCreature::Unequip` 0x006B7690) and equipped in the main hand of the active set
+/// (`CCCreature::Equip(item, 0, -1)` 0x006BC7F0), so its UNEQUIP and EQUIP reach the scripts.
+pub fn move_lone_off_hands(f: &mut Functions<'_>) {
+    for member in crate::party::members_in_order(f.world) {
+        let set = active_set(f.world, member);
+        let (main, off) = (
+            in_slot(f.world, member, SLOT_MAIN, set),
+            in_slot(f.world, member, SLOT_OFFHAND, set),
+        );
+        let (_, off_type, _) = hand_types(f.world, f.data, member);
+        if let (None, Some(item)) = (main, off)
+            && off_type != 3
+        {
+            f.unequip(item);
+            f.equip(member, item, SLOT_MAIN, -1);
+        }
+    }
+}
+
 /// Ammunition made again for a creature's weapon sets where a load restored its equipment (made ammunition is never
 /// saved): the step of every add to the equipment, for each set.
 pub fn make_ammo(f: &mut Functions<'_>, creature: u32) {

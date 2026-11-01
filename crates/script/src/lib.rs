@@ -100,7 +100,7 @@ pub use items::loot::{
 pub use items::saved::{Holding, SavedItem, restore_item};
 pub use items::{
     ItemData, ItemProps, ItemTemplate, TemplateItem, TemplateItems, destroy_item, equip_item, give_placeable_items,
-    give_template_items, make_ammo, shot_fired, switch_weapon_set, unequip_item,
+    give_template_items, make_ammo, move_lone_off_hands, shot_fired, switch_weapon_set, unequip_item,
 };
 pub use party::flee::{fan_step, flee_goal};
 pub use party::follow::{

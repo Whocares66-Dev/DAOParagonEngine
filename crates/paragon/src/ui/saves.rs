@@ -705,6 +705,26 @@ pub(crate) fn closed(tree: Res<crate::ui::gui::SharedTree>, mut was: Local<bool>
     *was = up;
 }
 
+/// The inventory's close (GUIInventory::Close 0x007317B9-0x0073189E; #351's gui-28, reconciled): each active member whose
+/// main hand is empty and whose off hand holds anything but a shield gets it moved to the main hand. The loot panel is
+/// the same scene, so its close does it too.
+pub(crate) fn inventory_closed(
+    tree: Res<crate::ui::gui::SharedTree>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Res<crate::conversation::dialogue::Talks>,
+    mut was: Local<bool>,
+) {
+    let up = tree.0.lock().unwrap().up(Screen::Inventory);
+    if *was && !up {
+        crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+            paragon_script::move_lone_off_hands(f)
+        });
+    }
+    *was = up;
+}
+
 fn close_screens(world: &mut World) {
     let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>() else {
         return;

@@ -1672,3 +1672,26 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID]);
     assert!(f.world.get(rune).is_none());
 }
+
+/// The inventory's close (0x007317B9-0x0073189E): a party member's lone off-hand weapon goes to the main hand of its
+/// active set; a lone shield stays, and so does an off-hand weapon beside a main-hand one.
+#[test]
+fn closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let d = w.add(ObjectType::Creature, "d", "d", w.get(c).unwrap().area, [0.0; 3]);
+    crate::party::set_follower_state(&mut w, c, 1);
+    crate::party::set_follower_state(&mut w, d, 1);
+    let sword = made(&mut w, 2);
+    let shield = made(&mut w, 6);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_OFFHAND, -1));
+    assert!(f.equip(d, shield, SLOT_OFFHAND, -1));
+    crate::items::move_lone_off_hands(&mut f);
+    let held = |w: &World, o: u32, slot: i32| w.get(o).unwrap().equipped.get(&slot).copied();
+    assert_eq!(held(f.world, c, SLOT_MAIN), Some(sword));
+    assert_eq!(held(f.world, c, SLOT_OFFHAND), None);
+    assert_eq!(held(f.world, d, SLOT_OFFHAND), Some(shield));
+    assert_eq!(held(f.world, d, SLOT_MAIN), None);
+}
