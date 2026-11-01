@@ -88,7 +88,9 @@ const CAMERA_FOV: u8 = 13;
 const POSITION: u8 = 17;
 const ORIENTATION: u8 = 18;
 const SPEAK_LINE: u8 = 23;
-/// ActionAnimateFace (vtable 0xB232E0, update 0x007CE9A0): a FaceFX animation by name on the actor, for the action's span.
+/// ActionAnimateFace (vtable 0xB232E0, constructor 0x007DD1B0, update 0x007CE9A0): the face animation of a line on the
+/// actor, "<Text strref>_m" (0x007DD298-0x007DD2BE), begun once at its start and run to its own end: its stop is set to
+/// 1e10 (0x007DD35F). Its head move (field 5564, CutsceneActionSpeakLineFaHeadMove) is not done.
 const ANIMATE_FACE: u8 = 44;
 const JUMP_TO_PLACE: u8 = 25;
 const JUMP_TO_CAMERA: u8 = 24;
@@ -1026,6 +1028,12 @@ fn release(commands: &mut Commands, playing: Playing, world: &mut ScriptWorld) {
             commands.entity(entity).try_despawn();
             continue;
         }
+        // Its face from the cut stopped (~ActionAnimateFace 0x007D98D0); a voice's face plays on.
+        commands.entity(entity).queue_silenced(|mut e: EntityWorldMut| {
+            if e.get::<crate::creature::face::FacePlay>().is_some_and(|f| f.is_cut()) {
+                e.remove::<crate::creature::face::FacePlay>();
+            }
+        });
         // Where a script has put it since binding, if it has: places_to_world keeps an acting creature's own
         // place, so only a SetPosition during the cut breaks the match.
         let moved = acted.object.zip(acted.bound_place).and_then(|(object, was)| {
@@ -1467,7 +1475,6 @@ fn advance(
     voices: Res<crate::audio::Voices>,
     mut speak: MessageWriter<crate::audio::Speak>,
     mut sounds: MessageWriter<CutsceneSound>,
-    faces: Query<&crate::creature::face::FacePlay>,
     speaking: Query<&crate::audio::Speaking>,
 ) {
     let Some(playing) = cutscenes.playing.as_mut() else {
@@ -1509,6 +1516,25 @@ fn advance(
         playing.voice_heard = false;
         playing.voice_ended = playing.voiced;
     }
+    // The face actions begun since the last frame, each once (its Update's +0x60), by actor: the latest of each.
+    let mut faces_begun: Vec<(usize, usize, u32, f32)> = Vec::new();
+    for (i, actor) in playing.cut.actors.iter().enumerate() {
+        for (n, x) in actor.actions.iter().enumerate() {
+            if x.kind_type == ANIMATE_FACE
+                && x.text != u32::MAX
+                && x.start - NEAR <= playing.t
+                && !playing.started.contains(&(i, n))
+            {
+                faces_begun.retain(|b| b.0 != i || b.3 > x.start);
+                if !faces_begun.iter().any(|b| b.0 == i) {
+                    faces_begun.push((i, n, x.text, x.start));
+                }
+            }
+        }
+    }
+    for &(i, n, ..) in &faces_begun {
+        playing.started.insert((i, n));
+    }
     for (i, acted) in playing.actors.iter().enumerate() {
         let Some(entity) = acted.entity.filter(|_| acted.prepared) else {
             continue;
@@ -1522,22 +1548,12 @@ fn advance(
         if let Some(q) = acted.orientation {
             at.rotation = q;
         }
-        // A face animation the cut plays by name (ActionAnimateFace), for its span; a voice's face (face.rs) is left.
-        let asked = playing.cut.actors[i]
-            .actions
-            .iter()
-            .find(|x| x.kind_type == ANIMATE_FACE && live(x, playing.t));
-        match (asked, faces.get(entity)) {
-            (Some(x), Err(_)) => {
-                let began = time.elapsed_secs() - (playing.t - x.start);
-                if let Some(face) = crate::creature::face::named(&install.0, &x.animation, began) {
-                    commands.entity(entity).try_insert(face);
-                }
+        // A line's face the cut begins (ActionAnimateFace), in place of whatever face it had.
+        if let Some(&(.., text, start)) = faces_begun.iter().find(|b| b.0 == i) {
+            let began = time.elapsed_secs() - (playing.t - start);
+            if let Some(face) = crate::creature::face::named(&install.0, &format!("{text}_m"), began) {
+                commands.entity(entity).try_insert(face);
             }
-            (None, Ok(face)) if face.is_cut() => {
-                commands.entity(entity).try_remove::<crate::creature::face::FacePlay>();
-            }
-            _ => {}
         }
         let Some(mut player) = player else { continue };
         if acted.clips.is_empty() && acted.pose.is_none() {

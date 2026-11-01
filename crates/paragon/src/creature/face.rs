@@ -178,8 +178,8 @@ fn set_of(install: &Index, line: &str) -> Option<Arc<FaceSet>> {
     })
 }
 
-/// A face animation by the name of its `.fxe`, begun at `started` on the frame clock: a cut's ActionAnimateFace. The
-/// action's arguments are inferred (the engine asks the face manager for the name); with no such `.fxe` nothing plays.
+/// A face animation by the name of its `.fxe`, begun at `started` on the frame clock: a cut's ActionAnimateFace (its
+/// name is the line's, cutscene.rs's ANIMATE_FACE); with no such `.fxe` nothing plays.
 pub fn named(install: &Index, name: &str, started: f32) -> Option<FacePlay> {
     let name = name.strip_suffix(".fxe").unwrap_or(name);
     let set = set_of(install, name)?;
