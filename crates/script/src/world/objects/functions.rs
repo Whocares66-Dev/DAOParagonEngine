@@ -4,6 +4,7 @@ use super::shapes::{direction, facing_along};
 use super::{MAX_HEALTH, PLACEABLE_ACTION, PLACEABLE_STATE};
 use crate::commands::Location;
 use crate::effects::EFFECT;
+use crate::interface::GameMode;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{Engine, OBJECT_INVALID, Value};
@@ -25,8 +26,6 @@ const PERSONAL_SPACE: f32 = 0.5;
 pub(super) const SAFE_POSITION_REACH: f32 = 5.0;
 /// The move a creature's body is put back on the ground after (0xAF70B0).
 const SNAP_MOVE: f32 = 0.05;
-/// script.ldf's `GM_LOADING`: the game mode in which a move keeps its z (0x006B5F76).
-pub(super) const GM_LOADING: i32 = 9;
 
 /// A placeable's or trap's int field by its getter's number (and setter's, 0 for none), its key
 /// in the object's state and its default: the template's where the host gives it, else as
@@ -424,8 +423,11 @@ impl Functions<'_> {
                     }
                     // The snap (0x006B1790, placement.rs): the ground's z, and the nearest safe place where the
                     // capsule would overlap a shape or a creature's controller there.
+                    // In the loading mode a move keeps its z (0x006B5F76).
                     let moved = (0..3).map(|i| (p[i] - was[i]).powi(2)).sum::<f32>().sqrt() > SNAP_MOVE;
-                    if (safe || moved) && self.world.interface.game_mode != GM_LOADING || (safe && found.is_none()) {
+                    if (safe || moved) && self.world.interface.game_mode != GameMode::Loading
+                        || (safe && found.is_none())
+                    {
                         p = self.snap_placement(o, p);
                     }
                 }

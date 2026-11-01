@@ -203,7 +203,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
         world.0.interface.item_upgrade_asked = false;
         return;
     }
-    if matches!(t.game_mode, 4 | 5) || t.popup {
+    if t.game_mode.is_dialog_or_cutscene() || t.popup {
         return;
     }
     world.0.interface.item_upgrade_asked = false;

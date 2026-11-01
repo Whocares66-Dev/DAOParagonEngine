@@ -42,6 +42,7 @@ use crate::audio::{Hush, Speak, VoiceClip, VoiceSlot, Voices, bark_seconds};
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Strings};
+use paragon_script::GameMode;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -516,8 +517,8 @@ fn finish(world: &mut ScriptWorld, playing: &Playing) {
 /// conversation starts in it: asked again under 4 it would wait on the stack behind itself (a conversation takes no
 /// request until it is over, `World::set_game_mode`).
 fn enter_dialogue(world: &mut paragon_script::World) {
-    if world.interface.game_mode != paragon_script::GM_DIALOG {
-        world.set_game_mode(paragon_script::GM_DIALOG, true);
+    if world.interface.game_mode != GameMode::Dialog {
+        world.set_game_mode(GameMode::Dialog, true);
     }
 }
 
@@ -833,7 +834,7 @@ fn start(
     // A script's cutscene takes no request until it ends (GameModeCutscene's slots 10 and 12 false, 11 only once the cut is
     // over: DAOLib dev/CUTSCENES.md "Who takes it"), so a conversation asked during it waits, and is started (its line chosen)
     // when the cut is left (World::mode_request_waits).
-    while dialogue.0.is_none() && !world.0.mode_request_waits(4) {
+    while dialogue.0.is_none() && !world.0.mode_request_waits(GameMode::Dialog) {
         let Some(s) = waiting.0.pop_front() else { break };
         let mut run = Runner {
             world: &mut world,

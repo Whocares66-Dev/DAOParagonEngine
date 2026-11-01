@@ -41,6 +41,7 @@ use crate::input::controls::UnderCursor;
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
+use paragon_script::GameMode;
 
 /// `CCPlaceable` slot 0x1B8's colours: level 1 (0x00C0CBCC) and 2 (0x00C0CBD8).
 const PLACEABLE: Vec3 = Vec3::new(70.0 / 255.0, 70.0 / 255.0, 170.0 / 255.0);
@@ -48,9 +49,6 @@ const TRAPPED: Vec3 = Vec3::new(130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0);
 /// `CCCreature` slot 0x1B8's: a hostile one (0x00C0220C), another (0x00C02218).
 const HOSTILE: Vec3 = Vec3::new(130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0);
 const CREATURE: Vec3 = Vec3::new(120.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0);
-
-/// GM_COMBAT (0x005D5E70's 1).
-const GM_COMBAT: i32 = 1;
 
 /// The glow's two globals: the key's byte (0x00C3525C) and the object under the cursor (0x00C36048).
 #[derive(Resource, Default)]
@@ -99,7 +97,7 @@ fn hover(
     let w = &world.0;
     let drawn = |id: u32| shown.iter().any(|(o, v)| o.0 == id && *v != Visibility::Hidden);
     let now = match *under {
-        UnderCursor::Object(id) if crate::input::contexts::explore_or_combat(w) && !over.over && drawn(id) => {
+        UnderCursor::Object(id) if w.interface.game_mode.is_explore_or_combat() && !over.over && drawn(id) => {
             w.get(id).and_then(|o| match o.kind {
                 paragon_script::ObjectType::Creature => {
                     (!w.creature_dead(id) || paragon_script::lootable_body_bag(w, id).is_some()).then_some(id)
@@ -154,7 +152,8 @@ fn colour_of(
                     paragon_script::lootable_body_bag(w, id).is_some()
                 } else {
                     hostile
-                        || w.interface.game_mode != GM_COMBAT
+                        // Combat is 0x005D5E70's 1.
+                        || w.interface.game_mode != GameMode::Combat
                         || o.state.get("combat_state").copied().unwrap_or(0) != 0
                 };
             match (can && lit, hostile) {

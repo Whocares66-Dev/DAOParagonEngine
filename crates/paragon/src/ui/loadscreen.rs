@@ -28,6 +28,7 @@ use crate::world::level::{LevelRoot, ModuleLoaded};
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
+use paragon_script::GameMode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -171,15 +172,14 @@ fn run(
     compiling: Res<Compiling>,
     roots: Query<(), With<LevelRoot>>,
     meshes: Query<(), With<Mesh3d>>,
-    mut last_mode: Local<i32>,
+    mut last_mode: Local<GameMode>,
     mut last_sent: Local<bool>,
 ) {
     let mode = script.0.interface.game_mode;
     // A save's loading mode (kind 3) shows the Saving scene, not this one (saving.rs).
-    let loading = mode == crate::save::savegame::GM_LOADING && script.0.interface.loading_kind != 3;
+    let loading = mode == GameMode::Loading && script.0.interface.loading_kind != 3;
     // Begun: the load mode is entered (a saved game, a transition), or the module's first area of a new game is made.
-    if (loading && *last_mode != crate::save::savegame::GM_LOADING) || (module.sent && !*last_sent && !module.from_save)
-    {
+    if (loading && *last_mode != GameMode::Loading) || (module.sent && !*last_sent && !module.from_save) {
         screen.pending = true;
     }
     *last_mode = mode;

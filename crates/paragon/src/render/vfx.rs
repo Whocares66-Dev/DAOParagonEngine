@@ -40,6 +40,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use daolib_sys::{Effect, EffectRow, Emitter};
+use paragon_script::GameMode;
 use std::sync::Arc;
 
 pub struct VfxPlugin;
@@ -1581,8 +1582,8 @@ fn selection_rings(
     let w = &world.0;
     // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
     let shown = match w.interface.game_mode {
-        1 => true,
-        0 => camera.is_some_and(|c| c.on && c.tactical()),
+        GameMode::Combat => true,
+        GameMode::Explore => camera.is_some_and(|c| c.on && c.tactical()),
         _ => false,
     };
     let members = paragon_script::party_members(w);

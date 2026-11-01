@@ -34,7 +34,7 @@ const POPUPS: i32 = 207;
 /// popup movie, which takes the pointer and the keys until a button is pressed.
 pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<Install>, talks: Res<Talks>) {
     let mut t = tree.0.lock().unwrap();
-    if world.0.interface.popups.is_empty() || t.popup || t.front_end != 2 || matches!(t.game_mode, 4 | 5) {
+    if world.0.interface.popups.is_empty() || t.popup || t.front_end != 2 || t.game_mode.is_dialog_or_cutscene() {
         return;
     }
     let p = world.0.interface.popups.remove(0);

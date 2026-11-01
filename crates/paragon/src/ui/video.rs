@@ -30,14 +30,13 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
 use daolib_sys::{Decoded, Video, VideoInfo};
+use paragon_script::GameMode;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Game mode 10: a movie plays.
-const MOVIE_MODE: i32 = 10;
 /// The sound decoded ahead, in seconds; the decoder waits when it is further on.
 const SOUND_AHEAD: f32 = 1.5;
 
@@ -78,7 +77,7 @@ pub struct Movies {
     /// A skip asked for from outside (the remote control).
     pub skip: bool,
     /// The game mode before a script's movie, to be put back.
-    return_mode: Option<i32>,
+    return_mode: Option<GameMode>,
     /// The world's clock was stopped for a script's movie (mode 10 freezes the world).
     froze: bool,
     /// What the engine was told of the last movie, for the log and the remote control.
@@ -326,19 +325,16 @@ fn take(mut movies: ResMut<Movies>, mut world: ResMut<ScriptWorld>) {
     // A script's cutscene takes no request until it ends, a conversation none until it is over: the movie mode's request
     // waits on the controller's stack and is taken as the cut or the conversation is left (World::set_game_mode; DAOLib
     // dev/CUTSCENES.md "Who takes it"; GameModeDialog's slots 10 to 12, #251), and the movies with it.
-    if world.0.mode_request_waits(MOVIE_MODE) {
+    if world.0.mode_request_waits(GameMode::Movie) {
         return;
     }
     let queued = std::mem::take(&mut world.0.interface.movies);
     if !queued.is_empty() && movies.return_mode.is_none() {
-        // set_game_mode(10) was asked: the mode left is the one to go back to (not 10 itself, nor a cut or a conversation
-        // that has ended into it: the controller's base slot then).
+        // The movie mode was asked: the mode left is the one to go back to (not the movie mode itself, nor a cut or a
+        // conversation that has ended into it: the controller's base slot then).
         let left = world.0.interface.previous_game_mode;
         movies.return_mode = Some(
-            if matches!(
-                left,
-                MOVIE_MODE | paragon_script::GM_CUTSCENE | paragon_script::GM_DIALOG
-            ) {
+            if matches!(left, GameMode::Movie | GameMode::Cutscene | GameMode::Dialog) {
                 world.0.interface.base_mode
             } else {
                 left
@@ -521,7 +517,7 @@ fn play(
     if movies.active.is_none()
         && movies.queue.is_empty()
         && let Some(mode) = movies.return_mode.take()
-        && world.0.interface.game_mode == MOVIE_MODE
+        && world.0.interface.game_mode == GameMode::Movie
     {
         world.0.set_game_mode(mode, false);
     }

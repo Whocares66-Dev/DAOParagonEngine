@@ -31,10 +31,9 @@
 
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
+use paragon_script::GameMode;
 use std::sync::{Arc, Mutex};
 
-/// The loading mode a save runs in.
-const GM_LOADING: i32 = 9;
 /// The loading request's kind for a save (`GameModeLoadingData`'s first word, 0x005D7FC0).
 const SAVING: i32 = 3;
 /// The proxy's wait after the key frame, in seconds (0x006CB330).
@@ -109,7 +108,7 @@ pub fn run(world: &mut World) {
         let Some(what) = world.resource::<Saving>().asked.clone() else {
             return;
         };
-        if world.resource::<ScriptWorld>().0.mode_request_waits(GM_LOADING) {
+        if world.resource::<ScriptWorld>().0.mode_request_waits(GameMode::Loading) {
             return;
         }
         // The mode entered (state 1): paused, the scene shown from the next frame, the picture of this one.

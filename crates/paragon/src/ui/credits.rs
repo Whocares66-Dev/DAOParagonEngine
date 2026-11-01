@@ -30,9 +30,7 @@ use crate::ui::gui::SharedTree;
 use crate::ui::tree::Screen;
 use crate::world::level::Install;
 use bevy::prelude::*;
-
-/// GM_PREGAME, script.ldf's.
-const GM_PREGAME: i32 = 8;
+use paragon_script::GameMode;
 
 /// The credits' scene id (GUISystem.as's GUI_CREDITS).
 pub const CREDITS_SCENE: i32 = 62;
@@ -59,7 +57,7 @@ pub(crate) fn pregame(
 ) {
     let mut t = tree.0.lock().unwrap();
     let i = &world.0.interface;
-    if t.front_end == 2 && i.game_mode == GM_PREGAME && !t.to_start_menu {
+    if t.front_end == 2 && i.game_mode == GameMode::Pregame && !t.to_start_menu {
         info!(
             "front end: ShowStartMenu (credits music {}, scene {})",
             i.end_credits_music, i.pregame_scene

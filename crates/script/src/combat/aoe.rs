@@ -5,6 +5,7 @@
 //! left were read on 2026-10-30 (DAOParagonEngine #169) and are marked "read".
 
 use crate::effects::EffectData;
+use crate::interface::GameMode;
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
@@ -227,7 +228,7 @@ fn list_in(world: &mut World, creature: u32, region: u32, listed: bool) {
 /// +0x5C is 4) for a creature 0x0068CC30 names, the running conversation's ones (DAOLib dev/PARTY.md: the creature update
 /// skips the same ones; here `World::frozen`). It is listed all the same.
 fn enter_withheld(world: &World, creature: u32) -> bool {
-    world.interface.game_mode == crate::world::GM_DIALOG && world.frozen.contains(&creature)
+    world.interface.game_mode == GameMode::Dialog && world.frozen.contains(&creature)
 }
 
 /// ENTER or EXIT to an area of effect's or a trigger's own script (`CCObject` slot 96, 0x00698850; their +0x17C, the
@@ -1272,7 +1273,7 @@ mod tests {
             radius: 1.0,
             ..AoeData::default()
         });
-        w.interface.game_mode = crate::world::GM_DIALOG;
+        w.interface.game_mode = GameMode::Dialog;
         w.frozen.insert(c);
         assert!(step(&mut w).is_empty());
         assert!(listed(&w, c, aoe) && listed(&w, c, trigger));

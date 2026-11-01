@@ -35,6 +35,7 @@ use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::layers::Layers;
 use paragon_gui::player::{Control, Device, ExternalValue, Gui, Host, InitValue, Reply};
+use paragon_script::GameMode;
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
@@ -505,7 +506,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         // Pushed over the start menu by the pregame mode's enter or the menu's Credits (gui_credits.rs).
         "credits" => tree.front_end == 0 && tree.up(Screen::Credits),
         // GameModeDead's scene, up while the mode lasts.
-        "deathscreen" => tree.front_end == 2 && tree.game_mode == crate::ui::death::DEAD,
+        "deathscreen" => tree.front_end == 2 && tree.game_mode == GameMode::Dead,
         // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
         "saveload" | "optionsmenu" => matches!(tree.front_end, 0 | 2) && tree.up(screen_of(name)),
         "mainmenu" | "journal" | "map" | "worldmap" => tree.front_end == 2 && tree.up(screen_of(name)),
@@ -519,11 +520,13 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         // `ShowScene(4)` (0x00610860), and its leave slot 0x8C, `HideScene(4)` (0x00610870); seen in play (Eluvian's `gui`
         // in a script's cutscene lists Conversation, id 4, and no Cutscene). The movie's subtitle is the cut's line
         // (`Cutscene.SubtitleText`, Conversation.as's observer).
-        "conversation" => matches!(tree.game_mode, 4 | 5) && !tree.conversation.as_ref().is_some_and(|c| c.slideshow),
+        "conversation" => {
+            tree.game_mode.is_dialog_or_cutscene() && !tree.conversation.as_ref().is_some_and(|c| c.slideshow)
+        }
         // BeginSlideshow's conversation shows the Slideshow scene (0x30) in its place (dialogue mode's enter 0x006913E0:
         // the force byte +0x20D takes GUI slot 0x90, 0x00610880 = ShowScene(0x30)); the movie reads the line
         // (`Conversation.NPCLine`) and its picture (`Conversation.Picture`).
-        "slideshow" => tree.game_mode == 4 && tree.conversation.as_ref().is_some_and(|c| c.slideshow),
+        "slideshow" => tree.game_mode == GameMode::Dialog && tree.conversation.as_ref().is_some_and(|c| c.slideshow),
         // The loading screen's scene, over the rest while the area is built (loadscreen.rs).
         "load_town" => tree.loading_up && !tree.loading_light && !tree.loading_map,
         "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
@@ -535,15 +538,15 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         // made; not over the start menu or creation.
         // In GM_DEAD the death screen has the frame to itself: seen in play (Eluvian's `gui` in the mode lists Tooltips,
         // PopupLayer and DeathScreen alone; which call takes the HUD's scenes down was not read, #155).
-        "notifications" => {
-            tree.front_end == 2 && !tree.up(Screen::MainMenu) && tree.game_mode != crate::ui::death::DEAD
-        }
+        "notifications" => tree.front_end == 2 && !tree.up(Screen::MainMenu) && tree.game_mode != GameMode::Dead,
         "quickbar" | "portraits" | "minimap" | "navbar" => {
-            !matches!(tree.game_mode, 4 | 5 | 12 | crate::ui::death::DEAD)
-                && tree.front_end == 2
+            !matches!(
+                tree.game_mode,
+                GameMode::Dialog | GameMode::Cutscene | GameMode::PartyPicker | GameMode::Dead
+            ) && tree.front_end == 2
                 && !tree.up(Screen::MainMenu)
         }
-        "floatylayer" | "armycontrol" => tree.game_mode != crate::ui::death::DEAD,
+        "floatylayer" | "armycontrol" => tree.game_mode != GameMode::Dead,
         _ => true,
     }
 }
@@ -651,10 +654,10 @@ fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
     if tree.container.is_some() && tree.screen != Screen::Inventory {
         up.push((8, true));
     }
-    if tree.game_mode == crate::ui::death::DEAD {
+    if tree.game_mode == GameMode::Dead {
         up.push((19, false));
     }
-    if matches!(tree.game_mode, 4 | 5) {
+    if tree.game_mode.is_dialog_or_cutscene() {
         let slideshow = tree.conversation.as_ref().is_some_and(|c| c.slideshow);
         up.push((if slideshow { 0x30 } else { 4 }, false));
     }
@@ -3073,7 +3076,7 @@ fn screen_message(
             let shared = tree;
             let mut tree = shared.0.lock().unwrap();
             // Not in a conversation or a cutscene (the key is not bound there, and the navbar is not shown).
-            if matches!(tree.game_mode, 4 | 5) || tree.front_end != 2 {
+            if tree.game_mode.is_dialog_or_cutscene() || tree.front_end != 2 {
                 return true;
             }
             // The key N and a script's open alike (`world_map_refused`).
@@ -3166,7 +3169,7 @@ fn screen_message(
         // Spending the points: the level-up screen, for a creature (`GoToLevelUp <creature> <0>`).
         "GoToLevelUp" => {
             let mut tree = tree.0.lock().unwrap();
-            if matches!(tree.game_mode, 4 | 5) {
+            if tree.game_mode.is_dialog_or_cutscene() {
                 return true;
             }
             let c = n.first().and_then(|c| u32::try_from(*c).ok()).unwrap_or(who);
@@ -3508,7 +3511,7 @@ fn screen_keys(
         return;
     }
     let mut out = messages.0.lock().unwrap();
-    let playing = crate::input::contexts::explore_or_combat(&world.0)
+    let playing = world.0.interface.game_mode.is_explore_or_combat()
         && !tree.popup
         && !tree.any_screen()
         && tree.container.is_none();
@@ -3534,7 +3537,7 @@ fn screen_keys(
         }
     }
     // Dead, the one binding is PopGUIScreenMessage: Escape closes the load screen pushed over the death screen.
-    if tree.game_mode == crate::ui::death::DEAD {
+    if tree.game_mode == GameMode::Dead {
         if escape && let Some(top) = tree.pushed.last() {
             out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
         }
@@ -3643,11 +3646,11 @@ fn screen_pause(
     };
     if std::mem::replace(&mut *was_up, up) == up {
         let interface = &world.0.interface;
-        if up && *entered && interface.game_mode != paragon_script::tutorials::GM_GUI {
+        if up && *entered && interface.game_mode != GameMode::Gui {
             *entered = false;
             // GameModeGUI::Leave (0x007188C0) unpauses what entering paused in every case; a world map's load (loading
             // kinds 4, 5, 7) only keeps its screens up for the load's own steps.
-            let map_loading = interface.game_mode == 9 && matches!(interface.loading_kind, 4 | 5 | 7);
+            let map_loading = interface.game_mode == GameMode::Loading && matches!(interface.loading_kind, 4 | 5 | 7);
             if !map_loading {
                 pop_full_screens(&mut tree.0.lock().unwrap());
             }
@@ -3670,7 +3673,7 @@ fn screen_pause(
         // A mode that took 3 away in the frame the screen went (Take All's acquire starting a conversation, the Shield of
         // Aeducan's UT_Talk) has made the leave already (`World::set_game_mode`), and that leave unpauses as this one would
         // (0x007189A4): without this the pause outlived the screen and froze the conversation.
-        let unpause = if world.0.interface.game_mode == paragon_script::tutorials::GM_GUI {
+        let unpause = if world.0.interface.game_mode == GameMode::Gui {
             world.0.leave_gui_mode()
         } else {
             !world.0.interface.gui_was_paused

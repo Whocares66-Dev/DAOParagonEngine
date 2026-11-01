@@ -48,14 +48,12 @@
 //! `Party.CapturedOnDeath`: its only setter (0x0062EBA0) is called by ShowDeathScreen alone, and neither that handler nor
 //! the mode's leave (0x0076E2D0) writes it, so it stays what ShowDeathScreen last gave it.
 
+use crate::interface::GameMode;
 use crate::party::{ACTIVE, AVAILABLE, LOCKED_ACTIVE};
 use crate::vm::events::{EventData, Queued};
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::World;
 
-/// GM_DEAD and GM_PARTYPICKER.
-pub const GM_DEAD: i32 = 2;
-pub const GM_PARTYPICKER: i32 = 12;
 /// PP_GUI_STATUS_USE: the picker may change the party.
 pub const PP_GUI_STATUS_USE: i32 = 2;
 /// The party's size, the hero and three, and the picker's four slots.
@@ -217,13 +215,13 @@ pub fn popup_result(world: &World, owner: u32, row: i32, button: i32, input: &st
 
 /// Whether the game may be saved: not in GM_DEAD (the mode turns saving off as it is entered, 0x0076E0F0).
 pub fn saving_allowed(world: &World) -> bool {
-    world.interface.game_mode != GM_DEAD
+    world.interface.game_mode != GameMode::Dead
 }
 
 /// Captured's OK (DeathResurrectPartyMessage, 0x0076E400): DEATH_RES_PARTY queued for the module, the player's creature
 /// object 0; true where it was queued. Only the death mode answers the message.
 pub fn death_resurrect(world: &mut World) -> bool {
-    if world.interface.game_mode != GM_DEAD {
+    if world.interface.game_mode != GameMode::Dead {
         return false;
     }
     let hero = world.hero();
@@ -353,7 +351,7 @@ mod tests {
         let (mut w, hero, _) = scene();
         assert!(saving_allowed(&w));
         assert!(!death_resurrect(&mut w));
-        w.interface.game_mode = GM_DEAD;
+        w.interface.game_mode = GameMode::Dead;
         assert!(!saving_allowed(&w));
         assert!(death_resurrect(&mut w));
         assert_eq!(events(&mut w), [(DEATH_RES_PARTY, vec![hero])]);

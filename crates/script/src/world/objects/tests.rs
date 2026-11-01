@@ -1,12 +1,13 @@
 //! Tests of objects: their script functions, place and shapes, creating them, placeables and plot actions.
 
-use super::functions::{GM_LOADING, ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH};
+use super::functions::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH};
 use super::plot_actions::PlotActions;
 use super::shapes::in_shape;
 use super::shapes::{SHAPE_CONE, SHAPE_SPHERE};
 use super::*;
 use crate::commands::Location;
 use crate::effects::EFFECT;
+use crate::interface::GameMode;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::machine::{Op, Script};
@@ -290,10 +291,10 @@ fn set_position_puts_a_creature_on_the_ground() {
     set_position(&mut w, &finds, c, [5.0, 5.0, 7.04], false);
     assert_eq!(w.get(c).unwrap().position, [5.0, 5.0, 7.04]);
     // Loading: kept as given.
-    w.interface.game_mode = GM_LOADING;
+    w.interface.game_mode = GameMode::Loading;
     set_position(&mut w, &finds, c, [6.0, 6.0, 0.0], false);
     assert_eq!(w.get(c).unwrap().position, [6.0, 6.0, 0.0]);
-    w.interface.game_mode = 0;
+    w.interface.game_mode = GameMode::Explore;
     // Safe: GetSafeLocation's point; none found, not moved.
     set_position(&mut w, &finds, c, [9.0, 9.0, 0.0], true);
     assert_eq!(w.get(c).unwrap().position, [1.0, 1.0, 7.0]);
@@ -385,7 +386,7 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     w.frozen.clear();
     w.moving.clear();
     // Loading: as given.
-    w.interface.game_mode = GM_LOADING;
+    w.interface.game_mode = GameMode::Loading;
     run(&mut w, [5.0, 0.0, 0.0]);
     assert_eq!(w.get(c).unwrap().position, [5.0, 0.0, 0.0]);
 }

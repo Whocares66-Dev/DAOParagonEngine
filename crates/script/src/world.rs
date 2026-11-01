@@ -14,13 +14,9 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::commands::{CommandData, Location};
 use crate::effects::EffectData;
+use crate::interface::GameMode;
 use crate::vm::events::{EventData, Queued};
 use crate::vm::value::OBJECT_INVALID;
-
-/// The base modes (slot 10 of the mode's vftable answers true: Explore, Combat, Dead, FlyCam, Fixed); the others are stacked.
-fn is_base_mode(mode: i32) -> bool {
-    matches!(mode, 0 | 1 | 2 | 6 | 7)
-}
 
 /// script.ldf's `EVENT_TYPE_GAMEMODE_CHANGE`, raised to the module when the game mode changes.
 /// An inventory owner's state key: its backpack's most slots (`SetMaxInventorySize`, 0x007CA4F0).
@@ -259,12 +255,6 @@ pub const DAY_MS: i64 = 7_200_000;
 /// The timer a new game starts at: the constructor's `SetDate` (year 1340, month 6, day 1, 23:59:56), which `WorldTime`
 /// reads as day 450,381 and 3,296,000 ms.
 const NEW_GAME_TIMER_MS: f64 = (450_381 * DAY_MS + 3_296_000) as f64;
-
-/// script.ldf's `GM_CUTSCENE`: a script's cutscene (`GameModeCutscene`), the one mode that holds the world.
-pub const GM_CUTSCENE: i32 = 5;
-
-/// script.ldf's `GM_DIALOG`: a conversation (`GameModeDialog`), a stack mode that takes no request until it is over.
-pub const GM_DIALOG: i32 = 4;
 
 #[derive(Debug)]
 pub struct World {
@@ -948,10 +938,10 @@ impl World {
         // The host's load is made at once, whatever the mode, and what waited on a cut goes with it; the engine's request for
         // 9 would wait for a cut's end on the stack like any other (`Self::set_game_mode`), which no host load here does.
         self.interface.mode_requests.clear();
-        self.switch_game_mode(9, true);
+        self.switch_game_mode(GameMode::Loading, true);
     }
 
-    pub fn set_game_mode(&mut self, mode: i32, force: bool) {
+    pub fn set_game_mode(&mut self, mode: GameMode, force: bool) {
         // A script's cutscene takes no request while it plays (GameModeCutscene, vftable 0x00B0E76C: slot 10, base mode, and
         // slot 12, interruptible, are the false stub 0x005C5E80; slot 11, finished, 0x006922D0 reads +0xCC, set only when the
         // player's update ends, 0x00691F40; DAOLib dev/CUTSCENES.md "Who takes it"). A stack mode's request (a conversation,
@@ -959,8 +949,8 @@ impl World {
         // waits there. The cut's end is the host's: its forced base request (cutscene.rs) stands for the controller's take once
         // +0xCC is set, which takes the stack first and the standing base slot only when the stack is empty, not the mode the
         // host names (`Self::leave_cutscene`).
-        if self.interface.game_mode == GM_CUTSCENE && mode != GM_CUTSCENE {
-            if !is_base_mode(mode) {
+        if self.interface.game_mode == GameMode::Cutscene && mode != GameMode::Cutscene {
+            if !mode.is_base() {
                 self.request(mode, force);
                 return;
             }
@@ -981,8 +971,8 @@ impl World {
         // at the conversation's end, before the base slot (#251). Every mode waits so, a cutscene (LoadCutscene's forced 5:
         // the force only escapes the take's same-mode drop) and a conversation (4) among them. The end is the host's: its
         // forced base request stands for the take once +0x2BC is set (`Self::leave_dialogue`).
-        if self.interface.game_mode == GM_DIALOG {
-            if !is_base_mode(mode) {
+        if self.interface.game_mode == GameMode::Dialog {
+            if !mode.is_base() {
                 self.request(mode, force);
             } else if force {
                 self.leave_dialogue();
@@ -995,9 +985,9 @@ impl World {
         // GameModeGUI (a stack mode, not finished, which a base request does not interrupt: slot 11 and 12, 0x00718730,
         // 0x00718740) it waits there until the screen is closed (`Self::leave_gui_mode`); a stack mode (dialogue, a
         // cutscene, loading) takes the mode at once and the GUI mode's leave is the first step of that switch.
-        if is_base_mode(mode) {
+        if mode.is_base() {
             self.interface.base_mode = mode;
-            if self.interface.game_mode == crate::tutorials::GM_GUI {
+            if self.interface.game_mode == GameMode::Gui {
                 return;
             }
         }
@@ -1005,7 +995,7 @@ impl World {
     }
 
     /// A stack mode's request filed on the controller's stack (0x00641220): it waits for the current mode's take.
-    fn request(&mut self, mode: i32, force: bool) {
+    fn request(&mut self, mode: GameMode, force: bool) {
         self.interface.mode_requests.push_back(crate::interface::ModeRequest {
             mode,
             force,
@@ -1018,15 +1008,15 @@ impl World {
     /// take hands the cut over (`cutscene`, which the host plays) as it enters the mode; otherwise the mode is 5 at once
     /// and the cut is the host's now.
     pub fn load_cutscene(&mut self, name: String, replacements: Vec<(String, u32)>) {
-        if self.mode_request_waits(GM_CUTSCENE) {
+        if self.mode_request_waits(GameMode::Cutscene) {
             self.interface.mode_requests.push_back(crate::interface::ModeRequest {
-                mode: GM_CUTSCENE,
+                mode: GameMode::Cutscene,
                 force: true,
                 cutscene: Some((name, replacements)),
             });
             return;
         }
-        self.set_game_mode(GM_CUTSCENE, true);
+        self.set_game_mode(GameMode::Cutscene, true);
         self.cutscene = Some(name);
         self.cutscene_replacements = replacements;
     }
@@ -1043,7 +1033,7 @@ impl World {
     /// directly (event 60: the mode asked, 4), else the standing base slot. The dialogue mode's leave (0x006910D0) asks for
     /// no mode itself. A no-op when the mode is no longer 4 (a screen the host opened took it).
     pub fn leave_dialogue(&mut self) {
-        if self.interface.game_mode == GM_DIALOG {
+        if self.interface.game_mode == GameMode::Dialog {
             self.take_mode_request();
         }
     }
@@ -1080,16 +1070,16 @@ impl World {
     /// request does more than switch the mode (a conversation's start, Conversation::Start chosen when the controller takes
     /// dialogue's request: 0x0068FDA0, 0x007F2210, DAOLib dev/TURN_BASED.md "A second conversation waits for the first"; a
     /// save's loading mode; a movie) holds it back while this answers true.
-    pub fn mode_request_waits(&self, mode: i32) -> bool {
+    pub fn mode_request_waits(&self, mode: GameMode) -> bool {
         match self.interface.game_mode {
-            GM_CUTSCENE => mode != GM_CUTSCENE,
+            GameMode::Cutscene => mode != GameMode::Cutscene,
             // A conversation the cut's end took for the host is started under mode 4 (dialogue.rs): not held.
-            GM_DIALOG => mode != GM_DIALOG,
+            GameMode::Dialog => mode != GameMode::Dialog,
             _ => false,
         }
     }
 
-    fn switch_game_mode(&mut self, mode: i32, force: bool) {
+    fn switch_game_mode(&mut self, mode: GameMode, force: bool) {
         let old = std::mem::replace(&mut self.interface.game_mode, mode);
         if old == mode && !force {
             return;
@@ -1099,7 +1089,7 @@ impl World {
         self.interface.previous_game_mode = old;
         // The cutscene mode's enter holds the world (0x005D5540(1), 0x00692B17) and its leave lets it go
         // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.
-        self.held = mode == GM_CUTSCENE;
+        self.held = mode == GameMode::Cutscene;
         self.interface.tutorials.mode_changed(old, mode);
         if self.module == OBJECT_INVALID {
             return;
@@ -1108,7 +1098,7 @@ impl World {
         event.target = self.module;
         event.creator = self.module;
         event.objects = vec![self.module];
-        event.ints = vec![mode, old];
+        event.ints = vec![mode as i32, old as i32];
         let at = self.now;
         self.queue(Queued {
             at,
@@ -1126,14 +1116,14 @@ impl World {
     ///
     /// The host's: the pause itself (the engine's enter calls `SetPaused(1,0)`) and showing the screen.
     pub fn enter_gui_mode(&mut self, paused: bool) {
-        if self.interface.game_mode == crate::tutorials::GM_GUI {
+        if self.interface.game_mode == GameMode::Gui {
             return;
         }
-        if is_base_mode(self.interface.game_mode) {
+        if self.interface.game_mode.is_base() {
             self.interface.base_mode = self.interface.game_mode;
         }
         self.interface.gui_was_paused = paused;
-        self.switch_game_mode(crate::tutorials::GM_GUI, false);
+        self.switch_game_mode(GameMode::Gui, false);
     }
 
     /// The last full-screen screen is closed (`HideFullScreenGUIMessage`'s clean-up marks the mode finished, 0x00717BA0), so the
@@ -1143,7 +1133,7 @@ impl World {
     /// a load took it from the screen: that leave has been made, `Self::set_game_mode`). Answers whether the host should
     /// unpause: the leave unpauses only if the game was not paused when the mode was entered (0x007189A4).
     pub fn leave_gui_mode(&mut self) -> bool {
-        if self.interface.game_mode != crate::tutorials::GM_GUI {
+        if self.interface.game_mode != GameMode::Gui {
             return false;
         }
         self.switch_game_mode(self.interface.base_mode, true);
@@ -1657,14 +1647,14 @@ mod clock_tests {
         w.tick(10.0);
         assert_eq!(w.now, 10.0);
         let timer = w.world_timer();
-        w.set_game_mode(GM_CUTSCENE, true);
+        w.set_game_mode(GameMode::Cutscene, true);
         assert!(w.world_held());
         w.tick(10.5);
         w.tick(14.0);
         assert_eq!(w.now, 10.0, "the world's time stands");
         assert_eq!(w.world_timer(), timer, "and the day clock with it");
         assert_eq!(w.play_time(), 14.0, "the play time goes on");
-        w.set_game_mode(0, true);
+        w.set_game_mode(GameMode::Explore, true);
         assert!(!w.world_held(), "the leave lets go unconditionally");
         w.tick(15.0);
         assert_eq!(w.now, 11.0, "on from where it stood, less the 4 s held");
@@ -1681,7 +1671,7 @@ mod clock_tests {
         w.tick(10.0);
         // Before the cut: one due at 11 s, one queued through AddEventDeltaTime for now.
         w.queue_to(7, event(1, 11.0));
-        w.set_game_mode(GM_CUTSCENE, true);
+        w.set_game_mode(GameMode::Cutscene, true);
         w.queue_delayed(event(2, w.now));
         w.queue(event(3, w.now));
         let delay = w.now + 2.0;
@@ -1695,7 +1685,7 @@ mod clock_tests {
         w.queue(event(5, w.now));
         assert_eq!(due(&mut w), [5], "an immediate one is delivered in the cut");
         // The leave: the frame after it the delayed events due by the world's time come in their order.
-        w.set_game_mode(0, true);
+        w.set_game_mode(GameMode::Explore, true);
         w.tick(20.5);
         assert_eq!(w.now, 10.5);
         let mut after = due(&mut w);
@@ -1724,7 +1714,7 @@ mod clock_tests {
         let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, [0.0; 3]);
         let other = w.add(ObjectType::Creature, "o", "o", OBJECT_INVALID, [0.0; 3]);
         w.tick(10.0);
-        w.set_game_mode(4, true);
+        w.set_game_mode(GameMode::Dialog, true);
         w.frozen.insert(c);
         assert!(!w.world_held());
         w.queue_delayed(event(2, w.now + 1.0));
@@ -1735,10 +1725,10 @@ mod clock_tests {
         // A cut (after the conversation: one asked in it waits for its end): every creature stands; after it, the frozen
         // set alone again.
         w.frozen.clear();
-        w.set_game_mode(0, true);
-        w.set_game_mode(GM_CUTSCENE, true);
+        w.set_game_mode(GameMode::Explore, true);
+        w.set_game_mode(GameMode::Cutscene, true);
         assert!(w.update_held(c) && w.update_held(other));
-        w.set_game_mode(0, true);
+        w.set_game_mode(GameMode::Explore, true);
         assert!(!w.update_held(c) && !w.update_held(other));
     }
 

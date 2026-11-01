@@ -32,6 +32,7 @@ use bevy::prelude::*;
 use daolib_sys::Gff4;
 use paragon_gui::atlas::decode_dds;
 use paragon_gui::gfx::Image;
+use paragon_script::GameMode;
 use std::collections::HashMap;
 
 /// The picture of an area's map and where it lies.
@@ -719,7 +720,7 @@ pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Lo
         let w = &world.0;
         let here = w.get(w.hero()).map_or(0, |h| h.area);
         let moved = std::mem::replace(&mut *area, here) != here;
-        let loading = mode == 9 || (38..=43).any(|kind| w.has_queued(kind));
+        let loading = mode == GameMode::Loading || (38..=43).any(|kind| w.has_queued(kind));
         let mut t = tree.0.lock().unwrap();
         match t.map_leg {
             // A load the scripts began with the screen up and no travel (`sp_module_travel` going straight back from the camp to
@@ -768,8 +769,8 @@ pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Lo
         return;
     }
     match *leg {
-        Leg::Sent if mode == 9 => *leg = Leg::Loading,
-        Leg::Loading if mode != 9 => {
+        Leg::Sent if mode == GameMode::Loading => *leg = Leg::Loading,
+        Leg::Loading if mode != GameMode::Loading => {
             *leg = Leg::None;
             world.0.world_map_closed(1);
         }

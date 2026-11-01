@@ -19,6 +19,7 @@ use super::tables::Group;
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
+use paragon_script::GameMode;
 use std::sync::{Arc, Mutex};
 
 /// A movie's fscommand on the input's groups (DAOLib dev/GUI.md's fscommand table), each with the group's name.
@@ -122,43 +123,30 @@ pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) 
     }
 }
 
-/// `SetGameMode`'s modes (script.ldf's `GM_*`).
-const GM_EXPLORE: i32 = 0;
-const GM_COMBAT: i32 = 1;
-const GM_DIALOG: i32 = 4;
-const GM_CUTSCENE: i32 = 5;
-const GM_CHARGEN: i32 = 11;
-
-/// The explore and combat modes, whose update marks what is under the cursor and whose groups take the game's own
-/// keys; not a conversation, a cutscene, a movie, a screen or the start menu.
-pub fn explore_or_combat(world: &paragon_script::World) -> bool {
-    matches!(world.interface.game_mode, GM_EXPLORE | GM_COMBAT)
-}
-
-/// A game mode's group (each mode's Enter, 0x00890CA0 with its class's name); none for loading (9) and an unknown one.
-fn mode_group(mode: i32, level_up: bool) -> Option<Group> {
+/// A game mode's group (each mode's Enter, 0x00890CA0 with its class's name); none for loading and the invalid mode.
+fn mode_group(mode: GameMode, level_up: bool) -> Option<Group> {
     Some(match mode {
-        GM_EXPLORE => Group::GameModeExplore,
-        GM_COMBAT => Group::GameModeCombat,
-        2 => Group::GameModeDead,
-        3 => Group::GameModeGUI,
-        GM_DIALOG => Group::GameModeDialog,
-        GM_CUTSCENE => Group::GameModeCutscene,
-        6 => Group::GameModeFlyCam,
-        7 => Group::GameModeFixed,
-        8 => Group::GameModePregame,
-        10 => Group::GameModeMovie,
-        GM_CHARGEN if level_up => Group::GameModeCharGenLevelUp,
-        GM_CHARGEN => Group::GameModeCharGen,
-        12 => Group::GameModePartyPicker,
-        _ => return None,
+        GameMode::Explore => Group::GameModeExplore,
+        GameMode::Combat => Group::GameModeCombat,
+        GameMode::Dead => Group::GameModeDead,
+        GameMode::Gui => Group::GameModeGUI,
+        GameMode::Dialog => Group::GameModeDialog,
+        GameMode::Cutscene => Group::GameModeCutscene,
+        GameMode::FlyCam => Group::GameModeFlyCam,
+        GameMode::Fixed => Group::GameModeFixed,
+        GameMode::Pregame => Group::GameModePregame,
+        GameMode::Movie => Group::GameModeMovie,
+        GameMode::CharGen if level_up => Group::GameModeCharGenLevelUp,
+        GameMode::CharGen => Group::GameModeCharGen,
+        GameMode::PartyPicker => Group::GameModePartyPicker,
+        GameMode::Loading | GameMode::Invalid => return None,
     })
 }
 
 /// The mode the slot last followed, and the post-cutscene filter's time left.
 #[derive(Resource, Debug, Default)]
 pub struct ModeContext {
-    mode: Option<i32>,
+    mode: Option<GameMode>,
     filter_left: f32,
 }
 
@@ -178,24 +166,24 @@ pub fn game_mode(
         if let Some(group) = previous.and_then(|m| mode_group(m, false)) {
             modes.deactivate(Slot::GameMode, group);
         }
-        if matches!(previous, Some(GM_EXPLORE | GM_COMBAT)) {
+        if previous.is_some_and(GameMode::is_explore_or_combat) {
             modes.pop(Group::PostCutsceneInputFilter);
             context.filter_left = 0.0;
         }
         // The new mode's Enter: its group, but the conversation's, which waits for its first line.
-        if mode != GM_DIALOG
+        if mode != GameMode::Dialog
             && let Some(group) = mode_group(mode, false)
         {
             modes.activate(Slot::GameMode, group);
         }
-        if matches!(mode, GM_EXPLORE | GM_COMBAT) && matches!(previous, Some(GM_DIALOG | GM_CUTSCENE)) {
+        if mode.is_explore_or_combat() && previous.is_some_and(GameMode::is_dialog_or_cutscene) {
             context.filter_left = 2.0;
             modes.push(Group::PostCutsceneInputFilter);
         }
         context.mode = Some(mode);
     }
     // Paragon's conversation shows its first line as it starts playing.
-    if mode == GM_DIALOG && lines.is_playing() {
+    if mode == GameMode::Dialog && lines.is_playing() {
         modes.activate(Slot::GameMode, Group::GameModeDialog);
     }
     if context.filter_left > 0.0 {
@@ -223,7 +211,7 @@ pub fn cursor(
     mut modes: ResMut<InputModes>,
 ) {
     let w = &world.0;
-    if !matches!(w.interface.game_mode, GM_EXPLORE | GM_COMBAT) {
+    if !w.interface.game_mode.is_explore_or_combat() {
         if over.over {
             modes.activate(Slot::Cursor, Group::CursorOverGUI);
         } else {

@@ -11,6 +11,7 @@
 //! INVENTORY_ADDED handler sends EVENT_TYPE_CAMPAIGN_ITEM_ACQUIRED to the module by itself, nothing here
 //! does). A body bag's fill (0x006B9620) is the same move without them, the events queued.
 
+use crate::interface::GameMode;
 use crate::items::{EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP};
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
@@ -391,7 +392,7 @@ impl Functions<'_> {
         if self.world.inventory_flags & 0x6 == 0
             && self.world.get(to).is_some_and(|o| o.kind == ObjectType::Creature)
             && crate::party::in_pool(self.world, to)
-            && self.world.interface.game_mode != 9
+            && self.world.interface.game_mode != GameMode::Loading
         {
             self.world.interface.items_alert = true;
         }

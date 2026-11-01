@@ -31,6 +31,7 @@ use chargen::new_game;
 use commands::{carry_out, show_active, stance, test_move};
 use death::{die, fade_corpses};
 use install_data::InstallData;
+use paragon_script::GameMode;
 use paragon_script::World;
 use performer::effects::effect_poses;
 use performer::{
@@ -476,7 +477,7 @@ pub(crate) fn run_scripts(
     // A hostile newcomer in another room must also pass the room walk (0x00687EC0, at 0x006B88C8) through the doors
     // registered in the hero's area, before the ray (#213: a sentinel behind a closed door was perceived, and the party
     // tried and failed to reach it for ever).
-    if world.0.interface.game_mode != 4 {
+    if world.0.interface.game_mode != GameMode::Dialog {
         match &ground {
             Some(ground) => {
                 let hero_area = world.0.get(world.0.hero()).map(|h| h.area);
@@ -556,6 +557,7 @@ pub(crate) fn run_scripts(
 #[cfg(test)]
 mod clock_tests {
     use super::{ScriptWorld, creature_clock};
+    use paragon_script::GameMode;
 
     /// A creature's command timers run on the world's clock, which stands while a script's cutscene holds the world (the
     /// creature's Update dt is world time, DAOLib dev/TURN_BASED.md; a cut holds the world timer and every Update, dev/CUTSCENES.md):
@@ -566,11 +568,11 @@ mod clock_tests {
         world.0.tick(10.0);
         let until = creature_clock(&world) + 2.0;
         world.0.tick(11.0);
-        world.0.set_game_mode(paragon_script::GM_CUTSCENE, true);
+        world.0.set_game_mode(GameMode::Cutscene, true);
         world.0.tick(13.0);
         world.0.tick(16.0);
         assert_eq!(creature_clock(&world), 11.0, "the clock stands in the cut");
-        world.0.set_game_mode(0, true);
+        world.0.set_game_mode(GameMode::Explore, true);
         world.0.tick(16.5);
         assert!(
             creature_clock(&world) < until,

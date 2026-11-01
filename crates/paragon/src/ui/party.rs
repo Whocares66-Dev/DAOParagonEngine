@@ -31,7 +31,8 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use paragon_script::screens::{GM_PARTYPICKER as MODE, PARTYPICKER_INIT};
+use paragon_script::GameMode;
+use paragon_script::screens::PARTYPICKER_INIT;
 
 /// What the picker's screen shows: the chosen in order (the hero first), the locked, the follower under the pointer.
 #[derive(Clone, Debug, Default)]
@@ -79,8 +80,8 @@ impl PickerView {
 /// interruptible while a full-screen screen is up (slot 12, 0x00718740) and finished once it is closed (slot 11). Under
 /// any other (a conversation, a cutscene, loading, a movie, character creation) the request waits (inferred, as DAOLib
 /// dev/script_commands/inventory.md has it, "ShowPartyPickerGUI").
-fn mode_takes_picker(mode: i32) -> bool {
-    matches!(mode, 0 | 1 | 2 | 3 | 6 | 7)
+fn mode_takes_picker(mode: GameMode) -> bool {
+    mode.is_base() || mode == GameMode::Gui
 }
 
 /// ShowPartyPickerGUI's request (0x006635E0: `ShowPartyPickerMessage` to explore, whose handler 0x007183A0 only asks
@@ -104,7 +105,7 @@ pub(crate) fn open(
         return;
     }
     world.0.interface.party_picker_asked = false;
-    if world.0.interface.game_mode == paragon_script::tutorials::GM_GUI {
+    if world.0.interface.game_mode == GameMode::Gui {
         crate::ui::gui::pop_full_screens(&mut tree.0.lock().unwrap());
         if !world.0.interface.gui_was_paused {
             time.unpause();
@@ -125,7 +126,7 @@ pub(crate) fn open(
         w.interface.party_picker,
         paragon_script::screens::picker_offered(w, &order)
     );
-    world.0.set_game_mode(MODE, false);
+    world.0.set_game_mode(GameMode::PartyPicker, false);
     let mut t = tree.0.lock().unwrap();
     t.screen = Screen::PartyPicker;
     t.pushed.clear();

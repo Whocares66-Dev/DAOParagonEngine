@@ -12,6 +12,7 @@ use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creatur
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use effects::{Pose, executing_effect};
+use paragon_script::GameMode;
 use paragon_script::{
     ATTACK, AnimationStep, CommandData, LOOPING, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION,
     PlayingAnimation, SHEATHING, START_CONVERSATION, SUCCESSFUL, USE_ABILITY, USE_OBJECT, World,
@@ -1215,12 +1216,12 @@ pub(super) fn lod_bands(
     }
     *since = 0.0;
     let Ok(camera) = cameras.single() else { return };
-    let cutscene = world.0.interface.game_mode == 5;
+    let cutscene = world.0.interface.game_mode == GameMode::Cutscene;
     let eye = match game_camera.as_ref().and_then(|c| c.eye_and_focus()) {
         Some((_, focus)) if !cutscene => focus,
         _ => crate::audio::mixer::to_game(camera.translation),
     };
-    let explore = world.0.interface.game_mode == 0;
+    let explore = world.0.interface.game_mode == GameMode::Explore;
     let area = world.0.get(paragon_script::controlled(&world.0)).map(|c| c.area);
     // Each drawn creature's look and its model's place: where it is drawn, which a cut moves while the object's own
     // position stays where the cut found it (#345: Gorim, his object 10 m off at the conversation's start, drew his level

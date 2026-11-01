@@ -1,7 +1,7 @@
 //! The script functions of the interface, by their numbers in script.ldf.
 
 use super::sound::SOUNDS;
-use super::{PHYSICS_DISABLED, Popup, may_autosave};
+use super::{GameMode, PHYSICS_DISABLED, Popup, may_autosave};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -214,8 +214,15 @@ impl Functions<'_> {
             return Ok(());
         }
         if command == 530 {
+            // SetGameMode(nGameMode) (0x0065E4E0, then GameModeController::SetGameMode 0x006414A0 with force 0 and
+            // no data). A number script.ldf does not name (outside -1 to 12) indexes the controller's mode table at
+            // +0x58 unbounded (0x006414D8): undefined in the exe, and no script asks for one (every call names a GM_*
+            // constant), so it is dropped here.
             let mode = m.pop_int()?;
-            self.world.set_game_mode(mode, false);
+            match GameMode::try_from(mode) {
+                Ok(mode) => self.world.set_game_mode(mode, false),
+                Err(mode) => self.log.push(format!("SetGameMode: no game mode {mode}, dropped")),
+            }
             return Ok(());
         }
         if command == 647 {
@@ -271,7 +278,7 @@ impl Functions<'_> {
             self.world.interface.end_credits_music = credits;
             self.world.interface.pregame_scene = if credits { 62 } else { -1 };
             self.world.interface.paused = false;
-            self.world.set_game_mode(8, false);
+            self.world.set_game_mode(GameMode::Pregame, false);
             self.log.push(if credits {
                 "gui: start menu, credits first".to_owned()
             } else {
@@ -348,7 +355,7 @@ impl Functions<'_> {
             };
             if !name.is_empty() {
                 self.world.interface.movies.push(name.clone());
-                self.world.set_game_mode(10, false);
+                self.world.set_game_mode(GameMode::Movie, false);
             }
             self.log.push(format!("gui: movie {name}"));
             return Ok(());
@@ -400,7 +407,7 @@ impl Functions<'_> {
             // 1 alone, then the game mode dead (2) always; the screen is the host's (GameModeDead shows GUIDeath).
             let captured = m.pop_int()? == 1;
             self.world.interface.captured_on_death = captured;
-            self.world.set_game_mode(2, false);
+            self.world.set_game_mode(GameMode::Dead, false);
             self.log
                 .push(format!("gui: death screen{}", if captured { ", captured" } else { "" }));
             return Ok(());

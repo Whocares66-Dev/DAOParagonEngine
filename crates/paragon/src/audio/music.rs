@@ -23,6 +23,7 @@ use crate::audio::mixer::{Listener, Mixer, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, Repeat, parts};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
+use paragon_script::GameMode;
 use std::collections::HashSet;
 
 /// The seconds of combat after a conversation, a cutscene or the interface before its track.
@@ -73,8 +74,8 @@ pub struct Music {
     theme: Option<String>,
     project: String,
     group: String,
-    mode_seen: i32,
-    previous_mode: i32,
+    mode_seen: GameMode,
+    previous_mode: GameMode,
     playing: Option<Playing>,
     /// A track waiting for a delay of one game mode.
     pending: Option<(String, f32, bool)>,
@@ -264,8 +265,8 @@ fn mode_track(world: Res<ScriptWorld>, mut music: ResMut<Music>) {
     music.mode_seen = mode;
     music.pending = None;
     let track = match mode {
-        1 => {
-            if matches!(previous, 3..=5) {
+        GameMode::Combat => {
+            if matches!(previous, GameMode::Gui | GameMode::Dialog | GameMode::Cutscene) {
                 // From the interface, a conversation or a cutscene: after a delay of one mode.
                 music.pending = Some(("combat".into(), COMBAT_DELAY, false));
                 None
@@ -273,11 +274,11 @@ fn mode_track(world: Res<ScriptWorld>, mut music: ResMut<Music>) {
                 Some("combat")
             }
         }
-        0 | 8 => Some("main"),
-        4 if previous != 5 => Some("main"),
-        5 if previous != 4 => Some("main"),
-        2 => Some("death"),
-        11 => Some("chargen"),
+        GameMode::Explore | GameMode::Pregame => Some("main"),
+        GameMode::Dialog if previous != GameMode::Cutscene => Some("main"),
+        GameMode::Cutscene if previous != GameMode::Dialog => Some("main"),
+        GameMode::Dead => Some("death"),
+        GameMode::CharGen => Some("chargen"),
         _ => None,
     };
     if let Some(t) = track {
@@ -333,7 +334,7 @@ impl Music {
         self.theme = Some(name);
         self.project = project;
         self.group = group;
-        self.mode_seen = -1;
+        self.mode_seen = GameMode::Invalid;
     }
 
     /// Switches to a track of the theme (section 4): the old fades out over its own fade, a stinger

@@ -25,6 +25,7 @@ use daolib_sys::save::{
     Save, SavedArea, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedStore, SavedTrigger, SavedWaypoint,
     Var, VarValue,
 };
+use paragon_script::GameMode;
 use paragon_script::{EffectData, Functions, Holding, Locals, ObjectType, World};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1168,19 +1169,18 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     Ok(())
 }
 
-/// The game mode a load runs in (GM_LOADING, 9): `SetPosition` keeps a position as given in it
-/// (0x006B5EF0 skips the snap), and the game is in the mode from the load's start until the area's last
-/// load event has run.
-pub const GM_LOADING: i32 = 9;
-
 /// A load or a transition that has run its area events (AREALOAD_SPECIAL, PRELOADEXIT and POSTLOADEXIT, 40 to 43)
-/// leaves mode 9 (the engine's loading state ends when the area's POSTLOADEXIT has been handled).
+/// leaves the loading mode (the engine's loading state ends when the area's POSTLOADEXIT has been handled). The game is
+/// in that mode from the load's start until then, and `SetPosition` keeps a position as given in it (0x006B5EF0 skips
+/// the snap).
 pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
     let w = &mut world.0;
     // (A save's loading mode, kind 3, is left by the save itself: saving.rs.)
-    if w.interface.game_mode == GM_LOADING && w.interface.loading_kind != 3 && !(38..=43).any(|kind| w.has_queued(kind))
+    if w.interface.game_mode == GameMode::Loading
+        && w.interface.loading_kind != 3
+        && !(38..=43).any(|kind| w.has_queued(kind))
     {
-        w.set_game_mode(0, true);
+        w.set_game_mode(GameMode::Explore, true);
         info!("load: the area's load events have run, game mode 9 left");
     }
 }

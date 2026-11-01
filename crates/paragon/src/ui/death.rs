@@ -25,8 +25,7 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
-
-pub use paragon_script::screens::GM_DEAD as DEAD;
+use paragon_script::GameMode;
 
 /// What the screen reads, kept in the tree while the mode lasts; the save list made for the load as the mode is entered.
 pub(crate) fn tell(
@@ -36,7 +35,7 @@ pub(crate) fn tell(
     talks: Res<Talks>,
     mut was: Local<bool>,
 ) {
-    let dead = world.0.interface.game_mode == DEAD && tree.0.lock().unwrap().front_end == 2;
+    let dead = world.0.interface.game_mode == GameMode::Dead && tree.0.lock().unwrap().front_end == 2;
     if dead && !*was {
         let hint = world
             .0

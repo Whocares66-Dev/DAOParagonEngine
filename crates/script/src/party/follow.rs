@@ -96,9 +96,6 @@ const NEAR: f32 = 1.0;
 const UNIT: f32 = 0.99;
 /// How far a member stays reachable after a conversation (0x006A8D60's kept range, 2D).
 const KEPT: f32 = crate::combat::perception::KEEP_RANGE;
-/// script.ldf's GM_EXPLORE and GM_COMBAT, the modes the follow runs in.
-const MODES: [i32; 2] = [0, 1];
-
 /// The party's follow state: its 0.5 s accumulator (party +0x224), the time since the sides last
 /// swapped (+0x228) and whether they are swapped (the byte +0x450 being 0); and the last move
 /// order's time and point (the steering's, 0x00764020).
@@ -397,7 +394,8 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return };
     let (area, facing) = (l.area, l.facing);
-    if f.world.creature_dead(leader) || !MODES.contains(&f.world.interface.game_mode) || f.world.party_state.hold {
+    if f.world.creature_dead(leader) || !f.world.interface.game_mode.is_explore_or_combat() || f.world.party_state.hold
+    {
         return;
     }
     let mut followers = members_in_order(f.world);
@@ -630,6 +628,7 @@ pub fn party_after_conversation(world: &mut World, ground: Option<Ground>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interface::GameMode;
     use crate::party::set_selection;
 
     const ACTIVE: i32 = 1;
@@ -899,7 +898,7 @@ mod tests {
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]), None);
         let (mut w, f) = party(1, far);
-        w.interface.game_mode = 4;
+        w.interface.game_mode = GameMode::Dialog;
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]), None);
         // Fighting (combat state), or on a player's order, it is left alone while perceived.

@@ -89,7 +89,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
     let Some(board) = world.0.chanter_board.as_ref() else {
         return;
     };
-    if matches!(t.game_mode, 4 | 5) || t.popup || t.any_screen() {
+    if t.game_mode.is_dialog_or_cutscene() || t.popup || t.any_screen() {
         return;
     }
     info!(

@@ -13,6 +13,7 @@ use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult, RemotePlugin, http::RemoteHttpPlugin};
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use paragon_script::GameMode;
 use paragon_script::{CommandData, Location};
 use serde_json::{Value, json};
 
@@ -156,7 +157,7 @@ fn status_of(world: &World, loading: bool) -> Value {
         .map(|a| a.tag.clone());
     let talking = world.resource::<Dialogue>().is_playing();
     // sf-creatures: the scripts' game mode (GM_*: 2 GM_DEAD once the party is dead).
-    let mode = world.resource::<ScriptWorld>().0.interface.game_mode;
+    let mode = world.resource::<ScriptWorld>().0.interface.game_mode as i32;
     // A conversation's participants, whose update stops (World.frozen).
     let mut frozen: Vec<u32> = world.resource::<ScriptWorld>().0.frozen.iter().copied().collect();
     frozen.sort_unstable();
@@ -1390,7 +1391,7 @@ fn movie(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if let Some(name) = param(&params, "name").and_then(Value::as_str) {
         let mut script = world.resource_mut::<ScriptWorld>();
         script.0.interface.movies.push(name.to_owned());
-        script.0.set_game_mode(10, false);
+        script.0.set_game_mode(GameMode::Movie, false);
     }
     let mut movies = world.resource_mut::<crate::ui::video::Movies>();
     if param(&params, "skip").and_then(Value::as_bool) == Some(true) {
@@ -1618,23 +1619,22 @@ fn object_json(world: &World, id: u32) -> Value {
 
 /// The game mode as Eluvian's snapshot names it (its ModeName over the engine's GameMode, which the scripts' GM_*
 /// number the same).
-fn mode_name(mode: i32) -> &'static str {
+fn mode_name(mode: GameMode) -> &'static str {
     match mode {
-        0 => "explore",
-        1 => "combat",
-        2 => "dead",
-        3 => "gui",
-        4 => "dialog",
-        5 => "cutscene",
-        6 => "flycam",
-        7 => "fixed",
-        8 => "pregame",
-        9 => "loading",
-        10 => "movie",
-        11 => "chargen",
-        12 => "partypicker",
-        m if m < 0 => "none",
-        _ => "unknown",
+        GameMode::Explore => "explore",
+        GameMode::Combat => "combat",
+        GameMode::Dead => "dead",
+        GameMode::Gui => "gui",
+        GameMode::Dialog => "dialog",
+        GameMode::Cutscene => "cutscene",
+        GameMode::FlyCam => "flycam",
+        GameMode::Fixed => "fixed",
+        GameMode::Pregame => "pregame",
+        GameMode::Loading => "loading",
+        GameMode::Movie => "movie",
+        GameMode::CharGen => "chargen",
+        GameMode::PartyPicker => "partypicker",
+        GameMode::Invalid => "none",
     }
 }
 

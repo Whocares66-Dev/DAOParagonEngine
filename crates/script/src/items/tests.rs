@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::functions::ITEMS_IN_INVENTORY;
 use super::saved::{Holding, SavedItem, restore_item};
 use super::*;
+use crate::interface::GameMode;
 use crate::items::item_props::{EVENT_ITEM_ONHIT, landed_blow};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -365,7 +366,7 @@ fn items_made_for_the_party_raise_the_items_received_alert_unless_suppressed_or_
     assert!(!crate::party::take_items_alert(&mut w), "taken once");
     assert!(!make(&mut w, hero, 1));
     assert!(!make(&mut w, stranger, 0));
-    w.interface.game_mode = 9;
+    w.interface.game_mode = GameMode::Loading;
     assert!(!make(&mut w, hero, 0));
     assert_eq!(w.inventory_flags, 0, "the flags put back after the adds");
 }

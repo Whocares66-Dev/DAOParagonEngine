@@ -89,7 +89,11 @@ pub(crate) fn open(
     if t.front_end != 2 {
         return;
     }
-    if world.0.interface.fade_map_asked && t.screen != Screen::FadeMap && !matches!(t.game_mode, 4 | 5) && !t.popup {
+    if world.0.interface.fade_map_asked
+        && t.screen != Screen::FadeMap
+        && !t.game_mode.is_dialog_or_cutscene()
+        && !t.popup
+    {
         world.0.interface.fade_map_asked = false;
         t.screen = Screen::FadeMap;
         t.pushed.clear();

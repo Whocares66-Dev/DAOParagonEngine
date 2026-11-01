@@ -24,6 +24,8 @@
 //!
 //! The host shows `entries` in its popup, calls `consume`, and puts the game's pause where `paused` says.
 
+use crate::interface::GameMode;
+
 /// A tutorial page waiting to be shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tutorial {
@@ -49,11 +51,6 @@ impl Consume {
         if mode == 0 { Self::Head } else { Self::All }
     }
 }
-
-const GM_EXPLORE: i32 = 0;
-const GM_COMBAT: i32 = 1;
-pub const GM_GUI: i32 = 3;
-const GM_LOADING: i32 = 9;
 
 #[derive(Clone, Debug)]
 pub struct TutorialControl {
@@ -82,7 +79,7 @@ impl TutorialControl {
     /// `AddTutorial` (`0x00693F10`): the entry goes before the first with another codex resref (`0x006CE860`), else last
     /// (`0x006F1340`); then the change notice and the popup's open (the host shows `entries` while `enabled`), and only then
     /// the pause test: the entry allows it and `mode` is explore or combat.
-    pub fn add(&mut self, entry: Tutorial, mode: i32) {
+    pub fn add(&mut self, entry: Tutorial, mode: GameMode) {
         let allows = entry.allow_pausing;
         let at = self
             .entries
@@ -91,7 +88,7 @@ impl TutorialControl {
             .unwrap_or(self.entries.len());
         self.entries.insert(at, entry);
         // The notice and the popup's open come here, in the host's drawing of `entries`; then the pause test.
-        if allows && matches!(mode, GM_EXPLORE | GM_COMBAT) {
+        if allows && mode.is_explore_or_combat() {
             self.paused = true;
         }
     }
@@ -113,21 +110,21 @@ impl TutorialControl {
 
     /// `Tutorials.Enabled` as a switch of game mode moves it. The controller call that leaving explore into loading asks
     /// (`0x00711480`) is taken as answering 3 (so nothing changes): what it answers is [I], see [`Self::mode_changed_by`].
-    pub fn mode_changed(&mut self, old: i32, new: i32) {
+    pub fn mode_changed(&mut self, old: GameMode, new: GameMode) {
         self.mode_changed_by(old, new, 3);
     }
 
     /// `Tutorials.Enabled` as a switch of game mode moves it, `answer` the controller call's answer when leaving explore for
     /// loading (`0x00711480`): into the GUI mode (3) nothing is done; into loading (9) nothing only if it answers 3, else off.
-    pub fn mode_changed_by(&mut self, old: i32, new: i32, answer: i32) {
+    pub fn mode_changed_by(&mut self, old: GameMode, new: GameMode, answer: i32) {
         if old == new {
             return;
         }
-        if matches!(new, GM_EXPLORE | GM_COMBAT) {
+        if new.is_explore_or_combat() {
             self.enabled = true;
-        } else if (old == GM_EXPLORE && new != GM_GUI && (new != GM_LOADING || answer != 3))
-            || old == GM_GUI
-            || new == 8
+        } else if (old == GameMode::Explore && new != GameMode::Gui && (new != GameMode::Loading || answer != 3))
+            || old == GameMode::Gui
+            || new == GameMode::Pregame
         {
             // Leaving explore (not into the GUI mode; into loading only unless the call answers 3), leaving the GUI mode (0x007188C0),
             // the main menu (GM_PREGAME, 8; 0x0072E130).
@@ -262,9 +259,9 @@ mod tests {
             codex: codex.into(),
             allow_pausing: false,
         };
-        t.add(e("a"), 0);
-        t.add(e("a"), 0);
-        t.add(e("b"), 0);
+        t.add(e("a"), GameMode::Explore);
+        t.add(e("a"), GameMode::Explore);
+        t.add(e("b"), GameMode::Explore);
         let order: Vec<_> = t.entries.iter().map(|e| e.codex.as_str()).collect();
         assert_eq!(order, ["b", "a", "a"]);
         // Not pausing, and not paused in another mode either.
@@ -273,7 +270,7 @@ mod tests {
                 allow_pausing: true,
                 ..e("c")
             },
-            4,
+            GameMode::Dialog,
         );
         assert!(!t.paused);
     }
@@ -283,29 +280,29 @@ mod tests {
         let mut world = World::default();
         let enabled = |w: &World| w.interface.tutorials.enabled;
         assert!(!enabled(&world));
-        world.set_game_mode(1, false);
+        world.set_game_mode(GameMode::Combat, false);
         assert!(enabled(&world));
-        world.set_game_mode(0, false);
+        world.set_game_mode(GameMode::Explore, false);
         assert!(enabled(&world));
         // Into the GUI mode: kept; out of it into dialogue: off.
-        world.set_game_mode(3, false);
+        world.set_game_mode(GameMode::Gui, false);
         assert!(enabled(&world));
-        world.set_game_mode(4, false);
+        world.set_game_mode(GameMode::Dialog, false);
         assert!(!enabled(&world));
         // The conversation's end (the host's forced request: a conversation takes no other) back to explore: on; leaving
         // it for a cutscene: off.
-        world.set_game_mode(0, true);
+        world.set_game_mode(GameMode::Explore, true);
         assert!(enabled(&world));
-        world.set_game_mode(5, false);
+        world.set_game_mode(GameMode::Cutscene, false);
         assert!(!enabled(&world));
         // The cut's end (the host's forced request: a cut takes no other), then the GUI mode, then back to explore: on
         // throughout.
-        world.set_game_mode(0, true);
-        world.set_game_mode(3, false);
-        world.set_game_mode(0, false);
+        world.set_game_mode(GameMode::Explore, true);
+        world.set_game_mode(GameMode::Gui, false);
+        world.set_game_mode(GameMode::Explore, false);
         assert!(enabled(&world));
         // The main menu.
-        world.set_game_mode(8, false);
+        world.set_game_mode(GameMode::Pregame, false);
         assert!(!enabled(&world));
     }
 
@@ -315,17 +312,17 @@ mod tests {
     fn the_world_maps_travel_leaves_the_gui_mode() {
         let mut world = World::default();
         let enabled = |w: &World| w.interface.tutorials.enabled;
-        world.set_game_mode(1, false);
-        world.set_game_mode(0, false);
+        world.set_game_mode(GameMode::Combat, false);
+        world.set_game_mode(GameMode::Explore, false);
         world.enter_gui_mode(false);
         assert!(enabled(&world));
         // The travel's load, then the arrival's conversation, the map gone after the load, then explore.
-        world.set_game_mode(9, true);
+        world.set_game_mode(GameMode::Loading, true);
         assert!(!enabled(&world));
-        world.set_game_mode(4, true);
+        world.set_game_mode(GameMode::Dialog, true);
         world.leave_gui_mode();
         assert!(!enabled(&world));
-        world.set_game_mode(0, true);
+        world.set_game_mode(GameMode::Explore, true);
         assert!(enabled(&world));
         // The map closed with no travel: the GUI mode left for explore.
         world.enter_gui_mode(false);
@@ -347,10 +344,14 @@ mod tests {
     #[test]
     fn leaving_explore_into_loading_asks_the_controller() {
         let mut t = TutorialControl::default();
-        for (new, answer, on) in [(3, 0, true), (9, 3, true), (9, 0, false)] {
+        for (new, answer, on) in [
+            (GameMode::Gui, 0, true),
+            (GameMode::Loading, 3, true),
+            (GameMode::Loading, 0, false),
+        ] {
             t.enabled = true;
-            t.mode_changed_by(0, new, answer);
-            assert_eq!(t.enabled, on, "into {new}, answer {answer}");
+            t.mode_changed_by(GameMode::Explore, new, answer);
+            assert_eq!(t.enabled, on, "into {new:?}, answer {answer}");
         }
     }
 }

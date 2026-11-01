@@ -554,6 +554,7 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interface::GameMode;
 
     fn rows() -> Rows {
         let attribute = |link| Row {
@@ -778,12 +779,12 @@ mod tests {
                 ..Default::default()
             });
         }
-        w.set_game_mode(crate::world::GM_CUTSCENE, true);
+        w.set_game_mode(GameMode::Cutscene, true);
         super::regenerate(&mut Functions::new(&mut w), 6.0);
         let o = w.get(c).unwrap();
         assert_eq!(get(&rows, o, 7, CURRENT), 10.0);
         assert_eq!(o.effects[0].ends, Some(5.0));
-        w.set_game_mode(0, true);
+        w.set_game_mode(GameMode::Explore, true);
         super::regenerate(&mut Functions::new(&mut w), 3.0);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 14.0);
     }

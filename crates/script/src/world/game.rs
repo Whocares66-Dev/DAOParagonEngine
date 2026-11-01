@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::interface::GameMode;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -311,12 +312,12 @@ impl Functions<'_> {
             // from, so a script never sees FlyCam unless FlyCam followed FlyCam.
             529 => {
                 let ui = &self.world.interface;
-                let mode = if ui.game_mode == 6 {
+                let mode = if ui.game_mode == GameMode::FlyCam {
                     ui.previous_game_mode
                 } else {
                     ui.game_mode
                 };
-                m.push(Value::Int(mode));
+                m.push(Value::Int(mode as i32));
             }
             // GetGameDifficulty (0x00654CB0, DAOLib dev/script_commands/actionsys.md): the client options' difficulty,
             // which the host puts here (gui_options.rs); GAME_DIFFICULTY_NORMAL, 1, without one.

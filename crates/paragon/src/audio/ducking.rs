@@ -25,6 +25,7 @@ use crate::audio::mixer::{Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_script::GameMode;
 
 /// One `#duck:` order.
 #[derive(Clone, Debug, PartialEq)]
@@ -162,15 +163,20 @@ impl Plugin for DuckingPlugin {
 }
 
 /// The game modes' ducking events (0x005BD220's tables): which is on in which mode.
-fn engine_events(mode: i32, paused: bool, track: Option<&str>) -> Vec<&'static str> {
+fn engine_events(mode: GameMode, paused: bool, track: Option<&str>) -> Vec<&'static str> {
     let mut on = Vec::new();
-    if matches!(mode, 4 | 5) {
+    if mode.is_dialog_or_cutscene() {
         on.push("audio_categories/ducking/OnCutscene");
     }
-    if mode == 9 {
+    if mode == GameMode::Loading {
         on.push("audio_categories/ducking/OnGameloading");
     }
-    if paused && matches!(mode, 0 | 1 | 2 | 4 | 5) {
+    if paused
+        && matches!(
+            mode,
+            GameMode::Explore | GameMode::Combat | GameMode::Dead | GameMode::Dialog | GameMode::Cutscene
+        )
+    {
         on.push("audio_categories/ducking/OnGamePause");
     }
     // The track's names compared exactly (0x00AFEBD8, 0x00AFED3C).
@@ -284,15 +290,15 @@ mod tests {
     #[test]
     fn the_modes_choose_the_engine_events() {
         assert_eq!(
-            engine_events(4, false, None),
+            engine_events(GameMode::Dialog, false, None),
             vec!["audio_categories/ducking/OnCutscene"]
         );
-        assert!(engine_events(0, true, Some("main")).contains(&"audio_categories/ducking/OnGamePause"));
-        assert!(engine_events(3, true, None).is_empty());
+        assert!(engine_events(GameMode::Explore, true, Some("main")).contains(&"audio_categories/ducking/OnGamePause"));
+        assert!(engine_events(GameMode::Gui, true, None).is_empty());
         assert_eq!(
-            engine_events(1, false, Some("combat")),
+            engine_events(GameMode::Combat, false, Some("combat")),
             vec!["audio_categories/ducking/OnCombatMusic"]
         );
-        assert!(engine_events(0, false, Some("bhm_jowan_mage")).is_empty());
+        assert!(engine_events(GameMode::Explore, false, Some("bhm_jowan_mage")).is_empty());
     }
 }

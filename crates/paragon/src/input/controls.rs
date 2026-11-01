@@ -37,6 +37,7 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use paragon_script::GameMode;
 
 /// The mouse travel, in mickeys summed over x and y with their signs, that makes a held act button an orbit
 /// (`DelayCameraLookOffset`; latched past it either way, 0x007EDF31-0x007EDF43).
@@ -922,9 +923,6 @@ pub fn creature_kind(w: &paragon_script::World, target: u32, has_dialog: bool) -
     }
 }
 
-/// script.ldf's GM_COMBAT: 0x0070CAD0 gives no talk in it (`GameModeController::GetGameMode() == 1`).
-const GM_COMBAT: i32 = 1;
-
 /// Whether the primary click talks to a living creature that is not hostile: 0x0070CAD0's (ID 16224) answer 3 for an
 /// object of type 6, read by paragon-agent-2's helper (2026-10-23, #34). A corpse (kind 8, its body bag) and a hostile
 /// creature (kind 4, by its `IsHostile` at +0x4E8, here `hostile_to`) are taken ahead of this in `act_button`.
@@ -946,7 +944,8 @@ fn talks(world: &paragon_script::World, object: u32, has_dialog: bool) -> bool {
             .get(controlled)
             .is_some_and(|c| c.state.get("combat_state").copied().unwrap_or(0) == 0);
     }
-    has_dialog && world.interface.game_mode != GM_COMBAT
+    // 0x0070CAD0 gives no talk in combat (`GameModeController::GetGameMode() == 1`).
+    has_dialog && world.interface.game_mode != GameMode::Combat
 }
 
 /// The primary click's talk (0x00712830 case 3 → `Orders::Talk` 0x007F64C0, ID 21387, read 2026-10-23): the first
@@ -1211,7 +1210,7 @@ mod tests {
         assert!(talks(&w, friend, true));
         assert!(!talks(&w, friend, false));
         assert!(!talks(&w, hero, true));
-        w.interface.game_mode = GM_COMBAT;
+        w.interface.game_mode = GameMode::Combat;
         assert!(!talks(&w, friend, true));
     }
 

@@ -21,11 +21,6 @@ pub const DEFAULT_RANGE: f32 = 30.0;
 /// The hero's where the host gives it none: class 12, the player's.
 pub const HERO_RANGE: f32 = 35.0;
 
-/// script.ldf's `GM_EXPLORE` and `GM_COMBAT`: the game modes perception runs in (read: not in
-/// conversation, cutscenes, menus or loading).
-const GM_EXPLORE: i32 = 0;
-const GM_COMBAT: i32 = 1;
-
 /// How far one already perceived stays perceived, whatever the perception range, with no line of
 /// sight tested (read: `0x006A8D60` with its second argument 1).
 pub const KEEP_RANGE: f32 = 60.0;
@@ -453,7 +448,8 @@ pub fn perceive_with(
     // The milliseconds since the last update (the countdowns count in explore and combat only; a gap is one frame at most).
     let frame_ms = ((world.now - world.perceive_clock).clamp(0.0, 1.0) * 1000.0) as f32;
     world.perceive_clock = world.now;
-    if ![GM_EXPLORE, GM_COMBAT].contains(&world.interface.game_mode) {
+    // Perception runs in explore and combat alone (read: not in conversation, cutscenes, menus or loading).
+    if !world.interface.game_mode.is_explore_or_combat() {
         return;
     }
     let tracking = survival(world);
@@ -684,6 +680,7 @@ fn update(
 
 #[cfg(test)]
 mod tests {
+    use crate::interface::GameMode;
     use std::sync::Arc;
 
     use super::*;
@@ -769,11 +766,11 @@ mod tests {
         w.get_mut(me).unwrap().active = false;
         w.get_mut(foe).unwrap().position = [33.0, 0.0, 0.0];
         w.get_mut(hero).unwrap().area = area;
-        // In a conversation (GM_DIALOG, 4): nothing.
-        w.interface.game_mode = 4;
+        // In a conversation: nothing.
+        w.interface.game_mode = GameMode::Dialog;
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
-        w.interface.game_mode = GM_COMBAT;
+        w.interface.game_mode = GameMode::Combat;
         perceive(&mut w, SEE);
         assert_eq!(events(&mut w), [(hero, APPEAR, foe, vec![1, 0, 0, 0])]);
     }
@@ -785,13 +782,13 @@ mod tests {
         // already stand in sight of at the end of an opening cutscene (the Tower of Ishal's ogre,
         // #82) is announced when the game goes back to exploring, as the first sighting.
         let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
-        for mode in [9, 5] {
+        for mode in [GameMode::Loading, GameMode::Cutscene] {
             w.interface.game_mode = mode;
             perceive(&mut w, SEE);
             assert!(events(&mut w).is_empty());
             assert!(!perceives(&w, me, foe));
         }
-        w.interface.game_mode = GM_EXPLORE;
+        w.interface.game_mode = GameMode::Explore;
         perceive(&mut w, SEE);
         assert_eq!(events(&mut w).len(), 2);
         assert!(perceives(&w, me, foe) && perceives(&w, foe, me));

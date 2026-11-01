@@ -10,6 +10,7 @@
 pub(crate) mod chains;
 mod console;
 pub(crate) mod functions;
+mod game_mode;
 pub(crate) mod gui;
 pub(crate) mod levelup;
 pub(crate) mod quickbar;
@@ -19,6 +20,7 @@ pub(crate) mod worldmap;
 #[cfg(test)]
 mod tests;
 
+pub use game_mode::GameMode;
 use quickbar::Quickbar;
 use sound::SoundRequest;
 use std::collections::{HashMap, HashSet};
@@ -41,7 +43,7 @@ pub struct Popup {
 /// (`GameModeCutsceneData`: here the cut's name and LoadCutscene's replacements), which the take hands to the mode.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModeRequest {
-    pub mode: i32,
+    pub mode: GameMode,
     pub force: bool,
     pub cutscene: Option<(String, Vec<(String, u32)>)>,
 }
@@ -49,10 +51,10 @@ pub struct ModeRequest {
 /// What the interface and the game's meta functions keep, in the world.
 #[derive(Clone, Debug)]
 pub struct Interface {
-    /// `SetGameMode`'s `GM_*` (script.ldf), `GM_EXPLORE` (0) at first.
-    pub game_mode: i32,
-    /// The mode the last switch left (the mode controller's +0x88), GM_INVALID (-1) before any.
-    pub previous_game_mode: i32,
+    /// The current mode (`SetGameMode`'s), [`GameMode::Explore`] at first.
+    pub game_mode: GameMode,
+    /// The mode the last switch left (the mode controller's +0x88), [`GameMode::Invalid`] before any.
+    pub previous_game_mode: GameMode,
     /// The movies a script queued (PlayMovie), in order, which the host plays and takes.
     pub movies: Vec<String>,
     /// `SetTrainingMode`'s mode, 0 for off.
@@ -163,7 +165,7 @@ pub struct Interface {
     pub tutorials: crate::tutorials::TutorialControl,
     /// The standing base mode: the last request for Explore, Combat, Dead, FlyCam or Fixed, which the controller's base slot
     /// (+0x8C) keeps and does not clear when taken (DAOLib dev/TURN_BASED.md). `GameModeGUI`'s leave goes back to it.
-    pub base_mode: i32,
+    pub base_mode: GameMode,
     /// The controller's stack of requests (+0x9C), first in first out (0x00641220 inserts at the front, the take reads the
     /// back, 0x00640AB0/0x00640D0F): a stack mode's request and its force, waiting while the current mode takes none (a
     /// script's cutscene: `World::set_game_mode`). Taken before the base slot when the mode is left.
@@ -188,9 +190,6 @@ pub struct Interface {
     pub pregame_scene: i32,
 }
 
-/// GM_LOADING, script.ldf's loading mode.
-const GM_LOADING: i32 = 9;
-
 /// Whether the game mode controller lets a save be made now (0x006CB740, DAOLib dev/script_commands/players.md "The slot
 /// and the gates"): not while a switch to loading (9) is queued (an area transition asked for and not yet begun), nor in
 /// the loading mode's state 2 (a saved game's load) or 3 (saving). Every other mode lets it, combat, a conversation, a
@@ -198,14 +197,14 @@ const GM_LOADING: i32 = 9;
 /// and quick saves only).
 pub fn may_autosave(world: &crate::world::World) -> bool {
     world.area_transition.is_none()
-        && !(world.interface.game_mode == GM_LOADING && matches!(world.interface.loading_kind, 2 | 3))
+        && !(world.interface.game_mode == GameMode::Loading && matches!(world.interface.loading_kind, 2 | 3))
 }
 
 impl Default for Interface {
     fn default() -> Self {
         Self {
-            game_mode: 0,
-            previous_game_mode: -1,
+            game_mode: GameMode::Explore,
+            previous_game_mode: GameMode::Invalid,
             movies: Vec::new(),
             training_mode: 0,
             story_plot: String::new(),
@@ -247,7 +246,7 @@ impl Default for Interface {
             approval_notices: Vec::new(),
             items_alert: false,
             tutorials: Default::default(),
-            base_mode: 0,
+            base_mode: GameMode::Explore,
             mode_requests: Default::default(),
             gui_was_paused: false,
             autosave_asked: false,

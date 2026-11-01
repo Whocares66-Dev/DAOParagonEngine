@@ -45,7 +45,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
         world.0.interface.store = None;
         return;
     }
-    if matches!(t.game_mode, 4 | 5) || t.popup {
+    if t.game_mode.is_dialog_or_cutscene() || t.popup {
         return;
     }
     t.screen = Screen::Store;

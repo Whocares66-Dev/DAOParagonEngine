@@ -67,6 +67,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::interface::GameMode;
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -527,7 +528,7 @@ impl World {
     /// which has none for it, and then to the current mode (+0x74). In any other mode (no full-screen screen up: explore, combat,
     /// a load, a cutscene) the message is dropped: no travel begins and nothing is set. False then.
     pub fn world_map_travel(&mut self, source_area: &str, index: usize) -> bool {
-        if self.interface.game_mode != crate::tutorials::GM_GUI {
+        if self.interface.game_mode != GameMode::Gui {
             return false;
         }
         let wm = &self.interface.world_map;
@@ -1044,7 +1045,7 @@ mod tests {
     #[test]
     fn a_click_names_the_source_by_area_string_and_the_destination_by_index() {
         let (mut w, map, camp, lothering) = world();
-        w.interface.game_mode = crate::tutorials::GM_GUI;
+        w.interface.game_mode = GameMode::Gui;
         w.interface.world_map.primary = map;
         // The player's pin is not the source: the string names it (here the pin of the other area).
         w.interface.world_map.maps.get_mut(&map).unwrap().player = lothering;
@@ -1083,15 +1084,15 @@ mod tests {
             .position(|p| *p == lothering)
             .unwrap();
         // Explore (no screen up): GameModeGUI alone has a handler; nothing begins, nothing is set.
-        w.interface.game_mode = 0;
+        w.interface.game_mode = GameMode::Explore;
         assert!(!w.world_map_travel("camp", index));
         assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
         assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID);
         // A load (9): the same.
-        w.interface.game_mode = 9;
+        w.interface.game_mode = GameMode::Loading;
         assert!(!w.world_map_travel("camp", index));
         assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
-        w.interface.game_mode = crate::tutorials::GM_GUI;
+        w.interface.game_mode = GameMode::Gui;
         assert!(w.world_map_travel("camp", index));
         assert!(w.take_due_events_for_test().iter().any(|e| e.kind == BEGIN_TRAVEL));
     }

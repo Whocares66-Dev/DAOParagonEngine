@@ -597,8 +597,8 @@ pub struct Tree {
     pub chargen_creature: Option<Member>,
     /// The module's name (module +0x230), which `GetCurrentModuleName` answers (gui.rs).
     pub module_name: String,
-    /// `GameModeController.CurrentGameMode`: the game's `GM_*` (0 explore, 4 conversation, 5 cutscene).
-    pub game_mode: i32,
+    /// `GameModeController.CurrentGameMode`: the game's mode, which the movies read as its `GM_*` number.
+    pub game_mode: paragon_script::GameMode,
     /// The loading screen (loadscreen.rs): its scene is up, `GUILoading.LoadingText`, the area is ready (the movie plays its
     /// Outro) and the movie's outro has ended.
     pub loading_up: bool,
@@ -1056,7 +1056,7 @@ impl Tree {
             "GUICharacterRecord" if rest == ["GameCompletionPercentage"] => Some("0".into()),
             "SelectedChar" => self.member(self.selected, rest),
             "GameModeController" => match rest {
-                ["CurrentGameMode"] => Some(self.game_mode.to_string()),
+                ["CurrentGameMode"] => Some((self.game_mode as i32).to_string()),
                 _ => None,
             },
             "GUIInventory" => match rest {

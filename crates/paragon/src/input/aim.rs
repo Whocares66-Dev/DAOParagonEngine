@@ -87,10 +87,6 @@ const TARGET_PARTY_HOSTILE: i32 = 0x80;
 /// `UseType` 2: a mode, switched on and off.
 const USE_MODE: i32 = 2;
 
-/// GM_EXPLORE and GM_COMBAT, the modes the aim lives in (0x00711480 ends it on leaving them for any other).
-const GM_EXPLORE: i32 = 0;
-const GM_COMBAT: i32 = 1;
-
 /// The mark's rows (`AimRingEffect` 0x0070AB20).
 const RING_CIRCLE: i64 = 30017;
 const RING_CONE: i64 = 30018;
@@ -373,7 +369,8 @@ fn end_checks(
     let Some(aim) = targeting.aim.as_ref() else { return };
     let w = &world.0;
     let data = InstallData::new(&install.0, talks.as_deref());
-    let ends = !matches!(w.interface.game_mode, GM_EXPLORE | GM_COMBAT)
+    // The aim lives in explore and combat: 0x00711480 ends it on leaving them for any other.
+    let ends = !w.interface.game_mode.is_explore_or_combat()
         || paragon_script::controlled(w) != aim.caster
         || w.get(aim.caster).is_none()
         || paragon_script::usable(w, Some(&data), aim.caster, aim.ability).is_err();

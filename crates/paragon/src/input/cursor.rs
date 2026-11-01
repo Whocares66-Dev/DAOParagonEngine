@@ -123,10 +123,6 @@ const NAMES: [&str; 69] = [
 /// The interface's own cursor (`GUISystem` +0x104, "standard" from its constructor, 0x00524379).
 const STANDARD: &str = "standard";
 
-/// GM_EXPLORE and GM_COMBAT, whose mode chooses the cursor (0x0070F600, `GameModeCombat` inheriting it).
-const GM_EXPLORE: i32 = 0;
-const GM_COMBAT: i32 = 1;
-
 /// HIDDEN_ROGUE: the ability 0x006A8860 asks for (0xFB4) before a lock may be picked.
 const HIDDEN_ROGUE: i32 = 4020;
 /// The lock level under which it may be picked (0x006A8860: +0x5E0 < 10000).
@@ -281,7 +277,8 @@ fn choose(
     targeting: Res<crate::input::aim::AbilityTargeting>,
 ) {
     let w = &world.0;
-    let name = if !matches!(w.interface.game_mode, GM_EXPLORE | GM_COMBAT) {
+    // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
+    let name = if !w.interface.game_mode.is_explore_or_combat() {
         STANDARD.to_owned()
     } else if mouse.pressed(MouseButton::Middle) && camera.as_ref().is_some_and(|c| c.on && c.tactical()) {
         if camera.as_ref().is_some_and(|c| c.grabbing()) {
