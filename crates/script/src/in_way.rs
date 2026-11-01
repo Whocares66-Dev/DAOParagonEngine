@@ -14,7 +14,7 @@
 //!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]).
 
 use crate::commands::{CommandData, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION, WAIT};
-use crate::functions::Functions;
+use crate::vm::functions::Functions;
 use crate::world::{ObjectType, World};
 
 /// The farthest the probe goes toward the next waypoint (the float 0x00C0F69C, 0x007A3869).
@@ -104,7 +104,7 @@ pub enum Verdict {
 
 /// A creature's stamp radius, what 0x0073F230 reads at `[[c+0xA40]+0x10]+4`: max(0.6 x PerSpace, 0.1) (0x00A62730).
 fn radius(f: &Functions<'_>, o: u32) -> f32 {
-    (0.6 * crate::attack::per_space(f, o)).max(0.1)
+    (0.6 * crate::combat::attack::per_space(f, o)).max(0.1)
 }
 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -209,7 +209,7 @@ pub fn near(f: &Functions<'_>, mover: u32, at: [f32; 3], view: &dyn Fn(&World, u
     if !view(f.world, mover, mover) {
         return Vec::new();
     }
-    let reach = crate::attack::per_space(f, mover) + NEAR_PAD;
+    let reach = crate::combat::attack::per_space(f, mover) + NEAR_PAD;
     f.world
         .ids()
         .into_iter()
@@ -220,7 +220,10 @@ pub fn near(f: &Functions<'_>, mover: u32, at: [f32; 3], view: &dyn Fn(&World, u
                 || o.area != area
                 || !o.active
                 || f.world.creature_dead(id)
-                || o.locals.ints.get(crate::effects::SPAWN_DEAD).is_some_and(|d| *d >= 1)
+                || o.locals
+                    .ints
+                    .get(crate::effects::death::SPAWN_DEAD)
+                    .is_some_and(|d| *d >= 1)
                 || !view(f.world, mover, id)
             {
                 return None;
@@ -245,7 +248,7 @@ fn ghost(world: &World, o: u32) -> bool {
 fn bump_level(f: &Functions<'_>, o: u32) -> i32 {
     let appearance = f.world.get(o).map_or(0, |o| o.appearance);
     f.data
-        .and_then(|d| d.m2da_int(crate::attack::TABLE_APPEARANCE, "BumpLevel", appearance, ""))
+        .and_then(|d| d.m2da_int(crate::combat::attack::TABLE_APPEARANCE, "BumpLevel", appearance, ""))
         .unwrap_or(0)
 }
 
@@ -294,9 +297,9 @@ fn push(
     };
     let p = add(at, scale(line, t));
     let away = normalized(add(normalized(sub(there, p)), normalized(sub(there, at))));
-    let spaces = crate::attack::per_space(f, mover) + crate::attack::per_space(f, b);
+    let spaces = crate::combat::attack::per_space(f, mover) + crate::combat::attack::per_space(f, b);
     let spot = add(p, scale(away, spaces));
-    let reach = PUSH_REACH * crate::attack::per_space(f, b);
+    let reach = PUSH_REACH * crate::combat::attack::per_space(f, b);
     let probe_b = f.safe_probe(b, false);
     let Some(Some(found)) = f.data.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
         return false;
@@ -305,7 +308,7 @@ fn push(
     (flags[FLAG_RUN], flags[FLAG_PUSHED]) = (true, true);
     // Player-issued without flag 6: the event raised here, as `queue_command_front` raises it for FLAG_PLAYER alone.
     f.world.player_command_added(b, MOVE_TO_LOCATION);
-    crate::commands::queue_command_front(
+    crate::commands::queue::queue_command_front(
         f.world,
         b,
         CommandData {
@@ -381,7 +384,9 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
             Blocked::Repath
         } else if b == controlled {
             wait(world)
-        } else if crate::follow::slot_raw(world, mover, controlled) < crate::follow::slot_raw(world, b, controlled) {
+        } else if crate::party::follow::slot_raw(world, mover, controlled)
+            < crate::party::follow::slot_raw(world, b, controlled)
+        {
             Blocked::Repath
         } else {
             wait(world)
@@ -610,11 +615,12 @@ mod tests {
         react(&mut world, &mut blocked, one, &[hero]);
         assert!(matches!(blocked, Blocked::Waiting(_)));
         // The lower slot searches again, the higher waits.
-        let (low, high) = if crate::follow::slot_raw(&world, one, hero) < crate::follow::slot_raw(&world, two, hero) {
-            (one, two)
-        } else {
-            (two, one)
-        };
+        let (low, high) =
+            if crate::party::follow::slot_raw(&world, one, hero) < crate::party::follow::slot_raw(&world, two, hero) {
+                (one, two)
+            } else {
+                (two, one)
+            };
         let mut blocked = Blocked::Clear;
         react(&mut world, &mut blocked, low, &[high]);
         assert_eq!(blocked, Blocked::Repath);
@@ -627,7 +633,7 @@ mod tests {
     /// for, the reach noted.
     struct Tables(std::cell::Cell<f32>);
 
-    impl crate::game::Data for Tables {
+    impl crate::world::game::Data for Tables {
         fn m2da_int(&self, _: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             (column == "BumpLevel").then_some(if row == 2 { 120 } else { 100 })
         }
@@ -730,7 +736,7 @@ mod tests {
             .unwrap()
             .locals
             .ints
-            .insert(crate::effects::SPAWN_DEAD.into(), 1);
+            .insert(crate::effects::death::SPAWN_DEAD.into(), 1);
         let hidden = creature(&mut world, [-0.5, 0.0, 0.0]);
         let f = Functions::new(&mut world);
         // Within PerSpace (0.35 without data) + 1.0, inclusive of 1.0 here; not the far one, the placed-dead one or one

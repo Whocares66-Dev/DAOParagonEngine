@@ -1,0 +1,501 @@
+//! Script functions of the game's state (dev/plan.md, workstream 3): the hero and the party, the
+//! plot flags, a creature's properties and death, the data tables, the game mode, and logging.
+//! Taken in the census's order (the scripts calling each, most first) as the spawn path reaches
+//! them.
+
+use std::sync::Arc;
+
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::value::{OBJECT_INVALID, Value};
+use crate::world::ObjectType;
+
+/// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
+/// (with a table file's name for one of a group), its column and its row's id.
+pub trait Data {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32>;
+    /// A plot by its GUID or its resref (core's plot::PlotOf over its plt_<resref>.plo); none
+    /// where the host has no plots or no such plot.
+    fn plot(&self, _plot: &str) -> Option<std::sync::Arc<crate::world::plots::PlotData>> {
+        None
+    }
+    /// The add-ins' list scripts table, as the engine builds it from every `PRCSCR_*.gda` (`M2DA::M2DA(L"PRCSCR_")`,
+    /// 0x006FBA00): each row the game takes, (ID, AreaListName, Script), in the order of the merged table's one row
+    /// vector, by ID (DAOLib dev/FILES.md, "One merged object per table"). Empty where the host has none.
+    fn list_scripts(&self) -> Vec<(i32, String, String)> {
+        Vec::new()
+    }
+    /// Whether the module has an area of this tag (an `.are` of the install); none where the host cannot say.
+    fn area_known(&self, _tag: &str) -> Option<bool> {
+        None
+    }
+    /// A placeable's state controller row for a state (placeable_types' StateController table, by
+    /// the placeable's appearance): Action0, Success0, Success0a, Action1, Success1, Success1a,
+    /// BlockVis.
+    fn placeable_state(&self, _appearance: i32, _state: i32) -> Option<[i32; 7]> {
+        None
+    }
+    /// An appearance's `DecayBehaviour` (apr_base's column, 0x006A3A80); none where the host has no such table.
+    fn decay_behaviour(&self, _appearance: i32) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
+    /// The length in seconds of the clip an animation row plays in a creature's own tree (the exe's 0x00A5F7A0, via
+    /// the animation tree of the appearance and gender: `Index::anim_clip`); none where the host has none.
+    fn animation_length(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
+    /// The ground under a point of the area shown (the engine's GroundHeight, 0x00685430: a ray down
+    /// from z + 3.0 m, the input z where nothing is met); none where the host has no collision.
+    /// Objects made by CreateObject, and the point GetSafeLocation or a safe SetPosition finds, are
+    /// put on it.
+    /// `CCArea::LineOfSight` (0x0067C3F0) over the area shown, between two points as given (the callers add the
+    /// eye height): whether the closest hit under mask 0x24 lets sight through (none: yes; the level: no; a
+    /// placeable: unless it blocks sight). None where the host has no collision.
+    fn line_of_sight(&self, _from: [f32; 3], _to: [f32; 3]) -> Option<bool> {
+        None
+    }
+    /// The attack's sight test (`Combat::LineOfSight`, 0x0067C750 over 0x0067C610 and 0x0067C3F0): the closest hit under mask 0x24
+    /// between two points as given (the ends already raised, see `attack_sight_ends`) blocks, unless it is a placeable that is
+    /// the `ignore` object or does not block sight (doors and base type 8, 0x0067A670), or lies within 0.1 m of `feet` (the
+    /// target's unraised place). None where the host has no collision.
+    fn attack_line_of_sight(&self, _from: [f32; 3], _to: [f32; 3], _ignore: u32, _feet: [f32; 3]) -> Option<bool> {
+        None
+    }
+    /// The rooms' part of `CCCreature::CanPerceive` (0x006A2BB0) as `TriggerPerception` (0x0065A7B0) asks it: the
+    /// first creature has a room (its +0x150 found by 0x0067B430) and the second stands in a room that room sees
+    /// (0x00A285D0 on the second's +0x41C: 0x0067A3C0, its own bits against the first room's visible mask), the
+    /// perception update's area query's test (`perception::perceive_with`'s `view`). None where the host has no rooms
+    /// (the test is then passed).
+    fn room_views(&self, _world: &crate::World, _a: u32, _b: u32) -> Option<bool> {
+        None
+    }
+    fn ground_height(&self, _at: [f32; 3]) -> Option<f32> {
+        None
+    }
+    /// Whether a creature's capsule at `feet` overlaps a shape of the area's collision under the snap's mask (0x006B1600,
+    /// `OverlapCapsule` 0x0082EC20; see `placement.rs`): vertical, of `radius`, a cylinder `height` long, its centre `above`
+    /// the feet. None where the host has no collision.
+    fn capsule_overlaps(&self, _feet: [f32; 3], _radius: f32, _height: f32, _above: f32) -> Option<bool> {
+        None
+    }
+    /// The snap's overlap between two creatures' controllers (0x006B1600, mask includes 0x10).
+    /// A physics host supplies its geometry backend; none uses the script world's standalone reference test.
+    fn controllers_overlap(&self, _a: crate::Placed, _b: crate::Placed) -> Option<bool> {
+        None
+    }
+    /// The snap's search: for a moving creature (`toward` a direction on the ground) NearestFree (0x0073E7F0, at 0x006B18A9),
+    /// else GetSafeLocation (0x0073E370 with the reachable flag 0, at 0x006B18E0): the first safe point within `max_radius`
+    /// of `at`, on the ground; the outer None where the host has no walk grid, the inner None where nothing is found.
+    fn snap_location(
+        &self,
+        _at: [f32; 3],
+        _max_radius: f32,
+        _toward: Option<[f32; 2]>,
+        _probe: &crate::SafeProbe,
+    ) -> Option<Option<[f32; 3]>> {
+        None
+    }
+    /// Whether an add-in (its UID, any case) is installed, enabled in AddIns.xml and wholly readable, the
+    /// host's install answering (core's `Index::Whole`, DAOLib #211). False where the host has no install.
+    fn addin_whole(&self, _uid: &str) -> bool {
+        false
+    }
+    /// GetSafeLocation (0x0073E370) for a creature placed at run time (a safe SetPosition): the first
+    /// safe point within `max_radius` of `at`, reachable from it, on the ground. `None` where the host
+    /// has no walk grid to search (the point is then taken as given, on the ground); `Some(None)`
+    /// where it searched and found nothing (the engine then leaves the creature where it is).
+    fn safe_location(&self, _at: [f32; 3], _max_radius: f32, _probe: &crate::SafeProbe) -> Option<Option<[f32; 3]>> {
+        None
+    }
+    /// A string of the talk table by its id (`GetStringByStringId`); none where there is no
+    /// talk table or no such string.
+    fn string(&self, _id: i32) -> Option<String> {
+        None
+    }
+    /// How many rows a table has (`GetM2DARows`).
+    fn m2da_rows(&self, _table: i32, _file: &str) -> Option<i32> {
+        None
+    }
+    /// The ID of a table's row by its index from 0 (`GetM2DARowIdFromRowIndex`).
+    fn m2da_row_id(&self, _table: i32, _index: i32, _file: &str) -> Option<i32> {
+        None
+    }
+    /// An int cell by its column's hashed name (`GetHashedM2DAInt`; the hash as the scripts'
+    /// constants give it, e.g. ai_main_h_2's HASH_USECHANCE for "UseChance").
+    fn m2da_int_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<i32> {
+        None
+    }
+    /// How many columns a table has, its ID column too (`GetM2DAColumns`).
+    fn m2da_columns(&self, _table: i32) -> Option<i32> {
+        None
+    }
+    /// A string of the talk table in a gender's variant (`GetTlkTableString`'s `GENDER_*`); none
+    /// where the talk table has no such variant, the string then being `string`'s.
+    fn string_of_gender(&self, _id: i32, _gender: i32) -> Option<String> {
+        None
+    }
+    /// An item template (`<resref>.uti`) as an item is made from it (items.rs); none where there
+    /// is no such template.
+    fn item_template(&self, _resref: &str) -> Option<crate::items::ItemTemplate> {
+        None
+    }
+    /// A store template (`<resref>.utm`, store.rs): its values and its stock; none where there is no such template.
+    fn store_template(&self, _resref: &str) -> Option<crate::store::StoreTemplate> {
+        None
+    }
+    /// A creature template's items (`<resref>.utc`'s Equip_ItemList and ItemList, items.rs); none
+    /// where there is no such template.
+    fn creature_items(&self, _resref: &str) -> Option<crate::items::TemplateItems> {
+        None
+    }
+    /// A placeable template's items (`<resref>.utp`'s ItemList, items.rs); none where there is
+    /// no such template or it holds none.
+    fn placeable_items(&self, _resref: &str) -> Vec<crate::items::TemplateItem> {
+        Vec::new()
+    }
+    /// A creature's or placeable's template (`<resref>.utc`, `<resref>.utp`, its extension given)
+    /// as `CreateObject` reads it, as an area's spawn reads a placed one; none where there is no
+    /// such template.
+    fn object_template(&self, _resref: &str) -> Option<ObjectTemplate> {
+        None
+    }
+}
+
+/// What an object takes of its template when it is made (`CreateObject`; an area's spawn reads
+/// the same fields of a placed one): its tag, its EventScript, its VarTable, its state (GroupId,
+/// TeamId, Rank, Plot, Immortal, ... as creature.rs keys them), its abilities (TalentList,
+/// SpellList, SkillList), its perception range (ranges.gda's PrimaryRange at its PerceptionClass),
+/// its appearance (apr_base's row, a creature's) and its conversation.
+#[derive(Clone, Debug, Default)]
+pub struct ObjectTemplate {
+    pub tag: String,
+    pub script: String,
+    pub locals: crate::world::Locals,
+    pub state: Vec<(&'static str, i32)>,
+    pub abilities: Vec<i32>,
+    pub perception_range: Option<f32>,
+    pub appearance: i32,
+    /// Its DialogResRef; empty for none.
+    pub dialog: String,
+    /// A creature's SoundSet (`creature::load_sound_set`); empty for none.
+    pub sound_set: String,
+}
+
+/// Functions whose systems Paragon does not have yet (sound, ...), by number and argument
+/// count: they take their arguments and do nothing, and return nothing.
+const NOTHING_YET: &[(u16, u8)] = &[];
+
+impl Functions<'_> {
+    /// A game-state function by its number (one `arity` lists).
+    pub(crate) fn game_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
+            for _ in 0..args {
+                m.pop()?;
+            }
+            return Ok(());
+        }
+        match command {
+            502 => m.push(Value::Object(self.world.hero())),
+            // SetCreaturesGlobalMaxTimeBeforeDecay (0x00665630): the engine's global, stored as given (decay.rs).
+            702 => self.world.decay.total_ms = f64::from(m.pop_int()?),
+            // #34: GetPartyLeader: the leader (+0x1E8), apart from control (party.rs).
+            624 => m.push(Value::Object(crate::party::leader(self.world))),
+            150 => {
+                // GetAppearanceType (0x0065D6D0, DAOLib dev/script_commands/bio_appearance.md): a
+                // creature's apr_base row, a placeable's placeable_types row, each a u16; -1 for
+                // anything else and no object.
+                let o = m.pop_object()?;
+                let v = self.world.get(o).map_or(-1, |o| match o.kind {
+                    ObjectType::Creature | ObjectType::Placeable => o.appearance & 0xFFFF,
+                    _ => -1,
+                });
+                m.push(Value::Int(v));
+            }
+            275 => {
+                // The object's name: as `SetName` gave it, else its tag until names are read
+                // from the talk table.
+                let o = m.pop_object()?;
+                m.push(Value::String(Arc::from(
+                    self.world
+                        .get(o)
+                        .map(|o| o.strings.get("name").unwrap_or(&o.tag).clone())
+                        .unwrap_or_default(),
+                )));
+            }
+            500 => {
+                // IsHero (0x00660A20, DAOLib dev/script_commands/players.md): the creature's CharType is 1.
+                let o = m.pop_object()?;
+                m.push(Value::Int(self.world.is_hero(o).into()));
+            }
+            129 => {
+                // A member of the player's party, the hero too (core_h's IsPartyMember is this):
+                // party.rs.
+                let o = m.pop_object()?;
+                m.push(Value::Int(crate::party::in_party(self.world, o).into()));
+            }
+            399 => {
+                // As SetFollowerState set it; FOLLOWER_STATE_INVALID until then, but for the hero,
+                // FOLLOWER_STATE_ACTIVE (1): read, chargen's end (0x0069DF10) creates the hero and calls
+                // SetFollowerState(hero, 1) (0x0063B9A0 at 0x0069E015; DAOLib dev/PARTY.md:581 and :645). sys_rewards_h's
+                // RewardXP gives XP only to a creature whose state is not INVALID ("is party member"), and
+                // the hero gets its XP in the game.
+                let o = m.pop_object()?;
+                let state = self.world.get(o).and_then(|o| o.state.get("follower_state")).copied();
+                let hero = o == self.world.hero() && o != OBJECT_INVALID;
+                m.push(Value::Int(state.unwrap_or(if hero { 1 } else { 0 })));
+            }
+            83 => {
+                m.pop_object()?;
+                m.push(Value::Object(self.world.party()));
+            }
+            504 => {
+                // The player's party (party.rs), whichever creature is asked about.
+                m.pop_object()?;
+                let party = crate::party::members(self.world)
+                    .into_iter()
+                    .map(Value::Object)
+                    .collect();
+                m.push(Value::Array(0x43, party));
+            }
+            // GetPartyPoolList: the party and every follower in its pool (party.rs).
+            395 => {
+                let pool = crate::party::pool(self.world).into_iter().map(Value::Object).collect();
+                m.push(Value::Array(0x43, pool));
+            }
+            149 => {
+                let v = m.pop()?;
+                let s = match v {
+                    Value::Int(i) => i.to_string(),
+                    Value::Float(f) => format!("{f:.9}"),
+                    Value::String(s) | Value::Resource(s) => s.to_string(),
+                    Value::Object(o) => format!("{o:x}"),
+                    other => format!("{other:?}"),
+                };
+                m.push(Value::String(Arc::from(s)));
+            }
+            143 => {
+                let channel = m.pop_int()?;
+                let entry = m.pop_string()?;
+                m.pop_object()?;
+                self.log.push(format!("[{channel}] {entry}"));
+            }
+            81 => {
+                // DEBUG_PrintToScreen: to the log.
+                let text = m.pop_string()?;
+                m.pop_int()?;
+                m.pop_float()?;
+                self.log.push(format!("screen: {text}"));
+            }
+            674 => {
+                let s = m.pop_string()?;
+                self.log.push(format!("warning: {s}"));
+            }
+            104 => {
+                let s = m.pop_string()?;
+                m.push(Value::Int(s.is_empty().into()));
+            }
+            175 => {
+                // SendGameEventRunDatabase: the game's telemetry, nothing to play.
+                for _ in 0..8 {
+                    m.pop()?;
+                }
+            }
+            708 => match m.pop()? {
+                Value::Array(_, elements) => m.push(Value::Int(elements.len() as i32)),
+                v => return Err(format!("an array wanted, {v:?} found")),
+            },
+            // GetGameMode (0x0065E490, DAOLib dev/script_commands/game_modes.md): the mode as the
+            // last switch set it, GM_EXPLORE at first; in GM_FLYCAM (6) the mode it was switched
+            // from, so a script never sees FlyCam unless FlyCam followed FlyCam.
+            529 => {
+                let ui = &self.world.interface;
+                let mode = if ui.game_mode == 6 {
+                    ui.previous_game_mode
+                } else {
+                    ui.game_mode
+                };
+                m.push(Value::Int(mode));
+            }
+            // GetGameDifficulty (0x00654CB0, DAOLib dev/script_commands/actionsys.md): the client options' difficulty,
+            // which the host puts here (gui_options.rs); GAME_DIFFICULTY_NORMAL, 1, without one.
+            15 => m.push(Value::Int(self.world.interface.game_difficulty)),
+            719 => {
+                // GetCreatureGoreLevel (0x0065D5D0, bio_appearance.md): a creature's gore (its
+                // appearance's +0x180); 0.0 for anything else. The exe answers 0.0 when the gore option is off:
+                // the option is `ShowGore`, the client options' byte at +0x88 (`[0x00C32938]+0x88` read by
+                // 0x00838210; registered with the id 0x4F7C9 just before `ShowTutorials`, +0x98: [I], strong;
+                // bio_appearance.md). That 0.0 is not made: there are no options yet.
+                let o = m.pop_object()?;
+                let v = self
+                    .world
+                    .get(o)
+                    .filter(|o| o.kind == ObjectType::Creature)
+                    .map_or(0.0, |o| o.gore);
+                m.push(Value::Float(v));
+            }
+            720 => {
+                // SetCreatureGoreLevel (0x0065D650, bio_appearance.md): on a creature, within 0
+                // and 1 (a NaN passes the exe's compares, and Rust's clamp, as it is); the model's
+                // blood is the host's to draw from it.
+                let o = m.pop_object()?;
+                let g = m.pop_float()?;
+                if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
+                    o.gore = g.clamp(0.0, 1.0);
+                }
+            }
+            // GetLowResTimer: the game's clock in milliseconds.
+            176 => m.push(Value::Int((self.world.now * 1000.0) as i32)),
+            237 => {
+                let o = m.pop_object()?;
+                // IsDead (0x0065A3A0 -> 0x00695300): the slot +0x120's health, GetHealth's, at or
+                // below 0; an invalid object, 0. There is no dead flag.
+                self.property_rows();
+                m.push(Value::Int(self.world.is_dead(o).into()));
+            }
+            742 => {
+                // GetPlotResRef: the plot's resref; "" for a plot not known (wrappers_h then
+                // names it by what it was given).
+                let plot = m.pop_string()?;
+                let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default();
+                m.push(Value::String(Arc::from(resref)));
+            }
+            665 => {
+                // GetPlotEntryName: the plot's name, its id in the talk table; -1 for none.
+                let plot = m.pop_string()?;
+                let name = self.plot(&plot).map_or(-1, |p| p.name as i32);
+                m.push(Value::Int(name));
+            }
+            743 => {
+                // GetPlotFlagName: the flag's constant as the plot names it; "" for none.
+                let plot = m.pop_string()?;
+                let flag = m.pop_int()?;
+                let name = self
+                    .plot(&plot)
+                    .and_then(|p| p.flag(flag).map(|f| f.name.clone()))
+                    .unwrap_or_default();
+                m.push(Value::String(Arc::from(name)));
+            }
+            660 => {
+                // GetPartyPlotFlag(oParty, strPlot, nFlag, nCallScript): there is one party.
+                let owner = m.pop_object()?;
+                let plot = m.pop_string()?;
+                let flag = m.pop_int()?;
+                let call_script = m.pop_int()? != 0;
+                let set = self.plot_flag(&plot, flag, owner, call_script);
+                m.push(Value::Int(set.into()));
+            }
+            661 => {
+                // SetPartyPlotFlag (0x0065FB90, DAOLib dev/script_commands/plotman.md): oParty is
+                // not read while there is a party (there always is here); the plot event's object
+                // 0 is the calling script's OBJECT_SELF; any non-zero value is TRUE. A plot the
+                // party's plot manager doesn't know: nothing.
+                m.pop_object()?;
+                let plot = m.pop_string()?;
+                let flag = m.pop_int()?;
+                let value = m.pop_int()? != 0;
+                let call_script = m.pop_int()? != 0;
+                if self.plot(&plot).is_some() {
+                    self.set_plot_flag(&plot, flag, value, m.caller, call_script);
+                }
+            }
+            738 => {
+                let o = m.pop_object()?;
+                let property = m.pop_int()?;
+                let kind = m.pop_int()?;
+                // As the engine answers it, the total worked out (properties.rs).
+                let v = self.property(o, property, kind).unwrap_or(0.0);
+                m.push(Value::Float(v));
+            }
+            739 => {
+                // GetCreaturePropertyType (0x0066D120, DAOLib dev/script_commands/stats.md): the
+                // class of the property object the creature's store built from properties.gda's
+                // Type (PROPERTY_TYPE_*: attribute 1, simple 2, depletable 3; no row is derived);
+                // 0 for anything not a creature or a property the store has not (properties.rs's
+                // rows; none with no tables at hand).
+                let o = m.pop_object()?;
+                let property = m.pop_int()?;
+                let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+                let rows = self.property_rows();
+                let v = match rows.get(&property).map(|r| r.kind) {
+                    Some(_) if !creature => 0,
+                    Some(crate::world::properties::Kind::Attribute) => 1,
+                    Some(crate::world::properties::Kind::Simple) => 2,
+                    Some(crate::world::properties::Kind::Depletable) => 3,
+                    None => 0,
+                };
+                m.push(Value::Int(v));
+            }
+            740 => {
+                let o = m.pop_object()?;
+                let property = m.pop_int()?;
+                let value = m.pop_float()?;
+                let kind = m.pop_int()?;
+                self.set_property(o, property, kind, value);
+            }
+            9 | 13 | 138 | 667 => {
+                let table = m.pop_int()?;
+                let column = m.pop_string()?;
+                let row = m.pop_int()?;
+                let file = m.pop_string()?;
+                let data = self.data.ok_or("GetM2DA with no data tables")?;
+                m.push(match command {
+                    667 => Value::Int(data.m2da_int(table, &column, row, &file).unwrap_or(0)),
+                    138 => Value::Float(data.m2da_float(table, &column, row, &file).unwrap_or(0.0)),
+                    13 => Value::Resource(Arc::from(
+                        data.m2da_string(table, &column, row, &file).unwrap_or_default(),
+                    )),
+                    _ => Value::String(Arc::from(
+                        data.m2da_string(table, &column, row, &file).unwrap_or_default(),
+                    )),
+                });
+            }
+            // GetM2DAColumns: 0 where the table is not there.
+            12 => {
+                let table = m.pop_int()?;
+                let columns = self.data.and_then(|d| d.m2da_columns(table));
+                m.push(Value::Int(columns.unwrap_or(0)));
+            }
+            // GetTlkTableString: the gender's variant, else the string; empty where there is none.
+            14 => {
+                let id = m.pop_int()?;
+                let gender = m.pop_int()?;
+                let s = self
+                    .data
+                    .and_then(|d| d.string_of_gender(id, gender).or_else(|| d.string(id)));
+                m.push(Value::String(Arc::from(s.unwrap_or_default())));
+            }
+            _ => unreachable!("arity() lists only these"),
+        }
+        Ok(())
+    }
+}
+
+/// The arguments the game-state functions take (script.ldf).
+pub(crate) fn arity(command: u16) -> Option<u8> {
+    if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
+        return Some(args);
+    }
+    Some(match command {
+        502 | 624 | 529 | 176 | 15 | 395 => 0,
+        702 => 1, // SetCreaturesGlobalMaxTimeBeforeDecay
+        719 => 1, // GetCreatureGoreLevel
+        720 => 2, // SetCreatureGoreLevel                                   // GetHero, GetPartyLeader, GetGameMode
+        500 | 129 | 399 | 83 | 504 | 149 | 674 | 104 | 708 | 237 | 150 | 275 => 1,
+        742 | 665 => 1,          // GetPlotResRef, GetPlotEntryName
+        743 => 2,                // GetPlotFlagName
+        143 => 3,                // LogTrace
+        81 => 3,                 // DEBUG_PrintToScreen
+        738 => 3,                // GetCreatureProperty
+        739 => 2,                // GetCreaturePropertyType
+        740 => 4,                // SetCreatureProperty
+        660 => 4,                // GetPartyPlotFlag
+        661 => 5,                // SetPartyPlotFlag
+        175 => 8,                // SendGameEventRunDatabase
+        12 => 1,                 // GetM2DAColumns
+        14 => 2,                 // GetTlkTableString
+        9 | 13 | 138 | 667 => 4, // GetM2DAString, Float, Int
+        _ => return None,
+    })
+}

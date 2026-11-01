@@ -40,10 +40,10 @@
 //! functions are); that the backpack add of the product (0x00761940, the add with the global flag 8 set) merges onto a
 //! stack and raises INVENTORY_ADDED as a take does (`add_item` here).
 
-use crate::events::EventData;
-use crate::functions::Functions;
-use crate::game::Data;
+use crate::vm::events::EventData;
+use crate::vm::functions::Functions;
 use crate::world::World;
+use crate::world::game::Data;
 
 /// crafting_recipes (m2da_base's id, the movie's `_2DA.TABLE_CRAFTING_RECIPES`).
 pub const TABLE_RECIPES: i32 = 144;

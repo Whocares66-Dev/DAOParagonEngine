@@ -1,0 +1,232 @@
+//! The quickbars: a party member's slots, what a slot holds and whether it can be used, and the scripts' commands on
+//! them.
+
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::value::{OBJECT_INVALID, Value};
+use crate::world::ObjectType;
+use std::collections::HashMap;
+
+/// Functions of systems Paragon does not have, by number and argument count: their arguments
+/// taken, nothing done, nothing returned.
+/// A creature's quickbars as its stats' party data keeps them (DAOLib dev/script_commands/inventory.md, SetQuickslot 748 to
+/// LockQuickslotBar 329): five bars of 50 slots, each an ability and the item it is used from (OBJECT_INVALID for none),
+/// the current bar (+0x1B0) and the lock (the party data's own attribute).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Quickbar {
+    /// (bar, slot) to the slot's one record.
+    pub slots: HashMap<(i32, i32), QuickSlot>,
+    pub current: i32,
+    pub locked: bool,
+}
+
+/// A quickbar slot, the GUI ability record's one record (DAOLib dev/GUI.md, "The quickbar: ... a slot's item"): its
+/// ability, the item it is used from by object id (`SourceItem` +0xB8), and an item slot's copies of that item's tag
+/// (+0xC8) and template (+0x118). 0x0062D760 rewrites the copies only while the item exists, so a gone item's stay and
+/// its id is kept; the icon (+0x140) and name (+0xF0) the record also copies are the template's (its .uti), read by the
+/// interface from `template`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QuickSlot {
+    pub ability: i32,
+    /// `OBJECT_INVALID` for none, or for a loaded slot whose item was not found.
+    pub item: u32,
+    /// Empty for an ability not an item's.
+    pub tag: String,
+    pub template: String,
+    /// Whether the slot is written with its number: a slot loaded without one (keyed by its index in its list, as the
+    /// load 0x0062C3D0 keys it; DAOLib #248) is written back without one; a slot made here always has one, as the
+    /// game's writer 0x0062B1E0 writes it.
+    pub numbered: bool,
+}
+
+impl QuickSlot {
+    /// A slot of `ability` used from no item.
+    pub fn ability(ability: i32) -> Self {
+        Self {
+            ability,
+            item: OBJECT_INVALID,
+            tag: String::new(),
+            template: String::new(),
+            numbered: true,
+        }
+    }
+
+    /// Whether the slot is an item's (it has its item's copies), the item there or gone.
+    pub fn is_item(&self) -> bool {
+        !self.tag.is_empty()
+    }
+}
+
+/// Whether the slot `slot` of `o`'s current bar may be used now, as the quickbar's refresh asks it (0x0071D1B0 for one
+/// record, stepped round-robin by 0x0071D4A0; DAOLib dev/GUI.md, "Which slots are usable"): `CanUseAbility` for the
+/// slot's ability with the slot's own item, by its object id only ([`crate::combat::ability::can_use_ability`], whose order is
+/// the exe's). Err is the reason the record keeps at +0x64 (a talk-table id; none for a refusal without text, such as a
+/// cooldown); an empty slot, or a creature without bars, answers Err(None). `conjuring` is the ability the creature's use
+/// is conjuring (the host's).
+pub fn quickslot_usable(
+    world: &crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    o: u32,
+    slot: i32,
+    conjuring: Option<i32>,
+) -> Result<(), Option<i32>> {
+    let bar = world.interface.quickbars.get(&o).ok_or(None)?;
+    let s = bar.slots.get(&(bar.current, slot)).ok_or(None)?;
+    if s.ability == 0 {
+        return Err(None);
+    }
+    crate::combat::ability::can_use_ability(
+        world,
+        data,
+        o,
+        s.ability,
+        crate::combat::ability::ItemFrom::Slot(s.item),
+        conjuring,
+    )
+    .map(|_| ())
+    .map_err(|r| r.reason)
+}
+
+/// Whether a creature has the party's per-member data (`CCCreatureStats`+0x1B4: its quickbars, and what IsAbilityAvailable
+/// asks for): made when it joins the pool (0x0071CCD0 from `CCParty` 0x0063A020, DAOLib dev/script_commands/inventory.md
+/// and stats.md), and kept after, as its quickbars here (whether leaving the pool deletes it was not read).
+pub(crate) fn has_party_data(world: &crate::world::World, o: u32) -> bool {
+    world.get(o).is_some_and(|c| c.kind == ObjectType::Creature)
+        && (world.interface.quickbars.contains_key(&o) || crate::party::in_pool(world, o))
+}
+
+/// SetQuickslot's rule (CCCreatureStats 0x0071F230), the script command's (748, 0x0066B690) and the interface's
+/// (`GUI.SelectedChar.SetQuickslot`, CCCreature::HandleMessage(SetQuickslotMessage) 0x006A74B0) alike: on the creature's
+/// current bar, `slot` (-1 the first free) holds `ability`, used from the item of `tag` in its backpack (empty: none).
+pub fn set_quickslot(
+    world: &mut crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    o: u32,
+    slot: i32,
+    ability: i32,
+    tag: &str,
+) {
+    // A tag finds the item in the creature's backpack (0x006A6400, by ability and tag); none, nothing.
+    let item = if tag.is_empty() {
+        OBJECT_INVALID
+    } else {
+        let found = world.backpack(o).iter().copied().find(|&i| {
+            world.get(i).is_some_and(|i| {
+                i.tag.eq_ignore_ascii_case(tag) && i.item.as_ref().is_some_and(|d| d.ability == ability)
+            })
+        });
+        match found {
+            Some(i) => i,
+            None => return,
+        }
+    };
+    // abi_base's UseType 3 (passive) is refused; AbilityType 3 (a skill) is put from slot 9.
+    let int = |c: &str| data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
+    let (passive, skill) = (int("UseType") == 3, int("AbilityType") == 3);
+    // The item's copies (none for an ability not an item's).
+    let mut record = QuickSlot::ability(ability);
+    if let Some(i) = (item != OBJECT_INVALID).then(|| world.get(item)).flatten() {
+        record.tag = i.tag.clone();
+        record.template = i.resref.clone();
+    }
+    record.item = item;
+    let Some(bar) = party_quickbar(world, o) else { return };
+    let current = bar.current;
+    if ability == 0 {
+        // Ability 0 empties the slot (0x0062C0F0).
+        bar.slots.remove(&(current, slot));
+        return;
+    }
+    if passive {
+        return;
+    }
+    let slot = if slot == -1 {
+        // Nothing if the ability (and item) is on the bar already, else the first free slot.
+        if bar
+            .slots
+            .iter()
+            .any(|(&(b, _), v)| b == current && (v.ability, v.item) == (ability, item))
+        {
+            return;
+        }
+        let from = if skill { 9 } else { 0 };
+        match (from..QUICKSLOTS).find(|s| !bar.slots.contains_key(&(current, *s))) {
+            Some(s) => s,
+            None => return,
+        }
+    } else if slot as u32 >= QUICKSLOTS as u32 {
+        return;
+    } else {
+        slot
+    };
+    bar.slots.insert((current, slot), record);
+}
+
+/// A creature's quickbars, where it has them (`has_party_data`).
+fn party_quickbar(world: &mut crate::world::World, o: u32) -> Option<&mut Quickbar> {
+    if !has_party_data(world, o) {
+        return None;
+    }
+    Some(world.interface.quickbars.entry(o).or_default())
+}
+
+/// The bars and the slots in each (party data +0x14C + 20 x bar, `jge 5`; a slot above 49 refused).
+pub const QUICKBARS: i32 = 5;
+pub const QUICKSLOTS: i32 = 50;
+
+impl Functions<'_> {
+    /// An interface, sound or meta function by its number (one `arity` lists).
+    /// A creature's quickbars, where it has them (`has_party_data`).
+    fn quickbar(&mut self, o: u32) -> Option<&mut Quickbar> {
+        if !has_party_data(self.world, o) {
+            return None;
+        }
+        Some(self.world.interface.quickbars.entry(o).or_default())
+    }
+
+    /// SetQuickslot (748), GetQuickslot (330), SetQuickslotBar (328) and LockQuickslotBar (329), as DAOLib
+    /// dev/script_commands/inventory.md reads them; a creature that never joined the pool (no party data) is ignored.
+    pub(super) fn quickslot_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        match command {
+            748 => {
+                // SetQuickslot (0x0066B690 to CCCreatureStats 0x0071F230): object, slot, ability, the item's tag.
+                let o = m.pop_object()?;
+                let slot = m.pop_int()?;
+                let ability = m.pop_int()?;
+                let tag = m.pop_string()?;
+                set_quickslot(self.world, self.data, o, slot, ability, &tag);
+            }
+            330 => {
+                // GetQuickslot (0x0066B800, ForScript_GetQuickslot 0x0071C620): the current bar's ability, 0 if none.
+                let o = m.pop_object()?;
+                let slot = m.pop_int()?;
+                let ability = self
+                    .quickbar(o)
+                    .and_then(|b| b.slots.get(&(b.current, slot)).map(|v| v.ability))
+                    .unwrap_or(0);
+                m.push(Value::Int(ability));
+            }
+            328 => {
+                // SetQuickslotBar (0x0066BE50 case 0x148, 0x00719AE0): the current bar, when it differs and is below 5
+                // (a signed test: a negative bar is stored).
+                let o = m.pop_object()?;
+                let n = m.pop_int()?;
+                if let Some(b) = self.quickbar(o)
+                    && n != b.current
+                    && n < QUICKBARS
+                {
+                    b.current = n;
+                }
+            }
+            _ => {
+                // LockQuickslotBar (0x0066BE50 case 0x149, 0x00719AC0): locked when bLock > 0.
+                let o = m.pop_object()?;
+                let lock = m.pop_int()?;
+                if let Some(b) = self.quickbar(o) {
+                    b.locked = lock > 0;
+                }
+            }
+        }
+        Ok(())
+    }
+}

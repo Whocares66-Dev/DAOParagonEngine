@@ -1,0 +1,1101 @@
+//! The instructions and the machine that runs them.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+
+use crate::vm::value::{Kind, OBJECT_INVALID, Value};
+
+/// The types of a binary instruction's operands, by its type byte (NWN's): 0x20 int and int,
+/// 0x21 floats, 0x22 objects, 0x23 strings, 0x24 two structs of a size, 0x25 int and float,
+/// 0x26 float and int, 0x30 and up two engine structures, 0x3A vectors, 0x3B vector and float,
+/// 0x3C float and vector.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pair {
+    IntInt,
+    FloatFloat,
+    ObjectObject,
+    StringString,
+    /// Two structs of this many bytes each.
+    Structs(u16),
+    IntFloat,
+    FloatInt,
+    /// Two engine structures of a type byte (0x30 and up, less 0x20 for the type).
+    Engines(u8),
+    VectorVector,
+    VectorFloat,
+    FloatVector,
+}
+
+/// An instruction, decoded. Stack offsets and sizes are in bytes, as the file has them (a cell is
+/// four); a jump's is from the jump's own offset.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    /// Copies `size` bytes from the top over the cells `offset` below the top.
+    CpDownSp {
+        offset: i32,
+        size: u16,
+    },
+    /// Reserves a cell of a type's default value.
+    RsAdd(Kind),
+    /// Pushes a copy of `size` bytes from `offset` below the top.
+    CpTopSp {
+        offset: i32,
+        size: u16,
+    },
+    Const(Value),
+    /// Calls the engine's command `command` with `args` arguments on the stack.
+    Action {
+        command: u16,
+        args: u8,
+    },
+    LogAnd,
+    LogOr,
+    IncOr,
+    ExcOr,
+    BoolAnd,
+    Equal(Pair),
+    NotEqual(Pair),
+    Geq(Pair),
+    Gt(Pair),
+    Lt(Pair),
+    Leq(Pair),
+    ShLeft,
+    ShRight,
+    UShRight,
+    Add(Pair),
+    Sub(Pair),
+    Mul(Pair),
+    Div(Pair),
+    Mod,
+    Neg(Kind),
+    Comp,
+    MovSp(i32),
+    Jmp(i32),
+    Jsr(i32),
+    Jz(i32),
+    Jnz(i32),
+    Retn,
+    /// Removes `size` bytes from the top but for `keep_size` of them at `keep_offset` into them.
+    Destruct {
+        size: u16,
+        keep_offset: u16,
+        keep_size: u16,
+    },
+    Not,
+    DecISp(i32),
+    IncISp(i32),
+    CpDownBp {
+        offset: i32,
+        size: u16,
+    },
+    CpTopBp {
+        offset: i32,
+        size: u16,
+    },
+    DecIBp(i32),
+    IncIBp(i32),
+    /// Pushes the base pointer and sets it to the top: the globals' frame.
+    SaveBp,
+    RestoreBp,
+    /// Saves the frame a delayed action will run in: `bp` bytes of the globals below the base
+    /// pointer, `sp` bytes of the top, and the code `resume` bytes on (its type byte in NWN,
+    /// 0x10: past this instruction and the jump over the action's code).
+    StoreState {
+        resume: u8,
+        bp: i32,
+        sp: i32,
+    },
+    Nop,
+    /// Dragon Age's: waits `seconds` (popped) and then runs the state the `STORE_STATE` before it
+    /// saved, through the host (the client's implementer schedules it).
+    WaitFor,
+    /// Dragon Age's: pops an int index and stores the value of `size` bytes on the top in that
+    /// element of the array `offset` bytes from the top (CPSPTOAL) or the base (CPBPTOAL).
+    CpSpToAl {
+        offset: i32,
+        size: u16,
+    },
+    CpBpToAl {
+        offset: i32,
+        size: u16,
+    },
+    /// Dragon Age's: pops an int index and pushes that element of the array `offset` bytes from
+    /// the top (CPALTOPSP) or the base (CPALTOPBP).
+    CpAlToPSp {
+        offset: i32,
+        size: u16,
+    },
+    CpAlToPBp {
+        offset: i32,
+        size: u16,
+    },
+    /// Dragon Age's: ends the run with success.
+    AbortScript,
+}
+
+impl Op {
+    /// Its length in a file, NWN's layout (an opcode and a type byte, then its operands): for
+    /// laying out a script by hand.
+    pub fn encoded_size(&self) -> u32 {
+        match self {
+            Op::CpDownSp { .. } | Op::CpTopSp { .. } | Op::CpDownBp { .. } | Op::CpTopBp { .. } => 8,
+            Op::Const(Value::String(s)) => 4 + s.len() as u32,
+            Op::Const(_) => 6,
+            Op::Action { .. } => 5,
+            Op::Equal(Pair::Structs(_)) | Op::NotEqual(Pair::Structs(_)) => 4,
+            Op::MovSp(_)
+            | Op::Jmp(_)
+            | Op::Jsr(_)
+            | Op::Jz(_)
+            | Op::Jnz(_)
+            | Op::DecISp(_)
+            | Op::IncISp(_)
+            | Op::DecIBp(_)
+            | Op::IncIBp(_) => 6,
+            Op::Destruct { .. } => 8,
+            Op::StoreState { .. } => 10,
+            Op::CpSpToAl { .. } | Op::CpBpToAl { .. } | Op::CpAlToPSp { .. } | Op::CpAlToPBp { .. } => 8,
+            _ => 2,
+        }
+    }
+}
+
+/// An instruction and where it is, in bytes from the code's start.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Instruction {
+    pub offset: u32,
+    pub op: Op,
+}
+
+/// A compiled script's instructions, in order.
+#[derive(Debug)]
+pub struct Script {
+    pub name: String,
+    code: Vec<Instruction>,
+    at: HashMap<u32, usize>,
+}
+
+impl Script {
+    pub fn new(name: impl Into<String>, code: Vec<Instruction>) -> Self {
+        let at = code.iter().enumerate().map(|(i, c)| (c.offset, i)).collect();
+        Self {
+            name: name.into(),
+            code,
+            at,
+        }
+    }
+
+    /// A script laid out from its instructions alone, each after the last (for tests).
+    pub fn assemble(name: impl Into<String>, ops: Vec<Op>) -> Self {
+        let mut offset = 0;
+        let code = ops
+            .into_iter()
+            .map(|op| {
+                let here = offset;
+                offset += op.encoded_size();
+                Instruction { offset: here, op }
+            })
+            .collect();
+        Self::new(name, code)
+    }
+
+    pub fn code(&self) -> &[Instruction] {
+        &self.code
+    }
+}
+
+/// A delayed action's frame, as `STORE_STATE` saves it for the command that takes the action
+/// (`DelayEvent`'s and the command constructors' in NWN): run later by [`Machine::resume`].
+#[derive(Clone, Debug)]
+pub struct SavedState {
+    pub script: Arc<Script>,
+    resume: usize,
+    globals: Vec<Value>,
+    locals: Vec<Value>,
+}
+
+/// Why a script stopped: the script, the instruction's offset, and what went wrong.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Error {
+    pub script: String,
+    pub offset: u32,
+    pub what: String,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} at 0x{:x}: {}", self.script, self.offset, self.what)
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// The engine, as a script sees it: its commands by number.
+pub trait Host {
+    /// Carries out command `command`. Its `args` arguments are on top of the stack, the first on
+    /// top (the compiler pushes them last first; a vector is three cells, z on top); the host
+    /// pops them and pushes the result, if the command has one. A command taking an action
+    /// takes the frame `STORE_STATE` saved before it with [`Machine::take_state`].
+    fn call(&mut self, machine: &mut Machine, command: u16, args: u8) -> Result<(), String>;
+
+    /// `WAITFOR`: runs `state` after `seconds`. None but the client's implementer does this.
+    fn wait_for(&mut self, seconds: f32, state: SavedState) -> Result<(), String> {
+        let _ = (seconds, state);
+        Err("WAITFOR: this host does not wait".into())
+    }
+}
+
+/// How many instructions a run may take before it is stopped: the exe's loop fails a run at
+/// 0x20000 (DAOLib dev/NCS.md).
+const BUDGET: u64 = 0x20000;
+
+/// The machine: a stack of cells, its base pointer, its calls' returns.
+#[derive(Debug)]
+pub struct Machine {
+    stack: Vec<Value>,
+    bp: usize,
+    calls: Vec<usize>,
+    state: Option<SavedState>,
+    /// The instructions a run may take.
+    pub budget: u64,
+    /// The object the script runs for: what `OBJECT_SELF` is.
+    pub caller: u32,
+    /// The script running (`GetCurrentScriptName`).
+    pub script: String,
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Self {
+            stack: Vec::new(),
+            bp: 0,
+            calls: Vec::new(),
+            state: None,
+            budget: BUDGET,
+            caller: OBJECT_INVALID,
+            script: String::new(),
+        }
+    }
+}
+
+/// The highest array index the exe's element reads and writes take (an unsigned `cmp 0x400`,
+/// 0x00A2F8C8): beyond it, or negative, the script fails (-649).
+const ARRAY_INDEX_MAX: i32 = 1024;
+
+/// An array index as the exe's element instructions take it.
+fn array_index(index: i32) -> Result<usize, String> {
+    if (0..=ARRAY_INDEX_MAX).contains(&index) {
+        Ok(index as usize)
+    } else {
+        Err(format!("array index {index} out of 0 to {ARRAY_INDEX_MAX} (-649)"))
+    }
+}
+
+impl Machine {
+    /// Runs a script from its first instruction until it returns from its outermost call.
+    pub fn run(&mut self, script: &Arc<Script>, host: &mut dyn Host) -> Result<(), Error> {
+        self.stack.clear();
+        self.bp = 0;
+        self.calls.clear();
+        self.execute(script, 0, host)
+    }
+
+    /// Runs a delayed action in the frame its `STORE_STATE` saved.
+    pub fn resume(&mut self, saved: SavedState, host: &mut dyn Host) -> Result<(), Error> {
+        self.bp = saved.globals.len();
+        self.stack = saved.globals;
+        self.stack.extend(saved.locals);
+        self.calls.clear();
+        self.execute(&saved.script, saved.resume, host)
+    }
+
+    /// The frame the last `STORE_STATE` saved, for the command that takes it.
+    pub fn take_state(&mut self) -> Option<SavedState> {
+        self.state.take()
+    }
+
+    /// The stack as it stands (what a script left: a conditional's answer).
+    pub fn stack(&self) -> &[Value] {
+        &self.stack
+    }
+
+    pub fn push(&mut self, value: Value) {
+        self.stack.push(value);
+    }
+
+    pub fn pop(&mut self) -> Result<Value, String> {
+        self.stack.pop().ok_or_else(|| "the stack is empty".to_owned())
+    }
+
+    pub fn pop_int(&mut self) -> Result<i32, String> {
+        let v = self.pop()?;
+        v.int().ok_or_else(|| format!("an int wanted, {v:?} found"))
+    }
+
+    pub fn pop_float(&mut self) -> Result<f32, String> {
+        let v = self.pop()?;
+        v.float().ok_or_else(|| format!("a float wanted, {v:?} found"))
+    }
+
+    /// A string, or a resource's name (held as a string, and taken where a string is).
+    pub fn pop_string(&mut self) -> Result<Arc<str>, String> {
+        match self.pop()? {
+            Value::String(s) | Value::Resource(s) => Ok(s),
+            v => Err(format!("a string wanted, {v:?} found")),
+        }
+    }
+
+    pub fn pop_object(&mut self) -> Result<u32, String> {
+        let v = self.pop()?;
+        v.object().ok_or_else(|| format!("an object wanted, {v:?} found"))
+    }
+
+    /// A vector, its x pushed first and z on top.
+    pub fn pop_vector(&mut self) -> Result<[f32; 3], String> {
+        let z = self.pop_float()?;
+        let y = self.pop_float()?;
+        let x = self.pop_float()?;
+        Ok([x, y, z])
+    }
+
+    pub fn push_vector(&mut self, [x, y, z]: [f32; 3]) {
+        self.stack.extend([Value::Float(x), Value::Float(y), Value::Float(z)]);
+    }
+
+    fn execute(&mut self, script: &Arc<Script>, mut at: usize, host: &mut dyn Host) -> Result<(), Error> {
+        self.script.clone_from(&script.name);
+        let mut spent = 0u64;
+        loop {
+            let Some(instruction) = script.code.get(at) else {
+                return Err(self.fail(script, script.code.last().map_or(0, |c| c.offset), "ran off the end"));
+            };
+            spent += 1;
+            if spent > self.budget {
+                return Err(self.fail(script, instruction.offset, "out of instructions (a loop?)"));
+            }
+            match self.step(script, at, host) {
+                Ok(Some(next)) => at = next,
+                Ok(None) => return Ok(()),
+                Err(what) => return Err(self.fail(script, instruction.offset, &what)),
+            }
+        }
+    }
+
+    fn fail(&self, script: &Script, offset: u32, what: &str) -> Error {
+        Error {
+            script: script.name.clone(),
+            offset,
+            what: what.to_owned(),
+        }
+    }
+
+    /// The cell `offset` bytes from the top (negative, as the instructions give it).
+    fn cell_from_top(&self, offset: i32) -> Result<usize, String> {
+        let cells = offset / 4;
+        let at = self.stack.len() as i64 + i64::from(cells);
+        usize::try_from(at)
+            .ok()
+            .filter(|a| *a < self.stack.len())
+            .ok_or_else(|| format!("stack offset {offset} is outside the stack"))
+    }
+
+    /// The cell `offset` bytes from the base pointer.
+    fn cell_from_bp(&self, offset: i32) -> Result<usize, String> {
+        let at = self.bp as i64 + i64::from(offset / 4);
+        usize::try_from(at)
+            .ok()
+            .filter(|a| *a < self.stack.len())
+            .ok_or_else(|| format!("base pointer offset {offset} is outside the stack"))
+    }
+
+    fn jump(script: &Script, from: u32, by: i32) -> Result<usize, String> {
+        let target = i64::from(from) + i64::from(by);
+        u32::try_from(target)
+            .ok()
+            .and_then(|t| script.at.get(&t).copied())
+            .ok_or_else(|| format!("a jump to {target}, no instruction there"))
+    }
+
+    /// One instruction: the next to run, or None when the outermost call has returned.
+    fn step(&mut self, script: &Arc<Script>, at: usize, host: &mut dyn Host) -> Result<Option<usize>, String> {
+        let instruction = &script.code[at];
+        let next = at + 1;
+        match &instruction.op {
+            Op::CpDownSp { offset, size } => {
+                let cells = usize::from(*size / 4);
+                let to = self.cell_from_top(*offset)?;
+                let from = self.stack.len().checked_sub(cells).ok_or("CPDOWNSP past the stack")?;
+                for i in 0..cells {
+                    self.stack[to + i] = self.stack[from + i].clone();
+                }
+            }
+            Op::RsAdd(kind) => self.stack.push(kind.default_value()),
+            Op::CpTopSp { offset, size } => {
+                let from = self.cell_from_top(*offset)?;
+                let cells = usize::from(*size / 4);
+                let copied: Vec<Value> = self
+                    .stack
+                    .get(from..from + cells)
+                    .ok_or("CPTOPSP past the stack")?
+                    .to_vec();
+                self.stack.extend(copied);
+            }
+            // The compiler's object constants: 0 is OBJECT_SELF, 1 OBJECT_INVALID (NWN's).
+            Op::Const(Value::Object(0)) => self.stack.push(Value::Object(self.caller)),
+            Op::Const(Value::Object(1)) => self.stack.push(Value::Object(OBJECT_INVALID)),
+            Op::Const(value) => self.stack.push(value.clone()),
+            Op::Action { command, args } => host.call(self, *command, *args)?,
+            Op::LogAnd => self.ints(|a, b| i32::from(a != 0 && b != 0))?,
+            Op::LogOr => self.ints(|a, b| i32::from(a != 0 || b != 0))?,
+            Op::IncOr => self.ints(|a, b| a | b)?,
+            Op::ExcOr => self.ints(|a, b| a ^ b)?,
+            Op::BoolAnd => self.ints(|a, b| a & b)?,
+            Op::Equal(pair) => {
+                let same = self.same(*pair)?;
+                self.stack.push(Value::Int(i32::from(same)));
+            }
+            Op::NotEqual(pair) => {
+                let same = self.same(*pair)?;
+                self.stack.push(Value::Int(i32::from(!same)));
+            }
+            Op::Geq(pair) => self.compare(*pair, |o| o.is_ge())?,
+            Op::Gt(pair) => self.compare(*pair, |o| o.is_gt())?,
+            Op::Lt(pair) => self.compare(*pair, |o| o.is_lt())?,
+            Op::Leq(pair) => self.compare(*pair, |o| o.is_le())?,
+            Op::ShLeft => self.ints(|a, b| a.wrapping_shl(b as u32))?,
+            Op::ShRight => self.ints(|a, b| a.wrapping_shr(b as u32))?,
+            Op::UShRight => self.ints(|a, b| ((a as u32).wrapping_shr(b as u32)) as i32)?,
+            Op::Add(pair) => self.arithmetic(*pair, Arith::Add)?,
+            Op::Sub(pair) => self.arithmetic(*pair, Arith::Sub)?,
+            Op::Mul(pair) => self.arithmetic(*pair, Arith::Mul)?,
+            Op::Div(pair) => self.arithmetic(*pair, Arith::Div)?,
+            Op::Mod => {
+                let b = self.pop_int()?;
+                let a = self.pop_int()?;
+                if b == 0 {
+                    return Err("modulo by zero".into());
+                }
+                self.stack.push(Value::Int(a.wrapping_rem(b)));
+            }
+            Op::Neg(Kind::Int) => {
+                let a = self.pop_int()?;
+                self.stack.push(Value::Int(a.wrapping_neg()));
+            }
+            Op::Neg(Kind::Float) => {
+                let a = self.pop_float()?;
+                self.stack.push(Value::Float(-a));
+            }
+            Op::Neg(kind) => return Err(format!("NEG of {kind:?}")),
+            Op::Comp => {
+                let a = self.pop_int()?;
+                self.stack.push(Value::Int(!a));
+            }
+            Op::MovSp(offset) => {
+                let cells = usize::try_from(-offset / 4).map_err(|_| format!("MOVSP by {offset}"))?;
+                let keep = self.stack.len().checked_sub(cells).ok_or("MOVSP past the stack")?;
+                self.stack.truncate(keep);
+            }
+            Op::Jmp(by) => return Self::jump(script, instruction.offset, *by).map(Some),
+            Op::Jsr(by) => {
+                self.calls.push(next);
+                return Self::jump(script, instruction.offset, *by).map(Some);
+            }
+            Op::Jz(by) => {
+                if self.pop_int()? == 0 {
+                    return Self::jump(script, instruction.offset, *by).map(Some);
+                }
+            }
+            Op::Jnz(by) => {
+                if self.pop_int()? != 0 {
+                    return Self::jump(script, instruction.offset, *by).map(Some);
+                }
+            }
+            Op::Retn => return Ok(self.calls.pop()),
+            Op::Destruct {
+                size,
+                keep_offset,
+                keep_size,
+            } => {
+                let start = self
+                    .stack
+                    .len()
+                    .checked_sub(usize::from(*size / 4))
+                    .ok_or("DESTRUCT past the stack")?;
+                let from = start + usize::from(*keep_offset / 4);
+                let kept: Vec<Value> = self
+                    .stack
+                    .get(from..from + usize::from(*keep_size / 4))
+                    .ok_or("DESTRUCT keeps past the stack")?
+                    .to_vec();
+                self.stack.truncate(start);
+                self.stack.extend(kept);
+            }
+            Op::Not => {
+                let a = self.pop_int()?;
+                self.stack.push(Value::Int(i32::from(a == 0)));
+            }
+            Op::DecISp(offset) => self.add_to(self.cell_from_top(*offset)?, -1)?,
+            Op::IncISp(offset) => self.add_to(self.cell_from_top(*offset)?, 1)?,
+            Op::CpDownBp { offset, size } => {
+                let cells = usize::from(*size / 4);
+                let to = self.cell_from_bp(*offset)?;
+                let from = self.stack.len().checked_sub(cells).ok_or("CPDOWNBP past the stack")?;
+                for i in 0..cells {
+                    self.stack[to + i] = self.stack[from + i].clone();
+                }
+            }
+            Op::CpTopBp { offset, size } => {
+                let from = self.cell_from_bp(*offset)?;
+                let cells = usize::from(*size / 4);
+                let copied: Vec<Value> = self
+                    .stack
+                    .get(from..from + cells)
+                    .ok_or("CPTOPBP past the stack")?
+                    .to_vec();
+                self.stack.extend(copied);
+            }
+            Op::DecIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, -1)?,
+            Op::IncIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, 1)?,
+            // SAVEBP (0x00a30f5a): the stack's size is taken before the old base pointer is pushed, and becomes the
+            // base pointer: BP names the saved cell, so `CPTOPBP -4` (0x00a307fd: BP minus the offset's cells, as
+            // CPTOPSP counts from SP) is the last global, not the saved BP (#239: den600pt_bigfight's resource global).
+            Op::SaveBp => {
+                let base = self.stack.len();
+                self.stack.push(Value::Int(self.bp as i32));
+                self.bp = base;
+            }
+            Op::RestoreBp => {
+                let bp = self.pop_int()?;
+                self.bp = usize::try_from(bp).map_err(|_| format!("RESTOREBP to {bp}"))?;
+            }
+            Op::StoreState { resume, bp, sp } => {
+                let globals = usize::try_from(*bp / 4).map_err(|_| "STORE_STATE's globals")?;
+                let locals = usize::try_from(*sp / 4).map_err(|_| "STORE_STATE's locals")?;
+                let g = self
+                    .bp
+                    .checked_sub(globals)
+                    .ok_or("STORE_STATE's globals past the stack")?;
+                let l = self
+                    .stack
+                    .len()
+                    .checked_sub(locals)
+                    .ok_or("STORE_STATE's locals past the stack")?;
+                let resume = Self::jump(script, instruction.offset, i32::from(*resume))?;
+                self.state = Some(SavedState {
+                    script: script.clone(),
+                    resume,
+                    globals: self.stack[g..self.bp].to_vec(),
+                    locals: self.stack[l..].to_vec(),
+                });
+            }
+            Op::Nop => {}
+            Op::WaitFor => {
+                let seconds = self.pop_float()?;
+                let state = self.state.take().ok_or("WAITFOR with no state stored before it")?;
+                host.wait_for(seconds, state)?;
+            }
+            // The array's cell is counted before the index is popped, the index still on the stack
+            // (lib-agent-2, from the exe: 0x00A30638, 0x00A308A5).
+            Op::CpSpToAl { offset, size } | Op::CpBpToAl { offset, size } => {
+                let at = if matches!(instruction.op, Op::CpSpToAl { .. }) {
+                    self.cell_from_top(*offset)?
+                } else {
+                    self.cell_from_bp(*offset)?
+                };
+                let index = array_index(self.pop_int()?)?;
+                let cells = usize::from(*size / 4).max(1);
+                let value = self
+                    .stack
+                    .get(self.stack.len().saturating_sub(cells))
+                    .cloned()
+                    .ok_or("an array store past the stack")?;
+                match &mut self.stack[at] {
+                    // The array store 0x00A2EC20 (DAOLib dev/NCS.md): an index above 1024 fails the run (above, 0x00A2EC7A);
+                    // a write past the end grows the array to index + 1 with the resize helper, and the gap is
+                    // filled with 0: for the object, string, resource and structure arrays that is 0x0063D330 =
+                    // 0x005D26E0(n, 0), so an object's gap is the id 0, not OBJECT_INVALID, and a string's gap a
+                    // null (read as an empty one). [I] The int and float arrays use other helpers (0x005AE960,
+                    // 0x00534B10), not read; taken as the same resize with a 0 fill. Not ported: the store's
+                    // refusal of an element whose type differs from the array's (the tag mapped by 0x00A2D010).
+                    Value::Array(tag, elements) => {
+                        if elements.len() <= index {
+                            let gap = match crate::vm::value::element_kind(*tag) {
+                                Some(Kind::Object) => Value::Object(0),
+                                Some(kind) => kind.default_value(),
+                                None => value.clone(),
+                            };
+                            elements.resize(index + 1, gap);
+                        }
+                        elements[index] = value;
+                    }
+                    v => return Err(format!("an array wanted, {v:?} found")),
+                }
+            }
+            Op::CpAlToPSp { offset, .. } | Op::CpAlToPBp { offset, .. } => {
+                let at = if matches!(instruction.op, Op::CpAlToPSp { .. }) {
+                    self.cell_from_top(*offset)?
+                } else {
+                    self.cell_from_bp(*offset)?
+                };
+                let index = array_index(self.pop_int()?)?;
+                // An element past the array's end reads as its type's zero (OBJECT_INVALID for an
+                // object; an empty string; a null structure), as the exe's element read
+                // (0x00A2F840) pushes the type's default first (lib-agent-2's reading): the scripts
+                // take `GetNearestObjectByTag(...)[0]` and test it with IsObjectValid
+                // (cir000ip_fade_jump, on a portal with no waypoint of its tag).
+                let element = match &self.stack[at] {
+                    Value::Array(tag, elements) => elements
+                        .get(index)
+                        .cloned()
+                        .or_else(|| crate::vm::value::element_kind(*tag).map(Kind::default_value)),
+                    v => return Err(format!("an array wanted, {v:?} found")),
+                };
+                self.stack
+                    .push(element.ok_or_else(|| format!("array element {index} is not there"))?);
+            }
+            Op::AbortScript => return Ok(None),
+        }
+        Ok(Some(next))
+    }
+
+    fn ints(&mut self, f: impl Fn(i32, i32) -> i32) -> Result<(), String> {
+        let b = self.pop_int()?;
+        let a = self.pop_int()?;
+        self.stack.push(Value::Int(f(a, b)));
+        Ok(())
+    }
+
+    fn add_to(&mut self, at: usize, by: i32) -> Result<(), String> {
+        match &mut self.stack[at] {
+            Value::Int(i) => {
+                *i = i.wrapping_add(by);
+                Ok(())
+            }
+            v => Err(format!("an int wanted to step, {v:?} found")),
+        }
+    }
+
+    /// Pops two operands and says whether they are equal.
+    fn same(&mut self, pair: Pair) -> Result<bool, String> {
+        let cells = match pair {
+            Pair::Structs(bytes) => usize::from(bytes / 4),
+            Pair::VectorVector => 3,
+            _ => 1,
+        };
+        let start = self
+            .stack
+            .len()
+            .checked_sub(cells * 2)
+            .ok_or("a comparison past the stack")?;
+        let (a, b) = self.stack[start..].split_at(cells);
+        // A string comparison compares text: the compiler types a resource as a string, so one
+        // side may be a resource (gen00tr_talk's `rDialogOverride != NONE`, a resource local
+        // against the string "NONE") and the cells' kinds differ where their texts do not.
+        let same = if pair == Pair::StringString {
+            text_of(&a[0]) == text_of(&b[0])
+        } else {
+            a == b
+        };
+        self.stack.truncate(start);
+        Ok(same)
+    }
+
+    /// Pops two numbers and pushes how they order by `f`.
+    fn compare(&mut self, pair: Pair, f: impl Fn(std::cmp::Ordering) -> bool) -> Result<(), String> {
+        let order = match pair {
+            Pair::IntInt => {
+                let b = self.pop_int()?;
+                let a = self.pop_int()?;
+                a.cmp(&b)
+            }
+            Pair::FloatFloat => {
+                let b = self.pop_float()?;
+                let a = self.pop_float()?;
+                a.partial_cmp(&b).ok_or("a comparison with NaN")?
+            }
+            other => return Err(format!("an order of {other:?}")),
+        };
+        self.stack.push(Value::Int(i32::from(f(order))));
+        Ok(())
+    }
+
+    fn arithmetic(&mut self, pair: Pair, op: Arith) -> Result<(), String> {
+        match pair {
+            Pair::IntInt => {
+                let b = self.pop_int()?;
+                let a = self.pop_int()?;
+                let v = match op {
+                    Arith::Add => a.wrapping_add(b),
+                    Arith::Sub => a.wrapping_sub(b),
+                    Arith::Mul => a.wrapping_mul(b),
+                    Arith::Div if b == 0 => return Err("division by zero".into()),
+                    Arith::Div => a.wrapping_div(b),
+                };
+                self.stack.push(Value::Int(v));
+            }
+            Pair::FloatFloat | Pair::IntFloat | Pair::FloatInt => {
+                let number = |v: Value| match v {
+                    Value::Int(i) => Ok(i as f32),
+                    Value::Float(f) => Ok(f),
+                    v => Err(format!("a number wanted, {v:?} found")),
+                };
+                let b = number(self.pop()?)?;
+                let a = number(self.pop()?)?;
+                self.stack.push(Value::Float(op.floats(a, b)));
+            }
+            Pair::StringString if op == Arith::Add => {
+                let b = self.pop_string()?;
+                let a = self.pop_string()?;
+                self.stack.push(Value::String(Arc::from(format!("{a}{b}"))));
+            }
+            Pair::VectorVector if matches!(op, Arith::Add | Arith::Sub) => {
+                let b = self.pop_vector()?;
+                let a = self.pop_vector()?;
+                self.push_vector(std::array::from_fn(|i| op.floats(a[i], b[i])));
+            }
+            Pair::VectorFloat if matches!(op, Arith::Mul | Arith::Div) => {
+                let b = self.pop_float()?;
+                let a = self.pop_vector()?;
+                self.push_vector(a.map(|x| op.floats(x, b)));
+            }
+            Pair::FloatVector if op == Arith::Mul => {
+                let b = self.pop_vector()?;
+                let a = self.pop_float()?;
+                self.push_vector(b.map(|x| a * x));
+            }
+            other => return Err(format!("{op:?} of {other:?}")),
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Arith {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
+impl Arith {
+    fn floats(self, a: f32, b: f32) -> f32 {
+        match self {
+            Arith::Add => a + b,
+            Arith::Sub => a - b,
+            Arith::Mul => a * b,
+            Arith::Div => a / b,
+        }
+    }
+}
+
+/// A string's or a resource's text, for a string comparison; another kind is none.
+fn text_of(v: &Value) -> Option<&str> {
+    match v {
+        Value::String(s) | Value::Resource(s) => Some(s),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host that records what command 1 (`PrintString`'s place in these tests) is given, and
+    /// answers command 2 with an int and command 3 by keeping the saved action.
+    #[derive(Default)]
+    struct Recorder {
+        printed: Vec<String>,
+        saved: Vec<SavedState>,
+    }
+
+    impl Host for Recorder {
+        fn call(&mut self, machine: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+            match (command, args) {
+                (1, 1) => {
+                    let v = machine.pop()?;
+                    self.printed.push(match v {
+                        Value::Int(i) => i.to_string(),
+                        Value::Float(f) => f.to_string(),
+                        Value::String(s) => s.to_string(),
+                        other => format!("{other:?}"),
+                    });
+                }
+                (2, 0) => machine.push(Value::Int(42)),
+                (3, 0) => self.saved.push(machine.take_state().ok_or("no saved action")?),
+                _ => return Err(format!("no command {command} with {args}")),
+            }
+            Ok(())
+        }
+    }
+
+    fn run(ops: Vec<Op>) -> (Recorder, Result<(), Error>) {
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut host = Recorder::default();
+        let result = Machine::default().run(&script, &mut host);
+        (host, result)
+    }
+
+    #[test]
+    fn arithmetic_and_strings() {
+        let (host, result) = run(vec![
+            Op::Const(Value::Int(2)),
+            Op::Const(Value::Int(3)),
+            Op::Add(Pair::IntInt),
+            Op::Action { command: 1, args: 1 },
+            Op::Const(Value::Float(1.5)),
+            Op::Const(Value::Int(2)),
+            Op::Mul(Pair::FloatInt),
+            Op::Action { command: 1, args: 1 },
+            Op::Const(Value::String(Arc::from("Lyna"))),
+            Op::Const(Value::String(Arc::from(" of Highever"))),
+            Op::Add(Pair::StringString),
+            Op::Action { command: 1, args: 1 },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["5", "3", "Lyna of Highever"]);
+    }
+
+    #[test]
+    fn a_resource_compared_with_a_string_by_its_text() {
+        // gen00tr_talk: `if (rDialogOverride != NONE)`, a resource local against "NONE".
+        let (host, result) = run(vec![
+            Op::Const(Value::Resource(Arc::from("NONE"))),
+            Op::Const(Value::String(Arc::from("NONE"))),
+            Op::NotEqual(Pair::StringString),
+            Op::Action { command: 1, args: 1 },
+            Op::Const(Value::Resource(Arc::from("bhm700_firstdoor.dlg"))),
+            Op::Const(Value::String(Arc::from("NONE"))),
+            Op::Equal(Pair::StringString),
+            Op::Action { command: 1, args: 1 },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["0", "0"]);
+    }
+
+    #[test]
+    fn a_subroutine_with_its_result() {
+        // main: reserve the result, call the function, print it. The function puts 42 in the
+        // caller's cell, as the compiler's CPDOWNSP does.
+        let (host, result) = run(vec![
+            Op::RsAdd(Kind::Int),
+            Op::Jsr(13),
+            Op::Action { command: 1, args: 1 },
+            Op::Retn,
+            Op::Action { command: 2, args: 0 },
+            Op::CpDownSp { offset: -8, size: 4 },
+            Op::MovSp(-4),
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["42"]);
+    }
+
+    #[test]
+    fn branches_and_loops() {
+        // for (i = 3; i; i--) print(i)
+        let (host, result) = run(vec![
+            Op::Const(Value::Int(3)),
+            Op::CpTopSp { offset: -4, size: 4 },
+            Op::Jz(31),
+            Op::CpTopSp { offset: -4, size: 4 },
+            Op::Action { command: 1, args: 1 },
+            Op::DecISp(-4),
+            Op::Jmp(-33),
+            Op::MovSp(-4),
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["3", "2", "1"]);
+    }
+
+    #[test]
+    fn globals_by_the_base_pointer() {
+        // A global set to 7, the frame saved, a function reading it through the base pointer: BP is the stack's
+        // size before SAVEBP pushed the old one (0x00a30f5a), so the last global is at -4, as the compiler gives it
+        // (den600pt_bigfight's `CPTOPBP -4` at 0x0f97, its resource global).
+        let (host, result) = run(vec![
+            Op::Const(Value::Int(7)),
+            Op::SaveBp,
+            Op::CpTopBp { offset: -4, size: 4 },
+            Op::Action { command: 1, args: 1 },
+            Op::IncIBp(-4),
+            Op::CpTopBp { offset: -4, size: 4 },
+            Op::Action { command: 1, args: 1 },
+            Op::RestoreBp,
+            Op::MovSp(-4),
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["7", "8"]);
+    }
+
+    #[test]
+    fn a_delayed_action_runs_later_in_its_frame() {
+        // A local 5; STORE_STATE saves it with the code after the jump; the command keeps the
+        // action; the action prints the local when resumed.
+        let script = Arc::new(Script::assemble(
+            "delayed",
+            vec![
+                Op::Const(Value::Int(5)),
+                Op::StoreState {
+                    resume: 0x10,
+                    bp: 0,
+                    sp: 4,
+                },
+                Op::Jmp(21),
+                Op::CpTopSp { offset: -4, size: 4 },
+                Op::Action { command: 1, args: 1 },
+                Op::Retn,
+                Op::Action { command: 3, args: 0 },
+                Op::MovSp(-4),
+                Op::Retn,
+            ],
+        ));
+        let mut host = Recorder::default();
+        let mut machine = Machine::default();
+        machine.run(&script, &mut host).unwrap();
+        assert!(host.printed.is_empty());
+        let saved = host.saved.pop().unwrap();
+        machine.resume(saved, &mut host).unwrap();
+        assert_eq!(host.printed, ["5"]);
+    }
+
+    #[test]
+    fn a_delayed_action_keeps_the_globals_below_the_base_pointer() {
+        // A global 9 and the frame saved; STORE_STATE keeps one global's cell. The engine's copy (0x00a2fb90, called by
+        // StackPopCommand 0x00a2fd10 with STORE_STATE's two sizes) takes the globals from below BP, which SAVEBP set to
+        // the stack's size before its push (0x00a30f5a): the global, not the saved BP. Resumed, `CPTOPBP -4` reads it.
+        let script = Arc::new(Script::assemble(
+            "delayed_global",
+            vec![
+                Op::Const(Value::Int(9)),
+                Op::SaveBp,
+                Op::StoreState {
+                    resume: 0x10,
+                    bp: 4,
+                    sp: 0,
+                },
+                Op::Jmp(21),
+                Op::CpTopBp { offset: -4, size: 4 },
+                Op::Action { command: 1, args: 1 },
+                Op::Retn,
+                Op::Action { command: 3, args: 0 },
+                Op::RestoreBp,
+                Op::MovSp(-4),
+                Op::Retn,
+            ],
+        ));
+        let mut host = Recorder::default();
+        let mut machine = Machine::default();
+        machine.run(&script, &mut host).unwrap();
+        assert!(host.printed.is_empty());
+        let saved = host.saved.pop().unwrap();
+        assert_eq!(saved.globals, [Value::Int(9)]);
+        machine.resume(saved, &mut host).unwrap();
+        assert_eq!(host.printed, ["9"]);
+    }
+
+    #[test]
+    fn a_jump_lands_on_an_instruction() {
+        // The JSR at 2 by 12 reaches 14, inside the ACTION from 10 to 15.
+        let (_, result) = run(vec![
+            Op::RsAdd(Kind::Int),
+            Op::Jsr(12),
+            Op::Nop,
+            Op::Action { command: 2, args: 0 },
+            Op::Retn,
+        ]);
+        let error = result.unwrap_err();
+        assert!(error.what.contains("no instruction there"), "{error}");
+    }
+
+    #[test]
+    fn arrays_by_element() {
+        // int[] a; a[2] = 7; print(a[2]); print(a[0]): the gap the write leaves is filled with 0.
+        let (host, result) = run(vec![
+            Op::RsAdd(Kind::Array(0x40)),
+            Op::Const(Value::Int(7)),
+            Op::Const(Value::Int(2)),
+            Op::CpSpToAl { offset: -12, size: 4 },
+            Op::MovSp(-4),
+            Op::Const(Value::Int(2)),
+            // The offset counts from the top with the index still pushed.
+            Op::CpAlToPSp { offset: -8, size: 4 },
+            Op::Action { command: 1, args: 1 },
+            Op::Const(Value::Int(0)),
+            Op::CpAlToPSp { offset: -8, size: 4 },
+            Op::Action { command: 1, args: 1 },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["7", "0"]);
+    }
+
+    #[test]
+    fn an_index_past_1024_fails_the_script() {
+        // int[] a; print(a[1025]): past the exe's cap, the script fails (-649); a[1024] is a
+        // default.
+        for (index, fails) in [(1024, false), (1025, true), (-1, true)] {
+            let (_, result) = run(vec![
+                Op::RsAdd(Kind::Array(0x40)),
+                Op::Const(Value::Int(index)),
+                Op::CpAlToPSp { offset: -8, size: 4 },
+                Op::Action { command: 1, args: 1 },
+                Op::Retn,
+            ]);
+            assert_eq!(result.is_err(), fails, "index {index}");
+        }
+    }
+
+    #[test]
+    fn an_element_past_the_end_is_its_types_zero() {
+        // int[] a; print(a[0]): an empty array's first element (as cir000ip_fade_jump reads a
+        // GetNearestObjectByTag that found nothing) reads as 0.
+        let (host, result) = run(vec![
+            Op::RsAdd(Kind::Array(0x40)),
+            Op::Const(Value::Int(0)),
+            Op::CpAlToPSp { offset: -8, size: 4 },
+            Op::Action { command: 1, args: 1 },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["0"]);
+        assert_eq!(
+            crate::vm::value::element_kind(0x43).map(Kind::default_value),
+            Some(Value::Object(OBJECT_INVALID))
+        );
+    }
+
+    #[test]
+    fn a_loop_without_end_is_stopped() {
+        let script = Arc::new(Script::assemble("forever", vec![Op::Nop, Op::Jmp(-2)]));
+        let mut machine = Machine {
+            budget: 1000,
+            ..Machine::default()
+        };
+        let error = machine.run(&script, &mut Recorder::default()).unwrap_err();
+        assert!(error.what.contains("out of instructions"), "{error}");
+    }
+
+    #[test]
+    fn vectors_and_structs() {
+        let (host, result) = run(vec![
+            Op::Const(Value::Float(1.0)),
+            Op::Const(Value::Float(2.0)),
+            Op::Const(Value::Float(3.0)),
+            Op::Const(Value::Float(2.0)),
+            Op::Mul(Pair::VectorFloat),
+            Op::Const(Value::Float(2.0)),
+            Op::Const(Value::Float(4.0)),
+            Op::Const(Value::Float(6.0)),
+            Op::Equal(Pair::VectorVector),
+            Op::Action { command: 1, args: 1 },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["1"]);
+    }
+}

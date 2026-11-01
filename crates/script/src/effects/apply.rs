@@ -1,0 +1,367 @@
+//! An effect applied to its holder and removed: made, kept, its events raised, its properties modified, and an item's
+//! visual effects.
+
+use super::death::death_animation;
+use super::{
+    DURATION_DEATH, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, LAST_NATIVE, TABLE_EFFECTS,
+    TYPE_AOE, TYPE_DEATH, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put, removable,
+};
+use crate::vm::events::EventData;
+use crate::vm::functions::Functions;
+use crate::vm::value::OBJECT_INVALID;
+use crate::world::ObjectType;
+
+/// script.ldf's `EVENT_TYPE_APPLY_EFFECT` and `EVENT_TYPE_REMOVE_EFFECT`.
+pub(super) const EVENT_APPLY: i32 = 33;
+pub(super) const EVENT_REMOVE: i32 = 34;
+
+/// How deep effect events may raise one another before the next is dropped.
+const DEPTH: u32 = 32;
+
+/// effect_modify_property_h's `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL`: the six attributes, 1 to 6.
+pub(super) const ALL_ATTRIBUTES: i32 = -1000;
+
+/// An effect list's index as the exe's `CDataArrays::Set*` takes it (effect_access.md): -1 empties
+/// the list and loses the write; any other negative index asks for a resize past memory (effect_access.md:92, 0x00C2A8D4
+/// the static dummy [C]; that it is a crash is [I]), and here changes nothing.
+/// The native visual effect's start (0x007A00A0, effect_access.md): its row (int 0) also in engine int 2, its holder (an
+/// area for one at a location) in object 0.
+fn start_visual(e: &mut EffectData, holder: u32) {
+    let row = e.ints.first().copied().unwrap_or(0);
+    put(&mut e.engine.ints, 2, 0, row);
+    put(&mut e.objects, 0, OBJECT_INVALID, holder);
+}
+
+impl Functions<'_> {
+    /// A new effect of a type, its id the next of the game's (0 for type 0).
+    pub(crate) fn new_effect(&mut self, kind: i32, creator: u32) -> EffectData {
+        let id = if kind == 0 {
+            0
+        } else {
+            let running = &mut self.world.effect_events;
+            running.last_id = match running.last_id.wrapping_add(1) {
+                -1 | 0 => 1,
+                n => n,
+            };
+            running.last_id
+        };
+        // The effect's constructor (0x00A650C0) copies its row's `Flags` and `Animation` from effects.gda (the native types'
+        // handlers set theirs: the paralysis row's are its 1023 and 998, which the handler's own values equal), so
+        // `GetEffectsFlags` and the engine's own refusals see what the row says of every effect, the scripts' EffectStun
+        // as the native paralysis.
+        let row = |column: &str| {
+            self.data
+                .and_then(|d| d.m2da_int(TABLE_EFFECTS, column, kind, ""))
+                .unwrap_or(0)
+        };
+        let (flags, animation) = if kind == 0 {
+            (0, 0)
+        } else {
+            (row("Flags"), row("Animation"))
+        };
+        EffectData {
+            id,
+            kind,
+            creator,
+            flags,
+            animation,
+            ..EffectData::default()
+        }
+    }
+
+    /// Puts an effect on an object, as ApplyEffectOnObject does: on a creature, placeable, item or area of effect
+    /// alone, the rest dropped. Given its id; a
+    /// scripted type's APPLY_EFFECT run on the target's script, and dropped if that marked it
+    /// invalid; a native type handled here. An instant effect is then gone, the rest kept.
+    pub(crate) fn apply_effect(&mut self, target: u32, e: EffectData) {
+        let Some(o) = self.world.get(target) else { return };
+        if !matches!(
+            o.kind,
+            ObjectType::Creature | ObjectType::Placeable | ObjectType::Item | ObjectType::AreaOfEffect
+        ) {
+            return;
+        }
+        self.hold_effect(target, e);
+    }
+
+    /// Puts an effect on whatever holds it (an object, or an area for one applied at a location),
+    /// as the effects manager does (0x007A1920): a scripted type's APPLY_EFFECT, a native type
+    /// handled here, an instant one then gone.
+    pub(super) fn hold_effect(&mut self, target: u32, mut e: EffectData) {
+        let now = self.world.now;
+        if self.world.get(target).is_none() {
+            return;
+        }
+        if e.kind == TYPE_DEATH {
+            // The exe's native death handler (0x007A12E0) makes it a death effect first, then
+            // raises its APPLY_EFFECT itself, so the scripts' Effects_HandleApplyEffectDeath runs.
+            e.duration_type = DURATION_DEATH;
+            // Its step 2 (DAOLib dev/COMBAT.md, "The type-7 apply handler"): the death's animation (+0x34) from
+            // 0x005CA740(int 0, int 1 == 0); an unsync death (int 1 is 0) has its engine int 3 (the +0x54 array) set to
+            // 1, which sub-action 51 (0x007AAC10) reads to tell it from a deathblow's sync death.
+            let row = e.ints.first().copied().unwrap_or(0);
+            let unsync = e.ints.get(1).copied().unwrap_or(0) == 0;
+            e.animation = death_animation(self.data, row, unsync);
+            if unsync {
+                put(&mut e.engine.ints, 3, 0, 1);
+            }
+        }
+        if e.kind == TYPE_VISUAL_EFFECT {
+            start_visual(&mut e, target);
+        }
+        if e.duration_type == DURATION_TEMPORARY {
+            e.ends = Some(now + f64::from(e.duration));
+        }
+        let scripted = !(1..=LAST_NATIVE).contains(&e.kind) || e.kind == TYPE_DEATH;
+        if scripted && self.sync_refused(target, &e) {
+            return;
+        }
+        if scripted && !self.raise_effect_event(EVENT_APPLY, target, &e) {
+            return;
+        }
+        if e.kind == TYPE_DEATH {
+            self.apply_death_natively(target, e.creator);
+        }
+        if !self.animate_effect(target, &mut e) {
+            return;
+        }
+        // The apply's last step for an effect still valid (0x007A0E30: +0x48 tested at 0x007A1260, the call at 0x007A129E), and
+        // the death handler's (0x007A12E0, at 0x007A13EC): the holder's slot 0x1C, which may queue ExecuteEffect. It comes
+        // before the effect is listed (0x0079F180 at 0x007A12A2, taken to be the list's add [I]), so the top effect it compares
+        // with is another.
+        self.execute_effect(target, &e);
+        // EFFECT_TYPE_AOE's native handler (0x007A0230): its area of effect made, its id in the effect's object 0 (aoe.rs).
+        if e.kind == TYPE_AOE {
+            self.apply_area_of_effect(target, &mut e);
+        }
+        // The other native types (visual effects, areas of effect, camera shakes, paralysis,
+        // movement rates, alpha) are kept, so GetHasEffects sees them; a visual effect the host
+        // draws from the list (paragon's vfx.rs), what the others show or do is not played yet.
+        // An instant visual effect is never kept, so it goes to the host to play once.
+        if e.duration_type == DURATION_INSTANT {
+            if e.kind == TYPE_VISUAL_EFFECT {
+                self.world.instant_visuals.push((target, e));
+            }
+            return;
+        }
+        // A visual effect's own row (its int 0), else the row any held effect carries in its engine int 2
+        // (EffectsHolder::RaiseApplyEffect 0x0079FE90, `EffectData::visual_row`).
+        let row = if e.kind == TYPE_VISUAL_EFFECT {
+            e.ints.first().copied()
+        } else {
+            e.visual_row()
+        };
+        if let Some(row) = row {
+            self.world.applied_visuals.push((target, e.id, row));
+        }
+        if let Some(o) = self.world.get_mut(target) {
+            let id = e.id;
+            o.effects.push(e);
+            self.world.effect_poses.push((target, id, true));
+        }
+    }
+
+    /// Takes an effect off its holder by its id, its REMOVE_EFFECT run first on the holder's
+    /// script; one not there, or whose REMOVE_EFFECT is already running, is left alone.
+    pub(crate) fn remove_effect(&mut self, holder: u32, id: i32) {
+        if self.world.effect_events.removing.contains(&(holder, id)) {
+            return;
+        }
+        let Some(e) = self
+            .world
+            .get(holder)
+            .and_then(|o| o.effects.iter().find(|e| e.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        // Its invalid word set as its removal begins (0x007A0A90, effect_access.md): in its
+        // REMOVE_EFFECT it reads invalid, and GetHasEffects passes over it.
+        let mut e = e;
+        e.invalid = true;
+        if let Some(o) = self.world.get_mut(holder) {
+            for x in o.effects.iter_mut().filter(|x| x.id == id) {
+                x.invalid = true;
+            }
+        }
+        self.world.effect_events.removing.push((holder, id));
+        self.raise_effect_event(EVENT_REMOVE, holder, &e);
+        self.world.effect_events.removing.retain(|&r| r != (holder, id));
+        if let Some(o) = self.world.get_mut(holder) {
+            o.effects.retain(|x| x.id != id);
+        }
+        self.world.effect_poses.push((holder, id, false));
+        // EFFECT_TYPE_AOE's remove handler (0x007A0520, from the manager's table at 0x007A1840; DAOLib
+        // dev/script_commands/aoe.md) asks the area of effect its apply made, the effect's object 0, to be destroyed.
+        if e.kind == TYPE_AOE
+            && let Some(&aoe) = e.objects.first()
+        {
+            self.area_of_effect_effect_removed(aoe);
+        }
+    }
+
+    /// The apply's sync rules (`crate::sync::refusal`, 0x007A0E30 at 0x007A0F21..0x007A10FA), before the APPLY_EFFECT:
+    /// a refused sync effect is made invalid, not kept and raises nothing, and its creator's effects of its ability by it
+    /// are removed (0x007A0C90; a victim's GRABBED refused ends the grabber's GRABBING, and with it the grab).
+    fn sync_refused(&mut self, holder: u32, e: &EffectData) -> bool {
+        let Some(data) = self.data else { return false };
+        let Some(why) = crate::sync::refusal(self.world, data, holder, e) else {
+            return false;
+        };
+        self.log.push(format!(
+            "effect {} of ability {} on {holder} refused: {why}",
+            e.kind, e.ability
+        ));
+        let (creator, ability) = (e.creator, e.ability);
+        self.remove_effects_where(creator, |x| x.ability == ability && x.creator == creator);
+        true
+    }
+
+    /// Takes off an object's effects a test picks, each with its REMOVE_EFFECT: never one the
+    /// removals by filter leave be ([`removable`]).
+    pub(super) fn remove_effects_where(&mut self, holder: u32, pick: impl Fn(&EffectData) -> bool) {
+        let ids: Vec<i32> = self.world.get(holder).map_or(Vec::new(), |o| {
+            o.effects
+                .iter()
+                .filter(|e| removable(e) && pick(e))
+                .map(|e| e.id)
+                .collect()
+        });
+        for id in ids {
+            self.remove_effect(holder, id);
+        }
+    }
+
+    /// AddItemVisualEffect (0x0065D4A0, DAOLib dev/script_commands/effect_access.md, read 2026-10-29 by lib-agent-2): a
+    /// permanent visual effect of the row, the item its own creator; on an equipped item applied at once through its
+    /// holder (0x007A1A20; the exe's test is the item's owner +0x4A8, set when equipped), else only stored in the item's
+    /// effect record (+0x158, 0x00A64900 at 0x0065D59B), not run: the record is the object's ordinary one (`effects`),
+    /// which the on-equip replays ([`Self::replay_item_effects`]). Not an item: nothing. The row is not checked.
+    pub(crate) fn add_item_visual_effect(&mut self, item: u32, vfx: i32) {
+        let Some(owner) = self.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner) else {
+            return;
+        };
+        let mut e = self.new_effect(TYPE_VISUAL_EFFECT, item);
+        e.duration_type = DURATION_PERMANENT;
+        e.ints = vec![vfx];
+        // ADDITEMVFX (0x0065D4A0) makes a type-4 effect of duration type 3 and tests the item's +0x4A8, its owner
+        // (the CCItem virtual 0x00753E70 answers it): its only stores are the on-equip's creature id (0x006C17B0) and -1
+        // from the on-unequip (0x006C1A28) and the item's set-up (0x00752F5C, 0x00758B7F). The on-equip and on-unequip
+        // run for the active set alone, so an item stored in another weapon set has -1 and its effect is pending.
+        let equipped = self
+            .world
+            .get(owner)
+            .is_some_and(|o| o.equipped.values().any(|&x| x == item));
+        if equipped {
+            self.hold_effect(item, e);
+        } else if let Some(o) = self.world.get_mut(item) {
+            o.effects.push(e);
+        }
+    }
+
+    /// The item holder's slot 5 (0x007A17D0), which the on-equip (0x006C16E0, at 0x006C1859-0x006C1864) calls for a slot
+    /// other than the weapons' 0, 1 and 2, after the owner, the appearance and the wield and before the stats' recompute
+    /// and EQUIP (effect_access.md, AddItemVisualEffect's State): every effect of the item's record replayed through
+    /// 0x007A1650 and the apply 0x007A0E30, so a visual effect's start (the type-4 handler 0x007A00A0) runs again, the item
+    /// its holder. The record is not added to. The on-unequip's slot 6 (0x007A1710) stops the visual effects and keeps
+    /// them, which here is the host's: it draws an item's effects only while it is drawn on its wearer.
+    pub(crate) fn replay_item_effects(&mut self, item: u32) {
+        let Some(o) = self.world.get_mut(item) else { return };
+        let mut started = Vec::new();
+        for e in o.effects.iter_mut().filter(|e| e.kind == TYPE_VISUAL_EFFECT) {
+            start_visual(e, item);
+            started.push((item, e.id, e.ints.first().copied().unwrap_or(0)));
+        }
+        self.world.applied_visuals.extend(started);
+    }
+
+    /// RemoveItemVisualEffect (0x006747F0) by an effect's id (not a row: the ids
+    /// GetItemVisualEffectsIDs gives), or RemoveAllItemVisualEffects (0x006748E0) with none: the
+    /// item's visual effects of duration 1 to 3, each with its REMOVE_EFFECT; the walk starts from the item's one record
+    /// (+0x158), so an effect stored while unequipped goes too ([I]: effect_access.md, the filter walk not stepped
+    /// through). Not an item: nothing.
+    pub(crate) fn remove_item_visual_effects(&mut self, item: u32, id: Option<i32>) {
+        if self.world.get(item).is_some_and(|o| o.item.is_some()) {
+            self.remove_effects_where(item, |e| e.kind == TYPE_VISUAL_EFFECT && id.is_none_or(|id| e.id == id));
+        }
+    }
+
+    /// Runs an APPLY_EFFECT or REMOVE_EFFECT event at once on an object's own script, the effect
+    /// as its effect 0, and says whether the effect still holds after (TRUE unless the script
+    /// called `SetIsCurrentEffectValid(FALSE)`). A failing script is logged, not passed on: the
+    /// script that applied or removed the effect goes on. Too deep, the event is dropped and the
+    /// effect does not hold.
+    pub(super) fn raise_effect_event(&mut self, kind: i32, object: u32, effect: &EffectData) -> bool {
+        if self.world.effect_events.depth >= DEPTH {
+            self.log.push(format!(
+                "effect {} ({}) on {object}: event {kind} raised {DEPTH} deep, not run",
+                effect.id, effect.kind
+            ));
+            return false;
+        }
+        let mut event = EventData::new(kind);
+        // The exe's APPLY_EFFECT and REMOVE_EFFECT (0x0079FE90, 0x007A0840) are made by the CScriptEvent
+        // constructor (0x0069BAC0), whose creator and target are OBJECT_INVALID: the effect's creator is
+        // not copied (a script reads it with GetEffectCreator). The runner, slot 0x28 of the holder (the object's
+        // +0x70: 0x0069A130, a thunk to CCObject::RunEventScript 0x00698960), ends in 0x006985F0, which sets an
+        // OBJECT_INVALID target to the object before the script runs (events.md), as `deliver` does.
+        event.creator = OBJECT_INVALID;
+        event.target = OBJECT_INVALID;
+        event.effects = vec![effect.clone()];
+        let previous = self.world.effect_events.valid.replace(true);
+        self.world.effect_events.depth += 1;
+        let result = self.run_on_object(object, event);
+        self.world.effect_events.depth -= 1;
+        let valid = std::mem::replace(&mut self.world.effect_events.valid, previous).unwrap_or(true);
+        if let Err(error) = result {
+            self.log.push(format!(
+                "effect {} ({}) on {object}: event {kind}: {error}",
+                effect.id, effect.kind
+            ));
+        }
+        valid
+    }
+
+    /// The effect of the event running, where it is an effect's (APPLY_EFFECT or REMOVE_EFFECT).
+    pub(super) fn current_effect(&self) -> Option<&EffectData> {
+        self.event
+            .as_ref()
+            .filter(|e| e.kind == EVENT_APPLY || e.kind == EVENT_REMOVE)
+            .and_then(|e| e.effects.first())
+    }
+
+    /// A modify property effect's changes made to (or, `sign` -1, taken from) a creature's
+    /// property modifiers, as the exe's ApplyEffectModifyProperty does: the first pair always,
+    /// the second and third while their property is not 0; -1000 for all six attributes. The
+    /// totals follow, worked out on each read (properties.rs).
+    pub(super) fn modify_properties(&mut self, object: u32, e: &EffectData, sign: f32) {
+        for slot in 0..3 {
+            let property = e.ints.get(slot).copied().unwrap_or(0);
+            if slot > 0 && property == 0 {
+                break;
+            }
+            let change = sign * e.floats.get(slot).copied().unwrap_or(0.0);
+            let properties: Vec<i32> = if property == ALL_ATTRIBUTES {
+                (1..=6).collect()
+            } else {
+                vec![property]
+            };
+            for p in properties {
+                self.update_property(object, p, VALUE_MODIFIER, change);
+            }
+        }
+    }
+
+    /// The effects on an object a filter takes (0 or invalid for any).
+    pub(super) fn effects_on(&self, object: u32, kind: i32, ability: i32, creator: u32) -> Vec<EffectData> {
+        self.world.get(object).map_or(Vec::new(), |o| {
+            o.effects
+                .iter()
+                .filter(|e| kind == 0 || e.kind == kind)
+                .filter(|e| ability <= 0 || e.ability == ability)
+                .filter(|e| creator == OBJECT_INVALID || e.creator == creator)
+                .cloned()
+                .collect()
+        })
+    }
+}

@@ -1,0 +1,1193 @@
+//! Tests of the interface: its script functions, the game mode, GUIs, sounds, quickbars and the console.
+
+use super::gui::{gui_closed, gui_opened, gui_opened_int, training_event};
+use super::quickbar::{QuickSlot, quickslot_usable, set_quickslot};
+use super::sound::{MUSIC_VOLUME_STATE, MUSIC_VOLUME_TRIGGER, SOUND_ACTIVE, SOUND_PLAYING, SoundRequest};
+use super::*;
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::machine::{Op, Script};
+use crate::vm::value::{OBJECT_INVALID, Value};
+use crate::world::ObjectType;
+use crate::world::World;
+use std::sync::Arc;
+
+#[test]
+fn a_scene_raises_gui_opened_once_until_closed() {
+    let mut w = World::default();
+    let mut f = Functions::new(&mut w);
+    assert!(gui_opened(&mut f, 22, false));
+    assert!(!gui_opened(&mut f, 22, false));
+    assert!(gui_opened(&mut f, 9, false));
+    gui_closed(f.world, 22);
+    assert!(gui_opened(&mut f, 22, false));
+    assert!(!gui_opened(&mut f, -1, false));
+    assert_eq!(
+        (
+            gui_opened_int(8, true),
+            gui_opened_int(8, false),
+            gui_opened_int(9, true)
+        ),
+        (2, 8, 9)
+    );
+    assert_eq!(training_event(8, false), Some(1063));
+    assert_eq!(training_event(8, true), None);
+    assert_eq!(
+        (training_event(46, false), training_event(23, false)),
+        (Some(1062), Some(1061))
+    );
+    assert_eq!(training_event(22, false), None);
+}
+
+fn run(world: &mut World, ops: Vec<Op>) -> (Vec<String>, Vec<Value>) {
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    machine.run(&script, &mut functions).unwrap();
+    let log = functions.log;
+    (log, machine.stack().to_vec())
+}
+
+fn int(i: i32) -> Op {
+    Op::Const(Value::Int(i))
+}
+
+fn s(text: &str) -> Op {
+    Op::Const(Value::String(Arc::from(text)))
+}
+
+struct Bark;
+
+impl crate::vm::events::Scripts for Bark {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        (name == "bark").then(|| {
+            Arc::new(Script::assemble(
+                "bark",
+                vec![int(0), s("barked"), Op::Action { command: 2, args: 2 }, Op::Retn],
+            ))
+        })
+    }
+}
+
+/// #44: DEBUG_ConsoleCommand (704) answers as the console's Execute (0x008425C0): an unknown command the error with
+/// the whole line, the three registered ones their own answers (0x00616A90, 0x00616C70, 0x006D8130).
+#[test]
+fn console_commands_answer_as_the_exe_registers_them() {
+    let mut world = World::default();
+    let (_, stack) = run(
+        &mut world,
+        vec![s("textfield 1 2 hello"), Op::Action { command: 704, args: 1 }, Op::Retn],
+    );
+    assert_eq!(
+        stack,
+        [Value::String(Arc::from(
+            "ERROR: Cannot execute function \"textfield 1 2 hello\""
+        ))]
+    );
+    let (_, stack) = run(&mut world, vec![s(""), Op::Action { command: 704, args: 1 }, Op::Retn]);
+    assert_eq!(stack, [Value::String(Arc::from(""))]);
+    let mut f = Functions::new(&mut world);
+    assert_eq!(
+        f.console_command("RefreshModuleResources").unwrap(),
+        "Module Resources Refreshed"
+    );
+    assert_eq!(f.console_command("addrecipe").unwrap(), "AddRecipe [recipe ID]");
+    assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
+    assert_eq!(f.console_command("AddRecipe 12").unwrap(), "Added recipe 12");
+    assert_eq!(f.world.recipes, [12]);
+    let mut bark = Bark;
+    f.scripts = Some(&mut bark);
+    assert_eq!(f.console_command("runscript howl").unwrap(), "Failure: No such script");
+    assert_eq!(
+        f.console_command("runscript bark.ncs").unwrap(),
+        "Failure: No such script"
+    );
+    f.log.clear();
+    assert_eq!(f.console_command("runscript bark loudly").unwrap(), "Success");
+    assert_eq!(f.log, ["barked", "console: runscript bark loudly: Success"]);
+}
+
+#[test]
+fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+    // The template load: both (0x006C06F0).
+    crate::world::creature::load_sound_set(&mut world, hero, "ss_pc_default");
+    assert_eq!(crate::world::creature::sound_set(&world, hero), "ss_pc_default");
+    // SetSoundSet(oCreature, sSoundSet): the object popped first, the name as given, set and default.
+    let set = |o: u32, name: &str| {
+        vec![
+            s(name),
+            Op::Const(Value::Object(o)),
+            Op::Action { command: 182, args: 2 },
+            Op::Retn,
+        ]
+    };
+    let (log, stack) = run(&mut world, set(hero, "ss_pc_mHuman_wise"));
+    assert!(log.is_empty() && stack.is_empty(), "{log:?} {stack:?}");
+    let strings = &world.get(hero).unwrap().strings;
+    assert_eq!(strings[crate::world::creature::SOUND_SET], "ss_pc_mHuman_wise");
+    assert_eq!(strings[crate::world::creature::DEFAULT_SOUND_SET], "ss_pc_mHuman_wise");
+    // Not a creature: nothing.
+    run(&mut world, set(chest, "ss_x"));
+    assert!(
+        !world
+            .get(chest)
+            .unwrap()
+            .strings
+            .contains_key(crate::world::creature::SOUND_SET)
+    );
+    // The save load's 16951 (and the GUI's message): the set alone, the default kept.
+    crate::world::creature::set_sound_set(&mut world, hero, "ss_pc_mhuman_cocky", false);
+    let strings = &world.get(hero).unwrap().strings;
+    assert_eq!(strings[crate::world::creature::SOUND_SET], "ss_pc_mhuman_cocky");
+    assert_eq!(strings[crate::world::creature::DEFAULT_SOUND_SET], "ss_pc_mHuman_wise");
+    // The template's name cut at its first '.' (0x006C0972).
+    crate::world::creature::load_sound_set(&mut world, hero, "ss_pc_mhuman_cocky.fev");
+    assert_eq!(crate::world::creature::sound_set(&world, hero), "ss_pc_mhuman_cocky");
+    // The template load stores its default even when the set is the same name (+0x988 before the call).
+    crate::world::creature::set_sound_set(&mut world, hero, "ss_pc_default", false);
+    crate::world::creature::load_sound_set(&mut world, hero, "ss_pc_default");
+    assert_eq!(
+        world.get(hero).unwrap().strings[crate::world::creature::DEFAULT_SOUND_SET],
+        "ss_pc_default"
+    );
+}
+
+/// An install with one whole add-in, DAO_PRC_CP_1.
+struct AddIns;
+
+impl crate::world::game::Data for AddIns {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn addin_whole(&self, uid: &str) -> bool {
+        uid.eq_ignore_ascii_case("DAO_PRC_CP_1")
+    }
+}
+
+#[test]
+fn get_prc_enabled_asks_the_install_and_is_package_loaded_the_campaigns_packages() {
+    let mut world = World::default();
+    world.set_packages(["Core_EP1".to_owned()]);
+    let ops = vec![
+        s("DAO_PRC_CP_1"),
+        Op::Action { command: 828, args: 1 },
+        s("DAO_PRC_CP_2"),
+        Op::Action { command: 828, args: 1 },
+        s(""),
+        Op::Action { command: 828, args: 1 },
+        s("dao_prc_cp_1"),
+        Op::Action { command: 862, args: 1 },
+        s("CORE_ep1"),
+        Op::Action { command: 862, args: 1 },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(&mut world);
+    functions.data = Some(&AddIns);
+    machine.run(&script, &mut functions).unwrap();
+    assert_eq!(
+        machine.stack(),
+        [
+            Value::Int(1),
+            Value::Int(0),
+            Value::Int(0),
+            Value::Int(0),
+            Value::Int(1)
+        ]
+    );
+}
+
+/// GetGameMode hides FlyCam behind the mode it followed; ShowStartMenu unpauses and asks for
+/// GM_PREGAME (game_modes.md).
+#[test]
+fn flycam_hidden_and_the_start_menu() {
+    let mut world = World::default();
+    world.set_game_mode(1, false);
+    world.set_game_mode(6, false);
+    let mode = vec![Op::Action { command: 529, args: 0 }, Op::Retn];
+    let (_, stack) = run(&mut world, mode.clone());
+    assert_eq!(stack, [Value::Int(1)]);
+    world.set_game_mode(6, true);
+    let (_, stack) = run(&mut world, mode);
+    assert_eq!(stack, [Value::Int(6)]);
+    world.interface.paused = true;
+    let (log, _) = run(&mut world, vec![int(1), Op::Action { command: 362, args: 1 }, Op::Retn]);
+    assert_eq!(log, ["gui: start menu, credits first"]);
+    assert!(!world.interface.paused);
+    assert_eq!(world.interface.game_mode, 8);
+    // The music object's +0x94 (end-of-game credits) and the pregame data's scene: 62 with credits, -1 without.
+    assert!(world.interface.end_credits_music);
+    assert_eq!(world.interface.pregame_scene, 62);
+    let _ = run(&mut world, vec![int(0), Op::Action { command: 362, args: 1 }, Op::Retn]);
+    assert!(!world.interface.end_credits_music);
+    assert_eq!(world.interface.pregame_scene, -1);
+}
+
+/// abi_base's row 500 as an item ability (AbilityType 4).
+struct PotionRow;
+
+impl crate::world::game::Data for PotionRow {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == 1 && row == 500).then_some(if column == "AbilityType" { 4 } else { 0 })
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// An item slot holds its item by object id with copies of its tag and template (DAOLib dev/GUI.md, "The quickbar:
+/// ... a slot's item"): the item gone, the slot stays with its copies, greyed with CanUseAbility's 244342; another item
+/// of the same tag does not take its place (the item is resolved by id only); ability 0 empties the slot and its copies.
+#[test]
+fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let potion = |w: &mut World| {
+        let item = w.add(
+            ObjectType::Item,
+            "gen_im_potion",
+            "gen_im_cns_pot",
+            OBJECT_INVALID,
+            [0.0; 3],
+        );
+        let mut data = crate::items::ItemData::of(&crate::items::ItemTemplate {
+            stack: 1,
+            ..Default::default()
+        });
+        data.ability = 500;
+        data.owner = w.pack_of(hero);
+        w.get_mut(item).unwrap().item = Some(data);
+        let pack = w.pack_of(hero);
+        w.get_mut(pack).unwrap().inventory.push(item);
+        item
+    };
+    let item = potion(&mut world);
+    set_quickslot(&mut world, Some(&PotionRow), hero, 7, 500, "GEN_IM_POTION");
+    let bar = &world.interface.quickbars[&hero];
+    assert_eq!(
+        bar.slots[&(0, 7)],
+        QuickSlot {
+            ability: 500,
+            item,
+            tag: "gen_im_potion".into(),
+            template: "gen_im_cns_pot".into(),
+            numbered: true,
+        }
+    );
+    assert_eq!(quickslot_usable(&world, Some(&PotionRow), hero, 7, None), Ok(()));
+    world.destroy(item);
+    let bar = &world.interface.quickbars[&hero];
+    assert_eq!(
+        (bar.slots[&(0, 7)].ability, bar.slots[&(0, 7)].item),
+        (500, item),
+        "the id stays"
+    );
+    assert_eq!(bar.slots[&(0, 7)].tag, "gen_im_potion", "the copies stay");
+    assert_eq!(
+        quickslot_usable(&world, Some(&PotionRow), hero, 7, None),
+        Err(Some(crate::combat::ability::REASON_NO_ITEM))
+    );
+    potion(&mut world);
+    assert_eq!(
+        quickslot_usable(&world, Some(&PotionRow), hero, 7, None),
+        Err(Some(crate::combat::ability::REASON_NO_ITEM)),
+        "resolved by id only"
+    );
+    assert_eq!(
+        quickslot_usable(&world, Some(&PotionRow), hero, 8, None),
+        Err(None),
+        "an empty slot"
+    );
+    set_quickslot(&mut world, Some(&PotionRow), hero, 7, 0, "");
+    let bar = &world.interface.quickbars[&hero];
+    assert!(!bar.slots.contains_key(&(0, 7)));
+}
+
+/// The quickbars (inventory.md, 748 / 330 / 328 / 329): only a pool member has them; slot -1 takes the first free
+/// slot and nothing for an ability already there, a slot above 49 is refused, ability 0 empties, the getter reads the
+/// current bar, a bar of 5 is not taken, a negative lock unlocks; SetPhysicsController writes PHYSICS_DISABLED.
+#[test]
+fn quickbars_are_the_party_datas() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let stranger = world.add(ObjectType::Creature, "x", "x", world.module(), [0.0; 3]);
+    let o = |o: u32| Op::Const(Value::Object(o));
+    let set = |c: u32, slot: i32, ability: i32| {
+        vec![
+            s(""),
+            int(ability),
+            int(slot),
+            o(c),
+            Op::Action { command: 748, args: 4 },
+        ]
+    };
+    let get = |c: u32, slot: i32| vec![int(slot), o(c), Op::Action { command: 330, args: 2 }];
+    let two = |command: u16, c: u32, n: i32| vec![int(n), o(c), Op::Action { command, args: 2 }];
+    let ops: Vec<Op> = [
+        set(hero, -1, 200),
+        set(hero, -1, 201),
+        set(hero, -1, 200),
+        set(hero, 50, 300),
+        get(hero, 0),
+        get(hero, 1),
+        get(hero, 2),
+        two(328, hero, 5),
+        get(hero, 0),
+        two(328, hero, 2),
+        get(hero, 0),
+        two(328, hero, 0),
+        set(hero, 0, 0),
+        get(hero, 0),
+        get(hero, 1),
+        set(stranger, 0, 7),
+        get(stranger, 0),
+        two(329, hero, 1),
+        two(839, hero, 0),
+        two(839, stranger, 0),
+        vec![Op::Retn],
+    ]
+    .concat();
+    // The hero has PHYSICS_DISABLED (as a template's load makes it); 839 writes it, and never makes it where there
+    // is none (create 0, effect_access.md "The create flag").
+    world
+        .get_mut(hero)
+        .unwrap()
+        .locals
+        .ints
+        .insert(PHYSICS_DISABLED.to_owned(), 0);
+    let (_, stack) = run(&mut world, ops);
+    let ints: Vec<i32> = stack
+        .iter()
+        .map(|v| if let Value::Int(i) = v { *i } else { -99 })
+        .collect();
+    assert_eq!(ints, [200, 201, 0, 200, 0, 0, 201, 0]);
+    assert!(world.interface.quickbars[&hero].locked);
+    assert!(!world.interface.quickbars.contains_key(&stranger));
+    assert_eq!(world.get(hero).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&1));
+    assert_eq!(world.get(stranger).unwrap().locals.ints.get(PHYSICS_DISABLED), None);
+    let _ = run(&mut world, [two(329, hero, -1), vec![Op::Retn]].concat());
+    assert!(!world.interface.quickbars[&hero].locked);
+}
+
+/// ShowPartyPickerGUI is asked whatever the mode (inventory.md "Which modes take it"): no test of the mode; the host
+/// opens it when it may.
+#[test]
+fn the_party_picker_is_asked_in_any_mode() {
+    let mut world = World::default();
+    for mode in [0, 1, 3, 4, 5] {
+        world.set_game_mode(mode, true);
+        world.interface.party_picker_asked = false;
+        let _ = run(&mut world, vec![Op::Action { command: 794, args: 0 }, Op::Retn]);
+        assert!(world.interface.party_picker_asked, "mode {mode}");
+    }
+}
+
+/// DoAutoSave pops nothing and leaves its request for the host, once (players.md); 0x006CB740 refuses it only around
+/// loading: an area transition queued, or the loading mode in state 2 (a saved game's load) or 3 (saving). Combat,
+/// a conversation, a cutscene, GM_DEAD and a transition's own loading (7) let it.
+#[test]
+fn do_auto_save_asks_the_host_once_and_only_away_from_a_load() {
+    let mut world = World::default();
+    let save = vec![Op::Action { command: 513, args: 0 }, Op::Retn];
+    let (_, stack) = run(&mut world, save.clone());
+    assert!(stack.is_empty());
+    assert!(crate::take_autosave(&mut world));
+    assert!(!crate::take_autosave(&mut world));
+    for mode in [1, 2, 4, 5] {
+        world.set_game_mode(mode, true);
+        let _ = run(&mut world, save.clone());
+        assert!(crate::take_autosave(&mut world), "mode {mode}");
+    }
+    world.begin_loading(7);
+    let _ = run(&mut world, save.clone());
+    assert!(crate::take_autosave(&mut world));
+    for kind in [2, 3] {
+        world.begin_loading(kind);
+        let _ = run(&mut world, save.clone());
+        assert!(!crate::take_autosave(&mut world), "loading state {kind}");
+    }
+    world.set_game_mode(0, true);
+    world.area_transition = Some(("a".into(), "w".into()));
+    let _ = run(&mut world, save);
+    assert!(!crate::take_autosave(&mut world));
+}
+
+#[test]
+fn popups_pickers_and_death_are_asked_of_the_host() {
+    let mut world = World::default();
+    let owner = world.add(ObjectType::Placeable, "exit", "exit", world.module(), [0.0; 3]);
+    let (log, _) = run(
+        &mut world,
+        vec![
+            // ShowPopup(321167, 1, exit, FALSE, 0); a type 0 one shows nothing.
+            int(0),
+            int(0),
+            Op::Const(Value::Object(owner)),
+            int(1),
+            int(321167),
+            Op::Action { command: 323, args: 5 },
+            int(0),
+            int(0),
+            Op::Const(Value::Object(owner)),
+            int(0),
+            int(5),
+            Op::Action { command: 323, args: 5 },
+            // ShowPartyPickerGUI(); SetDeathHint(3, 272); ShowDeathScreen(TRUE).
+            Op::Action { command: 794, args: 0 },
+            int(272),
+            int(3),
+            Op::Action { command: 321, args: 2 },
+            int(1),
+            Op::Action { command: 771, args: 1 },
+            Op::Retn,
+        ],
+    );
+    let ui = &world.interface;
+    assert_eq!(
+        ui.popups,
+        [Popup {
+            message: 321167,
+            kind: 1,
+            owner,
+            input: false,
+            default_input: 0,
+        }]
+    );
+    assert!(ui.party_picker_asked);
+    assert!(!ui.autosave_asked);
+    assert_eq!(ui.death_hint, Some((3, 272)));
+    assert!(ui.captured_on_death);
+    assert_eq!(ui.game_mode, 2);
+    assert!(log.contains(&"gui: party picker".to_owned()));
+}
+
+#[test]
+fn setters_and_their_getters_agree() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let pin = world.add(ObjectType::Waypoint, "mp_pin", "mp_pin", world.module(), [0.0; 3]);
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            // SetGameMode(GM_COMBAT); GetGameMode().
+            int(1),
+            Op::Action { command: 530, args: 1 },
+            Op::Action { command: 529, args: 0 },
+            // SetCanLevelUp(hero, TRUE); GetCanLevelUp(hero).
+            int(1),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 760, args: 2 },
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 633, args: 1 },
+            // SetAutoLevelUp(hero, 2); GetAutoLevelUp(hero).
+            int(2),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 385, args: 2 },
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 384, args: 1 },
+            // GetMapPinState(pin) before and after SetMapPinState(pin, TRUE).
+            Op::Const(Value::Object(pin)),
+            Op::Action { command: 653, args: 1 },
+            int(1),
+            Op::Const(Value::Object(pin)),
+            Op::Action { command: 652, args: 2 },
+            Op::Const(Value::Object(pin)),
+            Op::Action { command: 653, args: 1 },
+            // SetPartyPickerGUIStatus(2); GetPartyPickerGUIStatus().
+            int(2),
+            Op::Action { command: 311, args: 1 },
+            Op::Action { command: 312, args: 0 },
+            // UnlockAchievementByID(7); GetHasAchievementByID(7), (8).
+            int(7),
+            Op::Action { command: 616, args: 1 },
+            int(7),
+            Op::Action { command: 603, args: 1 },
+            int(8),
+            Op::Action { command: 603, args: 1 },
+            // UnlockAchievement("ACH_X"); GetHasAchievement("ACH_X").
+            s("ACH_X"),
+            Op::Action { command: 638, args: 1 },
+            s("ACH_X"),
+            Op::Action { command: 629, args: 1 },
+            Op::Retn,
+        ],
+    );
+    let ints: Vec<i32> = stack.iter().map(|v| v.int().unwrap()).collect();
+    assert_eq!(ints, [1, 1, 2, 0, 1, 2, 1, 0, 1]);
+    assert_eq!(world.interface.game_mode, 1);
+}
+
+#[test]
+fn a_game_mode_change_is_told_to_the_module() {
+    let mut world = World::default();
+    let module = world.module();
+    // SetGameMode(GM_COMBAT) twice, then SetGameMode(GM_EXPLORE): two changes.
+    run(
+        &mut world,
+        vec![
+            int(1),
+            Op::Action { command: 530, args: 1 },
+            int(1),
+            Op::Action { command: 530, args: 1 },
+            int(0),
+            Op::Action { command: 530, args: 1 },
+            Op::Retn,
+        ],
+    );
+    let mut told = Vec::new();
+    while let Some((to, q)) = world.next_due_to() {
+        told.push((to, q.event.kind, q.event.ints));
+    }
+    let change = crate::world::GAMEMODE_CHANGE;
+    assert_eq!(told, [(module, change, vec![1, 0]), (module, change, vec![0, 1])]);
+    assert_eq!(world.interface.game_mode, 0);
+}
+
+fn told(world: &mut World) -> Vec<(i32, i32, Vec<i32>)> {
+    let module = world.module();
+    let mut told = Vec::new();
+    while let Some((to, q)) = world.next_due_to() {
+        assert_eq!(to, module);
+        told.push((q.event.kind, q.event.ints[0], q.event.ints[1]));
+    }
+    told.into_iter().map(|(k, a, b)| (k, a, vec![b])).collect()
+}
+
+/// A full-screen screen is GameModeGUI (#202): GetGameMode answers 3, the event goes to the module on enter and on leave
+/// (new, old), the standing base mode comes back, a second screen is no switch and the pause is given back only if the
+/// mode took it (0x007189A4).
+#[test]
+fn a_full_screen_screen_is_the_gui_mode() {
+    let mut world = World::default();
+    let change = crate::world::GAMEMODE_CHANGE;
+    world.set_game_mode(1, false);
+    told(&mut world);
+    world.enter_gui_mode(false);
+    let ask = vec![Op::Action { command: 529, args: 0 }, Op::Retn];
+    assert_eq!(run(&mut world, ask.clone()).1, [Value::Int(3)]);
+    world.enter_gui_mode(false);
+    assert_eq!(told(&mut world), [(change, 3, vec![1])]);
+    assert_eq!(world.interface.previous_game_mode, 1);
+    // A script's request for explore waits under the screen: it is the standing base the leave goes to.
+    world.set_game_mode(0, false);
+    assert_eq!(world.interface.game_mode, 3);
+    assert!(told(&mut world).is_empty());
+    assert!(world.leave_gui_mode());
+    assert_eq!(world.interface.game_mode, 0);
+    assert_eq!(world.interface.previous_game_mode, 3);
+    assert_eq!(told(&mut world), [(change, 0, vec![3])]);
+    // Leaving again is nothing; a game paused before the screen stays paused.
+    assert!(!world.leave_gui_mode());
+    world.enter_gui_mode(true);
+    assert!(!world.leave_gui_mode());
+}
+
+/// A conversation (a stacked mode) takes the mode from the screen at once; the host's later close is nothing.
+#[test]
+fn a_conversation_interrupts_the_gui_mode() {
+    let mut world = World::default();
+    let change = crate::world::GAMEMODE_CHANGE;
+    world.enter_gui_mode(false);
+    told(&mut world);
+    world.set_game_mode(4, true);
+    assert_eq!(told(&mut world), [(change, 4, vec![3])]);
+    assert!(!world.leave_gui_mode());
+    assert_eq!(world.interface.game_mode, 4);
+    world.set_game_mode(0, true);
+    assert_eq!(told(&mut world), [(change, 0, vec![4])]);
+}
+
+/// A script's cutscene takes no request while it plays (GameModeCutscene's slots 10 and 12 false, 11 only once ended:
+/// DAOLib dev/CUTSCENES.md "Who takes it"): a conversation asked during it waits on the stack, the world stays held, and
+/// the cut's end takes it before the base slot, cutscene to dialogue with no explore between (event 60: 4, 5). A base
+/// request is filed and waits; with nothing on the stack the end takes the standing base.
+#[test]
+fn a_request_made_in_a_cutscene_waits_for_its_end() {
+    let mut world = World::default();
+    let change = crate::world::GAMEMODE_CHANGE;
+    world.set_game_mode(0, true);
+    world.set_game_mode(crate::world::GM_CUTSCENE, true);
+    told(&mut world);
+    assert!(world.mode_request_waits(4) && !world.mode_request_waits(crate::world::GM_CUTSCENE));
+    world.set_game_mode(4, true);
+    world.set_game_mode(1, false);
+    assert_eq!(world.interface.game_mode, crate::world::GM_CUTSCENE);
+    assert!(world.world_held(), "the hold stands");
+    assert!(told(&mut world).is_empty());
+    // The cut's end (the host's).
+    world.set_game_mode(0, true);
+    assert_eq!(world.interface.game_mode, 4);
+    assert!(!world.world_held());
+    assert_eq!(told(&mut world), [(change, 4, vec![crate::world::GM_CUTSCENE])]);
+    assert!(!world.mode_request_waits(4));
+    // The conversation's end (a cut asked in it would wait for it), to the base asked meanwhile (combat).
+    world.set_game_mode(0, true);
+    assert_eq!(told(&mut world), [(change, 1, vec![4])]);
+    // A cut with only a base request filed: its end goes to the base asked meanwhile (combat).
+    world.set_game_mode(crate::world::GM_CUTSCENE, true);
+    world.set_game_mode(1, false);
+    told(&mut world);
+    world.set_game_mode(0, true);
+    assert_eq!(told(&mut world), [(change, 1, vec![crate::world::GM_CUTSCENE])]);
+    // A host's load is made at once, and what waited goes with it.
+    world.set_game_mode(crate::world::GM_CUTSCENE, true);
+    world.set_game_mode(4, true);
+    world.begin_loading(7);
+    assert_eq!(world.interface.game_mode, 9);
+    assert!(world.interface.mode_requests.is_empty() && !world.world_held());
+}
+
+/// A conversation takes no request until it is over (GameModeDialog's slots 10 and 12 false, 11 its +0x2BC; the
+/// controller's take 0x00640C60): ShowStartMenu's unforced GM_PREGAME asked from the epilogue's last reply waits on the
+/// stack, and the conversation's end takes it before the base slot (event 60: 8, 4), so the host sees mode 8 and goes
+/// to the credits (#251). A base request made meanwhile is filed and waits; with nothing on the stack the end takes it.
+#[test]
+fn a_request_made_in_a_conversation_waits_for_its_end() {
+    use crate::world::GM_DIALOG;
+    let mut world = World::default();
+    let change = crate::world::GAMEMODE_CHANGE;
+    world.set_game_mode(0, true);
+    world.set_game_mode(GM_DIALOG, true);
+    told(&mut world);
+    assert!(world.mode_request_waits(8) && world.mode_request_waits(10) && world.mode_request_waits(9));
+    let (log, _) = run(&mut world, vec![int(1), Op::Action { command: 362, args: 1 }, Op::Retn]);
+    assert_eq!(log, ["gui: start menu, credits first"]);
+    world.set_game_mode(1, false);
+    assert_eq!(world.interface.game_mode, GM_DIALOG, "the conversation holds the mode");
+    assert!(told(&mut world).is_empty());
+    // The conversation's end (the host's: dialogue.rs).
+    world.leave_dialogue();
+    assert_eq!(world.interface.game_mode, 8);
+    assert_eq!(world.interface.previous_game_mode, GM_DIALOG);
+    assert_eq!(told(&mut world), [(change, 8, vec![GM_DIALOG])]);
+    assert!(world.interface.mode_requests.is_empty());
+    assert_eq!(world.interface.base_mode, 1, "the base slot is kept");
+    // A conversation with only a base request filed: its end goes to the base asked meanwhile (combat); a forced base
+    // request (a host's end) is the same take.
+    world.set_game_mode(0, true);
+    world.set_game_mode(GM_DIALOG, true);
+    world.set_game_mode(1, false);
+    told(&mut world);
+    world.set_game_mode(0, true);
+    assert_eq!(told(&mut world), [(change, 1, vec![GM_DIALOG])]);
+    // Nothing filed: back to the standing base; leaving again is nothing.
+    world.set_game_mode(GM_DIALOG, true);
+    told(&mut world);
+    world.leave_dialogue();
+    assert_eq!(told(&mut world), [(change, 1, vec![GM_DIALOG])]);
+    world.leave_dialogue();
+    assert!(told(&mut world).is_empty());
+    // A cutscene a reply loads (LoadCutscene's forced 5) waits too, its cut with it, and so does a request for the
+    // conversation's own mode: at the end the unforced 4 is dropped (the same mode) and the take goes on to the next,
+    // the cut, handed to the host as the mode is entered (event 60: 5, 4); the request behind it stays for the cut's
+    // end, which takes it before the base slot.
+    world.set_game_mode(GM_DIALOG, true);
+    told(&mut world);
+    let cut = crate::world::GM_CUTSCENE;
+    world.set_game_mode(GM_DIALOG, false);
+    world.load_cutscene("intro_cutscene".into(), vec![("ALISTAIR".into(), 7)]);
+    world.set_game_mode(8, false);
+    assert_eq!(world.interface.game_mode, GM_DIALOG);
+    assert!(world.cutscene.is_none(), "the cut waits for the conversation's end");
+    assert!(!world.world_held());
+    world.leave_dialogue();
+    assert_eq!(world.interface.game_mode, cut);
+    assert_eq!(world.cutscene.as_deref(), Some("intro_cutscene"));
+    assert_eq!(world.cutscene_replacements, [("ALISTAIR".to_owned(), 7)]);
+    assert!(world.world_held());
+    assert_eq!(told(&mut world), [(change, cut, vec![GM_DIALOG])]);
+    assert_eq!(world.interface.mode_requests.len(), 1);
+    world.set_game_mode(0, true);
+    assert_eq!(world.interface.game_mode, 8);
+    assert_eq!(told(&mut world), [(change, 8, vec![cut])]);
+    // Outside a conversation the cut is the host's at once.
+    world.set_game_mode(0, true);
+    world.load_cutscene("other".into(), Vec::new());
+    assert_eq!(world.interface.game_mode, cut);
+    assert_eq!(world.cutscene.as_deref(), Some("other"));
+}
+
+#[test]
+fn the_story_plot_is_kept() {
+    let mut world = World::default();
+    run(
+        &mut world,
+        vec![s("plt_main"), Op::Action { command: 750, args: 1 }, Op::Retn],
+    );
+    // No plots at hand: a plot not known clears the story plot.
+    assert_eq!(world.interface.story_plot, "");
+}
+
+#[test]
+fn sounds_kept_on_their_objects_and_queued_for_the_host() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let area = world.add(ObjectType::Area, "here", "here", world.module(), [0.0; 3]);
+    world.get_mut(hero).unwrap().area = area;
+    let other = world.add(ObjectType::Area, "other", "other", world.module(), [0.0; 3]);
+    let fire = world.add(ObjectType::Sound, "fire", "fire", area, [1.0, 2.0, 3.0]);
+    let far = world.add(ObjectType::Sound, "fire", "fire", other, [0.0; 3]);
+    let music = world.add(ObjectType::Trigger, "mus", "mus", area, [0.0; 3]);
+    let plain = world.add(ObjectType::Trigger, "mus", "mus", area, [0.0; 3]);
+    world.get_mut(music).unwrap().state.insert(MUSIC_VOLUME_TRIGGER, 1);
+    run(
+        &mut world,
+        vec![
+            // PlaySound(fire, "amb/fire"); PlaySound(fire, ""); StopSound("amb/fire").
+            s("amb/fire"),
+            Op::Const(Value::Object(fire)),
+            Op::Action { command: 477, args: 2 },
+            s(""),
+            Op::Const(Value::Object(fire)),
+            Op::Action { command: 477, args: 2 },
+            s("amb/fire"),
+            Op::Action { command: 478, args: 1 },
+            // ActivateSoundByTag("fire", FALSE) twice: the player's area alone, once.
+            int(0),
+            s("fire"),
+            Op::Action { command: 487, args: 2 },
+            int(0),
+            s("fire"),
+            Op::Action { command: 487, args: 2 },
+            // PlaySoundObject(fire): playing, Active left off.
+            Op::Const(Value::Object(fire)),
+            Op::Action { command: 480, args: 1 },
+            // SetMusicIntensity(3); SetMusicVolumeStateByTag("mus", 2).
+            int(3),
+            Op::Action { command: 486, args: 1 },
+            int(2),
+            s("mus"),
+            Op::Action { command: 488, args: 2 },
+            // PlaySoundSet(hero, 18, 0.0); on a sound object, nothing.
+            Op::Const(Value::Float(0.0)),
+            int(18),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 479, args: 3 },
+            Op::Const(Value::Float(0.0)),
+            int(18),
+            Op::Const(Value::Object(fire)),
+            Op::Action { command: 479, args: 3 },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(
+        world.interface.sounds,
+        [
+            SoundRequest::Play {
+                event: "amb/fire".into(),
+                area,
+                position: [1.0, 2.0, 3.0]
+            },
+            SoundRequest::Stop {
+                event: "amb/fire".into()
+            },
+            SoundRequest::StopObject(fire),
+            SoundRequest::StartObject(fire),
+            SoundRequest::MusicIntensity(3.0),
+            SoundRequest::MusicVolumeState {
+                trigger: music,
+                state: 2
+            },
+            SoundRequest::SoundSet {
+                creature: hero,
+                entry: 18,
+                probability: 0.0
+            },
+        ]
+    );
+    let state = |id: u32, key| world.get(id).unwrap().state.get(key).copied();
+    assert_eq!(
+        (state(fire, SOUND_ACTIVE), state(fire, SOUND_PLAYING)),
+        (Some(0), Some(1))
+    );
+    assert_eq!(state(far, SOUND_ACTIVE), None);
+    assert_eq!(
+        (state(music, MUSIC_VOLUME_STATE), state(plain, MUSIC_VOLUME_STATE)),
+        (Some(2), None)
+    );
+}
+
+#[test]
+fn plot_givers_names_stores_and_the_party_picker() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let area = world.get(hero).unwrap().area;
+    let wp = world.add(ObjectType::Waypoint, "wp", "wp", area, [0.0; 3]);
+    let store = world.add(ObjectType::Store, "st", "st", area, [0.0; 3]);
+    world.get_mut(hero).unwrap().strings.insert("name", "Named".into());
+    let (log, _) = run(
+        &mut world,
+        vec![
+            // SetPlotGiver(hero, 2); SetPlotGiver(wp, 1): a creature's, as 1; a waypoint's not.
+            int(2),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 751, args: 2 },
+            int(1),
+            Op::Const(Value::Object(wp)),
+            Op::Action { command: 751, args: 2 },
+            // SetLocName(hero, 1234): SetName's name gone.
+            int(1234),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 307, args: 2 },
+            // OpenStore(hero): nothing; OpenStore(store).
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 447, args: 1 },
+            Op::Const(Value::Object(store)),
+            Op::Action { command: 447, args: 1 },
+            // SetPartyPickerStage("stage", "picker").
+            s("picker"),
+            s("stage"),
+            Op::Action { command: 858, args: 2 },
+            Op::Retn,
+        ],
+    );
+    let h = world.get(hero).unwrap();
+    assert_eq!(h.state.get("plot_giver"), Some(&1));
+    assert_eq!(h.strings.get("name"), None);
+    assert_eq!(h.state.get("name_strref"), Some(&1234));
+    assert_eq!(world.get(wp).unwrap().state.get("plot_giver"), None);
+    assert_eq!(log, ["gui: store"]);
+    let ui = &world.interface;
+    assert_eq!(ui.store, Some(store));
+    assert_eq!(
+        (ui.party_picker_area.as_str(), ui.party_picker_table.as_str()),
+        ("stage", "picker")
+    );
+}
+
+#[test]
+fn messages_go_to_the_log_and_defaults_answer_nothing() {
+    let mut world = World::default();
+    world.now = 12.5;
+    let hero = world.hero();
+    let (log, stack) = run(
+        &mut world,
+        vec![
+            // DisplayFloatyMessage(hero, "Hello", FLOATY_MESSAGE, white, 0.5).
+            Op::Const(Value::Float(0.5)),
+            int(16777215),
+            int(0),
+            s("Hello"),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 744, args: 5 },
+            // OpenStore(hero): not a store, nothing.
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 447, args: 1 },
+            // PlayMusic("x"): nothing.
+            s("x"),
+            Op::Action { command: 484, args: 1 },
+            // GetStringByStringId(100) with no talk table, ReadIniEntry, GetTime,
+            // GetPlayTime, GetMaxLevel, IncrementAchievementCountByID(3, 1), GetPRCEnabled.
+            int(100),
+            Op::Action { command: 179, args: 1 },
+            s("SkipCharGen"),
+            s("DebugOptions"),
+            Op::Action { command: 809, args: 2 },
+            Op::Action { command: 705, args: 0 },
+            Op::Action { command: 830, args: 0 },
+            Op::Action { command: 840, args: 0 },
+            int(1),
+            int(3),
+            Op::Action { command: 617, args: 2 },
+            s(""),
+            Op::Action { command: 828, args: 1 },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(log, ["floaty: Hello"]);
+    assert_eq!(
+        stack,
+        [
+            Value::String(Arc::from("")),
+            Value::String(Arc::from("")),
+            Value::Int(12),
+            Value::Int(12),
+            Value::Int(25),
+            Value::Int(0),
+            Value::Int(0),
+        ]
+    );
+    assert_eq!(world.interface.achievement_counts[&3], 1);
+}
+
+#[test]
+fn the_talk_table_answers_a_string_id() {
+    struct Talk;
+    impl crate::world::game::Data for Talk {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            (id == 42).then(|| "Ostagar".to_owned())
+        }
+        fn string_of_gender(&self, id: i32, gender: i32) -> Option<String> {
+            (id == 42 && gender == 2).then(|| "Ostagar (f)".to_owned())
+        }
+        fn m2da_columns(&self, table: i32) -> Option<i32> {
+            (table == 98).then_some(7)
+        }
+    }
+    let mut world = World::default();
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            int(42),
+            Op::Action { command: 179, args: 1 },
+            // GetTlkTableString(42, GENDER_FEMALE), (42, GENDER_MALE); GetM2DAColumns(98).
+            int(2),
+            int(42),
+            Op::Action { command: 14, args: 2 },
+            int(1),
+            int(42),
+            Op::Action { command: 14, args: 2 },
+            int(98),
+            Op::Action { command: 12, args: 1 },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(&mut world);
+    functions.data = Some(&Talk);
+    machine.run(&script, &mut functions).unwrap();
+    assert_eq!(
+        machine.stack(),
+        [
+            Value::String(Arc::from("Ostagar")),
+            Value::String(Arc::from("Ostagar (f)")),
+            Value::String(Arc::from("Ostagar")),
+            Value::Int(7),
+        ]
+    );
+}
+
+#[test]
+fn quickslots_map_patches_and_counts_are_kept() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let patch = world.add(ObjectType::Waypoint, "mp_patch", "mp_patch", world.module(), [0.0; 3]);
+    let (log, stack) = run(
+        &mut world,
+        vec![
+            // SetQuickslot(hero, 2, 10100, ""); GetQuickslot(hero, 2), (hero, 3).
+            s(""),
+            int(10100),
+            int(2),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 748, args: 4 },
+            int(2),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 330, args: 2 },
+            int(3),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 330, args: 2 },
+            // GetPlayerMapPatch(hero, "mp_patch", 0).
+            int(0),
+            s("mp_patch"),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 651, args: 3 },
+            // IncrementAchievementCountByID(5, 3) twice; GetAchievementCountByID(5).
+            int(3),
+            int(5),
+            Op::Action { command: 617, args: 2 },
+            Op::MovSp(-4),
+            int(3),
+            int(5),
+            Op::Action { command: 617, args: 2 },
+            Op::MovSp(-4),
+            int(5),
+            Op::Action { command: 618, args: 1 },
+            // GetPlatform, GetGamePlotAssist; ShowTutorial(12), ShowDeathScreen(FALSE).
+            Op::Action { command: 694, args: 0 },
+            Op::Action { command: 602, args: 0 },
+            int(12),
+            Op::Action { command: 310, args: 1 },
+            int(0),
+            Op::Action { command: 771, args: 1 },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(
+        stack,
+        [
+            Value::Int(10100),
+            Value::Int(0),
+            Value::Object(patch),
+            Value::Int(6),
+            Value::Int(1),
+            Value::Int(0),
+        ]
+    );
+    assert_eq!(log, ["tutorial: 12", "gui: death screen"]);
+}
+
+#[test]
+fn atmosphere_colours_clear_abilities_completion() {
+    use crate::combat::tests::call;
+    use Value::{Float as F, Int as I, Object as O};
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+    // SetAtmosphereRGB: the sun's colour taken; any other parameter fails the script.
+    call(&mut w, c, 801, &[I(20), F(1.0), F(0.5), F(0.0)]);
+    let ops = [I(22), F(1.0), F(0.5), F(0.0)].into_iter().rev().map(Op::Const);
+    let mut ops: Vec<Op> = ops.collect();
+    ops.extend([Op::Action { command: 801, args: 4 }, Op::Retn]);
+    let error = Machine::default()
+        .run(&Arc::new(Script::assemble("t", ops)), &mut Functions::new(&mut w))
+        .unwrap_err();
+    assert!(error.what.contains("parameter 22"), "{error}");
+    // SetGameCompletionPercentage clamped.
+    call(&mut w, c, 844, &[F(250.0)]);
+    assert_eq!(w.interface.completion, 100.0);
+    call(&mut w, c, 844, &[F(-3.0)]);
+    assert_eq!(w.interface.completion, 0.0);
+    // SetAutoLevelUp: a member of the pool alone.
+    call(&mut w, c, 385, &[O(c), I(1)]);
+    assert_eq!(call(&mut w, c, 384, &[O(c)]), [I(0)]);
+    let hero = w.hero();
+    call(&mut w, c, 385, &[O(hero), I(1)]);
+    assert_eq!(call(&mut w, c, 384, &[O(hero)]), [I(1)]);
+    // CharGen_ClearAbilityList with no tables: no ability's type known, all kept.
+    w.get_mut(c).unwrap().abilities.insert(10500);
+    call(&mut w, c, 320, &[O(c), I(0)]);
+    assert!(w.get(c).unwrap().abilities.contains(&10500));
+}
+
+/// SetMapPinState sets a waypoint's alone, any non-zero as 1; GetMapPinState is -1 for anything
+/// else. SetMapPatchState aborts the script, as the exe's null function does (waypatches.md).
+#[test]
+fn map_pins_are_waypoints_and_patches_abort() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let pin = world.add(ObjectType::Waypoint, "wp", "wp", world.module(), [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    assert_eq!(call(&mut world, c, 653, &[O(pin)]), [I(0)]);
+    call(&mut world, c, 652, &[O(pin), I(5)]);
+    assert_eq!(call(&mut world, c, 653, &[O(pin)]), [I(1)]);
+    call(&mut world, c, 652, &[O(c), I(1)]);
+    assert_eq!(call(&mut world, c, 653, &[O(c)]), [I(-1)]);
+    assert!(!world.get(c).unwrap().state.contains_key("map_note_enabled"));
+    let ops = vec![
+        int(1),
+        Op::Const(Value::Object(pin)),
+        Op::Action { command: 649, args: 2 },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let error = Machine::default()
+        .run(&script, &mut Functions::new(&mut world))
+        .unwrap_err();
+    assert!(error.what.contains("-642"), "{error}");
+}
+
+/// OpenInventory(oObject, oPlayer, bCanAddItems), pushed last argument first.
+fn open_inventory(world: &mut World, object: u32, player: u32, can_add: i32) {
+    let o = |o: u32| Op::Const(Value::Object(o));
+    run(
+        world,
+        vec![
+            int(can_add),
+            o(player),
+            o(object),
+            Op::Action { command: 410, args: 3 },
+            Op::Retn,
+        ],
+    );
+}
+
+#[test]
+fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, [0.0; 3]);
+    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, [0.0; 3]);
+    let waypoint = world.add(ObjectType::Waypoint, "wp", "", OBJECT_INVALID, [0.0; 3]);
+    // A placeable, by a creature, can add: kept, +0x618 = 0.
+    open_inventory(&mut world, chest, hero, 1);
+    assert_eq!(world.interface.open_container, Some(chest));
+    assert!(world.interface.open_container_can_add);
+    assert_eq!(
+        world.get(chest).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+        Some(&0)
+    );
+    // Read-only: the flag set, the message's byte clear.
+    open_inventory(&mut world, chest, hero, 0);
+    assert!(!world.interface.open_container_can_add);
+    assert_eq!(
+        world.get(chest).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+        Some(&1)
+    );
+    // A store and a creature have an inventory (vtable +0x34); the flag is a placeable's alone.
+    open_inventory(&mut world, store, hero, 0);
+    assert_eq!(world.interface.open_container, Some(store));
+    assert_eq!(
+        world.get(store).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+        None
+    );
+    open_inventory(&mut world, hero, hero, 1);
+    assert_eq!(world.interface.open_container, Some(hero));
+    // Refused: an object without an inventory, an opener that is not a creature, an unknown object.
+    world.interface.open_container = None;
+    open_inventory(&mut world, waypoint, hero, 1);
+    open_inventory(&mut world, chest, store, 1);
+    open_inventory(&mut world, 9999, hero, 1);
+    assert_eq!(world.interface.open_container, None);
+    assert_eq!(
+        world.get(chest).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+        Some(&1)
+    );
+}
+
+#[test]
+fn item_upgrade_and_fade_map_are_asked_of_the_host() {
+    let mut world = World::default();
+    let (log, stack) = run(
+        &mut world,
+        vec![
+            Op::Action { command: 636, args: 0 },
+            Op::Action { command: 309, args: 0 },
+            Op::Retn,
+        ],
+    );
+    assert!(stack.is_empty());
+    assert!(world.interface.item_upgrade_asked);
+    assert!(world.interface.fade_map_asked);
+    assert_eq!(log, ["gui: item upgrade", "gui: fade map"]);
+}
+
+#[test]
+fn begin_slideshow_keeps_the_conversation_cut_at_the_first_dot() {
+    let mut world = World::default();
+    let r = |n: &str| Op::Const(Value::Resource(Arc::from(n)));
+    let (_, stack) = run(
+        &mut world,
+        vec![r("epi_slides.dlg.bak"), Op::Action { command: 632, args: 1 }, Op::Retn],
+    );
+    assert!(stack.is_empty());
+    assert_eq!(world.interface.slideshow.as_deref(), Some("epi_slides"));
+    run(
+        &mut world,
+        vec![r("cir_slides"), Op::Action { command: 632, args: 1 }, Op::Retn],
+    );
+    assert_eq!(world.interface.slideshow.as_deref(), Some("cir_slides"));
+}

@@ -1,0 +1,585 @@
+//! An object's command queue: commands added by their behaviour, started, stepped, completed, cleared and restored.
+
+use super::{
+    ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EQUIP_ITEM, EXECUTE_EFFECT, FLAG_DEACTIVATE, FLAG_PLAYER, FLY,
+    MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAYER_COMMAND_ADDED, SHEATHING,
+    SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, UNEQUIP_ITEM, USE_ABILITY, WAIT,
+};
+use crate::vm::events::{EventData, Queued};
+use crate::vm::functions::Functions;
+use crate::vm::value::OBJECT_INVALID;
+use crate::world::World;
+
+/// commands.gda's number among the m2da tables.
+pub(super) const TABLE_COMMANDS: i32 = 94;
+
+/// The commands whose start adds no sub-action for an object, so that the exe completes them with
+/// COMMAND_RESULT_SUCCESS on the next step, having done nothing (commands.md, "Running a command":
+/// `StartNextCommand` 0x0073C7D0 ignores the start's answer, and `StepCommands` 0x0073D320 ends a
+/// command with no sub-actions as a success): CommandEquipItem and CommandUnequipItem always (their
+/// start, 0x007421D0, is `mov eax,1`); a move to an object that is not there (0x00746F00); and a
+/// move through places, a fly, a sheathing, a weapon switch or an ExecuteEffect by anything not a creature; a move to a
+/// location by anything not a creature (its start 0x00745630 adds sub-actions only through the
+/// object's creature cast, lib-agent-2's reading: its bDeactivateAtEnd never read).
+fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
+    let creature = world
+        .get(object)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+    match c.kind {
+        EQUIP_ITEM | UNEQUIP_ITEM => true,
+        MOVE_TO_OBJECT => !creature || c.objects.first().is_none_or(|&t| world.get(t).is_none()),
+        // ExecuteEffect's start (0x00742B70) adds sub-action 51 only through the object's creature cast (its slot 0x10).
+        MOVE_TO_LOCATION | MOVE_TO_POINTS | FLY | SHEATHING | SWITCH_WEAPON_SETS | EXECUTE_EFFECT => !creature,
+        _ => false,
+    }
+}
+
+/// script.ldf's `COMMAND_ADDBEHAVIOR_*` (DONTCLEAR, SOFTCLEAR, HARDCLEAR). The exe's 3 is a
+/// creature-specific choice (a test of the creature's combat data, +0xC60, not read) that no row
+/// of commands.gda has: taken as 0 here.
+const ADD_APPEND: i32 = 0;
+pub(super) const ADD_SOFT_CLEAR: i32 = 1;
+pub(super) const ADD_HARD_CLEAR: i32 = 2;
+
+/// Whether a command's running step gives way to a soft clear (its sub-action's byte +4 is 0).
+/// A script's PlayAnimation's (sub-action 37, its byte +4 set where the command's flag 7 is not,
+/// which no script sets: 0x00744870, lib-agent-2-playanim.md) does not. The start handlers 0x00742950 (wait), 0x00745630,
+/// 0x00746F00, 0x007457C0 and 0x00742FD0 (the moves) each set the sub-action's byte +4 = 0 (DAOLib dev/script_commands/
+/// commands.md), so a wait and a move give way. Any other kind is left running, as before ([I]: not read; an attack's
+/// swing is not interruptible, its approach is, DAOLib dev/TURN_BASED.md, which the world does not tell apart).
+fn interruptible(c: &CommandData) -> bool {
+    matches!(c.kind, WAIT | MOVE_TO_LOCATION | MOVE_TO_OBJECT | MOVE_TO_POINTS)
+}
+
+/// A queue index as the exe reads it: its low 16 bits, unsigned (`movzx ... word`, commands.md:
+/// RemoveCommandByIndex, GetCommandByIndex), so -1 is 65535 and 65536 is 0.
+pub(super) fn queue_index(index: i32) -> usize {
+    usize::from(index as u16)
+}
+
+impl World {
+    /// The object's current command, its queue's first taken as current if it had none: what
+    /// the host is to carry out. None while the current command's sub-actions are done
+    /// (`finished`): it waits for the object's next step to end it, and nothing is begun behind it
+    /// before then (only `CCObject::StepCommands` 0x0073D320 starts a command, through
+    /// `StartNextCommand` 0x0073C7D0, after its head has ended the finished one). A command whose
+    /// start adds no sub-action for the object (`starts_empty`) is made current with none, so it
+    /// ends with COMMAND_SUCCESSFUL at the next step (DAOLib dev/script_commands/commands.md, "A start
+    /// handler that adds no sub-actions"), and None is answered.
+    pub fn start_next(&mut self, object: u32) -> Option<&CommandData> {
+        if self.finished(object) {
+            return None;
+        }
+        let o = self.get_mut(object)?;
+        if o.current.is_none() {
+            let next = o.commands.pop_front()?;
+            if starts_empty(self, object, &next) {
+                let step = self.step;
+                let o = self.get_mut(object)?;
+                o.finished = Some((next.id, step));
+                o.current = Some(next);
+                return None;
+            }
+            // A creature's move to a location with bDeactivateAtEnd: the deactivation pending from its
+            // start (0x00745770, its byte +0x421 set after the sub-actions are added), so it answers
+            // inactive while it walks (Object::is_active).
+            let pending = next.kind == MOVE_TO_LOCATION && next.flag(FLAG_DEACTIVATE);
+            // An attack's start (0x00742FD0) writes its target at the creature's combat data +4 (GetAttackTarget)
+            // before anything is queued; only for a creature, and a target that names an object.
+            let target = (next.kind == ATTACK).then(|| next.objects.first().copied()).flatten();
+            let target = target.filter(|&t| self.get(t).is_some());
+            let o = self.get_mut(object)?;
+            if let Some(t) = target.filter(|_| o.kind == crate::world::ObjectType::Creature) {
+                o.creature.attack_target = Some(t);
+            }
+            o.deactivating |= pending;
+            o.current = Some(next);
+        }
+        self.get(object)?.current.as_ref()
+    }
+
+    /// The next step with no scripts to run (a test, a host without them): `World::step` moved on and the finished
+    /// commands ended (`events::end_finished_commands`), their COMMAND_COMPLETEs left queued.
+    pub fn advance_step(&mut self) {
+        self.step += 1;
+        crate::vm::events::end_finished_commands(self, None, None);
+    }
+
+    /// Whether the object's current command has all its sub-actions done (`complete` with COMMAND_SUCCESSFUL, or a start
+    /// that added none) and waits for its next step to end it.
+    pub fn finished(&self, object: u32) -> bool {
+        self.get(object).is_some_and(|o| {
+            o.current
+                .as_ref()
+                .is_some_and(|c| o.finished.is_some_and(|(id, _)| id == c.id))
+        })
+    }
+
+    /// The object's current command while it still has sub-actions to run: none for a finished one (`finished`), which
+    /// the host is not to carry out again.
+    pub fn under_way(&self, object: u32) -> Option<&CommandData> {
+        if self.finished(object) {
+            return None;
+        }
+        self.get(object)?.current.as_ref()
+    }
+
+    /// The head of the object's step (`CCObject::StepCommands` 0x0073D320, 0x0073D360-0x0073D377): a current command with
+    /// no sub-action left (its record's +0x14 == 0), finished at an earlier step, is taken off for its end with
+    /// success. The step runs only for an active object (its byte +0x2C5, tested at the function's head) whose update
+    /// runs (`update_held`: CCCreature::Update, 0x006BE958 its last call, returns early for a conversation's frozen and
+    /// in a held world; every object kind's update, slot 87, calls it: CCPlaceable 0x0074DA40, CCItem 0x00752B40,
+    /// CCTrigger 0x00798DB0, CCAreaOfEffectObject 0x007E4AF0), so a finished command of an inactive or held object stays current until its update runs again.
+    pub(crate) fn take_finished(&mut self, object: u32) -> Option<CommandData> {
+        let step = self.step;
+        let held = self.update_held(object);
+        let o = self.get_mut(object)?;
+        let (id, at) = o.finished?;
+        if !o.active || held || at >= step || o.current.as_ref().map(|c| c.id) != Some(id) {
+            return None;
+        }
+        o.finished = None;
+        o.current.take()
+    }
+
+    /// EVENT_TYPE_PLAYER_COMMAND_ADDED (94) queued to `object` for a player's command of `kind` (QueueCommand 0x0073CD10).
+    pub(crate) fn player_command_added(&mut self, object: u32, kind: i32) {
+        let mut event = crate::vm::events::EventData::new(PLAYER_COMMAND_ADDED);
+        event.target = object;
+        event.ints = vec![kind];
+        let at = self.now;
+        self.queue(crate::vm::events::Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+
+    /// Gives an object a command at the back of its queue, as `AddCommand` does; false for no
+    /// such object.
+    pub fn add_command(&mut self, object: u32, mut command: CommandData) -> bool {
+        command.id = self.next_command_id();
+        // CCObject::QueueCommand (0x0073CD10, 0x0073CD57..0x0073CDD1) raises EVENT_TYPE_PLAYER_COMMAND_ADDED (94) when the
+        // command is the player's (its +0x10, which QueuePlayerCommand 0x0073D060 sets: FLAG_PLAYER here): to the ordered
+        // creature, int 0 the command's type, before the add behaviour is applied (DAOLib dev/PARTY.md under
+        // ON_ORDER_RECEIVED). player_core:879-883 plays the ORDER_RECEIVED soundset line for it.
+        if command.flag(FLAG_PLAYER) && self.get(object).is_some() {
+            self.player_command_added(object, command.kind);
+        }
+        match self.get_mut(object) {
+            Some(o) => {
+                let ability = (command.kind == USE_ABILITY && o.kind == crate::world::ObjectType::Creature)
+                    .then(|| command.ints.first().copied().unwrap_or(0));
+                o.commands.push_back(command);
+                if let Some(ability) = ability {
+                    self.queued_abilities.push((object, ability));
+                }
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A saved game's load puts an object's saved commands back (the common object read, 0x00698ED0, only on a saved
+    /// game's load: DAOLib dev/SAVES.md :92). The queue is appended in order, each command with a new id (the saved id
+    /// is never read: 0x00744DF0), none started. The command that was under way (the action queue's, never in the
+    /// queue: :98) goes back as `current` with its sub-actions where they were (0x00747100: raw, the start handler not
+    /// called), for the host to resume from them (`Object::resumed`). With `resumed` none (a save of Paragon's own,
+    /// which keeps no sub-actions) it begins again at the front of the queue instead. The object's own commands are
+    /// replaced; false for no such object.
+    pub fn restore_commands(
+        &mut self,
+        object: u32,
+        current: Option<CommandData>,
+        queue: Vec<CommandData>,
+        resumed: Option<Vec<Subaction>>,
+    ) -> bool {
+        let resume = current.is_some().then_some(resumed).flatten();
+        let (current, queue) = match (current, &resume) {
+            (Some(c), Some(_)) => (Some(c), queue),
+            (Some(c), None) => (None, std::iter::once(c).chain(queue).collect()),
+            (None, _) => (None, queue),
+        };
+        let mut ids: Vec<u64> = queue.iter().chain(&current).map(|_| self.next_command_id()).collect();
+        let step = self.step;
+        let Some(o) = self.get_mut(object) else { return false };
+        let mut give = |mut c: CommandData| {
+            c.id = ids.remove(0);
+            c
+        };
+        o.current = current.map(&mut give);
+        o.commands = queue.into_iter().map(&mut give).collect();
+        // A command saved with no sub-action left (its own finished one, or one whose last answered 1 before the save) is
+        // ended by the object's first step, as StepCommands' head ends it (0x0073D360): finished before this step.
+        o.finished = None;
+        if let (Some(c), Some([])) = (o.current.as_ref(), resume.as_deref()) {
+            o.finished = Some((c.id, step.saturating_sub(1)));
+            o.resumed = None;
+        } else {
+            o.resumed = resume;
+        }
+        // An attack's start writes its target (0x00742FD0), which the resumed command does not run.
+        let target = o
+            .current
+            .as_ref()
+            .filter(|c| c.kind == ATTACK)
+            .and_then(|c| c.objects.first().copied());
+        if let Some(t) = target.filter(|&t| self.get(t).is_some())
+            && let Some(o) = self.get_mut(object)
+            && o.kind == crate::world::ObjectType::Creature
+        {
+            o.creature.attack_target = Some(t);
+        }
+        true
+    }
+
+    /// The other writers of a creature's combat data +4 (GetAttackTarget; DAOLib dev note on the attack target, read in the
+    /// exe): the UseAbility step (0x00743F50, store 0x00744204) once its checks pass, the target object or none for a
+    /// ground-target ability, and a self-cast keeps the old value.
+    pub fn ability_target_written(&mut self, user: u32, target: u32) {
+        if target == user {
+            return;
+        }
+        let target = Some(target).filter(|&t| self.get(t).is_some());
+        if let Some(o) = self
+            .get_mut(user)
+            .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        {
+            o.creature.attack_target = target;
+        }
+    }
+
+    /// The end of a UseAbility (0x00746BA0, store 0x00746D32): a creature of the party (byte +0xC95) that is not in the
+    /// combat state is left with no target.
+    pub fn ability_target_ended(&mut self, user: u32) {
+        let out_of_combat = self
+            .get(user)
+            .is_some_and(|o| o.state.get("combat_state").copied().unwrap_or(0) != 1);
+        if out_of_combat
+            && crate::party::in_party(self, user)
+            && let Some(o) = self.get_mut(user)
+        {
+            o.creature.attack_target = None;
+        }
+    }
+
+    /// The combat record's method (0x007C3490, called from `CCCreature::Update` at 0x006BE7FF; it writes [this+4] = -1 at
+    /// 0x007C34B2): a target that is gone or dead is put back to none.
+    pub fn validate_attack_targets(&mut self) {
+        let stale: Vec<u32> = self
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.get(id)
+                    .and_then(|o| {
+                        o.creature
+                            .attack_target
+                            .filter(|_| o.kind == crate::world::ObjectType::Creature)
+                    })
+                    .is_some_and(|t| self.get(t).is_none() || self.is_dead(t))
+            })
+            .collect();
+        for id in stale {
+            if let Some(o) = self.get_mut(id) {
+                o.creature.attack_target = None;
+            }
+        }
+    }
+
+    /// Whether an object is doing nothing and has nothing queued.
+    pub fn idle(&self, object: u32) -> bool {
+        self.get(object)
+            .is_some_and(|o| o.current.is_none() && o.commands.is_empty())
+    }
+
+    /// The answer of the current command's last sub-action, as `CCObject::RunCurrentCommand` (0x0073CB60) returns it to
+    /// `CCObject::StepCommands` (0x0073D320; DAOLib dev/script_commands/commands.md, "Running a command", checked by
+    /// lib-agent-2):
+    /// - COMMAND_SUCCESSFUL (1), the last sub-action done and off the list: nothing ends now. The command stays current
+    ///   (`finished`) until the head of the object's next step ends it with `ClearCurrentCommand(1, 1, 1, 0)`
+    ///   (`events::end_finished_commands`), after that frame's events (World_Update 0x0064B010 runs AIMaster::Update
+    ///   0x0064AF00 before the objects' updates); a clear before then (ClearAllCommands, RemoveCommand, a command queued
+    ///   in front with a clear) ends it with COMMAND_FAILED_COMMAND_CLEARED instead. RunCurrentCommand has one caller
+    ///   (0x0073D3AC) and never clears the command itself.
+    /// - Any other status, a failure: the command ends at once, in the same step (0x0073D3C3-0x0073D436:
+    ///   `ClearCurrentCommand(result, 1, 1, 0)`), and its COMMAND_COMPLETE is sent.
+    pub fn complete(&mut self, object: u32, status: i32) {
+        if status == SUCCESSFUL {
+            let step = self.step;
+            // A command finished already keeps the step that finished it.
+            if let Some(o) = self.get_mut(object)
+                && let Some(id) = o.current.as_ref().map(|c| c.id)
+                && o.finished.is_none_or(|(done, _)| done != id)
+            {
+                o.finished = Some((id, step));
+            }
+            return;
+        }
+        let Some(o) = self.get_mut(object) else { return };
+        let Some(done) = o.current.take() else { return };
+        self.command_ended(object, &done, status, true);
+    }
+
+    /// The status a move that found no path ends with: `PATH_ACTION_REQUIRED` where the search answered 6 and noted
+    /// a blocker (`path_blockers`), else `COMMAND_FAILED_INVALID_PATH` (-4).
+    pub fn no_path_status(&self, object: u32) -> i32 {
+        if self.path_blockers.contains_key(&object) {
+            PATH_ACTION_REQUIRED
+        } else {
+            -4
+        }
+    }
+
+    /// Ends the command under way for want of a path: [`World::no_path_status`].
+    pub fn complete_no_path(&mut self, object: u32) {
+        let status = self.no_path_status(object);
+        self.complete(object, status);
+    }
+
+    /// Clears an object's queue and the command under way, which completes as cleared, as the
+    /// scripts' ClearAllCommands does (for the host's own orders, a player's click or the remote
+    /// control).
+    pub fn clear_all_commands(&mut self, object: u32) {
+        let Some(o) = self.get_mut(object) else { return };
+        o.commands.clear();
+        if let Some(c) = o.current.take() {
+            self.command_ended(object, &c, CLEARED, false);
+        }
+    }
+
+    /// `ClearAllCommands(1, 0)`, the hard clear, as the engine runs it on a creature taken out of its area
+    /// (`CCCreature::RemoveFromArea` 0x006B6E60, slot 0xFC): the queued commands not static freed, the command under way
+    /// ended as cleared (COMMAND_COMPLETE with -2) unless static (`Functions::clear`'s hard case). Whether there was
+    /// anything to clear.
+    pub fn clear_all_commands_hard(&mut self, object: u32) -> bool {
+        let Some(o) = self.get_mut(object) else { return false };
+        let queued = o.commands.len();
+        o.commands.retain(|c| c.is_static);
+        let current = o.current.take_if(|c| !c.is_static);
+        let had = o.commands.len() < queued || current.is_some();
+        if let Some(c) = current {
+            self.command_ended(object, &c, CLEARED, false);
+        }
+        had
+    }
+
+    /// A command taken off as under way ended: `command_completed`, then a pending deactivation
+    /// carried out. Lib-agent-2's reading of the move's end (0x00746D60; MoveToMultiLocations' end
+    /// 0x00746DC0 chains to it): the byte +0x421 is read first, whatever the result (arrival, a
+    /// failure, or a clear's -2); the shared end sends COMMAND_COMPLETE; then, the byte set, the
+    /// direct SetActive(false) (slot +0x140, no animation): the mark cleared, the object made
+    /// inactive and ClearAllCommands(1, 1) run, the rest of its queue dropped; a creature in the
+    /// active party only has its mark cleared (CCCreature 0x006B5D90, IsFollower). A failure also
+    /// stops the creature first (0x006A2A20): the host's walk stops with the failure it reports.
+    /// A stale mark, from an animated SetObjectActive(FALSE), would deactivate at such an end too;
+    /// that animated path is not modelled here, so only a move with the flag sets one.
+    ///
+    /// The order against COMMAND_COMPLETE, which Paragon always queues: on arrival or failure
+    /// (`immediate`) the exe runs the event at once, inside the end and before the deactivation,
+    /// and the deactivation's clear then drops whatever the handler queued. Here the deactivation
+    /// comes first and the handler runs later in the dispatch, so it sees the creature inactive
+    /// (where the exe's sees it active with the mark, which `GetObjectActive` answers FALSE all the
+    /// same) and the commands it queues are dropped after it runs (`deactivated_at_end`,
+    /// events::dispatch); commands other scripts give it in between are kept, as they would come
+    /// after the exe's deactivation. On a clear the exe queues the event and deactivates first, as
+    /// here; whether it delivers that event to the creature now inactive is not read (here it is).
+    pub(crate) fn command_ended(&mut self, object: u32, done: &CommandData, status: i32, immediate: bool) {
+        let pending =
+            matches!(done.kind, MOVE_TO_LOCATION | MOVE_TO_POINTS) && self.get(object).is_some_and(|o| o.deactivating);
+        self.command_completed(object, done, status);
+        if !pending {
+            return;
+        }
+        let member = crate::party::in_party(self, object);
+        let Some(o) = self.get_mut(object) else { return };
+        o.deactivating = false;
+        if member {
+            return;
+        }
+        o.active = false;
+        // ClearAllCommands(1, 1): nothing is under way now; what waits is dropped, silently (its
+        // treatment of queued commands is not read).
+        o.commands.clear();
+        if immediate {
+            self.deactivated_at_end.insert(object, (done.kind, status));
+        }
+    }
+
+    /// A command ended (the exe's shared end, 0x00746900, which every end handler chains to):
+    /// kept as the object's previous command (`GetPreviousCommand`), whether it completed, failed
+    /// or was cleared (commands.md); then COMMAND_COMPLETE (`Commands::SendCommandComplete`
+    /// 0x00743DD0, DAOLib dev/COMBAT.md and dev/ABILITIES.md): object 0 the object itself, object 1
+    /// the command's own object 0 (none for a command without objects), int 0 the command's type,
+    /// 1 the status, 2 the ability for a use-ability command, else 0. Object 1 is what `rules_core`
+    /// hands the AI as the last target of an attack or an ability (`GetEventObject(ev, 1)`), so the
+    /// controlled creature's partial AI attacks it again after each swing (#294).
+    pub(crate) fn command_completed(&mut self, object: u32, done: &CommandData, status: i32) {
+        // The end handlers of the commands' table (0x00747480), run by every end, a clear's too (`Commands::End` from
+        // ClearCurrentCommand 0x0073C730): UseAbility's (0x00746BA0, store 0x00746D32) clears a party member's target out
+        // of combat; ExecuteEffect's (`Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900)
+        // resets the cast record (`CastRecord::Reset` 0x00695420, at 0x00746AB8). EndShared resets it at every command's
+        // end for a creature (DAOLib spells_combat.md, "Reset at every command's end"); inferred: here only a 32's, as
+        // before, the other commands' resets not yet weighed against what reads the record after a use's end.
+        if done.kind == USE_ABILITY {
+            self.ability_target_ended(object);
+        }
+        if done.kind == EXECUTE_EFFECT {
+            crate::combat::ability::reset_cast_record(self, object);
+        }
+        if let Some(o) = self.get_mut(object) {
+            o.previous = Some(done.clone());
+        }
+        let mut event = EventData::new(COMMAND_COMPLETE);
+        event.creator = object;
+        event.target = object;
+        let third = if done.kind == USE_ABILITY {
+            done.ints.first().copied().unwrap_or(0)
+        } else {
+            0
+        };
+        event.ints = vec![done.kind, status, third];
+        // SetObject(0, the owner) and SetObject(1, the command's object 0 when it has any, else -1).
+        event.objects = vec![
+            object,
+            done.objects.first().copied().unwrap_or(OBJECT_INVALID),
+            OBJECT_INVALID,
+        ];
+        if status == PATH_ACTION_REQUIRED {
+            event.objects[2] = self.path_blockers.get(&object).copied().unwrap_or(OBJECT_INVALID);
+        }
+        let at = self.now;
+        self.queue(Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+}
+
+impl Functions<'_> {
+    /// `ClearAllCommands(hard, 0)` (0x0073C930; DAOLib dev/TURN_BASED.md, "A soft
+    /// ClearAllCommands mid-swing"): the queued commands not static freed, with no
+    /// COMMAND_COMPLETE; the command under way cleared (`ClearCurrentCommand(-2, 0, hard, 0)`,
+    /// 0x0073C730: COMMAND_COMPLETE with COMMAND_FAILED_COMMAND_CLEARED) unless static, and, a
+    /// soft clear, only where its running step is interruptible (`interruptible`) or there is none, a finished command's
+    /// list being empty (ClearCurrentCommand(result, immediate, a3, a4): cleared where the list is empty, or a3 is 1, or a3
+    /// is 0 and the first sub-action's +4 is 0; ClearAllCommands(x, y) passes (-2, 0, x, y); DAOLib 7713a03 commands.md).
+    /// Whether there was anything to clear.
+    pub(super) fn clear(&mut self, object: u32, hard: bool) -> bool {
+        let Some(o) = self.world.get_mut(object) else {
+            return false;
+        };
+        let queued = o.commands.len();
+        o.commands.retain(|c| c.is_static);
+        let cleared = o.current.as_ref().is_some_and(|c| {
+            !c.is_static && (hard || o.finished.is_some_and(|(id, _)| id == c.id) || interruptible(c))
+        });
+        let current = if cleared { o.current.take() } else { None };
+        let had = o.commands.len() < queued || current.is_some();
+        if let Some(c) = current {
+            self.world.command_ended(object, &c, CLEARED, false);
+        }
+        had
+    }
+
+    /// The add behaviour of a command of `kind` given to an object (QueueCommand, 0x0073CD10):
+    /// AddCommand's nOverrideAddBehavior where it is 0 or more (WR_AddCommand passes -1, its
+    /// default, so the table's); else commands.gda's (table 94) row of the kind, its
+    /// `AddBehaviorSelf` where the command under way is of the same kind, else `AddBehavior`;
+    /// with no tables, 0, nothing cleared (a stand-in).
+    pub(super) fn add_behaviour(&self, object: u32, kind: i32, overridden: i32) -> i32 {
+        if overridden >= 0 {
+            return overridden;
+        }
+        let same = self
+            .world
+            .get(object)
+            .and_then(|o| o.current.as_ref())
+            .is_some_and(|c| c.kind == kind);
+        let column = if same { "AddBehaviorSelf" } else { "AddBehavior" };
+        self.data
+            .and_then(|d| d.m2da_int(TABLE_COMMANDS, column, kind, ""))
+            .unwrap_or(ADD_APPEND)
+    }
+}
+
+/// A command queued at the front with an add behaviour given, as the engine's own `QueueNewCommand` does it (`0x0073D000`, then
+/// `QueueCommand` `0x0073CD10`): the behaviour's clear first, by the same `ClearAllCommands` the scripts' commands go through
+/// (`Functions::clear`: soft 1, hard 2; static commands stay), then the command in front. The evade's (`0x0073D150`: front, not
+/// static, override 2) is one. False where there is no such object.
+pub fn queue_command_front(world: &mut World, object: u32, command: CommandData, behaviour: i32) -> bool {
+    queue_new_command(world, object, command, behaviour, true)
+}
+
+/// A command queued at the back with an add behaviour given, as `QueueNewCommand` (`0x0073D000`) with front 0 does it: the
+/// behaviour's clear first, then the command at the back. The party follow's new move (0x007610B3-0x007610D0) and a click's
+/// (0x006ADF70) are such: front 0, static 0, override -1, so commands.gda's row 20 (Move To Point: AddBehavior and
+/// AddBehaviorSelf both 2), a hard clear. A player's command (`FLAG_PLAYER`) raises PLAYER_COMMAND_ADDED as `add_command`
+/// does. False where there is no such object.
+pub fn queue_command_back(world: &mut World, object: u32, command: CommandData, behaviour: i32) -> bool {
+    queue_new_command(world, object, command, behaviour, false)
+}
+
+/// The player's order of `kind`, as `CCObject::QueuePlayerCommand` (0x0073D060) queues it: `QueueNewCommand(type, params,
+/// front 0, static 0, player issued 1, override -1)` (0x0073D000) marks it the player's (+0x10, `FLAG_PLAYER` here) and
+/// hands it to `QueueCommand` (0x0073CD10) with the override -1, so commands.gda's add behaviour of its type is applied
+/// before it goes at the back of the queue: `AddBehaviorSelf` when the current command is of the same type, else
+/// `AddBehavior` (0x0073CDD8-0x0073CDEA). An ability order (`Orders::UseAbility` 0x007F6690) so hard-clears what the
+/// creature was doing, the Wait the party's AI gives an idle controlled creature among it (`AI_SetPartyAllowedToAttack`,
+/// ai_main_h_2.nss:3357-3378), and behind an ability under way soft-clears the queue and waits for it (DAOLib 09f508f
+/// dev/PARTY.md, "The order clears what the creature is doing"). PLAYER_COMMAND_ADDED (94) is raised ahead of the clear.
+/// False where there is no such object.
+pub fn queue_player_command(world: &mut World, object: u32, mut command: CommandData) -> bool {
+    command.set_flag(FLAG_PLAYER, true);
+    let same = world
+        .get(object)
+        .and_then(|o| o.current.as_ref())
+        .is_some_and(|c| c.kind == command.kind);
+    let behaviour = match (command.kind, same) {
+        (USE_ABILITY, false) => USE_ABILITY_ADD_BEHAVIOUR,
+        (USE_ABILITY, true) => USE_ABILITY_ADD_BEHAVIOUR_SELF,
+        // Another type's row is not carried here (`World` holds no tables): its add behaviour from the tables a script
+        // reads, which the host's orders do not have, so appended.
+        _ => -1,
+    };
+    queue_new_command(world, object, command, behaviour, false)
+}
+
+/// commands.gda's (table 94) row 25, Use Ability: AddBehavior 2, a hard clear, and AddBehaviorSelf 1, a soft one (DAOLib
+/// dev/PARTY.md, dev/gda_schema.csv). The exe passes override -1, so the table's; here the table's values, as `World`
+/// carries no tables (the follow's row 20 is kept so, follow.rs).
+const USE_ABILITY_ADD_BEHAVIOUR: i32 = 2;
+const USE_ABILITY_ADD_BEHAVIOUR_SELF: i32 = 1;
+
+fn queue_new_command(world: &mut World, object: u32, mut command: CommandData, behaviour: i32, front: bool) -> bool {
+    if world.get(object).is_none() {
+        return false;
+    }
+    command.id = world.next_command_id();
+    if command.flag(FLAG_PLAYER) {
+        // QueueCommand raises EVENT_TYPE_PLAYER_COMMAND_ADDED before the add behaviour (`add_command`).
+        world.player_command_added(object, command.kind);
+    }
+    let mut f = Functions::new(world);
+    match f.add_behaviour(object, command.kind, behaviour) {
+        ADD_SOFT_CLEAR => _ = f.clear(object, false),
+        ADD_HARD_CLEAR => _ = f.clear(object, true),
+        _ => {}
+    }
+    match world.get_mut(object) {
+        Some(o) => {
+            let ability = (command.kind == USE_ABILITY && o.kind == crate::world::ObjectType::Creature)
+                .then(|| command.ints.first().copied().unwrap_or(0));
+            if front {
+                o.commands.push_front(command);
+            } else {
+                o.commands.push_back(command);
+            }
+            if let Some(ability) = ability {
+                world.queued_abilities.push((object, ability));
+            }
+            true
+        }
+        None => false,
+    }
+}

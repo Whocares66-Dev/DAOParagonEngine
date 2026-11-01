@@ -27,8 +27,8 @@
 //!   copy of an infinite original is destroyed (vtable +0x198), any other has its state restored and goes back to the
 //!   store's location (+0x444). The buyer's purse is `+0xBF0` -> `+0x28` -> `+0x90`, the party's for a pool member.
 
-use crate::functions::Functions;
-use crate::value::OBJECT_INVALID;
+use crate::vm::functions::Functions;
+use crate::vm::value::OBJECT_INVALID;
 use crate::world::{ObjectType, World};
 
 /// An item's trade state (item +0x5C0): 0 none, 1 bought from a store, 2 sold to one.
@@ -210,7 +210,10 @@ pub fn sell(f: &mut Functions<'_>, store: u32, item: u32, n: i32) -> Result<i32,
         f.split_off(item, n).ok_or(Refused::NotHeld)?
     };
     let was = trade_of(f.world, sold);
-    if crate::loot::container_acquire_item(f, store, sold).moved.is_empty() {
+    if crate::items::loot::container_acquire_item(f, store, sold)
+        .moved
+        .is_empty()
+    {
         // Back where it was: a part merged into its stack again.
         if sold != item {
             crate::items::destroy_item(f, sold);
@@ -254,7 +257,7 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
     if let Some(i) = f.item_mut(bought) {
         i.props.infinite = false;
     }
-    if crate::loot::acquire_item(f, buyer, bought).moved.is_empty() {
+    if crate::items::loot::acquire_item(f, buyer, bought).moved.is_empty() {
         // The failure (0x007ECF00): if the ORIGINAL in the store is infinite the taken copy is destroyed; otherwise its
         // trade state is put back to the one read at the start and it is moved back into the store's location (where
         // it merges onto the stack it was split from, CanStack matching again).
@@ -265,7 +268,7 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
                 if let Some(o) = f.world.get_mut(bought) {
                     o.state.insert(TRADE, was);
                 }
-                crate::loot::container_acquire_item(f, store, bought);
+                crate::items::loot::container_acquire_item(f, store, bought);
             }
         }
         return Err(Refused::NoRoom);
@@ -281,8 +284,8 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::Data;
     use crate::items::ItemTemplate;
+    use crate::world::game::Data;
 
     /// bitm_base StackSize: row 27 arrows 99, the rest 1.
     struct Tables;
@@ -380,12 +383,12 @@ mod tests {
     fn a_store_with_ninety_six_items_still_takes_a_sale() {
         let mut s = scene(stock_of(&[], |_| {}));
         let (store, hero) = (s.store, s.hero);
-        for _ in 0..crate::loot::BACKPACK_MAX {
+        for _ in 0..crate::items::loot::BACKPACK_MAX {
             s.with(|f| f.create_items("sword", store, 1, "", true));
         }
         let sword = s.with(|f| f.create_items("sword", hero, 1, "", true));
         assert!(s.with(|f| sell(f, store, sword, 1)).is_ok());
-        assert_eq!(s.held(store).len(), crate::loot::BACKPACK_MAX + 1);
+        assert_eq!(s.held(store).len(), crate::items::loot::BACKPACK_MAX + 1);
     }
 
     #[test]

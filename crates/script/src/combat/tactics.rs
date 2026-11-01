@@ -1,0 +1,320 @@
+//! A creature's tactics: its entries, their presets, the items they use, saved and restored, and the conditions an
+//! entry is checked by.
+
+use super::{CreatureData, hostile_to};
+use crate::vm::functions::Functions;
+use crate::vm::value::OBJECT_INVALID;
+use crate::world::{ObjectType, World};
+
+/// One of a creature's tactics: a `PartyTacticEntry` (0x160 bytes, ctor 0x007AD310; DAOLib dev/PARTY.md), saved as a
+/// PTE1. `SetTacticEntry` writes the first five; the screen writes those, the objects and `command_item`; the item
+/// refresh ([`refresh_tactic_items`], 0x007ACDF0) copies the item's tag and resref from `command_item`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tactic {
+    /// `Enabled` +0x58, `Target` +0x68, `Condition` +0x88, `Command` +0xA8, `CommandParam` +0xB8.
+    pub enabled: bool,
+    pub target_type: i32,
+    pub condition: i32,
+    pub command: i32,
+    pub param: i32,
+    /// `TargetID` +0x78 and `ConditionID` +0x98, the objects a per-follower tactic names: written by the screen and a
+    /// save's load (`SetTacticEntry` sets neither: GetTacticTargetObject, GetTacticConditionObject).
+    pub target_object: Option<u32>,
+    pub condition_object: Option<u32>,
+    /// `CommandItem` +0xC8: the id of the item a Use Item (7) row uses, OBJECT_INVALID for none (the ctor's -1). The
+    /// screen writes it; a save does not keep it (PTE1 has no field), so a loaded row has none until the screen picks one.
+    pub command_item: u32,
+    /// The item's tag (+0x128, `GetTacticCommandItemTag`) and resref (+0x144), saved (16837, 16838): copied from
+    /// `command_item` by the refresh, kept when the item is gone.
+    pub item_tag: String,
+    pub item_resref: String,
+}
+
+impl Default for Tactic {
+    /// A new entry (0x007AD310): on (its last write, `Enabled` 1), the rest 0, `CommandItem` -1, the strings empty.
+    fn default() -> Self {
+        Tactic {
+            enabled: true,
+            target_type: 0,
+            condition: 0,
+            command: 0,
+            param: 0,
+            target_object: None,
+            condition_object: None,
+            command_item: OBJECT_INVALID,
+            item_tag: String::new(),
+            item_resref: String::new(),
+        }
+    }
+}
+
+/// Table 141's Use Item command.
+pub const TACTIC_USE_ITEM: i32 = 7;
+
+impl Tactic {
+    /// An entry's reset (0x007ABEC0, from `SetTacticPresetID` and `LoadPreset` "Off"): `Enabled` 1, `Target`,
+    /// `Condition`, `Command` and `CommandParam` 0, `CommandItem` -1, `ItemName`, `ItemIcon` and the item's tag (+0x128)
+    /// and resref (+0x144) emptied. `TargetID` and `ConditionID` are not written.
+    pub fn reset(&mut self) {
+        *self = Tactic {
+            target_object: self.target_object,
+            condition_object: self.condition_object,
+            ..Tactic::default()
+        };
+    }
+}
+
+/// `RefreshTacticsData` (0x007AD170): the item refresh 0x007ACDF0 of each of a creature's rows (0x007AD070). A Use Item
+/// row with an item: the item found by its id (0x005D5870) gives the row its tag (item +0xB8), its resref (+0x1CC) and,
+/// as `CommandParam`, its ability (+0x660); the item gone, `CommandItem` becomes -1 and the tag and resref stay. A Use
+/// Item row with no item keeps its strings (with the message's flag the exe looks its name and icon up by the resref,
+/// 0x007532E0: the screen's to show). Any other row: `CommandItem` -1 and the strings emptied. The name and the icon
+/// (+0xD8, +0x100) are the screen's, from the item or the resref. False for a creature with no tactics object.
+pub fn refresh_tactic_items(world: &mut World, o: u32) -> bool {
+    if !crate::party::in_pool(world, o) {
+        return false;
+    }
+    let Some(mut rows) = world.get(o).map(|c| c.creature.tactics.clone()) else {
+        return false;
+    };
+    for t in rows.values_mut() {
+        if t.command != TACTIC_USE_ITEM {
+            t.command_item = OBJECT_INVALID;
+            t.item_tag.clear();
+            t.item_resref.clear();
+        } else if t.command_item != OBJECT_INVALID {
+            match world.get(t.command_item).filter(|i| i.kind == ObjectType::Item) {
+                Some(i) => {
+                    t.item_tag = i.tag.clone();
+                    t.item_resref = i.resref.clone();
+                    t.param = i.item.as_ref().map_or(0, |d| d.ability);
+                }
+                None => t.command_item = OBJECT_INVALID,
+            }
+        }
+    }
+    if let Some(c) = world.get_mut(o) {
+        c.creature.tactics = rows;
+    }
+    true
+}
+
+/// A creature's tactics as the exe's `PartyTactics` keeps them and a save writes them (PTT1; DAOLib dev/PARTY.md,
+/// "Tactics: the engine's share"): `restore_tactics` puts them back, `tactics_of` reads them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TacticsData {
+    pub enabled: bool,
+    pub dirty: bool,
+    /// 0 none, 1 custom, 2 predefined.
+    pub preset_type: u8,
+    pub preset_index: u8,
+    pub entries: Vec<Tactic>,
+    pub presets: Vec<i32>,
+    pub custom: Vec<Vec<Tactic>>,
+}
+
+/// The custom preset slots a new `PartyTactics` has (`NumCustomSlots`, resized at 0x007B1625).
+const CUSTOM_SLOTS: usize = 3;
+
+/// A creature's tactics, as the exe has them: none unless it is in the party's pool.
+pub fn tactics_of(world: &World, o: u32) -> Option<TacticsData> {
+    if !crate::party::in_pool(world, o) {
+        return None;
+    }
+    let c = &world.get(o)?.creature;
+    Some(TacticsData {
+        enabled: !c.party_ai_off,
+        dirty: c.tactic_dirty,
+        preset_type: c.tactic_preset_type,
+        preset_index: c.tactic_preset_index,
+        entries: (1..=c.num_tactics)
+            .map(|i| c.tactics.get(&i).cloned().unwrap_or_default())
+            .collect(),
+        presets: c.tactic_presets.clone(),
+        custom: c.tactic_custom.clone(),
+    })
+}
+
+/// A saved game's load puts a party member's tactics back (`PartyTactics::Load`, 0x007AFBF0, from the creature's
+/// restore 0x006BE980 when SavegameTacticsHasTable is set): its rules replace the template's, not merged
+/// (DAOLib dev/SAVES.md). A creature outside the pool has no tactics object and is left alone: false.
+pub fn restore_tactics(world: &mut World, o: u32, t: TacticsData) -> bool {
+    if !crate::party::in_pool(world, o) {
+        return false;
+    }
+    let Some(obj) = world.get_mut(o) else { return false };
+    let c = &mut obj.creature;
+    fresh_tactics(c);
+    c.party_ai_off = !t.enabled;
+    c.tactic_dirty = t.dirty;
+    c.tactic_preset_type = t.preset_type;
+    c.tactic_preset_index = t.preset_index;
+    c.num_tactics = t.entries.len() as i32;
+    c.tactics = t
+        .entries
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| (i as i32 + 1, e))
+        .collect();
+    c.tactic_presets = t.presets;
+    c.tactic_custom = t.custom;
+    true
+}
+
+/// script.ldf's `EVENT_TYPE_LOAD_TACTICS_PRESET`.
+pub(super) const LOAD_TACTICS_PRESET: i32 = 83;
+
+/// #34: the rows a new tactics object has (`PartyTactics`' ctor 0x007B1120 resizes its list to 4,
+/// 0x007B162E; DAOLib dev/PARTY.md, "Tactics: the engine's share").
+pub const TACTICS_AT_FIRST: i32 = 4;
+
+/// #34: a creature's tactics as a new `PartyTactics` has them (0x007B1120): 4 rows, on (`Enabled`
+/// 1), no presets. A creature gets one when it enters the party's follower map (0x0063A100, in
+/// 0x0063A020) and loses it when its entry is erased (0x006A3710 from 0x0063B8B0); party.rs makes
+/// and drops it with the pool.
+pub(crate) fn fresh_tactics(c: &mut CreatureData) {
+    c.tactics.clear();
+    c.num_tactics = TACTICS_AT_FIRST;
+    // PresetType 1 (custom), PresetIndex 0 and Dirty 1: the constructor's (DAOLib dev/PARTY.md).
+    c.tactic_preset_type = 1;
+    c.tactic_preset_index = 0;
+    c.tactic_dirty = true;
+    c.tactic_presets.clear();
+    c.tactic_custom = vec![Vec::new(); CUSTOM_SLOTS];
+    c.party_ai_off = false;
+}
+
+impl CreatureData {
+    /// What GetTacticPresetID answers (0x00651650): `PresetIdList[PresetIndex]` only if PresetType is 2 and the
+    /// preset is not dirty, else 0.
+    pub(super) fn tactic_preset(&self) -> i32 {
+        if self.tactic_preset_type == 2 && !self.tactic_dirty {
+            self.tactic_presets
+                .get(usize::from(self.tactic_preset_index))
+                .copied()
+                .unwrap_or(0)
+        } else {
+            0
+        }
+    }
+}
+
+impl Functions<'_> {
+    /// #34: whether a creature has a tactics object (creature +0xC00): only one in the party's
+    /// follower map, the pool's (DAOLib dev/PARTY.md: "non-followers have no object: every getter
+    /// answers its default, and GetNumTactics answers 0"; a monster runs its package table).
+    pub(super) fn has_tactics(&self, o: u32) -> bool {
+        self.is_creature(o) && crate::party::in_pool(self.world, o)
+    }
+
+    /// The tactics data of a creature with a tactics object, to change.
+    pub(super) fn tactics_mut(&mut self, o: u32) -> Option<&mut CreatureData> {
+        if !self.has_tactics(o) {
+            return None;
+        }
+        self.creature_only_mut(o)
+    }
+
+    /// Whether a creature has a tactic at `index`, counted from 1 to its number of tactics (the
+    /// exe's entry by index, 0x007ADCF0, takes index - 1 unsigned).
+    pub(super) fn has_tactic(&self, o: u32, index: i32) -> bool {
+        self.has_tactics(o)
+            && self
+                .creature_data(o)
+                .is_some_and(|c| (1..=c.num_tactics).contains(&index))
+    }
+
+    /// Whether `SetTacticEntry` takes a tactic (0x006615F0, DAOLib dev/script_commands/Party.md, read 2026-10-29 by
+    /// lib-agent-2): the FollowerAI column non-zero at the condition's row of TacticsConditions (137), at its
+    /// ConditionBase's row of the base conditions (139), at the target type's row of 140 and at the command type's of
+    /// 141; then the validity test 0x007B0040 (`tactic_command_valid`), handed the exe's quirks: the base condition's
+    /// FollowerAI flag (1 on a write) where the list builders pass its row, the item -1 (0x0066179D), so the item test
+    /// never runs, and the ability parameter not compared. With no tables at hand every tactic is taken.
+    pub(super) fn tactic_allowed(&self, o: u32, t: &Tactic) -> bool {
+        let Some(d) = self.data else { return true };
+        let ai = |table: i32, row: i32| d.m2da_int(table, "FollowerAI", row, "").unwrap_or(0);
+        let base = d.m2da_int(137, "ConditionBase", t.condition, "").unwrap_or(0);
+        let base_ai = ai(139, base);
+        ai(137, t.condition) != 0
+            && base_ai != 0
+            && ai(140, t.target_type) != 0
+            && ai(141, t.command) != 0
+            && self.tactic_command_valid(d, o, t.target_type, base_ai, t.command)
+    }
+
+    /// The tactics' validity test (0x007B0040 through `CommandsValid` 0x007AFE80, Party.md "The validity test"): the
+    /// command type's row (141) needs FollowerAI, and its ValidForTarget AND the target type's (140) Type non-zero; then
+    /// by its UseType: 0 valid; 4 valid when the creature's ability list is not empty, or with UseItem the party's
+    /// item list; 2 when its modal list is not empty; any other never. `base` is the base condition's row the abilities'
+    /// AOE filter reads (139 FilterAOE).
+    fn tactic_command_valid(
+        &self,
+        d: &dyn crate::world::game::Data,
+        o: u32,
+        target: i32,
+        base: i32,
+        command: i32,
+    ) -> bool {
+        let int = |table: i32, column: &str, row: i32| d.m2da_int(table, column, row, "").unwrap_or(0);
+        if int(141, "FollowerAI", command) == 0 || int(141, "ValidForTarget", command) & int(140, "Type", target) == 0 {
+            return false;
+        }
+        let ability = |a: i32, column: &str| int(1, column, a);
+        // The creature's talents, spells and skills (stats +0x150, +0x160, +0x170; not +0x180's item abilities),
+        // by UseType and ShowIntactics: 0x007AED50 for 4, whose TargetType test (0x007AC000's 1, 2 or 4 against 7)
+        // every target passes, and AOE_Type when the base condition filters; 0x007AEF50 for 2, the mode's state not
+        // tested.
+        let abilities = |use_type: i32, filter: bool| {
+            self.world.get(o).is_some_and(|c| {
+                c.abilities
+                    .talents_spells_skills(|a| d.m2da_int(1, "AbilityType", a, ""))
+                    .into_iter()
+                    .any(|a| {
+                        ability(a, "UseType") == use_type
+                            && ability(a, "ShowIntactics") != 0
+                            && (!filter || ability(a, "AOE_Type") != 0)
+                    })
+            })
+        };
+        match int(141, "UseType", command) {
+            0 => true,
+            4 if int(141, "UseItem", command) != 0 => {
+                // 0x007AF6C0: the party inventory's items (party +0x20C; [I] that it walks the backpack without the
+                // equipped items, Party.md) whose ability (item +0x660) shows in tactics and has the target type's
+                // bit (0x007AC000: Self 1, Enemy 4, any other 2) in its TargetType.
+                let bit = match target {
+                    1 => 1,
+                    3 => 4,
+                    _ => 2,
+                };
+                self.world.backpack(self.world.party()).iter().any(|&i| {
+                    self.world.get(i).and_then(|i| i.item.as_ref()).is_some_and(|i| {
+                        ability(i.ability, "ShowIntactics") != 0 && ability(i.ability, "TargetType") & bit != 0
+                    })
+                })
+            }
+            4 => abilities(4, int(139, "FilterAOE", base) != 0),
+            2 => abilities(2, false),
+            _ => false,
+        }
+    }
+
+    /// Whether a creature perceives a hostile, living one.
+    /// Whether a creature perceives a hostile (0x006AC230, get_nearest.md): each of its perception
+    /// list asked `IsObjectHostile`, with no test of death or activity, so one that died counts
+    /// until perception drops it. Nothing is updated.
+    pub(super) fn perceives_hostiles(&self, o: u32) -> bool {
+        self.creature_data(o)
+            .is_some_and(|c| c.perceived.iter().any(|&p| hostile_to(self.world, o, p)))
+    }
+
+    pub(super) fn tactic(&self, o: u32, index: i32) -> Tactic {
+        if !self.has_tactics(o) {
+            return Tactic::default();
+        }
+        self.creature_data(o)
+            .and_then(|c| c.tactics.get(&index))
+            .cloned()
+            .unwrap_or_default()
+    }
+}

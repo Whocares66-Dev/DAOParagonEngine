@@ -1,0 +1,1161 @@
+//! Tests of a creature in a fight: its properties, abilities, threat, tactics and body bag; and [`call`], which the
+//! crate's other tests run a script function with.
+
+use super::body_bag::BODY_BAG;
+use super::tactics::{TACTIC_USE_ITEM, Tactic, TacticsData, refresh_tactic_items, restore_tactics, tactics_of};
+use super::threat::{decay_threat, update_threat};
+use std::sync::Arc;
+
+use super::*;
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::machine::{Op, Script};
+use crate::vm::value::{OBJECT_INVALID, Value};
+use crate::world::{ObjectType, World};
+
+/// Calls a script function with its arguments (the first first) as `caller`, and returns
+/// what it left on the stack.
+pub(crate) fn call(world: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    machine.run(&script, &mut Functions::new(world)).unwrap();
+    machine.stack().to_vec()
+}
+
+fn creature(world: &mut World) -> u32 {
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    world.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
+}
+
+use Value::{Float as F, Int as I, Object as O};
+
+/// abi_base (m2da 1) as the ability tests need it: 100 a talent (GUIType 5) at level 3 and
+/// STR 12, conditioned on melee and shield; 101 a spell (GUIType 6) after 100, for a warrior or
+/// a mage; 102 an item ability conditioned on modal ability 200. 103 has no row.
+struct AbilityRows;
+
+impl crate::world::game::Data for AbilityRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        // guitypes' CombatTraining: GUIType 20 has it. apr_base's AppearanceRestrictionGroup by row.
+        match (table, column, row) {
+            (111, "CombatTraining", 20) => return Some(1),
+            (111, "CombatTraining", _) => return Some(0),
+            (2, "AppearanceRestrictionGroup", 5) => return Some(2),
+            (2, "AppearanceRestrictionGroup", _) => return Some(0),
+            _ => {}
+        }
+        if table != 1 {
+            return None;
+        }
+        let cells: &[(&str, i32)] = match row {
+            100 => &[
+                ("AbilityType", 1),
+                ("GUIType", 5),
+                ("PrereqLevel", 3),
+                ("PrereqAttribute", 1),
+                ("PrereqAttValue", 12),
+                ("Conditions", 0x3),
+            ],
+            101 => &[
+                ("AbilityType", 2),
+                ("GUIType", 6),
+                ("PrereqAbility", 100),
+                ("Conditions", 0xA00),
+            ],
+            102 => &[("AbilityType", 4), ("Conditions", 0x10), ("Condition_Mode", 200)],
+            // A combat-training chain: 110 the first rank (depth 0), 111 under it (1), 112 under that (2).
+            110 => &[("AbilityType", 1), ("GUIType", 20)],
+            111 => &[("AbilityType", 1), ("GUIType", 20), ("PrereqAbility", 110)],
+            112 => &[("AbilityType", 1), ("GUIType", 20), ("PrereqAbility", 111)],
+            // A talent of another GUI type with the same depth is not asked for a rank.
+            113 => &[("AbilityType", 1), ("GUIType", 5), ("PrereqAbility", 110)],
+            114 => &[("AbilityType", 2), ("Conditions", 0x100), ("Condition_AppGroup", 2)],
+            // A sustained mode needing a ranged weapon (Rapid Shot's condition).
+            115 => &[("AbilityType", 1), ("Conditions", 0x4)],
+            _ => return None,
+        };
+        Some(cells.iter().find(|c| c.0 == column).map_or(0, |c| c.1))
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    /// properties.gda's Type for STR, health and the level.
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        let kind = match (table, column, row) {
+            (98, "Type", 1) => "ATTRIBUTE",
+            (98, "Type", 7) => "DEPLETABLE",
+            (98, "Type", 15) => "SIMPLE",
+            _ => return None,
+        };
+        Some(kind.into())
+    }
+}
+
+/// `call` with the abilities' table at hand.
+fn call_abi(world: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut f = Functions::new(world);
+    f.data = Some(&AbilityRows);
+    machine.run(&script, &mut f).unwrap();
+    machine.stack().to_vec()
+}
+
+/// The class condition as 0x0071C310 reads: each class's own bit, its own string, and only the three classes.
+#[test]
+fn class_condition_refuses_each_class_by_its_own_bit() {
+    assert_eq!(class_refusal(1, 0x200), Some(383_167));
+    assert_eq!(class_refusal(2, 0x800), Some(383_168));
+    assert_eq!(class_refusal(3, 0x200), Some(383_169));
+    assert_eq!(class_refusal(1, 0x800), None);
+    assert_eq!(class_refusal(2, 0x200), None);
+    assert_eq!(class_refusal(3, 0x400), None);
+    assert_eq!(class_refusal(4, 0x200), None);
+}
+
+#[test]
+fn abilities_available_counted_removed_and_conditioned() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // The party's per-member data, which a pool member has and IsAbilityAvailable asks for.
+    w.interface.quickbars.insert(c, Default::default());
+    // IsAbilityAvailable: level 3 and STR 12 for 100; 100 had for 101; a row needed.
+    assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(0)]);
+    call(&mut w, c, 740, &[O(c), I(15), F(3.0), I(BASE)]);
+    assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(0)]);
+    call(&mut w, c, 740, &[O(c), I(1), F(12.0), I(BASE)]);
+    assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(1)]);
+    let kept = w.interface.quickbars.remove(&c).unwrap();
+    assert_eq!(
+        call_abi(&mut w, 610, &[O(c), I(100)]),
+        [I(0)],
+        "no party data (0x0069FE20)"
+    );
+    w.interface.quickbars.insert(c, kept);
+    assert_eq!(call_abi(&mut w, 610, &[O(c), I(101)]), [I(0)]);
+    w.get_mut(c).unwrap().abilities.extend([100, 101, 102, 103]);
+    assert_eq!(call_abi(&mut w, 610, &[O(c), I(101)]), [I(1)]);
+    assert_eq!(call_abi(&mut w, 610, &[O(c), I(103)]), [I(0)]);
+    assert_eq!(call_abi(&mut w, 610, &[O(OBJECT_INVALID), I(100)]), [I(0)]);
+    // GetAbilityCount: no row, no list; another type counts the talents.
+    let count = |w: &mut World, kind, gui| call_abi(w, 615, &[O(c), I(kind), I(gui)]);
+    assert_eq!(count(&mut w, 0, 0), [I(3)]);
+    assert_eq!(count(&mut w, 1, 0), [I(1)]);
+    assert_eq!(count(&mut w, 4, 0), [I(1)]);
+    assert_eq!(count(&mut w, 9, 0), [I(1)]);
+    assert_eq!(count(&mut w, 0, 6), [I(1)]);
+    // CanUseConditionedAbility: melee and shield come to shield's answer, none held.
+    let can = |w: &mut World, ability, asked| call_abi(w, 819, &[O(c), I(ability), I(asked)]);
+    assert_eq!(can(&mut w, 100, -1), [I(0)]);
+    assert_eq!(can(&mut w, 100, 0x1), [I(1)]);
+    assert_eq!(can(&mut w, 100, 0x4), [I(1)]);
+    // A rogue may not use the warrior's or mage's; a mage may.
+    call(&mut w, c, 740, &[O(c), I(27), F(3.0), I(BASE)]);
+    assert_eq!(can(&mut w, 101, -1), [I(0)]);
+    call(&mut w, c, 740, &[O(c), I(27), F(2.0), I(BASE)]);
+    assert_eq!(can(&mut w, 101, -1), [I(1)]);
+    // The mode's modal ability on.
+    assert_eq!(can(&mut w, 102, -1), [I(0)]);
+    w.get_mut(c).unwrap().creature.modal.insert(200);
+    assert_eq!(can(&mut w, 102, -1), [I(1)]);
+    assert_eq!(call_abi(&mut w, 819, &[O(OBJECT_INVALID), I(103), I(-1)]), [I(0)]);
+    // GetConditionedAbilities: the modes on whose asked conditions fail now; 200 has no row, so none.
+    w.get_mut(c).unwrap().creature.modal.insert(115);
+    let off = |w: &mut World, o, asked| call_abi(w, 816, &[O(o), I(asked)]);
+    assert_eq!(
+        off(&mut w, c, 0xC7),
+        [Value::Array(INTS, vec![I(115)])],
+        "no bow in the main hand"
+    );
+    assert_eq!(
+        off(&mut w, c, 0x1),
+        [Value::Array(INTS, vec![])],
+        "the ranged bit not asked"
+    );
+    assert_eq!(off(&mut w, OBJECT_INVALID, 0xC7), [Value::Array(INTS, vec![])]);
+    w.get_mut(c).unwrap().creature.modal.remove(&115);
+    // The combat-training rank: skills 100100 to 100103 give 1 to 4; a talent of depth d (a root 1) needs a rank of at least d.
+    let mut w2 = World::default();
+    let t = creature(&mut w2);
+    w2.interface.quickbars.insert(t, Default::default());
+    let avail = |w: &mut World, ability| call_abi(w, 610, &[O(t), I(ability)]);
+    assert_eq!(avail(&mut w2, 110), [I(0)], "a root is depth 1: rank 0 is too low");
+    assert_eq!(avail(&mut w2, 113), [I(0)], "its prerequisite 110 is not had");
+    w2.get_mut(t).unwrap().abilities.extend([110, 111]);
+    assert_eq!(avail(&mut w2, 113), [I(1)], "no combat training in its GUI type");
+    w2.get_mut(t).unwrap().abilities.insert(100_100);
+    assert_eq!(avail(&mut w2, 110), [I(1)], "rank 1");
+    assert_eq!(avail(&mut w2, 111), [I(0)], "depth 2 with rank 1");
+    w2.get_mut(t).unwrap().abilities.insert(100_101);
+    assert_eq!(avail(&mut w2, 111), [I(1)], "rank 2");
+    assert_eq!(avail(&mut w2, 112), [I(0)], "depth 3 with rank 2");
+    w2.get_mut(t).unwrap().abilities.insert(100_102);
+    assert_eq!(avail(&mut w2, 112), [I(1)], "rank 3");
+    // The appearance group (0x100): Condition_AppGroup & the appearance row's group, non-zero.
+    let group = |w: &mut World| call_abi(w, 819, &[O(t), I(114), I(0x100)]);
+    assert_eq!(group(&mut w2), [I(0)], "row 0: group 0");
+    w2.get_mut(t).unwrap().appearance = 5;
+    assert_eq!(group(&mut w2), [I(1)], "row 5: group 2");
+    // RemoveAbility: an item ability and one with no row are kept.
+    for a in [102, 103, 101] {
+        call_abi(&mut w, 254, &[O(c), I(a)]);
+    }
+    let mut left: Vec<i32> = w.get(c).unwrap().abilities.iter().copied().collect();
+    left.sort_unstable();
+    assert_eq!(left, [100, 102, 103]);
+    // GetCreaturePropertyType: the store's class; 0 for a property it has not, or no creature.
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let kind = |w: &mut World, o, property| call_abi(w, 739, &[O(o), I(property)]);
+    assert_eq!(kind(&mut w, c, 1), [I(1)]);
+    assert_eq!(kind(&mut w, c, 15), [I(2)]);
+    assert_eq!(kind(&mut w, c, 7), [I(3)]);
+    assert_eq!(kind(&mut w, c, 99), [I(0)]);
+    assert_eq!(kind(&mut w, p, 7), [I(0)]);
+}
+
+#[test]
+fn appearance_gender_race_gore_and_death_effect() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // PlayAdditiveAnimation(oTarget, 103, FALSE), as effect_damage_h calls it on a hit.
+    assert!(call(&mut w, c, 196, &[O(c), I(103), I(0)]).is_empty());
+    assert_eq!(w.additive_animations, [(c, 103)]);
+    w.additive_animations.clear();
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
+    // SetAppearanceType: -1 or a row above 0, its low 16 bits.
+    call(&mut w, c, 178, &[O(c), I(42), I(0)]);
+    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(42)]);
+    call(&mut w, c, 178, &[O(c), I(0), I(0)]);
+    call(&mut w, c, 178, &[O(c), I(-2), I(0)]);
+    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(42)]);
+    call(&mut w, c, 178, &[O(c), I(-1), I(0)]);
+    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(0)]);
+    call(&mut w, c, 178, &[O(c), I(7), I(1)]);
+    call(&mut w, c, 178, &[O(c), I(65536 + 9), I(0)]);
+    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(9)]);
+    call(&mut w, c, 178, &[O(c), I(-1), I(0)]);
+    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(7)]);
+    // A placeable's row; -1 for a waypoint or nothing; no change but a creature's.
+    w.get_mut(p).unwrap().appearance = 3;
+    call(&mut w, c, 178, &[O(p), I(5), I(0)]);
+    assert_eq!(call(&mut w, c, 150, &[O(p)]), [I(3)]);
+    assert_eq!(call(&mut w, c, 150, &[O(wp)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, 150, &[O(OBJECT_INVALID)]), [I(-1)]);
+    // Gender and race: -1 but for a creature; the race set on a creature alone.
+    assert_eq!(call(&mut w, c, 263, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 263, &[O(p)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, 269, &[O(OBJECT_INVALID)]), [I(-1)]);
+    call(&mut w, c, 270, &[O(p), I(2)]);
+    call(&mut w, c, 270, &[O(c), I(2)]);
+    assert_eq!(call(&mut w, c, 269, &[O(p)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, 269, &[O(c)]), [I(2)]);
+    // Gore: within 0 and 1, a creature's.
+    call(&mut w, c, 720, &[O(c), F(2.5)]);
+    call(&mut w, c, 720, &[O(p), F(0.5)]);
+    assert_eq!(call(&mut w, c, 719, &[O(c)]), [F(1.0)]);
+    assert_eq!(call(&mut w, c, 719, &[O(p)]), [F(0.0)]);
+    // HasDeathEffect: a valid death effect held, not death by health alone.
+    w.set_dead_for_test(c, true);
+    assert_eq!(call(&mut w, c, 326, &[O(c), I(0)]), [I(0)]);
+    let death = crate::effects::EffectData {
+        duration_type: 6,
+        ..Default::default()
+    };
+    w.get_mut(c).unwrap().effects.push(death.clone());
+    w.get_mut(p).unwrap().effects.push(death);
+    assert_eq!(call(&mut w, c, 326, &[O(c), I(0)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 326, &[O(p), I(0)]), [I(0)]);
+    w.get_mut(c).unwrap().effects[0].invalid = true;
+    assert_eq!(call(&mut w, c, 326, &[O(c), I(1)]), [I(0)]);
+    // Revived (health from 0 to above 0, as the scripts' resurrection sets it): the death effect
+    // goes (0x006BC4B0's revive branch, the holder's slot 0x54), so it is no longer dying.
+    w.get_mut(c).unwrap().effects[0].invalid = false;
+    w.set_dead_for_test(c, true);
+    assert_eq!(call(&mut w, c, 326, &[O(c), I(1)]), [I(1)]);
+    call(&mut w, c, 236, &[O(c), I(25)]);
+    assert!(!w.creature_dead(c));
+    assert_eq!(call(&mut w, c, 326, &[O(c), I(1)]), [I(0)]);
+    assert!(w.get(c).unwrap().effects.is_empty());
+}
+
+#[test]
+fn health_and_mana() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // GetHealth of nothing is -1; a creature's health 1 before anything sets it (its Min).
+    assert_eq!(call(&mut w, c, 233, &[O(OBJECT_INVALID)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(1)]);
+    // SetMaxHealth sets the current, not the maximum (0x006AB5B0): within the total.
+    call(&mut w, c, 740, &[O(c), I(HEALTH), F(50.0), I(BASE)]);
+    call(&mut w, c, 236, &[O(c), I(30)]);
+    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(30)]);
+    assert_eq!(call(&mut w, c, 235, &[O(c)]), [I(50)]);
+    assert_eq!(call(&mut w, c, 248, &[O(c), I(HEALTH), I(TOTAL)]), [I(50)]);
+    call(&mut w, c, 236, &[O(c), I(80)]);
+    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(50)]);
+    // The value's low 16 bits, sign-extended.
+    call(&mut w, c, 236, &[O(c), I(65536 + 20)]);
+    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(20)]);
+    call(&mut w, c, 741, &[O(c), I(HEALTH), F(10.0), I(CURRENT)]);
+    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(30)]);
+    // GetCreatureProperty (game.rs) reads the same.
+    assert_eq!(call(&mut w, c, 738, &[O(c), I(HEALTH), I(CURRENT)]), [F(30.0)]);
+    // GetCreatureAttribute: -1 for a value type outside 1 to 4.
+    assert_eq!(call(&mut w, c, 248, &[O(c), I(HEALTH), I(5)]), [I(-1)]);
+    // No current below 0.
+    call(&mut w, c, 741, &[O(c), I(HEALTH), F(-100.0), I(CURRENT)]);
+    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(0)]);
+    // Mana is held to its total: 0 before a maximum is given; stamina is the same property.
+    call(&mut w, c, 243, &[O(c), I(15)]);
+    assert_eq!(call(&mut w, c, 242, &[O(c)]), [I(0)]);
+    call(&mut w, c, 740, &[O(c), I(MANA_STAMINA), F(10.0), I(BASE)]);
+    call(&mut w, c, 239, &[O(c), I(15)]);
+    assert_eq!(call(&mut w, c, 242, &[O(c)]), [I(10)]);
+    assert_eq!(call(&mut w, c, 244, &[O(c)]), [I(10)]);
+}
+
+#[test]
+fn health_of_placeables_waypoints_and_the_rest() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
+    let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+    // A placeable's maximum is SetMaxHealth's, its health left as it is.
+    assert_eq!(call(&mut w, c, 233, &[O(p)]), [I(0)]);
+    call(&mut w, c, 236, &[O(p), I(70)]);
+    assert_eq!(call(&mut w, c, 235, &[O(p)]), [I(70)]);
+    assert_eq!(call(&mut w, c, 233, &[O(p)]), [I(0)]);
+    // A waypoint's health is 1, its maximum -1; an item's both -1.
+    assert_eq!(call(&mut w, c, 233, &[O(wp)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 235, &[O(wp)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, 233, &[O(item)]), [I(-1)]);
+    call(&mut w, c, 236, &[O(item), I(5)]);
+    assert_eq!(call(&mut w, c, 235, &[O(item)]), [I(-1)]);
+    // Mana, stamina and the attributes are a creature's: -1 for anything else.
+    for command in [238, 240, 242, 244] {
+        assert_eq!(call(&mut w, c, command, &[O(p)]), [I(-1)]);
+        assert_eq!(call(&mut w, c, command, &[O(OBJECT_INVALID)]), [I(-1)]);
+    }
+    assert_eq!(call(&mut w, c, 248, &[O(p), I(HEALTH), I(TOTAL)]), [I(-1)]);
+    call(&mut w, c, 241, &[O(p), I(40)]);
+    call(&mut w, c, 239, &[O(p), I(40)]);
+    assert!(w.get(p).unwrap().properties.is_empty());
+}
+
+/// IsDead (237) is GetHealth (233) at or below 0 for every kind of object (0x0065A3A0 and
+/// 0x0065A1E0 call the same slot +0x120); an invalid object is not dead.
+#[test]
+fn is_dead_and_get_health_agree() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
+    let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+    let check = |w: &mut World, o: u32| {
+        let health = call(w, c, 233, &[O(o)]);
+        let Value::Int(h) = health[0] else { panic!() };
+        assert_eq!(call(w, c, 237, &[O(o)]), [I((h <= 0).into())], "object {o}, health {h}");
+        h
+    };
+    // A creature before anything sets its health (1): alive; 0.4 truncates to 0: dead.
+    assert_eq!(check(&mut w, c), 1);
+    w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 0.4);
+    w.get_mut(c).unwrap().properties.insert((HEALTH, BASE), 50.0);
+    assert_eq!(check(&mut w, c), 0);
+    assert_eq!(call(&mut w, c, 237, &[O(c)]), [I(1)]);
+    w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 12.0);
+    assert_eq!(check(&mut w, c), 12);
+    // A placeable: its health (none set, 0); a waypoint 1; an item -1; no object -1, not dead.
+    assert_eq!(check(&mut w, p), 0);
+    w.get_mut(p).unwrap().state.insert("health", 30);
+    assert_eq!(check(&mut w, p), 30);
+    assert_eq!(check(&mut w, wp), 1);
+    assert_eq!(check(&mut w, item), -1);
+    assert_eq!(call(&mut w, c, 237, &[O(OBJECT_INVALID)]), [I(0)]);
+    assert!(!w.creature_dead(c) && !w.creature_dead(item) && w.is_dead(item));
+}
+
+/// SetDead has no handler in the exe: the calling script aborts (-642), as for 649 and 650.
+#[test]
+fn set_dead_aborts_the_script() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ops = vec![
+        Op::Const(I(1)),
+        Op::Const(O(c)),
+        Op::Action { command: 729, args: 2 },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let error = Machine::default()
+        .run(&script, &mut Functions::new(&mut w))
+        .unwrap_err();
+    assert!(error.what.contains("-642"), "{error}");
+}
+
+#[test]
+fn stamina_cleared_and_dead() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // A maximum of stamina; the current set above it is held to it, and is the mana too.
+    call(&mut w, c, 241, &[O(c), I(40)]);
+    assert_eq!(call(&mut w, c, 240, &[O(c)]), [I(40)]);
+    call(&mut w, c, 239, &[O(c), I(55)]);
+    assert_eq!(call(&mut w, c, 238, &[O(c)]), [I(40)]);
+    assert_eq!(call(&mut w, c, 242, &[O(c)]), [I(40)]);
+    // A lower maximum of mana takes the current down with it.
+    call(&mut w, c, 245, &[O(c), I(25)]);
+    assert_eq!(call(&mut w, c, 244, &[O(c)]), [I(25)]);
+    assert_eq!(call(&mut w, c, 238, &[O(c)]), [I(25)]);
+    // SetCreatureMaxMana sets the base: the modifier adds to it.
+    call(
+        &mut w,
+        c,
+        740,
+        &[O(c), I(MANA_STAMINA), F(5.0), I(crate::world::properties::MODIFIER)],
+    );
+    call(&mut w, c, 245, &[O(c), I(25)]);
+    assert_eq!(call(&mut w, c, 244, &[O(c)]), [I(30)]);
+    // ClearCreatureProperties: health 1, the bases and currents to their defaults, the
+    // modifiers kept.
+    call(&mut w, c, 740, &[O(c), I(HEALTH), F(50.0), I(BASE)]);
+    call(&mut w, c, 333, &[O(c)]);
+    assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 235, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 240, &[O(c)]), [I(5)]);
+    assert_eq!(call(&mut w, c, 238, &[O(c)]), [I(0)]);
+    // IsDead is health at or below 0.
+    assert_eq!(call(&mut w, c, 237, &[O(c)]), [I(0)]);
+    w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 0.0);
+    assert_eq!(call(&mut w, c, 237, &[O(c)]), [I(1)]);
+    // No attack under way: the weapons' values are 0.
+    assert_eq!(call(&mut w, c, 693, &[O(c), I(1)]), [F(0.0)]);
+    assert_eq!(call(&mut w, c, 699, &[O(c), I(1)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 819, &[O(c), I(10), I(-1)]), [I(1)]);
+}
+
+#[test]
+fn threat_table() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), [0.0; 3]);
+    let b = w.add(ObjectType::Creature, "b", "b", w.module(), [0.0; 3]);
+    call(&mut w, c, 204, &[O(c), O(a), F(5.0)]);
+    call(&mut w, c, 204, &[O(c), O(b), F(3.0)]);
+    call(&mut w, c, 204, &[O(c), O(b), F(4.0)]);
+    assert_eq!(call(&mut w, c, 201, &[O(c)]), [I(2)]);
+    // The most hated first.
+    assert_eq!(call(&mut w, c, 200, &[O(c), I(0)]), [O(b)]);
+    assert_eq!(call(&mut w, c, 199, &[O(c), I(1)]), [F(5.0)]);
+    assert_eq!(call(&mut w, c, 198, &[O(c), O(b)]), [F(7.0)]);
+    assert_eq!(call(&mut w, c, 200, &[O(c), I(5)]), [O(OBJECT_INVALID)]);
+    call(&mut w, c, 203, &[O(c), O(b)]);
+    assert_eq!(call(&mut w, c, 200, &[O(c), I(0)]), [O(a)]);
+    call(&mut w, c, 202, &[O(c)]);
+    assert_eq!(call(&mut w, c, 201, &[O(c)]), [I(0)]);
+}
+
+#[test]
+fn cooldowns_expire() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, 194, &[O(c), I(10), F(6.0), s("")]);
+    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(6.0)]);
+    // Another item's is its own.
+    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("ring")]), [F(0.0)]);
+    w.now = 4.0;
+    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(2.0)]);
+    w.now = 7.0;
+    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(0.0)]);
+}
+
+/// IsPerceivingHostiles counts a dead hostile still in the list; IsPartyPerceivingHostiles
+/// answers the active party's for any creature, nothing for anything else (get_nearest.md).
+#[test]
+fn perceiving_hostiles_alone_and_as_a_party() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let hero = w.hero();
+    w.get_mut(hero).unwrap().area = area;
+    let foe = w.add(ObjectType::Creature, "foe", "foe", area, [5.0, 0.0, 0.0]);
+    let thing = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    w.get_mut(foe).unwrap().state.insert("group", 1);
+    w.set_dead_for_test(foe, true);
+    w.get_mut(hero).unwrap().creature.perceived.push(foe);
+    assert_eq!(call(&mut w, c, 164, &[O(hero)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 164, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 165, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 165, &[O(thing)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 165, &[O(OBJECT_INVALID)]), [I(0)]);
+}
+
+#[test]
+fn perception_tactics_and_appearance() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // #34: tactics are a follower's: in the pool, no rows yet.
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    let area = w.get(c).unwrap().area;
+    let near = w.add(ObjectType::Creature, "n", "n", area, [10.0, 0.0, 0.0]);
+    let far = w.add(ObjectType::Creature, "f", "f", area, [100.0, 0.0, 0.0]);
+    w.get_mut(near).unwrap().state.insert("group", 1);
+    assert_eq!(call(&mut w, c, 166, &[O(c), O(far)]), [I(0)]);
+    // Flat distance: 59 m away and 100 m up is still seen; 61 m is not; one inactive is not.
+    let high = w.add(ObjectType::Creature, "h", "h", area, [59.0, 0.0, 100.0]);
+    let edge = w.add(ObjectType::Creature, "e", "e", area, [61.0, 0.0, 0.0]);
+    assert_eq!(call(&mut w, c, 166, &[O(c), O(edge)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 166, &[O(c), O(high)]), [I(1)]);
+    w.get_mut(high).unwrap().active = false;
+    call(&mut w, c, 446, &[O(c)]);
+    assert_eq!(call(&mut w, c, 166, &[O(c), O(high)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 166, &[O(c), O(near)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 170, &[O(c), O(near)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 164, &[O(c)]), [I(1)]);
+    // Not hostile once overridden.
+    call(&mut w, c, 471, &[O(near), I(0)]);
+    assert_eq!(call(&mut w, c, 169, &[O(c), I(1)]), [Value::Array(OBJECTS, vec![])]);
+    call(&mut w, c, 446, &[O(c)]);
+    assert_eq!(call(&mut w, c, 170, &[O(c), O(near)]), [I(0)]);
+    // Tactics.
+    call(&mut w, c, 773, &[O(c), I(6), I(0)]);
+    call(&mut w, c, 319, &[O(c), I(1), I(1), I(2), I(3), I(4), I(5)]);
+    assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(6)]);
+    assert_eq!(call(&mut w, c, 774, &[O(c), I(1)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 778, &[O(c), I(1)]), [I(5)]);
+    assert_eq!(call(&mut w, c, 776, &[O(c), I(2)]), [I(0)]);
+    // The weapon set flips; the appearance goes back to the original.
+    call(&mut w, c, 273, &[O(c), I(-1)]);
+    assert_eq!(call(&mut w, c, 167, &[O(c)]), [I(1)]);
+    call(&mut w, c, 178, &[O(c), I(42), I(0)]);
+    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(42)]);
+    call(&mut w, c, 178, &[O(c), I(-1), I(0)]);
+    assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(0)]);
+    call(&mut w, c, 264, &[O(c), I(2)]);
+    assert_eq!(call(&mut w, c, 263, &[O(c)]), [I(2)]);
+}
+
+#[test]
+fn print_integer_is_not_a_state() {
+    // STATES' 0 ("no getter") once took PrintInteger (0) for a setter.
+    let mut w = World::default();
+    let c = creature(&mut w);
+    call(&mut w, c, 0, &[I(7), I(0)]);
+}
+
+#[test]
+fn each_number_answered_once() {
+    let modules: [fn(u16) -> Option<u8>; 4] = [
+        crate::world::game::arity,
+        crate::world::creature::arity,
+        crate::combat::functions::arity,
+        crate::party::arity,
+    ];
+    for command in 0..=1000u16 {
+        let n = modules.iter().filter(|a| a(command).is_some()).count();
+        assert!(n <= 1, "{command} answered {n} times");
+    }
+}
+
+/// abi_base's AbilityType alone: abilities 10 to 12 talents (1), 20 and 21 spells (2), 30 an item's (4).
+struct Abilities;
+
+impl crate::world::game::Data for Abilities {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        let kind = match row {
+            10..=12 => 1,
+            20 | 21 => 2,
+            30 => 4,
+            _ => return None,
+        };
+        (table == 1 && column == "AbilityType").then_some(kind)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn ability_lists_by_type_and_cooldown() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().abilities.extend([10, 20, 30]);
+    let list = |w: &mut World, kind: i32, cooling: i32| {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(I(cooling)),
+                Op::Const(I(kind)),
+                Op::Const(O(c)),
+                Op::Action { command: 859, args: 3 },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(w);
+        f.data = Some(&Abilities);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    };
+    assert_eq!(list(&mut w, 0, 0), [Value::Array(INTS, vec![I(10), I(20)])]);
+    assert_eq!(list(&mut w, 2, 0), [Value::Array(INTS, vec![I(20)])]);
+    assert_eq!(list(&mut w, 4, 0), [Value::Array(INTS, vec![])]);
+    // SetCooldown on the talent for 5 s: it alone is cooling down, until the 5 s are up.
+    call(&mut w, c, 194, &[O(c), I(10), F(5.0), Value::String("".into())]);
+    assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![I(10)])]);
+    w.now = 5.0;
+    assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![])]);
+}
+
+/// #215: GetAbilityList (0x0071D920) gives each type's vector in the order its abilities were given, talents, then
+/// spells, then skills; the cooldown filter's swap-removal from the end (0x0071D580) leaves its own order.
+#[test]
+fn ability_list_keeps_each_types_order() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().abilities.extend([21, 12, 20, 10, 11]);
+    let list = |w: &mut World, kind: i32, cooling: i32| {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(I(cooling)),
+                Op::Const(I(kind)),
+                Op::Const(O(c)),
+                Op::Action { command: 859, args: 3 },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(w);
+        f.data = Some(&Abilities);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    };
+    let ints = |v: &[i32]| [Value::Array(INTS, v.iter().copied().map(I).collect())];
+    assert_eq!(list(&mut w, 0, 0), ints(&[12, 10, 11, 21, 20]));
+    assert_eq!(list(&mut w, 1, 0), ints(&[12, 10, 11]));
+    // RemoveAbility keeps the rest in order; given again, it is last.
+    call(&mut w, c, 254, &[O(c), I(12)]);
+    call(&mut w, c, 253, &[O(c), I(12), I(0)]);
+    assert_eq!(list(&mut w, 1, 0), ints(&[10, 11, 12]));
+    // 10 and 21 cooling: from [10, 11, 12, 21, 20] the walk from the end takes 20 off, keeps 21, puts 21 in 12's
+    // place, then in 11's, keeps 10.
+    for a in [10, 21] {
+        call(&mut w, c, 194, &[O(c), I(a), F(5.0), Value::String("".into())]);
+    }
+    assert_eq!(list(&mut w, 0, 1), ints(&[10, 21]));
+    // A cooldown under an item's tag is not the empty tag's the exe asks for.
+    call(&mut w, c, 194, &[O(c), I(11), F(5.0), Value::String("potion".into())]);
+    assert_eq!(list(&mut w, 1, 1), ints(&[10]));
+}
+
+/// #215: a tactic's item (`CommandItem`, +0xC8) beside its tag and resref: SetTacticEntry keeps it, the refresh
+/// (0x007ACDF0) copies the item's tag, resref and ability, and drops a gone item's id but not its strings; another
+/// command clears them; SetTacticPresetID's reset (0x007ABEC0) clears the item and keeps the row's objects.
+#[test]
+fn a_tactics_item_is_kept_by_id() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    call(&mut w, c, 773, &[O(c), I(2), I(0)]);
+    let potion = item(&mut w, c, true);
+    {
+        let o = w.get_mut(potion).unwrap();
+        o.tag = "gen_im_potion_health".into();
+        o.resref = "gen_im_hlth_pot".into();
+        o.item.as_mut().unwrap().ability = 200_202;
+    }
+    // A new row: on, no item.
+    assert_eq!(tactics_of(&w, c).unwrap().entries[0], Tactic::default());
+    assert_eq!(Tactic::default().command_item, OBJECT_INVALID);
+    // The screen picks the potion for row 1 (a Use Item row), and a per-follower target.
+    call(
+        &mut w,
+        c,
+        319,
+        &[O(c), I(1), I(1), I(1), I(1), I(TACTIC_USE_ITEM), I(-1)],
+    );
+    {
+        let row = w.get_mut(c).unwrap().creature.tactics.get_mut(&1).unwrap();
+        row.command_item = potion;
+        row.target_object = Some(c);
+    }
+    assert!(refresh_tactic_items(&mut w, c));
+    let row = &tactics_of(&w, c).unwrap().entries[0];
+    assert_eq!((row.command_item, row.param), (potion, 200_202));
+    assert_eq!(
+        (row.item_tag.as_str(), row.item_resref.as_str()),
+        ("gen_im_potion_health", "gen_im_hlth_pot")
+    );
+    assert_eq!(
+        call(&mut w, c, 374, &[O(c), I(1)]),
+        [Value::String("gen_im_potion_health".into())]
+    );
+    // SetTacticEntry writes its five alone.
+    call(
+        &mut w,
+        c,
+        319,
+        &[O(c), I(1), I(0), I(1), I(1), I(TACTIC_USE_ITEM), I(200_202)],
+    );
+    let row = &tactics_of(&w, c).unwrap().entries[0];
+    assert!(!row.enabled);
+    assert_eq!((row.command_item, row.target_object), (potion, Some(c)));
+    // The potion gone: no id, the strings kept.
+    w.destroy(potion);
+    refresh_tactic_items(&mut w, c);
+    let row = &tactics_of(&w, c).unwrap().entries[0];
+    assert_eq!(
+        (row.command_item, row.item_tag.as_str()),
+        (OBJECT_INVALID, "gen_im_potion_health")
+    );
+    // Another command: cleared.
+    w.get_mut(c).unwrap().creature.tactics.get_mut(&1).unwrap().command = 4;
+    refresh_tactic_items(&mut w, c);
+    let row = &tactics_of(&w, c).unwrap().entries[0];
+    assert!(row.item_tag.is_empty() && row.item_resref.is_empty());
+    // The reset: the item and the strings gone, the objects kept, on.
+    let mut t = Tactic {
+        enabled: false,
+        command: TACTIC_USE_ITEM,
+        command_item: 7,
+        item_tag: "x".into(),
+        target_object: Some(3),
+        condition_object: Some(4),
+        ..Tactic::default()
+    };
+    t.reset();
+    assert_eq!(
+        t,
+        Tactic {
+            target_object: Some(3),
+            condition_object: Some(4),
+            ..Tactic::default()
+        }
+    );
+    // Outside the pool: no tactics to refresh.
+    let other = creature(&mut w);
+    assert!(!refresh_tactic_items(&mut w, other));
+}
+
+/// The tactics tables as the shipped ones have the rows the test uses (137, 139, 140, 141), and abi_base: 50 a
+/// talent of UseType 4 shown in tactics with no AOE_Type, 51 a mode (UseType 2) shown, 52 a talent not shown, 60 an
+/// item's ability for an enemy (TargetType 4) shown.
+struct TacticRows;
+
+impl crate::world::game::Data for TacticRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        let cells: &[(&str, i32)] = match (table, row) {
+            // Conditions: 10 under base 1 (AI Status), 20 under base 4 (Clustered, FilterAOE), 30 not for the AI.
+            (137, 10) => &[("FollowerAI", 1), ("ConditionBase", 1)],
+            (137, 20) => &[("FollowerAI", 1), ("ConditionBase", 4)],
+            (137, 30) => &[("FollowerAI", 0), ("ConditionBase", 1)],
+            (139, 1) => &[("FollowerAI", 1), ("FilterAOE", 0)],
+            (139, 4) => &[("FollowerAI", 1), ("FilterAOE", 1)],
+            // Target types: Self 1, Ally 2, Enemy 3.
+            (140, 1) => &[("FollowerAI", 1), ("Type", 1)],
+            (140, 2) => &[("FollowerAI", 1), ("Type", 2)],
+            (140, 3) => &[("FollowerAI", 1), ("Type", 4)],
+            // Commands: Attack 2, Use Ability 4, Activate Mode 5, Use Item 7, Use Placeable 8, 19 a UseType 3.
+            (141, 2) => &[("FollowerAI", 1), ("ValidForTarget", 68)],
+            (141, 4) => &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 4)],
+            (141, 5) => &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 2)],
+            (141, 7) => &[
+                ("FollowerAI", 1),
+                ("ValidForTarget", 262_143),
+                ("UseType", 4),
+                ("UseItem", 1),
+            ],
+            (141, 8) => &[("FollowerAI", 0), ("ValidForTarget", 8)],
+            (141, 19) => &[("FollowerAI", 1), ("ValidForTarget", 262_143), ("UseType", 3)],
+            (1, 50) => &[("AbilityType", 1), ("UseType", 4), ("ShowIntactics", 1)],
+            (1, 51) => &[("AbilityType", 1), ("UseType", 2), ("ShowIntactics", 1)],
+            (1, 52) => &[("AbilityType", 1), ("UseType", 4)],
+            (1, 60) => &[
+                ("AbilityType", 4),
+                ("UseType", 4),
+                ("ShowIntactics", 1),
+                ("TargetType", 4),
+            ],
+            _ => return None,
+        };
+        Some(cells.iter().find(|c| c.0 == column).map_or(0, |c| c.1))
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// #37: SetTacticEntry's validity test (0x007B0040 through 0x007AFE80, DAOLib dev/script_commands/Party.md, read
+/// 2026-10-29): FollowerAI on the four rows, ValidForTarget against the target's Type, the UseType's list; the
+/// abilities' AOE filter never on (the base condition's FollowerAI flag passed for its row) and the ability
+/// parameter not compared; the item list tests the target type's bit.
+#[test]
+fn set_tactic_entry_validity() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    call(&mut w, c, 773, &[O(c), I(1), I(0)]);
+    // SetTacticEntry(c, 1, on, target, condition, command, param) with the tables; the row's command after.
+    let set = |w: &mut World, target: i32, condition: i32, command: i32, param: i32| {
+        w.get_mut(c).unwrap().creature.tactics.remove(&1);
+        let args = [O(c), I(1), I(1), I(target), I(condition), I(command), I(param)];
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action { command: 319, args: 7 });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(w);
+        f.data = Some(&TacticRows);
+        machine.run(&script, &mut f).unwrap();
+        assert!(machine.stack().is_empty(), "SetTacticEntry pushes nothing");
+        w.get(c).unwrap().creature.tactics.get(&1).map_or(0, |t| t.command)
+    };
+    // Attack: an Enemy target only (68 & 4); Self (1) and Ally (2) refused.
+    assert_eq!(set(&mut w, 3, 10, 2, 0), 2);
+    assert_eq!(set(&mut w, 1, 10, 2, 0), 0);
+    assert_eq!(set(&mut w, 2, 10, 2, 0), 0);
+    // A condition, a command without FollowerAI, an unknown target type, a UseType 3: refused.
+    assert_eq!(set(&mut w, 3, 30, 2, 0), 0);
+    assert_eq!(set(&mut w, 4, 10, 8, 0), 0);
+    assert_eq!(set(&mut w, 9, 10, 2, 0), 0);
+    assert_eq!(set(&mut w, 3, 10, 19, 0), 0);
+    // Use Ability with no ability, or only one not shown in tactics: refused.
+    assert_eq!(set(&mut w, 1, 10, 4, 50), 0);
+    w.get_mut(c).unwrap().abilities.insert(52);
+    assert_eq!(set(&mut w, 1, 10, 4, 52), 0);
+    // One shown: taken, whatever the parameter (not compared) and whatever the base condition's FilterAOE
+    // (condition 20's base 4 filters, but the flag 1 is passed: row 1 has no filter).
+    w.get_mut(c).unwrap().abilities.insert(50);
+    assert_eq!(set(&mut w, 1, 10, 4, 999), 4);
+    assert_eq!(set(&mut w, 3, 20, 4, 50), 4);
+    // A mode: with no mode refused, with one taken.
+    assert_eq!(set(&mut w, 1, 10, 5, 0), 0);
+    w.get_mut(c).unwrap().abilities.insert(51);
+    assert_eq!(set(&mut w, 1, 10, 5, 0), 5);
+    // Use Item: the party's inventory holds an enemy-target item; taken for Enemy, refused for Self.
+    assert_eq!(set(&mut w, 3, 10, 7, -1), 0);
+    let party = w.party();
+    let i = item(&mut w, c, true);
+    w.get_mut(c).unwrap().inventory.retain(|&x| x != i);
+    w.get_mut(party).unwrap().inventory.push(i);
+    w.get_mut(i).unwrap().item.as_mut().unwrap().ability = 60;
+    assert_eq!(set(&mut w, 3, 10, 7, -1), 7);
+    assert_eq!(set(&mut w, 1, 10, 7, -1), 0);
+}
+
+fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
+    let area = world.get(holder).unwrap().area;
+    let id = world.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+    world.get_mut(id).unwrap().item = Some(crate::items::ItemData {
+        base_item: 1,
+        material: 0,
+        material_progress: 0,
+        stack: 1,
+        owner: holder,
+        droppable,
+        stealable: false,
+        indestructible: false,
+        irremovable: false,
+        plot: false,
+        unique: false,
+        damaged: false,
+        made: false,
+        heraldry: 0,
+        value: 0,
+        ability: 0,
+        applied: Vec::new(),
+        props: Default::default(),
+        runes: Vec::new(),
+    });
+    world.get_mut(holder).unwrap().inventory.push(id);
+    id
+}
+
+#[test]
+fn body_bag_spawned_for_the_dead_with_loot() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().position = [3.0, 4.0, 5.0];
+    // Alive, or dead with nothing to loot: no bag (unless forced).
+    call(&mut w, c, 672, &[O(c), I(0)]);
+    w.set_dead_for_test(c, true);
+    call(&mut w, c, 672, &[O(c), I(0)]);
+    assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(OBJECT_INVALID)]);
+    // Dead with a droppable item: a bag at its place, empty: its items stay on the creature
+    // until the bag is opened or the corpse decays.
+    let kept = item(&mut w, c, false);
+    let loot = item(&mut w, c, true);
+    call(&mut w, c, 672, &[O(c), I(0)]);
+    let [O(bag)] = call(&mut w, c, 827, &[O(c)])[..] else {
+        panic!()
+    };
+    let b = w.get(bag).unwrap();
+    assert_eq!(
+        (b.kind, b.resref.as_str(), b.position),
+        (ObjectType::Placeable, BODY_BAG, [3.0, 4.0, 5.0])
+    );
+    assert!(b.inventory.is_empty());
+    assert_eq!(w.get(loot).unwrap().item.as_ref().unwrap().owner, c);
+    assert_eq!(w.get(c).unwrap().inventory, [kept, loot]);
+    // Spawned again, the same bag; forced, a living creature gets one too.
+    call(&mut w, c, 672, &[O(c), I(0)]);
+    assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(bag)]);
+    let living = creature(&mut w);
+    call(&mut w, living, 672, &[O(living), I(1)]);
+    assert_ne!(call(&mut w, living, 827, &[O(living)]), [O(OBJECT_INVALID)]);
+    // A bag destroyed is no longer its creature's.
+    w.destroy(bag);
+    assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(OBJECT_INVALID)]);
+}
+
+#[test]
+fn the_threat_tables_cap_and_floor() {
+    // UpdateThreatTable as threatsystem.md reads the exe (0x00741D80).
+    let mut t = Vec::new();
+    for (enemy, threat) in [(1, 5.0), (2, 4.0), (3, 3.0), (4, 2.0), (5, 1.0)] {
+        update_threat(&mut t, enemy, threat);
+    }
+    // At 5, a newcomer below the fifth is not taken; one at least as much is, to 6.
+    update_threat(&mut t, 6, 0.5);
+    assert_eq!(t.len(), 5);
+    update_threat(&mut t, 6, 1.0);
+    assert_eq!(t.len(), 6);
+    // At 6 a newcomer goes in and the 6th-ranked out, whoever is lowest.
+    update_threat(&mut t, 7, 0.1);
+    assert_eq!(t.iter().map(|e| e.0).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 7]);
+    // An update at 6 erases the 6th-ranked: back to 5.
+    update_threat(&mut t, 1, -100.0);
+    assert_eq!(t.iter().map(|e| e.0).collect::<Vec<_>>(), [2, 3, 4, 5, 7]);
+    // A threat never below 0; a negative change for a newcomer is a 0 entry.
+    let mut t = Vec::new();
+    update_threat(&mut t, 9, -3.0);
+    assert_eq!(t, [(9, 0.0, 0.0)]);
+    // At 5 the newcomer is held to the fifth's stored plus proximity (0x00741D80 adds +4 and +8).
+    let mut t = vec![
+        (1, 90.0, 0.0),
+        (2, 80.0, 0.0),
+        (3, 70.0, 0.0),
+        (4, 60.0, 0.0),
+        (5, 1.0, 50.0),
+    ];
+    update_threat(&mut t, 6, 10.0);
+    assert_eq!(t.len(), 5);
+    update_threat(&mut t, 6, 51.0);
+    assert_eq!(t[4..], [(5, 1.0, 50.0), (6, 51.0, 0.0)]);
+    // Ties keep their order, as the exe's insertion sort (0x00741610) keeps them.
+    let mut t = Vec::new();
+    for enemy in [3, 1, 2] {
+        update_threat(&mut t, enemy, 4.0);
+    }
+    assert_eq!(t.iter().map(|e| e.0).collect::<Vec<_>>(), [3, 1, 2]);
+}
+
+#[test]
+fn threat_decays_and_nears_each_frame() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let far = w.add(ObjectType::Creature, "far", "far", w.module(), [90.0, 0.0, 0.0]);
+    let near = w.add(ObjectType::Creature, "near", "near", w.module(), [30.0, 0.0, 5.0]);
+    call(&mut w, c, 204, &[O(c), O(far), F(20.0)]);
+    call(&mut w, c, 204, &[O(c), O(near), F(10.0)]);
+    w.get_mut(c).unwrap().properties.insert((40, BASE), -0.5);
+    let run = |w: &mut World, ms: f32| decay_threat(&mut Functions::new(w), ms);
+    // Out of combat: nothing.
+    run(&mut w, 1000.0);
+    assert_eq!(w.get(c).unwrap().creature.threat, [(far, 20.0, 0.0), (near, 10.0, 0.0)]);
+    w.get_mut(c).unwrap().state.insert("combat_state", 2);
+    run(&mut w, 2000.0);
+    // Decayed 1.0; the flat distance 30 gives 50; the near one now leads.
+    let t = w.get(c).unwrap().creature.threat.clone();
+    assert_eq!(t, [(near, 9.0, 50.0), (far, 19.0, 0.0)]);
+    assert_eq!(call(&mut w, c, 200, &[O(c), I(0)]), [O(near)]);
+    assert_eq!(call(&mut w, c, 198, &[O(c), O(near)]), [F(59.0)]);
+    // A non-combatant is left alone.
+    w.get_mut(c).unwrap().state.insert("combatant", 1);
+    run(&mut w, 2000.0);
+    assert_eq!(w.get(c).unwrap().creature.threat, t);
+    w.get_mut(c).unwrap().state.insert("combatant", 0);
+    // Never below 0, and an entry at 0 stays.
+    run(&mut w, 100000.0);
+    let t = &w.get(c).unwrap().creature.threat;
+    assert_eq!((t[0].1, t[1].1, t.len()), (0.0, 0.0, 2));
+}
+
+#[test]
+fn threat_on_a_creature_alone_the_enemy_unchecked() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+    call(&mut w, c, 204, &[O(c), O(OBJECT_INVALID), F(2.0)]);
+    assert_eq!(call(&mut w, c, 201, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 198, &[O(c), O(OBJECT_INVALID)]), [F(2.0)]);
+    call(&mut w, c, 204, &[O(p), O(c), F(2.0)]);
+    assert_eq!(call(&mut w, c, 201, &[O(p)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 199, &[O(c), I(-1)]), [F(0.0)]);
+}
+
+#[test]
+fn tactics_counted_from_one_presets_loaded() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // #34: tactics are a follower's: in the pool, no rows yet.
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    let entry = |i: i32| [O(c), I(i), I(1), I(2), I(3), I(4), I(5)];
+    // No tactics yet: out of range, not set; the target object 0 out of range.
+    call(&mut w, c, 319, &entry(1));
+    assert_eq!(call(&mut w, c, 776, &[O(c), I(1)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(0)]);
+    assert_eq!(call(&mut w, c, 373, &[O(c), I(1)]), [O(OBJECT_INVALID)]);
+    // Two tactics: 1 and 2 taken, 0 and 3 not.
+    call(&mut w, c, 773, &[O(c), I(2), I(1)]);
+    for i in 0..=3 {
+        call(&mut w, c, 319, &entry(i));
+    }
+    let conditions: Vec<_> = (0..=3).map(|i| call(&mut w, c, 776, &[O(c), I(i)])).collect();
+    assert_eq!(conditions, [[I(0)], [I(3)], [I(3)], [I(0)]]);
+    // A row given no object answers its constructor's 0 (0x007AD310), both getters.
+    assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(0)]);
+    assert_eq!(call(&mut w, c, 373, &[O(c), I(1)]), [O(0)]);
+    // Shrunk, the second is gone; a negative count changes nothing.
+    call(&mut w, c, 773, &[O(c), I(1), I(0)]);
+    call(&mut w, c, 773, &[O(c), I(-1), I(0)]);
+    assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 776, &[O(c), I(2)]), [I(0)]);
+    // A preset not added: nothing. Added: the tactics reset, enabled.
+    call(&mut w, c, 366, &[O(c), I(8)]);
+    assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(0)]);
+    call(&mut w, c, 367, &[O(c), I(8)]);
+    call(&mut w, c, 366, &[O(c), I(8)]);
+    assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(8)]);
+    // Reset enabled, but IsTacticEnabled wants a target, a condition and a command too (#34).
+    assert_eq!(call(&mut w, c, 774, &[O(c), I(1)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 776, &[O(c), I(1)]), [I(0)]);
+    // A placeable has none.
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+    call(&mut w, c, 773, &[O(p), I(3), I(0)]);
+    assert_eq!(call(&mut w, c, 772, &[O(p)]), [I(0)]);
+}
+
+#[test]
+fn rank_strength_permanent_death_and_the_cast_record() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+    assert_eq!(call(&mut w, c, 700, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 700, &[O(p)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, 354, &[O(p)]), [I(0)]);
+    // GetWeaponStrengthModifier: -0.1 always, the handler's default; 693 and 703 keep it for
+    // an attacker or (703) a target that is no creature, 699 its -1.
+    assert_eq!(call(&mut w, c, 701, &[O(c), I(1)]), [F(-0.1)]);
+    assert_eq!(call(&mut w, c, 701, &[O(p), I(0)]), [F(-0.1)]);
+    assert_eq!(call(&mut w, c, 693, &[O(p), I(1)]), [F(-0.1)]);
+    assert_eq!(call(&mut w, c, 703, &[O(c), O(p), I(1)]), [F(-0.1)]);
+    assert_eq!(call(&mut w, c, 703, &[O(c), O(c), I(1)]), [F(0.0)]);
+    assert_eq!(call(&mut w, c, 699, &[O(p), I(1)]), [I(-1)]);
+    // GetCanDiePermanently: not for a placeable, nor a member of the pool out of the party.
+    assert_eq!(call(&mut w, c, 184, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 184, &[O(p)]), [I(0)]);
+    call(&mut w, c, 706, &[O(c), I(2)]);
+    assert_eq!(call(&mut w, c, 184, &[O(c)]), [I(0)]);
+    // SetAbilityResult: nothing with no command under way; else the record, which the impact
+    // gives back in its int 1.
+    call(&mut w, c, 715, &[O(c), I(3), I(1)]);
+    assert!(w.get(c).unwrap().creature.cast.is_none());
+    w.get_mut(c).unwrap().current = Some(crate::commands::CommandData {
+        ints: vec![10500],
+        ..Default::default()
+    });
+    call(&mut w, c, 715, &[O(c), I(3), I(1)]);
+    let record = w.get(c).unwrap().creature.cast;
+    assert_eq!(
+        record,
+        Some(CastRecord {
+            ability: 10500,
+            target: OBJECT_INVALID,
+            resistance: 3,
+            hits: 1,
+            projectile_target: 1,
+            ..CastRecord::RESET
+        })
+    );
+    crate::combat::ability::cast_impact(&mut w, c, 10500, c, OBJECT_INVALID, [0.0; 3], &[]);
+    let (_, q) = w.next_due_to().unwrap();
+    assert_eq!(q.event.ints, [10500, 3, 0, 0]);
+}
+
+/// A save's tactics put back: refused for a creature with no tactics object (outside the pool), else the scripts read
+/// them as saved (rows from 1, the objects and the item, the party AI switch, the preset id).
+#[test]
+fn saved_tactics_are_restored_and_read_by_the_scripts() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(!restore_tactics(&mut w, c, TacticsData::default()));
+    assert_eq!(tactics_of(&w, c), None);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    let t = |command| Tactic {
+        enabled: true,
+        target_type: 2,
+        condition: 3,
+        command,
+        param: 5,
+        target_object: Some(40),
+        condition_object: None,
+        command_item: OBJECT_INVALID,
+        item_tag: "potion".into(),
+        item_resref: "gen_im_potion".into(),
+    };
+    let data = TacticsData {
+        enabled: true,
+        dirty: false,
+        preset_type: 2,
+        preset_index: 1,
+        entries: vec![t(7), t(8)],
+        presets: vec![3, 9],
+        custom: vec![vec![t(1)], Vec::new(), Vec::new()],
+    };
+    assert!(restore_tactics(&mut w, c, data.clone()));
+    assert_eq!(tactics_of(&w, c), Some(data.clone()));
+    assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(2)]);
+    assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(9)], "PresetIdList[PresetIndex]");
+    assert_eq!(call(&mut w, c, 777, &[O(c), I(2)]), [I(8)]);
+    assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(40)]);
+    assert_eq!(call(&mut w, c, 373, &[O(c), I(1)]), [O(0)]);
+    assert_eq!(call(&mut w, c, 374, &[O(c), I(1)]), [Value::String("potion".into())]);
+    // A dirty preset answers 0; Enabled off is the party AI off, and GetNumTactics 0 with it.
+    let dirty = TacticsData {
+        dirty: true,
+        enabled: false,
+        ..data
+    };
+    assert!(restore_tactics(&mut w, c, dirty));
+    assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(0)]);
+    assert!(w.get(c).unwrap().creature.party_ai_off);
+}

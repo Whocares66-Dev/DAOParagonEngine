@@ -1,0 +1,726 @@
+//! The script functions of the interface, by their numbers in script.ldf.
+
+use super::sound::SOUNDS;
+use super::{PHYSICS_DISABLED, Popup, may_autosave};
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::value::{OBJECT_INVALID, Value};
+use crate::world::ObjectType;
+use std::sync::Arc;
+
+const NOTHING_YET: &[(u16, u8)] = &[
+    (599, 5), // TakeScreenshot: the achievement screenshots
+    (820, 3), // Screenshot
+    (837, 1), // LogStoryEvent: the game's telemetry
+    (174, 1), // SendToRunDatabase: the game's telemetry
+    (832, 0), // SaveGamePostCampaign
+    (322, 2), // SetLoadHint: kept in `load_hint` (the arguments are popped there, before this list)
+    // PlayMusic and StopMusic: one handler (0x0065CFD0) that pops the name and does nothing
+    // (sounds.md); music is the area's and its music-volume triggers'.
+    (484, 1), // PlayMusic
+    (332, 0), // RevealCurrentMap: no area map yet
+    (364, 2), // ShowAsAllyOnMap
+    (805, 2), // SetLookAtEnabled: heads do not track yet
+    (803, 3), // FB_SetEffectResource: no post effects driven by scripts yet
+    (804, 2), // FB_SetEffectEnabled
+    (800, 2), // SetAtmosphere: the atmosphere is the area's alone yet
+    (801, 4), // SetAtmosphereRGB: its parameter checked (interface_function)
+    (802, 0), // ResetAtmosphere
+    (390, 0), // PreloadCharGen: no character generation yet
+    (320, 2), // CharGen_ClearAbilityList: done in interface_function
+    (846, 1), // CloseQuestGroup: no journal yet
+    (843, 3), // BeginTrainingStep: no tutorial GUI
+    (848, 2), // HighlightGuiElement
+    (849, 1), // SetZoomLevel: the camera is Paragon's own
+    (485, 1), // StopMusic
+    (361, 1), // SetLoadImage: no loading screen
+    (619, 0), // ShowAllCodexEntries: no codex yet
+    (850, 1), // RemoveQuest: no journal yet
+    (630, 3), // SendOnlineTelemetry: no online services
+    (631, 3), // SendOnlineScreenShot
+    (639, 5), // UpdateOnlineStatistic
+    (852, 1), // OpenJournalPRCTab: no DLC store
+    (791, 6), // AddGeneralScoreboardEntry: the scoreboards are shown by no GUI, read by no getter
+    (792, 4), // SetChampionshipScoreboardEntry
+    (793, 4), // SetTournamentScoreboardEntry
+    (16, 0),  // DebugSpawnScriptDebugger: no script debugger
+    (338, 2), // DEBUG_SendRawInputEvent: no input is faked
+    (339, 2), // DEBUG_SetCursorPosition
+];
+
+/// GUIs a script opens, by number, argument count and name: their arguments taken and the GUI
+/// named in the log (the screens are the host's, which shows them and tells `gui_opened`; ShowChantersGUI also builds
+/// the board, chanters.rs).
+const GUIS: &[(u16, u8, &str)] = &[
+    (410, 3, "inventory"),               // OpenInventory
+    (779, 1, "chanter's board"),         // ShowChantersGUI
+    (355, 1, "crafting"),                // ShowCraftingGUI
+    (636, 0, "item upgrade"),            // OpenItemUpgradeGUI
+    (362, 1, "start menu"),              // ShowStartMenu
+    (173, 1, "movie"),                   // PlayMovie
+    (632, 1, "slideshow"),               // BeginSlideshow
+    (647, 6, "cutscene"),                // LoadCutscene
+    (722, 1, "specialization"),          // ShowSpecUnlockedNotification
+    (723, 2, "area unlocked"),           // ShowAreaUnlockedNotification
+    (749, 2, "floaty icon"),             // ShowFloatyIcon
+    (648, 1, "cutscene played"),         // PlayCutscene
+    (788, 0, "general scoreboard"),      // ShowGeneralScoreboardGUI
+    (789, 0, "championship scoreboard"), // ShowChampionshipScoreboardGUI
+    (790, 0, "tournament scoreboard"),   // ShowTournamentScoreboardGUI
+];
+
+impl Functions<'_> {
+    /// The objects of a kind and a tag in the controlled creature's area, as the exe walks that
+    /// area's object list for ActivateSoundByTag and SetMusicVolumeStateByTag (sounds.md); the
+    /// tag compared as the engine compares one: ordinal and case-sensitive over the whole string (`0x004C0DE0` over
+    /// std::wstring::compare 0x00414170, whose loop 0x00413800 folds nothing; sounds.md). None with no controlled creature.
+    pub(super) fn in_players_area(&self, kind: ObjectType, tag: &str) -> Vec<u32> {
+        let Some(area) = self.world.get(crate::party::controlled(self.world)).map(|o| o.area) else {
+            return Vec::new();
+        };
+        self.world
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.world
+                    .get(id)
+                    .is_some_and(|o| o.kind == kind && o.area == area && o.tag == tag)
+            })
+            .collect()
+    }
+
+    pub(crate) fn interface_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        if command == 801 {
+            // SetAtmosphereRGB (0x00664D60, DAOLib dev/script_commands/Party.md): the sun's (20),
+            // the clouds' (21) and the fog's (23) colour on the controlled creature's area, which
+            // the atmosphere here does not take yet; any other parameter fails the script (the
+            // handler returns -640).
+            let param = m.pop_int()?;
+            for _ in 0..3 {
+                m.pop_float()?;
+            }
+            if !matches!(param, 20 | 21 | 23) {
+                return Err(format!("SetAtmosphereRGB: parameter {param} is not a colour"));
+            }
+            return Ok(());
+        }
+        if command == 385 {
+            // SetAutoLevelUp (0x00719B10, DAOLib dev/script_commands/inventory.md): the int as
+            // given on the creature's party data, which only a member of the party pool has: the pool join
+            // 0x0063A020 calls SetAutoLevelUp at 0x0063A0C1, before EnsurePartyData at 0x0063A11C makes the data, so on a
+            // first join it does nothing (inventory.md); nothing for a creature not of the pool.
+            let o = m.pop_object()?;
+            let auto = m.pop_int()?;
+            if crate::party::pool(self.world).contains(&o) {
+                self.world.interface.auto_level_up.insert(o, auto);
+            }
+            return Ok(());
+        }
+        if command == 840 {
+            // GetMaxLevel (0x00662F00, inventory.md): the last row index of the experience table
+            // (164) whose XP is at most properties.gda's (98) Max for experience (row 19), as the
+            // party's constructor works it out; the interface's 25 with no tables at hand.
+            let level = self.data.and_then(|d| {
+                let cap = d.m2da_float(98, "Max", 19, "")?;
+                let rows = d.m2da_rows(164, "")?;
+                (0..rows).rev().find(|&i| {
+                    d.m2da_row_id(164, i, "")
+                        .and_then(|id| d.m2da_int(164, "XP", id, ""))
+                        .is_some_and(|xp| xp as f32 <= cap)
+                })
+            });
+            m.push(Value::Int(level.unwrap_or(self.world.interface.max_level)));
+            return Ok(());
+        }
+        if command == 844 {
+            // SetGameCompletionPercentage (0x0073BF80, inventory.md): clamped to 0..100, NaN 100.
+            let p = m.pop_float()?;
+            self.world.interface.completion = if p.is_nan() { 100.0 } else { p.clamp(0.0, 100.0) };
+            return Ok(());
+        }
+        if command == 320 {
+            // CharGen_ClearAbilityList (0x0071F160, DAOLib dev/script_commands/spells_combat.md):
+            // a creature's abilities of a type removed, by abi_base's AbilityType: 0 for talents,
+            // spells and skills (1 to 3), 1 to 3 that one alone; items (4) and any other type
+            // nothing. With no tables at hand an ability's type is not known and it is kept.
+            let o = m.pop_object()?;
+            let kind = m.pop_int()?;
+            let types: &[i32] = match kind {
+                0 => &[1, 2, 3],
+                1 => &[1],
+                2 => &[2],
+                3 => &[3],
+                _ => &[],
+            };
+            let data = self.data;
+            let type_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
+            if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
+                c.abilities.retain(|&a| !type_of(a).is_some_and(|t| types.contains(&t)));
+            }
+            return Ok(());
+        }
+        if command == 185 {
+            // EnableWeaponTrail (0x006A01B0): the flag kept on a creature with a model; the host switches its weapons'
+            // trails by it.
+            let o = m.pop_object()?;
+            let on = m.pop_int()?;
+            if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
+                c.creature.weapon_trail = on != 0;
+            }
+            return Ok(());
+        }
+        if matches!(command, 748 | 330 | 328 | 329) {
+            return self.quickslot_command(m, command);
+        }
+        if command == 839 {
+            // SetPhysicsController (0x0066BE50, case at 0x0066C01D; DAOLib dev/script_commands/effect_access.md, the key
+            // read in dev/COMBAT.md "PHYSICS_DISABLED"): on a creature alone, its local PHYSICS_DISABLED (the engine's
+            // well-known variable {0, 0xB}) set to !bEnable through ForScript_SetLocalInt (0x0066C046), then the
+            // capsule controller (+0x770) built or destroyed: Paragon has no physics controller, so the variable is all.
+            // The write's create flag is 0 (effect_access.md "The create flag": the finder 0x00703BF0 adds a record
+            // only on a miss with create set, 0x00703C08), so 839 never creates PHYSICS_DISABLED: it writes it only
+            // where the creature already has it (the template loader 0x00704240 and the engine's 0x007BC4DB and
+            // 0x007F457A create it), and builds or removes the controller either way.
+            let o = m.pop_object()?;
+            let enable = m.pop_int()?;
+            if let Some(v) = self
+                .world
+                .get_mut(o)
+                .filter(|c| c.kind == ObjectType::Creature)
+                .and_then(|c| c.locals.ints.get_mut(PHYSICS_DISABLED))
+            {
+                *v = i32::from(enable == 0);
+            }
+            return Ok(());
+        }
+        if command == 182 {
+            // SetSoundSet(oCreature, sSoundSet) (`ScriptCommand::SETSOUNDSET` 0x00664350): the object, then the string;
+            // a creature (GetCreatureById) takes it as its set and its default (`ForScript_SetSoundSet`, flag 1).
+            let o = m.pop_object()?;
+            let name = m.pop_string()?.to_string();
+            crate::world::creature::set_sound_set(self.world, o, &name, true);
+            return Ok(());
+        }
+        if command == 322 {
+            let hint = m.pop_int()?;
+            let table = m.pop_int()?;
+            self.world.interface.load_hint = Some((hint, table));
+            return Ok(());
+        }
+        if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
+            for _ in 0..args {
+                m.pop()?;
+            }
+            return Ok(());
+        }
+        if command == 530 {
+            let mode = m.pop_int()?;
+            self.world.set_game_mode(mode, false);
+            return Ok(());
+        }
+        if command == 647 {
+            // LoadCutscene(rCutscene, oPlayer, bPlayImmediately, aTags, aReplacements,
+            // bActorsHaveWeapons): the cutscene is loaded and plays at once, in GM_CUTSCENE (5),
+            // PlayCutscene doing nothing after (DAOLib dev/CUTSCENES.md); the host plays it and runs
+            // its end script. oPlayer, bPlayImmediately and bActorsHaveWeapons are popped and not
+            // used; each tag of aTags is the actor whose mapping tag it is, played by the object
+            // at the same place of aReplacements (lib-agent-2's reading, 0x007E3390).
+            let cutscene = m.pop_string()?.to_string();
+            m.pop()?;
+            m.pop()?;
+            let tags = m.pop()?;
+            let objects = m.pop()?;
+            m.pop()?;
+            let replacements = match (tags, objects) {
+                (Value::Array(_, tags), Value::Array(_, objects)) => tags
+                    .iter()
+                    .zip(&objects)
+                    .filter_map(|(t, o)| match (t, o) {
+                        (Value::String(t), Value::Object(o)) => Some((t.to_string(), *o)),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            self.world.load_cutscene(cutscene, replacements);
+            return Ok(());
+        }
+        if command == 746 {
+            // StartCharGen(oCreature, nMode, bImportEnabled) (0x0066B0E0, DAOLib dev/CHARGEN.md): mode 0 publishes the
+            // creature as `CharGenCreature`, opens the creation screen (GUI screen 1) and asks for game mode 11 (character
+            // creation); mode 1 opens the level-up screen (0x2E). The screen and the mode are the host's, which takes the
+            // request (a creation already made, as PARAGON_NEW_GAME makes one, leaves it unanswered).
+            let creature = m.pop_object()?;
+            let mode = m.pop_int()?;
+            m.pop_int()?;
+            self.world.interface.start_chargen = Some((creature, mode));
+            self.log.push(format!("gui: character creation, mode {mode}"));
+            return Ok(());
+        }
+        if command == 362 {
+            // ShowStartMenu (0x0066A5A0, DAOLib dev/script_commands/game_modes.md): the game
+            // unpaused (0x005DD310, SetPaused(false, false)), then SetGameMode(8) asked for, unforced; entering
+            // GameModePregame (0x0064CB50) tears the module down first (0x005D6A50). The music object's byte +0x94
+            // (0x0066A61D) is set to bShowCredits: "end-of-game credits", which the credits' start (0x005BBA20) plays
+            // `music/_EndOfGameCredits` for (`end_credits_music`). The pregame data's scene (+4) is 62, the credits, with
+            // bShowCredits, else -1 (`pregame_scene`). A pending module (g_eclipseGame+0xF0) would be loaded in
+            // PREGAME's place, but only `-autologin` or command.ini writes it (0x00404B10), so a normal game always
+            // takes the PREGAME path (game_modes.md "Byte and pending module"); the telemetry is not sent. The
+            // credits' scene and the main menu are the host's.
+            let credits = m.pop_int()? != 0;
+            self.world.interface.end_credits_music = credits;
+            self.world.interface.pregame_scene = if credits { 62 } else { -1 };
+            self.world.interface.paused = false;
+            self.world.set_game_mode(8, false);
+            self.log.push(if credits {
+                "gui: start menu, credits first".to_owned()
+            } else {
+                "gui: start menu".to_owned()
+            });
+            return Ok(());
+        }
+        if command == 410 {
+            // OpenInventory(oObject, oPlayer, bCanAddItems) (0x0065FA40, DAOLib dev/PLACEABLES.md, "Containers and the
+            // loot panel"; dev/script_commands/inventory.md): nothing unless oObject is an object (GetObjectById
+            // 0x005D5BE0), oPlayer a creature (GetCreatureById 0x005D58C0) and oObject has an inventory (its vtable +0x34,
+            // 0x00750EC0 = this+0x440 for a creature, a placeable or a store; null for the rest). A placeable (vtable
+            // +0x24) gets +0x618 = !bCanAddItems, what the emptied-container check reads (loot.rs). Then
+            // `GUI::ShowContainerGUIMessage(oObject, bCanAddItems != 0)` (0x0064DC00) to the GUI system: the inventory
+            // (scene 8) as the container's view (0x0060C670), the host's.
+            let container = m.pop_object()?;
+            let player = m.pop_object()?;
+            let can_add = m.pop_int()? != 0;
+            let opener = self.world.get(player).is_some_and(|p| p.kind == ObjectType::Creature);
+            let kind = self.world.get(container).map(|o| o.kind);
+            let inventory = matches!(
+                kind,
+                Some(ObjectType::Creature | ObjectType::Placeable | ObjectType::Store)
+            );
+            if opener && inventory {
+                if kind == Some(ObjectType::Placeable)
+                    && let Some(o) = self.world.get_mut(container)
+                {
+                    o.state.insert(crate::items::loot::CANNOT_ADD, i32::from(!can_add));
+                }
+                self.world.interface.open_container = Some(container);
+                self.world.interface.open_container_can_add = can_add;
+            }
+            self.log.push("gui: inventory".to_owned());
+            return Ok(());
+        }
+        if command == 636 {
+            // OpenItemUpgradeGUI (0x0065AC40, DAOLib dev/script_commands/stores.md): no arguments, no conditions:
+            // `SetFullScreenGUIMessage("ItemUpgrade")` to the GUI system (0x0060B260: the scene by name, 0x25, GUI mode 3,
+            // the scene opened), the host's.
+            self.world.interface.item_upgrade_asked = true;
+            self.log.push("gui: item upgrade".to_owned());
+            return Ok(());
+        }
+        if command == 309 {
+            // OpenFadeMap (0x00665010, DAOLib dev/script_commands/arrays.md): only with a module (0x005D57E0), then
+            // `ForScript_OpenFadeMap` (0x007000A0): `SetFullScreenGUIMessage("FadeMap")` (scene 0x1F, GUI mode 3), the
+            // host's.
+            if self.world.get(self.world.module()).is_some() {
+                self.world.interface.fade_map_asked = true;
+            }
+            self.log.push("gui: fade map".to_owned());
+            return Ok(());
+        }
+        if command == 632 {
+            // BeginSlideshow(rConversation) (0x0065DC30, DAOLib dev/script_commands/dialog.md, dev/PLOTS.md): the name cut
+            // at the first '.', a conversation built from it with no participants and forced (0x0068CEE0(-1, -1, name,
+            // 1)) and game mode 4 asked for with it (0x006414A0); building it is the host's, which drops a conversation it
+            // cannot build (nothing happens, the script goes on).
+            let name = m.pop_string()?;
+            let stem = name.split('.').next().unwrap_or_default().to_owned();
+            self.log.push(format!("gui: slideshow {stem}"));
+            self.world.interface.slideshow = Some(stem);
+            return Ok(());
+        }
+        if command == 173 {
+            // PlayMovie(sMovie) (0x0065ECB0, ForScript_PlayMovie 0x006DC680, DAOLib
+            // dev/script_commands/cutscene.md): the name as given is queued when it is not empty
+            // and the game asks for mode 10; the host plays the queue (paragon's video.rs) and puts
+            // the mode back as it empties.
+            let name = match m.pop()? {
+                Value::String(s) | Value::Resource(s) => s.to_string(),
+                _ => String::new(),
+            };
+            if !name.is_empty() {
+                self.world.interface.movies.push(name.clone());
+                self.world.set_game_mode(10, false);
+            }
+            self.log.push(format!("gui: movie {name}"));
+            return Ok(());
+        }
+        if command == 355 {
+            // ShowCraftingGUI(nCraftingSkillID) (0x00663AB0, crafting.rs): a skill of 0 does nothing; any other is the
+            // crafting scene's Skill, and the screen is opened unless it is up already (the host's).
+            let skill = m.pop_int()?;
+            if skill != 0 {
+                self.world.interface.crafting = Some(skill);
+            }
+            self.log.push(format!("gui: crafting {skill}"));
+            return Ok(());
+        }
+        if command == 779 {
+            // ShowChantersGUI(nBoard): the board is built for the screen (chanters.rs).
+            let board = m.pop_int()?;
+            self.show_chanters(board);
+            self.log.push(format!("gui: chanter's board {board}"));
+            return Ok(());
+        }
+        if let Some(&(_, args, name)) = GUIS.iter().find(|g| g.0 == command) {
+            // The first argument, where it is a name, says which (the movie, the cutscene, ...).
+            let mut what = String::new();
+            for i in 0..args {
+                if let (0, Value::String(s) | Value::Resource(s)) = (i, m.pop()?) {
+                    what = s.to_string();
+                }
+            }
+            self.log.push(if what.is_empty() {
+                format!("gui: {name}")
+            } else {
+                format!("gui: {name} {what}")
+            });
+            return Ok(());
+        }
+        if SOUNDS.contains(&command) {
+            return self.sound_function(m, command);
+        }
+        if command == 321 {
+            // SetDeathHint(nDeathHint, n2DAReference = 205): kept for the death screen, which resolves it.
+            let hint = m.pop_int()?;
+            let table = m.pop_int()?;
+            self.world.interface.death_hint = Some((hint, table));
+            return Ok(());
+        }
+        if command == 771 {
+            // ShowDeathScreen(bCaptured) (0x00660D60, DAOLib dev/script_commands/spells_combat.md): CapturedOnDeath is
+            // 1 alone, then the game mode dead (2) always; the screen is the host's (GameModeDead shows GUIDeath).
+            let captured = m.pop_int()? == 1;
+            self.world.interface.captured_on_death = captured;
+            self.world.set_game_mode(2, false);
+            self.log
+                .push(format!("gui: death screen{}", if captured { ", captured" } else { "" }));
+            return Ok(());
+        }
+        if command == 513 {
+            // DoAutoSave (0x00660B20, DAOLib dev/script_commands/players.md): nothing popped, 0 returned; with the options'
+            // AutoSave on a SaveGameMessage (slot -1, kind 1: autosave, empty name) goes straight to the save proxy
+            // (Messages::Send), which asks the mode controller at once (0x006CB740, `may_autosave`: refused only around
+            // loading) and writes later. The setting is the host's; it takes the request (`take_autosave`), tests it and
+            // picks the slot (players.md "The slot and the gates").
+            if may_autosave(self.world) {
+                self.world.interface.autosave_asked = true;
+            }
+            return Ok(());
+        }
+        if command == 794 {
+            // ShowPartyPickerGUI (0x006635E0, DAOLib dev/script_commands/inventory.md "Which modes take it", corrected
+            // 2026-10-23): ShowPartyPickerMessage always goes to the mode at index 0 (explore), whatever the mode, whose
+            // handler (0x007183A0) only asks SetGameMode(12, 0, 0), with no test of the mode: taken at once from explore,
+            // combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end [I].
+            // Asked for here; the host's party picker (GameModePartyPicker) opens it when it may, keeping the request.
+            self.world.interface.party_picker_asked = true;
+            self.log.push("gui: party picker".into());
+            return Ok(());
+        }
+        if command == 447 {
+            // OpenStore (0x0065A8B0, DAOLib dev/script_commands/stores.md): a store object alone
+            // is sent OpenStoreMessage, which opens the full-screen GUI `Store` (GUI mode, which
+            // pauses) over it; anything else nothing. The GUI, its prices and its buying and
+            // selling are the host's.
+            let store = m.pop_object()?;
+            if self.world.get(store).is_some_and(|o| o.kind == ObjectType::Store) {
+                self.world.interface.store = Some(store);
+                self.log.push("gui: store".into());
+            }
+            return Ok(());
+        }
+        if command == 858 {
+            // SetPartyPickerStage (0x0065F8F0, DAOLib dev/script_commands/plotman.md): the stage
+            // area's name, then the table's, into the module, unchecked. The party picker's GUI
+            // and stage are the host's.
+            let area = m.pop_string()?.to_string();
+            let table = m.pop_string()?.to_string();
+            self.world.interface.party_picker_area = area;
+            self.world.interface.party_picker_table = table;
+            return Ok(());
+        }
+        if command == 750 {
+            // SetStoryPlot (0x00663DA0, plotman.md): the plot's resref, by GUID or resref, as the
+            // journal's story plot; "" for a plot not known, which clears it.
+            let plot = m.pop_string()?;
+            let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default();
+            self.world.interface.story_plot = resref;
+            return Ok(());
+        }
+        if command == 307 {
+            // SetLocName (0x00664440, DAOLib dev/script_commands/bio_appearance.md): the object's
+            // name attribute (+0xD4) given the string id with its text empty, so a name SetName
+            // gave it is gone; the strref is not checked. Nothing for no object. GetNameStrref (838,
+            // 0x00669370) reads the dword at object+0xE4, the strref of the same +0xD4 attribute (objects.md; that it is
+            // the LocName is inferred there).
+            let o = m.pop_object()?;
+            let id = m.pop_int()?;
+            if let Some(x) = self.world.get_mut(o) {
+                x.strings.remove("name");
+                x.state.insert("name_strref", id);
+                self.world.interface.names.insert(o, id);
+            }
+            return Ok(());
+        }
+        if self.world_map_command(command, m)? {
+            return Ok(());
+        }
+        if command == 704 {
+            // DEBUG_ConsoleCommand (0x0064E990): the console's Execute (slot 4, 0x008425C0) with the flag 0, its answer
+            // pushed.
+            let line = m.pop_string()?;
+            let answer = self.console_command(&line)?;
+            m.push(Value::String(Arc::from(answer)));
+            return Ok(());
+        }
+        let ui = &mut self.world.interface;
+        match command {
+            179 => {
+                let id = m.pop_int()?;
+                let s = self.data.and_then(|d| d.string(id)).unwrap_or_default();
+                m.push(Value::String(Arc::from(s)));
+            }
+            744 => {
+                // DisplayFloatyMessage (oCreature, sMessage, nStyle, nColour, nDuration).
+                m.pop_object()?;
+                let text = m.pop_string()?;
+                m.pop_int()?;
+                m.pop_int()?;
+                m.pop_float()?;
+                self.log.push(format!("floaty: {text}"));
+            }
+            770 => {
+                // DisplayPortraitMessage (oPlayerCreature, sMessage, nColour).
+                m.pop_object()?;
+                let text = m.pop_string()?;
+                m.pop_int()?;
+                self.log.push(format!("portrait: {text}"));
+            }
+            747 => {
+                // DisplayStatusMessage (sMessage, nColour).
+                let text = m.pop_string()?;
+                m.pop_int()?;
+                self.log.push(format!("status: {text}"));
+            }
+            323 => {
+                // ShowPopup(nMessageStrRef, nPopupType, oOwner, bShowInputField, nDefaultInputStrRef) (0x00663810,
+                // DAOLib dev/script_commands/inventory.md): type 0 shows nothing; any other is queued for the host's popup
+                // layer, which answers it with EVENT_TYPE_POPUP_RESULT on the module (`Popup`).
+                let message = m.pop_int()?;
+                let kind = m.pop_int()?;
+                let owner = m.pop_object()?;
+                let input = m.pop_int()? != 0;
+                let default_input = m.pop_int()?;
+                let text = self
+                    .data
+                    .and_then(|d| d.string(message))
+                    .unwrap_or_else(|| message.to_string());
+                self.log.push(format!("popup: {text}"));
+                if kind != 0 {
+                    ui.popups.push(Popup {
+                        message,
+                        kind,
+                        owner,
+                        input,
+                        default_input,
+                    });
+                }
+            }
+            809 => {
+                // ReadIniEntry: DragonAge.ini is not read; every entry is empty.
+                m.pop_string()?;
+                m.pop_string()?;
+                m.push(Value::String(Arc::from("")));
+            }
+            842 => ui.training_mode = m.pop_int()?,
+            760 => {
+                let o = m.pop_object()?;
+                if m.pop_int()? != 0 {
+                    ui.can_level_up.insert(o);
+                } else {
+                    ui.can_level_up.remove(&o);
+                }
+            }
+            633 => {
+                let o = m.pop_object()?;
+                m.push(Value::Int(ui.can_level_up.contains(&o).into()));
+            }
+            384 => {
+                let o = m.pop_object()?;
+                m.push(Value::Int(ui.auto_level_up.get(&o).copied().unwrap_or(0)));
+            }
+            311 => ui.party_picker = m.pop_int()?,
+            312 => m.push(Value::Int(ui.party_picker)),
+            652 => {
+                // SetMapPinState (0x0065ED90, DAOLib dev/script_commands/waypatches.md): a
+                // waypoint's MapNoteEnabled, any non-zero as 1; anything not a waypoint, nothing.
+                // Whether the map shows it (the engine's shown-pins list: HasMapNote set, in the
+                // player's area) is the map's to judge.
+                let pin = m.pop_object()?;
+                let on = m.pop_int()? != 0;
+                // The waypoint's own MapNoteEnabled (+0x444), which the area's placing and a save set as it loads.
+                if let Some(o) = self.world.get_mut(pin).filter(|o| o.kind == ObjectType::Waypoint) {
+                    o.state.insert("map_note_enabled", on.into());
+                }
+            }
+            653 => {
+                // GetMapPinState (0x0065EE00, waypatches.md): a waypoint's MapNoteEnabled as set,
+                // else its template's ("map_note_enabled" where the host gives it, else 0); -1 for
+                // anything not a waypoint.
+                let pin = m.pop_object()?;
+                let v = match self.world.get(pin).filter(|o| o.kind == ObjectType::Waypoint) {
+                    None => -1,
+                    Some(o) => o.state.get("map_note_enabled").copied().unwrap_or(0),
+                };
+                m.push(Value::Int(v));
+            }
+            616 => {
+                let id = m.pop_int()?;
+                ui.achievements.insert(id);
+            }
+            603 => {
+                let id = m.pop_int()?;
+                m.push(Value::Int(ui.achievements.contains(&id).into()));
+            }
+            617 => {
+                // The count is kept; the thresholds are the platform's and not read, so an
+                // increment never unlocks one.
+                let id = m.pop_int()?;
+                let by = m.pop_int()?;
+                *ui.achievement_counts.entry(id).or_default() += by;
+                m.push(Value::Int(0));
+            }
+            638 => {
+                let name = m.pop_string()?;
+                ui.achievement_names.insert(name.to_string());
+            }
+            629 => {
+                let name = m.pop_string()?;
+                m.push(Value::Int(ui.achievement_names.contains(&*name).into()));
+            }
+            627 => ui.cheat_used = true,
+            188 => ui.paused = m.pop_int()? != 0,
+            // GetTime: the timer's running total in seconds (the scripts' AI timers count seconds). A load leaves it
+            // alone (`WorldTimer::Load` sets the day and ms offsets, not the total: DAOLib dev/SAVES.md).
+            705 => m.push(Value::Int(self.world.now as i32)),
+            // GetPlayTime: this playthrough's seconds, from the save's time played.
+            830 => m.push(Value::Int(self.world.play_time() as i32)),
+            // GetPRCEnabled (0x0066D6D0, DAOLib dev/script_commands/item_prop.md): the add-in of that UID
+            // (exactly as given) installed, enabled and authorised. Here: installed, enabled in AddIns.xml and its
+            // content readable (core's Index::Whole), Paragon's stand-in for "authorised": an add-in whose archives
+            // can't be read can't be played. "" or an unknown UID: 0.
+            828 => {
+                let uid = m.pop_string()?;
+                let whole = !uid.is_empty() && self.data.is_some_and(|d| d.addin_whole(&uid));
+                m.push(Value::Int(whole.into()));
+            }
+            // LinkAreaMiniMaps (`CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0): the pair is kept, as the module keeps
+            // it (+0x340), for the explored ground to be shared (the host reads the pairs as an area loads); FALSE.
+            357 => {
+                let a = m.pop_string()?.to_ascii_lowercase();
+                let b = m.pop_string()?.to_ascii_lowercase();
+                let links = &mut self.world.interface.minimap_links;
+                if !links.contains(&(a.clone(), b.clone())) {
+                    links.push((a, b));
+                }
+                m.push(Value::Int(0));
+            }
+            // CreatePool: no pools; FALSE, the creatures being placed as the area places them.
+            213 => {
+                m.pop()?;
+                m.pop_int()?;
+                m.push(Value::Int(0));
+            }
+            310 => {
+                let id = m.pop_int()?;
+                self.log.push(format!("tutorial: {id}"));
+            }
+            // SetMapPatchState, GetMapPatchState: the exe registers a null function for 649 and
+            // 650 (as COMMAND_SETAREAPROPERTIES and COMMAND_SETMAXITEMSTACKSIZE), so its
+            // ExecuteCommand (0x0064DD60) answers -642 before popping anything and the calling
+            // script aborts, whatever the arguments (DAOLib dev/script_commands/waypatches.md).
+            // No shipped script calls them; there are no map patches.
+            649 | 650 => {
+                return Err(format!(
+                    "script function {command} has no implementation in the game (-642): the script aborts"
+                ));
+            }
+            // GetPlayerMapPatch, GetPlayerMapPin: the nth object of the tag, the one player's
+            // areas being the world's.
+            651 | 654 => {
+                m.pop_object()?;
+                let tag = m.pop_string()?;
+                let nth = m.pop_int()?;
+                let found = usize::try_from(nth).ok().and_then(|n| self.world.by_tag(&tag, n));
+                m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
+            }
+            618 => {
+                let id = m.pop_int()?;
+                m.push(Value::Int(ui.achievement_counts.get(&id).copied().unwrap_or(0)));
+            }
+            // GetPlatform: PLATFORM_PC.
+            694 => m.push(Value::Int(1)),
+            // GetOnlineStatistic: no online services; nothing counted.
+            640 => {
+                m.pop_string()?;
+                m.pop_int()?;
+                m.push(Value::Float(0.0));
+            }
+            // BuyDownload, IsPRC: no DLC store to send to, no add-in loaded; FALSE.
+            831 => {
+                m.pop_string()?;
+                m.push(Value::Int(0));
+            }
+            857 => {
+                m.pop_string()?;
+                m.pop_int()?;
+                m.push(Value::Int(0));
+            }
+            // GetGraphicsDetailLevel: the host's option.
+            851 => m.push(Value::Int(self.world.interface.graphics_detail_level)),
+            // The options, not kept: debug helpers off, auto-pause off, special move floaties not shown, plot assist off
+            // (GAME_PLOT_ASSIST_OFF); no DLC store (IsPRCAvailable).
+            331 | 189 | 601 | 602 | 836 => m.push(Value::Int(0)),
+            _ => unreachable!("arity() lists only these"),
+        }
+        Ok(())
+    }
+}
+
+/// The arguments the interface and meta functions take (script.ldf).
+pub(crate) fn arity(command: u16) -> Option<u8> {
+    if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
+        return Some(args);
+    }
+    if let Some(&(_, args, _)) = GUIS.iter().find(|g| g.0 == command) {
+        return Some(args);
+    }
+    Some(match command {
+        840 | 312 | 513 | 794 | 757 | 309 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
+        // StartCharGen
+        746 => 3,
+        // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity
+        447 | 478 | 480 | 481 | 486 | 771 => 1,
+        // PlaySound, SetMusicVolumeStateByTag, SetPartyPickerStage
+        477 | 488 | 858 | 321 => 2,
+        182 => 2, // SetSoundSet
+        479 => 3, // PlaySoundSet
+        179 | 704 | 530 | 842 | 750 | 633 | 384 | 311 | 653 | 755 | 756 | 752 | 616 | 603 | 638 | 629 | 844 | 188
+        | 828 | 310 | 650 | 618 | 831 => 1,
+        185 | 809 | 747 | 760 | 385 | 652 | 754 | 617 | 307 | 487 | 357 | 213 | 330 | 649 | 600 | 640 | 857 | 328
+        | 329 | 839 => 2,
+        770 | 753 | 651 | 654 | 696 => 3,
+        748 => 4,
+        744 | 323 => 5,
+        _ => return None,
+    })
+}

@@ -1,0 +1,1438 @@
+//! Tests of objects: their script functions, place and shapes, creating them, placeables and plot actions.
+
+use super::functions::{GM_LOADING, ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH};
+use super::plot_actions::PlotActions;
+use super::shapes::in_shape;
+use super::shapes::{SHAPE_CONE, SHAPE_SPHERE};
+use super::*;
+use crate::commands::Location;
+use crate::effects::EFFECT;
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::machine::{Op, Script};
+use crate::vm::value::{Engine, OBJECT_INVALID, Value};
+use crate::world::World;
+use crate::world::{EngineData, ObjectType};
+use std::sync::Arc;
+
+fn s(text: &str) -> Op {
+    Op::Const(Value::String(Arc::from(text)))
+}
+
+fn int(i: i32) -> Op {
+    Op::Const(Value::Int(i))
+}
+
+fn float(f: f32) -> Op {
+    Op::Const(Value::Float(f))
+}
+
+fn object(o: u32) -> Op {
+    Op::Const(Value::Object(o))
+}
+
+/// Runs the instructions for `caller` and gives what they left on the stack.
+fn run(world: &mut World, caller: u32, mut ops: Vec<Op>) -> Vec<Value> {
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let mut functions = Functions::new(world);
+    machine.run(&script, &mut functions).unwrap();
+    machine.stack().to_vec()
+}
+
+/// Appearance 27's clip for row 648 is 4.1667 s (c_ragedemon.appr.ani), the wisps' row 1 3.3 s.
+struct AppearClips;
+
+impl crate::world::game::Data for AppearClips {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn animation_length(&self, _appearance: i32, _gender: i32, row: i32) -> Option<f32> {
+        match row {
+            648 => Some(4.1667),
+            1 => Some(3.3),
+            _ => None,
+        }
+    }
+}
+
+/// SetObjectActive (140) deactivating with no animation is SetActive(false) at once, whose ClearAllCommands(1, 1)
+/// (0x0073C930 -> 0x0073C730) ends a static command under way: a death not yet finished (a ghost's, deactivated by its
+/// own DEATH handler) raises no DEATH of the engine's; another creature's death is left, and so is the death of one in
+/// the active party, which SetActive(false) does not deactivate (0x006B5D90).
+#[test]
+fn deactivating_ends_a_death_under_way() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let ghost = world.add(ObjectType::Creature, "ghost", "g", area, [0.0; 3]);
+    let other = world.add(ObjectType::Creature, "other", "o", area, [0.0; 3]);
+    world.dying.push((ghost, other, 0.0));
+    world.dying.push((other, ghost, 0.0));
+    let ops = vec![
+        int(0),
+        int(0),
+        int(0),
+        object(ghost),
+        Op::Action { command: 140, args: 4 },
+        Op::Retn,
+    ];
+    run(&mut world, ghost, ops);
+    assert!(!world.get(ghost).unwrap().active);
+    assert_eq!(world.dying, [(other, ghost, 0.0)]);
+    // In the active party: the death goes on.
+    world.get_mut(other).unwrap().state.insert("follower_state", 1);
+    let ops = vec![
+        int(0),
+        int(0),
+        int(0),
+        object(other),
+        Op::Action { command: 140, args: 4 },
+        Op::Retn,
+    ];
+    run(&mut world, other, ops);
+    assert_eq!(world.dying, [(other, ghost, 0.0)]);
+    // And it stays active with its commands (0x006B5D90 only clears +0x421).
+    let o = world.get(other).unwrap();
+    assert!(o.active && !o.deactivating);
+}
+
+/// SetObjectActive (140, 0x006618B0) activating a creature with an animation: the clip is handed to the host, a STATIC
+/// Wait of 80 % of its length is queued at the front (the demon's 3.33 s, the wisps' 2.64 s), and the visual effect for
+/// nVFX runs for the clip's length; a hard ClearAllCommands leaves the Wait; no animation, no Wait.
+#[test]
+fn activating_with_an_animation_queues_a_static_wait() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let wisp = world.add(ObjectType::Creature, "wisp", "w", area, [0.0; 3]);
+    let demon = world.add(ObjectType::Creature, "demon", "d", area, [0.0; 3]);
+    let plain = world.add(ObjectType::Creature, "plain", "p", area, [0.0; 3]);
+    for c in [wisp, demon, plain] {
+        world.get_mut(c).unwrap().active = false;
+    }
+    let rows = AppearClips;
+    let set = |world: &mut World, o: u32, animation: i32, vfx: i32| {
+        let ops = vec![
+            int(vfx),
+            int(animation),
+            int(1),
+            object(o),
+            Op::Action { command: 140, args: 4 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(world);
+        functions.data = Some(&rows);
+        machine.run(&script, &mut functions).unwrap();
+    };
+    set(&mut world, wisp, 1, 1533);
+    set(&mut world, demon, 648, 0);
+    set(&mut world, plain, 0, 0);
+    assert_eq!(world.appear_clips, [(wisp, 1), (demon, 648)]);
+    let wait = |world: &World, o: u32| world.get(o).unwrap().commands.front().cloned();
+    let w = wait(&world, wisp).unwrap();
+    assert_eq!((w.kind, w.is_static), (crate::commands::WAIT, true));
+    assert!((w.floats[0] - 2.64).abs() < 1e-4);
+    assert!((wait(&world, demon).unwrap().floats[0] - 3.33336).abs() < 1e-3);
+    assert!(wait(&world, plain).is_none());
+    assert!(world.get(wisp).unwrap().active && world.get(plain).unwrap().active);
+    // The visual effect of nVFX, for the clip's length.
+    let vfx = &world.get(wisp).unwrap().effects;
+    assert_eq!(vfx.len(), 1);
+    assert_eq!(vfx[0].ints, [1533]);
+    assert!(vfx[0].ends.is_some_and(|t| (t - 3.3).abs() < 1e-4));
+    // Already active: nothing more.
+    set(&mut world, wisp, 1, 1533);
+    assert_eq!(world.appear_clips.len(), 2);
+}
+
+fn area_with(world: &mut World) -> u32 {
+    world.add(ObjectType::Area, "area", "area", world.module(), [0.0; 3])
+}
+
+/// Ground at 7 m everywhere; a safe search that finds (1, 1) within its reach, or nothing.
+struct Terrain {
+    finds: bool,
+}
+
+impl crate::world::game::Data for Terrain {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn ground_height(&self, _: [f32; 3]) -> Option<f32> {
+        Some(7.0)
+    }
+    fn safe_location(&self, _: [f32; 3], reach: f32, _: &crate::SafeProbe) -> Option<Option<[f32; 3]>> {
+        assert_eq!(reach, SAFE_POSITION_REACH);
+        Some(self.finds.then_some([1.0, 1.0, 7.0]))
+    }
+}
+
+/// SetPosition(o, [x, y, z], safe) with `data` as the host.
+fn set_position(world: &mut World, data: &Terrain, o: u32, to: [f32; 3], safe: bool) {
+    let ops = vec![
+        int(safe.into()),
+        float(to[0]),
+        float(to[1]),
+        float(to[2]),
+        object(o),
+        Op::Action { command: 22, args: 3 },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut functions = Functions::new(world);
+    functions.data = Some(data);
+    Machine::default().run(&script, &mut functions).unwrap();
+}
+
+/// A host whose ray answers by the height of its start, and keeps the points it was asked.
+struct Rays(std::cell::RefCell<Vec<([f32; 3], [f32; 3])>>);
+
+impl crate::world::game::Data for Rays {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> Option<bool> {
+        self.0.borrow_mut().push((from, to));
+        Some(from[0] < 5.0)
+    }
+}
+
+/// CheckLineOfSightObject (46) and CheckLineOfSightVector (47) cast eye to eye (1.8 m up) through the host's ray;
+/// the Object form is FALSE across areas, the Vector form for a caller in no area.
+#[test]
+fn line_of_sight_commands_cast_from_eye_to_eye() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let other = w.add(ObjectType::Area, "o", "o", w.module(), [0.0; 3]);
+    let a = w.add(ObjectType::Creature, "a", "a", area, [1.0, 2.0, 0.5]);
+    let b = w.add(ObjectType::Creature, "b", "b", area, [8.0, 9.0, 0.5]);
+    let far = w.add(ObjectType::Creature, "f", "f", other, [1.0, 2.0, 0.5]);
+    let rays = Rays(Default::default());
+    let run = |w: &mut World, caller: u32, ops: Vec<Op>| {
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        let mut f = Functions::new(w);
+        f.data = Some(&rays);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    };
+    let los = |x: u32, y: u32| vec![object(y), object(x), Op::Action { command: 46, args: 2 }, Op::Retn];
+    assert_eq!(run(&mut w, a, los(a, b)), [Value::Int(1)]);
+    assert_eq!(
+        rays.0.borrow().last().copied(),
+        Some(([1.0, 2.0, 2.3], [8.0, 9.0, 2.3]))
+    );
+    assert_eq!(run(&mut w, a, los(b, a)), [Value::Int(0)]);
+    let asked = rays.0.borrow().len();
+    assert_eq!(run(&mut w, a, los(a, far)), [Value::Int(0)]);
+    assert_eq!(rays.0.borrow().len(), asked);
+    // The Vector form: ground points, 1.8 m added, in OBJECT_SELF's area.
+    let vector = |from: [f32; 3], to: [f32; 3]| {
+        let mut ops = Vec::new();
+        for v in [to, from] {
+            ops.extend(v.map(float));
+        }
+        ops.push(Op::Action { command: 47, args: 2 });
+        ops.push(Op::Retn);
+        ops
+    };
+    let r = run(&mut w, a, vector([1.0, 2.0, 0.0], [3.0, 4.0, 0.0]));
+    assert_eq!(r, [Value::Int(1)]);
+    let (from, to) = rays.0.borrow().last().copied().unwrap();
+    assert_eq!((from[2], to[2]), (1.8, 1.8));
+    assert_eq!(
+        run(&mut w, a, vector([9.0, 2.0, 0.0], [3.0, 4.0, 0.0])),
+        [Value::Int(0)]
+    );
+    // A caller in no area: FALSE, with no ray cast.
+    let lost = w.add(ObjectType::Creature, "l", "l", OBJECT_INVALID, [0.0; 3]);
+    let asked = rays.0.borrow().len();
+    assert_eq!(
+        run(&mut w, lost, vector([1.0, 2.0, 0.0], [3.0, 4.0, 0.0])),
+        [Value::Int(0)]
+    );
+    assert_eq!(rays.0.borrow().len(), asked);
+}
+
+#[test]
+fn set_position_puts_a_creature_on_the_ground() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let finds = Terrain { finds: true };
+    // A plain move: the script's z of 0 is the ground's.
+    set_position(&mut w, &finds, c, [5.0, 5.0, 0.0], false);
+    assert_eq!(w.get(c).unwrap().position, [5.0, 5.0, 7.0]);
+    // Within 0.05 m: kept as given.
+    set_position(&mut w, &finds, c, [5.0, 5.0, 7.04], false);
+    assert_eq!(w.get(c).unwrap().position, [5.0, 5.0, 7.04]);
+    // Loading: kept as given.
+    w.interface.game_mode = GM_LOADING;
+    set_position(&mut w, &finds, c, [6.0, 6.0, 0.0], false);
+    assert_eq!(w.get(c).unwrap().position, [6.0, 6.0, 0.0]);
+    w.interface.game_mode = 0;
+    // Safe: GetSafeLocation's point; none found, not moved.
+    set_position(&mut w, &finds, c, [9.0, 9.0, 0.0], true);
+    assert_eq!(w.get(c).unwrap().position, [1.0, 1.0, 7.0]);
+    set_position(&mut w, &Terrain { finds: false }, c, [9.0, 9.0, 0.0], true);
+    assert_eq!(w.get(c).unwrap().position, [1.0, 1.0, 7.0]);
+    // Not a creature: as given, safe or not.
+    set_position(&mut w, &finds, p, [3.0, 3.0, 0.0], true);
+    assert_eq!(w.get(p).unwrap().position, [3.0, 3.0, 0.0]);
+}
+
+/// Ground at 7 m, a crate 2 m square about (5, 0) that a capsule inside overlaps, and a snap's search (reachable 0,
+/// 10 m) that finds the point just outside it, (6.5, 0).
+struct Crate;
+
+impl crate::world::game::Data for Crate {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn ground_height(&self, _: [f32; 3]) -> Option<f32> {
+        Some(7.0)
+    }
+    fn capsule_overlaps(&self, feet: [f32; 3], radius: f32, _: f32, _: f32) -> Option<bool> {
+        Some((feet[0] - 5.0).abs() < 1.0 + radius && feet[1].abs() < 1.0 + radius)
+    }
+    fn snap_location(
+        &self,
+        _: [f32; 3],
+        reach: f32,
+        toward: Option<[f32; 2]>,
+        _: &crate::SafeProbe,
+    ) -> Option<Option<[f32; 3]>> {
+        // A walker's search is NearestFree, along the way it goes; a creature standing, GetSafeLocation.
+        if toward.is_some() {
+            return Some(Some([8.5, 0.0, 7.0]));
+        }
+        assert_eq!(reach, crate::world::placement::SNAP_REACH);
+        Some(Some([6.5, 0.0, 7.0]))
+    }
+}
+
+/// SetPosition's snap (0x006B1790, issue #144): a creature put inside a shape lands at the nearest safe place, one put
+/// clear of it takes the ground's z only, and in loading mode neither.
+#[test]
+fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let c = w.add(ObjectType::Creature, "c", "c", area, [20.0, 20.0, 0.0]);
+    let run = |w: &mut World, to: [f32; 3]| {
+        let ops = vec![
+            int(0),
+            float(to[0]),
+            float(to[1]),
+            float(to[2]),
+            object(c),
+            Op::Action { command: 22, args: 3 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        f.data = Some(&Crate);
+        Machine::default().run(&script, &mut f).unwrap();
+    };
+    run(&mut w, [5.0, 0.0, 0.0]);
+    assert_eq!(w.get(c).unwrap().position, [6.5, 0.0, 7.0]);
+    run(&mut w, [15.0, 0.0, 0.0]);
+    assert_eq!(w.get(c).unwrap().position, [15.0, 0.0, 7.0]);
+    // A short move onto free ground: the mover's own controller, where it stood, never counts (0x006B1600 excludes
+    // its id), so no search runs and the ground's z alone is taken.
+    run(&mut w, [15.2, 0.0, 0.0]);
+    assert_eq!(w.get(c).unwrap().position, [15.2, 0.0, 7.0]);
+    // Another creature's controller is in the mask too: put onto it, the creature takes the search's point.
+    w.add(ObjectType::Creature, "o", "o", area, [30.0, 0.0, 7.0]);
+    run(&mut w, [30.1, 0.0, 0.0]);
+    assert_eq!(w.get(c).unwrap().position, [6.5, 0.0, 7.0]);
+    // A moving creature's search is NearestFree (0x00A630E0), a standing one's GetSafeLocation, and one held by a scene
+    // (frozen) counts as standing.
+    w.moving.insert(c);
+    run(&mut w, [5.0, 0.0, 0.0]);
+    assert_eq!(w.get(c).unwrap().position, [8.5, 0.0, 7.0]);
+    w.frozen.insert(c);
+    run(&mut w, [5.0, 0.0, 0.0]);
+    assert_eq!(w.get(c).unwrap().position, [6.5, 0.0, 7.0]);
+    w.frozen.clear();
+    w.moving.clear();
+    // Loading: as given.
+    w.interface.game_mode = GM_LOADING;
+    run(&mut w, [5.0, 0.0, 0.0]);
+    assert_eq!(w.get(c).unwrap().position, [5.0, 0.0, 0.0]);
+}
+
+#[test]
+fn nearest_by_tag() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let me = world.add(ObjectType::Creature, "guard", "guard", area, [0.0; 3]);
+    let far = world.add(ObjectType::Placeable, "guard", "guard", area, [9.0, 0.0, 0.0]);
+    let near = world.add(ObjectType::Creature, "GUARD", "guard", area, [2.0, 0.0, 0.0]);
+    world.add(ObjectType::Creature, "guard", "guard", world.module(), [1.0, 0.0, 0.0]);
+    let ops = |include| {
+        vec![
+            int(include),
+            s("guard"),
+            object(0),
+            Op::Action { command: 360, args: 3 },
+        ]
+    };
+    assert_eq!(run(&mut world, me, ops(0)), [Value::Object(near)]);
+    assert_eq!(run(&mut world, me, ops(1)), [Value::Object(me)]);
+    // An inactive one is found as well (the exe's filter: inactive only fails with no tag).
+    world.get_mut(near).unwrap().active = false;
+    assert_eq!(run(&mut world, me, ops(0)), [Value::Object(near)]);
+    world.get_mut(near).unwrap().tag = "other".into();
+    assert_eq!(run(&mut world, me, ops(0)), [Value::Object(far)]);
+}
+
+#[test]
+fn facing_orientation_and_angles() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
+    let b = world.add(ObjectType::Creature, "b", "b", area, [0.0, 5.0, 0.0]);
+    // SetFacingObject(a, b): b is north, the engine angle 0 (the script's 180).
+    run(
+        &mut world,
+        a,
+        vec![int(1), object(b), object(a), Op::Action { command: 24, args: 3 }],
+    );
+    assert!(world.get(a).unwrap().facing.abs() < 1e-3);
+    // GetAngleBetweenObjects: ahead. Then b moved west, to a's left when facing north.
+    let angle = |world: &mut World| {
+        run(
+            world,
+            a,
+            vec![object(b), object(a), Op::Action { command: 161, args: 2 }],
+        )
+    };
+    assert!(matches!(angle(&mut world)[..], [Value::Float(f)] if f.abs() < 1e-3 || (f - 360.0).abs() < 1e-3));
+    world.get_mut(b).unwrap().position = [-5.0, 0.0, 0.0];
+    assert!(matches!(angle(&mut world)[..], [Value::Float(f)] if (f - 90.0).abs() < 1e-3));
+    // SetFacingPosition toward the east (270, read back as -90), and its orientation.
+    run(
+        &mut world,
+        a,
+        vec![
+            float(3.0),
+            float(0.0),
+            float(0.0),
+            object(a),
+            Op::Action { command: 23, args: 2 },
+        ],
+    );
+    assert!((world.get(a).unwrap().facing + 90.0).abs() < 1e-3);
+    let o = run(&mut world, a, vec![object(a), Op::Action { command: 656, args: 1 }]);
+    assert!(matches!(o[..], [Value::Float(x), Value::Float(y), _] if (x - 1.0).abs() < 1e-5 && y.abs() < 1e-5));
+    // SetOrientation to the south: the engine angle 180 (the script's 0).
+    run(
+        &mut world,
+        a,
+        vec![
+            float(0.0),
+            float(-1.0),
+            float(0.0),
+            object(a),
+            Op::Action { command: 657, args: 2 },
+        ],
+    );
+    assert!((world.get(a).unwrap().facing.abs() - 180.0).abs() < 1e-3);
+    // Each kept for the host to move what shows it (a once); then SetPosition(b, ...).
+    assert_eq!(world.placed, [a]);
+    run(
+        &mut world,
+        a,
+        vec![
+            int(1),
+            float(1.0),
+            float(2.0),
+            float(3.0),
+            object(b),
+            Op::Action { command: 22, args: 3 },
+        ],
+    );
+    assert_eq!(world.get(b).unwrap().position, [1.0, 2.0, 3.0]);
+    assert_eq!(world.placed, [a, b]);
+}
+
+/// The exe's shape tests (0x004EB340, 0x004EB3B0, 0x004EB240): on the ground, the object's personal space added; a
+/// cone's centre strictly between its edges, or its space touching one.
+#[test]
+fn the_shapes_as_the_exe_measures_them() {
+    let l = Location {
+        area: 1,
+        position: [0.0; 3],
+        facing: 0.0,
+        orientation: None,
+    };
+    // A sphere: z is not read, the space is added, the bound kept.
+    assert!(in_shape([0.0, 5.0, 40.0], 0.0, SHAPE_SPHERE, &l, 5.0, 0.0));
+    assert!(in_shape([0.0, 5.3, 0.0], 0.35, SHAPE_SPHERE, &l, 5.0, 0.0));
+    assert!(!in_shape([0.0, 5.4, 0.0], 0.35, SHAPE_SPHERE, &l, 5.0, 0.0));
+    // A cone along facing 0 (+y), 60 degrees wide, 10 long.
+    assert!(in_shape([0.0, 10.3, 0.0], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+    assert!(!in_shape([0.0, -1.0, 0.0], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+    // Just outside the 30-degree edge, at 5 m: in by its space, out without one.
+    let (s, c) = 32.0f32.to_radians().sin_cos();
+    let beside = [5.0 * s, 5.0 * c, 0.0];
+    assert!(in_shape(beside, 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+    assert!(!in_shape(beside, 0.0, SHAPE_CONE, &l, 60.0, 10.0));
+    // At the apex: in, with a space or without (the foot on an edge is the point itself, 0 from it).
+    assert!(in_shape([0.0; 3], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+    assert!(in_shape([0.0; 3], 0.0, SHAPE_CONE, &l, 60.0, 10.0));
+    // Behind the apex, by more than a space: out.
+    assert!(!in_shape([0.0, -0.5, 0.0], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+    // Wider than 180 holds nothing; the location's orientation vector turns it (along +x is the angle -90).
+    assert!(!in_shape([0.0, 5.0, 0.0], 0.35, SHAPE_CONE, &l, 200.0, 10.0));
+    let east = Location {
+        orientation: Some([1.0, 0.0, 0.0]),
+        ..l
+    };
+    assert!(in_shape([5.0, 0.0, 0.0], 0.0, SHAPE_CONE, &east, 60.0, 10.0));
+    assert!(!in_shape([0.0, 5.0, 0.0], 0.0, SHAPE_CONE, &east, 60.0, 10.0));
+    assert!(!in_shape([0.0, 5.0, 0.0], 0.0, 3, &l, 60.0, 10.0));
+}
+
+#[test]
+fn shapes() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let at = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let south = world.add(ObjectType::Creature, "s", "s", area, [0.0, -4.0, 0.0]);
+    let north = world.add(ObjectType::Creature, "n", "n", area, [0.0, 4.0, 0.0]);
+    let far = world.add(ObjectType::Creature, "f", "f", area, [0.0, -20.0, 0.0]);
+    let thing = world.add(ObjectType::Placeable, "p", "p", area, [1.0, 0.0, 0.0]);
+    world.set_dead_for_test(north, true);
+    // Facing south: the engine angle 180.
+    world.get_mut(at).unwrap().facing = 180.0;
+    let shape = |shape, a, b, dead| {
+        vec![
+            int(dead),
+            float(0.0),
+            float(b),
+            float(a),
+            // GetLocation(OBJECT_SELF), facing 0: the south.
+            object(0),
+            Op::Action { command: 457, args: 1 },
+            int(shape),
+            int(32),
+            Op::Action { command: 673, args: 7 },
+        ]
+    };
+    let ids = |v: Vec<Value>| match &v[..] {
+        [Value::Array(_, e)] => e.iter().filter_map(Value::object).collect::<Vec<_>>(),
+        _ => panic!("{v:?}"),
+    };
+    assert_eq!(
+        ids(run(&mut world, at, shape(SHAPE_SPHERE, 5.0, 0.0, 0))),
+        [at, south, north]
+    );
+    assert_eq!(ids(run(&mut world, at, shape(SHAPE_SPHERE, 5.0, 0.0, 1))), [at, south]);
+    assert_eq!(
+        ids(run(&mut world, at, shape(SHAPE_CONE, 60.0, 30.0, 0))),
+        [at, south, far]
+    );
+    assert_eq!(ids(run(&mut world, at, shape(SHAPE_CONE, 60.0, 10.0, 0))), [at, south]);
+    // FilterObjectsInShape over the area's objects (GetObjectsInArea), of placeables.
+    let filter = vec![
+        int(0),
+        float(0.0),
+        float(0.0),
+        float(2.0),
+        object(0),
+        Op::Action { command: 457, args: 1 },
+        int(SHAPE_SPHERE),
+        int(512),
+        s(""),
+        object(area),
+        Op::Action { command: 707, args: 2 },
+        Op::Action { command: 197, args: 8 },
+    ];
+    assert_eq!(ids(run(&mut world, at, filter)), [thing]);
+}
+
+/// DestroyObject (objects.md): never inside the script, the event delivered with the world's
+/// next events; a non-destroyable object or the hero left with its destroy pending, so a later
+/// call does nothing; the first delay wins; an area is not destroyed.
+#[test]
+fn destroy_by_its_event() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
+    let b = world.add(ObjectType::Placeable, "b", "b", area, [0.0; 3]);
+    // Still valid in the script that destroyed it.
+    let got = run(
+        &mut world,
+        a,
+        vec![
+            object(a),
+            Op::Action { command: 206, args: 1 },
+            int(0),
+            object(a),
+            Op::Action { command: 214, args: 2 },
+        ],
+    );
+    assert_eq!(got, [I(1)]);
+    assert_eq!(world.get(a).map(|o| o.destroy_at), Some(Some(0.0)));
+    run(
+        &mut world,
+        b,
+        vec![int(1500), object(b), Op::Action { command: 214, args: 2 }],
+    );
+    world.next_due();
+    assert!(world.get(a).is_none());
+    assert_eq!(world.destroyed, [a]);
+    world.now = 1.0;
+    world.next_due();
+    assert!(world.get(b).is_some());
+    world.now = 2.0;
+    world.next_due();
+    assert!(world.get(b).is_none());
+    assert_eq!(world.destroyed, [a, b]);
+
+    // Not destroyable: the event is dropped and the destroy stays pending.
+    let c = world.add(ObjectType::Placeable, "c", "c", area, [0.0; 3]);
+    assert_eq!(call(&mut world, c, 215, &[O(c)]), [I(1)]);
+    call(&mut world, c, 216, &[O(c), I(7)]);
+    assert_eq!(world.get(c).unwrap().state["destroyable"], 1);
+    call(&mut world, c, 216, &[O(c), I(0)]);
+    assert_eq!(call(&mut world, c, 215, &[O(c)]), [I(0)]);
+    call(&mut world, c, 214, &[O(c), I(0)]);
+    world.next_due();
+    assert!(world.get(c).is_some());
+    call(&mut world, c, 216, &[O(c), I(1)]);
+    call(&mut world, c, 214, &[O(c), I(0)]);
+    world.next_due();
+    assert!(world.get(c).is_some());
+
+    // The hero: destroyable by its flag, but never destroyed.
+    let hero = world.hero();
+    assert_eq!(call(&mut world, c, 215, &[O(hero)]), [I(1)]);
+    call(&mut world, c, 214, &[O(hero), I(0)]);
+    world.next_due();
+    assert!(world.get(hero).is_some());
+
+    // The first delay wins.
+    let d = world.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+    call(&mut world, d, 214, &[O(d), I(5000)]);
+    call(&mut world, d, 214, &[O(d), I(0)]);
+    world.next_due();
+    assert!(world.get(d).is_some());
+    world.now = 7.0;
+    world.next_due();
+    assert!(world.get(d).is_none());
+
+    // An area, the module and the party: not destroyable, not destroyed, not set.
+    for o in [area, world.module(), world.party()] {
+        call(&mut world, c, 216, &[O(o), I(1)]);
+        assert_eq!(call(&mut world, c, 215, &[O(o)]), [I(0)]);
+        call(&mut world, c, 214, &[O(o), I(0)]);
+        world.next_due();
+        assert!(world.get(o).is_some_and(|x| x.destroy_at.is_none()));
+    }
+}
+
+/// A creature destroyed takes its body bag with it.
+#[test]
+fn a_creature_destroyed_takes_its_body_bag() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
+    world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+    world.destroy(c);
+    assert!(world.get(bag).is_none());
+}
+
+/// SetTag and GetObjectByTag (objects.md): an empty tag and an area refused, "player" kept by
+/// the hero alone; the tag compared exactly, cut at 64; the latest tagged first.
+#[test]
+fn tags_by_the_modules_index() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let hero = world.hero();
+    world.get_mut(hero).unwrap().area = area;
+    let a = world.add(ObjectType::Creature, "guard", "a", area, [0.0; 3]);
+    let b = world.add(ObjectType::Creature, "guard", "b", area, [0.0; 3]);
+    let tag = |t: &str| Value::String(Arc::from(t));
+    // The latest made first.
+    assert_eq!(call(&mut world, a, 211, &[tag("guard"), I(0)]), [O(b)]);
+    assert_eq!(call(&mut world, a, 211, &[tag("guard"), I(1)]), [O(a)]);
+    assert_eq!(call(&mut world, a, 211, &[tag("guard"), I(-1)]), [O(OBJECT_INVALID)]);
+    assert_eq!(call(&mut world, a, 211, &[tag("GUARD"), I(0)]), [O(OBJECT_INVALID)]);
+    // Retagged with its own tag: now the latest.
+    call(&mut world, a, 210, &[O(a), tag("guard")]);
+    assert_eq!(call(&mut world, a, 211, &[tag("guard"), I(0)]), [O(a)]);
+    // An empty tag and an area: nothing.
+    call(&mut world, a, 210, &[O(a), tag("")]);
+    assert_eq!(world.get(a).unwrap().tag, "guard");
+    call(&mut world, a, 210, &[O(area), tag("elsewhere")]);
+    assert_eq!(world.get(area).unwrap().tag, "area");
+    // "player" refused but for the hero; the old tag put back as the latest.
+    call(&mut world, b, 210, &[O(b), tag("player")]);
+    assert_eq!(world.get(b).unwrap().tag, "guard");
+    assert_eq!(call(&mut world, a, 211, &[tag("guard"), I(0)]), [O(b)]);
+    call(&mut world, hero, 210, &[O(hero), tag("player")]);
+    assert_eq!(world.get(hero).unwrap().tag, "player");
+    // Cut at 64 characters on both sides.
+    let long = "x".repeat(64);
+    let c = world.add(ObjectType::Placeable, &format!("{long}a"), "c", area, [0.0; 3]);
+    assert_eq!(call(&mut world, a, 211, &[tag(&format!("{long}b")), I(0)]), [O(c)]);
+}
+
+/// GetArea, GetNameStrref and HasConversation look the object up with GetObjectById: an area
+/// or the module answers none; IsObjectValid takes an area but not the party.
+#[test]
+fn areas_are_not_objects_to_these() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    assert_eq!(call(&mut world, c, 223, &[O(c)]), [O(area)]);
+    assert_eq!(call(&mut world, c, 223, &[O(area)]), [O(OBJECT_INVALID)]);
+    assert_eq!(call(&mut world, c, 838, &[O(c)]), [I(-1)]);
+    assert_eq!(call(&mut world, c, 838, &[O(area)]), [I(0)]);
+    assert_eq!(call(&mut world, c, 838, &[O(OBJECT_INVALID)]), [I(0)]);
+    world.get_mut(area).unwrap().state.insert("has_conversation", 1);
+    assert_eq!(call(&mut world, c, 444, &[O(area)]), [I(0)]);
+    assert_eq!(call(&mut world, c, 206, &[O(area)]), [I(1)]);
+    let (module, party) = (world.module(), world.party());
+    assert_eq!(call(&mut world, c, 206, &[O(module)]), [I(1)]);
+    assert_eq!(call(&mut world, c, 206, &[O(party)]), [I(0)]);
+}
+
+/// GetMeleeRingPosition: a creature's ring centre while the index is below its ring count,
+/// else (0, 0, 0).
+#[test]
+fn melee_ring_centres() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [1.0, 2.0, 3.0]);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, [4.0, 5.0, 6.0]);
+    let ring = |w: &mut World, o: u32, i: i32| run(w, c, vec![int(i), object(o), Op::Action { command: 606, args: 2 }]);
+    let v = |x: f32, y: f32, z: f32| vec![Value::Float(x), Value::Float(y), Value::Float(z)];
+    assert_eq!(ring(&mut world, c, 0), v(1.0, 2.0, 3.0));
+    assert_eq!(ring(&mut world, c, 1), v(0.0, 0.0, 0.0));
+    assert_eq!(ring(&mut world, c, -1), v(0.0, 0.0, 0.0));
+    assert_eq!(ring(&mut world, p, 0), v(0.0, 0.0, 0.0));
+}
+
+/// GetPCSpeaker: the controlled creature, a conversation or none.
+#[test]
+fn the_pc_speaker_is_the_controlled_creature() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let got = run(&mut world, hero, vec![Op::Action { command: 438, args: 0 }]);
+    assert_eq!(got, [Value::Object(hero)]);
+}
+
+/// Templates for CreateObject: a demon's.
+struct Templates;
+
+impl crate::world::game::Data for Templates {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+        (resref == "bhm600cr_demon.utc").then(|| {
+            let mut locals = crate::world::Locals::default();
+            locals.ints.insert("CREATURE_SPAWNED".into(), 0);
+            crate::world::game::ObjectTemplate {
+                tag: "the_demon".into(),
+                script: "bhm600cr_demon".into(),
+                locals,
+                state: vec![("group", 3), ("team", 2), ("rank", 3)],
+                abilities: vec![90081, 90102],
+                perception_range: Some(30.0),
+                appearance: 27,
+                dialog: "bhm600_demon_new".into(),
+                sound_set: "ss_monster_demon_rage".into(),
+            }
+        })
+    }
+}
+
+fn create(world: &mut World, area: u32, template: &str, script: &str, active: i32) -> u32 {
+    let ops = vec![
+        int(0),
+        int(active),
+        s(script),
+        float(0.0),
+        float(1.0),
+        float(2.0),
+        float(0.0),
+        object(area),
+        Op::Action { command: 454, args: 3 },
+        Op::Const(Value::Resource(Arc::from(template))),
+        int(32),
+        Op::Action { command: 306, args: 6 },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = area;
+    let mut functions = Functions::new(world);
+    functions.data = Some(&Templates);
+    machine.run(&script, &mut functions).unwrap();
+    let [Value::Object(made)] = machine.stack()[..] else {
+        panic!("{:?}", machine.stack())
+    };
+    made
+}
+
+#[test]
+fn create_reads_its_template_and_spawns() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let waiting = world.waiting();
+    let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 0);
+    let o = world.get(demon).unwrap();
+    assert_eq!((o.tag.as_str(), o.resref.as_str()), ("the_demon", "bhm600cr_demon"));
+    assert_eq!(
+        (o.script.as_str(), o.appearance, o.active),
+        ("bhm600cr_demon", 27, false)
+    );
+    assert_eq!((o.state["group"], o.state["team"], o.state["rank"]), (3, 2, 3));
+    assert!(o.abilities.contains(&90081) && o.abilities.contains(&90102));
+    assert_eq!(o.creature.perception_range, 30.0);
+    assert_eq!(o.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
+    assert_eq!(o.strings.get("dialog").map(String::as_str), Some("bhm600_demon_new"));
+    assert_eq!(o.state.get("has_conversation"), Some(&1));
+    // Its template's sound set, as its set and its default (0x006C06F0).
+    assert_eq!(
+        o.strings.get(crate::world::creature::SOUND_SET).map(String::as_str),
+        Some("ss_monster_demon_rage")
+    );
+    assert_eq!(
+        o.strings
+            .get(crate::world::creature::DEFAULT_SOUND_SET)
+            .map(String::as_str),
+        Some("ss_monster_demon_rage")
+    );
+    // Its EVENT_TYPE_SPAWN waits.
+    assert_eq!(world.waiting(), waiting + 1);
+    // An override script takes the template's place; a template that does not load makes nothing (0x006861F0).
+    let other = create(&mut world, area, "bhm600cr_demon.utc", "my_script", 1);
+    assert_eq!(world.get(other).unwrap().script, "my_script");
+    assert_eq!(create(&mut world, area, "nobody.utc", "", 1), OBJECT_INVALID);
+}
+
+/// SPAWN on the first entry to an area (LOAD_EVENTS.md "SPAWN at the first entry"): a creature, placeable or trigger
+/// added gets it once, creator and target itself; the flag is set even when SPAWN is switched off, and an object
+/// restored from save data, or of another kind, gets none.
+#[test]
+fn spawn_on_the_first_entry_alone() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let waiting = world.waiting();
+    world.add_to_area(c);
+    world.add_to_area(c);
+    assert_eq!(world.waiting(), waiting + 1);
+    let spawns: Vec<_> = world
+        .take_due_for_test()
+        .into_iter()
+        .filter(|(_, e)| e.kind == 3)
+        .collect();
+    assert_eq!(spawns.len(), 1);
+    assert_eq!((spawns[0].1.target, spawns[0].1.creator), (c, c));
+    let off = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    world.get_mut(off).unwrap().disabled_events.insert(3);
+    world.add_to_area(off);
+    world.get_mut(off).unwrap().disabled_events.clear();
+    world.add_to_area(off);
+    let restored = world.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+    world.mark_spawned(restored);
+    world.add_to_area(restored);
+    let item = world.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+    world.add_to_area(item);
+    assert!(world.take_due_for_test().iter().all(|(_, e)| e.kind != 3));
+    assert_eq!(world.get(off).unwrap().state.get(crate::world::SPAWNED), Some(&1));
+}
+
+#[test]
+fn create_name_tag_and_resources() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let ops = vec![
+        int(0),
+        int(1),
+        s(""),
+        float(90.0),
+        float(1.0),
+        float(2.0),
+        float(0.0),
+        object(area),
+        Op::Action { command: 454, args: 3 },
+        Op::Const(Value::Resource(Arc::from("gen00fl_dog.utc"))),
+        int(32),
+        Op::Action { command: 306, args: 6 },
+    ];
+    let made = run(&mut world, area, ops);
+    let [Value::Object(dog)] = made[..] else {
+        panic!("{made:?}")
+    };
+    let o = world.get(dog).unwrap();
+    assert_eq!(
+        (o.kind, o.tag.as_str(), o.position, o.facing),
+        (ObjectType::Creature, "gen00fl_dog", [1.0, 2.0, 0.0], 90.0)
+    );
+    run(
+        &mut world,
+        dog,
+        vec![s("Hound"), object(0), Op::Action { command: 276, args: 2 }],
+    );
+    run(
+        &mut world,
+        dog,
+        vec![s("dog"), object(0), Op::Action { command: 210, args: 2 }],
+    );
+    let got = run(&mut world, dog, vec![object(0), Op::Action { command: 275, args: 1 }]);
+    assert_eq!(got, [Value::String(Arc::from("Hound"))]);
+    assert_eq!(world.get(dog).unwrap().tag, "dog");
+    let r = Op::Const(Value::Resource(Arc::from("bark.ncs")));
+    run(
+        &mut world,
+        dog,
+        vec![r, s("SCRIPT"), object(0), Op::Action { command: 737, args: 3 }],
+    );
+    let got = run(
+        &mut world,
+        dog,
+        vec![s("SCRIPT"), object(0), Op::Action { command: 736, args: 2 }],
+    );
+    assert_eq!(got, [Value::Resource(Arc::from("bark.ncs"))]);
+}
+
+/// ForScript_SetPlotActionSet 0x006FDB40 and ForScript_SetPlotActionState 0x006FD150: the list is the set's actions
+/// that have a state, padded to five; a state raised puts an action in the first empty slot, lowered empties it.
+#[test]
+fn the_shown_plot_actions() {
+    let mut p = PlotActions::default();
+    assert!(p.enabled);
+    p.load_table(|id| (1..=12).contains(&id).then_some(if id >= 9 { 2 } else { 1 }));
+    p.set_state(12, 1);
+    p.set_state(10, 2);
+    p.set_state(3, 1);
+    assert!(p.shown.is_empty() && p.updated.contains(&12) && !p.updated.contains(&10));
+    p.set_set(2);
+    assert_eq!(p.shown, [10, 12, 0, 0, 0]);
+    assert!(p.new_set);
+    p.set_state(9, 1);
+    assert_eq!(p.shown, [10, 12, 9, 0, 0]);
+    p.set_state(10, 0);
+    assert_eq!(p.shown, [0, 12, 9, 0, 0]);
+    p.set_state(11, 3);
+    assert_eq!(p.shown, [11, 12, 9, 0, 0]);
+    p.set_set(0);
+    assert!(p.shown.is_empty());
+}
+
+#[test]
+fn placeables_teams_and_plot_actions() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let door = world.add(ObjectType::Placeable, "door", "door", area, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    world.get_mut(c).unwrap().state.insert("team", 7);
+    run(
+        &mut world,
+        door,
+        vec![int(2), object(0), Op::Action { command: 287, args: 2 }],
+    );
+    let got = run(&mut world, door, vec![object(0), Op::Action { command: 286, args: 1 }]);
+    assert_eq!(got, [Value::Int(2)]);
+    let got = run(
+        &mut world,
+        door,
+        vec![int(32), int(7), Op::Action { command: 808, args: 2 }],
+    );
+    assert_eq!(got, [Value::Array(OBJECTS, vec![Value::Object(c)])]);
+    run(
+        &mut world,
+        door,
+        vec![int(3), int(4), Op::Action { command: 796, args: 2 }],
+    );
+    let got = run(&mut world, door, vec![int(4), Op::Action { command: 797, args: 1 }]);
+    assert_eq!(got, [Value::Int(3)]);
+    // Hostile by groups: group 1 against the player's, 0.
+    world.get_mut(c).unwrap().state.insert("group", 1);
+    let hero = world.hero();
+    let got = run(
+        &mut world,
+        c,
+        vec![object(hero), object(c), Op::Action { command: 468, args: 2 }],
+    );
+    assert_eq!(got, [Value::Int(1)]);
+}
+
+/// The location a handle on a stack stands for.
+fn location_of(world: &World, v: &Value) -> Location {
+    match v {
+        Value::Engine(Engine { id, .. }) => match world.engine(*id) {
+            Some(EngineData::Location(l)) => *l,
+            d => panic!("{d:?}"),
+        },
+        v => panic!("{v:?}"),
+    }
+}
+
+/// Location(area, [x, y, 0], facing).
+fn location(area: u32, x: f32, y: f32, facing: f32) -> Vec<Op> {
+    vec![
+        float(facing),
+        float(x),
+        float(y),
+        float(0.0),
+        object(area),
+        Op::Action { command: 454, args: 3 },
+    ]
+}
+
+#[test]
+fn locations_kept_in_locals_and_changed() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let other = world.add(ObjectType::Area, "other", "other", world.module(), [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [5.0, 5.0, 0.0]);
+    // SetLocalLocation(c, "L", Location(area, [1, 2, 0], 90)).
+    let mut ops = location(area, 1.0, 2.0, 90.0);
+    ops.extend([s("L"), object(c), Op::Action { command: 76, args: 3 }]);
+    run(&mut world, c, ops);
+    assert_eq!(world.get(c).unwrap().locals.locations["L"].position, [1.0, 2.0, 0.0]);
+    // SetLocationOrientation(SetLocationArea(GetLocalLocation(c, "L"), other), east), and a
+    // local never set.
+    let got = run(
+        &mut world,
+        c,
+        vec![
+            float(1.0),
+            float(0.0),
+            float(0.0),
+            object(other),
+            s("L"),
+            object(c),
+            Op::Action { command: 75, args: 2 },
+            Op::Action { command: 462, args: 2 },
+            Op::Action { command: 465, args: 2 },
+            s("NONE"),
+            object(c),
+            Op::Action { command: 75, args: 2 },
+        ],
+    );
+    let l = location_of(&world, &got[0]);
+    assert_eq!((l.area, l.position, l.facing), (other, [1.0, 2.0, 0.0], -90.0));
+    assert_eq!(location_of(&world, &got[1]).area, OBJECT_INVALID);
+    // The local itself is unchanged: a location is a value.
+    assert_eq!(world.get(c).unwrap().locals.locations["L"].area, area);
+}
+
+#[test]
+fn a_location_is_safe_where_no_creature_stands() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [5.0, 5.0, 0.0]);
+    let mut ops = Vec::new();
+    for (a, x, y) in [(area, 5.2, 5.0), (area, 1.0, 2.0), (OBJECT_INVALID, 1.0, 2.0)] {
+        ops.extend(location(a, x, y, 0.0));
+        ops.push(Op::Action { command: 456, args: 1 });
+    }
+    let got = run(&mut world, c, ops.clone());
+    assert_eq!(got, [Value::Int(0), Value::Int(1), Value::Int(0)]);
+    // A dead one does not take the place.
+    world.set_dead_for_test(c, true);
+    let got = run(&mut world, c, ops);
+    assert_eq!(got, [Value::Int(1), Value::Int(1), Value::Int(0)]);
+}
+
+#[test]
+fn players_and_item_properties_kept_in_locals() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let player = Value::Engine(Engine { kind: PLAYER, id: 9 });
+    let property = Value::Engine(Engine {
+        kind: ITEM_PROPERTY,
+        id: 4,
+    });
+    let got = run(
+        &mut world,
+        c,
+        vec![
+            Op::Const(player.clone()),
+            s("P"),
+            object(c),
+            Op::Action { command: 79, args: 3 },
+            Op::Const(property.clone()),
+            s("I"),
+            object(c),
+            Op::Action { command: 94, args: 3 },
+            s("P"),
+            object(c),
+            Op::Action { command: 78, args: 2 },
+            s("I"),
+            object(c),
+            Op::Action { command: 93, args: 2 },
+            s("X"),
+            object(c),
+            Op::Action { command: 78, args: 2 },
+        ],
+    );
+    assert_eq!(got, [player, property, Value::Engine(Engine { kind: PLAYER, id: 0 })]);
+}
+
+/// statecnt_door's rows: Closed_Unlocked (0) OPEN to 2 or 4, Closed_Locked (1) UNLOCK to 0,
+/// Open (2) and Open_2 (4) CLOSE to 0, Dead (3) no action.
+struct Door;
+
+impl crate::world::game::Data for Door {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        (appearance == 1).then_some(())?;
+        Some(match state {
+            0 => [1, 2, 4, 0, 0, 0, 1],
+            1 => [3, 0, 0, 0, 0, 0, 1],
+            2 | 4 => [2, 0, 0, 0, 0, 0, 0],
+            _ => [0; 7],
+        })
+    }
+}
+
+/// Appearance 404 ("Gate, Large, Closed, Destructible") is removed when dead, 1 is not.
+struct Gate;
+
+impl crate::world::game::Data for Gate {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == 93 && column == "RemoveWhenDead").then_some(i32::from(row == 404))
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// #296: the Alienage's gate, bashed to death by the ogre, goes 3 s after its dead state is set
+/// (0x0074F9D0, slot 52 0x0074D200), and its blocker with it; a living one, or a type kept when dead, stays.
+#[test]
+fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let gate = world.add(ObjectType::Placeable, "gate", "cli600ip_closed_gate", area, [0.0; 3]);
+    let kept = world.add(ObjectType::Placeable, "door", "genip_door", area, [0.0; 3]);
+    world.get_mut(gate).unwrap().appearance = 404;
+    world.get_mut(kept).unwrap().appearance = 1;
+    world.now = 10.0;
+    let set = |world: &mut World, o: u32, state: i32| {
+        let mut f = Functions::new(world);
+        f.data = Some(&Gate);
+        f.set_placeable_state(o, state);
+    };
+    world.get_mut(gate).unwrap().state.insert("health", 150);
+    set(&mut world, gate, 1);
+    assert_eq!(world.get(gate).unwrap().destroy_at, None, "alive");
+    world.get_mut(gate).unwrap().state.insert("health", 0);
+    world.get_mut(kept).unwrap().state.insert("health", 0);
+    set(&mut world, gate, 1);
+    set(&mut world, kept, 1);
+    assert_eq!(world.get(gate).unwrap().destroy_at, Some(13.0));
+    assert_eq!(world.get(kept).unwrap().destroy_at, None, "a type kept when dead");
+}
+
+#[test]
+fn a_door_opens_and_closes_by_its_state_controller() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let door = world.add(ObjectType::Placeable, "door", "genip_door", area, [0.0; 3]);
+    world.get_mut(door).unwrap().appearance = 1;
+    world.get_mut(door).unwrap().state.insert(PLACEABLE_STATE, 0);
+    let result = |world: &mut World, action: i32, success: i32, variation: i32| {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(variation)),
+                Op::Const(Value::Int(success)),
+                Op::Const(Value::Int(action)),
+                Op::Const(Value::Object(door)),
+                Op::Action { command: 151, args: 4 },
+                Op::Retn,
+            ],
+        ));
+        let mut f = Functions::new(world);
+        f.data = Some(&Door);
+        Machine::default().run(&script, &mut f).unwrap();
+    };
+    let state = |world: &World| world.get(door).unwrap().state[PLACEABLE_STATE];
+    // OPEN, the variation: the other way (4); the action under way cleared.
+    world.get_mut(door).unwrap().state.insert(PLACEABLE_ACTION, 1);
+    result(&mut world, 1, 1, 1);
+    assert_eq!(state(&world), 4);
+    assert_eq!(world.get(door).unwrap().state[PLACEABLE_STATE_BEFORE], 0);
+    assert!(!world.get(door).unwrap().state.contains_key(PLACEABLE_ACTION));
+    // CLOSE from Open_2 back to 0; a failed OPEN changes nothing; an action the state does not
+    // offer neither.
+    result(&mut world, 2, 1, 0);
+    assert_eq!(state(&world), 0);
+    result(&mut world, 1, 0, 0);
+    assert_eq!(state(&world), 0);
+    result(&mut world, 3, 1, 0);
+    assert_eq!(state(&world), 0);
+    result(&mut world, 1, 1, 0);
+    assert_eq!(state(&world), 2);
+    assert!(world.get(door).unwrap().active);
+    // A state with no action (Dead, 3): still drawn, no longer interactive.
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Door);
+    f.set_placeable_state(door, 3);
+    let d = world.get(door).unwrap();
+    assert!(d.active);
+    assert_eq!(d.state.get("interactive"), Some(&0));
+}
+
+/// abi_base's area for one ability (10), a circle of radius 3 (AOE_Param1).
+struct Areas;
+
+impl crate::world::game::Data for Areas {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == 1 && row == 10 && matches!(column, "AOE_Idx" | "AOE_Type")).then_some(0)
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        (table == 1 && row == 10 && column == "AOE_Param1").then_some(3.0)
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn the_cluster_of_enemies_an_area_takes() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    let mut add = |at: [f32; 3], group: i32| {
+        let o = world.add(ObjectType::Creature, "c", "c", area, at);
+        world.get_mut(o).unwrap().state.insert("group", group);
+        o
+    };
+    add([10.0, 0.0, 0.0], 1);
+    add([10.5, 1.0, 0.0], 0);
+    add([11.0, 0.0, 0.0], 1);
+    // Far off and out of the perception range: no cluster of its own counts.
+    add([50.0, 0.0, 0.0], 1);
+    let cluster = |world: &mut World, size: i32, fail: i32| {
+        let mut f = Functions::new(world);
+        f.data = Some(&Areas);
+        f.cluster_center(me, 10, size, fail)
+    };
+    // Two enemies and an ally between them; no ally fails it.
+    let l = cluster(&mut world, 2, 0);
+    assert_eq!((l.area, l.position, l.facing), (area, [10.5, 0.0, 0.0], 0.0));
+    // Three enemies wanted: none.
+    assert_eq!(cluster(&mut world, 3, 0).area, OBJECT_INVALID);
+    // An ally with a fail chance of 100: always refused.
+    assert_eq!(cluster(&mut world, 2, 100).area, OBJECT_INVALID);
+    // A placeable asks for none.
+    let p = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Areas);
+    assert_eq!(f.cluster_center(p, 10, 1, 0).area, OBJECT_INVALID);
+}
+
+#[test]
+fn a_visual_effects_location_and_the_traps() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let me = world.add(ObjectType::Creature, "me", "me", area, [1.0, 2.0, 0.0]);
+    // ApplyEffectVisualEffect(me, me, 77, PERMANENT, 0.0, 0); then where it is, with the
+    // effect GetEffects finds on it.
+    run(
+        &mut world,
+        me,
+        vec![
+            int(0),
+            float(0.0),
+            int(3),
+            int(77),
+            object(me),
+            object(me),
+            Op::Action { command: 635, args: 6 },
+        ],
+    );
+    let e = world.get(me).unwrap().effects[0].clone();
+    let handle = Value::Engine(Engine {
+        kind: EFFECT,
+        id: world.keep(EngineData::Effect(e.clone())),
+    });
+    let at = run(
+        &mut world,
+        me,
+        vec![Op::Const(handle), Op::Action { command: 186, args: 1 }],
+    );
+    let l = location_of(&world, &at[0]);
+    assert_eq!((l.area, l.position), (area, [1.0, 2.0, 0.0]));
+    // Not a visual effect: the default location.
+    let other = Value::Engine(Engine {
+        kind: EFFECT,
+        id: world.keep(EngineData::Effect(crate::effects::EffectData { kind: 1013, ..e })),
+    });
+    let at = run(
+        &mut world,
+        me,
+        vec![Op::Const(other), Op::Action { command: 186, args: 1 }],
+    );
+    assert_eq!(location_of(&world, &at[0]).area, OBJECT_INVALID);
+    // The trap fields are a placeable's alone.
+    let trap = world.add(ObjectType::Placeable, "t", "t", area, [0.0; 3]);
+    let trigger = world.add(ObjectType::Trigger, "g", "g", area, [0.0; 3]);
+    for o in [trap, trigger] {
+        world.get_mut(o).unwrap().state.insert("trap_detection_difficulty", 12);
+        run(
+            &mut world,
+            me,
+            vec![int(3), object(o), Op::Action { command: 416, args: 2 }],
+        );
+    }
+    let get = |w: &mut World, o: u32| run(w, me, vec![object(o), Op::Action { command: 411, args: 1 }]);
+    assert_eq!(get(&mut world, trap), [Value::Int(12)]);
+    assert_eq!(get(&mut world, trigger), [Value::Int(0)]);
+    assert_eq!(world.get(trap).unwrap().state["trap_detected"], 3);
+    assert!(!world.get(trigger).unwrap().state.contains_key("trap_detected"));
+}
+
+/// placeable_types' BaseType 220 for appearance 7.
+struct BaseTypes;
+
+impl crate::world::game::Data for BaseTypes {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == 93 && column == "BaseType" && row == 7).then_some(220)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// The placeables' getters answer a placeable alone (-1 for GetPlaceableState, else 0 or "");
+/// GetAOEFlags and SetAOEFlags an area of effect alone (DAOLib dev/script_commands/placeables.md, aoe.md).
+#[test]
+fn placeable_and_aoe_fields_by_the_objects_kind() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    for o in [chest, c] {
+        let w = world.get_mut(o).unwrap();
+        w.state.insert("pick_lock_level", 30);
+        w.strings.insert("key_tag", "key".into());
+        w.appearance = 7;
+    }
+    assert_eq!(call(&mut world, c, 286, &[O(chest)]), [I(0)]);
+    assert_eq!(call(&mut world, c, 286, &[O(c)]), [I(-1)]);
+    assert_eq!(call(&mut world, c, 286, &[O(OBJECT_INVALID)]), [I(-1)]);
+    assert_eq!(call(&mut world, c, 157, &[O(chest)]), [I(30)]);
+    assert_eq!(call(&mut world, c, 157, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut world, c, 156, &[O(chest)]), [Value::String("key".into())]);
+    assert_eq!(call(&mut world, c, 156, &[O(c)]), [Value::String("".into())]);
+    // The base type is placeable_types', not the appearance; 0 with no tables.
+    assert_eq!(call(&mut world, c, 153, &[O(chest)]), [I(0)]);
+    let ops = vec![object(chest), Op::Action { command: 153, args: 1 }, Op::Retn];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(&mut world);
+    functions.data = Some(&BaseTypes);
+    machine.run(&script, &mut functions).unwrap();
+    assert_eq!(machine.stack(), [I(220)]);
+    // SetAOEFlags on what is not an area of effect: nothing.
+    call(&mut world, c, 335, &[O(chest), I(1)]);
+    assert_eq!(call(&mut world, c, 334, &[O(chest)]), [I(0)]);
+}
+
+/// SetLocationOrientation stores an empty vector as (1, 0, 0): facing -90 (locations.md).
+#[test]
+fn an_empty_orientation_faces_minus_90() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let mut ops = vec![float(0.0), float(0.0), float(0.0)];
+    ops.extend(location(area, 1.0, 1.0, 45.0));
+    ops.push(Op::Action { command: 465, args: 2 });
+    let got = run(&mut world, area, ops);
+    assert_eq!(location_of(&world, &got[0]).facing, -90.0);
+    let mut ops = vec![float(0.0), float(0.0), float(1.0)];
+    ops.extend(location(area, 1.0, 1.0, 45.0));
+    ops.push(Op::Action { command: 465, args: 2 });
+    let got = run(&mut world, area, ops);
+    // The exe reads (0, 0, 1) back as -180 through the sign of a zero; here it is 180.
+    assert_eq!(location_of(&world, &got[0]).facing, 0.0);
+    assert_eq!(
+        crate::commands::mirror_facing(location_of(&world, &got[0]).facing),
+        180.0
+    );
+}
+
+/// Location(area, v, 0.0) is the script facing 0, south: the engine angle 180 kept; SetLocationFacing likewise.
+#[test]
+fn a_location_keeps_the_engine_angle_of_a_script_facing() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let got = run(&mut world, area, location(area, 1.0, 1.0, 0.0));
+    assert_eq!(location_of(&world, &got[0]).facing, 180.0);
+    let mut ops = vec![float(90.0)];
+    ops.extend(location(area, 1.0, 1.0, 0.0));
+    ops.push(Op::Action { command: 658, args: 2 });
+    let got = run(&mut world, area, ops);
+    assert_eq!(location_of(&world, &got[0]).facing, 90.0);
+}

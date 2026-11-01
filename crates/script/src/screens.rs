@@ -48,9 +48,9 @@
 //! `Party.CapturedOnDeath`: its only setter (0x0062EBA0) is called by ShowDeathScreen alone, and neither that handler nor
 //! the mode's leave (0x0076E2D0) writes it, so it stays what ShowDeathScreen last gave it.
 
-use crate::events::{EventData, Queued};
 use crate::party::{ACTIVE, AVAILABLE, LOCKED_ACTIVE};
-use crate::value::OBJECT_INVALID;
+use crate::vm::events::{EventData, Queued};
+use crate::vm::value::OBJECT_INVALID;
 use crate::world::World;
 
 /// GM_DEAD and GM_PARTYPICKER.

@@ -1,0 +1,539 @@
+//! The script functions of items, by their numbers in script.ldf.
+
+use super::{
+    BITM_BASE, OPTION_BACKPACK, OPTION_EQUIPPED, SLOT_INVALID, STORED_FOR, STORED_SET, STORED_SLOT, active_set,
+};
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::value::{OBJECT_INVALID, Value};
+use crate::world::ObjectType;
+
+/// The getters of an item's own values (one object, an int back): base type, stack size, equip
+/// slot, indestructible, material, value, unique, stealable, ability, material progression,
+/// droppable; heraldry, irremovable, damaged, and the maximum stack size. 0 for no item.
+const GETTERS: &[u16] = &[
+    135, 300, 358, 378, 136, 291, 368, 641, 190, 369, 295, 171, 376, 646, 299,
+];
+
+/// The setters of an item's own values (an object and an int): material type, stack size,
+/// droppable, irremovable, indestructible, damaged.
+const SETTERS: &[u16] = &[137, 301, 296, 375, 377, 645, 172];
+
+/// Functions that take their arguments and do nothing yet, by number and argument count.
+const NOTHING_YET: &[(u16, u8)] = &[
+    // AddItemVisualEffect, RemoveItemVisualEffect, RemoveAllItemVisualEffects: kept in the item's effect record
+    // (effects.rs); taken before this list in item_function.
+    (780, 2),
+    (782, 2),
+    (783, 1),
+];
+
+/// SetMaxInventorySize's bounds (0x007CA4F0).
+const MAX_INVENTORY: i32 = 125;
+
+/// The stores' getters and setters (stores.md): GetStoreMoney, GetStoreMaxBuyPrice, GetStoreMarkUp, GetStoreMarkDown and
+/// SetStoreMoney, SetStoreMaxBuyPrice, SetStoreMarkUp, SetStoreMarkDown. A store's values are `StoreData` (store.rs).
+const STORE_GETTERS: [u16; 4] = [448, 450, 452, 313];
+const STORE_SETTERS: [u16; 4] = [449, 451, 453, 314];
+
+/// GetItemsInInventory's number (script.ldf).
+pub(super) const ITEMS_IN_INVENTORY: u16 = 180;
+
+impl Functions<'_> {
+    pub(crate) fn item_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        match command {
+            780 => {
+                let item = m.pop_object()?;
+                let vfx = m.pop_int()?;
+                self.add_item_visual_effect(item, vfx);
+                return Ok(());
+            }
+            303 | 304 | 784 | 316 => {
+                return self.item_property_function(m, command);
+            }
+            782 | 783 => {
+                let item = m.pop_object()?;
+                let id = if command == 782 { Some(m.pop_int()?) } else { None };
+                self.remove_item_visual_effects(item, id);
+                return Ok(());
+            }
+            _ => {}
+        }
+        if GETTERS.contains(&command) {
+            let item = m.pop_object()?;
+            let v = if command == 299 || command == 300 {
+                // GetMaxItemStackSize, GetItemStackSize (0x0066A810, DAOLib
+                // dev/script_commands/items.md): for an item that stacks its StackSize or its
+                // stack, else 1 (runes, an item being destroyed); 0 for no item.
+                match self.item(item) {
+                    None => 0,
+                    Some(_) if !self.stacks(item) => 1,
+                    Some(i) if command == 300 => i.stack,
+                    Some(_) => self.max_stack(item),
+                }
+            } else if command == 358 {
+                let o = self.item(item).map(|i| i.owner);
+                o.and_then(|o| self.world.get(o))
+                    .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
+                    .unwrap_or(if self.item(item).is_some() { SLOT_INVALID } else { 0 })
+            } else {
+                self.item(item).map_or(0, |i| match command {
+                    135 => i.base_item,
+                    378 => i.indestructible.into(),
+                    136 => i.material,
+                    // GetItemValue: the template's Cost (what material and properties add is not
+                    // read).
+                    291 => i.value,
+                    368 => i.unique.into(),
+                    641 => i.stealable.into(),
+                    190 => i.ability,
+                    369 => i.material_progress,
+                    295 => i.droppable.into(),
+                    171 => i.heraldry,
+                    376 => i.irremovable.into(),
+                    _ => i.damaged.into(),
+                })
+            };
+            m.push(Value::Int(v));
+            return Ok(());
+        }
+        if SETTERS.contains(&command) {
+            let item = m.pop_object()?;
+            let v = m.pop_int()?;
+            if command == 137 {
+                self.set_material(item, v);
+            } else if command == 301 {
+                // SetItemStackSize (0x0066A8A0, items.md): an item that stacks alone; the size
+                // at most its StackSize and at least 0 (not 1, as script.ldf says); asked 0 or less,
+                // the item is then destroyed, out of its holder.
+                if self.stacks(item) {
+                    let most = self.max_stack(item);
+                    if let Some(i) = self.item_mut(item) {
+                        i.stack = v.clamp(0, most);
+                    }
+                    if v <= 0 {
+                        self.remove_and_destroy(item);
+                    }
+                }
+            } else if command == 172 {
+                // SetItemHeraldry (DAOLib dev/script_commands/bio_appearance.md): the low byte stored (item +0x46C),
+                // then, for a worn item, the model's part reloaded (`0x006C1400`).
+                let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+                if let Some(i) = self.item_mut(item) {
+                    i.heraldry = v & 0xFF;
+                }
+                let worn = self
+                    .world
+                    .get(owner)
+                    .is_some_and(|o| o.equipped.values().any(|i| *i == item));
+                if worn {
+                    self.appearance_changed(owner);
+                }
+            } else if let Some(i) = self.item_mut(item) {
+                match command {
+                    296 => i.droppable = v != 0,
+                    375 => i.irremovable = v != 0,
+                    377 => i.indestructible = v != 0,
+                    _ => i.damaged = v != 0,
+                }
+            }
+            return Ok(());
+        }
+        // A store's values (DAOLib dev/script_commands/stores.md): kept on a store object alone
+        // (the exe's cast slot 20); for anything else a getter answers its default and a setter
+        // does nothing.
+        if matches!(command, 449 | 452 | 313) {
+            let store = m.pop_object()?;
+            let d = self.world.get(store).and_then(|o| o.store.as_ref());
+            let v = if command == 449 {
+                // SetStoreMoney is registered with GetStoreMoney's handler (0x0065A980): it pops
+                // the store, pushes its money and returns, nMoney never popped and nothing set.
+                // The script's stack is then two cells off what its compiler expected, as in the
+                // exe (whose VM does not check the depth). No shipped script calls it.
+                d.map_or(-1, |d| d.gold)
+            } else {
+                // GetStoreMarkUp and GetStoreMarkDown share one handler (0x0065AB50) that pushes
+                // the store's MaxBuyPrice (+0x478), not its mark-up or mark-down; 100 for no store.
+                // No shipped script calls either.
+                d.map_or(100, |d| d.max_buy_price)
+            };
+            m.push(Value::Int(v));
+            return Ok(());
+        }
+        if matches!(command, 448 | 450) {
+            let store = m.pop_object()?;
+            let d = self.world.get(store).and_then(|o| o.store.as_ref());
+            m.push(Value::Int(
+                d.map_or(-1, |d| if command == 448 { d.gold } else { d.max_buy_price }),
+            ));
+            return Ok(());
+        }
+        if matches!(command, 451 | 453 | 314) {
+            // SetStoreMaxBuyPrice, SetStoreMarkUp, SetStoreMarkDown: the int as given, no clamp;
+            // the prices it enters are store.rs's.
+            let store = m.pop_object()?;
+            let v = m.pop_int()?;
+            if let Some(d) = self.world.get_mut(store).and_then(|o| o.store.as_mut()) {
+                match command {
+                    451 => d.max_buy_price = v,
+                    453 => d.markup = v,
+                    _ => d.markdown = v,
+                }
+            }
+            return Ok(());
+        }
+        match command {
+            404 => {
+                // GetMaxInventorySize (0x0066C2A0, inventory.md): the backpack's size, the party's for a
+                // pool member, for OBJECT_INVALID (the player) or a creature; -1 for anything else.
+                let o = m.pop_object()?;
+                let o = if o == OBJECT_INVALID { self.world.hero() } else { o };
+                let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+                m.push(Value::Int(if creature { self.world.max_slots(o) } else { -1 }));
+            }
+            405 => {
+                // SetMaxInventorySize (0x007CA4F0): 1 to 125; OBJECT_INVALID the player, anything
+                // not a creature nothing. Nothing is dropped when the size falls below the count.
+                let size = m.pop_int()?;
+                let o = m.pop_object()?;
+                let o = if o == OBJECT_INVALID { self.world.hero() } else { o };
+                if self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
+                    let pack = self.world.pack_of(o);
+                    if let Some(p) = self.world.get_mut(pack) {
+                        p.state.insert(crate::world::MAX_SLOTS, size.clamp(1, MAX_INVENTORY));
+                    }
+                }
+            }
+            ITEMS_IN_INVENTORY => {
+                let o = m.pop_object()?;
+                let option = m.pop_int()?;
+                let base = m.pop_int()?;
+                let tag = m.pop_string()?;
+                let no_plot = m.pop_int()? != 0;
+                let items = self
+                    .held(o, option)
+                    .into_iter()
+                    .filter(|i| {
+                        let Some(object) = self.world.get(*i) else {
+                            return false;
+                        };
+                        let data = object.item.as_ref();
+                        (base == 0 || data.is_some_and(|d| d.base_item == base))
+                            && (tag.is_empty() || object.tag.eq_ignore_ascii_case(&tag))
+                            && !(no_plot && data.is_some_and(|d| d.plot))
+                    })
+                    .map(Value::Object)
+                    .collect();
+                m.push(Value::Array(0x43, items));
+            }
+            392 => {
+                let creature = m.pop_object()?;
+                let item = m.pop_object()?;
+                let slot = m.pop_int()?;
+                let set = m.pop_int()?;
+                let done = self.equip(creature, item, slot, set);
+                m.push(Value::Int(done.into()));
+            }
+            393 => {
+                let creature = m.pop_object()?;
+                let item = m.pop_object()?;
+                let done = self.item(item).is_some_and(|i| i.owner == creature) && self.unequip(item);
+                m.push(Value::Int(done.into()));
+            }
+            212 => {
+                let resref = m.pop_string()?;
+                let target = m.pop_object()?;
+                let count = m.pop_int()?;
+                let tag = m.pop_string()?;
+                let suppress = m.pop_int()? != 0;
+                let droppable = m.pop_int()? != 0;
+                // The global inventory flags 0x10, or 0x14 with bSuppressNotification, around the adds (0x00673630,
+                // DAOLib dev/ITEMS.md): 0x4 keeps the party's "Items received" alert back (OnItemAdded 0x006313A0).
+                let flags = self.world.inventory_flags;
+                self.world.inventory_flags |= if suppress { 0x14 } else { 0x10 };
+                let first = self.create_items(&resref, target, count, &tag, droppable);
+                self.world.inventory_flags = flags;
+                m.push(Value::Object(first));
+            }
+            340 => {
+                let creature = m.pop_object()?;
+                let template = m.pop_string()?;
+                let replace = m.pop_int()? != 0;
+                self.load_items_from_template(creature, &template, replace);
+            }
+            403 => {
+                let item = m.pop_object()?;
+                let n = m.pop_int()?;
+                self.remove_item(item, n);
+            }
+            379 => {
+                // RemoveItemsByTag (0x006660C0, inventory.md): the backpack's first; the
+                // equipment's only for an n given (not -1) the backpack did not fill. Each taken
+                // as RemoveItem takes it.
+                let o = m.pop_object()?;
+                let tag = m.pop_string()?;
+                let mut n = m.pop_int()?;
+                let all = n < 0;
+                let backpack = self.held_by_tag_in(o, &tag, OPTION_BACKPACK);
+                let equipment = self.held_by_tag_in(o, &tag, OPTION_EQUIPPED);
+                for (item, worn) in backpack
+                    .into_iter()
+                    .map(|i| (i, false))
+                    .chain(equipment.into_iter().map(|i| (i, true)))
+                {
+                    if n == 0 || (worn && all) {
+                        break;
+                    }
+                    let removed = self.remove_item(item, n);
+                    if n > 0 {
+                        n -= removed;
+                    }
+                }
+            }
+            380 => {
+                // CountItemsByTag (0x00666210, inventory.md): a stack counts its size where the
+                // item stacks, else 1; a creature's backpack and equipment.
+                let o = m.pop_object()?;
+                let tag = m.pop_string()?;
+                let count = self.held_by_tag(o, &tag).into_iter().map(|i| self.count_of(i)).sum();
+                m.push(Value::Int(count));
+            }
+            675 => {
+                // GetItemPossessedBy (0x0065CBA0, inventory.md): the first in the backpack, else in
+                // the equipment.
+                let o = m.pop_object()?;
+                let tag = m.pop_string()?;
+                let first = self
+                    .held_by_tag_in(o, &tag, OPTION_BACKPACK)
+                    .into_iter()
+                    .chain(self.held_by_tag_in(o, &tag, OPTION_EQUIPPED))
+                    .next();
+                m.push(Value::Object(first.unwrap_or(OBJECT_INVALID)));
+            }
+            349 => {
+                // MoveItem (0x007633F0, inventory.md): the source and target must be possessors and
+                // the item an item; the whole stack is taken from wherever it is, the source only
+                // checked to exist.
+                let from = m.pop_object()?;
+                let to = m.pop_object()?;
+                let item = m.pop_object()?;
+                if self.possessor(from) && self.possessor(to) && self.item(item).is_some() {
+                    self.move_item(item, to);
+                }
+            }
+            191 => {
+                // SetItemAbilityId (0x00752D80, items.md): the item's ability. The exe pops only the
+                // item and nAbilityId, leaving nPower on the stack (no shipped script calls it);
+                // here nPower is popped too, so the stack stays sound. An equipped item's ability
+                // is not given again: the tail call, the item's vtable +0x64 (0x005BDCF0), is a bare
+                // ret (items.md).
+                let item = m.pop_object()?;
+                let ability = m.pop_int()?;
+                m.pop_int()?;
+                if let Some(i) = self.item_mut(item) {
+                    i.ability = ability;
+                }
+            }
+            345 => {
+                // StorePartyInventory (0x00638D10, inventory.md): the party's backpack into a
+                // placeable, each item noted as the party's; plot items, money and what is worn
+                // stay. The party's backpack is the one inventory. The placeable is made interactive.
+                let chest = m.pop_object()?;
+                if !self.is_placeable(chest) {
+                    return Ok(());
+                }
+                let party = self.world.party();
+                let items: Vec<u32> = self
+                    .held(party, OPTION_BACKPACK)
+                    .into_iter()
+                    .filter(|&i| self.item(i).is_some_and(|i| !i.plot))
+                    .collect();
+                for item in items {
+                    if let Some(o) = self.world.get_mut(item) {
+                        o.state.insert(STORED_FOR, party as i32);
+                    }
+                    self.stow(item, chest);
+                }
+                self.set_interactive(chest);
+            }
+            346 => {
+                // StoreFollowerInventory (0x00638EB0, inventory.md): a follower's equipment, every
+                // set's, into a placeable, each item noted with the follower, its slot and set; its
+                // backpack (the party's) is left. UNEQUIP for the active set's items as they go, by the
+                // Equipment remove callback (0x00797E20). The move-all (0x00762E90) gathers the items by
+                // the location's iterator, the Equipment's (0x00797740, EquipmentItemIteratorImpl 0x00797510):
+                // the live slots (+0x24), then set 0's and set 1's storage (+0x48, +0x68), so every set's go.
+                let follower = m.pop_object()?;
+                let chest = m.pop_object()?;
+                if !self.is_placeable(chest) || self.world.get(follower).is_none_or(|o| o.kind != ObjectType::Creature)
+                {
+                    return Ok(());
+                }
+                let active = active_set(self.world, follower);
+                let worn: Vec<(u32, i32, i32)> = self.world.get(follower).map_or(Vec::new(), |o| {
+                    o.equipped
+                        .iter()
+                        .map(|(&s, &i)| (i, s, active))
+                        .chain(o.weapon_sets.iter().map(|(&(set, s), &i)| (i, s, set)))
+                        .collect()
+                });
+                for (item, slot, set) in worn {
+                    if let Some(o) = self.world.get_mut(item) {
+                        o.state.insert(STORED_FOR, follower as i32);
+                        o.state.insert(STORED_SLOT, slot);
+                        o.state.insert(STORED_SET, set);
+                    }
+                    self.stow(item, chest);
+                }
+                self.set_interactive(chest);
+            }
+            347 => {
+                // RestorePartyInventory (0x00639070, inventory.md): the placeable's items noted
+                // as the party's back into its backpack; what the player added,
+                // or a member's stored equipment, stays.
+                let chest = m.pop_object()?;
+                if !self.is_placeable(chest) {
+                    return Ok(());
+                }
+                let party = self.world.party();
+                for item in self.stored_in(chest, party as i32) {
+                    self.detach(item);
+                    self.put_in(party, item);
+                }
+            }
+            348 => {
+                // RestoreFollowerInventory (0x00639290, inventory.md): the placeable's items noted
+                // with the follower back to their slot and set; one the slot refuses stays.
+                let follower = m.pop_object()?;
+                let chest = m.pop_object()?;
+                if !self.is_placeable(chest) || self.world.get(follower).is_none_or(|o| o.kind != ObjectType::Creature)
+                {
+                    return Ok(());
+                }
+                for item in self.stored_in(chest, follower as i32) {
+                    let at = self.world.get(item).map(|o| {
+                        (
+                            o.state.get(STORED_SLOT).copied().unwrap_or(SLOT_INVALID),
+                            o.state.get(STORED_SET).copied().unwrap_or(-1),
+                        )
+                    });
+                    if let Some((slot, set)) = at {
+                        self.equip(follower, item, slot, set);
+                    }
+                }
+            }
+            350 => {
+                // MoveAllItems (0x00763570): the source's backpack only, the list at +0xBF0 (+0x678 for a
+                // placeable); what is equipped is a separate location (+0xBE0) and stays.
+                let from = m.pop_object()?;
+                let to = m.pop_object()?;
+                if from != to {
+                    for item in self.held(from, OPTION_BACKPACK) {
+                        self.move_item(item, to);
+                    }
+                }
+            }
+            305 => {
+                let item = m.pop_object()?;
+                let stat = m.pop_int()?;
+                m.push(Value::Float(self.item_stat(item, stat)));
+            }
+            134 => {
+                // GetItemAttackRating (0x0065E230, items.md): bitm_base's CombatRating at the base
+                // item's row, no material or properties; 0.0 for no item.
+                let item = m.pop_object()?;
+                let base = self.item(item).map(|i| i.base_item);
+                let v = base.and_then(|b| self.data?.m2da_float(BITM_BASE, "CombatRating", b, ""));
+                m.push(Value::Float(v.unwrap_or(0.0)));
+            }
+            386 => {
+                let creature = m.pop_object()?;
+                let level = m.pop_int()?;
+                self.scale_equipped_items(creature, level);
+            }
+            781 => {
+                // GetItemVisualEffectsIDs(oTarget) (0x00673BE0, DAOLib dev/script_commands/effect_access.md): for an item
+                // (0x005D5870), the ids (+0x20) of the type-4 effects in its effect record (+0x158, the list at +4), as
+                // an int[]: the ids RemoveItemVisualEffect (782) takes. Not an item: empty. Read-only. The record is the
+                // object's one (read 2026-10-29 by lib-agent-2: the holder's slot 2, 0x0069A0D0, gives +0x158, and the
+                // apply 0x007A1920 ends in its add 0x00A64900), so an equipped item's effect and a stored one are listed
+                // alike.
+                let item = m.pop_object()?;
+                let ids = self
+                    .world
+                    .get(item)
+                    .filter(|o| o.item.is_some())
+                    .map(|o| {
+                        o.effects
+                            .iter()
+                            .filter(|e| e.kind == crate::effects::TYPE_VISUAL_EFFECT)
+                            .map(|e| Value::Int(e.id))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                m.push(Value::Array(0x40, ids));
+            }
+            _ => {
+                let args = arity(command).expect("listed");
+                for _ in 0..args {
+                    m.pop()?;
+                }
+                match command {
+                    // GetItemSubItems: an empty object[], "no slots available to attach items"
+                    // (runes are not kept yet).
+                    821 => m.push(Value::Array(0x43, Vec::new())),
+                    // CanUseItem: whether the creature meets all the item's requirements, not read
+                    // yet, so FALSE (no shipped script calls it; the item usability event's
+                    // answer, SetCanUseItem, is creature.rs's).
+                    812 => m.push(Value::Int(0)),
+                    c if NOTHING_YET.iter().any(|n| n.0 == c) => {}
+                    _ => unreachable!("arity() lists only these"),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn arity(command: u16) -> Option<u8> {
+    if GETTERS.contains(&command) {
+        return Some(1);
+    }
+    if SETTERS.contains(&command) {
+        return Some(2);
+    }
+    if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
+        return Some(args);
+    }
+    if STORE_GETTERS.contains(&command) {
+        return Some(1);
+    }
+    if STORE_SETTERS.contains(&command) {
+        return Some(2);
+    }
+    Some(match command {
+        ITEMS_IN_INVENTORY => 5,
+        392 => 4,
+        393 => 2,
+        212 => 6,
+        340 => 3,       // LoadItemsFromTemplate
+        403 => 2,       // RemoveItem
+        191 => 3,       // SetItemAbilityId
+        345 | 347 => 1, // StorePartyInventory, RestorePartyInventory
+        346 | 348 => 2, // StoreFollowerInventory, RestoreFollowerInventory
+        379 => 3,       // RemoveItemsByTag
+        349 => 3,       // MoveItem
+        350 => 2,       // MoveAllItems
+        784 => 3,
+        303 => 3, // AddItemProperty
+        304 => 2, // RemoveItemProperty
+        386 => 2,
+        675 | 380 => 2,       // GetItemPossessedBy, CountItemsByTag
+        305 | 316 => 2,       // GetItemStat, GetItemProperties
+        404 => 1,             // GetMaxInventorySize
+        405 => 2,             // SetMaxInventorySize
+        134 | 781 | 821 => 1, // GetItemAttackRating, GetItemVisualEffectsIDs, GetItemSubItems
+        812 => 2,             // CanUseItem
+        _ => return None,
+    })
+}

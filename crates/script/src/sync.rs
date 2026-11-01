@@ -10,10 +10,11 @@
 //! `ability::animation_impact`). An effect's animation and priority are the effects' own (`EffectData::animation`, set
 //! when the effect is made, and `effects::animation_priority`, 0x00A65380).
 
-use crate::effects::{EffectData, animation_priority, top_animation_effect};
-use crate::game::Data;
-use crate::value::OBJECT_INVALID;
+use crate::effects::EffectData;
+use crate::effects::animation::{animation_priority, top_animation_effect};
+use crate::vm::value::OBJECT_INVALID;
 use crate::world::World;
+use crate::world::game::Data;
 
 /// m2da_base's `Sync Ability Animations` (syncabilityanimations.gda): by ability, the pair's placement.
 pub const TABLE_SYNC_ABILITIES: i32 = 101;

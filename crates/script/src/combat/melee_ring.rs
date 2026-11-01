@@ -1,0 +1,1314 @@
+//! A creature's melee ring, as DAOLib's lib-agent-2 read it (dev notes `ring-places` and
+//! `ring-centre`, 2026-10-18; `dao/Addresses.h`, "A creature's melee rings kept up to date";
+//! `dao/Attack.cpp`, `Rings`): the places round a target that its melee attackers stand on. Every
+//! creature has a ring; the attacker asks the target for its place (`MeleeRingSpot`, slot 38,
+//! `0x006A8EE0`, then `0x007CC5B0` and the ring's claim `0x007CC2B0`) on every update of its
+//! approach, claiming it, and walks to it.
+//!
+//! Read: a ring has 40 places of 9 degrees (`0x007CB400`), place i from 9i degrees clockwise from
+//! +Y, fixed to the world; its radius is the creature's `PerSpace` + 1.2 + 0.1; its centre is the
+//! creature's position plus `MeleeRingOffset` (clamped to 0.5) along its facing (`0x006A3060`); a
+//! claim releases the attacker's places, tries the place under the attacker's bearing from the
+//! centre and then the ones either side of it alternately (-1, +1, -2, +2, ...), takes a run of
+//! 1 + 2m free places (m from the attacker's width), a point at the radius `(R - 0.1)` + the
+//! attacker's `PerSpace` + its own `MeleeRingOffset` on the ray through the place's middle, writes
+//! the attacker over the run and a margin of two places each side. The places the ring's disabled
+//! arc (`MeleeRingDisabledStart` and `End`, degrees from the facing) covers are not free.
+//!
+//! Rings 1 to 9 (`0x006AC2A0`, DAOLib dev/TURN_BASED.md, "Rings 1-9's anchor"): for N = 1..9 the
+//! tables 124 + N (`meleering1` to `9`) by the appearance row: a table the install lacks is skipped, a
+//! missing row (no `CrustID`) ends the loop. A ring's radius is its `Radius` + 1.2 + 0.1, its centre the
+//! position of the creature's first crust node of that id (an MMH `crst` node's `MMHNodeCrustHookID`, 40
+//! to 43 for the dragons), animated, as the host last placed it (`CreatureData::crust_nodes`; the
+//! creature's position where it has none, or the id is 0), with an offset of 0. The arc: a bearing runs
+//! from +Y clockwise, as the place indices do; it closes ceil(span / 9) places from
+//! floor(wrap360(Start + F) / 9), F the facing's bearing and span = End - Start (+ 360 if negative)
+//! (`0x007CB240`); a ring whose span is 360 or more is false at once (`0x007CC2B0`) and the choice
+//! (`0x007CC5B0`, every ring by distance less radius) goes on to the next, so with none left the
+//! approach is -5, with no fallback.
+//!
+//! Inferred, each marked: the facing vector (the model's +y turned by `facing`). The near-only places (+9, `RefreshMeleeRing`
+//! `0x006AC510`): read 2026-10-24 (DAOLib dev note `pa2-melee-ring-master.md`); the walls are kept ([`RingWalls`]), the slope over
+//! 60 degrees is not (the host has no walk-mesh slope yet). The stand point's inward retry is read (`MeleeRing::StandPoint`
+//! `0x007CBA90`, DAOLib dev/TURN_BASED.md, "Melee ring: bodies, the stand point's retry"): the step is
+//! max(0.1 * (den - dist), 0.01), a floor, and it gives up when r <= dist. A place is released only through a command's end
+//! (`0x007CC060` has two callers, `0x006A3610` the command end and `0x007CC5E5` the choice's own release):
+//! a dead target is not one, its attackers' commands end through the swing's -7 and that end releases.
+//! The places' layout is DAOLib dev/TURN_BASED.md:201-247.
+//!
+//! The bodies (`refresh_bodies`; RefreshMeleeRing, ID 14701, and `MeleeRing::MarkPerceivedBody` `0x007CC870`,
+//! DAOLib dev/TURN_BASED.md, "Melee ring: bodies"): every frame a ring that has a claimant records the creatures its owner
+//! perceives as standing on the places their bodies cover, the nearer to the centre keeping a place, and any claim and
+//! margin on a place so covered is gone. Read: a body counts when its centre is, in 2D, strictly within the ring's stored
+//! radius (+0x10) plus its own PersonalSpace of the centre (`0x004EB340`); inside the radius it is placed ON the radius;
+//! `MeleeRing::PlacesCoveredBy` (`0x007CC730`) takes the place under its bearing and walks up and down from it, each way
+//! stopping on a near-only place or at `0x007CB700` (true) or `0x007CB790` (false), then the id goes to the
+//! guard slot (+0x14) of two places beyond each end (`0x007CB920`); `MeleeRing::ClearBody` (`0x007CBBF0`) first clears the body's
+//! old marks. Inferred: the geometry of `0x007CB700` (the place's middle direction against the direction to the point: stop when
+//! the dot product is negative) and `0x007CB790` (the body's circle meets one of the place's triangle's three edges), the guard
+//! marks' start (the places beyond the run's ends) and that `0x007CB200` clears them, that the marks are rebuilt each refresh,
+//! and a ring with bodies and no claimant being let go (the exe empties it, `MeleeRing::Clear`; an UpdateAlways ring of a claimed
+//! target keeps them). The claimants are a list of their own (`+0x30`), so a claimant whose places a body has taken is still
+//! the ring's.
+//!
+//! `Stall` is the approach's standing rule (`0x007A9130`, DAOLib dev/TURN_BASED.md, "What ends an
+//! approach otherwise").
+
+use std::collections::HashMap;
+
+use crate::combat::attack::{MELEE_REACH, per_space};
+use crate::combat::hostile_to;
+use crate::commands::{ATTACK, USE_ABILITY};
+use crate::vm::functions::Functions;
+use crate::vm::value::OBJECT_INVALID;
+use crate::world::World;
+
+/// `WithinBand` (`0x007A3090`, DAOLib dev/TURN_BASED.md, "Why an attacker with a ring offset is never in
+/// reach at its place"): the flat distance between `a` and `b` (z ignored) lies from `least` less 0.05 (not
+/// below 0) to `most` plus 0.05 (the double at `0x00AF70B0`).
+pub fn within_band(a: [f32; 2], b: [f32; 2], most: f32, least: f32) -> bool {
+    const SLACK: f32 = 0.05;
+    let d = (b[0] - a[0]).hypot(b[1] - a[1]);
+    (least - SLACK).max(0.0) <= d && d <= most + SLACK
+}
+
+/// Whether a melee approach's walk has arrived: the move update (`0x007A9130`) answers 1 by `WithinBand` of
+/// the goal, the ring place, with the sub-action's float 2, never set by AttackStep so 0, as `most`.
+pub fn on_place(here: [f32; 2], place: [f32; 2]) -> bool {
+    within_band(here, place, 0.0, 0.0)
+}
+
+/// apr_base's number in m2da_base.
+const TABLE_APPEARANCE: i32 = 2;
+/// `meleering1` to `meleering9` are tables 125 to 133 (the dword table at `0x00B230FC`).
+const TABLE_MELEERING: i32 = 124;
+const MOST_RINGS: i32 = 9;
+/// The places of a ring and the degrees of each (the table at `0x00B230F8`).
+const PLACES: usize = 40;
+const STEP: f32 = 9.0;
+/// What the ring's radius adds to the personal space (1.2 and the 0.1 `0x007CB400` adds).
+const RING_EXTRA: f32 = MELEE_REACH + 0.1;
+/// The most `MeleeRingOffset` moves a centre (`0x00C02204`).
+const MOST_OFFSET: f32 = 0.5;
+/// Places each side of a claimed run that are marked as its margin (the dword at `0x00C111CC`, 1,
+/// its loops running to it inclusive).
+const MARGIN: i32 = 2;
+
+/// A place's body distance when none stands on it (the float 65505.0 the exe's places start with).
+const NO_BODY: f32 = 65505.0;
+
+/// One ring's places: who claims each (+0x18), who has it as a margin (+0x1C), the perceived body's guard marks (+0x14),
+/// the perceived body standing on it (+0xC, its distance +0x10) and whether a wall cuts it off (near-only, +9); and the
+/// claimants, each with the first place of its claim (the list at +0x30).
+#[derive(Clone, Debug)]
+struct Ring {
+    near: [bool; PLACES],
+    claim: [u32; PLACES],
+    margin: [u32; PLACES],
+    guard: [u32; PLACES],
+    body: [u32; PLACES],
+    body_distance: [f32; PLACES],
+    claimants: Vec<(u32, usize)>,
+}
+
+impl Default for Ring {
+    fn default() -> Self {
+        Self {
+            near: [false; PLACES],
+            claim: [OBJECT_INVALID; PLACES],
+            margin: [OBJECT_INVALID; PLACES],
+            guard: [OBJECT_INVALID; PLACES],
+            body: [OBJECT_INVALID; PLACES],
+            body_distance: [NO_BODY; PLACES],
+            claimants: Vec::new(),
+        }
+    }
+}
+
+impl Ring {
+    /// No claimant: the exe empties such a ring (bodies and all) unless it is UpdateAlways.
+    fn empty(&self) -> bool {
+        self.claimants.is_empty()
+    }
+
+    fn release(&mut self, attacker: u32) {
+        for h in self.claim.iter_mut().chain(self.margin.iter_mut()) {
+            if *h == attacker {
+                *h = OBJECT_INVALID;
+            }
+        }
+        self.claimants.retain(|(h, _)| *h != attacker);
+    }
+
+    /// Free to `attacker` (`MeleeRing::PlaceFree` `0x007CAED0`): not near-only unless `near_ok` (the claim's `dist < den`, the
+    /// attacker inside the stand radius, `MeleeRing::Claim` `0x007CC2B0`), and nobody else's claim, margin or body.
+    fn free(&self, p: usize, attacker: u32, near_ok: bool) -> bool {
+        (!self.near[p] || near_ok)
+            && [self.claim[p], self.margin[p], self.guard[p], self.body[p]]
+                .iter()
+                .all(|h| *h == OBJECT_INVALID || *h == attacker)
+    }
+
+    /// A perceived body on place `p` at `distance` from the centre: the nearer keeps the place, and
+    /// any claim or margin there is gone (`0x007CC870`).
+    fn mark_body(&mut self, p: usize, who: u32, distance: f32) {
+        if distance < self.body_distance[p] {
+            self.body[p] = who;
+            self.body_distance[p] = distance;
+        }
+        self.claim[p] = OBJECT_INVALID;
+        self.margin[p] = OBJECT_INVALID;
+        self.guard[p] = OBJECT_INVALID;
+    }
+}
+
+/// Every target's rings (index 0 its own, then the meleering ones), by target. A target none has claimed
+/// is not kept (the exe empties such a ring).
+#[derive(Clone, Debug, Default)]
+pub struct Rings {
+    by_target: HashMap<u32, Vec<Ring>>,
+}
+
+impl Rings {
+    /// An object gone from the world: its own rings, and every place it held on others.
+    pub fn forget(&mut self, object: u32) {
+        self.by_target.remove(&object);
+        self.release(object, None);
+    }
+
+    /// Lets go of every place the attacker holds, or only on `target`'s rings.
+    pub fn release(&mut self, attacker: u32, target: Option<u32>) {
+        for (t, rings) in &mut self.by_target {
+            if target.is_none_or(|x| x == *t) {
+                for ring in rings {
+                    ring.release(attacker);
+                }
+            }
+        }
+        self.by_target.retain(|_, r| !r.iter().all(Ring::empty));
+    }
+
+    /// The distinct claimants of `target`'s ring `ring` and the bearing of the middle of the first
+    /// place each holds, in degrees clockwise from +Y.
+    pub fn holders(&self, target: u32, ring: usize) -> Vec<(u32, f32)> {
+        let mut out: Vec<(u32, f32)> = Vec::new();
+        if let Some(ring) = self.by_target.get(&target).and_then(|r| r.get(ring)) {
+            for (h, first) in &ring.claimants {
+                if !out.iter().any(|(o, _)| o == h) {
+                    out.push((*h, *first as f32 * STEP + STEP / 2.0));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A bearing in degrees clockwise from +Y, in [0, 360).
+fn bearing(dx: f32, dy: f32) -> f32 {
+    dx.atan2(dy).to_degrees().rem_euclid(360.0)
+}
+
+/// One ring's data from the appearance (ring 0, apr_base) or the meleering row (rings 1 to 9).
+#[derive(Clone, Copy, Debug)]
+struct RingData {
+    /// `PerSpace` (ring 0) or `Radius`, before the 1.2 + 0.1.
+    space: f32,
+    offset: f32,
+    start: f32,
+    end: f32,
+    /// `MeleeRingUpdateAlways`.
+    always: bool,
+    /// The node the ring is centred on (`CrustID`); 0 for ring 0.
+    crust: i32,
+}
+
+fn ring_data(f: &Functions<'_>, object: u32) -> RingData {
+    let appearance = f.world.get(object).map_or(0, |o| o.appearance);
+    let float = |column: &str| {
+        f.data
+            .and_then(|d| d.m2da_float(TABLE_APPEARANCE, column, appearance, ""))
+    };
+    RingData {
+        space: per_space(f, object),
+        offset: float("MeleeRingOffset").unwrap_or(0.0).clamp(-MOST_OFFSET, MOST_OFFSET),
+        start: float("MeleeRingDisabledStart").unwrap_or(0.0),
+        end: float("MeleeRingDisabledEnd").unwrap_or(0.0),
+        always: float("MeleeRingUpdateAlways").is_some_and(|v| v != 0.0),
+        crust: 0,
+    }
+}
+
+/// A creature's rings' data, ring 0 first (`0x006AC2A0`): rings 1 to 9 from the tables 125 to 133 by the
+/// appearance row, a missing table skipped and a missing row ending them.
+fn ring_datas(f: &Functions<'_>, object: u32) -> Vec<RingData> {
+    let mut out = vec![ring_data(f, object)];
+    let appearance = f.world.get(object).map_or(0, |o| o.appearance);
+    let Some(data) = f.data else {
+        return out;
+    };
+    for n in 1..=MOST_RINGS {
+        let table = TABLE_MELEERING + n;
+        if data.m2da_rows(table, "").is_none() {
+            continue;
+        }
+        let Some(crust) = data.m2da_int(table, "CrustID", appearance, "") else {
+            break;
+        };
+        let float = |column: &str| data.m2da_float(table, column, appearance, "").unwrap_or(0.0);
+        out.push(RingData {
+            space: float("Radius"),
+            offset: 0.0,
+            start: float("MeleeRingDisabledStart"),
+            end: float("MeleeRingDisabledEnd"),
+            always: float("MeleeRingUpdateAlways") != 0.0,
+            crust,
+        });
+    }
+    out
+}
+
+/// A ring placed: its centre (`0x006A3060`: the anchor plus the offset along the facing) and stored
+/// radius (`0x007CB400`: space + 1.2 + 0.1), with its data.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Geom {
+    pub(crate) centre: [f32; 3],
+    radius: f32,
+    data: RingData,
+}
+
+/// Every ring of `target`, placed. Ring N's anchor is the creature's first crust node of its id, as the host
+/// last placed it, else the creature's position (`0x006A3060`, DAOLib dev/TURN_BASED.md).
+pub(crate) fn ring_geoms(f: &Functions<'_>, target: u32) -> Vec<Geom> {
+    let Some(t) = f.world.get(target) else {
+        return Vec::new();
+    };
+    let facing = t.facing.to_radians();
+    // Inferred: the facing vector is the model's +y turned by the facing.
+    let forward = [-facing.sin(), facing.cos()];
+    ring_datas(f, target)
+        .into_iter()
+        .map(|data| {
+            let anchor = t
+                .creature
+                .crust_nodes
+                .iter()
+                .find(|(id, _)| data.crust != 0 && *id == data.crust)
+                .map_or(t.position, |(_, at)| *at);
+            Geom {
+                centre: [
+                    anchor[0] + forward[0] * data.offset,
+                    anchor[1] + forward[1] * data.offset,
+                    anchor[2],
+                ],
+                radius: data.space + RING_EXTRA,
+                data,
+            }
+        })
+        .collect()
+}
+
+/// A creature's slot 29 point as asked with `from` (`CCCreature` slot 29, `CCCreature::GetStrikePoint` `0x006A4EA0`, DAOLib dev/TURN_BASED.md): its
+/// position, overridden by the centre of the first ring in the order of `|from - centre| - radius` (`MeleeRings::NearestUsableRing` `0x007CC1A0`, the sort
+/// `0x007CBCA0`, as [`melee_ring_spot`]'s) whose disabled arc is under 360 (`MeleeRing::ArcLength` `0x007CAD50`, as `0x007CC2B0`'s); the position
+/// where none is usable. One source with the rings the approach claims.
+pub fn striking_point(f: &Functions<'_>, target: u32, from: [f32; 3]) -> [f32; 3] {
+    let Some(t) = f.world.get(target) else {
+        return from;
+    };
+    let mut best: Option<(f32, [f32; 3])> = None;
+    for g in ring_geoms(f, target) {
+        let mut span = g.data.end - g.data.start;
+        if span < 0.0 {
+            span += 360.0;
+        }
+        if span >= 360.0 {
+            continue;
+        }
+        let d = (0..3).map(|k| (from[k] - g.centre[k]).powi(2)).sum::<f32>().sqrt() - g.radius;
+        // The sort is stable: the first of equal keys, the lower ring, wins.
+        if best.is_none_or(|(b, _)| d < b) {
+            best = Some((d, g.centre));
+        }
+    }
+    best.map_or(t.position, |(_, centre)| centre)
+}
+
+/// The places a ring's disabled arc closes (`0x007CB240`), the facing `face` a bearing: ceil(span / 9) from
+/// floor(wrap360(Start + F) / 9), span = End - Start (+ 360 if negative); none where the span is 360 or more
+/// (`0x007CC2B0` is false at once: the ring is not used).
+fn disabled_places(data: &RingData, face: f32) -> Option<[bool; PLACES]> {
+    let mut span = data.end - data.start;
+    if span < 0.0 {
+        span += 360.0;
+    }
+    if span >= 360.0 {
+        return None;
+    }
+    let mut closed = [false; PLACES];
+    let first = ((data.start + face).rem_euclid(360.0) / STEP) as usize;
+    for k in 0..(span / STEP).ceil() as usize {
+        closed[(first + k) % PLACES] = true;
+    }
+    Some(closed)
+}
+
+/// The bearing of a creature's facing (clockwise from +Y, like the places).
+fn facing_bearing(facing_degrees: f32) -> f32 {
+    let r = facing_degrees.to_radians();
+    bearing(-r.sin(), r.cos())
+}
+
+/// The places each side of the one under a creature of width `space` and ring offset `offset` that
+/// its run takes: the m of the run's 1 + 2m (`0x007CB9E0`).
+fn run_half(radius: f32, space: f32, offset: f32) -> i32 {
+    let den = (radius - 0.1) + space + offset;
+    let w = space * radius / den;
+    (1..PLACES)
+        .take_while(|k| 2.0 * radius * ((STEP * *k as f32 - STEP / 2.0) / 2.0).to_radians().sin() <= w)
+        .count() as i32
+}
+
+/// `MeleeRingSpot` (`0x006A8EE0`, then the choice `0x007CC5B0`): the place on one of `target`'s rings for
+/// `attacker`, in x and y, claimed when `claim` is set (letting go of its other places first) or only found.
+/// The rings are tried by the attacker's distance to the ring's centre less its radius, nearest first, the
+/// first that gives a place winning. `fits` is the host's test of a point (the exe's `0x007CB0E0`: ground the
+/// creature may stand on). None where no ring has a run of places free that fits: the approach's -5,
+/// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
+pub fn melee_ring_spot(
+    f: &mut Functions<'_>,
+    attacker: u32,
+    target: u32,
+    claim: bool,
+    fits: &dyn Fn([f32; 2]) -> bool,
+) -> Option<[f32; 2]> {
+    let from = f.world.get(attacker)?.position;
+    let geoms = ring_geoms(f, target);
+    if geoms.is_empty() {
+        return None;
+    }
+    let face = facing_bearing(f.world.get(target)?.facing);
+    let ar = ring_data(f, attacker);
+    // Asking to claim lets go of the attacker's places first (0x007CC060); a find alone ignores
+    // its own.
+    if claim {
+        f.world.melee.release(attacker, None);
+    }
+    let mut rings = f.world.melee.by_target.get(&target).cloned().unwrap_or_default();
+    rings.resize_with(geoms.len(), Ring::default);
+    // The rings by distance from the attacker to the centre (z too) less the radius, nearest first, ties in
+    // ring order (`0x007CBCA0`, the sort `0x007CC0B0`).
+    let mut order: Vec<(usize, f32)> = geoms
+        .iter()
+        .enumerate()
+        .map(|(i, g)| {
+            let d = (0..3).map(|k| (from[k] - g.centre[k]).powi(2)).sum::<f32>().sqrt();
+            (i, d - g.radius)
+        })
+        .collect();
+    order.sort_by(|a, b| a.1.total_cmp(&b.1));
+    for (i, _) in order {
+        if let Some(point) = claim_in_ring(&mut rings[i], &geoms[i], face, attacker, from, &ar, claim, fits) {
+            if claim {
+                f.world.melee.by_target.insert(target, rings);
+            }
+            return Some(point);
+        }
+    }
+    None
+}
+
+/// One ring's claim (`0x007CC2B0`): the place under the attacker, then -1, +1, -2, +2, ..., the first with a
+/// free run that fits. On a claim the ring is marked, otherwise left as it is.
+#[allow(clippy::too_many_arguments)]
+fn claim_in_ring(
+    ring: &mut Ring,
+    g: &Geom,
+    face: f32,
+    attacker: u32,
+    from: [f32; 3],
+    ar: &RingData,
+    claim: bool,
+    fits: &dyn Fn([f32; 2]) -> bool,
+) -> Option<[f32; 2]> {
+    // A ring disabled whole answers false at once.
+    let disabled = disabled_places(&g.data, face)?;
+    let centre = [g.centre[0], g.centre[1]];
+    // The stand radius and the run's width in places.
+    let den = (g.radius - 0.1) + ar.space + ar.offset;
+    let m = run_half(g.radius, ar.space, ar.offset);
+    let (dx, dy) = (from[0] - centre[0], from[1] - centre[1]);
+    let dist = dx.hypot(dy);
+    let c0 = (bearing(dx, dy) / STEP) as i32;
+    let n_places = PLACES as i32;
+    for n in 0..n_places {
+        // The place under the attacker, then -1, +1, -2, +2, ...
+        let off = if n == 0 {
+            0
+        } else if n % 2 == 1 {
+            -((n + 1) / 2)
+        } else {
+            n / 2
+        };
+        let c = (c0 + off).rem_euclid(n_places);
+        let run: Vec<usize> = (-m..=m).map(|k| (c + k).rem_euclid(n_places) as usize).collect();
+        if !run.iter().all(|&p| !disabled[p] && ring.free(p, attacker, den > dist)) {
+            continue;
+        }
+        let angle = (c as f32 * STEP + STEP / 2.0).to_radians();
+        let at = |r: f32| [centre[0] + angle.sin() * r, centre[1] + angle.cos() * r];
+        // The point at the stand radius; if it does not fit and the attacker is inside the radius (the byte argument
+        // `nearOK`, which the only caller `0x007CC2B0` passes as dist < den, its `bVar` from `_CIsqrt` of the attacker
+        // to the ring's centre), the radius steps inward by max(0.1 * (den - dist), 0.01), a floor
+        // (`MeleeRing::StandPoint` `0x007CBA90`, `0x007CBB30` to `0x007CBB59`), giving up when r <= dist.
+        let mut point = Some(at(den)).filter(|p| fits(*p));
+        if point.is_none() && den > dist {
+            let step = ((den - dist) * 0.1).max(0.01);
+            let mut r = den - step;
+            while r > dist && point.is_none() {
+                point = Some(at(r)).filter(|p| fits(*p));
+                r -= step;
+            }
+        }
+        let Some(point) = point else {
+            continue;
+        };
+        if claim {
+            for &p in &run {
+                ring.claim[p] = attacker;
+            }
+            for k in 1..=MARGIN {
+                for side in [-m - k, m + k] {
+                    let p = (c + side).rem_euclid(n_places) as usize;
+                    if ring.margin[p] == OBJECT_INVALID {
+                        ring.margin[p] = attacker;
+                    }
+                }
+            }
+            let first = run.iter().copied().min().unwrap_or(0);
+            ring.claimants.retain(|(h, _)| *h != attacker);
+            ring.claimants.push((attacker, first));
+        }
+        return Some(point);
+    }
+    None
+}
+
+/// The distance from `p` to the segment `a`-`b`.
+fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (ab, ap) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let len2 = ab[0] * ab[0] + ab[1] * ab[1];
+    let t = if len2 > 0.0 {
+        ((ap[0] * ab[0] + ap[1] * ab[1]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p[0] - (a[0] + ab[0] * t)).hypot(p[1] - (a[1] + ab[1] * t))
+}
+
+/// The places a body covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`): none unless its centre is, in x and y, strictly
+/// within the ring's stored radius plus `width` (its PersonalSpace) of the ring's centre (`0x004EB340`); inside the radius
+/// it is put ON the radius; then the place under its bearing and the ones up and down from it, each way until a place
+/// is turned away by `0x007CB700` (normalize(the place's middle, `0x007CB620`: the mean of its two vertices) against
+/// normalize(the point less the ring's centre): a negative dot product) or by `0x007CB790` (not covered: the body's circle,
+/// `width` about the point, meets none of the edges of the triangle of the ring's centre and the place's two vertices,
+/// `0x004EB240`: an end strictly inside the circle or the nearest point within the segment at most `width` away, and the
+/// point is not inside that triangle, `0x004EB070`; the point being on or beyond the radius, it is never inside the
+/// triangle, whose far edge is a chord, so that test is not repeated here). Each way also stops at a near-only place (+9);
+/// the place under the bearing is taken whatever it is. The places in order, the lowest-going first.
+fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[bool; PLACES]) -> Vec<usize> {
+    let (dx, dy) = (at[0] - centre[0], at[1] - centre[1]);
+    let d = dx.hypot(dy);
+    if d * d >= (width + radius) * (width + radius) {
+        return Vec::new();
+    }
+    let on = |a: f32| {
+        [
+            centre[0] + a.to_radians().sin() * radius,
+            centre[1] + a.to_radians().cos() * radius,
+        ]
+    };
+    let point = if d < radius && d > 0.0 {
+        [centre[0] + dx / d * radius, centre[1] + dy / d * radius]
+    } else {
+        at
+    };
+    let c = (bearing(dx, dy) / STEP) as i32;
+    let n = PLACES as i32;
+    let turned_away = |p: i32| {
+        let p = p.rem_euclid(n);
+        let low = p as f32 * STEP;
+        let middle = (low + STEP / 2.0).to_radians();
+        let (px, py) = (point[0] - centre[0], point[1] - centre[1]);
+        let len = px.hypot(py);
+        if len > 0.0 && (middle.sin() * px + middle.cos() * py) / len < 0.0 {
+            return true;
+        }
+        let (e0, e1) = (on(low), on(low + STEP));
+        [(centre, e0), (e0, e1), (e1, centre)]
+            .iter()
+            .all(|(a, b)| segment_distance(point, *a, *b) > width)
+    };
+    let mut run = vec![c.rem_euclid(n) as usize];
+    for dir in [1, -1] {
+        for k in 1..n {
+            let p = (c + dir * k).rem_euclid(n) as usize;
+            if run.len() >= PLACES || near[p] || turned_away(c + dir * k) {
+                break;
+            }
+            if dir > 0 {
+                run.push(p);
+            } else {
+                run.insert(0, p);
+            }
+        }
+    }
+    run
+}
+
+/// The host's walk grid as `RefreshMeleeRing` (`0x006AC510`) asks it for a ring's walls: `ring_clear(centre, radius)` is
+/// `0x00A46FC0(area, centre, radius, 0, 0)` (no cell of kind 7 or 8 and up about the centre: the whole ring is open), and
+/// `wedge_clear([centre, v_i, v_i+1])` is `0x00A471E0` (no such cell's middle in the place's triangle, by
+/// `Geometry::PointInTriangle` `0x004EB070`). Both answer true where the level has no walk grid (host adaptation: the exe's
+/// answer 0 there would make every place near-only, as `ring_fits` takes every point as fitting).
+pub struct RingWalls<'a> {
+    pub ring_clear: &'a dyn Fn([f32; 2], f32) -> bool,
+    pub wedge_clear: &'a dyn Fn([[f32; 2]; 3]) -> bool,
+}
+
+fn open_ring(_: [f32; 2], _: f32) -> bool {
+    true
+}
+
+fn open_wedge(_: [[f32; 2]; 3]) -> bool {
+    true
+}
+
+impl RingWalls<'static> {
+    /// No walls anywhere: no place is ever near-only.
+    pub fn open() -> Self {
+        Self {
+            ring_clear: &open_ring,
+            wedge_clear: &open_wedge,
+        }
+    }
+}
+
+/// The near-only marks of one ring (`RefreshMeleeRing` `0x006AC510`, after the disabled arc `0x007CB240`): where the whole ring
+/// is clear (`0x00A46FC0` with the ring's stored radius, flags 0 and 0) every mark goes (`MeleeRing::ClearNearOnly`
+/// `0x007CB1A0`); else each place the arc leaves open is near-only exactly when a wall cell's middle lies in its triangle
+/// (`0x00A471E0` over the centre and the place's two vertices, centre + (sin 9i, cos 9i) * radius), a disabled place keeping
+/// its old mark. The slope test that follows (a place's middle over 60 degrees from the centre, `Vector::Elevation`) is not
+/// kept: the host has no walk-mesh height between cells yet.
+fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
+    let centre = [g.centre[0], g.centre[1]];
+    if (walls.ring_clear)(centre, g.radius) {
+        ring.near = [false; PLACES];
+        return;
+    }
+    let disabled = disabled_places(&g.data, face).unwrap_or([true; PLACES]);
+    let vertex = |i: usize| {
+        let a = (i as f32 * STEP).to_radians();
+        [centre[0] + a.sin() * g.radius, centre[1] + a.cos() * g.radius]
+    };
+    for (p, closed) in disabled.iter().enumerate() {
+        if !closed {
+            ring.near[p] = !(walls.wedge_clear)([centre, vertex(p), vertex((p + 1) % PLACES)]);
+        }
+    }
+}
+
+/// RefreshMeleeRing (`CCCreature::RefreshMeleeRing` `0x006AC510`, every frame from CCCreature::Update) for every ring of a
+/// target that has a claimant (or is UpdateAlways): first the near-only places ([`mark_near`], the walls `walls` gives), then
+/// the bodies (`MeleeRing::MarkPerceivedBody` `0x007CC870`), rebuilt from the creatures its owner perceives (alive, other than
+/// the owner), each on the places [`body_places`] gives, a place keeping the nearer, claims and margins on the places covered
+/// gone, and the guard marks (+0x14) two places beyond each end (`0x007CB920`). A ring with no claimant is emptied, its
+/// near-only marks too (`MeleeRing::Clear` `0x007CBDD0`), so a first claim sees none. See the module's head for what is
+/// inferred (only claimed targets' rings are kept).
+pub fn refresh_bodies(f: &mut Functions<'_>, walls: &RingWalls<'_>) {
+    let owners: Vec<u32> = f.world.melee.by_target.keys().copied().collect();
+    for owner in owners {
+        let geoms = ring_geoms(f, owner);
+        let face = f.world.get(owner).map_or(0.0, |o| facing_bearing(o.facing));
+        // The near-only marks come before the bodies, whose runs stop at them (0x007CC730).
+        if let Some(rings) = f.world.melee.by_target.get_mut(&owner) {
+            for (i, ring) in rings.iter_mut().enumerate() {
+                match geoms.get(i) {
+                    Some(g) if !ring.empty() || g.data.always => mark_near(ring, g, face, walls),
+                    _ => ring.near = [false; PLACES],
+                }
+            }
+        }
+        let nears: Vec<[bool; PLACES]> = f
+            .world
+            .melee
+            .by_target
+            .get(&owner)
+            .map_or_else(Vec::new, |r| r.iter().map(|r| r.near).collect());
+        let perceived = f
+            .world
+            .get(owner)
+            .map_or_else(Vec::new, |o| o.creature.perceived.clone());
+        let mut marks = Vec::new();
+        for (i, g) in geoms.iter().enumerate() {
+            let centre = [g.centre[0], g.centre[1]];
+            let near = nears.get(i).copied().unwrap_or([false; PLACES]);
+            let mut bodies = Vec::new();
+            for &who in &perceived {
+                if who == owner || f.world.get(who).is_none() || f.world.creature_dead(who) {
+                    continue;
+                }
+                let at = f.world.get(who).map_or([0.0; 3], |o| o.position);
+                let b = ring_data(f, who);
+                let run = body_places(centre, g.radius, [at[0], at[1]], b.space, &near);
+                if !run.is_empty() {
+                    bodies.push((who, (at[0] - centre[0]).hypot(at[1] - centre[1]), run));
+                }
+            }
+            marks.push(bodies);
+        }
+        let Some(rings) = f.world.melee.by_target.get_mut(&owner) else {
+            continue;
+        };
+        for (i, ring) in rings.iter_mut().enumerate() {
+            ring.body = [OBJECT_INVALID; PLACES];
+            ring.body_distance = [NO_BODY; PLACES];
+            ring.guard = [OBJECT_INVALID; PLACES];
+            // A ring with no claimant is emptied unless UpdateAlways (`MeleeRing::Clear`).
+            if ring.empty() && !geoms.get(i).is_some_and(|g| g.data.always) {
+                continue;
+            }
+            for (who, distance, run) in marks.get(i).into_iter().flatten() {
+                for &p in run {
+                    ring.mark_body(p, *who, *distance);
+                }
+                let (first, last) = (run[0] as i32, run[run.len() - 1] as i32);
+                for k in 1..=MARGIN {
+                    for p in [first - k, last + k] {
+                        let p = p.rem_euclid(PLACES as i32) as usize;
+                        if ring.guard[p] == OBJECT_INVALID {
+                            ring.guard[p] = *who;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How long an approach may stand before it fails, in ms (`0x00C0F6C8`), doubled unless the creature's
+/// combat data and its byte +0xCFC are both set (`quick`).
+const STALL_MS: f32 = 1000.0;
+/// An update at least this long does not add to the count (300 ms), and a walker that moved this
+/// far (2 cm) starts it again.
+const STALL_UPDATE_MS: f32 = 300.0;
+const STALL_MOVED: f32 = 0.02;
+
+/// The approach's standing counter (the sub-action's integer 1; `0x007A9130`, DAOLib
+/// dev/TURN_BASED.md): an update shorter than 300 ms in which the walker moved under 2 cm adds the
+/// creature's own milliseconds; past 1,000 ms the command fails (-4). The limit is 1,000 ms times 1 when the combat
+/// data's first dword (`[creature+0xC60]`, the combat state `CCCreature::SetCombatState` 0x006AE0A0 stores, DAOLib
+/// dev/ANIMATION.md) and the byte +0xCFC (`CCCreature::UpdateByte0xCFC` `0x006A42E0`) are both non-zero, else times 2
+/// (`0x007A9812`-`0x007A9830`): `quick` says both are set (the host's `fighting`), so a creature in combat gives up sooner.
+/// An update that moved 2 cm, and every new path, starts it again. Host adaptation: the 2 cm is
+/// measured from where the walker last moved that far, not from the last frame, so a slow walker
+/// on fast frames is not taken for standing.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stall {
+    ms: f32,
+    from: Option<[f32; 2]>,
+}
+
+impl Stall {
+    /// A new path was found: the count starts again.
+    pub fn restart(&mut self, here: [f32; 2]) {
+        self.ms = 0.0;
+        self.from = Some(here);
+    }
+
+    /// One update of `ms` milliseconds with the walker at `here`: whether it has stood too long.
+    pub fn stood(&mut self, here: [f32; 2], ms: f32, quick: bool, ai_level: i32) -> bool {
+        // The counter is skipped at AI levels 0 and 1 (0x007A97DA, DAOLib dev/PARTY.md:525): such an approach
+        // never fails for standing.
+        if ai_level <= 1 {
+            return false;
+        }
+        let moved = self
+            .from
+            .is_none_or(|p| (here[0] - p[0]).hypot(here[1] - p[1]) >= STALL_MOVED);
+        if moved {
+            self.ms = 0.0;
+            self.from = Some(here);
+        } else if ms < STALL_UPDATE_MS {
+            self.ms += ms;
+        }
+        self.ms > STALL_MS * if quick { 1.0 } else { 2.0 }
+    }
+}
+
+/// `InMeleeReach` (slot 33, `0x006A3D00`): the centres at most both personal spaces and 1.2 m
+/// apart, and the attacker `WithinBand` (1.2 m, least 0) of the place in x and y alone.
+pub fn in_melee_reach(f: &Functions<'_>, attacker: u32, target: u32, place: [f32; 2]) -> bool {
+    let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
+        return false;
+    };
+    let (a, t) = (a.position, t.position);
+    let centres = ((a[0] - t[0]).powi(2) + (a[1] - t[1]).powi(2) + (a[2] - t[2]).powi(2)).sqrt();
+    centres <= crate::combat::attack::reach(f, attacker, target) && within_band([a[0], a[1]], place, MELEE_REACH, 0.0)
+}
+
+/// Lets go of the places whose holders are gone, dead, or no longer attacking (or using an ability
+/// at) the creature whose ring it is, and the rings of creatures gone or dead; the host calls it
+/// every frame. The exe releases at the command's end, however it ends (`0x00746A65`, `0x006A3610`,
+/// `0x007CC060`; its only other caller is the choice's own `0x007CC5E5`); the sweep covers what the host does not end
+/// through its own paths. A target's death releases nothing (read): its attackers' commands end through the swing's -7.
+/// Only an object gone from the world loses its rings here.
+pub fn sweep(world: &mut World) {
+    let stale: Vec<u32> = world
+        .melee
+        .by_target
+        .iter()
+        .flat_map(|(t, r)| r.iter().flat_map(|r| r.claimants.iter()).map(move |(h, _)| (*t, *h)))
+        .filter(|(t, h)| {
+            !world.get(*h).is_some_and(|o| {
+                !world.creature_dead(*h)
+                    && o.current
+                        .as_ref()
+                        .is_some_and(|c| (c.kind == ATTACK || c.kind == USE_ABILITY) && c.objects.first() == Some(t))
+            })
+        })
+        .map(|(_, h)| h)
+        .collect();
+    for h in stale {
+        world.melee.release(h, None);
+    }
+    let gone: Vec<u32> = world
+        .melee
+        .by_target
+        .keys()
+        .copied()
+        .filter(|t| world.get(*t).is_none())
+        .collect();
+    for t in gone {
+        world.melee.by_target.remove(&t);
+    }
+}
+
+/// `GetCreaturesInMeleeRing` (0x006712f0): the creatures holding places on `owner`'s ring `ring` whose
+/// places lie from `start` to `end` degrees **from the owner's facing** (read: the handler adds the
+/// signed angle between the owner's forward vector and +Y, `ForScript_GetAngleBetweenObjects`, to both
+/// ends before asking the ring; so the appearance's `AttackFL` 290 +- 45 is the ogre's front left),
+/// the angles clockwise like the places' bearings (read: 0x004D4CC0's sign, clockwise; dev/TURN_BASED.md); both equal, or 360 or
+/// more apart, is all of the ring. The hostile ones only where asked.
+pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostile_only: bool, ring: i32) -> Vec<u32> {
+    let Ok(ring) = usize::try_from(ring) else {
+        return Vec::new();
+    };
+    let all = start == end || (end - start).abs() >= 360.0;
+    let span = (end - start).rem_euclid(360.0);
+    let Some(o) = world.get(owner) else {
+        return Vec::new();
+    };
+    let facing = o.facing.to_radians();
+    let face = bearing(-facing.sin(), facing.cos());
+    let first = start + face;
+    world
+        .melee
+        .holders(owner, ring)
+        .into_iter()
+        .filter(|(_, a)| all || (a - first).rem_euclid(360.0) <= span)
+        .map(|(h, _)| h)
+        .filter(|&h| !hostile_only || hostile_to(world, owner, h))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::CommandData;
+    use crate::world::ObjectType;
+
+    fn creature(world: &mut World, at: [f32; 3]) -> u32 {
+        world.add(ObjectType::Creature, "c", "c", 1, at)
+    }
+
+    fn spot(world: &mut World, a: u32, t: u32, fits: &dyn Fn([f32; 2]) -> bool) -> Option<[f32; 2]> {
+        melee_ring_spot(&mut Functions::new(world), a, t, true, fits)
+    }
+
+    fn apart(a: [f32; 2], b: [f32; 2]) -> f32 {
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+    }
+
+    /// Several attackers on one target get distinct places on its ring, spaced apart, at the stand
+    /// radius (0.35 + 1.2 + 0.35 = 1.9 m for two humanoids).
+    #[test]
+    fn attackers_get_distinct_places() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let mut spots = Vec::new();
+        for _ in 0..6 {
+            // All starting at the same point, as the wolves do.
+            let a = creature(&mut world, [5.0, 0.0, 0.0]);
+            spots.push(spot(&mut world, a, target, &|_| true).unwrap());
+        }
+        for (i, s) in spots.iter().enumerate() {
+            assert!((apart(*s, [0.0, 0.0]) - 1.9).abs() < 1e-3);
+            for t in &spots[i + 1..] {
+                // A run of three places, 27 degrees at 1.9 m: at least 0.8 m between middles.
+                assert!(apart(*s, *t) >= 0.85, "{s:?} {t:?}");
+            }
+        }
+    }
+
+    /// The first attacker takes the place under its bearing; the next, the nearest free one.
+    #[test]
+    fn the_place_is_under_the_attacker() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [0.0, 5.0, 0.0]);
+        let b = creature(&mut world, [0.0, 5.0, 0.0]);
+        let first = spot(&mut world, a, target, &|_| true).unwrap();
+        // North: place 0 (0 to 9 degrees), its middle at 4.5 degrees.
+        assert!(first[0] > 0.0 && first[1] > 1.8, "{first:?}");
+        let second = spot(&mut world, b, target, &|_| true).unwrap();
+        // Place 0 held with its run of 3 (39, 0, 1) and a margin of two each side: the next free
+        // place is 4 away on the -1 side first (35: counter-clockwise).
+        assert!(second[0] < 0.0, "{second:?}");
+    }
+
+    /// The stand point's retry (`0x007CBA90`): the radius steps in by max(0.1 * (den - dist), 0.01), a floor, and gives up when
+    /// r <= dist.
+    #[test]
+    fn the_retry_steps_by_at_least_a_centimetre_and_gives_up_at_the_attacker() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        // Inside by 0.9 m: the step is 0.09 (not the 0.01 a clamp would give), so the first point that fits is at 1.81.
+        let a = creature(&mut world, [0.0, 1.0, 0.0]);
+        let got = spot(&mut world, a, target, &|p| apart(p, [0.0, 0.0]) <= 1.85).unwrap();
+        assert!((apart(got, [0.0, 0.0]) - 1.81).abs() < 1e-3, "{got:?}");
+        // At 1.85 the step is the floor 0.01: 1.89, 1.88, ..., 1.86 are tried, and 1.85 is not (r <= dist): nothing fits.
+        let b = creature(&mut world, [0.0, 1.85, 0.0]);
+        assert!(spot(&mut world, b, target, &|p| apart(p, [0.0, 0.0]) <= 1.84).is_none());
+    }
+
+    /// A body counts only strictly within the ring's stored radius plus its PersonalSpace of the centre (1.65 + 0.35 = 2.0 m),
+    /// and inside the radius it is placed on the radius; a place it covers loses its claim.
+    #[test]
+    fn a_body_counts_within_the_stored_radius_and_its_space() {
+        let run = body_places([0.0, 0.0], 1.65, [0.0, 2.0], 0.35, &[false; PLACES]);
+        assert!(run.is_empty(), "exactly the bound is not within it");
+        let run = body_places([0.0, 0.0], 1.65, [0.0, 1.99], 0.35, &[false; PLACES]);
+        assert!(run.contains(&0), "{run:?}");
+        // Inside the radius: on the radius, the same places as a body standing on it.
+        assert_eq!(
+            body_places([0.0, 0.0], 1.65, [0.0, 0.5], 0.35, &[false; PLACES]),
+            body_places([0.0, 0.0], 1.65, [0.0, 1.65], 0.35, &[false; PLACES])
+        );
+        // A body not within the bound covers nothing and marks nothing.
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [0.0, 5.0, 0.0]);
+        let held = spot(&mut world, a, target, &|_| true).unwrap();
+        let near = creature(&mut world, [held[0] * 0.9, held[1] * 0.9, 0.0]);
+        world.get_mut(target).unwrap().creature.perceived = vec![near];
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        let ring = &world.melee.by_target.get(&target).unwrap()[0];
+        assert!(ring.body.contains(&near));
+        assert!(ring.guard.contains(&near), "the guard marks beyond the run's ends");
+        let covered = ring.body.iter().position(|b| *b == near).unwrap();
+        assert_eq!(ring.claim[covered], OBJECT_INVALID, "a claim under a body is gone");
+    }
+
+    /// Near-only places (`RefreshMeleeRing` `0x006AC510`, `MeleeRing::PlaceFree` `0x007CAED0`): a ring whose wedges hold a wall
+    /// cell refuses those places to an attacker outside the stand radius and gives them to one inside it; a first claim on a
+    /// fresh ring sees no marks (`MeleeRing::Clear` `0x007CBDD0`); a body's run stops at a near-only place.
+    #[test]
+    fn near_only_places_are_for_attackers_inside_the_stand_radius() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        // A wall on the east half: every wedge whose triangle reaches x > 0.2 is cut off.
+        let ring_clear = |_: [f32; 2], _: f32| false;
+        let wedge_clear = |t: [[f32; 2]; 3]| t.iter().all(|p| p[0] <= 0.2);
+        let walls = RingWalls {
+            ring_clear: &ring_clear,
+            wedge_clear: &wedge_clear,
+        };
+        // The first claim, from the east, on a ring nobody holds: no marks yet, so it takes its own bearing's place.
+        let first = creature(&mut world, [5.0, 0.0, 0.0]);
+        let got = spot(&mut world, first, target, &|_| true).unwrap();
+        assert!(got[0] > 1.8, "{got:?}");
+        refresh_bodies(&mut Functions::new(&mut world), &walls);
+        let ring = &world.melee.by_target.get(&target).unwrap()[0];
+        // Places 0 to 19 (bearings 0 to 180, the east) are near-only, 20 to 39 not.
+        assert!(
+            ring.near[..20].iter().all(|n| *n) && ring.near[20..].iter().all(|n| !*n),
+            "{:?}",
+            ring.near
+        );
+        // A second from the east, 5 m off: only the west half is free to it.
+        let far = creature(&mut world, [5.0, 0.5, 0.0]);
+        let got = spot(&mut world, far, target, &|_| true).unwrap();
+        assert!(got[0] < 0.0, "{got:?}");
+        // One inside the stand radius (1.9 m for two humanoids; at 1.4 m) may take an east place.
+        let near = creature(&mut world, [1.0, -1.0, 0.0]);
+        let got = spot(&mut world, near, target, &|_| true).unwrap();
+        assert!(got[0] > 0.0, "{got:?}");
+        // A body's run stops at a near-only place: one just west of north (place 39) does not spread east onto place 0.
+        let mut marks = [false; PLACES];
+        marks[0] = true;
+        let run = body_places([0.0, 0.0], 1.65, [-0.1, 1.9], 0.35, &marks);
+        assert!(!run.contains(&0) && !run.contains(&1), "{run:?}");
+        let open = body_places([0.0, 0.0], 1.65, [-0.1, 1.9], 0.35, &[false; PLACES]);
+        assert!(open.contains(&0), "{open:?}");
+        // With no wall about the centre at all, every mark goes.
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        assert!(world.melee.by_target.get(&target).unwrap()[0].near.iter().all(|n| !*n));
+    }
+
+    /// A target's death releases nothing (`0x007CC060` has two callers, the command end and the choice): the claims stay until
+    /// each attacker's command ends, and the ring is kept for them.
+    #[test]
+    fn the_targets_death_releases_nothing() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [5.0, 0.0, 0.0]);
+        spot(&mut world, a, target, &|_| true).unwrap();
+        world.get_mut(a).unwrap().current = Some(CommandData {
+            kind: ATTACK,
+            objects: vec![target],
+            ..Default::default()
+        });
+        world.set_dead_for_test(target, true);
+        sweep(&mut world);
+        assert_eq!(
+            world.melee.holders(target, 0).len(),
+            1,
+            "the attacker's command has not ended"
+        );
+        // The command's end is what releases.
+        world.get_mut(a).unwrap().current = None;
+        sweep(&mut world);
+        assert!(world.melee.holders(target, 0).is_empty());
+    }
+
+    /// A claim lets go of the old place; a released place is reused; a find alone claims nothing.
+    #[test]
+    fn places_are_released_and_reused() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [5.0, 0.0, 0.0]);
+        let b = creature(&mut world, [5.0, 0.0, 0.0]);
+        let first = spot(&mut world, a, target, &|_| true).unwrap();
+        let again = spot(&mut world, a, target, &|_| true).unwrap();
+        assert_eq!(first, again);
+        let second = spot(&mut world, b, target, &|_| true).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(world.melee.holders(target, 0).len(), 2);
+        world.melee.release(a, Some(target));
+        assert_eq!(world.melee.holders(target, 0).len(), 1);
+        let found = melee_ring_spot(&mut Functions::new(&mut world), a, target, false, &|_| true).unwrap();
+        assert_eq!(found, first);
+        assert_eq!(world.melee.holders(target, 0).len(), 1);
+        let c = creature(&mut world, [5.0, 0.0, 0.0]);
+        assert_eq!(spot(&mut world, c, target, &|_| true).unwrap(), first);
+        world.melee.release(b, None);
+        world.melee.release(c, None);
+        assert!(world.melee.holders(target, 0).is_empty());
+    }
+
+    /// No room: a ring where no point fits, or every run is held, gives none.
+    #[test]
+    fn no_room_gives_none() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [5.0, 0.0, 0.0]);
+        assert_eq!(spot(&mut world, a, target, &|_| false), None);
+        let mut held = 0;
+        loop {
+            let c = creature(&mut world, [5.0, 0.0, 0.0]);
+            if spot(&mut world, c, target, &|_| true).is_none() {
+                break;
+            }
+            held += 1;
+            assert!(held < 100);
+        }
+        // 40 places, 3 for a run and 4 of margin shared: 5 to 8 attackers.
+        assert!((5..=8).contains(&held), "{held}");
+    }
+
+    /// `WithinBand` (0x007A3090): flat, 0.05 either side of the band, the lower bound not below 0.
+    #[test]
+    fn the_band_is_flat_and_slack() {
+        assert!(within_band([0.0, 0.0], [1.25, 0.0], 1.2, 0.0));
+        assert!(!within_band([0.0, 0.0], [1.26, 0.0], 1.2, 0.0));
+        assert!(on_place([1.0, 1.0], [1.0, 1.05]));
+        assert!(!on_place([1.0, 1.0], [1.0, 1.06]));
+        assert!(!within_band([0.0, 0.0], [0.5, 0.0], 2.0, 1.0));
+        assert!(within_band([0.0, 0.0], [0.95, 0.0], 2.0, 1.0));
+    }
+
+    /// Reach: centres within both spaces, and the place within 1.2 + 0.05 of the attacker.
+    #[test]
+    fn reach_needs_the_place() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [1.5, 0.0, 0.0]);
+        let b = creature(&mut world, [2.0, 0.0, 0.0]);
+        let f = Functions::new(&mut world);
+        assert!(in_melee_reach(&f, a, target, [1.55, 0.0]));
+        assert!(!in_melee_reach(&f, a, target, [-1.55, 0.0]));
+        assert!(!in_melee_reach(&f, b, target, [2.0, 0.0]));
+    }
+
+    /// A perceived body standing on a place keeps an attacker off it, and takes a claim there away
+    /// while the claimant stays the ring's.
+    #[test]
+    fn a_body_holds_its_places() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let first = creature(&mut world, [-5.0, 0.0, 0.0]);
+        let held = spot(&mut world, first, target, &|_| true).unwrap();
+        // A creature the target perceives, standing on the north place.
+        let body = creature(&mut world, [0.0, 1.9, 0.0]);
+        let on_first = creature(&mut world, [held[0], held[1], 0.0]);
+        world.get_mut(target).unwrap().creature.perceived = vec![body, on_first];
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        // Another comes from the north: its own bearing's place is the body's, so it stands away.
+        let a = creature(&mut world, [0.0, 5.0, 0.0]);
+        let got = spot(&mut world, a, target, &|_| true).unwrap();
+        assert!(apart(got, [0.0, 1.9]) >= 0.7, "{got:?}");
+        // The first's claim was taken by the body on its place, and it is still a claimant; a third
+        // coming from the same side is kept off the body's places too.
+        assert!(world.melee.holders(target, 0).iter().any(|(h, _)| *h == first));
+        let b = creature(&mut world, [-5.0, 0.0, 0.0]);
+        let got = spot(&mut world, b, target, &|_| true).unwrap();
+        assert!(apart(got, held) >= 0.7, "{got:?} {held:?}");
+        // A body does not keep its own places from itself, nor does it count once it is far off.
+        let far = creature(&mut world, [30.0, 30.0, 0.0]);
+        world.get_mut(target).unwrap().creature.perceived = vec![far];
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        let ring = &world.melee.by_target.get(&target).unwrap()[0];
+        assert!(ring.body.iter().all(|b| *b == OBJECT_INVALID));
+    }
+
+    /// The standing rule (0x007A9130): 1,000 ms of updates under 300 ms in which the walker moved under 2 cm when the
+    /// combat state and the byte +0xCFC are both set, twice that otherwise (0x007A9812-0x007A9830); a move of 2 cm or a
+    /// new path starts it again.
+    #[test]
+    fn standing_fails_past_a_second() {
+        let limit = |quick: bool| {
+            let mut s = Stall::default();
+            assert!(!s.stood([0.0, 0.0], 16.0, quick, 3));
+            let mut ms = 0.0;
+            while !s.stood([0.005, 0.0], 100.0, quick, 3) {
+                ms += 100.0;
+                assert!(ms < 5000.0);
+            }
+            ms
+        };
+        let (quick, slow) = (limit(true), limit(false));
+        assert_eq!(slow, 2.0 * quick);
+        let mut s = Stall::default();
+        // Moving 2 cm starts it again; so does a new path.
+        assert!(!s.stood([0.03, 0.0], 100.0, true, 3));
+        for _ in 0..9 {
+            assert!(!s.stood([0.03, 0.0], 100.0, true, 3));
+        }
+        s.restart([0.03, 0.0]);
+        for _ in 0..10 {
+            assert!(!s.stood([0.03, 0.0], 100.0, true, 3));
+        }
+        // An update of 300 ms or more adds nothing.
+        assert!(!s.stood([0.03, 0.0], 400.0, true, 3));
+        assert!(s.stood([0.03, 0.0], 100.0, true, 3));
+    }
+
+    /// 0x007A97DA: at AI levels 0 and 1 the counter is skipped, so such an approach never fails for standing.
+    #[test]
+    fn standing_is_not_counted_at_levels_0_and_1() {
+        for level in [0, 1] {
+            let mut s = Stall::default();
+            for _ in 0..100 {
+                assert!(!s.stood([0.0, 0.0], 100.0, false, level));
+            }
+        }
+        let mut s = Stall::default();
+        let mut failed = false;
+        for _ in 0..100 {
+            failed |= s.stood([0.0, 0.0], 100.0, false, 2);
+        }
+        assert!(failed);
+    }
+
+    /// The sweep lets go of a holder that no longer attacks the ring's owner, or is dead.
+    #[test]
+    fn the_sweep_releases_the_idle() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [5.0, 0.0, 0.0]);
+        let b = creature(&mut world, [5.0, 0.0, 0.0]);
+        for x in [a, b] {
+            spot(&mut world, x, target, &|_| true).unwrap();
+            let c = CommandData {
+                kind: ATTACK,
+                objects: vec![target],
+                ..Default::default()
+            };
+            world.get_mut(x).unwrap().current = Some(c);
+        }
+        sweep(&mut world);
+        assert_eq!(world.melee.holders(target, 0).len(), 2);
+        assert_eq!(creatures_in_ring(&world, target, 0.0, 0.0, false, 0).len(), 2);
+        world.set_dead_for_test(a, true);
+        world.get_mut(b).unwrap().current = None;
+        sweep(&mut world);
+        assert!(world.melee.holders(target, 0).is_empty());
+    }
+
+    /// The angles are from the owner's facing: an attacker straight ahead is in the front arc
+    /// whichever way the owner faces, and is at its back left (225 +- 35) only when the owner has
+    /// turned away from it.
+    #[test]
+    fn ring_angles_are_from_the_facing() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [0.0, 5.0, 0.0]);
+        spot(&mut world, a, target, &|_| true).unwrap();
+        let front = |w: &World| creatures_in_ring(w, target, -45.0, 45.0, false, 0).len();
+        let back_left = |w: &World| creatures_in_ring(w, target, 225.0 - 35.0, 225.0 + 35.0, false, 0).len();
+        // Facing 0 is +Y (the ring code's own reading of the facing).
+        world.get_mut(target).unwrap().facing = 0.0;
+        assert_eq!((front(&world), back_left(&world)), (1, 0));
+        // Turned 135 degrees: the attacker is now 135 from the front the other way.
+        world.get_mut(target).unwrap().facing = 135.0;
+        assert_eq!(front(&world), 0);
+        let turned = (world.get(target).unwrap().facing, back_left(&world));
+        assert_eq!(
+            turned.1 + creatures_in_ring(&world, target, 90.0, 180.0, false, 0).len(),
+            1
+        );
+    }
+
+    /// apr_base rows 1 (a dragon: wholly disabled ring 0) and 2 (a broodmother's arc 75 to -67), and
+    /// `meleering1`, `2` (tables 125, 126) rows for the dragon: CrustID 40 and 41, `Radius` 0.3, the arcs
+    /// the data has (180..270 and 90..180); table 127 is missing, 128 has no row.
+    struct Tables;
+
+    impl crate::world::game::Data for Tables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (125, "CrustID", 1) => Some(40),
+                (126, "CrustID", 1) => Some(41),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            let v = match (table, column, row) {
+                (2, "PerSpace", 1) => 3.0,
+                (2, "MeleeRingDisabledEnd", 1) => 360.0,
+                (2, "PerSpace", 3) => 3.0,
+                (2, "MeleeRingDisabledEnd", 3) => 360.0,
+                (2, "PerSpace", 2) => 1.8,
+                (2, "MeleeRingDisabledStart", 2) => 75.0,
+                (2, "MeleeRingDisabledEnd", 2) => -67.0,
+                (125, "Radius", 1) => 0.3,
+                (125, "MeleeRingDisabledStart", 1) => 180.0,
+                (125, "MeleeRingDisabledEnd", 1) => 270.0,
+                (126, "Radius", 1) => 0.3,
+                (126, "MeleeRingDisabledStart", 1) => 90.0,
+                (126, "MeleeRingDisabledEnd", 1) => 180.0,
+                _ => return None,
+            };
+            Some(v)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            matches!(table, 125 | 126 | 128).then_some(1)
+        }
+    }
+
+    fn bearing_of(point: [f32; 2], centre: [f32; 2]) -> f32 {
+        bearing(point[0] - centre[0], point[1] - centre[1])
+    }
+
+    /// Rings 1 to 9 from the tables (a table missing is skipped, a row missing ends them), each centred on the
+    /// first crust node of its id, the creature's position where it has none.
+    #[test]
+    fn rings_come_from_the_tables_and_nodes() {
+        let mut world = World::default();
+        let dragon = creature(&mut world, [10.0, 20.0, 0.0]);
+        world.get_mut(dragon).unwrap().appearance = 1;
+        let plain = creature(&mut world, [0.0, 0.0, 0.0]);
+        let tables = Tables;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        assert_eq!(ring_geoms(&f, plain).len(), 1);
+        let geoms = ring_geoms(&f, dragon);
+        assert_eq!(geoms.len(), 3);
+        // No node placed yet: the creature's position; radius Radius + 1.2 + 0.1.
+        assert_eq!(geoms[1].centre, [10.0, 20.0, 0.0]);
+        assert!((geoms[1].radius - 1.6).abs() < 1e-5 && (geoms[0].radius - 4.3).abs() < 1e-5);
+        world.get_mut(dragon).unwrap().creature.crust_nodes = vec![(41, [12.0, 21.0, 1.0]), (40, [8.0, 19.0, 1.0])];
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let geoms = ring_geoms(&f, dragon);
+        assert_eq!(geoms[1].centre, [8.0, 19.0, 1.0]);
+        assert_eq!(geoms[2].centre, [12.0, 21.0, 1.0]);
+    }
+
+    /// A ring disabled whole is skipped and the choice goes on: a dragon's attackers stand at its hands.
+    #[test]
+    fn a_dragon_is_attacked_at_its_hands() {
+        let mut world = World::default();
+        let dragon = creature(&mut world, [0.0, 0.0, 0.0]);
+        world.get_mut(dragon).unwrap().appearance = 1;
+        world.get_mut(dragon).unwrap().creature.crust_nodes = vec![(40, [3.0, 0.0, 0.0]), (41, [-3.0, 0.0, 0.0])];
+        let a = creature(&mut world, [8.0, 0.0, 0.0]);
+        let tables = Tables;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let got = melee_ring_spot(&mut f, a, dragon, true, &|_| true).unwrap();
+        // The nearer hand's ring (40, at +x): its stand radius 0.3 + 1.2 + 0.35.
+        assert!((apart(got, [3.0, 0.0]) - 1.85).abs() < 1e-3, "{got:?}");
+        assert!(world.melee.holders(dragon, 0).is_empty());
+        assert_eq!(world.melee.holders(dragon, 1).len(), 1);
+        // One with no meleering rows (apr_base row 3) has nowhere left to claim: -5, no fallback.
+        let lone = creature(&mut world, [0.0, 30.0, 0.0]);
+        world.get_mut(lone).unwrap().appearance = 3;
+        let b = creature(&mut world, [8.0, 30.0, 0.0]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        assert_eq!(melee_ring_spot(&mut f, b, lone, true, &|_| true), None);
+    }
+
+    /// The disabled arc is clockwise from the facing, as the places are: the broodmother's (75 to -67) closes
+    /// the bearings from 75 degrees right of her nose round her back to 67 left, at any facing.
+    #[test]
+    fn the_arc_turns_with_the_facing() {
+        let tables = Tables;
+        for facing in [0.0_f32, 90.0, 200.0] {
+            let mut world = World::default();
+            let target = creature(&mut world, [0.0, 0.0, 0.0]);
+            world.get_mut(target).unwrap().appearance = 2;
+            world.get_mut(target).unwrap().facing = facing;
+            let closed_from = bearing(-facing.to_radians().sin(), facing.to_radians().cos()) + 75.0;
+            // Attackers from every side: none stands in the closed arc.
+            for k in 0..8 {
+                let (s, c) = (k as f32 * 45.0).to_radians().sin_cos();
+                let a = creature(&mut world, [8.0 * s, 8.0 * c, 0.0]);
+                let mut f = Functions::new(&mut world);
+                f.data = Some(&tables);
+                if let Some(got) = melee_ring_spot(&mut f, a, target, true, &|_| true) {
+                    let into = (bearing_of(got, [0.0, 0.0]) - closed_from).rem_euclid(360.0);
+                    assert!(
+                        into > 218.0,
+                        "facing {facing}: bearing {} into the arc by {into}",
+                        bearing_of(got, [0.0, 0.0])
+                    );
+                }
+            }
+        }
+    }
+}

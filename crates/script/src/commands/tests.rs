@@ -1,0 +1,886 @@
+//! Tests of commands: their script functions, the queue, locations and facing, and PlayAnimation's steps.
+
+use super::animation::{AnimationStep, PlayingAnimation, TABLE_ANIMATIONS};
+use super::queue::{TABLE_COMMANDS, queue_player_command};
+use super::*;
+use crate::combat::tests::call;
+use crate::vm::events::EventData;
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::value::{Engine, OBJECT_INVALID, Value};
+use crate::world::{EngineData, ObjectType, World};
+use Value::{Float as F, Int as I, Object as O};
+
+fn creature(w: &mut World) -> u32 {
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    w.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
+}
+
+/// The COMMAND_COMPLETE events queued, each as its type and status.
+fn completions(w: &mut World) -> Vec<(i32, i32)> {
+    std::iter::from_fn(|| w.next_due())
+        .filter(|q| q.event.kind == COMMAND_COMPLETE)
+        .map(|q| (q.event.ints[0], q.event.ints[1]))
+        .collect()
+}
+
+fn command(w: &World, v: &Value) -> CommandData {
+    match v {
+        Value::Engine(Engine { kind: COMMAND, id }) => match w.engine(*id) {
+            Some(EngineData::Command(c)) => c.clone(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// AddCommand(o, c): at the back, not static, nothing cleared.
+fn add(w: &mut World, o: u32, c: &Value) {
+    call(w, o, 533, &[O(o), c.clone(), I(0), I(0), I(0)]);
+}
+
+/// A player's order queued raises EVENT_TYPE_PLAYER_COMMAND_ADDED (94) to the ordered creature, int 0 the command's
+/// type (0x0073CD10; DAOLib dev/PARTY.md under ON_ORDER_RECEIVED); a script's command does not.
+#[test]
+fn a_players_order_raises_player_command_added() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let _ = w.take_due_for_test();
+    w.add_command(
+        c,
+        CommandData {
+            kind: MOVE_TO_LOCATION,
+            ..CommandData::default()
+        },
+    );
+    assert!(w.take_due_for_test().is_empty());
+    let mut order = CommandData {
+        kind: ATTACK,
+        ..CommandData::default()
+    };
+    order.set_flag(FLAG_PLAYER, true);
+    w.add_command(c, order);
+    let raised = w.take_due_for_test();
+    assert_eq!(raised.len(), 1);
+    let (to, e) = &raised[0];
+    assert_eq!(
+        (*to, e.kind, e.target, e.ints.as_slice()),
+        (c, PLAYER_COMMAND_ADDED, c, &[ATTACK][..])
+    );
+}
+
+/// A command whose last sub-action answered 1 stays current and ends with success at the object's next step, not in
+/// the step that finished it (RunCurrentCommand 0x0073CB60 never ends it; StepCommands 0x0073D320's head does).
+#[test]
+fn a_finished_command_ends_at_the_next_step() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+    let next = call(&mut w, c, 578, &[F(2.0)]).remove(0);
+    add(&mut w, c, &wait);
+    add(&mut w, c, &next);
+    assert_eq!(w.start_next(c).map(|c| c.kind), Some(WAIT));
+    w.complete(c, SUCCESSFUL);
+    // Still current, and nothing begins behind it in this step.
+    assert!(w.finished(c) && w.under_way(c).is_none());
+    assert!(w.start_next(c).is_none());
+    assert_eq!(w.get(c).unwrap().commands.len(), 1);
+    assert!(completions(&mut w).is_empty());
+    // The same step's head ends nothing.
+    crate::vm::events::end_finished_commands(&mut w, None, None);
+    assert!(w.finished(c));
+    w.advance_step();
+    assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
+    assert_eq!(w.start_next(c).map(|c| c.floats.clone()), Some(vec![2.0]));
+}
+
+/// COMMAND_COMPLETE names the owner as object 0 and the command's own object 0 as object 1, -1 for a command without
+/// objects (`Commands::SendCommandComplete` 0x00743DD0). Object 1 is the last target `rules_core` hands the AI after
+/// an attack, from which the controlled creature's partial AI attacks again (#294).
+#[test]
+fn command_complete_names_the_owner_and_the_target() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let t = w.add(ObjectType::Creature, "t", "t", area, [1.0, 0.0, 0.0]);
+    w.add_command(
+        c,
+        CommandData {
+            kind: ATTACK,
+            ints: vec![0],
+            objects: vec![t],
+            ..CommandData::default()
+        },
+    );
+    let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    let _ = w.take_due_for_test();
+    let mut objects = Vec::new();
+    for _ in 0..2 {
+        assert!(w.start_next(c).is_some());
+        w.complete(c, SUCCESSFUL);
+        w.advance_step();
+        objects.extend(
+            std::iter::from_fn(|| w.next_due())
+                .filter(|q| q.event.kind == COMMAND_COMPLETE)
+                .map(|q| (q.event.ints[0], q.event.objects.clone())),
+        );
+    }
+    assert_eq!(
+        objects,
+        [
+            (ATTACK, vec![c, t, OBJECT_INVALID]),
+            (WAIT, vec![c, OBJECT_INVALID, OBJECT_INVALID])
+        ]
+    );
+}
+
+/// A clear between the finishing step and the next ends the finished command as cleared (-2), not with success; a
+/// soft one too, the command having no sub-action left (ClearCurrentCommand 0x0073C730: the list's first element null).
+#[test]
+fn a_clear_before_the_next_step_wins() {
+    for hard in [1, 0] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        // A PlayAnimation's step does not give way to a soft clear while it runs (`interruptible`).
+        let play = call(&mut w, c, 569, &[I(640), I(1), I(0), I(1)]).remove(0);
+        add(&mut w, c, &play);
+        w.start_next(c);
+        w.complete(c, SUCCESSFUL);
+        call(&mut w, c, 538, &[O(c), I(hard)]);
+        w.advance_step();
+        let ended = completions(&mut w);
+        assert_eq!(ended.len(), 1, "{hard}");
+        assert_eq!(ended[0].1, CLEARED, "{hard}");
+        assert!(w.get(c).unwrap().current.is_none());
+    }
+}
+
+/// An inactive object, or one whose update is held (a conversation's frozen), takes no step: its finished command
+/// stays current until its update runs again (StepCommands' head tests +0x2C5; CCCreature::Update returns early).
+#[test]
+fn a_finished_command_waits_out_a_held_update() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    w.start_next(c);
+    w.complete(c, SUCCESSFUL);
+    w.frozen.insert(c);
+    w.advance_step();
+    assert!(w.finished(c) && completions(&mut w).is_empty());
+    w.frozen.clear();
+    w.get_mut(c).unwrap().active = false;
+    w.advance_step();
+    assert!(w.finished(c));
+    w.get_mut(c).unwrap().active = true;
+    w.advance_step();
+    assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
+}
+
+/// Every object kind's update steps its commands (slot 87: CCPlaceable 0x0074DA40, CCItem 0x00752B40, CCTrigger
+/// 0x00798DB0, CCAreaOfEffectObject 0x007E4AF0 call StepCommands as CCCreature::Update does): a placeable's or a
+/// trigger's finished command ends at its next step too.
+#[test]
+fn other_objects_end_their_finished_commands_at_the_next_step() {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    for kind in [ObjectType::Placeable, ObjectType::Trigger] {
+        let o = w.add(kind, "o", "o", area, [0.0; 3]);
+        let wait = CommandData {
+            kind: WAIT,
+            floats: vec![1.0],
+            ..CommandData::default()
+        };
+        w.add_command(o, wait);
+        assert_eq!(w.start_next(o).map(|c| c.kind), Some(WAIT));
+        w.complete(o, SUCCESSFUL);
+        assert!(w.finished(o) && completions(&mut w).is_empty());
+        w.advance_step();
+        assert!(w.get(o).unwrap().current.is_none());
+        assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
+    }
+}
+
+/// A failure ends the command in the step that ran it (0x0073D3C3-0x0073D436).
+#[test]
+fn a_failure_ends_at_once() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    w.start_next(c);
+    w.complete(c, -4);
+    assert!(w.get(c).unwrap().current.is_none());
+    assert_eq!(completions(&mut w), [(WAIT, -4)]);
+}
+
+/// A command saved with no sub-action left is ended by the first step after the load, with success.
+#[test]
+fn a_restored_command_with_no_sub_action_ends_at_the_first_step() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = CommandData {
+        kind: WAIT,
+        floats: vec![1.0],
+        ..CommandData::default()
+    };
+    w.restore_commands(c, Some(wait), Vec::new(), Some(Vec::new()));
+    assert!(w.finished(c) && w.get(c).unwrap().resumed.is_none());
+    w.advance_step();
+    assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
+}
+
+#[test]
+fn equip_and_unequip_do_nothing_and_succeed() {
+    // commands.md: their start adds no sub-action, so they complete with success on the next step, each its own.
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = w.add(ObjectType::Item, "i", "i", w.module(), [0.0; 3]);
+    let equip = call(&mut w, c, 562, &[O(item), I(0), I(-1)]).remove(0);
+    assert_eq!(command(&w, &equip).ints, [0, -1]);
+    let unequip = call(&mut w, c, 563, &[O(item)]).remove(0);
+    let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+    for v in [&equip, &unequip, &wait] {
+        add(&mut w, c, v);
+    }
+    assert!(w.start_next(c).is_none());
+    assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(EQUIP_ITEM));
+    w.advance_step();
+    assert!(w.start_next(c).is_none());
+    w.advance_step();
+    assert_eq!(w.start_next(c).map(|c| c.kind), Some(WAIT));
+    assert_eq!(completions(&mut w), [(EQUIP_ITEM, 1), (UNEQUIP_ITEM, 1)]);
+    let previous = call(&mut w, c, 20, &[O(c)]).remove(0);
+    assert_eq!(command(&w, &previous).kind, UNEQUIP_ITEM);
+}
+
+#[test]
+fn removed_by_its_number_the_current_cleared_unless_static() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    w.start_next(c);
+    // The current command, by a copy of it (GetCurrentCommand keeps its number).
+    let current = call(&mut w, c, 539, &[O(c)]).remove(0);
+    call(&mut w, c, 535, &[O(c), current]);
+    assert!(w.idle(c));
+    assert_eq!(completions(&mut w), [(WAIT, CLEARED)]);
+    // GetPreviousCommand: the cleared one.
+    let previous = call(&mut w, c, 20, &[O(c)]).remove(0);
+    assert_eq!(command(&w, &previous).kind, WAIT);
+    // A fly is made static, but AddCommand overwrites that with its bStatic: queued with
+    // FALSE it is cleared while under way, with TRUE it is not.
+    let here = call(&mut w, c, 457, &[O(c)]).remove(0);
+    let fly = call(&mut w, c, 811, std::slice::from_ref(&here)).remove(0);
+    assert!(command(&w, &fly).is_static);
+    // As the shipped scripts call it, with the second int script.ldf does not declare (pushed before the
+    // location, so popped after it): taken through the count check, as flag 0.
+    let flown = call(&mut w, c, 811, &[here, I(1)]).remove(0);
+    assert_eq!(command(&w, &flown).flags, [true]);
+    add(&mut w, c, &fly);
+    w.start_next(c);
+    call(&mut w, c, 535, &[O(c), fly.clone()]);
+    assert!(w.idle(c));
+    assert_eq!(completions(&mut w), [(FLY, CLEARED)]);
+    call(&mut w, c, 533, &[O(c), fly.clone(), I(0), I(1), I(0)]);
+    w.start_next(c);
+    call(&mut w, c, 535, &[O(c), fly]);
+    assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(FLY));
+    // A null command removes nothing (the exe faults).
+    call(&mut w, c, 535, &[O(c), Value::Engine(Engine { kind: COMMAND, id: 0 })]);
+    assert!(completions(&mut w).is_empty());
+}
+
+#[test]
+fn queue_indices_are_their_low_16_bits() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for seconds in [1.0, 2.0] {
+        let wait = call(&mut w, c, 578, &[F(seconds)]).remove(0);
+        add(&mut w, c, &wait);
+    }
+    // -1 is 65535: past the end, a null command (not the current one); 65536 is 0.
+    let none = call(&mut w, c, 536, &[O(c), I(-1)]).remove(0);
+    assert_eq!(command(&w, &none).kind, 0);
+    let first = call(&mut w, c, 536, &[O(c), I(65536)]).remove(0);
+    assert_eq!(command(&w, &first).floats, [1.0]);
+    call(&mut w, c, 534, &[O(c), I(-1)]);
+    assert_eq!(w.get(c).unwrap().commands.len(), 2);
+    call(&mut w, c, 534, &[O(c), I(65536)]);
+    assert_eq!(w.get(c).unwrap().commands[0].floats, [2.0]);
+}
+
+#[test]
+fn set_command_int_changes_nothing_set_command_float_returns_it() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let anim = call(&mut w, c, 569, &[I(640), I(1), I(0), I(1)]).remove(0);
+    assert!(call(&mut w, c, 545, &[anim.clone(), I(7), I(0)]).is_empty());
+    assert_eq!(command(&w, &anim).ints[0], 640);
+    // A negative index is no failure.
+    call(&mut w, c, 545, &[anim, I(7), I(-1)]);
+    let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+    let set = call(&mut w, c, 547, &[wait.clone(), F(5.0), I(2)]).remove(0);
+    assert_eq!(command(&w, &set).floats, [1.0, 0.0, 5.0]);
+    // The copy keeps the command's number.
+    assert_eq!(command(&w, &set).id, command(&w, &wait).id);
+    let cleared = call(&mut w, c, 547, &[wait, F(5.0), I(-1)]).remove(0);
+    assert!(command(&w, &cleared).floats.is_empty());
+}
+
+#[test]
+fn constructors_as_the_exe_fills_them() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), [0.0; 3]);
+    // Sheathe 0, unsheathe 1.
+    let sheathe = call(&mut w, c, 158, &[]).remove(0);
+    let draw = call(&mut w, c, 159, &[]).remove(0);
+    assert_eq!((command(&w, &sheathe).ints[0], command(&w, &draw).ints[0]), (0, 1));
+    // MoveToObject(t, bRun, fMinRange 3, bUseOriginalPosition, fMaxRange 1): float 0 the larger.
+    let mv = call(&mut w, c, 560, &[O(t), I(1), F(3.0), I(0), F(1.0)]).remove(0);
+    let mv = command(&w, &mv);
+    assert_eq!(
+        (mv.floats.as_slice(), mv.flags[1], mv.flags[5]),
+        (&[3.0, 3.0][..], true, false)
+    );
+    // MoveToMultiLocations: the first place lowered to the last.
+    let here = call(&mut w, c, 457, &[O(c)]).remove(0);
+    let places = Value::Array(0x41, vec![here.clone(), here]);
+    let multi = call(&mut w, c, 644, &[places, I(1), I(5), I(1)]).remove(0);
+    let multi = command(&w, &multi);
+    assert_eq!(multi.ints[4..], [2, 1, 1]);
+    assert!(multi.flags[1] && multi.flags[15]);
+    // StartConversation for no valid OBJECT_SELF: a command of no type.
+    let talk = call(&mut w, 0xdead, 579, &[O(t), Value::Resource("d".into())]).remove(0);
+    assert_eq!(command(&w, &talk).kind, 0);
+    let talk = call(&mut w, c, 579, &[O(t), Value::Resource("d".into())]).remove(0);
+    assert_eq!(command(&w, &talk).kind, START_CONVERSATION);
+}
+
+#[test]
+fn interaction_on_both_creatures_or_none() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), [0.0; 3]);
+    let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+    let args = |a: u32, b: u32| [O(a), O(b), I(3), I(1), I(-1), I(1), I(0)];
+    call(&mut w, c, 587, &args(c, t));
+    let mine = w.get(c).unwrap().commands[0].clone();
+    let theirs = w.get(t).unwrap().commands[0].clone();
+    assert_eq!(mine.ints, [3, 1, -1]);
+    assert_eq!((mine.objects[0], mine.flags[2], mine.flags[4]), (t, true, true));
+    assert_eq!((theirs.objects[0], theirs.flags[2]), (c, false));
+    // A placeable starts nothing, even with a creature as its target.
+    call(&mut w, c, 587, &args(chair, t));
+    assert_eq!(w.get(t).unwrap().commands.len(), 1);
+    // One interacting already takes the new values with no new command.
+    w.start_next(c);
+    call(&mut w, c, 587, &[O(c), O(chair), I(9), I(2), I(4), I(0), I(0)]);
+    let o = w.get(c).unwrap();
+    assert_eq!(o.commands.len(), 0);
+    assert_eq!(o.current.as_ref().unwrap().ints, [9, 2, 4]);
+}
+
+fn location(w: &World, v: &Value) -> Location {
+    match v {
+        Value::Engine(Engine { kind: LOCATION, id }) => match w.engine(*id) {
+            Some(EngineData::Location(l)) => *l,
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+fn event(w: &World, v: &Value) -> EventData {
+    match v {
+        Value::Engine(Engine { id, .. }) => match w.engine(*id) {
+            Some(EngineData::Event(e)) => e.clone(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The locations' handlers (DAOLib dev/script_commands/locations.md).
+#[test]
+fn locations_as_the_exe_reads_them() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let keep = |w: &mut World, l: Location| Functions::new(w).keep_location(l);
+    let at = |area: u32, facing: f32| Location {
+        area,
+        position: [1.0, 2.0, 0.0],
+        facing,
+        orientation: None,
+    };
+    // Valid only in an area: a creature's id is not one.
+    let good = keep(&mut w, at(area, 0.0));
+    let bad = keep(&mut w, at(c, 0.0));
+    assert_eq!(call(&mut w, c, 455, &[good]), [I(1)]);
+    assert_eq!(call(&mut w, c, 455, &[bad]), [I(0)]);
+    // A facing reads back from -180 to 180.
+    let turned = keep(&mut w, at(area, 270.0));
+    assert_eq!(call(&mut w, c, 463, &[turned]), [F(-90.0)]);
+    // SetLocation to a location whose area is not an area: placed, in the area it is in.
+    let other = w.add(ObjectType::Creature, "o", "o", area, [5.0, 5.0, 0.0]);
+    let moved = keep(
+        &mut w,
+        Location {
+            facing: 90.0,
+            ..at(c, 0.0)
+        },
+    );
+    call(&mut w, c, 458, &[O(other), moved]);
+    let o = w.get(other).unwrap();
+    assert_eq!((o.area, o.position, o.facing), (area, [1.0, 2.0, 0.0], 90.0));
+}
+
+/// The orientation as a vector (locations.md): a default location's is empty (invalid at the origin, a facing of -90), a
+/// set one is normalized with its z kept, SetLocationFacing drops the z.
+#[test]
+fn a_locations_orientation_is_a_vector() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let empty = Functions::new(&mut w).keep_location(Location::empty());
+    assert_eq!(
+        call(&mut w, c, 464, std::slice::from_ref(&empty)),
+        [F(0.0), F(0.0), F(0.0)]
+    );
+    assert_eq!(call(&mut w, c, 463, std::slice::from_ref(&empty)), [F(-90.0)]);
+    // At the origin in a real area, the empty orientation makes it invalid; any orientation makes it valid.
+    let set = call(&mut w, c, 462, &[empty, O(area)]);
+    assert_eq!(call(&mut w, c, 455, &[set[0].clone()]), [I(0)]);
+    let ops = vec![
+        crate::vm::machine::Op::Const(F(0.0)),
+        crate::vm::machine::Op::Const(F(3.0)),
+        crate::vm::machine::Op::Const(F(4.0)),
+        crate::vm::machine::Op::Const(set[0].clone()),
+        crate::vm::machine::Op::Action { command: 465, args: 2 },
+        crate::vm::machine::Op::Retn,
+    ];
+    let script = std::sync::Arc::new(crate::vm::machine::Script::assemble("test", ops));
+    let mut machine = crate::vm::machine::Machine::default();
+    machine.caller = c;
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    let up = machine.stack().to_vec();
+    assert_eq!(call(&mut w, c, 464, &[up[0].clone()]), [F(0.0), F(0.6), F(0.8)]);
+    assert_eq!(call(&mut w, c, 455, &[up[0].clone()]), [I(1)]);
+    let flat = call(&mut w, c, 658, &[up[0].clone(), F(0.0)]);
+    let v = call(&mut w, c, 464, &[flat[0].clone()]);
+    // Script facing 0 is (-sin 0, -cos 0, 0): south, with no z.
+    assert!(matches!(v[..], [F(x), F(y), F(z)] if x.abs() < 1e-5 && (y + 1.0).abs() < 1e-5 && z == 0.0));
+}
+
+/// GetFacing and SetFacing (posorient.md): the script facing is 180 minus the engine angle the object keeps, only
+/// for bMirrorYAxis exactly 1; Location and GetFacingFromLocation map the same way.
+#[test]
+fn script_facing_is_180_minus_the_engine_angle() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // SetFacing(c, 0.0): south, the engine angle 180 (orientation (0, -1)).
+    call(&mut w, c, 18, &[O(c), F(0.0), I(1)]);
+    assert_eq!(w.get(c).unwrap().facing, 180.0);
+    assert_eq!(call(&mut w, c, 17, &[O(c), I(1)]), [F(0.0)]);
+    // A round trip, and GetFacing's range.
+    for a in [-170.0_f32, -90.0, 30.0, 90.0, 179.0] {
+        call(&mut w, c, 18, &[O(c), F(a), I(1)]);
+        let back = call(&mut w, c, 17, &[O(c), I(1)]);
+        assert!(
+            matches!(back[..], [Value::Float(b)] if (b - a).abs() < 1e-3),
+            "{a}: {back:?}"
+        );
+    }
+    // West (90) is the engine angle 90; east (270, read as -90) is -90.
+    call(&mut w, c, 18, &[O(c), F(270.0), I(1)]);
+    assert_eq!(w.get(c).unwrap().facing, -90.0);
+    // bMirrorYAxis 0, 2 and -1 are the engine angle both ways: only exactly 1 mirrors.
+    for mirror in [0, 2, -1] {
+        call(&mut w, c, 18, &[O(c), F(30.0), I(mirror)]);
+        assert_eq!(w.get(c).unwrap().facing, 30.0, "mirror {mirror}");
+        assert_eq!(call(&mut w, c, 17, &[O(c), I(mirror)]), [F(30.0)]);
+    }
+    assert_eq!(call(&mut w, c, 17, &[O(c), I(1)]), [F(150.0)]);
+    // An id not found gives -1.0.
+    assert_eq!(call(&mut w, c, 17, &[O(9999), I(1)]), [F(-1.0)]);
+    // GetFacingFromLocation reads the script facing back from the engine angle a location keeps.
+    let area = w.get(c).unwrap().area;
+    let l = Functions::new(&mut w).keep_location(Location {
+        area,
+        position: [1.0, 2.0, 0.0],
+        facing: 180.0,
+        orientation: None,
+    });
+    assert_eq!(call(&mut w, c, 463, &[l]), [F(0.0)]);
+}
+
+/// GetEventLocation and SetEventLocation keep a position alone, the area the creator's;
+/// GetEventResource answers a name that is a resource's alone; SetEventScript cuts at the first
+/// `.` (events.md).
+#[test]
+fn events_locations_resources_and_scripts() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+    let l = Functions::new(&mut w).keep_location(Location {
+        area: elsewhere,
+        position: [3.0, 4.0, 5.0],
+        facing: 45.0,
+        orientation: None,
+    });
+    let mut e = EventData::new(1001);
+    e.creator = c;
+    let ev = Functions::new(&mut w).event_value(e);
+    let ev = call(&mut w, c, 132, &[ev, I(0), l]).remove(0);
+    let got = call(&mut w, c, 131, &[ev.clone(), I(0)]).remove(0);
+    let got = location(&w, &got);
+    assert_eq!((got.area, got.position, got.facing), (area, [3.0, 4.0, 5.0], 0.0));
+    // With a creator that is not there, area 0.
+    let mut orphan = event(&w, &ev);
+    orphan.creator = OBJECT_INVALID;
+    let orphan = Functions::new(&mut w).event_value(orphan);
+    let got = call(&mut w, c, 131, &[orphan, I(0)]).remove(0);
+    assert_eq!(location(&w, &got).area, 0);
+    // Resources: stored as given, read back checked.
+    let mut ev = ev;
+    for (i, name) in ["rules_core.ncs", "rules_core", "a.b.c.ncsx", "x.utc"]
+        .iter()
+        .enumerate()
+    {
+        ev = call(&mut w, c, 734, &[ev, I(i as i32), Value::Resource((*name).into())]).remove(0);
+    }
+    let read = |w: &mut World, ev: &Value, i: i32| call(w, c, 735, &[ev.clone(), I(i)]);
+    assert_eq!(read(&mut w, &ev, 0), [Value::Resource("rules_core.ncs".into())]);
+    assert_eq!(read(&mut w, &ev, 1), [Value::Resource("".into())]);
+    assert_eq!(read(&mut w, &ev, 2), [Value::Resource("".into())]);
+    assert_eq!(read(&mut w, &ev, 3), [Value::Resource("x.utc".into())]);
+    assert_eq!(event(&w, &ev).resources[1], "rules_core");
+    // SetEventScript.
+    call(&mut w, c, 122, &[O(c), Value::Resource("creature_core.ncs".into())]);
+    assert_eq!(w.get(c).unwrap().script, "creature_core");
+    call(&mut w, c, 122, &[O(c), Value::Resource("a.b".into())]);
+    assert_eq!(w.get(c).unwrap().script, "a");
+}
+
+/// commands.gda's AddBehavior and AddBehaviorSelf as the game has them (table 94, the rows
+/// used here: Wait 1/1, Play Animation 1/1, Jump To Point 2/2, Use Ability 2/1), and the
+/// animation tables' rows a PlayAnimation reads: Lily's 650 "Crouch Pray Enter" (one-shot,
+/// TransitionTo 652), 652 its loop (Type 1, its exit 654), 654; 640 a one-shot with no
+/// TransitionTo, 660 a loop with none; 999 none.
+struct Tables;
+
+impl crate::world::game::Data for Tables {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (TABLE_COMMANDS, "AddBehavior" | "AddBehaviorSelf", WAIT | PLAY_ANIMATION) => Some(1),
+            (TABLE_COMMANDS, "AddBehavior" | "AddBehaviorSelf", JUMP_TO_LOCATION) => Some(2),
+            (TABLE_COMMANDS, "AddBehavior", USE_ABILITY) => Some(2),
+            (TABLE_COMMANDS, "AddBehaviorSelf", USE_ABILITY) => Some(1),
+            (TABLE_ANIMATIONS, "Type", 652 | 660) => Some(1),
+            (TABLE_ANIMATIONS, "Type", 650 | 654 | 640) => Some(0),
+            (TABLE_ANIMATIONS, "TransitionTo", 650) => Some(652),
+            (TABLE_ANIMATIONS, "TransitionTo", 652) => Some(654),
+            (TABLE_ANIMATIONS, "TransitionTo", 640 | 654 | 660) => Some(0),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        (table == TABLE_ANIMATIONS && column == "AnimName" && matches!(row, 640 | 650 | 652 | 654 | 660))
+            .then(|| format!("anim{row}"))
+    }
+}
+
+/// Calls a script function with the tables.
+fn call_with(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+    use crate::vm::machine::{Op, Script};
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let mut f = Functions::new(w);
+    f.data = Some(&Tables);
+    machine.run(&script, &mut f).unwrap();
+    machine.stack().to_vec()
+}
+
+/// AddCommand(o, c) with the tables: at the back, not static, an add behaviour (-1 the
+/// table's, as WR_AddCommand gives it).
+fn wr_add(w: &mut World, o: u32, c: &Value, behaviour: i32) {
+    call_with(w, o, 533, &[O(o), c.clone(), I(0), I(0), I(behaviour)]);
+}
+
+#[test]
+fn the_add_behaviour_soft_hard_and_overridden() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let anim = |w: &mut World| call_with(w, c, 569, &[I(650), I(-1), I(1), I(1)]).remove(0);
+    let wait = |w: &mut World, s: f32| call_with(w, c, 578, &[F(s)]).remove(0);
+    // A wait under way, one queued; a PlayAnimation added soft-clears: the wait under way
+    // (interruptible) cleared, the queued one freed with no event, the animation queued.
+    let (w1, w2) = (wait(&mut w, 1.0), wait(&mut w, 2.0));
+    wr_add(&mut w, c, &w1, 0);
+    wr_add(&mut w, c, &w2, 0);
+    w.start_next(c);
+    let a = anim(&mut w);
+    wr_add(&mut w, c, &a, -1);
+    assert_eq!(completions(&mut w), [(WAIT, CLEARED)]);
+    let o = w.get(c).unwrap();
+    assert!(o.current.is_none());
+    assert_eq!(o.commands.iter().map(|c| c.kind).collect::<Vec<_>>(), [PLAY_ANIMATION]);
+    // The animation under way: a wait added soft-clears, the animation (not interruptible)
+    // goes on and the wait waits behind it.
+    w.start_next(c);
+    let w3 = wait(&mut w, 3.0);
+    wr_add(&mut w, c, &w3, -1);
+    assert!(completions(&mut w).is_empty());
+    let o = w.get(c).unwrap();
+    assert_eq!(o.current.as_ref().map(|c| c.kind), Some(PLAY_ANIMATION));
+    assert_eq!(o.commands.len(), 1);
+    // Overridden with 0: nothing cleared.
+    let w4 = wait(&mut w, 4.0);
+    wr_add(&mut w, c, &w4, 0);
+    assert_eq!(w.get(c).unwrap().commands.len(), 2);
+    // A jump (Rubber_JumpHome's) hard-clears: the animation ends with -2, the queue freed,
+    // the jump next.
+    let here = call_with(&mut w, c, 457, &[O(c)]).remove(0);
+    let jump = call_with(&mut w, c, 581, &[here]).remove(0);
+    wr_add(&mut w, c, &jump, -1);
+    assert_eq!(completions(&mut w), [(PLAY_ANIMATION, CLEARED)]);
+    assert_eq!(w.start_next(c).map(|c| c.kind), Some(JUMP_TO_LOCATION));
+    assert!(w.get(c).unwrap().commands.is_empty());
+    // Overridden with 2 on a wait: hard, the jump under way cleared.
+    let w5 = wait(&mut w, 5.0);
+    wr_add(&mut w, c, &w5, 2);
+    assert_eq!(completions(&mut w), [(JUMP_TO_LOCATION, CLEARED)]);
+    // A static command under way stays through a hard clear.
+    w.start_next(c);
+    w.get_mut(c).unwrap().current.as_mut().unwrap().is_static = true;
+    wr_add(&mut w, c, &jump, -1);
+    assert!(completions(&mut w).is_empty());
+    assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(WAIT));
+}
+
+#[test]
+fn the_add_behaviour_of_the_same_kind_and_with_no_tables() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // Use Ability: AddBehavior 2, but AddBehaviorSelf 1 behind one of its own kind.
+    w.add_command(
+        c,
+        CommandData {
+            kind: USE_ABILITY,
+            ..CommandData::default()
+        },
+    );
+    w.start_next(c);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Tables);
+    assert_eq!(f.add_behaviour(c, USE_ABILITY, -1), 1);
+    assert_eq!(f.add_behaviour(c, JUMP_TO_LOCATION, -1), 2);
+    assert_eq!(f.add_behaviour(c, JUMP_TO_LOCATION, 0), 0);
+    f.data = None;
+    assert_eq!(f.add_behaviour(c, JUMP_TO_LOCATION, -1), 0);
+    // With no tables a jump is appended, nothing cleared.
+    let here = call(&mut w, c, 457, &[O(c)]).remove(0);
+    let jump = call(&mut w, c, 581, &[here]).remove(0);
+    call(&mut w, c, 533, &[O(c), jump, I(0), I(0), I(-1)]);
+    let o = w.get(c).unwrap();
+    assert_eq!(
+        (o.current.as_ref().map(|c| c.kind), o.commands.len()),
+        (Some(USE_ABILITY), 1)
+    );
+}
+
+/// The player's order (QueuePlayerCommand 0x0073D060) takes commands.gda's add behaviour: the Wait
+/// AI_SetPartyAllowedToAttack (ai_main_h_2.nss:3357-3378) gives an idle controlled creature is hard-cleared by a
+/// Use Ability (AddBehavior 2), which goes on at once; behind another ability (AddBehaviorSelf 1) the soft clear
+/// leaves the ability under way and the order waits behind it. Each raises PLAYER_COMMAND_ADDED.
+#[test]
+fn the_players_order_clears_the_ais_wait() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // The AI's Wait(AI_DO_NOTHING_DELAY_QUICK), under way.
+    w.add_command(
+        c,
+        CommandData {
+            kind: WAIT,
+            floats: vec![1.0],
+            ..CommandData::default()
+        },
+    );
+    w.start_next(c);
+    let ability = |n| CommandData {
+        kind: USE_ABILITY,
+        ints: vec![n],
+        ..CommandData::default()
+    };
+    let due = |w: &mut World| {
+        std::iter::from_fn(|| w.next_due())
+            .map(|q| (q.event.kind, q.event.ints))
+            .collect::<Vec<_>>()
+    };
+    assert!(queue_player_command(&mut w, c, ability(10000)));
+    // The order's event first, as QueueCommand raises it before its clear; the Wait cleared.
+    assert_eq!(
+        due(&mut w),
+        [
+            (PLAYER_COMMAND_ADDED, vec![USE_ABILITY]),
+            (COMMAND_COMPLETE, vec![WAIT, CLEARED, 0])
+        ]
+    );
+    let o = w.get(c).unwrap();
+    assert!(o.current.is_none());
+    let order = o.commands.front().unwrap();
+    assert!(order.kind == USE_ABILITY && order.flag(FLAG_PLAYER));
+    assert_eq!(w.start_next(c).map(|c| c.ints[0]), Some(10000));
+    // Behind one of its own kind: the ability under way goes on, the second queued.
+    assert!(queue_player_command(&mut w, c, ability(10001)));
+    let o = w.get(c).unwrap();
+    assert_eq!(o.current.as_ref().map(|c| c.ints[0]), Some(10000));
+    assert_eq!(o.commands.iter().map(|c| c.ints[0]).collect::<Vec<_>>(), [10001]);
+    assert_eq!(due(&mut w), [(PLAYER_COMMAND_ADDED, vec![USE_ABILITY])]);
+    assert!(!queue_player_command(&mut w, 9999, ability(1)));
+}
+
+/// Each step of a PlayAnimation until it ends: (the animation asked, its seconds) of each
+/// run, the status it ended with and the animation asked on its last step.
+fn steps(ints: [i32; 4], length: &dyn Fn(i32) -> f32) -> (Vec<(Option<i32>, f32)>, i32, Option<i32>) {
+    let mut p = PlayingAnimation::new(&CommandData {
+        kind: PLAY_ANIMATION,
+        ints: ints.to_vec(),
+        ..CommandData::default()
+    });
+    let mut runs = Vec::new();
+    loop {
+        match p.step(&Tables, length) {
+            AnimationStep::Run { play, seconds } => runs.push((play, seconds)),
+            AnimationStep::End { status, play } => return (runs, status, play),
+        }
+        assert!(runs.len() < 10);
+    }
+}
+
+#[test]
+fn play_animation_steps_as_its_sub_action() {
+    let length = |a: i32| match a {
+        650 => 1.5,
+        652 => 2.0,
+        654 | 640 => 1.0,
+        660 => 3.0,
+        _ => 0.0,
+    };
+    // Lily's prayer, 650 with nLoops -1 and bPlayNext: the enter clip, its loop, then ended
+    // with COMMAND_LOOPING on the next step, the loop left playing.
+    assert_eq!(
+        steps([650, -1, 1, 1], &length),
+        (vec![(Some(650), 1.5), (Some(652), 0.0)], LOOPING, None)
+    );
+    // A loop with nLoops -1: played and ended with 2 on its first step.
+    assert_eq!(steps([660, -1, 0, 1], &length), (vec![], LOOPING, Some(660)));
+    // nLoops 0 on a loop: 1 at once; 2 loops: twice its length.
+    assert_eq!(steps([660, 0, 0, 1], &length), (vec![], SUCCESSFUL, Some(660)));
+    assert_eq!(
+        steps([660, 2, 0, 1], &length),
+        (vec![(Some(660), 6.0)], SUCCESSFUL, None)
+    );
+    // A one-shot, nLoops not read.
+    assert_eq!(
+        steps([640, 5, 0, 1], &length),
+        (vec![(Some(640), 1.0)], SUCCESSFUL, None)
+    );
+    // With bPlayNext and 1 loop: enter, the loop once, its exit, then 1.
+    assert_eq!(
+        steps([650, 1, 1, 1], &length),
+        (
+            vec![(Some(650), 1.5), (Some(652), 2.0), (Some(654), 1.0)],
+            SUCCESSFUL,
+            None
+        )
+    );
+    // An animation 0, or one with no row: -3 at once.
+    assert_eq!(steps([0, 1, 0, 1], &length), (vec![], INVALID_DATA, None));
+    assert_eq!(steps([999, 1, 0, 1], &length), (vec![], INVALID_DATA, None));
+    // One the creature lacks (length 0): ended on its first step, 1, or 2 for a loop with
+    // nLoops below 0; with bPlayNext its TransitionTo taken up.
+    let none = |_: i32| 0.0;
+    assert_eq!(steps([640, 1, 0, 1], &none), (vec![], SUCCESSFUL, Some(640)));
+    assert_eq!(steps([660, -1, 0, 1], &none), (vec![], LOOPING, Some(660)));
+    assert_eq!(steps([650, -1, 1, 1], &none), (vec![(Some(652), 0.0)], LOOPING, None));
+    // The quirk: a one-shot with bPlayNext and no TransitionTo plays, then -3.
+    assert_eq!(
+        steps([640, 1, 1, 1], &length),
+        (vec![(Some(640), 1.0), (None, 0.0)], INVALID_DATA, None)
+    );
+}
+
+/// A saved game's load puts the commands back as a queue with new ids, none begun: the host's first step takes the
+/// front, the command that was under way.
+#[test]
+fn restored_commands_are_a_queue_with_new_ids() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = |seconds: f32| CommandData {
+        kind: WAIT,
+        floats: vec![seconds],
+        id: 999,
+        ..CommandData::default()
+    };
+    w.add_command(c, wait(9.0));
+    // Of a save with no sub-actions (Paragon's own): the one under way begins again at the front.
+    assert!(w.restore_commands(c, Some(wait(0.5)), vec![wait(1.0), wait(2.0)], None));
+    assert_eq!(w.get(c).unwrap().commands.len(), 3);
+    assert!(w.restore_commands(c, None, vec![wait(1.0), wait(2.0)], None));
+    let o = w.get(c).unwrap();
+    assert!(o.current.is_none());
+    let ids: Vec<u64> = o.commands.iter().map(|q| q.id).collect();
+    assert_eq!(o.commands.iter().map(|q| q.floats[0]).collect::<Vec<_>>(), [1.0, 2.0]);
+    assert!(ids.iter().all(|&i| i != 999 && i != 0) && ids[0] != ids[1]);
+    let first = w.start_next(c).cloned().expect("the front begins");
+    assert_eq!(first.floats, [1.0]);
+    assert_eq!(w.get(c).unwrap().commands.len(), 1);
+    assert!(!w.restore_commands(OBJECT_INVALID, None, Vec::new(), None));
+}
+
+/// A save of the original: the command under way comes back as current with its sub-actions, not in the queue, for
+/// the host to resume.
+#[test]
+fn a_restored_command_under_way_resumes_with_its_sub_actions() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = |seconds: f32| CommandData {
+        kind: WAIT,
+        floats: vec![seconds],
+        ..CommandData::default()
+    };
+    let sub = Subaction {
+        kind: SUBACTION_WAIT,
+        elapsed_ms: 400,
+        length_ms: 1000,
+        ..Subaction::default()
+    };
+    assert!(w.restore_commands(c, Some(wait(1.0)), vec![wait(2.0)], Some(vec![sub.clone()])));
+    let o = w.get(c).unwrap();
+    assert_eq!(o.current.as_ref().map(|q| q.floats[0]), Some(1.0));
+    assert_eq!(o.commands.len(), 1);
+    assert_eq!(o.resumed, Some(vec![sub]));
+    assert_ne!(o.current.as_ref().unwrap().id, o.commands[0].id);
+    // The host's step takes the current command as it is, not the queue's front.
+    assert_eq!(w.start_next(c).map(|q| q.floats[0]), Some(1.0));
+    assert_eq!(w.get(c).unwrap().commands.len(), 1);
+    // No command under way: nothing to resume.
+    assert!(w.restore_commands(c, None, Vec::new(), Some(vec![Subaction::default()])));
+    assert!(w.get(c).unwrap().resumed.is_none());
+}

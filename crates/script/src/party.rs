@@ -3,10 +3,13 @@
 //! heartbeat. The party is the hero and the followers whose state is active; a follower's state,
 //! sub-state and approval are kept on it (its `state`), who the player controls in the world.
 
+pub(crate) mod flee;
+pub(crate) mod follow;
+
 use crate::commands::Location;
-use crate::functions::Functions;
-use crate::machine::Machine;
-use crate::value::{OBJECT_INVALID, Value};
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::value::{OBJECT_INVALID, Value};
 use crate::world::{ObjectType, World};
 
 /// script.ldf's `FOLLOWER_STATE_ACTIVE`, `_AVAILABLE` and `_LOCKEDACTIVE`.
@@ -44,9 +47,9 @@ pub struct PartyData {
     /// dev/PARTY.md, "The run/walk toggle ..." 4d425e0; savegame.rs and capture.rs carry it).
     pub run: bool,
     /// #34: the follow's clock and sides (follow.rs).
-    pub follow: crate::follow::FollowState,
+    pub follow: crate::party::follow::FollowState,
     /// #34: how the creatures walking a path move, the host's to give each frame (follow.rs).
-    pub motion: std::collections::HashMap<u32, crate::follow::Motion>,
+    pub motion: std::collections::HashMap<u32, crate::party::follow::Motion>,
 }
 
 impl Default for PartyData {
@@ -89,7 +92,7 @@ fn renew_follower_entry(world: &mut World, o: u32) {
         for key in ["follow_party_leader", "follower_substate", "follower_locked"] {
             c.state.remove(key);
         }
-        crate::combat::fresh_tactics(&mut c.creature);
+        crate::combat::tactics::fresh_tactics(&mut c.creature);
     }
 }
 
@@ -475,12 +478,12 @@ pub fn select(world: &mut World, o: u32, add: bool) -> bool {
         return true;
     }
     if set_selection(world, o) {
-        let mut event = crate::events::EventData::new(ON_SELECT);
+        let mut event = crate::vm::events::EventData::new(ON_SELECT);
         event.creator = o;
         event.target = o;
         event.objects = vec![o, o];
         let at = world.now;
-        world.queue(crate::events::Queued {
+        world.queue(crate::vm::events::Queued {
             at,
             event,
             script: None,
@@ -660,12 +663,12 @@ pub const GIFT_ITEM: i32 = 82;
 /// check of the item or the follower: the follower's `rules_core` reckons the approval and the module's handler moves
 /// the item (approval_h's Approval_HandleGift, sp_module_item_acq). Queued for now.
 pub fn gift_item(world: &mut World, follower: u32, item: u32) {
-    let mut event = crate::events::EventData::new(GIFT_ITEM);
+    let mut event = crate::vm::events::EventData::new(GIFT_ITEM);
     event.creator = world.hero();
     event.target = follower;
     event.objects.push(item);
     let at = world.now;
-    world.queue(crate::events::Queued {
+    world.queue(crate::vm::events::Queued {
         at,
         event,
         script: None,
@@ -690,14 +693,14 @@ impl Functions<'_> {
     /// to what the party is hostile to: left in GROUP_FRIENDLY, wolves (group 4, hostile to
     /// GROUP_PC only) were no enemies of his and his AI only waited (#68).
     fn join_party_group(&mut self, o: u32) {
-        let old = crate::perception::group(self.world, o);
+        let old = crate::combat::perception::group(self.world, o);
         if old == PARTY_GROUP {
             return;
         }
         if let Some(c) = self.world.get_mut(o) {
             c.state.insert("group", PARTY_GROUP);
         }
-        crate::perception::group_changed(self.world, o, old);
+        crate::combat::perception::group_changed(self.world, o, old);
     }
 
     /// SetFollowerState (706, 0x0065E6E0 to the switch 0x0063B9A0, DAOLib dev/PARTY.md): INVALID
@@ -1058,7 +1061,7 @@ impl Functions<'_> {
                 // (the script machine has no grid).
                 let o = m.pop_object()?;
                 let leader = controlled(self.world);
-                let spot = crate::follow::would_be_location(self.world, o, leader);
+                let spot = crate::party::follow::would_be_location(self.world, o, leader);
                 let l = match (self.world.get(leader), spot) {
                     (Some(l), Some(spot)) => Location {
                         area: l.area,
@@ -1541,19 +1544,19 @@ mod tests {
         w.set_hostile(0, 4, true);
         call(&mut w, hero, 706, &[O(alistair), I(AVAILABLE)]);
         call(&mut w, hero, 470, &[O(alistair), I(2)]);
-        assert!(!w.hostile(crate::perception::group(&w, alistair), 4));
+        assert!(!w.hostile(crate::combat::perception::group(&w, alistair), 4));
         call(&mut w, hero, 706, &[O(alistair), I(ACTIVE)]);
-        assert_eq!(crate::perception::group(&w, alistair), 0);
-        assert!(w.hostile(crate::perception::group(&w, alistair), 4));
+        assert_eq!(crate::combat::perception::group(&w, alistair), 0);
+        assert!(w.hostile(crate::combat::perception::group(&w, alistair), 4));
         // Already a member: a script's SetGroupId stands through ACTIVE again (the join skips a
         // creature already in the party's lists).
         call(&mut w, hero, 470, &[O(alistair), I(5)]);
         call(&mut w, hero, 706, &[O(alistair), I(ACTIVE)]);
-        assert_eq!(crate::perception::group(&w, alistair), 5);
+        assert_eq!(crate::combat::perception::group(&w, alistair), 5);
         // Out of the party again, the scripts' own group (FRIENDLY) is theirs to set.
         call(&mut w, hero, 470, &[O(alistair), I(2)]);
         call(&mut w, hero, 706, &[O(alistair), I(UNAVAILABLE)]);
-        assert_eq!(crate::perception::group(&w, alistair), 2);
+        assert_eq!(crate::combat::perception::group(&w, alistair), 2);
     }
 
     #[test]
@@ -1741,17 +1744,20 @@ mod tests {
         call(&mut w, hero, 706, &[O(b), I(ACTIVE)]);
         // The hero at the origin facing +y: a in slot 0, b in slot 1, behind and to each side.
         let near = |p: [f32; 3], q: [f32; 3]| (0..3).all(|i| (p[i] - q[i]).abs() < 1e-4);
-        let spot = crate::follow::would_be_location(&w, a, hero).unwrap();
+        let spot = crate::party::follow::would_be_location(&w, a, hero).unwrap();
         assert!(near(spot, [-1.5, -1.0, 0.0]), "{spot:?}");
-        let spot = crate::follow::would_be_location(&w, b, hero).unwrap();
+        let spot = crate::party::follow::would_be_location(&w, b, hero).unwrap();
         assert!(near(spot, [1.5, -1.0, 0.0]), "{spot:?}");
         // One in neither list: count - 2 (the exe's count), here slot 1.
         let stranger = w.add(ObjectType::Creature, "s", "", area, [0.0; 3]);
-        let spot = crate::follow::would_be_location(&w, stranger, hero).unwrap();
+        let spot = crate::party::follow::would_be_location(&w, stranger, hero).unwrap();
         assert!(near(spot, [1.5, -1.0, 0.0]), "{spot:?}");
         // The controlled creature itself: past the table, the leader's own place.
         w.get_mut(hero).unwrap().position = [3.0, 4.0, 0.0];
-        assert_eq!(crate::follow::would_be_location(&w, hero, hero), Some([3.0, 4.0, 0.0]));
+        assert_eq!(
+            crate::party::follow::would_be_location(&w, hero, hero),
+            Some([3.0, 4.0, 0.0])
+        );
     }
 
     #[test]

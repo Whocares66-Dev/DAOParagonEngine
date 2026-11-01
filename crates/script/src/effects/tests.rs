@@ -1,0 +1,1666 @@
+//! Tests of effects: their script functions, applying and removing them, their animations, death and projectiles.
+
+use super::animation::{TYPE_PARALYZE, animation_priority, update_execute_effect};
+use super::apply::{ALL_ATTRIBUTES, EVENT_APPLY, EVENT_REMOVE};
+use super::death::{SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH, death_shown, play_death};
+use super::functions::null_effect;
+use std::sync::Arc;
+
+use super::*;
+use crate::commands::EXECUTE_EFFECT;
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::machine::{Op, Script};
+use crate::vm::value::{Engine, OBJECT_INVALID, Value};
+use crate::world::{EngineData, ObjectType, World};
+
+/// Runs a script for a caller and returns what it left on the stack.
+fn run(world: &mut World, caller: u32, ops: Vec<Op>) -> Vec<Value> {
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    machine.run(&script, &mut Functions::new(world)).unwrap();
+    machine.stack().to_vec()
+}
+
+fn effect(world: &World, v: &Value) -> EffectData {
+    match v {
+        Value::Engine(Engine { kind: EFFECT, id }) => match world.engine(*id) {
+            Some(EngineData::Effect(e)) => e.clone(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The row an effect shows (0x0079FC10): engine int 2, valid and above 0, of a visual effect, a scripted type, or
+/// type 5 or 8; none of another native type's.
+#[test]
+fn an_effects_visual_is_its_engine_int_2() {
+    const TYPE_DOT: i32 = 1017;
+    const TYPE_CONECASTING: i32 = 1030;
+    let with = |kind: i32, row: i32| EffectData {
+        kind,
+        engine: EngineArguments {
+            ints: vec![0, 0, row],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // _EffectDOT's fire crust, EffectConeCasting's cone, a visual effect's row.
+    assert_eq!(with(TYPE_DOT, 10).visual_row(), Some(10));
+    assert_eq!(with(TYPE_CONECASTING, 90139).visual_row(), Some(90139));
+    assert_eq!(with(TYPE_VISUAL_EFFECT, 3006).visual_row(), Some(3006));
+    // Below the detail level's cut (no SetEffectEngineInteger), invalid, or a native type's: none.
+    assert_eq!(with(TYPE_DOT, 0).visual_row(), None);
+    assert_eq!(
+        EffectData {
+            kind: TYPE_DOT,
+            ..Default::default()
+        }
+        .visual_row(),
+        None
+    );
+    assert_eq!(
+        EffectData {
+            invalid: true,
+            ..with(TYPE_DOT, 10)
+        }
+        .visual_row(),
+        None
+    );
+    assert_eq!(with(2, 10).visual_row(), None);
+    // A death's (type 7: its handler raises APPLY_EFFECT, 0x007A1371) with an engine int 2 shows it.
+    assert_eq!(with(TYPE_DEATH, 10).visual_row(), Some(10));
+    // A movement rate's (type 9: spell_cone's SLOW_VFX) never reaches 0x0079FC10.
+    assert_eq!(with(9, 90163).visual_row(), None);
+    // Paralysis' handler (type 8) and type 5's draw theirs too.
+    assert_eq!(with(8, 90162).visual_row(), Some(90162));
+    assert_eq!(with(5, 10).visual_row(), Some(10));
+}
+
+/// GetGraphicsDetailLevel (851) answers the host's option, 3 until it sets one; _EffectDOT gives its crust above 0.
+#[test]
+fn the_graphics_detail_level_is_the_options() {
+    let mut world = World::default();
+    let me = world.module();
+    assert_eq!(
+        run(&mut world, me, vec![Op::Action { command: 851, args: 0 }, Op::Retn]),
+        [Value::Int(3)]
+    );
+    world.interface.graphics_detail_level = 0;
+    assert_eq!(
+        run(&mut world, me, vec![Op::Action { command: 851, args: 0 }, Op::Retn]),
+        [Value::Int(0)]
+    );
+}
+
+#[test]
+fn visual_effects_kept_handed_over_and_taken_at_death() {
+    let mut world = World::default();
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    // creature_core's ApplyEffectVisualEffect(self, self, 3006, EFFECT_DURATION_TYPE_INNATE,
+    // 0.0), then an impact's ApplyEffectVisualEffect(self, self, 1514, INSTANT, 0.0, 200254).
+    let call = |vfx: i32, duration_type: i32, ability: i32| {
+        vec![
+            Op::Const(Value::Int(ability)),
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Int(duration_type)),
+            Op::Const(Value::Int(vfx)),
+            Op::Const(Value::Object(c)),
+            Op::Const(Value::Object(c)),
+            Op::Action { command: 635, args: 6 },
+        ]
+    };
+    let mut ops = call(3006, DURATION_INNATE, 0);
+    ops.extend(call(1514, DURATION_INSTANT, 200_254));
+    ops.push(Op::Retn);
+    run(&mut world, c, ops);
+    let kept: Vec<_> = world
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .map(|e| (e.kind, e.ints.clone()))
+        .collect();
+    assert_eq!(kept, [(TYPE_VISUAL_EFFECT, vec![3006])]);
+    assert_eq!(world.instant_visuals.len(), 1);
+    assert_eq!(world.instant_visuals[0].1.ints, [1514]);
+    assert_eq!(world.instant_visuals[0].1.ability, 200_254);
+
+    // Death takes the crust, and it is not put back on the corpse.
+    Functions::new(&mut world).apply_death_natively(c, c);
+    assert!(world.get(c).unwrap().effects.is_empty());
+    let mut again = call(3006, DURATION_INNATE, 0);
+    again.push(Op::Retn);
+    run(&mut world, c, again);
+    assert!(world.get(c).unwrap().effects.is_empty());
+}
+
+#[test]
+fn engine_constructors_fill_the_scripts_fields() {
+    let mut world = World::default();
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    let weapon = world.add(ObjectType::Item, "w", "w", world.module(), [0.0; 3]);
+    // EffectDamage(12.5, 3, 4, 5); EffectImpact(7.0, weapon, 8, 9, 2);
+    // EffectAreaOfEffect(11, R"aoe_test", 0); EffectModifyPropertyHostile(5, 1.0, 0, 2.0, 6, 3.0).
+    let stack = run(
+        &mut world,
+        c,
+        vec![
+            Op::Const(Value::Int(5)),
+            Op::Const(Value::Int(4)),
+            Op::Const(Value::Int(3)),
+            Op::Const(Value::Float(12.5)),
+            Op::Action { command: 833, args: 4 },
+            Op::Const(Value::Int(2)),
+            Op::Const(Value::Int(9)),
+            Op::Const(Value::Int(8)),
+            Op::Const(Value::Object(weapon)),
+            Op::Const(Value::Float(7.0)),
+            Op::Action { command: 834, args: 5 },
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Resource(Arc::from("aoe_test"))),
+            Op::Const(Value::Int(11)),
+            Op::Action { command: 634, args: 3 },
+            Op::Const(Value::Float(3.0)),
+            Op::Const(Value::Int(6)),
+            Op::Const(Value::Float(2.0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Float(1.0)),
+            Op::Const(Value::Int(5)),
+            Op::Action { command: 847, args: 6 },
+            Op::Retn,
+        ],
+    );
+    let damage = effect(&world, &stack[0]);
+    assert_eq!((damage.kind, damage.creator), (TYPE_DAMAGE, c));
+    assert_eq!(
+        (damage.floats.as_slice(), damage.ints.as_slice()),
+        (&[12.5][..], &[3, 4, 5][..])
+    );
+    let impact = effect(&world, &stack[1]);
+    assert_eq!(impact.kind, TYPE_IMPACT);
+    assert_eq!(
+        (
+            impact.floats.as_slice(),
+            impact.objects.as_slice(),
+            impact.ints.as_slice()
+        ),
+        (&[7.0][..], &[weapon][..], &[8, 9, 2][..])
+    );
+    let aoe = effect(&world, &stack[2]);
+    assert_eq!((aoe.kind, aoe.ints.as_slice()), (TYPE_AOE, &[11][..]));
+    assert_eq!(aoe.strings, ["aoe_test"]);
+    // The second pair's property is 0: it and the third are not taken.
+    let hostile = effect(&world, &stack[3]);
+    assert_eq!(hostile.kind, TYPE_DECREASE_PROPERTY);
+    assert_eq!(
+        (hostile.ints.as_slice(), hostile.floats.as_slice()),
+        (&[5][..], &[1.0][..])
+    );
+}
+
+#[test]
+fn modify_property_applied_and_removed() {
+    let mut world = World::default();
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    world.get_mut(c).unwrap().properties.insert((5, VALUE_BASE), 10.0);
+    // e = EffectModifyProperty(5, 2.0, -1000, 1.5, 0, 0.0); ApplyEffectModifyProperty(e).
+    let stack = run(
+        &mut world,
+        c,
+        vec![
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Float(1.5)),
+            Op::Const(Value::Int(-1000)),
+            Op::Const(Value::Float(2.0)),
+            Op::Const(Value::Int(5)),
+            Op::Action { command: 835, args: 6 },
+            Op::CpTopSp { offset: -4, size: 4 },
+            Op::Action { command: 854, args: 1 },
+            Op::Retn,
+        ],
+    );
+    // -1000 is above 0 for none: the constructor keeps the first pair alone, as the exe does.
+    assert_eq!(effect(&world, &stack[0]).ints, [5]);
+    let o = world.get(c).unwrap();
+    let total = crate::combat::property(o, 5, VALUE_TOTAL);
+    assert_eq!((o.properties[&(5, VALUE_MODIFIER)], total), (2.0, 12.0));
+    // Applying the attributes' change by hand: every attribute's modifier moves.
+    let mut all = effect(&world, &stack[0]);
+    all.ints.push(ALL_ATTRIBUTES);
+    all.floats.push(1.5);
+    let all = Value::Engine(Engine {
+        kind: EFFECT,
+        id: world.keep(EngineData::Effect(all)),
+    });
+    run(
+        &mut world,
+        c,
+        vec![Op::Const(all.clone()), Op::Action { command: 854, args: 1 }, Op::Retn],
+    );
+    let p = &world.get(c).unwrap().properties;
+    assert_eq!(
+        (
+            p[&(5, VALUE_MODIFIER)],
+            p[&(1, VALUE_MODIFIER)],
+            p[&(6, VALUE_MODIFIER)]
+        ),
+        (5.5, 1.5, 1.5)
+    );
+    // And removed, both: back where they were.
+    run(
+        &mut world,
+        c,
+        vec![
+            Op::Const(all),
+            Op::Action { command: 855, args: 1 },
+            Op::Const(stack[0].clone()),
+            Op::Action { command: 855, args: 1 },
+            Op::Retn,
+        ],
+    );
+    let o = world.get(c).unwrap();
+    let p = &o.properties;
+    assert_eq!(
+        (
+            p[&(5, VALUE_MODIFIER)],
+            crate::combat::property(o, 5, VALUE_TOTAL),
+            p[&(1, VALUE_MODIFIER)]
+        ),
+        (0.0, 10.0, 0.0)
+    );
+}
+
+#[test]
+fn applied_on_the_party() {
+    let mut world = World::default();
+    let hero = world.hero();
+    // Engine_ApplyEffectOnParty(EFFECT_DURATION_TYPE_PERMANENT, Effect(1013), 0.0, OBJECT_SELF,
+    // 0, FALSE), by a creature not in the party.
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    run(
+        &mut world,
+        c,
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Object(0)),
+            Op::Const(Value::Float(0.0)),
+            Op::Const(Value::Int(1013)),
+            Op::Action { command: 19, args: 1 },
+            Op::Const(Value::Int(3)),
+            Op::Action { command: 148, args: 6 },
+            Op::Retn,
+        ],
+    );
+    let on = &world.get(hero).unwrap().effects;
+    assert_eq!((on.len(), on[0].kind, on[0].creator, on[0].id), (1, 1013, c, 1));
+    assert!(world.get(c).unwrap().effects.is_empty());
+}
+
+use crate::combat::tests::call;
+use Value::{Float as F, Int as I, Object as O};
+
+fn effect_on(world: &World, o: u32) -> Vec<EffectData> {
+    world.get(o).unwrap().effects.clone()
+}
+
+#[test]
+fn every_active_member_one_id_the_creator_left_out() {
+    let mut w = World::default();
+    let hero = w.hero();
+    let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+    let pooled = w.add(ObjectType::Creature, "p", "", w.module(), [0.0; 3]);
+    call(&mut w, hero, 706, &[O(a), I(1)]);
+    call(&mut w, hero, 706, &[O(pooled), I(2)]);
+    let e = call(&mut w, hero, 19, &[I(1013)]).remove(0);
+    // Duration type 0 is made PERMANENT (Prepare); the hero, the creator, left out.
+    call(&mut w, hero, 148, &[I(0), e.clone(), F(9.0), O(hero), I(7), I(1)]);
+    assert!(effect_on(&w, hero).is_empty() && effect_on(&w, pooled).is_empty());
+    let on = effect_on(&w, a);
+    assert_eq!((on[0].duration_type, on[0].duration, on[0].ability), (3, 0.0, 7));
+    // Not left out: the hero too, the same id.
+    call(&mut w, hero, 148, &[I(2), e, F(9.0), O(hero), I(7), I(0)]);
+    let (h, a2) = (effect_on(&w, hero), effect_on(&w, a));
+    assert_eq!((h[0].id, a2[1].id, h[0].duration), (a2[0].id, h[0].id, 9.0));
+}
+
+#[test]
+fn ids_validity_and_the_engines_arguments() {
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "", w.module(), [0.0; 3]);
+    let e = call(&mut w, c, 19, &[I(1013)]).remove(0);
+    let e2 = call(&mut w, c, 19, &[I(1013)]).remove(0);
+    let none = call(&mut w, c, 19, &[I(0)]).remove(0);
+    assert_eq!(call(&mut w, c, 614, std::slice::from_ref(&e)), [I(1)]);
+    assert_eq!(call(&mut w, c, 614, &[e2]), [I(2)]);
+    assert_eq!(call(&mut w, c, 614, std::slice::from_ref(&none)), [I(0)]);
+    assert_eq!(call(&mut w, c, 595, &[none]), [I(0)]);
+    assert_eq!(call(&mut w, c, 595, std::slice::from_ref(&e)), [I(1)]);
+    // The engine's int 2 apart from the script's; a copy keeps the id.
+    let e = call(&mut w, c, 684, &[e, I(2), I(5)]).remove(0);
+    let e = call(&mut w, c, 655, &[e, I(2), I(9)]).remove(0);
+    let d = effect(&w, &e);
+    assert_eq!(
+        (d.id, d.ints.as_slice(), d.engine.ints.as_slice()),
+        (1, &[0, 0, 5][..], &[0, 0, 9][..])
+    );
+    assert_eq!(call(&mut w, c, 683, &[e.clone(), I(2)]), [I(5)]);
+    // Index -1 empties the list, the write lost; -2 changes nothing.
+    let e = call(&mut w, c, 684, &[e, I(-2), I(1)]).remove(0);
+    assert_eq!(effect(&w, &e).ints, [0, 0, 5]);
+    let e = call(&mut w, c, 684, &[e, I(-1), I(1)]).remove(0);
+    assert!(effect(&w, &e).ints.is_empty());
+    // A vector is three floats on the stack, one argument.
+    let mut ops = [F(1.0), F(2.0), F(3.0), I(1), e].map(Op::Const).to_vec();
+    ops.extend([Op::Action { command: 727, args: 3 }, Op::Retn]);
+    let e = run(&mut w, c, ops).remove(0);
+    assert_eq!(effect(&w, &e).engine.vectors, [[0.0; 3], [1.0, 2.0, 3.0]]);
+    // Marked invalid (as a removal marks it): not valid, not seen by GetHasEffects nor
+    // GetEffectsFlags.
+    let mut d = effect(&w, &e);
+    d.invalid = true;
+    d.flags = 4;
+    d.ability = 3;
+    let id = w.keep(EngineData::Effect(d.clone()));
+    let invalid = Value::Engine(Engine { kind: EFFECT, id });
+    assert_eq!(call(&mut w, c, 595, &[invalid]), [I(0)]);
+    w.get_mut(c).unwrap().effects.push(d.clone());
+    assert_eq!(call(&mut w, c, 177, &[O(c), I(0), I(-1)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 192, &[O(c)]), [I(0)]);
+    d.invalid = false;
+    w.get_mut(c).unwrap().effects = vec![d];
+    assert_eq!(call(&mut w, c, 177, &[O(c), I(0), I(-1)]), [I(1)]);
+    assert_eq!(call(&mut w, c, 177, &[O(c), I(0), I(4)]), [I(0)]);
+    assert_eq!(call(&mut w, c, 192, &[O(c)]), [I(4)]);
+    // EffectImpact's creator: OBJECT_SELF where it is an object.
+    let args = [F(1.0), O(OBJECT_INVALID), I(0), I(0), I(0)];
+    let e = call(&mut w, 0x7777, 834, &args).remove(0);
+    assert_eq!(effect(&w, &e).creator, OBJECT_INVALID);
+    let e = call(&mut w, c, 834, &args).remove(0);
+    assert_eq!(effect(&w, &e).creator, c);
+}
+
+fn held(kind: i32, duration_type: i32, ability: i32, creator: u32, id: i32) -> EffectData {
+    EffectData {
+        id,
+        kind,
+        duration_type,
+        ability,
+        creator,
+        ..EffectData::default()
+    }
+}
+
+#[test]
+fn removals_leave_equipped_innate_death_and_as_asked() {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+    let far = w.add(ObjectType::Creature, "f", "", elsewhere, [0.0; 3]);
+    let kinds = |w: &World, o: u32| effect_on(w, o).iter().map(|e| e.id).collect::<Vec<_>>();
+    let all = |c: u32| {
+        vec![
+            held(1013, 3, 0, c, 1),
+            held(1013, 4, 0, c, 2),
+            held(1013, 5, 0, c, 3),
+            held(1013, 6, 0, c, 4),
+            held(1013, 2, 500_050, c, 5),
+            held(1013, 3, -5, c, 6),
+        ]
+    };
+    w.get_mut(c).unwrap().effects = all(c);
+    // RemoveAllEffects, injuries kept.
+    call(&mut w, c, 594, &[O(c), I(1), I(0)]);
+    assert_eq!(kinds(&w, c), [2, 3, 4, 5]);
+    call(&mut w, c, 594, &[O(c), I(0), I(0)]);
+    assert_eq!(kinds(&w, c), [2, 3, 4]);
+    // RemoveEffectsByParameters: a negative ability is any.
+    w.get_mut(c).unwrap().effects = all(c);
+    call(&mut w, c, 593, &[O(c), I(0), I(-5), O(OBJECT_INVALID)]);
+    assert_eq!(kinds(&w, c), [2, 3, 4]);
+    // RemoveEffectsByCreator: a negative ability is a filter; only in the creator's area.
+    w.get_mut(c).unwrap().effects = all(c);
+    w.get_mut(far).unwrap().effects = all(c);
+    call(&mut w, c, 139, &[O(c), I(-5)]);
+    assert_eq!(kinds(&w, c), [1, 2, 3, 4, 5]);
+    call(&mut w, c, 139, &[O(c), I(0)]);
+    assert_eq!(kinds(&w, c), [2, 3, 4]);
+    assert_eq!(kinds(&w, far).len(), 6);
+}
+
+#[test]
+fn at_a_location_on_its_area() {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+    let far = w.add(ObjectType::Creature, "f", "", elsewhere, [0.0; 3]);
+    let e = call(&mut w, c, 19, &[I(1013)]).remove(0);
+    let at = |w: &mut World| {
+        let l = crate::commands::Location {
+            area,
+            position: [1.0, 2.0, 3.0],
+            facing: 90.0,
+            orientation: None,
+        };
+        Functions::new(w).keep_location(l)
+    };
+    // A creator in another area: dropped.
+    let l = at(&mut w);
+    call(&mut w, c, 596, &[I(3), e.clone(), l, F(0.0), O(far), I(0)]);
+    assert!(effect_on(&w, area).is_empty());
+    // None: the area is the creator.
+    let l = at(&mut w);
+    call(&mut w, c, 596, &[I(3), e.clone(), l, F(0.0), O(OBJECT_INVALID), I(4)]);
+    let on = effect_on(&w, area);
+    assert_eq!((on[0].creator, on[0].ability), (area, 4));
+    assert_eq!(on[0].vectors, [[1.0, 2.0, 3.0], [90.0, 0.0, 0.0]]);
+}
+
+#[test]
+fn a_visual_effect_on_any_object() {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+    let wp = w.add(ObjectType::Waypoint, "wp", "", area, [4.0, 5.0, 0.0]);
+    // On a waypoint (no Prepare: duration type 258's low byte, 2).
+    call(&mut w, c, 635, &[O(c), O(wp), I(77), I(258), F(3.0), I(9)]);
+    let on = effect_on(&w, wp);
+    assert_eq!(
+        (on[0].kind, on[0].duration_type, on[0].ints.as_slice()),
+        (4, 2, &[77][..])
+    );
+    assert_eq!(
+        (on[0].objects.as_slice(), on[0].engine.ints.get(2)),
+        (&[wp][..], Some(&77))
+    );
+    // Not on an area.
+    call(&mut w, c, 635, &[O(c), O(area), I(77), I(3), F(0.0), I(0)]);
+    assert!(effect_on(&w, area).is_empty());
+    // An innate one refused on a creature whose death effect is in place.
+    w.get_mut(c).unwrap().effects.push(held(7, 6, 0, c, 99));
+    call(&mut w, c, 635, &[O(c), O(c), I(77), I(5), F(0.0), I(0)]);
+    assert_eq!(effect_on(&w, c).len(), 1);
+}
+
+struct Table(std::collections::HashMap<String, Arc<Script>>);
+
+impl crate::vm::events::Scripts for Table {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.0.get(name).cloned()
+    }
+}
+
+/// An object's event script: prints its event's type, the current effect's type, integer 0
+/// and id, and whether OBJECT_SELF has any effect (`GetHasEffects`); with `reject`, it then
+/// marks the effect invalid (`SetIsCurrentEffectValid(FALSE)`).
+fn handler(reject: bool) -> Arc<Script> {
+    let int = |i| Op::Const(Value::Int(i));
+    let print = |mut get: Vec<Op>| {
+        let mut ops = vec![int(0)];
+        ops.append(&mut get);
+        ops.push(Op::Action { command: 0, args: 2 });
+        ops
+    };
+    let current = Op::Action { command: 681, args: 0 };
+    let mut ops = Vec::new();
+    ops.extend(print(vec![
+        Op::Action { command: 108, args: 0 },
+        Op::Action { command: 111, args: 1 },
+    ]));
+    ops.extend(print(vec![current.clone(), Op::Action { command: 604, args: 1 }]));
+    ops.extend(print(vec![
+        int(0),
+        current.clone(),
+        Op::Action { command: 683, args: 2 },
+    ]));
+    ops.extend(print(vec![current, Op::Action { command: 614, args: 1 }]));
+    ops.extend(print(vec![
+        int(0),
+        int(0),
+        Op::Const(Value::Object(0)),
+        Op::Action { command: 177, args: 3 },
+    ]));
+    if reject {
+        ops.extend([int(0), Op::Action { command: 682, args: 1 }]);
+    }
+    ops.push(Op::Retn);
+    Arc::new(Script::assemble("handler", ops))
+}
+
+fn table() -> Table {
+    Table(
+        [("keeper", handler(false)), ("rejecter", handler(true))]
+            .into_iter()
+            .map(|(n, s)| (n.to_string(), s))
+            .collect(),
+    )
+}
+
+/// `ApplyEffectOnObject(duration_type, e, target, duration)` by `caller`, `e` an `Effect(kind)`
+/// with integer 0 42; what the scripts printed.
+fn apply(world: &mut World, caller: u32, target: u32, kind: i32, duration_type: i32, duration: f32) -> Vec<String> {
+    apply_with_data(world, caller, target, kind, duration_type, duration, None)
+}
+
+fn apply_with_data(
+    world: &mut World,
+    caller: u32,
+    target: u32,
+    kind: i32,
+    duration_type: i32,
+    duration: f32,
+    data: Option<&dyn crate::world::game::Data>,
+) -> Vec<String> {
+    let ops = vec![
+        Op::Const(Value::Int(0)),
+        Op::Const(Value::Object(0)),
+        Op::Const(Value::Float(duration)),
+        Op::Const(Value::Object(target)),
+        Op::Const(Value::Int(42)),
+        Op::Const(Value::Int(0)),
+        Op::Const(Value::Int(kind)),
+        Op::Action { command: 19, args: 1 },
+        Op::Action { command: 684, args: 3 },
+        Op::Const(Value::Int(duration_type)),
+        Op::Action { command: 597, args: 6 },
+        Op::Retn,
+    ];
+    run_with_data(world, caller, ops, data)
+}
+
+fn run_with(world: &mut World, caller: u32, ops: Vec<Op>) -> Vec<String> {
+    run_with_data(world, caller, ops, None)
+}
+
+fn run_with_data(
+    world: &mut World,
+    caller: u32,
+    ops: Vec<Op>,
+    data: Option<&dyn crate::world::game::Data>,
+) -> Vec<String> {
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    let mut scripts = table();
+    let mut functions = Functions::new(world);
+    functions.scripts = Some(&mut scripts);
+    functions.data = data;
+    machine.run(&script, &mut functions).unwrap();
+    functions.log
+}
+
+fn expire(world: &mut World) -> Vec<String> {
+    let mut scripts = table();
+    let mut functions = Functions::new(world);
+    functions.scripts = Some(&mut scripts);
+    expire_effects(&mut functions);
+    functions.log
+}
+
+fn creature(world: &mut World, script: &str) -> u32 {
+    let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+    world.get_mut(c).unwrap().script = script.into();
+    c
+}
+
+/// effects.gda's knockdown, overwhelm rows and the giant spider's syncabilityanimations row (Distance 2.1).
+struct SyncRows;
+
+impl crate::world::game::Data for SyncRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (136, "Priority", 1014) => Some(981),
+            (136, "Animation", 1014) => Some(148),
+            (136, "Priority", 1042 | 1043) => Some(10),
+            (136, "Animation", 1042) => Some(2055),
+            (136, "Animation", 1043) => Some(2019),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        match (table, row, column) {
+            (101, 90133, "Percentage") => Some(0.1),
+            (101, 90133, "Distance") => Some(2.1),
+            _ => None,
+        }
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// ApplyEffectOnObject(duration type, SetEffectObject(Effect(kind), 1, victim), target, duration, OBJECT_SELF, ability).
+fn apply_sync(world: &mut World, caller: u32, target: u32, kind: i32, victim: u32, duration_type: i32) -> Vec<String> {
+    let ops = vec![
+        Op::Const(Value::Int(90133)),
+        Op::Const(Value::Object(caller)),
+        Op::Const(Value::Float(10.0)),
+        Op::Const(Value::Object(target)),
+        Op::Const(Value::Object(victim)),
+        Op::Const(Value::Int(1)),
+        Op::Const(Value::Int(kind)),
+        Op::Action { command: 19, args: 1 },
+        Op::Action { command: 688, args: 3 },
+        Op::Const(Value::Int(duration_type)),
+        Op::Action { command: 597, args: 6 },
+        Op::Retn,
+    ];
+    run_with_data(world, caller, ops, Some(&SyncRows))
+}
+
+#[test]
+fn a_sync_effect_shown_over_is_refused_and_ends_its_makers() {
+    // A giant spider's Overwhelm (monster_talent_overwhelm.nss): OVERWHELMING on itself at the first impact, then
+    // OVERWHELMED on its prey; the prey knocked down (981) shows more than the overwhelm (10), so the apply refuses
+    // it (0x007A0E30 at 0x007A0F65) and removes the spider's own effect of the ability.
+    let mut world = World::default();
+    let spider = creature(&mut world, "keeper");
+    let hero = creature(&mut world, "keeper");
+    world.get_mut(hero).unwrap().position = [0.0, 2.0, 0.0];
+    apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
+    assert_eq!(world.get(spider).unwrap().effects.len(), 1);
+    apply_with_data(&mut world, spider, hero, 1014, DURATION_TEMPORARY, 5.0, Some(&SyncRows));
+    let log = apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
+    assert!(log.iter().any(|l| l.contains("refused")), "{log:?}");
+    assert!(world.get(hero).unwrap().effects.iter().all(|e| e.kind != 1042));
+    assert!(world.get(spider).unwrap().effects.is_empty());
+    // Standing, within Distance and a metre, the prey is overwhelmed.
+    world.get_mut(hero).unwrap().effects.clear();
+    apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
+    apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
+    assert!(world.get(hero).unwrap().effects.iter().any(|e| e.kind == 1042));
+    // Too far (3.2 m against 2.1 + 1): refused.
+    world.get_mut(hero).unwrap().effects.clear();
+    world.get_mut(hero).unwrap().position = [0.0, 3.2, 0.0];
+    apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
+    assert!(world.get(hero).unwrap().effects.is_empty());
+}
+
+/// effects.gda's knockdown (priority 981, animation 148) and damage rows; the clip of row 148 is 7/6 s in appearance 27's tree
+/// (Eluvian read it on the Harrowing's demon) and 1.367 s in the others'.
+struct KnockdownRows;
+
+impl crate::world::game::Data for KnockdownRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (136, "Priority", 1014) => Some(981),
+            (136, "Animation", 1014) => Some(148),
+            // The stun: priority 1, the looping 'dazed' (anim_base 271, Type 1).
+            (136, "Priority", 1027) => Some(1),
+            (136, "Animation", 1027) => Some(271),
+            (0, "Type", 271) => Some(1),
+            (104, "Type", 148) => Some(4096),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn animation_length(&self, appearance: i32, _gender: i32, row: i32) -> Option<f32> {
+        (row == 148).then(|| if appearance == 27 { 7.0 / 6.0 } else { 1.367 })
+    }
+}
+
+/// effects.gda's EFFECT_TYPE_OVERWHELMING (1043: Priority 10, Animation 2019 `talent_overwhelm`, a one-shot of 3.567 s in
+/// the shadow werewolf's tree, `c_shka.tal_ovlm_en_w`) beside the knockdown's and the stun's rows.
+struct OverwhelmRows;
+
+const OVERWHELMING: i32 = 1043;
+
+impl crate::world::game::Data for OverwhelmRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (136, "Priority", OVERWHELMING) => Some(10),
+            (136, "Animation", OVERWHELMING) => Some(2019),
+            (104, "Type", 2019) => Some(4096),
+            _ => KnockdownRows.m2da_int(table, column, row, ""),
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
+        if row == 2019 {
+            return Some(3.567);
+        }
+        KnockdownRows.animation_length(appearance, gender, row)
+    }
+}
+
+#[test]
+fn an_effect_with_an_animation_priority_queues_execute_effect_and_clears_the_use() {
+    // monster_talent_overwhelm's first impact applies EFFECT_TYPE_OVERWHELMING to the caster, TEMPORARY for 2.0 s: the
+    // apply lengthens it by its clip (AnimationLength 0x00A5F7A0, one clip, at 0x007A1244-0x007A1255, skipped when
+    // 0x00A5E940 holds: 2.0 + 3.567 s), then its slot 0x1C (0x006977C0) queues ExecuteEffect
+    // (0x00695F20) at the front, static, by commands.gda's add behaviour 2, so the use under way ends
+    // COMMAND_FAILED_COMMAND_CLEARED and what was queued is dropped, as vanilla's casters' do (the werewolf lair, #213).
+    let mut world = World::default();
+    let caster = creature(&mut world, "keeper");
+    let rows = OverwhelmRows;
+    let o = world.get_mut(caster).unwrap();
+    o.current = Some(crate::commands::CommandData {
+        kind: crate::commands::USE_ABILITY,
+        ints: vec![90129],
+        ..Default::default()
+    });
+    o.commands.push_back(crate::commands::CommandData {
+        kind: crate::commands::WAIT,
+        ..Default::default()
+    });
+    apply_with_data(
+        &mut world,
+        caster,
+        caster,
+        OVERWHELMING,
+        DURATION_TEMPORARY,
+        2.0,
+        Some(&rows),
+    );
+    let o = world.get(caster).unwrap();
+    assert!(o.current.is_none());
+    assert_eq!(o.commands.len(), 1);
+    let execute = &o.commands[0];
+    assert_eq!(execute.kind, EXECUTE_EFFECT);
+    assert!(execute.is_static);
+    // Not an INSTANT effect: the command carries nothing (0x00695F71).
+    assert!(execute.ints.is_empty() && execute.objects.is_empty());
+    assert_eq!(o.previous.as_ref().map(|c| c.kind), Some(crate::commands::USE_ABILITY));
+    assert!(o.effects[0].ends.is_some_and(|t| (t - world.now - 5.567).abs() < 1e-5));
+    let (_, q) = world.next_due_to().unwrap();
+    assert_eq!(q.event.kind, crate::commands::COMMAND_COMPLETE);
+    assert_eq!(
+        q.event.ints,
+        [crate::commands::USE_ABILITY, crate::commands::CLEARED, 90129]
+    );
+    // A second effect with a priority, not INSTANT, while ExecuteEffect waits queues no other (0x0073C650(0x20)).
+    apply_with_data(&mut world, caster, caster, 1027, DURATION_TEMPORARY, 2.0, Some(&rows));
+    let o = world.get(caster).unwrap();
+    assert_eq!(o.commands.iter().filter(|c| c.kind == EXECUTE_EFFECT).count(), 1);
+    // Taken as current, the 32 is static: a hard clear (a command queued in front with add behaviour 2) leaves it (ClearCurrentCommand 0x0073C730).
+    world.start_next(caster);
+    let wait = crate::commands::CommandData {
+        kind: crate::commands::WAIT,
+        ..Default::default()
+    };
+    crate::commands::queue::queue_command_front(&mut world, caster, wait, 2);
+    assert_eq!(
+        world.get(caster).unwrap().current.as_ref().map(|c| c.kind),
+        Some(EXECUTE_EFFECT)
+    );
+}
+
+/// effects.gda's EFFECT_TYPE_CONECASTING (1030: Priority 2, Animation 258 `ua_dcast_loop`, anim_base Type 4097: a loop;
+/// read in the GOG install through Eluvian's GetM2DAInt, 2026-10-30).
+struct ConeRows;
+
+impl crate::world::game::Data for ConeRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (136, "Priority", 1030) => Some(2),
+            (136, "Animation", 1030) => Some(258),
+            (0, "Type", 258) => Some(4097),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn animation_length(&self, _: i32, _: i32, _: i32) -> Option<f32> {
+        Some(0.8)
+    }
+}
+
+#[test]
+fn a_cones_casting_effect_queues_execute_effect_and_clears_the_use() {
+    // spell_cone.nss applies EffectConeCasting (1030) on the caster, TEMPORARY for 1.5 s, at the impact. Its row has a
+    // priority (2) and a looping animation, so slot 0x1C (0x006977C0) queues ExecuteEffect (0x00695F20) and the use under
+    // way ends COMMAND_FAILED_COMMAND_CLEARED; the loop is not added to the duration (0x00695390). Eluvian, 2026-10-30
+    // (Cone of Cold at a ground point): impact, the effect applied, the UseAbility cleared 44 ms later, the 32 started in
+    // the same frame, the effect removed 1.49 s after its apply and the 32 ended at 2.31 s.
+    let mut world = World::default();
+    let caster = creature(&mut world, "keeper");
+    let o = world.get_mut(caster).unwrap();
+    o.current = Some(crate::commands::CommandData {
+        kind: crate::commands::USE_ABILITY,
+        ints: vec![13002],
+        ..Default::default()
+    });
+    apply_with_data(
+        &mut world,
+        caster,
+        caster,
+        1030,
+        DURATION_TEMPORARY,
+        1.5,
+        Some(&ConeRows),
+    );
+    let o = world.get(caster).unwrap();
+    assert!(o.current.is_none());
+    assert_eq!(o.commands.len(), 1);
+    assert_eq!(o.commands[0].kind, EXECUTE_EFFECT);
+    assert!(o.commands[0].is_static);
+    assert!(o.effects[0].ends.is_some_and(|t| (t - world.now - 1.5).abs() < 1e-5));
+    let (_, q) = world.next_due_to().unwrap();
+    assert_eq!(
+        q.event.ints,
+        [crate::commands::USE_ABILITY, crate::commands::CLEARED, 13002]
+    );
+}
+
+#[test]
+fn an_instant_effect_that_ranks_with_the_top_queues_another_with_its_data() {
+    // 0x006977E1-0x006977FA: a creature already in ExecuteEffect gets another for an INSTANT effect whose priority is not
+    // below its top effect's, with the effect's animation, priority and creator (0x00695F7F-0x00695FA9). The apply makes
+    // an INSTANT effect with a clip TEMPORARY first (0x007A1202), so the INSTANT branch is tested on the queuer itself.
+    let mut world = World::default();
+    let target = creature(&mut world, "keeper");
+    let rows = OverwhelmRows;
+    apply_with_data(&mut world, target, target, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
+    world.start_next(target);
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&rows);
+    let mut knock = f.new_effect(1014, 77);
+    knock.duration_type = DURATION_INSTANT;
+    f.execute_effect(target, &knock);
+    let o = world.get(target).unwrap();
+    assert_eq!(o.current.as_ref().map(|c| c.kind), Some(EXECUTE_EFFECT));
+    assert_eq!(o.commands.len(), 1);
+    assert_eq!(o.commands[0].ints, [0, 148, 981]);
+    assert_eq!(o.commands[0].objects, [OBJECT_INVALID, 77]);
+}
+
+#[test]
+fn a_creature_in_execute_effect_keeps_its_queue_as_it_dies() {
+    // The death handler's slot 0x1C (0x007A13EC) finds a 32 already and the death not INSTANT: nothing is queued and so
+    // nothing cleared; the 32 under way shows the death (999 tops).
+    let mut world = World::default();
+    let killer = creature(&mut world, "");
+    let victim = creature(&mut world, "keeper");
+    let rows = OverwhelmRows;
+    apply_with_data(&mut world, victim, victim, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
+    world.start_next(victim);
+    world.add_command(
+        victim,
+        crate::commands::CommandData {
+            kind: crate::commands::WAIT,
+            ..Default::default()
+        },
+    );
+    apply_with_data(&mut world, killer, victim, TYPE_DEATH, 3, 0.0, Some(&rows));
+    let o = world.get(victim).unwrap();
+    assert!(world.is_dead(victim));
+    assert_eq!(o.current.as_ref().map(|c| c.kind), Some(EXECUTE_EFFECT));
+    assert_eq!(o.commands.len(), 1);
+    assert_eq!(o.commands[0].kind, crate::commands::WAIT);
+}
+
+#[test]
+fn effects_without_an_animation_priority_queue_nothing() {
+    let mut world = World::default();
+    let target = creature(&mut world, "keeper");
+    let rows = OverwhelmRows;
+    world.get_mut(target).unwrap().current = Some(crate::commands::CommandData {
+        kind: crate::commands::WAIT,
+        ..Default::default()
+    });
+    // A damage effect: no row, no priority.
+    apply_with_data(
+        &mut world,
+        target,
+        target,
+        TYPE_DAMAGE,
+        DURATION_TEMPORARY,
+        3.0,
+        Some(&rows),
+    );
+    let o = world.get(target).unwrap();
+    assert_eq!(o.current.as_ref().map(|c| c.kind), Some(crate::commands::WAIT));
+    assert!(o.commands.is_empty());
+    // A placeable queues none (only a creature is taken to have the list at +0xE8) [I].
+    let p = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
+    world.get_mut(p).unwrap().script = "keeper".into();
+    apply_with_data(&mut world, p, p, OVERWHELMING, DURATION_TEMPORARY, 2.0, Some(&rows));
+    assert!(world.get(p).unwrap().commands.is_empty());
+}
+
+#[test]
+fn an_update_queues_execute_effect_again_while_the_effect_stands() {
+    // CCCreature::Update (0x006BE6FF-0x006BE720): a 32 ended under a standing effect comes back; none while one is current
+    // or queued, nor with no effect to show.
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let rows = OverwhelmRows;
+    assert!(!update_execute_effect(&mut world, Some(&rows), c));
+    apply_with_data(&mut world, c, c, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
+    assert!(!update_execute_effect(&mut world, Some(&rows), c));
+    world.start_next(c);
+    world.get_mut(c).unwrap().current = None;
+    world.add_command(
+        c,
+        crate::commands::CommandData {
+            kind: crate::commands::WAIT,
+            ..Default::default()
+        },
+    );
+    assert!(update_execute_effect(&mut world, Some(&rows), c));
+    let o = world.get(c).unwrap();
+    assert_eq!(o.commands.len(), 1, "the Wait dropped by the add behaviour's clear");
+    assert!(o.commands[0].kind == EXECUTE_EFFECT && o.commands[0].is_static);
+    assert!(!update_execute_effect(&mut world, Some(&rows), c));
+}
+
+#[test]
+fn animation_priority_as_0x00a65380_answers() {
+    let rows = OverwhelmRows;
+    let of = |kind: i32, duration_type: i32, animation: i32| EffectData {
+        kind,
+        duration_type,
+        animation,
+        ..EffectData::default()
+    };
+    assert_eq!(
+        animation_priority(Some(&rows), &of(OVERWHELMING, DURATION_TEMPORARY, 2019)),
+        10
+    );
+    assert_eq!(animation_priority(Some(&rows), &of(1014, DURATION_TEMPORARY, 148)), 981);
+    // Type 12 and up with no animation: 0, whatever the row's priority.
+    assert_eq!(animation_priority(Some(&rows), &of(1014, DURATION_TEMPORARY, 0)), 0);
+    // The death's duration type: 999; the paralysis's handler: 998; another native type: 0.
+    assert_eq!(
+        animation_priority(Some(&rows), &of(TYPE_DEATH, DURATION_DEATH, 250)),
+        999
+    );
+    assert_eq!(
+        animation_priority(Some(&rows), &of(TYPE_PARALYZE, DURATION_TEMPORARY, 0)),
+        998
+    );
+    assert_eq!(
+        animation_priority(Some(&rows), &of(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0)),
+        0
+    );
+}
+
+#[test]
+fn an_instant_effect_with_an_animation_becomes_temporary_for_the_clip() {
+    // The bear's slam applies EffectKnockdown INSTANT (0x007A0E30, DAOLib COMBAT.md "An instant effect with an animation
+    // becomes temporary"): TEMPORARY for the animation's length in the target's tree, the script's duration ignored.
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    world.get_mut(keeper).unwrap().appearance = 27;
+    let rows = KnockdownRows;
+    apply_with_data(&mut world, keeper, keeper, 1014, DURATION_INSTANT, 5.0, Some(&rows));
+    let held = &world.get(keeper).unwrap().effects;
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].duration_type, DURATION_TEMPORARY);
+    assert!(held[0].ends.is_some_and(|t| (t - world.now - 7.0 / 6.0).abs() < 1e-6));
+    // One already held: the new instant one is invalid, not added.
+    apply_with_data(&mut world, keeper, keeper, 1014, DURATION_INSTANT, 0.0, Some(&rows));
+    assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+    // A human's tree is longer; a knockdown given a TEMPORARY duration is lengthened by the clip (the 0.5 s knockdown's
+    // get-up came at 1.85 s in Eluvian).
+    let human = creature(&mut world, "keeper");
+    apply_with_data(&mut world, keeper, human, 1014, DURATION_TEMPORARY, 0.5, Some(&rows));
+    let held = &world.get(human).unwrap().effects;
+    assert!(held[0].ends.is_some_and(|t| (t - world.now - 1.867).abs() < 1e-4));
+    // A looping clip adds nothing: a 2 s stun stays 2 s.
+    apply_with_data(&mut world, keeper, human, 1027, DURATION_TEMPORARY, 2.0, Some(&rows));
+    let stun = world
+        .get(human)
+        .unwrap()
+        .effects
+        .iter()
+        .find(|x| x.kind == 1027)
+        .unwrap()
+        .ends;
+    assert!(stun.is_some_and(|t| (t - world.now - 2.0).abs() < 1e-4));
+    // An effect with no animation or priority stays instant, never kept.
+    apply_with_data(
+        &mut world,
+        keeper,
+        keeper,
+        TYPE_DAMAGE,
+        DURATION_INSTANT,
+        0.0,
+        Some(&rows),
+    );
+    assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+}
+
+#[test]
+fn applied_through_the_targets_script() {
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    let rejecter = creature(&mut world, "rejecter");
+    // Valid: the APPLY_EFFECT handler sees the effect, not yet on the list, and it is kept.
+    let log = apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
+    assert_eq!(log, ["33", "1013", "42", "1", "0"]);
+    assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+    // Marked invalid: dropped. Ids are the game's, one counter (effect_access.md).
+    let log = apply(&mut world, keeper, rejecter, TYPE_DAMAGE, 3, 0.0);
+    assert_eq!(log, ["33", "1013", "42", "2", "0"]);
+    assert!(world.get(rejecter).unwrap().effects.is_empty());
+    // Instant: its APPLY_EFFECT runs, it is never kept.
+    let log = apply(&mut world, keeper, keeper, TYPE_DAMAGE, DURATION_INSTANT, 0.0);
+    assert_eq!(log, ["33", "1013", "42", "3", "1"]);
+    assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+    // A native type (a visual effect, 4): no event, kept.
+    assert!(apply(&mut world, keeper, keeper, 4, 3, 0.0).is_empty());
+    assert_eq!(world.get(keeper).unwrap().effects.len(), 2);
+    // Not a creature, placeable or item: dropped.
+    let module = world.module();
+    assert!(apply(&mut world, keeper, module, TYPE_DAMAGE, 3, 0.0).is_empty());
+    assert!(world.get(module).unwrap().effects.is_empty());
+    // A target with no script: kept, nothing run.
+    let bare = creature(&mut world, "");
+    assert!(apply(&mut world, keeper, bare, TYPE_DAMAGE, 3, 0.0).is_empty());
+    assert_eq!(world.get(bare).unwrap().effects.len(), 1);
+    // GetCurrentEffect outside an effect's event: the null effect, whose type reads -1.
+    let log = run_with(
+        &mut world,
+        keeper,
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Action { command: 681, args: 0 },
+            Op::Action { command: 604, args: 1 },
+            Op::Action { command: 0, args: 2 },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(log, ["-1"]);
+}
+
+/// An empty effect variable is the null handle (RSADD of an effect pushes null, effect_access.md "The factory returns
+/// null"): IsEffectValid 0, GetEffectType, GetEffectID and GetEffectInteger -1, GetEffectCreator OBJECT_INVALID, a
+/// setter gives the null back; Effect() makes a type-0 object, whose type reads 0.
+#[test]
+fn an_empty_effect_variable_is_null() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let null = Op::RsAdd(crate::vm::value::Kind::Engine(EFFECT));
+    let stack = run(
+        &mut world,
+        c,
+        vec![
+            null.clone(),
+            Op::Action { command: 595, args: 1 },
+            null.clone(),
+            Op::Action { command: 604, args: 1 },
+            null.clone(),
+            Op::Action { command: 614, args: 1 },
+            null.clone(),
+            Op::Action { command: 612, args: 1 },
+            Op::Const(Value::Int(0)),
+            null.clone(),
+            Op::Action { command: 683, args: 2 },
+            Op::Const(Value::Int(5)),
+            null,
+            Op::Action { command: 609, args: 2 },
+            Op::Const(Value::Int(0)),
+            Op::Action { command: 19, args: 1 },
+            Op::Action { command: 604, args: 1 },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(
+        stack,
+        [
+            Value::Int(0),
+            Value::Int(-1),
+            Value::Int(-1),
+            Value::Object(OBJECT_INVALID),
+            Value::Int(-1),
+            null_effect(),
+            Value::Int(0),
+        ]
+    );
+}
+
+#[test]
+fn removed_and_expired_through_the_holders_script() {
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
+    // RemoveEffect(keeper, the effect): REMOVE_EFFECT runs while it is still on, then it goes;
+    // marked invalid as its removal begins, GetHasEffects passes over it (effect_access.md).
+    let handle = Value::Engine(Engine {
+        kind: EFFECT,
+        id: world.keep(EngineData::Effect(EffectData {
+            id: 1,
+            ..EffectData::default()
+        })),
+    });
+    let log = run_with(
+        &mut world,
+        keeper,
+        vec![
+            Op::Const(handle),
+            Op::Const(Value::Object(keeper)),
+            Op::Action { command: 598, args: 2 },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(log, ["34", "1013", "42", "1", "0"]);
+    assert!(world.get(keeper).unwrap().effects.is_empty());
+    // Temporary, 5 s: kept until its time is up, then REMOVE_EFFECT and gone.
+    world.now = 10.0;
+    apply(&mut world, keeper, keeper, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
+    assert_eq!(world.get(keeper).unwrap().effects[0].ends, Some(15.0));
+    world.now = 14.9;
+    assert!(expire(&mut world).is_empty());
+    world.now = 15.0;
+    assert_eq!(expire(&mut world), ["34", "1013", "42", "2", "0"]);
+    assert!(world.get(keeper).unwrap().effects.is_empty());
+}
+
+/// RemoveEffect (0x00674590) leaves an effect whose handle's duration type is innate (5) or death (6).
+#[test]
+fn remove_effect_skips_innate_and_death_handles() {
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
+    for duration_type in [DURATION_INNATE, DURATION_DEATH] {
+        let handle = Value::Engine(Engine {
+            kind: EFFECT,
+            id: world.keep(EngineData::Effect(EffectData {
+                id: 1,
+                duration_type,
+                ..EffectData::default()
+            })),
+        });
+        let log = run_with(
+            &mut world,
+            keeper,
+            vec![
+                Op::Const(handle),
+                Op::Const(Value::Object(keeper)),
+                Op::Action { command: 598, args: 2 },
+                Op::Retn,
+            ],
+        );
+        assert!(log.is_empty());
+        assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+    }
+}
+
+/// RemoveEffect's holder walk (0x007A0C90 with flag 0) never takes an equipped item's effect (duration type 4),
+/// whatever the handle says: the death's Effects_RemoveAllEffects, which removes each of GetEffects' copies, leaves
+/// a dead hero its items' properties (#305); the permanent effect beside it goes.
+#[test]
+fn remove_effect_leaves_an_equipped_items_effect() {
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
+    let permanent = world.get(keeper).unwrap().effects[0].id;
+    let equipped = permanent + 100;
+    world.get_mut(keeper).unwrap().effects.push(EffectData {
+        id: equipped,
+        kind: TYPE_DAMAGE,
+        duration_type: DURATION_EQUIPPED,
+        ..EffectData::default()
+    });
+    for (id, duration_type) in [(equipped, DURATION_EQUIPPED), (permanent, 3)] {
+        let handle = Value::Engine(Engine {
+            kind: EFFECT,
+            id: world.keep(EngineData::Effect(EffectData {
+                id,
+                duration_type,
+                ..EffectData::default()
+            })),
+        });
+        run_with(
+            &mut world,
+            keeper,
+            vec![
+                Op::Const(handle),
+                Op::Const(Value::Object(keeper)),
+                Op::Action { command: 598, args: 2 },
+                Op::Retn,
+            ],
+        );
+    }
+    let left: Vec<i32> = world.get(keeper).unwrap().effects.iter().map(|e| e.id).collect();
+    assert_eq!(left, [equipped]);
+}
+
+#[test]
+fn death_kills_and_hands_the_death_on() {
+    let mut world = World::default();
+    let killer = creature(&mut world, "");
+    let victim = creature(&mut world, "keeper");
+    world.now = 1.0;
+    // What it was doing and had queued (a wait under way, another queued) is dropped.
+    for _ in 0..2 {
+        let wait = crate::commands::CommandData {
+            kind: crate::commands::WAIT,
+            floats: vec![1.0],
+            ..Default::default()
+        };
+        world.add_command(victim, wait);
+    }
+    world.start_next(victim);
+    // Immortal: the death effect makes it mortal first (dev/COMBAT.md, corrected).
+    world.get_mut(victim).unwrap().state.insert("immortal", 1);
+    let log = apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
+    assert_eq!(log, ["33", "7", "42", "1", "0"]);
+    let o = world.get(victim).unwrap();
+    // The death command is ExecuteEffect, queued in front, static (0x007A13EC -> 0x006977C0 -> 0x00695F20), its add
+    // behaviour clearing the rest; a death (duration type 6) carries no data (0x00695F71 fills it for INSTANT only).
+    assert!(world.is_dead(victim) && o.current.is_none());
+    assert_eq!(o.commands.len(), 1);
+    let death = &o.commands[0];
+    assert!(death.kind == EXECUTE_EFFECT && death.is_static && death.ints.is_empty() && death.objects.is_empty());
+    assert_eq!(o.state.get("immortal"), Some(&0));
+    assert_eq!(
+        crate::combat::property(o, crate::combat::HEALTH, crate::combat::CURRENT),
+        0.0
+    );
+    // Made a death effect, and kept.
+    assert_eq!((o.effects.len(), o.effects[0].duration_type), (1, DURATION_DEATH));
+    assert_eq!(world.dying, [(victim, killer, 1.0)]);
+    // An unsync death (int 1 is 0): Die, 0x005CA740's fallback with no table.
+    assert_eq!(death_shown(&world, victim), Some((250, false)));
+    // Left to the default: DEATH runs on the creature's script after DEATH_DELAY, the killer
+    // its creator; no effect is current in it.
+    world.now = 2.9;
+    assert!(expire(&mut world).is_empty());
+    world.now = 3.0;
+    assert_eq!(expire(&mut world), ["4", "-1", "-1", "-1", "1"]);
+    assert!(world.dying.is_empty());
+    // A death whose animation the host plays (3.5 s from 4.0) is finished when it ends.
+    let other = creature(&mut world, "keeper");
+    world.now = 4.0;
+    apply(&mut world, killer, other, TYPE_DEATH, 3, 0.0);
+    play_death(&mut world, other, 3.5);
+    world.now = 7.4;
+    assert!(expire(&mut world).is_empty());
+    world.now = 7.5;
+    assert_eq!(expire(&mut world), ["4", "-1", "-1", "-1", "1"]);
+    // A death its script marks invalid kills no one.
+    let spared = creature(&mut world, "rejecter");
+    apply(&mut world, killer, spared, TYPE_DEATH, 3, 0.0);
+    let o = world.get(spared).unwrap();
+    assert!(!world.is_dead(spared) && o.effects.is_empty() && world.dying.is_empty());
+}
+
+/// Table 102's row 3 (React 321) and table 103's row 1 (React 250): the death animations 0x005CA740 reads.
+struct DeathRows;
+
+impl crate::world::game::Data for DeathRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (102, "React", 3) => Some(321),
+            (103, "React", 1) => Some(250),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// A deathblow's kill (0x00745E10 at 0x007461C3-0x00746234): a death effect on the target at the blow's start, its
+/// creator the attacker, its ints the row and 1, its animation the row's React and a sync death; the APPLY_EFFECT run
+/// and the target dead, its death handed on with the attacker its killer. A second is passed over (0x007A1920); with
+/// no row, ints 1 and 0, Die and an unsync death (engine int 3 set).
+#[test]
+fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
+    let mut world = World::default();
+    let attacker = creature(&mut world, "");
+    let target = creature(&mut world, "keeper");
+    let plain = creature(&mut world, "keeper");
+    world.now = 5.0;
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    f.data = Some(&DeathRows);
+    f.deathblow_death(attacker, target, 3);
+    assert_eq!(f.log.first().map(String::as_str), Some("33"));
+    f.deathblow_death(attacker, target, 3);
+    f.deathblow_death(attacker, plain, 0);
+    let o = world.get(target).unwrap();
+    assert!(world.is_dead(target));
+    assert_eq!(o.effects.len(), 1);
+    let e = &o.effects[0];
+    assert_eq!(
+        (e.kind, e.duration_type, e.creator, e.ints.clone(), e.animation),
+        (TYPE_DEATH, DURATION_DEATH, attacker, vec![3, 1], 321)
+    );
+    assert_eq!(death_shown(&world, target), Some((321, true)));
+    assert_eq!(world.dying[0], (target, attacker, 5.0));
+    let e = &world.get(plain).unwrap().effects[0];
+    assert_eq!(
+        (e.ints.clone(), e.animation, e.engine.ints.get(3)),
+        (vec![1, 0], 250, Some(&1))
+    );
+    assert_eq!(death_shown(&world, plain), Some((250, false)));
+    assert!(world.is_dead(plain));
+    // A death effect kept from before the handler set engine int 3 (an older save): unsync by its int 1.
+    let kept = creature(&mut world, "keeper");
+    world.get_mut(kept).unwrap().effects.push(EffectData {
+        kind: TYPE_DEATH,
+        ints: vec![1],
+        animation: 250,
+        ..EffectData::default()
+    });
+    assert_eq!(death_shown(&world, kept), Some((250, false)));
+}
+
+/// SetIndividualImpactAOEEvent queues 1066 to OBJECT_SELF, to run the calling script within
+/// 150 ms (DAOLib dev/script_commands/aoe.md).
+/// A death effect on an immortal creature makes it mortal before it is prepared (0x0065CA20).
+#[test]
+fn a_death_effect_makes_an_immortal_creature_mortal() {
+    let mut world = World::default();
+    let killer = creature(&mut world, "");
+    let victim = creature(&mut world, "keeper");
+    crate::world::creature::set_immortal(&mut world, victim, 1);
+    apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
+    assert_eq!(crate::world::creature::is_immortal(&world, victim), 0);
+    assert_eq!(
+        world.get(victim).unwrap().state[crate::world::creature::HEALTH_MINIMUM],
+        0
+    );
+}
+
+/// CREATURE_SPAWN_DEAD as 0x006BF710 reads it (lib-agent-2-spawndead.md, -deadpose.md): 1 dead
+/// by health and its own death effect, and a revive clears it; 2 one permanent SimulateDeath, not doubled on a
+/// second read; -1 every SimulateDeath off.
+#[test]
+fn creatures_placed_dead_or_playing_dead() {
+    let mut world = World::default();
+    let corpse = creature(&mut world, "pre200cr_dead_1");
+    let faker = creature(&mut world, "faker");
+    let set = |w: &mut World, o: u32, v: i32| _ = w.get_mut(o).unwrap().locals.ints.insert(SPAWN_DEAD.into(), v);
+    set(&mut world, corpse, 1);
+    set(&mut world, faker, 2);
+    for o in [corpse, faker, faker] {
+        Functions::new(&mut world).spawn_dead(o);
+    }
+    // Dead the ordinary way: its own death effect, so it dies as a death in play does.
+    assert!(world.creature_dead(corpse) && !world.creature_dead(faker));
+    assert!(world.dying.iter().any(|d| d.0 == corpse));
+    let simulated = |w: &World| {
+        w.get(faker)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.kind == TYPE_SIMULATE_DEATH && e.marks.get(SPAWNED_DEAD_MARK) == Some(&1))
+            .count()
+    };
+    assert_eq!(simulated(&world), 1);
+    set(&mut world, faker, -1);
+    Functions::new(&mut world).spawn_dead(faker);
+    assert_eq!(simulated(&world), 0);
+    // Brought back: no longer placed dead.
+    Functions::new(&mut world).set_property(corpse, crate::combat::HEALTH, crate::world::properties::CURRENT, 20.0);
+    assert!(!world.creature_dead(corpse));
+    assert_eq!(world.get(corpse).unwrap().locals.ints[SPAWN_DEAD], 0);
+}
+
+/// prj_base's row 3: 10 m/s, no acceleration.
+struct Projectiles;
+
+impl crate::world::game::Data for Projectiles {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+        match (table, column, row) {
+            (1006, "InitialSpeed" | "TopSpeed", 3) => Some(10.0),
+            (1006, "Acceleration", 3) => Some(0.0),
+            _ => None,
+        }
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// FireProjectile and FireHomingProjectile (objects.md): none for nType 0; a projectile that
+/// lands when its flight ends and sends ATTACK_IMPACT, or the custom event, to its event target
+/// alone; nothing without one.
+#[test]
+fn projectiles_fired_land_on_their_event_target() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, [0.0; 3]);
+    let v = |x: f32| Value::Float(x);
+    let fire = |w: &mut World, kind: i32, target: u32| {
+        let ops = vec![
+            Op::Const(Value::Object(target)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(v(0.0)),
+            Op::Const(v(20.0)),
+            Op::Const(v(0.0)),
+            Op::Const(v(0.0)),
+            Op::Const(v(0.0)),
+            Op::Const(v(0.0)),
+            Op::Const(Value::Int(kind)),
+            Op::Action { command: 193, args: 6 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = me;
+        let mut f = Functions::new(w);
+        f.data = Some(&Projectiles);
+        machine.run(&script, &mut f).unwrap();
+        match machine.stack() {
+            [Value::Object(id)] => *id,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(fire(&mut world, 0, me), OBJECT_INVALID);
+    // 20 m at 10 m/s: two seconds.
+    let p = fire(&mut world, 3, me);
+    assert_eq!(call(&mut world, me, 207, &[O(p)]), [I(256)]);
+    // In no area (0x00679EA0 takes none).
+    assert_eq!(world.get(p).unwrap().area, OBJECT_INVALID);
+    assert_eq!(world.get(p).unwrap().position, [0.0; 3]);
+    world.now = 1.0;
+    assert!(world.next_due().is_none());
+    // Frame by frame it arrives within a frame of the two seconds (ability.rs's `Flight`).
+    world.now = 1.9;
+    assert!(world.next_due().is_none());
+    world.now = 2.05;
+    let impact = world.next_due().unwrap().event;
+    assert_eq!((impact.kind, impact.creator, impact.target), (29, p, me));
+    assert_eq!(
+        (impact.objects.as_slice(), impact.ints.as_slice()),
+        (&[me][..], &[0, -1, 0][..])
+    );
+    assert_eq!(impact.locations[0].position, [0.0, 20.0, 0.0]);
+    assert!(world.get(p).is_none());
+    // No event target: nothing sent.
+    fire(&mut world, 3, OBJECT_INVALID);
+    world.now = 10.0;
+    assert!(world.next_due().is_none());
+    // A custom event in the default's place.
+    let p = fire(&mut world, 3, me);
+    let custom = call(&mut world, me, 106, &[I(1234)]);
+    call(&mut world, me, 371, &[O(p), custom[0].clone()]);
+    world.now = 20.0;
+    let impact = world.next_due().unwrap().event;
+    assert_eq!((impact.kind, impact.creator), (1234, p));
+    // Homing: at the target where it stands, (0, 0, 0) its point.
+    let target = world.add(ObjectType::Creature, "t", "t", area, [3.0, 4.0, 0.0]);
+    let ops = vec![
+        Op::Const(O(me)),
+        Op::Const(I(0)),
+        Op::Const(O(target)),
+        Op::Const(v(0.0)),
+        Op::Const(v(0.0)),
+        Op::Const(v(0.0)),
+        Op::Const(I(3)),
+        Op::Action { command: 370, args: 5 },
+        Op::Retn,
+    ];
+    let got = run(&mut world, me, ops);
+    let [O(h)] = got[..] else { panic!("{got:?}") };
+    assert_eq!(world.get(h).unwrap().projectile.as_ref().unwrap().target, target);
+    world.now = 30.0;
+    let impact = world.next_due().unwrap().event;
+    assert_eq!(impact.locations[0].position, [3.0, 4.0, 0.0]);
+}
+
+#[test]
+fn an_individual_impact_runs_the_calling_script() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    let them = world.add(ObjectType::Creature, "them", "them", area, [0.0; 3]);
+    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+        area,
+        position: [1.0, 2.0, 3.0],
+        facing: 0.0,
+        orientation: None,
+    });
+    call(&mut world, me, 845, &[O(me), O(them), I(12), l, I(0)]);
+    world.now = 0.15;
+    let q = world.next_due().unwrap();
+    assert_eq!((q.event.kind, q.event.creator, q.event.target), (1066, me, me));
+    assert_eq!(q.event.ints, [12]);
+    assert_eq!(q.event.objects, [me, them, area]);
+    assert_eq!(q.event.floats, [1.0, 2.0, 3.0]);
+    assert_eq!(
+        (q.event.strings.as_slice(), q.script.as_deref()),
+        (&["test".to_owned()][..], Some("test"))
+    );
+}
+
+/// 845's due time is the world timer plus the delay (0x00A35B90): a negative delay is due at once while the time of
+/// day stays at or above 0, and carried into the next day (none here) when it does not.
+#[test]
+fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+        area,
+        position: [1.0, 2.0, 3.0],
+        facing: 0.0,
+        orientation: None,
+    });
+    let early = -2 * 150;
+    call(&mut world, me, 845, &[O(me), O(me), I(12), l.clone(), I(early)]);
+    assert_eq!(world.next_due().map(|q| q.event.kind), Some(1066));
+    let (day, _) = world.world_timer();
+    world.set_clocks(day, 0, 0.0);
+    call(&mut world, me, 845, &[O(me), O(me), I(12), l, I(early)]);
+    world.now += 1000.0;
+    assert!(world.next_due().is_none());
+}
+
+/// Scripts by name, from a table.
+struct ScriptTable(std::collections::HashMap<String, Arc<Script>>);
+
+impl crate::vm::events::Scripts for ScriptTable {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.0.get(name).cloned()
+    }
+}
+
+/// APPLY_EFFECT and REMOVE_EFFECT are made by the CScriptEvent constructor (0x0069BAC0): creator OBJECT_INVALID,
+/// whoever the effect's creator is (0x0079FE90, 0x007A0840).
+#[test]
+fn the_apply_and_remove_events_carry_no_creator() {
+    let mut world = World::default();
+    let killer = creature(&mut world, "");
+    let c = creature(&mut world, "ev");
+    // PrintObject(GetEventCreator(GetCurrentEvent()), 0)
+    let ev = Script::assemble(
+        "ev",
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Action { command: 108, args: 0 },
+            Op::Action { command: 109, args: 1 },
+            Op::Action { command: 3, args: 2 },
+            Op::Retn,
+        ],
+    );
+    let mut scripts = ScriptTable([("ev".to_owned(), Arc::new(ev))].into_iter().collect());
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    let mut e = f.new_effect(TYPE_VISUAL_EFFECT, killer);
+    e.id = 9;
+    for kind in [EVENT_APPLY, EVENT_REMOVE] {
+        f.log.clear();
+        f.raise_effect_event(kind, c, &e);
+        assert_eq!(f.log, [format!("{OBJECT_INVALID:x}")], "event {kind}");
+    }
+}
+
+/// The death effect's apply removes the effects that are innate AND visual AND valid (0x00A64770 over the
+/// matchers of 0x007A137D-0x007A13D2): an invalid one stays.
+#[test]
+fn the_deaths_removal_leaves_an_invalid_innate_visual_effect() {
+    let mut world = World::default();
+    let killer = creature(&mut world, "");
+    let c = creature(&mut world, "");
+    let mut stale = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
+    stale.invalid = true;
+    world.get_mut(c).unwrap().effects = vec![held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1), stale];
+    Functions::new(&mut world).apply_death_natively(c, killer);
+    assert_eq!(
+        world.get(c).unwrap().effects.iter().map(|e| e.id).collect::<Vec<_>>(),
+        [2]
+    );
+}
+
+/// GetEffectsFlags adds the appearance's base flags (0x006A9000; the column DefaultEffectFlags, 0x00748434), for a
+/// creature only; the spawned-dead mark is not in the flags word.
+#[test]
+fn effects_flags_take_the_appearances_base_and_not_the_spawned_dead_mark() {
+    struct Base;
+    impl crate::world::game::Data for Base {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 2 && column == "DefaultEffectFlags" && row == 10).then_some(3)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.get_mut(c).unwrap().appearance = 10;
+    let mut stun = held(1014, 3, 0, c, 1);
+    stun.flags = FLAG_DISABLE_SPELLS;
+    world.get_mut(c).unwrap().effects = vec![stun];
+    assert_eq!(effects_flags(&world, None, c), FLAG_DISABLE_SPELLS);
+    assert_eq!(effects_flags(&world, Some(&Base), c), FLAG_DISABLE_SPELLS | 3);
+    // Placed dead (CREATURE_SPAWN_DEAD 2): its SimulateDeath has the mark at index 4 and flags 0.
+    let faker = creature(&mut world, "");
+    world.get_mut(faker).unwrap().locals.ints.insert(SPAWN_DEAD.into(), 2);
+    Functions::new(&mut world).spawn_dead(faker);
+    let e = &world.get(faker).unwrap().effects[0];
+    assert_eq!((e.kind, e.marks.get(4).copied()), (TYPE_SIMULATE_DEATH, Some(1)));
+    assert_eq!(effects_flags(&world, None, faker), 0);
+}

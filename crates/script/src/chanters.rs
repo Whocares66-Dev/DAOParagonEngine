@@ -18,8 +18,8 @@
 //!   the board is not rebuilt. Accepting an accepted entry is not refused (the movie disables the button).
 //! - ClearChanterBoardMessage (0x006F3BC0, then 0x006F2580) frees the entries and the board.
 
-use crate::functions::Functions;
-use crate::value::OBJECT_INVALID;
+use crate::vm::functions::Functions;
+use crate::vm::value::OBJECT_INVALID;
 
 /// `jobboards` and `jobboardplots` (m2da_base's ids).
 const JOB_BOARDS: i32 = 115;
@@ -138,8 +138,8 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::Data;
-    use crate::plots::{PlotData, PlotFlagData};
+    use crate::world::game::Data;
+    use crate::world::plots::{PlotData, PlotFlagData};
     use crate::world::{JournalEntry, World};
     use std::sync::Arc;
 

@@ -1,0 +1,1411 @@
+//! The attack command, the scripts' side (milestone S5; DAOLib dev/COMBAT.md, "The attack
+//! command", read in the exe): one `CommandAttack` is one swing. The engine does not resolve the
+//! blow: once the attacker is in reach and facing its target it runs `EVENT_TYPE_COMMAND_PENDING`
+//! at once on the attacker's script, where `rules_core` (`Combat_HandleCommandAttack`) rolls each
+//! hand and hands the results back with `SetAttackResult` (691), the swing's time with
+//! `SetAttackDuration` (353). The swing played, its impact sends the attacker
+//! `EVENT_TYPE_ATTACK_IMPACT` per hand, whose handler fetches the damage with
+//! `GetAttackImpactDamageEffect` (695) and applies it. The host walks, turns and plays the swing
+//! ([`attack_pending`] and [`attack_impact`] are its calls); the records are kept here.
+
+use crate::effects::{EFFECT, EffectData};
+use crate::vm::events::{EventData, Queued};
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::value::{Engine, OBJECT_INVALID, Value};
+use crate::world::{EngineData, World};
+
+/// script.ldf's `EVENT_TYPE_COMMAND_PENDING` and `EVENT_TYPE_ATTACK_IMPACT`.
+pub const COMMAND_PENDING: i32 = 35;
+pub const ATTACK_IMPACT: i32 = 29;
+
+/// script.ldf's `COMBAT_RESULT_MISS` and `COMBAT_RESULT_DEATHBLOW`.
+pub const RESULT_MISS: i32 = 3;
+pub const RESULT_DEATHBLOW: i32 = 4;
+
+/// script.ldf's `COMMAND_FAILED`, `COMMAND_FAILED_COMMAND_CLEARED`,
+/// `COMMAND_FAILED_TARGET_DESTROYED`.
+pub const FAILED: i32 = -1;
+pub const CLEARED: i32 = -2;
+pub const TARGET_DESTROYED: i32 = -7;
+
+/// A creature's personal space when its appearance's is not known (apr_base's `PerSpace` of the
+/// elves, humans and dwarves; DAOLib dev/TURN_BASED.md).
+pub const DEFAULT_PER_SPACE: f32 = 0.35;
+
+/// What melee reach adds to both personal spaces, between centres (the exe's slot 33,
+/// `0x006A3D00`; DAOLib dev/TURN_BASED.md, "How close a melee attack strikes from").
+pub const MELEE_REACH: f32 = 1.2;
+
+/// The most a ranged attack's range is (`0x0069F330`, DAOLib dev/TURN_BASED.md), metres.
+pub const RANGED_CAP: f32 = 60.0;
+
+/// m2da_base's number of apr_base (the scripts' `TABLE_APPEARANCE`).
+pub(crate) const TABLE_APPEARANCE: i32 = 2;
+
+/// script.ldf's `COMBAT_RESULT_BLOCKED`: the only writer is an arrow's sweep (0x007E94AB).
+pub const RESULT_BLOCKED: i32 = 5;
+
+/// The mask of an arrow's or bolt's static ray (0x007E8C10, DAOLib dev/COMBAT.md, "An arrow's flight, and where BLOCKED
+/// comes from"): Placeables 0x4, StaticGeometry 0x20, or 0x1000. prj_base rows 1 and 3 have StaticCollisions 1 and
+/// DynamicCollisions 0, so no other test runs.
+pub const ARROW_MASK: u32 = 0x1024;
+
+/// What an arrow's ray met under [`ARROW_MASK`], as the classifier (0x00648B70) splits it: a wall (static geometry), or an
+/// object (a placeable shape with an actor id). A wall's `surface` is the row of `sound_geometry_mat_types` whose impact the
+/// sweep plays there (0x007E67F0, from 0x007E8CCE): the hit record's +0x28, which the world's ray (0x00648C60) copies from
+/// 0x0081C4F0 (the level actor record's fourth word); none when the shape's mask has 0x1000 (the record's +0x24, the
+/// shape's groups mask), which plays nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Struck {
+    Wall { surface: Option<i32> },
+    Object(u32),
+}
+
+/// Where an arrow stopped, the game's coordinates, and what it stuck in: the host draws it there for `ImpactTimeout` (3 s).
+/// `object` is none for a wall: the engine's wall hit writes no id (a defect, see [`block_arrow`]). `surface` is the wall's
+/// sound row when it plays one ([`Struck::Wall`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArrowStop {
+    pub point: [f32; 3],
+    pub object: Option<u32>,
+    pub surface: Option<i32>,
+}
+
+/// The seam for shields: whether a thing the ray met stops the arrow. The engine's rule (0x007E8CF9, 0x007E8D01): a wall
+/// does; an object does when its id is neither the target's nor the shooter's. What makes a vanilla shield hittable is
+/// UNREAD: every shield's `.phy` is a lone GOB with no shapes and a body's capsules are outside the mask (COMBAT.md). The
+/// leads: whether a held item's `CrustHook1` enters the wearer's crust map (0x00562E00, 0x00544CB0), moving the arrow's aim
+/// from the chest to the shield; and who calls `PhysicsActor` slots 22 to 24 (0x0081E5F0), which rewrite a shape's mask.
+/// Whatever the answer is, it lands here (the aim point) and in the host's classification of what the ray met.
+pub fn arrow_stopped_by(struck: Struck, shooter: u32, target: u32) -> bool {
+    match struck {
+        Struck::Wall { .. } => true,
+        Struck::Object(id) => id != target && id != shooter,
+    }
+}
+
+/// The distance an arrow must have flown before its static test runs (0x007E6A10, DAOLib dev/COMBAT.md:154): the caster's
+/// apr_base `PerSpace` plus 1.2 m (the double at 0xAFEBC0), a distance along the path.
+pub fn arrow_sweep_skip(per_space: f32) -> f32 {
+    per_space + 1.2
+}
+
+/// An arrow in flight, one step per update (0x007E9170, COMBAT.md:152): the aim is re-read each step, the arrow moves toward it
+/// by up to speed x dt, and the step's old to new position is swept, once the distance flown before the step has reached the
+/// skip. A homing polyline, not one chord.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arrow {
+    pub at: [f32; 3],
+    /// The distance flown (+0x468), added after a step's sweep.
+    pub flown: f32,
+    /// Its speed: prj_base's InitialSpeed at first, then each update `Flight::step` (CProjectile Update 0x007E9170, DAOLib
+    /// dev/EFFECTS.md), the one flight model of the ability projectiles too.
+    pub speed: f32,
+}
+
+impl Arrow {
+    pub fn new(at: [f32; 3], speed: f32) -> Self {
+        Self { at, flown: 0.0, speed }
+    }
+
+    /// One update of `dt` seconds: the speed first, then the step ([`Arrow::step`]) by speed x dt.
+    pub fn fly(
+        &mut self,
+        flight: &crate::combat::ability::Flight,
+        dt: f32,
+        aim: [f32; 3],
+        skip: f32,
+        shooter: u32,
+        target: u32,
+        ray: impl FnOnce([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>,
+    ) -> (Option<ArrowStop>, bool) {
+        self.speed = flight.step(self.speed, dt);
+        self.step(aim, self.speed * dt, skip, shooter, target, ray)
+    }
+
+    /// One step toward `aim` by at most `reach` metres; `ray(from, to, mask)` is the host's closest-shape ray. Answers where
+    /// it stopped and what it stuck in when the step met a wall or an object that counts ([`arrow_stopped_by`]); the arrow
+    /// then lies at the hit point. Also true when it has reached the aim (the second answer).
+    pub fn step(
+        &mut self,
+        aim: [f32; 3],
+        reach: f32,
+        skip: f32,
+        shooter: u32,
+        target: u32,
+        ray: impl FnOnce([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>,
+    ) -> (Option<ArrowStop>, bool) {
+        let d: [f32; 3] = std::array::from_fn(|i| aim[i] - self.at[i]);
+        let length = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let (to, moved, arrived) = if length <= reach {
+            (aim, length, true)
+        } else {
+            (
+                std::array::from_fn(|i| self.at[i] + d[i] / length * reach),
+                reach,
+                false,
+            )
+        };
+        let swept = if self.flown >= skip && moved > 0.0 {
+            ray(self.at, to, ARROW_MASK).filter(|(_, struck)| arrow_stopped_by(*struck, shooter, target))
+        } else {
+            None
+        };
+        if let Some((point, struck)) = swept {
+            self.at = point;
+            return (
+                Some(ArrowStop {
+                    point,
+                    object: match struck {
+                        Struck::Wall { .. } => None,
+                        Struck::Object(id) => Some(id),
+                    },
+                    surface: match struck {
+                        Struck::Wall { surface } => surface,
+                        Struck::Object(_) => None,
+                    },
+                }),
+                false,
+            );
+        }
+        self.at = to;
+        self.flown += moved;
+        // The engine's 1000 m cap on a flight (EFFECTS.md, CProjectile Update 0x007E9170) ends it as an arrival.
+        (None, arrived || self.flown >= 1000.0)
+    }
+}
+
+/// Where a missed arrow flies (0x007E76D0, called once at the release for a result of 3 alone; DAOLib dev/COMBAT.md:177):
+/// `p` is the arrow's place, `a` the usual aim (the crust hook, else the feet). The offset is perpendicular to d = a - p, at the
+/// angle -`angle_degrees` (rand() % 180) about d [I: which half circle], its length max(`unit` x min(|d| / 10, 1), 0.2) m with
+/// `unit` the rand() / 32767. The destination is p + normalize(a + offset - p) x 1000: a fixed point, never re-aimed.
+pub fn miss_destination(p: [f32; 3], a: [f32; 3], angle_degrees: f32, unit: f32) -> [f32; 3] {
+    let cross = |u: [f32; 3], v: [f32; 3]| {
+        [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]
+    };
+    let norm = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let unit_of = |v: [f32; 3]| {
+        let n = norm(v);
+        if n > 0.0 {
+            [v[0] / n, v[1] / n, v[2] / n]
+        } else {
+            [0.0, 0.0, 1.0]
+        }
+    };
+    let d: [f32; 3] = std::array::from_fn(|i| a[i] - p[i]);
+    let length = norm(d);
+    let dir = unit_of(d);
+    let mut across = cross(dir, [0.0, 0.0, 1.0]);
+    if norm(across) < 1e-6 {
+        across = cross(dir, [1.0, 0.0, 0.0]);
+    }
+    let u = unit_of(across);
+    let v = cross(dir, u);
+    let size = (unit * (length / 10.0).min(1.0)).max(0.2);
+    let angle = -angle_degrees.to_radians();
+    let aim: [f32; 3] = std::array::from_fn(|i| a[i] + size * (angle.cos() * u[i] + angle.sin() * v[i]));
+    let to = unit_of(std::array::from_fn(|i| aim[i] - p[i]));
+    std::array::from_fn(|i| p[i] + to[i] * 1000.0)
+}
+
+/// A stop applied to the swing the arrow carries (0x007E94AB): each hand's result becomes BLOCKED unless it is a miss (3); a
+/// roll of 0 (no attack with that hand) stays 0. So only a would-be hit turns BLOCKED, and the scripts then turn it into a
+/// miss with the floating "Blocked" (combat_h.nss:1062-1079). No facing or stance test exists.
+/// Deliberate departure: the engine's wall hit writes no id, so the projectile's target becomes the float bits of the
+/// step's length; here a wall strikes no object (`ArrowStop::object` none) and the target is kept.
+pub fn block_arrow(swing: &mut Swing) {
+    for h in swing
+        .hands
+        .iter_mut()
+        .filter(|h| h.result != 0 && h.result != RESULT_MISS)
+    {
+        h.result = RESULT_BLOCKED;
+    }
+}
+
+/// How many impact effects an attacker keeps for `GetAttackImpactDamageEffect` (the engine's
+/// store, `0x007C3840`, is not read for its size): a swing's two and some to spare.
+const KEPT_EFFECTS: usize = 8;
+
+/// One hand's record of an attack, as `SetAttackResult` leaves it: the result (`COMBAT_RESULT_*`,
+/// 0 for no attack with the hand), the target (the attack command's object 0), and the id of its
+/// damage effect (0 for a miss, which keeps none).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hand {
+    pub result: i32,
+    pub target: u32,
+    pub effect: i32,
+}
+
+impl Default for Hand {
+    fn default() -> Self {
+        Self {
+            result: 0,
+            target: OBJECT_INVALID,
+            effect: 0,
+        }
+    }
+}
+
+/// An attacker's record of its swing (the exe's combat record, `0x006A0160` and `0x006A0170`
+/// for the main and off hand), the times the scripts set, and the damage effects kept for the
+/// impacts by id.
+#[derive(Clone, Debug, Default)]
+pub struct AttackRecord {
+    pub hands: [Hand; 2],
+    /// `SetAttackDuration`'s seconds, and `SetAimLoopDuration`'s.
+    pub duration: Option<f32>,
+    pub aim_loop: Option<f32>,
+    pub effects: Vec<(i32, EffectData)>,
+    next_effect: i32,
+}
+
+/// What `COMMAND_PENDING` decided: each hand's record and the swing's times.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Swing {
+    pub hands: [Hand; 2],
+    pub duration: Option<f32>,
+    pub aim_loop: Option<f32>,
+    /// The swing's animation name has "|Left" in it (`0x0069E690` tests the name at swing+0x1C): the blow is the off
+    /// hand's, and its on-hit weapon is the off hand's item ([`crate::items::item_props::landed_blow`]).
+    pub left: bool,
+}
+
+impl Swing {
+    /// Whether every hand that attacks misses (the swing animation of a miss).
+    pub fn missed(&self) -> bool {
+        self.hands
+            .iter()
+            .filter(|h| h.result != 0)
+            .all(|h| h.result == RESULT_MISS)
+    }
+
+    /// The swing as one animation event of its clip strikes it: only the hand that event is for keeps its record (an
+    /// impact event raises the blow of its own hand, `0x006A6230`; a hand with no record, result 0, raises none).
+    pub fn of_hand(&self, hand: usize) -> Swing {
+        let mut one = self.clone();
+        for (i, h) in one.hands.iter_mut().enumerate() {
+            if i != hand {
+                *h = Hand::default();
+            }
+        }
+        one.left = hand == 1;
+        one
+    }
+}
+
+/// Which hand an AttackImpact event (animation event 1) is for: the off hand's when its string names "Left" (the dual
+/// wielders' left swings, `0x006A6230` picking the off-hand record by the string at `0x00B0F840`; DAOLib
+/// dev/ANIMATION.md, "Dual wield"), else the main hand's. A creature that holds nothing in its off hand has no record
+/// there, so its clips' "|Left" impacts raise nothing: the rage demon's attack_v1, v4 and v6 never strike (seen in
+/// Eluvian, 13 of 25 swings with an impact).
+pub fn impact_hand(event_text: &str) -> usize {
+    usize::from(event_text.contains("Left"))
+}
+
+/// A creature's personal space: apr_base's `PerSpace` by its appearance, else
+/// [`DEFAULT_PER_SPACE`].
+pub fn per_space(f: &Functions<'_>, object: u32) -> f32 {
+    let appearance = f.world.get(object).map_or(0, |o| o.appearance);
+    per_space_of(f.data, appearance)
+}
+
+/// [`per_space`] of an appearance row, over the data tables alone.
+pub fn per_space_of(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> f32 {
+    data.and_then(|d| d.m2da_float(TABLE_APPEARANCE, "PerSpace", appearance, ""))
+        .filter(|s| *s > 0.0)
+        .unwrap_or(DEFAULT_PER_SPACE)
+}
+
+/// The distance between centres a melee attack strikes from: both personal spaces (a non-creature's 0.0) and 1.2 m.
+pub fn reach(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
+    per_space(f, attacker) + space_of_target(f, target) + MELEE_REACH
+}
+
+/// The range a creature's attack shoots from, where its main hand holds a ranged weapon (a staff, a bow or a
+/// crossbow: the attack command's own test, `0x00742FD0`) and the approach is sub-action 15 (`0x007AA200`, DAOLib
+/// dev/TURN_BASED.md, "An approach: its two kinds"); none where it attacks in melee (sub-action 4, the ring).
+pub fn ranged_range(f: &Functions<'_>, attacker: u32) -> Option<f32> {
+    f.ranged_attack_range(attacker)
+}
+
+/// Whether a ranged attacker stands within its range of the target: the distance on the ground (x and y) at most
+/// the weapon's `range` and at least both personal spaces (the approach's arrival, `0x007AA200`: the spaces are a
+/// least distance, not added to the range). A target that is not a creature has no space of its own: `PersonalSpaces`
+/// `CCObject::PersonalSpaces` (`0x00695320`) is the plain sum of the two objects' slot 39, and `CCObject`'s slot 39 is `0x0083A430` (`fldz`: 0.0), which
+/// items, triggers and placeables inherit; only `CCCreature::PersonalSpace` (`0x006A21A0`) reads apr_base (DAOLib dev/TURN_BASED.md,
+/// "PersonalSpaces(a, b)"). Line of sight, which the exe also
+/// asks (`0x0067C750`), is not asked here: the host's.
+pub fn in_ranged_reach(f: &Functions<'_>, attacker: u32, target: u32, range: f32) -> bool {
+    let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
+        return false;
+    };
+    let spaces = per_space(f, attacker) + space_of_target(f, target);
+    let d = (a.position[0] - t.position[0]).hypot(a.position[1] - t.position[1]);
+    (spaces..=range).contains(&d)
+}
+
+/// How long a ranged attack's projectile flies from the shooter to the target: prj_base's flight of the weapon's
+/// projectile (`Flight`, ability.rs; the ammunition's row) over the distance on the ground; 0 where the weapon has no projectile row or no
+/// tables are at hand. The engine's own shot is a projectile object (`0x007E87C0` makes the impact), so the blow lands
+/// after the flight, not at the launch (side by side with the game, 2026-10-21: an arrow's impact about 0.1 s after
+/// the launch event).
+pub fn ranged_flight_seconds(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
+    let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
+        return 0.0;
+    };
+    let d = (a.position[0] - t.position[0]).hypot(a.position[1] - t.position[1]);
+    f.weapon_projectile(attacker)
+        .and_then(|row| f.data.and_then(|data| crate::combat::ability::Flight::read(data, row)))
+        .map_or(0.0, |flight| flight.seconds_to(d))
+}
+
+/// The prj_base `Flight` of a ranged attacker's projectile: none without a projectile row or tables.
+pub fn ranged_flight(f: &Functions<'_>, attacker: u32) -> Option<crate::combat::ability::Flight> {
+    f.weapon_projectile(attacker)
+        .and_then(|row| f.data.and_then(|data| crate::combat::ability::Flight::read(data, row)))
+}
+
+/// The prj_base row of the projectile a creature's ranged attack shoots: bitm_base's `Projectile` of the ammunition
+/// item's base item (the engine fills the slot itself, items.rs `default_ammo`), the main hand's `PROJECTILE_OVERRIDE`
+/// replacing it; none without ammunition. Its sounds are the row's: `SoundFlying` in flight, `SoundMatType` at the impact
+/// (DAOLib dev/EFFECTS.md, "prj_base"; dev/COMBAT.md, "A shot's projectile").
+pub fn ranged_projectile(f: &Functions<'_>, attacker: u32) -> Option<i32> {
+    f.weapon_projectile(attacker)
+}
+
+/// The effect row attached to a ranged attack's projectile: the ammunition item's `ITEM_CRUST` local, 0 for none.
+pub fn ranged_projectile_crust(f: &Functions<'_>, attacker: u32) -> i32 {
+    f.weapon_projectile_crust(attacker)
+}
+
+/// The prj_base row an ability launches: the weapon's (as an attack's) where its `Flags` bit 0 is set, else its own.
+pub fn ability_projectile(f: &Functions<'_>, caster: u32, ability: &crate::combat::ability::AbilityRow) -> i32 {
+    f.ability_projectile(caster, ability)
+}
+
+/// Both personal spaces, the least distance of a ranged approach (a target that is not a creature has none).
+pub fn ranged_spaces(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
+    per_space(f, attacker) + space_of_target(f, target)
+}
+
+/// An object's slot 39 as `CCObject::PersonalSpaces` (`0x00695320`) sums it: a creature's `PerSpace`, 0.0 for any other object
+/// (`CCObject` slot 39 = `0x0083A430`, `fldz`, which items, triggers and placeables inherit; DAOLib dev/TURN_BASED.md).
+pub(crate) fn space_of_target(f: &Functions<'_>, object: u32) -> f32 {
+    match f.world.get(object) {
+        Some(o) if o.kind == crate::world::ObjectType::Creature => per_space(f, object),
+        _ => 0.0,
+    }
+}
+
+/// What a ranged approach does on an update that finds the walker within its stop distance `stop` but without a
+/// line of sight where one is needed (the move update `0x007A9130`, DAOLib dev/TURN_BASED.md "An approach"; Attack.cpp
+/// `RangedWalk`): the stop distance is cut by 1 m and the walk goes on (`Some(1.0)`), until a cut would bring it to
+/// both personal spaces `spaces`, when the walk is given up as though arrived and no shot follows (`None`).
+pub fn sight_cut(stop: f32, spaces: f32) -> Option<f32> {
+    (stop - 1.0 > spaces).then_some(1.0)
+}
+
+/// One run of a ranged attack's approach as the exe runs it (sub-action 15, 0x007AA200 and the move update 0x007A9130; DAOLib
+/// dev/TURN_BASED.md:194, the band and pacing): `within` is `WithinBand` (0x007A3090) of the target's place stored at the first run with the
+/// persistent `float2` (written at the first run as range - least, then only by the cut, never by a re-path); `sight` the attack's
+/// own ray (asked only when within). Seen: the walk ends as an arrival. Not seen: `float2` -= 1 and the walk goes on, unless the new
+/// value would be at most both personal spaces `spaces`, when the walk ends as an arrival with no shot following (the status -6
+/// made 1). Answers (arrived, the new float 2, whether it was given up for want of a sight).
+pub fn ranged_run(within: bool, sight: bool, float2: f32, spaces: f32) -> (bool, f32, bool) {
+    match (within, sight) {
+        (true, true) => (true, float2, false),
+        (true, false) if float2 - 1.0 > spaces => (false, float2 - 1.0, false),
+        (true, false) => (false, float2, true),
+        (false, _) => (false, float2, false),
+    }
+}
+
+/// How much farther than melee reach a blow or a use strikes (the double at `0x00ADE218`).
+pub const STRIKING_EXTRA: f32 = 1.0;
+
+/// `CCCreature::InStrikingReach` (`0x006A3DC0`, ID 14500; DAOLib `Addresses.h`), the swing's and the use's test: true unless the
+/// target is a creature (its type byte is 6); else the distance in x and y from the attacker's position to the target's
+/// slot 29 point is at most both personal spaces + 1.2 + 1.0. Slot 29 of `CCCreature` (`CCCreature::GetStrikePoint`, `0x006A4EA0`) is the creature's
+/// position overridden by the centre of the nearest usable melee ring (`MeleeRings::NearestUsableRing`, `0x007CC1A0`; [`crate::combat::melee_ring::striking_point`]),
+/// which for an offset 0 (the humans) is the position and for a wolf is 0.4 m along its facing (DAOLib dev/TURN_BASED.md,
+/// "Slot 29 (vtable +0x74) is not the position for a creature"). That is 1 m more lenient than `InMeleeReach`'s
+/// centres, which the approach arrives by.
+pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
+    let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
+        return false;
+    };
+    if t.kind != crate::world::ObjectType::Creature {
+        return true;
+    }
+    let point = crate::combat::melee_ring::striking_point(f, target, a.position);
+    let d = (a.position[0] - point[0]).hypot(a.position[1] - point[1]);
+    d <= reach(f, attacker, target) + STRIKING_EXTRA
+}
+
+/// The bit of `GetEffectsFlags` (`0x00A64740`) that the swing's first run tests on the attacker (`& 4`, 0x007A8832):
+/// script.ldf's `EFFECT_FLAG_DISABLE_COMBAT` (4).
+pub const FLAG_SWING_DISABLED: i32 = 4;
+
+/// The most elevation, in degrees, between attacker and target a swing strikes across (the double 60.0 at `0x00B03BF8`,
+/// the angle `Vector::Elevation` `0x004EE5A0`, 0x007A88FE).
+const MOST_ELEVATION: f32 = 60.0;
+
+/// The swing's resolution, as `CSSubActionHandler::Swing` (`0x007A87C0`) asks for it (DAOLib dev/COMBAT.md, "The swing"):
+/// the first run's failures, none of which waits, in the exe's order: −1 for an attacker that is dead (slot 0x1D0,
+/// 0x007A8820), −8 for the attacker's flags (`0x00A64740` & 4, 0x007A8832), −7 for the target gone or dead (0x007A8BF8), −1
+/// out of striking reach (`InStrikingReach`, 0x007A88A9, to 0x007A8965 `or eax, -1`), more than 60 degrees of elevation
+/// (0x007A88FE) or out of line of sight (`Combat::LineOfSight` 0x0067C750, 0x007A8913); else `COMMAND_PENDING` run at once on the attacker's script and the
+/// results it left read back. The swing goes on with at least one hand's result set and neither a
+/// deathblow; with none set it fails (−1). A deathblow answers −2 (cleared): the scripts have put
+/// `CommandDeathBlow` in front, which clears the attack. A ranged attacker's shot is not the swing: its step
+/// (sub-action 2, `0x007A6490`) sends COMMAND_PENDING with no striking-reach test (`ranged`).
+pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged: bool) -> Result<Swing, i32> {
+    if !ranged {
+        if f.world.get(attacker).is_none() || f.world.creature_dead(attacker) {
+            return Err(FAILED);
+        }
+        if crate::effects::effects_flags(f.world, f.data, attacker) & FLAG_SWING_DISABLED != 0 {
+            return Err(crate::combat::ability::DISABLED);
+        }
+    }
+    if f.world.get(target).is_none() || f.world.creature_dead(target) {
+        return Err(TARGET_DESTROYED);
+    }
+    if !ranged && !swing_may_strike(f, attacker, target) {
+        return Err(FAILED);
+    }
+    let Some(o) = f.world.get_mut(attacker) else {
+        return Err(FAILED);
+    };
+    let record = &mut o.creature.attack;
+    record.hands = [Hand::default(); 2];
+    record.duration = None;
+    record.aim_loop = None;
+    let mut e = EventData::new(COMMAND_PENDING);
+    e.creator = attacker;
+    e.target = attacker;
+    e.ints = vec![crate::commands::ATTACK, 1];
+    e.objects = vec![attacker, target];
+    if let Err(error) = f.run_on_object(attacker, e) {
+        f.log.push(format!("COMMAND_PENDING of {attacker}: {error}"));
+    }
+    let record = &f.world.get(attacker).ok_or(FAILED)?.creature.attack;
+    let swing = Swing {
+        hands: record.hands,
+        duration: record.duration,
+        aim_loop: record.aim_loop,
+        left: false,
+    };
+    if swing.hands.iter().any(|h| h.result == RESULT_DEATHBLOW) {
+        return Err(CLEARED);
+    }
+    if swing.hands.iter().all(|h| h.result == 0) {
+        return Err(FAILED);
+    }
+    Ok(swing)
+}
+
+/// A creature's head height where it has no model or no `head` node (0x00B0F44C).
+pub const DEFAULT_HEAD: f32 = 1.75;
+
+/// The ends of the attack's sight ray at a creature target (`Combat::LineOfSight`, 0x0067C750; DAOLib dev/COMBAT.md, the attack's
+/// sight test; read by lib-agent-2): not perception's feet + 1.8 m both ends. The start is the attacker's place moved sideways
+/// along normalize(normalize(dir) x up), up the constant (0, 0, 1) of 0x0057C4F0 (0x0067C7B7-0x0067C827: so its right, a
+/// horizontal unit vector whatever the height between them), by 0.35 m for a bow or crossbow (bitm `Type` 6) or 0.5 m for a
+/// staff (5), the offset of 0x007C3680 on the attacker's combat block (`[+0xC60]`, 0x0067C82C), which is 0 unless its
+/// weapons are drawn (the gate 0x007C34C0, GetWeaponsUnsheathedStatus's: the `weapons_unsheathed` state). Each end is raised
+/// by its creature's head height (`CreatureData::head`, 1.75 m without).
+/// The end is the target's place plus its head height. None for a target that is not a creature (the placeable branch's).
+pub fn attack_sight_ends(f: &Functions<'_>, attacker: u32, target: u32) -> Option<([f32; 3], [f32; 3])> {
+    let (a, t) = (f.world.get(attacker)?, f.world.get(target)?);
+    if t.kind != crate::world::ObjectType::Creature {
+        return None;
+    }
+    let d: [f32; 3] = std::array::from_fn(|i| t.position[i] - a.position[i]);
+    // normalize(dir) x (0, 0, 1) = (dy, -dx, 0) / |dir|, normalized again: (dy, -dx) / hypot(dx, dy).
+    let length = d[0].hypot(d[1]);
+    let right = if length > 0.0 {
+        [d[1] / length, -d[0] / length]
+    } else {
+        [0.0, 0.0]
+    };
+    let drawn = a.state.get("weapons_unsheathed").is_some_and(|&v| v != 0);
+    let shift = match f.main_hand_type(attacker) {
+        Some(6) if drawn => 0.35,
+        Some(5) if drawn => 0.5,
+        _ => 0.0,
+    };
+    let head = |o: &crate::world::Object| o.creature.head.unwrap_or(DEFAULT_HEAD);
+    Some((
+        [
+            a.position[0] + right[0] * shift,
+            a.position[1] + right[1] * shift,
+            a.position[2] + head(a),
+        ],
+        [t.position[0], t.position[1], t.position[2] + head(t)],
+    ))
+}
+
+/// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees: atan2(z, hypot(x, y)), signed.
+fn elevation(from: [f32; 3], to: [f32; 3]) -> f32 {
+    let d: [f32; 3] = std::array::from_fn(|i| to[i] - from[i]);
+    d[2].atan2(d[0].hypot(d[1])).to_degrees()
+}
+
+/// The swing's first-run tests after the target is found: striking reach, then the elevation, then the line of sight eye
+/// to eye (`Data::line_of_sight`, `CCArea::LineOfSight` 0x0067C3F0; seen where the host has no collision). The elevation
+/// (0x007A88AF-0x007A88FE) is of the target's position less the attacker's (both +0x120, not the striking point),
+/// normalized (0x00451A30): `Vector::Elevation` (0x004EE5A0) is atan2(z, hypot(x, y)) × 57.2957795 (the double at
+/// 0x00AF0E50), its FABS compared with 60; more fails.
+fn swing_may_strike(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
+    if !in_striking_reach(f, attacker, target) {
+        return false;
+    }
+    let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
+        return false;
+    };
+    if elevation(a.position, t.position).abs() > MOST_ELEVATION {
+        return false;
+    }
+    // The attack's own sight test (0x0067C750), not perception's eye-to-eye ray: for a creature target its ends and rule
+    // (`attack_sight_ends`, `Data::attack_line_of_sight`); a placeable's is the host's ray as before.
+    if let Some((from, to)) = attack_sight_ends(f, attacker, target) {
+        return f
+            .data
+            .and_then(|d| d.attack_line_of_sight(from, to, target, t.position))
+            .unwrap_or(true);
+    }
+    let eye = |p: [f32; 3]| [p[0], p[1], p[2] + crate::combat::perception::EYE_HEIGHT];
+    f.data
+        .and_then(|d| d.line_of_sight(eye(a.position), eye(t.position)))
+        .unwrap_or(true)
+}
+
+/// How a melee swing is timed, as the swing's play call `0x006A41A0` (called by `CSSubActionHandler::Swing`, `0x007A87C0`,
+/// which then waits the returned time out: `0x007A1AE0`, the sub-action's +0x14 less the time elapsed) works it out from
+/// the clip's length `L` and the time the scripts asked for with `SetAttackDuration`, `D` (the combat record's +0x64, only
+/// a humanoid with a weapon has one):
+/// - with a `D` above 0: the fade in is a fifth of `D` (`0x00694FE0` of the blend -2.0), the clip's speed is
+///   `(L - 0.2 D) / D` and the swing lasts `D`;
+/// - without: the clip plays at speed 1 with a fade of a fifth of `L`, and the swing lasts `L - 0.2 L`.
+///
+/// So a swing starts the next one `D` after its own start plus the engine's two updates (the wait's end, then the command
+/// ending at the next step, `0x0073D320`), which is vanilla's 1.92 s for Alistair's `D` of 1.9; DAOParagonEngine #213.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwingTiming {
+    /// The swing's time, seconds: what the command waits.
+    pub seconds: f32,
+    /// The clip's speed.
+    pub speed: f32,
+    /// The fade in, seconds.
+    pub fade: f32,
+}
+
+/// [`SwingTiming`] for a clip of `length` seconds (none: the creature has none to play) and the scripts' `duration` (none
+/// or not above 0: not set), `humanoid` being the creature's own flag (the scripts only set a time for one).
+pub fn swing_timing(
+    duration: Option<f32>,
+    length: Option<f32>,
+    humanoid: bool,
+    fallback: f32,
+    fade: f32,
+) -> SwingTiming {
+    let asked = duration.filter(|d| *d > 0.0);
+    match (asked, length) {
+        (Some(d), Some(l)) if humanoid => SwingTiming {
+            seconds: d,
+            speed: ((l - 0.2 * d) / d).max(0.1),
+            fade: (0.2 * d).max(0.05),
+        },
+        (Some(d), _) if humanoid => SwingTiming {
+            seconds: d,
+            speed: 1.0,
+            fade,
+        },
+        (_, Some(l)) => SwingTiming {
+            seconds: l * 0.8,
+            speed: 1.0,
+            fade,
+        },
+        (Some(d), None) => SwingTiming {
+            seconds: d,
+            speed: 1.0,
+            fade,
+        },
+        (None, None) => SwingTiming {
+            seconds: fallback,
+            speed: 1.0,
+            fade,
+        },
+    }
+}
+
+/// The swing's impact (the exe's `0x006A6080`): `EVENT_TYPE_ATTACK_IMPACT` queued, due now, for
+/// each hand that attacks, to the attacker's script: creator the attacker, object 0 the attacker
+/// and 1 the target, int 0 the hand's result and 1 its damage effect's id; its target field the
+/// target, as the engine's, and delivered to the attacker (`World::queue_to`). The weapons'
+/// on-hit events are `item_props::landed_blow`'s.
+pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swing) {
+    for hand in swing.hands.iter().filter(|h| h.result != 0) {
+        let mut e = EventData::new(ATTACK_IMPACT);
+        e.creator = attacker;
+        e.target = target;
+        e.objects = vec![attacker, target];
+        e.ints = vec![hand.result, hand.effect];
+        let at = world.now;
+        world.queue_to(
+            attacker,
+            Queued {
+                at,
+                event: e,
+                script: None,
+            },
+        );
+    }
+}
+
+/// syncdeathanimations (table 102) and its rows 1 to 23; the unsynchronized deaths (table 103).
+pub const TABLE_SYNC_DEATH: i32 = 102;
+const SYNC_DEATH_ROWS: i32 = 23;
+/// The positional rows of table 102 a script may name (CommandDeathBlow's type 19 to 23).
+const POSITIONAL_FIRST: i32 = 19;
+const POSITIONAL_LAST: i32 = 23;
+
+/// Whether a creature is humanoid as combat has it (`IsHumanoid`, `0x00666450`): its apr_base `CombatModelTree` contains
+/// "combat_humanoid" (not its ModelType, so genlocks and hurlocks are).
+pub fn combat_humanoid(f: &Functions<'_>, creature: u32) -> bool {
+    combat_humanoid_look(f, f.world.get(creature).map_or(0, |o| o.appearance))
+}
+
+/// [`combat_humanoid`] of an apr_base row.
+fn combat_humanoid_look(f: &Functions<'_>, appearance: i32) -> bool {
+    f.data
+        .and_then(|d| d.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, ""))
+        .is_some_and(|tree| tree.contains("combat_humanoid"))
+}
+
+/// The row of table 102 a deathblow plays (the start handler `0x00745E10`, read by lib-agent-2, cbt-db; the pseudo-code there): a
+/// non-zero `kind` from the script is the row itself; otherwise an exact match of `Partsbased`, `PiercingType`, `Position`,
+/// `Appearance` and `WeaponWield`, then `rand() % n` among the n rows that match (called only for n > 1). 0 where there is no
+/// row (a weapon whose PiercingType is neither 1 blade nor 2 blunt, a target that takes none, no match): the attacker then plays
+/// animation 107 and the target dies the plain table-103 row 1 death.
+/// - `Partsbased` is 1 with the gore option on (`gore`: its byte, `0x00838210`, is not identified; the game's default is on) and a
+///   non-empty `Neck_Model` in the target's apr_base row.
+/// - `PiercingType` is the main-hand weapon's, table 6: 1 gives 1, 2 gives 0.
+/// - A target that is not combat-humanoid is read by apr_base `ValidDeathBlows`: below 0 none, 0 Appearance 0, 1 Appearance 1, 2
+///   Appearance 1 with a Position of 1 to 5 (`0x006A3780`: which of the large creature's spots the attacker is at, its tables 118 to 122
+///   not read here, so 1).
+/// - `WeaponWield` is the attacker's weapon style, 0 when Position is not 0.
+/// - `target_look` is the host's apr_base row for a target the world has none for.
+/// - `standin` is the host's (piercing, style) for a creature whose weapons the script world does not hold.
+pub fn deathblow_row(
+    f: &Functions<'_>,
+    attacker: u32,
+    target: u32,
+    kind: i32,
+    gore: bool,
+    standin: Option<(i32, i32)>,
+    target_look: Option<i32>,
+    rand: &mut dyn FnMut() -> u32,
+) -> (i32, String) {
+    let Some(data) = f.data else {
+        return (0, "no data".into());
+    };
+    if kind != 0 {
+        return (kind, "the script's row".into());
+    }
+    // The target's apr_base row: the script world's, else the host's (a template with no Appearance field leaves the world's at 0).
+    let appearance = f
+        .world
+        .get(target)
+        .map(|o| o.appearance)
+        .filter(|a| *a != 0)
+        .or(target_look)
+        .unwrap_or(0);
+    let neck = data
+        .m2da_string(TABLE_APPEARANCE, "Neck_Model", appearance, "")
+        .is_some_and(|n| !n.is_empty());
+    let partsbased = i32::from(gore && neck);
+    let piercing = match f.main_hand_piercing(attacker).or(standin.map(|s| s.0)) {
+        Some(2) => 0,
+        Some(1) => 1,
+        other => return (0, format!("main-hand PiercingType {other:?}")),
+    };
+    let (mut position, mut look) = (0, 0);
+    if !combat_humanoid_look(f, appearance) {
+        match data
+            .m2da_int(TABLE_APPEARANCE, "ValidDeathBlows", appearance, "")
+            .unwrap_or(-1)
+        {
+            v if v < 0 => {
+                let tree = data.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, "");
+                return (
+                    0,
+                    format!("ValidDeathBlows {v} (appearance {appearance}, combat tree {tree:?})"),
+                );
+            }
+            2 => {
+                look = 1;
+                position = 1;
+            }
+            v => look = v,
+        }
+    }
+    let style = match (f.weapon_style(attacker), standin) {
+        (0, Some((_, wield))) => wield,
+        (style, _) => style,
+    };
+    let wield = if position == 0 { style } else { 0 };
+    let int = |column: &str, row: i32| data.m2da_int(TABLE_SYNC_DEATH, column, row, "").unwrap_or(0);
+    let matches: Vec<i32> = (1..=SYNC_DEATH_ROWS)
+        .filter(|&r| {
+            int("Partsbased", r) == partsbased
+                && int("PiercingType", r) == piercing
+                && int("Position", r) == position
+                && int("Appearance", r) == look
+                && int("WeaponWield", r) == wield
+        })
+        .collect();
+    let key = format!(
+        "Partsbased {partsbased} PiercingType {piercing} Position {position} Appearance {look} WeaponWield {wield}: {} rows",
+        matches.len()
+    );
+    let row = match matches.len() {
+        0 => 0,
+        1 => matches[0],
+        n => matches[rand() as usize % n],
+    };
+    (row, key)
+}
+
+/// Whether a script's deathblow type names one of the positional rows (19 to 23).
+pub fn positional_row(row: i32) -> bool {
+    (POSITIONAL_FIRST..=POSITIONAL_LAST).contains(&row)
+}
+
+impl Functions<'_> {
+    fn pop_attack_effect(&mut self, m: &mut Machine) -> Result<EffectData, String> {
+        match m.pop()? {
+            Value::Engine(Engine { kind: EFFECT, id }) => Ok(match self.world.engine(id) {
+                Some(EngineData::Effect(e)) => e.clone(),
+                _ => EffectData::default(),
+            }),
+            v => Err(format!("an effect wanted, {v:?} found")),
+        }
+    }
+
+    /// An attack function by its number (one `arity` lists).
+    pub(crate) fn attack_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        match command {
+            691 => {
+                // SetAttackResult (0x0065DE40): per hand the result, the target (the current
+                // command's object 0) and, but for a miss, the effect kept under a new id.
+                let attacker = m.pop_object()?;
+                let result1 = m.pop_int()?;
+                let effect1 = self.pop_attack_effect(m)?;
+                let result2 = m.pop_int()?;
+                let effect2 = self.pop_attack_effect(m)?;
+                let Some(o) = self.world.get_mut(attacker) else {
+                    return Ok(());
+                };
+                let target = o
+                    .current
+                    .as_ref()
+                    .and_then(|c| c.objects.first().copied())
+                    .unwrap_or(OBJECT_INVALID);
+                let record = &mut o.creature.attack;
+                for (hand, (result, effect)) in [(result1, effect1), (result2, effect2)].into_iter().enumerate() {
+                    let mut id = 0;
+                    if result != 0 && result != RESULT_MISS {
+                        record.next_effect += 1;
+                        id = record.next_effect;
+                        record.effects.push((id, effect));
+                        if record.effects.len() > KEPT_EFFECTS {
+                            record.effects.remove(0);
+                        }
+                    }
+                    record.hands[hand] = Hand {
+                        result,
+                        target,
+                        effect: id,
+                    };
+                }
+            }
+            353 | 394 => {
+                // SetAttackDuration, SetAimLoopDuration: seconds for the swing the host plays.
+                let object = m.pop_object()?;
+                let seconds = m.pop_float()?;
+                if let Some(o) = self.world.get_mut(object) {
+                    if command == 353 {
+                        o.creature.attack.duration = Some(seconds);
+                    } else {
+                        o.creature.attack.aim_loop = Some(seconds);
+                    }
+                }
+            }
+            695 => {
+                // GetAttackImpactDamageEffect (0x0065E180): the kept effect of that id, else an
+                // empty one. It is taken, not copied: the store's getter (0x007C3770) removes the effect
+                // from its list (std::remove and erase, 0x004E9640) and the command deletes it after the
+                // script's copy is made, so a second impact event for the same effect (a clip with two
+                // AttackImpact at one time, the bear's atk_v3) finds none and strikes for nothing; seen in
+                // Eluvian, a pair of impacts and one damage.
+                let attacker = m.pop_object()?;
+                let id = m.pop_int()?;
+                let e = self
+                    .world
+                    .get_mut(attacker)
+                    .and_then(|o| {
+                        let kept = &mut o.creature.attack.effects;
+                        kept.iter().position(|(i, _)| *i == id).map(|at| kept.remove(at).1)
+                    })
+                    .unwrap_or_default();
+                let kept = self.world.keep(EngineData::Effect(e));
+                m.push(Value::Engine(Engine { kind: EFFECT, id: kept }));
+            }
+            _ => unreachable!("arity() lists only these"),
+        }
+        Ok(())
+    }
+}
+
+/// The arguments the attack functions take (script.ldf).
+pub(crate) fn arity(command: u16) -> Option<u8> {
+    Some(match command {
+        691 => 5,             // SetAttackResult
+        353 | 394 | 695 => 2, // SetAttackDuration, SetAimLoopDuration, GetAttackImpactDamageEffect
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::commands::{ATTACK, CommandData};
+    use crate::vm::events::Scripts;
+    use crate::vm::machine::{Op, Script};
+    use crate::world::ObjectType;
+
+    struct Table(HashMap<String, Arc<Script>>);
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// apr_base's PerSpace: appearance 7 a giant spider's 0.7, the rest unknown.
+    struct Appearances;
+
+    impl crate::world::game::Data for Appearances {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == TABLE_APPEARANCE && column == "PerSpace" && row == 7).then_some(0.7)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// EffectImpact(damage, OBJECT_INVALID, 0, 0, 0) pushed.
+    fn impact(damage: f32) -> Vec<Op> {
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Object(OBJECT_INVALID)),
+            Op::Const(Value::Float(damage)),
+            Op::Action { command: 834, args: 5 },
+        ]
+    }
+
+    /// An attacker whose script answers COMMAND_PENDING with SetAttackResult(self, result1,
+    /// impact 5, result2, impact 9) and SetAttackDuration(self, 1.25); and its target.
+    fn fight(result1: i32, result2: i32) -> (World, Table, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let attacker = world.add(ObjectType::Creature, "attacker", "attacker", area, [0.0; 3]);
+        let target = world.add(ObjectType::Creature, "target", "target", area, [2.0, 0.0, 0.0]);
+        world.get_mut(attacker).unwrap().script = "attacker_core".into();
+        world.get_mut(target).unwrap().appearance = 7;
+        // The attack command under way, as the host has it while it swings.
+        world.add_command(
+            attacker,
+            CommandData {
+                kind: ATTACK,
+                ints: vec![0],
+                objects: vec![target],
+                ..CommandData::default()
+            },
+        );
+        world.start_next(attacker);
+        let mut ops = impact(9.0);
+        ops.push(Op::Const(Value::Int(result2)));
+        ops.extend(impact(5.0));
+        ops.push(Op::Const(Value::Int(result1)));
+        ops.push(Op::Const(Value::Object(attacker)));
+        ops.push(Op::Action { command: 691, args: 5 });
+        ops.push(Op::Const(Value::Float(1.25)));
+        ops.push(Op::Const(Value::Object(attacker)));
+        ops.push(Op::Action { command: 353, args: 2 });
+        ops.push(Op::Retn);
+        let scripts = Table(HashMap::from([(
+            "attacker_core".to_owned(),
+            Arc::new(Script::assemble("attacker_core", ops)),
+        )]));
+        (world, scripts, attacker, target)
+    }
+
+    fn pending(world: &mut World, scripts: &mut Table, attacker: u32, target: u32) -> Result<Swing, i32> {
+        let mut f = Functions::new(world);
+        f.scripts = Some(scripts);
+        attack_pending(&mut f, attacker, target, false)
+    }
+
+    fn swing_of(result: i32) -> Swing {
+        Swing {
+            hands: [
+                Hand {
+                    result,
+                    target: 2,
+                    effect: 7,
+                },
+                Hand::default(),
+            ],
+            ..Swing::default()
+        }
+    }
+
+    #[test]
+    fn an_arrow_is_blocked_by_a_wall_but_a_miss_stays() {
+        let mut arrow = Arrow::new([0.0; 3], 60.0);
+        arrow.flown = 2.0;
+        let (stop, _) = arrow.step([10.0, 0.0, 0.0], 5.0, arrow_sweep_skip(0.4), 1, 2, |_, _, mask| {
+            assert_eq!(mask, 0x1024);
+            Some(([3.0, 0.0, 0.0], Struck::Wall { surface: Some(5) }))
+        });
+        // A wall writes no object; its surface's sound row rides the stop (0x007E67F0 plays it there).
+        assert_eq!((stop.unwrap().object, stop.unwrap().surface), (None, Some(5)));
+        assert_eq!(arrow.at, [3.0, 0.0, 0.0]);
+        let mut hit = swing_of(1);
+        block_arrow(&mut hit);
+        assert_eq!(hit.hands[0].result, RESULT_BLOCKED);
+        let mut miss = swing_of(RESULT_MISS);
+        block_arrow(&mut miss);
+        assert_eq!(miss.hands[0].result, RESULT_MISS);
+        let mut none = swing_of(0);
+        block_arrow(&mut none);
+        assert_eq!(none.hands[0].result, 0);
+    }
+
+    #[test]
+    fn the_caster_and_the_target_never_block_and_the_start_is_skipped() {
+        for id in [1, 2] {
+            let mut arrow = Arrow::new([0.0; 3], 60.0);
+            arrow.flown = 5.0;
+            let (stop, _) = arrow.step([10.0, 0.0, 0.0], 1.0, 1.6, 1, 2, |_, _, _| {
+                Some(([5.0; 3], Struck::Object(id)))
+            });
+            assert_eq!(stop, None);
+            assert_eq!(arrow.flown, 6.0);
+        }
+        // Another object blocks and is the one struck.
+        let mut arrow = Arrow::new([0.0; 3], 60.0);
+        arrow.flown = 5.0;
+        let (stop, _) = arrow.step([10.0, 0.0, 0.0], 1.0, 1.6, 1, 2, |_, _, _| {
+            Some(([0.5; 3], Struck::Object(9)))
+        });
+        assert_eq!((stop.unwrap().object, stop.unwrap().surface), (Some(9), None));
+        // Under the skip nothing is swept at all (the ray is never asked), and the distance flown grows.
+        let mut arrow = Arrow::new([0.0; 3], 60.0);
+        let (stop, arrived) = arrow.step([1.0, 0.0, 0.0], 5.0, 1.6, 1, 2, |_, _, _| panic!("swept"));
+        assert_eq!((stop, arrived, arrow.flown), (None, true, 1.0));
+    }
+
+    #[test]
+    fn a_miss_flies_straight_past_the_target_and_is_removed_at_1000_m() {
+        let p = [0.0, 0.0, 1.0];
+        let a = [10.0, 0.0, 1.0];
+        let dest = miss_destination(p, a, 90.0, 0.5);
+        let length = (0..3).map(|i| (dest[i] - p[i]).powi(2)).sum::<f32>().sqrt();
+        assert!((length - 1000.0).abs() < 0.01);
+        // At 10 m the offset is 0.5 m: the line passes the aim within 0.5 m but not through it.
+        let along = (a[0] - p[0]) / (dest[0] - p[0]);
+        let off = (0..3)
+            .map(|i| (p[i] + (dest[i] - p[i]) * along - a[i]).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        assert!((off - 0.5).abs() < 0.01, "{off}");
+        // It flies on to the fixed point with no wall in the way: never stopped, arrived only at the 1000 m cap.
+        let mut arrow = Arrow::new(p, 60.0);
+        let mut stops = 0;
+        let mut done = false;
+        for _ in 0..40 {
+            let (stop, arrived) = arrow.step(dest, 60.0, 1.6, 1, 2, |_, _, _| None);
+            stops += usize::from(stop.is_some());
+            if arrived {
+                done = true;
+                break;
+            }
+        }
+        assert!(done && stops == 0 && arrow.flown >= 1000.0 - 0.01);
+        // A wall behind the target stops it; the swing is not made BLOCKED by it (the host leaves a miss alone: result 3 stays).
+        let mut arrow = Arrow::new(p, 60.0);
+        arrow.flown = 5.0;
+        let (stop, _) = arrow.step(dest, 60.0, 1.6, 1, 2, |_, _, _| {
+            Some(([20.0, 0.0, 1.0], Struck::Wall { surface: Some(5) }))
+        });
+        assert!(stop.is_some());
+        let mut miss = swing_of(RESULT_MISS);
+        // block_arrow is not applied to a miss by the host; and if it were, a miss stays a miss.
+        block_arrow(&mut miss);
+        assert_eq!(miss.hands[0].result, RESULT_MISS);
+    }
+
+    #[test]
+    fn a_ranged_run_cuts_float_2_only_within_the_band() {
+        // Out of the band: no test, no cut. In it without sight: a metre cut, until it would reach the spaces.
+        assert_eq!(ranged_run(false, false, 31.0, 0.75), (false, 31.0, false));
+        assert_eq!(ranged_run(true, false, 31.0, 0.75), (false, 30.0, false));
+        assert_eq!(ranged_run(true, true, 30.0, 0.75), (true, 30.0, false));
+        assert_eq!(ranged_run(true, false, 1.6, 0.75), (false, 1.6, true));
+    }
+
+    #[test]
+    fn pending_reads_back_the_results() {
+        let (mut world, mut scripts, attacker, target) = fight(1, RESULT_MISS);
+        let swing = pending(&mut world, &mut scripts, attacker, target).unwrap();
+        // The hit keeps its effect (id 1), the miss none; both aimed at the command's target.
+        assert_eq!(
+            swing.hands,
+            [
+                Hand {
+                    result: 1,
+                    target,
+                    effect: 1
+                },
+                Hand {
+                    result: RESULT_MISS,
+                    target,
+                    effect: 0
+                },
+            ]
+        );
+        assert_eq!(swing.duration, Some(1.25));
+        assert!(!swing.missed());
+        // GetAttackImpactDamageEffect(attacker, 1) is the main hand's impact, 5 damage.
+        let stack = crate::combat::tests::call(&mut world, attacker, 695, &[Value::Object(attacker), Value::Int(1)]);
+        let Value::Engine(Engine { kind: EFFECT, id }) = stack[0] else {
+            panic!("{stack:?}")
+        };
+        let Some(EngineData::Effect(e)) = world.engine(id) else {
+            panic!("no effect")
+        };
+        assert_eq!(e.floats, [5.0]);
+        // Fetched, it is gone: a second impact for the same effect finds an empty one.
+        let again = crate::combat::tests::call(&mut world, attacker, 695, &[Value::Object(attacker), Value::Int(1)]);
+        let Value::Engine(Engine { id, .. }) = again[0] else {
+            panic!()
+        };
+        assert!(matches!(world.engine(id), Some(EngineData::Effect(e)) if *e == EffectData::default()));
+        // An id not kept is an empty effect.
+        let stack = crate::combat::tests::call(&mut world, attacker, 695, &[Value::Object(attacker), Value::Int(2)]);
+        let Value::Engine(Engine { id, .. }) = stack[0] else {
+            panic!()
+        };
+        assert!(matches!(world.engine(id), Some(EngineData::Effect(e)) if *e == EffectData::default()));
+    }
+
+    #[test]
+    fn pending_fails_without_a_result_or_a_living_target() {
+        let (mut world, mut scripts, attacker, target) = fight(0, 0);
+        assert_eq!(pending(&mut world, &mut scripts, attacker, target), Err(FAILED));
+        let (mut world, mut scripts, attacker, target) = fight(RESULT_DEATHBLOW, 0);
+        assert_eq!(pending(&mut world, &mut scripts, attacker, target), Err(CLEARED));
+        let (mut world, mut scripts, attacker, target) = fight(1, 0);
+        world.set_dead_for_test(target, true);
+        assert_eq!(
+            pending(&mut world, &mut scripts, attacker, target),
+            Err(TARGET_DESTROYED)
+        );
+        world.destroy(target);
+        assert_eq!(
+            pending(&mut world, &mut scripts, attacker, target),
+            Err(TARGET_DESTROYED)
+        );
+    }
+
+    #[test]
+    fn impacts_queued_per_hand() {
+        let (mut world, mut scripts, attacker, target) = fight(2, 1);
+        let swing = pending(&mut world, &mut scripts, attacker, target).unwrap();
+        world.now = 3.0;
+        attack_impact(&mut world, attacker, target, &swing);
+        let mut events = Vec::new();
+        while let Some((to, q)) = world.next_due_to() {
+            assert_eq!(to, attacker);
+            events.push(q.event);
+        }
+        let ints: Vec<_> = events.iter().map(|e| (e.kind, e.ints.clone())).collect();
+        assert_eq!(ints, [(ATTACK_IMPACT, vec![2, 1]), (ATTACK_IMPACT, vec![1, 2])]);
+        assert!(
+            events
+                .iter()
+                .all(|e| e.creator == attacker && e.target == target && e.objects == [attacker, target])
+        );
+    }
+
+    /// A ranged attacker shoots from no nearer than both spaces and no farther than the weapon's range, on the ground.
+    #[test]
+    fn ranged_reach_is_a_band() {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        let mut at = |x: f32, z: f32| {
+            world.get_mut(target).unwrap().position = [x, 0.0, z];
+            let f = Functions::new(&mut world);
+            in_ranged_reach(&f, attacker, target, 45.0)
+        };
+        // 2 m out, high above or not; 45 m; 46 m; on top of it (both spaces 0.7 m).
+        assert!(at(2.0, 0.0));
+        assert!(at(45.0, 9.0), "height does not count");
+        assert!(!at(46.0, 0.0));
+        assert!(!at(0.5, 0.0));
+    }
+
+    /// A user 2.0 m out (both spaces 0.35): within striking reach (2.9), out of InMeleeReach (1.9).
+    #[test]
+    fn striking_reach_is_a_metre_wider() {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        // The fight's target stands 2.0 m out.
+        let f = Functions::new(&mut world);
+        assert!(in_striking_reach(&f, attacker, target));
+        assert!(!crate::combat::melee_ring::in_melee_reach(
+            &f,
+            attacker,
+            target,
+            [2.0, 0.0]
+        ));
+        world.get_mut(target).unwrap().position = [3.0, 0.0, 0.0];
+        assert!(!in_striking_reach(&Functions::new(&mut world), attacker, target));
+    }
+
+    /// apr_base row 9 a wolf: PerSpace 0.45 and MeleeRingOffset 0.4 (the other rows 0.35 and 0).
+    struct Wolves;
+
+    impl crate::world::game::Data for Wolves {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (TABLE_APPEARANCE, "PerSpace", 9) => Some(0.45),
+                (TABLE_APPEARANCE, "MeleeRingOffset", 9) => Some(0.4),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// InStrikingReach measures to the target's slot 29 point (`CCCreature::GetStrikePoint`, 0x006A4EA0): the centre of its nearest usable melee ring,
+    /// a wolf's 0.4 m along its facing. Reach 0.35 + 0.45 + 1.2 + 1.0 = 3.0.
+    #[test]
+    fn striking_reach_is_to_the_rings_centre() {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(target).unwrap().appearance = 9;
+        world.get_mut(target).unwrap().position = [3.2, 0.0, 0.0];
+        let mut reaches = |facing: f32| {
+            world.get_mut(target).unwrap().facing = facing;
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Wolves);
+            in_striking_reach(&f, attacker, target)
+        };
+        // Facing 90 degrees the centre is 0.4 toward the attacker (-x): 2.8 away; facing 270, 3.6.
+        assert!(reaches(90.0));
+        assert!(!reaches(270.0));
+        // A disabled whole circle (360 degrees) is not used: the position, 3.2, is out.
+        struct Closed;
+        impl crate::world::game::Data for Closed {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, c: &str) -> Option<f32> {
+                match column {
+                    "MeleeRingDisabledEnd" => Some(360.0),
+                    _ => Wolves.m2da_float(table, column, row, c),
+                }
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        world.get_mut(target).unwrap().facing = 90.0;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Closed);
+        assert!(!in_striking_reach(&f, attacker, target));
+        // A target that is not a creature has a space of 0.0 (CCObject slot 39, 0x0083A430), and is always in reach.
+        let area = f.world.get(attacker).unwrap().area;
+        let door = f.world.add(ObjectType::Placeable, "d", "d", area, [9.0, 0.0, 0.0]);
+        assert!(in_striking_reach(&f, attacker, door));
+        assert!((reach(&f, attacker, door) - 1.55).abs() < 1e-6);
+    }
+
+    /// The swing's first-run failures (0x007A87C0) answer -1 at once, before the scripts run: a dead attacker, a target
+    /// out of striking reach, more than 60 degrees of elevation, no line of sight; a dead target is -7 first.
+    #[test]
+    fn the_swings_first_run_fails_at_once() {
+        struct Sight(bool);
+        impl crate::world::game::Data for Sight {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn line_of_sight(&self, _: [f32; 3], _: [f32; 3]) -> Option<bool> {
+                Some(self.0)
+            }
+            // The swing's first run asks the attack's own sight test at a creature (0x0067C750).
+            fn attack_line_of_sight(&self, _: [f32; 3], _: [f32; 3], _: u32, _: [f32; 3]) -> Option<bool> {
+                Some(self.0)
+            }
+        }
+        let run = |world: &mut World, scripts: &mut Table, sight: bool, attacker, target| {
+            let mut f = Functions::new(world);
+            f.scripts = Some(scripts);
+            let data = Sight(sight);
+            f.data = Some(&data);
+            attack_pending(&mut f, attacker, target, false)
+        };
+        let (mut world, mut scripts, attacker, target) = fight(1, 0);
+        assert!(run(&mut world, &mut scripts, true, attacker, target).is_ok());
+        assert_eq!(run(&mut world, &mut scripts, false, attacker, target), Err(FAILED));
+        world.get_mut(target).unwrap().position = [2.0, 0.0, 10.0];
+        assert_eq!(run(&mut world, &mut scripts, true, attacker, target), Err(FAILED));
+        world.get_mut(target).unwrap().position = [2.0, 0.0, 1.0];
+        assert!(run(&mut world, &mut scripts, true, attacker, target).is_ok());
+        world.get_mut(target).unwrap().position = [30.0, 0.0, 0.0];
+        assert_eq!(run(&mut world, &mut scripts, true, attacker, target), Err(FAILED));
+        world.set_dead_for_test(target, true);
+        assert_eq!(
+            run(&mut world, &mut scripts, true, attacker, target),
+            Err(TARGET_DESTROYED)
+        );
+        world.set_dead_for_test(target, false);
+        world.set_dead_for_test(attacker, true);
+        assert_eq!(run(&mut world, &mut scripts, true, attacker, target), Err(FAILED));
+    }
+
+    /// The swing's elevation is of the target's position, not of its striking point (0x007A88AF): signed by the
+    /// height, compared by its size.
+    #[test]
+    fn the_swings_elevation_is_position_to_position() {
+        assert!((elevation([0.0; 3], [1.0, 0.0, 1.0]) - 45.0).abs() < 1e-4);
+        assert!((elevation([0.0; 3], [1.0, 0.0, -1.0]) + 45.0).abs() < 1e-4);
+        assert!((elevation([1.0, 1.0, 0.0], [1.0, 1.0, 2.0]) - 90.0).abs() < 1e-4);
+    }
+
+    /// The attack's sight ray starts 0.35 m to a bow's right only with its weapons drawn (0x007C34C0 on the combat
+    /// block), and the right is horizontal and of unit length whatever the target's height (0x0067C7B7-0x0067C827).
+    #[test]
+    fn the_sight_offset_needs_drawn_weapons_and_is_horizontal() {
+        struct Bow;
+        impl crate::world::game::Data for Bow {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == 6 && column == "Type" && row == 9).then_some(6)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(target).unwrap().position = [3.0, 0.0, 4.0];
+        let bow = world.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, [0.0; 3]);
+        world.get_mut(bow).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+            base_item: 9,
+            stack: 1,
+            ..Default::default()
+        }));
+        world
+            .get_mut(attacker)
+            .unwrap()
+            .equipped
+            .insert(crate::items::SLOT_MAIN, bow);
+        let start = |world: &mut World| {
+            let mut f = Functions::new(world);
+            f.data = Some(&Bow);
+            attack_sight_ends(&f, attacker, target).unwrap().0
+        };
+        let sheathed = start(&mut world);
+        assert_eq!([sheathed[0], sheathed[1]], [0.0, 0.0]);
+        world.get_mut(attacker).unwrap().state.insert("weapons_unsheathed", 1);
+        let drawn = start(&mut world);
+        // Along +x the right is -y, a whole 0.35 m though the target is 4 m up.
+        assert!(drawn[0].abs() < 1e-6 && (drawn[1] + 0.35).abs() < 1e-6, "{drawn:?}");
+    }
+
+    #[test]
+    fn reach_from_personal_spaces() {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        let mut f = Functions::new(&mut world);
+        // No tables: both 0.35.
+        assert!((reach(&f, attacker, target) - 1.9).abs() < 1e-6);
+        f.data = Some(&Appearances);
+        // A human against a giant spider: 0.35 + 0.7 + 1.2.
+        assert!((reach(&f, attacker, target) - 2.25).abs() < 1e-6);
+    }
+
+    /// Without a sight the stop distance is cut by a metre an update, down to both spaces, and then given up.
+    #[test]
+    fn a_ranged_walk_without_sight_cuts_its_stop_distance_then_gives_up() {
+        // 30 m of range, spaces 0.7: 29 cuts of 1 m (29, 28, ... 1.7), the next would reach 0.7.
+        let (mut stop, mut cuts) = (30.0, 0);
+        while let Some(cut) = sight_cut(stop, 0.7) {
+            stop -= cut;
+            cuts += 1;
+        }
+        assert_eq!(cuts, 29);
+        assert!(stop - 1.0 <= 0.7);
+        let (mut world, _, attacker, target) = fight(1, 0);
+        let f = Functions::new(&mut world);
+        assert!((ranged_spaces(&f, attacker, target) - 0.7).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_humanoids_swing_lasts_the_scripts_time_and_the_clip_is_fitted_to_it() {
+        // Alistair: a clip of 2.4 s fitted to 1.9 s: the speed takes the fade's fifth off the clip.
+        let t = swing_timing(Some(1.9), Some(2.4), true, 1.5, 0.4);
+        assert!((t.seconds - 1.9).abs() < 1e-6 && (t.fade - 0.38).abs() < 1e-6);
+        assert!((t.speed - (2.4 - 0.38) / 1.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_swing_without_the_scripts_time_is_the_clips_less_a_fifth() {
+        let t = swing_timing(None, Some(2.0), true, 1.5, 0.4);
+        assert_eq!((t.seconds, t.speed, t.fade), (1.6, 1.0, 0.4));
+        // A creature that is no humanoid ignores a time set: the clip's.
+        let t = swing_timing(Some(1.0), Some(2.0), false, 1.5, 0.4);
+        assert_eq!((t.seconds, t.speed), (1.6, 1.0));
+        // No clip at all: the time asked for, else the fallback.
+        assert_eq!(swing_timing(Some(1.0), None, false, 1.5, 0.4).seconds, 1.0);
+        assert_eq!(swing_timing(None, None, false, 1.5, 0.4).seconds, 1.5);
+        assert_eq!(swing_timing(Some(0.0), None, true, 1.5, 0.4).seconds, 1.5);
+    }
+}

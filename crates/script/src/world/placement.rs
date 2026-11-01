@@ -1,0 +1,408 @@
+//! The snap SetPosition ends in (`CCCreature::SetPosition` 0x006B5EF0 calls 0x006B1790 unless the game mode is 9, loading;
+//! DAOLib dev/PATHFINDING.md and dev/COLLISION.md section 5, #233, 64955be, issue #144): the creature's body is put at the ground's
+//! z, and where its capsule would overlap a shape there, at the nearest safe place instead.
+//!
+//! - **The overlap test** (0x006B1600 over `PhysicsScene::OverlapCapsule` 0x0082EC20, mask 0x02011134) [C]: a vertical
+//!   capsule from (x, y, c - h/2) to (x, y, c + h/2), c the feet's z plus the creature's +0x784, its radius the
+//!   controller's (+0x64) and h its height (+0x6C); true when any shape the mask meets overlaps it. The mask has the
+//!   creatures' controllers' bit (0x10), and nothing excludes the mover's own [C].
+//! - **The search** [C]: on an overlap, GetSafeLocation (0x0073E370, 10 m, snapped to the ground; at 0x006B18E0), for a
+//!   moving creature NearestFree (0x0073E7F0; at 0x006B18A9). With no overlap only the ground z is taken.
+//! - **The capsule's size** (0x006B1ED0, PATHFINDING.md:523-528) [C]: h = min(the creature's
+//!   height, 1.7) (slot 0x1B0 through 0x0069EE10: apr_base Height), r = apr_base PerSpace; a member of the active party
+//!   (the "big kind" 0x006A2CE0 is IsFollower 0x00631830 == 1 on the party's +0x234 map) has the floors h >= 1.426 and
+//!   r >= 0.35 (0x00B0F280, 0x00B0F284). cr = max(0.6 r, 0.1) (+0x77C, 0x006B2024..0x006B207A), ch = max(h - 2 cr - 0.2,
+//!   cr + 0.1) (+0x780), the centre above the feet cr + ch/2 + 0.1 (+0x784, 0x006B20B7). The controller's radius is cr and
+//!   its height ch.
+//! - **The mover is excluded by id** [C] (PATHFINDING.md:361, COLLISION.md section 5 :247, :263, :291): 0x006B1600 pushes the creature's own id (0x006F1340, 0x006B16AF..0x006B16C8)
+//!   into the exclusion list given to OverlapCapsule, whose report (0x00827690, callback 0x008276B0) skips any shape whose
+//!   GetActorObjectId (0x0081C970) is in it. The mover's own controller never counts, wherever it still stands; only other
+//!   creatures' controllers (0x10), static shapes and placeables do. A short move onto free ground runs no search.
+//!
+//! - **IsLocationSafe** [C] (PATHFINDING.md :61, 266466d): the grid's IsFree and one diagonal ray from pos + (-s, -s, 0) to
+//!   pos + (s, s, 2 s) (:409, mask 0x02011134, s = max(0.6 PerSpace, 0.1)); with creatureCheck also 0x0073D780, a 2-D segment
+//!   against creatures' discs (:415). The snap passes creatureCheck 0 (:423); the script SetPosition's 5 m search (safe
+//!   flag, 0x006554B0, :808) passes 1, so `safe_probe(object, true)` there. Their `mc` is creature+0xA40, not +0xA30.
+//! - **The search's kind** [C] (PATHFINDING.md:953): NearestFree for a creature whose movement controller is "moving" (0x00A630E0: not held by a
+//!   scene or conversation, and its movement state +0xF0 not 0: walking, running, stopping, turning in place), else
+//!   GetSafeLocation. `World::moving` is kept by walk.rs; `World::frozen` is the scene bind.
+//!
+//! INFERRED here: NearestFree's direction (the way from where it was to where it is put, else its facing); the level's statics are asked through the host ([`crate::world::game::Data::capsule_overlaps`]); the other
+//! creatures' controllers are tested as capsules of the same size at their positions (dead ones not: a corpse's
+//! controller is taken as gone).
+
+use crate::vm::functions::Functions;
+use crate::vm::value::OBJECT_INVALID;
+use crate::world::ObjectType;
+
+/// The most the creature's height is taken as (0x0069EE10's default and cap).
+const HEIGHT_CAP: f32 = 1.7;
+/// The floors of an active party member's height and personal space (0x00B0F280, 0x00B0F284).
+const PARTY_HEIGHT: f32 = 1.426;
+const PARTY_SPACE: f32 = 0.35;
+/// How far the snap's search goes (0x00B0F298).
+pub const SNAP_REACH: f32 = 10.0;
+
+/// A creature's controller capsule: its radius, the cylinder's height and the centre's height over the feet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Controller {
+    pub radius: f32,
+    pub height: f32,
+    pub above: f32,
+}
+
+impl Controller {
+    /// 0x006B1ED0 from the creature's height and personal space.
+    pub fn new(height: f32, personal_space: f32) -> Self {
+        let h = height.min(HEIGHT_CAP);
+        let radius = (0.6 * personal_space).max(0.1);
+        let cylinder = (h - 2.0 * radius - 0.2).max(radius + 0.1);
+        Controller {
+            radius,
+            height: cylinder,
+            above: radius + cylinder * 0.5 + 0.1,
+        }
+    }
+
+    /// Whether this controller at `feet` and another at theirs share a point: two vertical capsules, the distance between
+    /// their segments within the radii's sum. Standalone reference for hosts without physics; Paragon supplies PhysX
+    /// through `Data::controllers_overlap`.
+    pub fn overlaps(&self, feet: [f32; 3], other: &Controller, other_feet: [f32; 3]) -> bool {
+        let span = |c: &Controller, f: [f32; 3]| {
+            let mid = f[2] + c.above;
+            (mid - c.height * 0.5, mid + c.height * 0.5)
+        };
+        let (a, b) = (span(self, feet), span(other, other_feet));
+        let gap = (a.0 - b.1).max(b.0 - a.1).max(0.0);
+        let flat = (feet[0] - other_feet[0]).hypot(feet[1] - other_feet[1]);
+        flat.hypot(gap) <= self.radius + other.radius
+    }
+}
+
+/// A creature's controller where it stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+    pub controller: Controller,
+    pub feet: [f32; 3],
+}
+
+impl Placed {
+    /// Whether the segment `from` to `to` touches the capsule: the distance between it and the capsule's vertical segment
+    /// within the radius.
+    pub fn meets_segment(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        let mid = self.feet[2] + self.controller.above;
+        let half = self.controller.height * 0.5;
+        let base = [self.feet[0], self.feet[1], mid - half];
+        let top = [self.feet[0], self.feet[1], mid + half];
+        segment_distance(from, to, base, top) <= self.controller.radius
+    }
+}
+
+/// What a candidate spot's ray needs (see [`Functions::safe_probe`]).
+#[derive(Clone, Debug, Default)]
+pub struct SafeProbe {
+    /// s: the ray runs from (-s, -s, 0) to (+s, +s, 2 s) about the spot.
+    pub half: f32,
+    pub others: Vec<Placed>,
+    /// creatureCheck's discs (0x0073D780): other creatures' xy and radius, empty when the check is off.
+    pub discs: Vec<([f32; 2], f32)>,
+}
+
+impl SafeProbe {
+    /// 0x0073D780 for the spot: the segment (x - s, y - s) to (x + s, y + s) in xy against each disc, the mover's radius
+    /// s + 0.01 (0xAE7FF0) and the disc's summed; true when none blocks. The exact distance arithmetic is INFERRED (the
+    /// segment's distance to the centre within the sum of the radii).
+    pub fn creatures_clear(&self, at: [f32; 2]) -> bool {
+        let s = self.half;
+        let a = [at[0] - s, at[1] - s, 0.0];
+        let b = [at[0] + s, at[1] + s, 0.0];
+        self.discs
+            .iter()
+            .all(|(c, r)| segment_distance(a, b, [c[0], c[1], 0.0], [c[0], c[1], 0.0]) > r + s + 0.01)
+    }
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The least distance between two segments (Ericson, Real-Time Collision Detection, 5.1.9).
+fn segment_distance(p1: [f32; 3], q1: [f32; 3], p2: [f32; 3], q2: [f32; 3]) -> f32 {
+    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let (d1, d2, r) = (sub(q1, p1), sub(q2, p2), sub(p1, p2));
+    let (a, e, f) = (dot(d1, d1), dot(d2, d2), dot(d2, r));
+    let eps = 1e-9;
+    let (s, t);
+    if a <= eps && e <= eps {
+        (s, t) = (0.0, 0.0);
+    } else if a <= eps {
+        (s, t) = (0.0, (f / e).clamp(0.0, 1.0));
+    } else {
+        let c = dot(d1, r);
+        if e <= eps {
+            (s, t) = ((-c / a).clamp(0.0, 1.0), 0.0);
+        } else {
+            let b = dot(d1, d2);
+            let denom = a * e - b * b;
+            let mut sv = if denom > eps {
+                ((b * f - c * e) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut tv = (b * sv + f) / e;
+            if tv < 0.0 {
+                tv = 0.0;
+                sv = (-c / a).clamp(0.0, 1.0);
+            } else if tv > 1.0 {
+                tv = 1.0;
+                sv = ((b - c) / a).clamp(0.0, 1.0);
+            }
+            (s, t) = (sv, tv);
+        }
+    }
+    let c1 = [p1[0] + d1[0] * s, p1[1] + d1[1] * s, p1[2] + d1[2] * s];
+    let c2 = [p2[0] + d2[0] * t, p2[1] + d2[1] * t, p2[2] + d2[2] * t];
+    dot(sub(c1, c2), sub(c1, c2)).sqrt()
+}
+
+impl Functions<'_> {
+    /// A creature's controller by its appearance's Height and PerSpace.
+    pub fn controller_of(&self, object: u32) -> Controller {
+        let appearance = self.world.get(object).map_or(0, |o| o.appearance);
+        let height = self
+            .data
+            .and_then(|d| d.m2da_float(crate::combat::attack::TABLE_APPEARANCE, "Height", appearance, ""))
+            .filter(|h| *h > 0.0)
+            .unwrap_or(HEIGHT_CAP);
+        let space = crate::combat::attack::per_space_of(self.data, appearance);
+        // The "big kind": a member of the active party has floors on both (0x006A2CE0).
+        if crate::party::in_party(self.world, object) {
+            return Controller::new(height.max(PARTY_HEIGHT), space.max(PARTY_SPACE));
+        }
+        Controller::new(height, space)
+    }
+
+    /// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6 PerSpace,
+    /// 0.1) (the movement parameters' +4, :249/:306), and the other living creatures' controllers in its area, which the
+    /// ray's hit test counts besides the level's shapes (the mover's own passes).
+    ///
+    /// With `creature_check` (the script SetPosition's GetSafeLocation passes creatureCheck 1, PATHFINDING.md :808) the
+    /// spot is also tested against the creatures' discs (0x0073D780, [`SafeProbe::discs`]); the snap, jumps and
+    /// GETSAFELOCATION pass 0.
+    pub fn safe_probe(&self, object: u32, creature_check: bool) -> SafeProbe {
+        let appearance = self.world.get(object).map_or(0, |o| o.appearance);
+        let half = (0.6 * crate::combat::attack::per_space_of(self.data, appearance)).max(0.1);
+        let area = self.world.get(object).map_or(OBJECT_INVALID, |o| o.area);
+        let others = self
+            .world
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                id != object
+                    && self
+                        .world
+                        .get(id)
+                        .is_some_and(|o| o.kind == ObjectType::Creature && o.area == area)
+                    && !self.world.creature_dead(id)
+            })
+            .filter_map(|id| {
+                let feet = self.world.get(id)?.position;
+                Some(Placed {
+                    controller: self.controller_of(id),
+                    feet,
+                })
+            })
+            .collect();
+        // 0x0073D780: creatures not dead, invisible or inactive, each a disc of its own movement parameters' +4 (max(0.6
+        // PerSpace, 0.1) here) at its xy; the mover's walk target is left out ([mc+0x94], not modelled), and a stealthed
+        // creature is not skipped (INFERRED meaning of the visibility slot, not read).
+        let discs = if creature_check {
+            self.world
+                .ids()
+                .into_iter()
+                .filter_map(|id| {
+                    let o = self.world.get(id)?;
+                    (id != object
+                        && o.kind == ObjectType::Creature
+                        && o.area == area
+                        && o.active
+                        && !self.world.creature_dead(id))
+                    .then(|| {
+                        let space = crate::combat::attack::per_space_of(self.data, o.appearance);
+                        ([o.position[0], o.position[1]], (0.6 * space).max(0.1))
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        SafeProbe { half, others, discs }
+    }
+
+    /// Whether the creature's capsule at `feet` overlaps a shape of the level or another creature's controller (its own is
+    /// excluded by id): 0x006B1600.
+    pub fn placement_overlaps(&self, object: u32, feet: [f32; 3]) -> bool {
+        let me = self.controller_of(object);
+        if self
+            .data
+            .and_then(|d| d.capsule_overlaps(feet, me.radius, me.height, me.above))
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        let area = self.world.get(object).map_or(OBJECT_INVALID, |o| o.area);
+        self.world.ids().into_iter().any(|id| {
+            id != object
+                && self
+                    .world
+                    .get(id)
+                    .is_some_and(|o| o.kind == ObjectType::Creature && o.area == area)
+                && !self.world.creature_dead(id)
+                && {
+                    let a = Placed { controller: me, feet };
+                    let b = Placed {
+                        controller: self.controller_of(id),
+                        feet: self.world.get(id).map_or([0.0; 3], |o| o.position),
+                    };
+                    self.data
+                        .and_then(|d| d.controllers_overlap(a, b))
+                        .unwrap_or_else(|| me.overlaps(feet, &b.controller, b.feet))
+                }
+        })
+    }
+
+    /// A creature put at `at` through the snap, kept for the host to move: SetPosition's end for a plain move (the remote
+    /// control's `paragon/setposition`). Answers where it landed.
+    pub fn put_with_snap(&mut self, object: u32, at: [f32; 3]) -> [f32; 3] {
+        let landed = self.snap_placement(object, at);
+        if let Some(o) = self.world.get_mut(object) {
+            o.position = landed;
+        }
+        self.world.place(object);
+        landed
+    }
+
+    /// Where a moving creature's search looks: NearestFree's direction along the way it goes, from where it was to where it
+    /// is put, else its facing (INFERRED: the argument at 0x006B18A9 is not read; follow.rs takes the way to the goal).
+    /// None for a creature that is not moving (0x00A630E0: a movement state, and not held by a scene): GetSafeLocation.
+    fn toward(&self, object: u32, was: [f32; 3], to: [f32; 3]) -> Option<[f32; 2]> {
+        if !self.world.moving.contains(&object) || self.world.frozen.contains(&object) {
+            return None;
+        }
+        let way = [to[0] - was[0], to[1] - was[1]];
+        if way[0].hypot(way[1]) > 1e-4 {
+            return Some(way);
+        }
+        self.world
+            .get(object)
+            .map(|o| crate::world::objects::shapes::direction(o.facing))
+    }
+
+    /// The snap (0x006B1790) for a creature put at `at`: the ground's z there, and where its capsule overlaps something
+    /// there the nearest safe place (GetSafeLocation, [`SNAP_REACH`]) when the host finds one, else the ground point.
+    pub fn snap_placement(&self, object: u32, at: [f32; 3]) -> [f32; 3] {
+        let was = self.world.get(object).map_or(at, |o| o.position);
+        let mut ground = at;
+        if let Some(z) = self.data.and_then(|d| d.ground_height(at)) {
+            ground[2] = z;
+        }
+        if self.placement_overlaps(object, ground)
+            && let Some(Some(spot)) = self.data.and_then(|d| {
+                d.snap_location(
+                    ground,
+                    SNAP_REACH,
+                    self.toward(object, was, ground),
+                    &self.safe_probe(object, false),
+                )
+            })
+        {
+            return spot;
+        }
+        ground
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_capsule_is_sized_as_the_engine_sizes_it() {
+        // A human: height capped at 1.7, personal space 0.5: cr 0.3, ch max(1.7 - 0.8, 0.4) = 0.9, c 0.3 + 0.45 + 0.1.
+        let c = Controller::new(1.9, 0.5);
+        assert!((c.radius - 0.3).abs() < 1e-6);
+        assert!((c.height - 0.9).abs() < 1e-6);
+        assert!((c.above - 0.85).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_ray_across_a_footprint_meets_a_creature_inside_it_and_not_one_beside_it() {
+        let c = Controller::new(1.7, 0.5);
+        let here = Placed {
+            controller: c,
+            feet: [0.0; 3],
+        };
+        // s = 0.3: from (-0.3, -0.3) to (0.3, 0.3), rising 0.6, about a spot standing 0.5 m above its feet.
+        assert!(here.meets_segment([-0.3, -0.3, 0.5], [0.3, 0.3, 1.1]));
+        let beside = Placed {
+            controller: c,
+            feet: [2.0, 0.0, 0.0],
+        };
+        assert!(!beside.meets_segment([-0.3, -0.3, 0.5], [0.3, 0.3, 1.1]));
+        // Over its head.
+        assert!(!here.meets_segment([-0.3, -0.3, 3.0], [0.3, 0.3, 3.6]));
+    }
+
+    #[test]
+    fn creatures_discs_block_the_diagonal_and_the_check_is_off_by_default() {
+        let near = SafeProbe {
+            half: 0.3,
+            others: vec![],
+            discs: vec![([0.5, 0.0], 0.3)],
+        };
+        // The segment's nearest point is 0.35 from the disc's centre, inside the radii summed (0.3 + 0.3 + 0.01).
+        assert!(!near.creatures_clear([0.0, 0.0]));
+        assert!(near.creatures_clear([-2.0, 0.0]));
+        assert!(SafeProbe::default().creatures_clear([0.0, 0.0]));
+    }
+
+    #[test]
+    fn two_controllers_overlap_within_their_radii_and_not_beyond() {
+        let c = Controller::new(1.7, 0.5);
+        assert!(c.overlaps([0.0; 3], &c, [0.5, 0.0, 0.0]));
+        assert!(!c.overlaps([0.0; 3], &c, [0.7, 0.0, 0.0]));
+        // One stood on the other's head: the segments are apart by more than the radii.
+        assert!(!c.overlaps([0.0; 3], &c, [0.0, 0.0, 3.0]));
+        assert!(c.overlaps([0.0; 3], &c, [0.0, 0.0, 0.5]));
+    }
+
+    /// A host's physics answer must be used even when false; no host retains the standalone reference behavior.
+    #[test]
+    fn placement_uses_the_physics_hosts_controller_overlap() {
+        struct Physics(bool);
+        impl crate::world::game::Data for Physics {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
+                Some(self.0)
+            }
+        }
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        world.add(ObjectType::Creature, "other", "other", area, [0.0; 3]);
+        let mut f = Functions::new(&mut world);
+        assert!(f.placement_overlaps(hero, [0.0; 3]));
+        f.data = Some(&Physics(false));
+        assert!(!f.placement_overlaps(hero, [0.0; 3]));
+        f.data = Some(&Physics(true));
+        assert!(f.placement_overlaps(hero, [20.0; 3]));
+    }
+}

@@ -1,0 +1,71 @@
+//! A dead creature's body bag: whether it has loot, and the bag spawned for it.
+
+use crate::vm::value::OBJECT_INVALID;
+use crate::world::{ObjectType, World};
+
+/// The template of the placeable a body bag is (the exe's `gen_ip_bodybag`, which
+/// `CCCreature::ForScript_SpawnBodyBag` names) and what the host needs of it here: its script
+/// (the template's EventScript).
+pub(super) const BODY_BAG: &str = "gen_ip_bodybag";
+const BODY_BAG_SCRIPT: &str = "placeable_core";
+
+/// A creature's body bag, where SpawnBodyBag left one that is still there.
+pub(crate) fn body_bag(world: &World, creature: u32) -> u32 {
+    world
+        .get(creature)
+        .and_then(|o| o.state.get("body_bag"))
+        .map(|&b| b as u32)
+        .filter(|&b| world.get(b).is_some())
+        .unwrap_or(OBJECT_INVALID)
+}
+
+/// Whether a creature has anything to loot (`CCCreature::HasLootableItems` `0x006A90D0`, DAOLib dev/COMBAT.md, "Loot"): money first (the count at
+/// +0xBF0), then a droppable item (`CCItem::IsDroppableByte` `0x006A4440`, item +0x4B0) in the equipment (+0xBE0), then one in the inventory
+/// (+0xBF0).
+pub(crate) fn has_loot(world: &World, o: &crate::world::Object) -> bool {
+    let purse = world.get(world.pack_of(o.id));
+    purse.is_some_and(|p| p.state.get("money").is_some_and(|&m| m > 0))
+        || world
+            .backpack(o.id)
+            .iter()
+            .chain(o.equipped.values())
+            .chain(o.weapon_sets.values())
+            .any(|&i| world.get(i).and_then(|i| i.item.as_ref()).is_some_and(|i| i.droppable))
+}
+
+/// SpawnBodyBag, as `CCCreature::ForScript_SpawnBodyBag` (`0x006A91E0`, read here): unless forced, only for a creature
+/// dead and with loot or a bag already, and with its +0xB60 zero (what sets that is not read; INFERRED zero here,
+/// #169). Made ammunition is no loot (#320, `default_ammo`). The bag is the placeable `gen_ip_bodybag` at the
+/// creature's place and facing, active, made once and moved there again after; the creature keeps its body bag and the
+/// bag its creature (+0x664 on the placeable: kept as "body_bag_of"). Nothing moves into it here (the bag's slot 0x130
+/// only copies the creature's name, lib-agent-2's reading): the creature's droppable items, backpack then worn, and its
+/// money go into the bag when it is opened or the corpse decays (0x006B9620), which is not played yet. Nothing for a
+/// creature in no area. The bag is the script world's: drawing it is the host's.
+pub(super) fn spawn_body_bag(world: &mut World, creature: u32, force: bool) {
+    let Some(o) = world.get(creature) else { return };
+    if o.kind != ObjectType::Creature || world.get(o.area).is_none() {
+        return;
+    }
+    let bag = body_bag(world, creature);
+    if !force && !(world.creature_dead(creature) && (has_loot(world, o) || bag != OBJECT_INVALID)) {
+        return;
+    }
+    let (area, position, facing) = (o.area, o.position, o.facing);
+    let bag = if bag == OBJECT_INVALID {
+        world.add(ObjectType::Placeable, BODY_BAG, BODY_BAG, area, position)
+    } else {
+        bag
+    };
+    if let Some(b) = world.get_mut(bag) {
+        b.area = area;
+        b.position = position;
+        b.facing = facing;
+        b.active = true;
+        b.script = BODY_BAG_SCRIPT.to_owned();
+        b.state.insert("interactive", 1);
+        b.state.insert("body_bag_of", creature as i32);
+    }
+    if let Some(o) = world.get_mut(creature) {
+        o.state.insert("body_bag", bag as i32);
+    }
+}

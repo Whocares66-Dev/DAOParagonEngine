@@ -1,0 +1,609 @@
+//! An item equipped: the weapon sets and their slots, the stats an equipped item adds and takes off, the weapon style
+//! and the hands, and the weapons' ammunition and projectiles.
+
+use super::{
+    EVENT_EQUIP, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP, ItemData, ItemTemplate, SLOT_BITE, SLOT_INVALID, SLOT_MAIN,
+    SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, in_slot,
+    stat_of, stats_of,
+};
+use crate::combat::attack::RANGED_CAP;
+use crate::vm::events::EventData;
+use crate::vm::functions::Functions;
+use crate::vm::value::OBJECT_INVALID;
+use crate::world::ObjectType;
+use crate::world::properties::MODIFIER;
+
+/// A creature's state key for its weapon style: the exe's field, `creature+0xC60` (the combat data) `+0x5C`, which
+/// `GetWeaponStyle` (`0x006A3C30`) reads and `0x007C3600` writes; 0 from construction.
+const WEAPON_STYLE: &str = "weapon_style";
+
+/// bitm_base's Type: a melee weapon, a shield, a staff, ammunition.
+const TYPE_MELEE: i32 = 2;
+const TYPE_SHIELD: i32 = 3;
+const TYPE_STAFF: i32 = 5;
+const TYPE_AMMO: i32 = 7;
+
+impl Functions<'_> {
+    /// The range of a creature's ranged attack: the main hand's weapon where it is a staff, a bow or a crossbow
+    /// (bitm_base `Type` 5 or 6, the attack command's own test, `0x00742FD0`; DAOLib dev/TURN_BASED.md), its
+    /// `Range` capped at 60 m (`0x0069F330`); none for a creature that attacks in melee.
+    pub(crate) fn ranged_attack_range(&self, creature: u32) -> Option<f32> {
+        let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))?;
+        matches!(self.base_column(main, "Type"), Some(5 | 6))
+            .then(|| self.base_float(main, "Range").unwrap_or(0.0).min(RANGED_CAP))
+    }
+
+    /// The bitm_base `Type` of the main hand's weapon of the active set (item +0x6E0): 5 staff, 6 bow or crossbow.
+    pub(crate) fn main_hand_type(&self, creature: u32) -> Option<i32> {
+        let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))?;
+        self.base_column(main, "Type")
+    }
+
+    /// The prj_base row of the projectile a creature's weapon shoots (`0x006B6FF1..0x006B709B`, DAOLib dev/COMBAT.md "A
+    /// shot's projectile"): bitm_base's `Projectile` of the base item of the item in RANGEDAMMO (slot 2) of the
+    /// active set, replaced by the main hand's local `PROJECTILE_OVERRIDE` where that is not 0, and read only where
+    /// there is an ammunition item. The weapon's own `Projectile` is never read. None for no ammunition or a row of 0
+    /// (the shot goes straight to its impact). The slot is the engine's own to fill ([`Self::default_ammo`]).
+    pub(crate) fn weapon_projectile(&self, creature: u32) -> Option<i32> {
+        let set = active_set(self.world, creature);
+        let ammo = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)?;
+        let mut row = self.base_column(ammo, "Projectile").unwrap_or(0);
+        let local = in_slot(self.world, creature, SLOT_MAIN, set)
+            .and_then(|main| self.world.get(main))
+            .and_then(|o| o.locals.ints.get("PROJECTILE_OVERRIDE").copied())
+            .unwrap_or(0);
+        if local != 0 {
+            row = local;
+        }
+        (row > 0).then_some(row)
+    }
+
+    /// The effect row attached to a weapon's projectile (+0x4AC): the ammunition item's local `ITEM_CRUST` (well-known
+    /// variable 10), 0 for none.
+    pub(crate) fn weapon_projectile_crust(&self, creature: u32) -> i32 {
+        in_slot(self.world, creature, SLOT_RANGEDAMMO, active_set(self.world, creature))
+            .and_then(|ammo| self.world.get(ammo))
+            .and_then(|o| o.locals.ints.get("ITEM_CRUST").copied())
+            .unwrap_or(0)
+    }
+
+    /// The projectile row of an ability's launch: a weapon's (an archer's shot, `abi_base` `Flags` bit 0,
+    /// `0x006B71B8`) or the ability's own `Projectile` (`ability.projectile`), 0 for none.
+    pub(crate) fn ability_projectile(&self, caster: u32, ability: &crate::combat::ability::AbilityRow) -> i32 {
+        if ability.flags & 1 != 0 {
+            self.weapon_projectile(caster).unwrap_or(0)
+        } else {
+            ability.projectile
+        }
+    }
+
+    /// The engine's ammunition step (`0x006A6810`, DAOLib dev/COMBAT.md "Where it is made"): where a weapon set's
+    /// main hand has a non-zero `Ammo` and the set's RANGEDAMMO is empty or holds another base item, an item of that
+    /// base item marked made (`0x006A0750`, item +0x5D0) is equipped there. Run on every add to the equipment of a
+    /// launcher (`Equipment` slot 21, 0x00797D10), after a real ammunition item is taken off, after a shot, and after
+    /// a load (made ammunition is never saved). Not run on a weapon set's switch: each set keeps its own. Another
+    /// base item's ammunition already there is taken off first (a real one goes to the pack, a made one is destroyed).
+    pub(crate) fn default_ammo(&mut self, creature: u32, set: i32) {
+        let set = if set < 0 { active_set(self.world, creature) } else { set };
+        let Some(main) = in_slot(self.world, creature, SLOT_MAIN, set) else {
+            return;
+        };
+        let want = self.base_column(main, "Ammo").unwrap_or(0);
+        if want <= 0 {
+            return;
+        }
+        if let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set) {
+            if self.item(ammo).is_some_and(|i| i.base_item == want) {
+                return;
+            }
+            self.unequip_in(ammo, false);
+        }
+        let id = self.world.add(ObjectType::Item, "", "", OBJECT_INVALID, [0.0; 3]);
+        let template = ItemTemplate {
+            base_item: want,
+            stack: 1,
+            ability: -1,
+            ..ItemTemplate::default()
+        };
+        let mut data = ItemData::of(&template);
+        data.made = true;
+        // Not droppable: 0x006A0750 clears the new item's +0x4B0, so a corpse's made ammunition is no loot for
+        // `HasLootableItems` (0x006A90D0) and makes no body bag (#320).
+        data.droppable = false;
+        if let Some(o) = self.world.get_mut(id) {
+            o.item = Some(data);
+        }
+        if !self.equip(creature, id, SLOT_RANGEDAMMO, set) {
+            self.remove_and_destroy(id);
+        }
+    }
+
+    /// Whether an item is the engine's made ammunition.
+    pub(super) fn is_made(&self, item: u32) -> bool {
+        self.item(item).is_some_and(|i| i.made)
+    }
+
+    /// A weapon shot's Projectile Fire (`0x006985A0` after `0x006AFA40`, weapon path only): a real ammunition item
+    /// with a `Projectile` loses one and is deleted when its stack runs out (made ammunition is skipped, `0x00762100`),
+    /// then, with RANGEDAMMO empty, ammunition is made.
+    pub(crate) fn shot_fired(&mut self, creature: u32) {
+        let set = active_set(self.world, creature);
+        if let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
+            && !self.is_made(ammo)
+            && self.base_column(ammo, "Projectile").unwrap_or(0) > 0
+        {
+            let left = self.item(ammo).map_or(0, |i| i.stack) - 1;
+            if left > 0 {
+                if let Some(i) = self.item_mut(ammo) {
+                    i.stack = left;
+                }
+            } else {
+                self.inventory_event(EVENT_INVENTORY_REMOVED, creature, ammo);
+                self.remove_and_destroy(ammo);
+            }
+        }
+        self.default_ammo(creature, set);
+    }
+
+    /// The made ammunition of a creature's weapon set destroyed (`0x006A5CD0`): out of its slot, no event but UNEQUIP.
+    pub(super) fn destroy_made_ammo(&mut self, creature: u32, set: i32) {
+        if let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
+            && self.is_made(ammo)
+        {
+            self.remove_and_destroy(ammo);
+        }
+    }
+
+    /// The weapon set an equipped item is in.
+    pub(super) fn set_of(&self, creature: u32, item: u32) -> Option<i32> {
+        let o = self.world.get(creature)?;
+        if o.equipped.values().any(|i| *i == item) {
+            return Some(active_set(self.world, creature));
+        }
+        o.weapon_sets
+            .iter()
+            .find(|(_, i)| **i == item)
+            .map(|((set, _), _)| *set)
+    }
+
+    /// bitm_base's PiercingType of the base item in a creature's main hand (1 blade, 2 blunt: the deathblow's weapon key,
+    /// `0x00745F11` to `0x00745F3A`); none for an empty hand.
+    pub(crate) fn main_hand_piercing(&self, creature: u32) -> Option<i32> {
+        let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))?;
+        self.base_column(main, "PiercingType")
+    }
+
+    /// `GetWeaponAttackRating` (693), `GetWeaponBaseDamage` (699) and
+    /// `GetWeaponArmorPenetration` (703), which share `0x0066A3B0` (DAOLib dev/ITEMS.md, read): the
+    /// weapon in the hand (1 the main, else the off hand), one bitm_base column at its base item:
+    /// CombatRating, BaseDamage, and `ArmourPenetration`, a column bitm_base does not have, so
+    /// always 0. No material, no attributes; 0 for no weapon. Seen in play (Eluvian, 2026-10-18:
+    /// Valor's longsword 2, 7 and 0, his kite shield 0 and 0, a dagger 1.5 and 1).
+    pub(crate) fn weapon_column(&self, creature: u32, main_hand: bool, command: u16) -> f32 {
+        let slot = if main_hand { SLOT_MAIN } else { SLOT_OFFHAND };
+        let Some(weapon) = in_slot(self.world, creature, slot, -1) else {
+            return 0.0;
+        };
+        match command {
+            693 => self.base_float(weapon, "CombatRating").unwrap_or(0.0),
+            699 => self.base_column(weapon, "BaseDamage").unwrap_or(0) as f32,
+            _ => self.base_float(weapon, "ArmourPenetration").unwrap_or(0.0),
+        }
+    }
+
+    /// `ScaleEquippedItems` (386, `0x006664D0` to `0x006A88F0`), read in the exe by lib-agent-2
+    /// (2026-10-18, lib-agent-2-scalepass.md): nothing for anything not a creature, for a level 0
+    /// once the creature's ItemsScaled is set (`+0xCC4`, which the spawn's call sets), for a
+    /// non-combatant (its Combatant, `+0xBD4`) or a party member. Else ItemsScaled is set, before
+    /// any item is looked at; a level 0 or less takes the area's areadata `TargetLevel` (table
+    /// 225, the area's AREA_ID row; -1 where it cannot be read), and does nothing where the area
+    /// has no AREA_ID. The column is level / 3 (signed, toward zero), ts_material's
+    /// `Material<column + 1>`; a column outside 0 to 7 (a level of 24 or more, or -3 or less)
+    /// ends the call. Each item in slots 0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12 and 13 of the active
+    /// set (not the cloak, nor Shale's or the dog's) whose bitm_base `ShowMaterial` is set and
+    /// whose MaterialProgress is not 0 takes that cell's material, a 0 or unread cell skipping
+    /// it, by `SetItemMaterialType` even where the material is the same (its stats off and on).
+    pub(crate) fn scale_equipped_items(&mut self, creature: u32, level: i32) {
+        let Some(o) = self.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+            return;
+        };
+        if (o.creature.items_scaled && level == 0)
+            || o.state.get("combatant").copied().unwrap_or(0) != 0
+            || crate::party::in_party(self.world, creature)
+        {
+            return;
+        }
+        let area = o.area;
+        if let Some(o) = self.world.get_mut(creature) {
+            o.creature.items_scaled = true;
+        }
+        let area_id = self
+            .world
+            .get(area)
+            .and_then(|a| a.locals.ints.get("AREA_ID").copied())
+            .unwrap_or(0);
+        if area_id == 0 && level <= 0 {
+            return;
+        }
+        let Some(data) = self.data else { return };
+        let level = if level > 0 {
+            level
+        } else {
+            data.m2da_int(TABLE_AREA_DATA, "TargetLevel", area_id, "").unwrap_or(-1)
+        };
+        let column = level / 3;
+        if !(0..8).contains(&column) {
+            return;
+        }
+        for slot in [0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 13] {
+            let Some(item) = in_slot(self.world, creature, slot, -1) else {
+                continue;
+            };
+            let progression = self.item(item).map_or(0, |i| i.material_progress);
+            if self.base_column(item, "ShowMaterial").unwrap_or(0) == 0 || progression == 0 {
+                continue;
+            }
+            let material = data
+                .m2da_int(TS_MATERIAL, &format!("Material{}", column + 1), progression, "")
+                .unwrap_or(0);
+            if material != 0 {
+                self.set_material(item, material);
+            }
+        }
+    }
+
+    /// `GetItemStat` of an item; 0 for no item or no tables.
+    pub(crate) fn item_stat(&self, item: u32, stat: i32) -> f32 {
+        match (self.data, self.item(item)) {
+            (Some(data), Some(i)) => stat_of(data, i.base_item, i.material, stat),
+            _ => 0.0,
+        }
+    }
+
+    /// Adds an equipped item's stats to its wearer's property modifiers, and keeps what it added.
+    pub(super) fn add_stats(&mut self, creature: u32, item: u32) {
+        let (Some(data), Some(i)) = (self.data, self.item(item)) else {
+            return;
+        };
+        let stats = stats_of(data, i.base_item, i.material);
+        for (p, v) in &stats {
+            self.update_property(creature, *p, MODIFIER, *v);
+        }
+        if let Some(i) = self.item_mut(item) {
+            i.applied = stats;
+        }
+        self.apply_item_properties(creature, item);
+    }
+
+    /// Takes off what [`Self::add_stats`] put on: the stats from the wearer's property modifiers, and the item's own
+    /// properties' effects (item_props.rs).
+    pub(super) fn remove_stats(&mut self, creature: u32, item: u32) {
+        let applied = self.item_mut(item).map(|i| std::mem::take(&mut i.applied));
+        for (p, v) in applied.unwrap_or_default() {
+            self.update_property(creature, p, MODIFIER, -v);
+        }
+        self.unapply_item_properties(creature, item);
+    }
+
+    /// EQUIP or UNEQUIP, delivered at once to the creature: object 0 the item, int 0 the slot,
+    /// int 1 the global flag bit (not read: 0). First, as the creature's item-equipped and
+    /// -unequipped handlers do, its weapon condition and the passives on it (properties.rs).
+    pub(crate) fn equip_event(&mut self, kind: i32, creature: u32, item: u32, slot: i32) {
+        // The weapon style is worked out again (`0x006B8D40`) by both handlers (`0x006C1808`, `0x006C1A8B`), but
+        // the on-unequip of a corpse being looted skips it (`0x006C1A6F`). The appearance's part (`0x007489C0`, the
+        // slot by `CAppearance::SlotOfInventorySlot` `0x007480D0`) and `CCCreature::SetAppearance`, the model rebuild's
+        // other way to the style, sit in the same skipped block of `0x006C19F0`, so nothing recomputes it there.
+        if kind != EVENT_UNEQUIP || !self.keeps_style_on_unequip(creature) {
+            self.recompute_weapon_style(creature);
+        }
+        self.weapons_changed(creature);
+        let mut e = EventData::new(kind);
+        e.creator = creature;
+        e.target = creature;
+        e.objects = vec![item];
+        e.ints = vec![slot, 0];
+        if let Err(error) = self.run_on_object(creature, e) {
+            self.log.push(format!("event {kind} of {creature}: {error}"));
+        }
+    }
+
+    /// Whether an item is two-handed: its bitm_base `EquippableSlots` is exactly 1, the main hand's
+    /// bit alone, with no test of `Type` (`0x00A664C0`: the column at `0x00A66440` against
+    /// `0x00A66470(0)`, DAOLib dev/ITEMS.md, "Read for DAOParagonEngine #169 (items)"). A bow,
+    /// crossbow, greatsword, maul and battleaxe are; a staff whose slots word is 3 is not.
+    pub(super) fn two_handed(&self, item: u32) -> bool {
+        self.base_column(item, "EquippableSlots") == Some(1)
+    }
+
+    /// The hands' weapons as the exe reads them for a choice by weapon (the active set's main and
+    /// off hand, `0x007F4EA0`, set -1, the active one: the lookup `0x00797AA0` replaces a set not
+    /// below the count by the active): each as its bitm_base `Type` and
+    /// whether its `EquippableSlots` is 1, the main hand's bit alone (`0x00A664C0`); none for an
+    /// empty hand.
+    pub(crate) fn hands(&self, creature: u32) -> (Option<(i32, bool)>, Option<(i32, bool)>) {
+        let set = active_set(self.world, creature);
+        let of = |slot| {
+            in_slot(self.world, creature, slot, set).map(|i| {
+                (
+                    self.base_column(i, "Type").unwrap_or(0),
+                    self.base_column(i, "EquippableSlots") == Some(1),
+                )
+            })
+        };
+        (of(SLOT_MAIN), of(SLOT_OFFHAND))
+    }
+
+    /// A creature's weapon style (`GetWeaponStyle`, `0x006A3C30`: its combat data's `+0x5C`),
+    /// read in the exe by lib-agent-2 (2026-10-18, lib-agent-2-wstyle.md): chosen only for a
+    /// creature whose apr_base `CombatModelTree` contains "combat_humanoid" (the gate `0x006A25A0`
+    /// to `0x0069F030`), else 0; then the chooser `0x007C3500` from the main hand, then the off hand
+    /// (bitm_base `Type`; `WeaponWield` is not read), the record's id mapped by `0x007C3600`:
+    /// - main empty, or its Type not 2 (a bow, a staff, ...): the default record, 0;
+    /// - main Type 2 with EquippableSlots 1 (two-handed): TW, 3, the off hand not looked at;
+    /// - main Type 2 one-handed: off empty OW, 1; off a shield (3) WS, 1; off Type 2 DW, 2; any
+    ///   other off hand the default, 0.
+    ///
+    /// This reads the stored field (`0x006A3C30`: `creature+0xC60`, `+0x5C`); [`Self::recompute_weapon_style`]
+    /// writes it at the exe's three call points. A corpse's unequip does not recompute it when the creature is dead
+    /// and has a body bag (`+0x790`) with loot (`0x006A90D0`) or a non-empty inventory (`+0x678`) (`0x006AB100`,
+    /// `0x006C1A6F`).
+    pub(crate) fn weapon_style(&self, creature: u32) -> i32 {
+        let Some(o) = self.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+            return 0;
+        };
+        o.state.get(WEAPON_STYLE).copied().unwrap_or(0)
+    }
+
+    /// `0x006B8D40`: the weapon style chosen again and stored (`0x007C3600`) when it differs. Its callers are three
+    /// (DAOLib dev/ITEMS.md, "When it is recomputed"): `0x006BE1F8` (the animation player's setup, `0x006BDC70`, see
+    /// [`Self::appearance_changed`]), the on-equip (`0x006C1808`) and the on-unequip (`0x006C1A8B`, not for a corpse
+    /// being looted). A creature whose appearance fails the gate keeps what it had. There is no other writer and no
+    /// per-frame recompute.
+    pub(crate) fn recompute_weapon_style(&mut self, creature: u32) {
+        let Some(o) = self.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+            return;
+        };
+        let humanoid = self
+            .data
+            .and_then(|d| d.m2da_string(TABLE_APPEARANCE, "CombatModelTree", o.appearance, ""))
+            .is_some_and(|tree| tree.contains("combat_humanoid"));
+        if !humanoid {
+            return;
+        }
+        let style = match self.hands(creature) {
+            (Some((TYPE_MELEE, true)), _) => 3,
+            (Some((TYPE_MELEE, false)), None | Some((TYPE_SHIELD, _))) => 1,
+            (Some((TYPE_MELEE, false)), Some((TYPE_MELEE, _))) => 2,
+            _ => 0,
+        };
+        if let Some(o) = self.world.get_mut(creature) {
+            o.state.insert(WEAPON_STYLE, style);
+        }
+    }
+
+    /// Every change of a creature's appearance: `SetAppearanceType`, gender, race, heraldry, `SetItemMaterialType` and
+    /// `LoadAppearance` go through `CCCreature::SetAppearance` (`0x006C1400`), which sets up the animation player
+    /// again (`0x006BDC70`, at `0x006C16B8`), and that recomputes the style (`0x006BE1F8`, ITEMS.md:578). The setup's
+    /// other caller, `0x006C04C0` (at `0x006C056F`), is the model's load-finished callback (`0x006C13B0`, set at
+    /// `0x006BDD8E`): Paragon has no deferred model load, so it has no counterpart here. It is the one recompute.
+    pub(crate) fn appearance_changed(&mut self, creature: u32) {
+        self.recompute_weapon_style(creature);
+    }
+
+    /// `0x006AB100` (the corpse test of the on-unequip `0x006C19F0`, whose weapon-style recompute
+    /// `0x006B8D40` it skips): the creature is dead (vtable `+0x1D0`, `IsDead` `0x006A3660`: health at
+    /// or below 0, DAOLib dev/COMBAT.md), its body bag (`+0x790`) is a placeable whose vtable `+0x100(0)`
+    /// answers non-zero, and either the creature has loot (`0x006A90D0`, whose item test `0x006A4440` is
+    /// the item's byte +0x4B0, bDroppable: see `has_loot`) or the bag's inventory (`+0x678`) has items.
+    /// The `+0x100` (`CCPlaceable` `0x0074C720`) is column 0 of the bag's state (+0x658) in its state
+    /// controller (+0x654, `0x00A3BAE0`), 0 with no controller, and 0 for a 4 when +0x2C4 is set; that a
+    /// body bag's answers non-zero is [I]: it is taken as so.
+    fn keeps_style_on_unequip(&self, creature: u32) -> bool {
+        if !self.world.creature_dead(creature) {
+            return false;
+        }
+        let bag = crate::combat::body_bag::body_bag(self.world, creature);
+        let Some(b) = self.world.get(bag).filter(|b| b.kind == ObjectType::Placeable) else {
+            return false;
+        };
+        self.world
+            .get(creature)
+            .is_some_and(|o| crate::combat::body_bag::has_loot(self.world, o))
+            || !b.inventory.is_empty()
+    }
+
+    /// `CCCreature::Equip`: an item into a slot of a weapon set (255 lets the item choose: its
+    /// first EquippableSlots slot free, else its first; -1 the active set). What the slot held
+    /// goes to the inventory; a two-hander clears the other hand; a melee weapon, shield or staff
+    /// clears the set's ammunition. In the active set the item's stats go on and EQUIP runs at
+    /// once; in another set it waits there, with no stats and no EQUIP: the Equipment add callback
+    /// (`0x00797D10`) runs the creature's on-equip for the active set alone, and only stores the
+    /// item's location otherwise (DAOLib dev/ITEMS.md, "Read for DAOParagonEngine #169 (items)").
+    /// A set of -1 (or any not below the set count) is the active one (`0x00797AA0`).
+    /// False where the creature or the item is not, or the slot does not take the item.
+    pub(crate) fn equip(&mut self, creature: u32, item: u32, slot: i32, set: i32) -> bool {
+        if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) || self.item(item).is_none() {
+            return false;
+        }
+        let mask = self.base_column(item, "EquippableSlots");
+        let kind = self.base_column(item, "Type").unwrap_or(0);
+        let active = active_set(self.world, creature);
+        let set = if set < 0 { active } else { set };
+        let slot = if slot == SLOT_INVALID {
+            let slots: Vec<i32> = (0..32).filter(|s| mask.unwrap_or(0) & (1 << s) != 0).collect();
+            let free = slots.iter().find(|s| in_slot(self.world, creature, **s, set).is_none());
+            match free.or(slots.first()) {
+                Some(s) => *s,
+                None => return false,
+            }
+        } else {
+            // Where bitm_base is not at hand, any slot takes it.
+            if mask.is_some_and(|m| !(0..32).contains(&slot) || m & (1 << slot) == 0) {
+                return false;
+            }
+            slot
+        };
+        if in_slot(self.world, creature, slot, set) == Some(item) {
+            return true;
+        }
+        let (from, was) = self.detach(item);
+        if let Some(s) = was {
+            self.equip_event(EVENT_UNEQUIP, from, item, s);
+        }
+        if let Some(old) = in_slot(self.world, creature, slot, set) {
+            self.unequip_in(old, false);
+        }
+        let main = in_slot(self.world, creature, SLOT_MAIN, set);
+        let off = in_slot(self.world, creature, SLOT_OFFHAND, set);
+        if slot == SLOT_MAIN
+            && self.two_handed(item)
+            && let Some(off) = off
+        {
+            self.unequip_in(off, false);
+        }
+        if slot == SLOT_OFFHAND
+            && let Some(main) = main.filter(|m| self.two_handed(*m))
+        {
+            self.unequip_in(main, false);
+        }
+        if matches!(kind, TYPE_MELEE | TYPE_SHIELD | TYPE_STAFF)
+            && slot != SLOT_RANGEDAMMO
+            && let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
+        {
+            self.unequip_in(ammo, false);
+        }
+        // Ammunition the main hand does not shoot clears the hands (read in outline).
+        if kind == TYPE_AMMO {
+            let base = self.item(item).map_or(0, |i| i.base_item);
+            let shoots = main.and_then(|m| self.base_column(m, "Ammo")).unwrap_or(0);
+            if shoots == 0 || shoots != base {
+                for hand in [SLOT_MAIN, SLOT_OFFHAND] {
+                    if let Some(h) = in_slot(self.world, creature, hand, set) {
+                        self.unequip_in(h, false);
+                    }
+                }
+            }
+        }
+        let in_active = set == active || !WEAPON_SLOTS.contains(&slot);
+        let Some(o) = self.world.get_mut(creature) else {
+            return false;
+        };
+        if in_active {
+            o.equipped.insert(slot, item);
+        } else {
+            o.weapon_sets.insert((set, slot), item);
+        }
+        let (area, position) = (o.area, o.position);
+        if let Some(o) = self.world.get_mut(item) {
+            o.area = area;
+            o.position = position;
+            if let Some(i) = &mut o.item {
+                i.owner = creature;
+            }
+        }
+        if in_active {
+            self.add_stats(creature, item);
+            // Outside the weapons' slots the item's effect record is replayed (holder slot 5, 0x007A17D0 at 0x006C1859),
+            // before the stats' recompute and EQUIP (effect_access.md, AddItemVisualEffect). The weapons' replay is
+            // 0x006A0F10, whose trigger was not read [I]; the host draws a wielded weapon's record as it is.
+            if !WEAPON_SLOTS.contains(&slot) {
+                self.replay_item_effects(item);
+            }
+            self.equip_event(EVENT_EQUIP, creature, item, slot);
+        }
+        // The add to the equipment makes ammunition for a launcher (Equipment slot 21, 0x00797D10).
+        if self.base_column(item, "Ammo").unwrap_or(0) != 0 {
+            self.default_ammo(creature, set);
+        }
+        true
+    }
+
+    /// `CCCreature::Unequip` (0x006B7690): an equipped item out of its slot into its wearer's inventory, its
+    /// stats off and UNEQUIP run at once. Made ammunition is destroyed instead (`0x006A5CD0`), and real ammunition
+    /// taken off has ammunition made in its place from the main hand's `Ammo`. False where it is not equipped.
+    pub(crate) fn unequip(&mut self, item: u32) -> bool {
+        self.unequip_in(item, true)
+    }
+
+    /// [`Self::unequip`], with whether real ammunition leaves ammunition made behind (an equip's own clearing of a slot
+    /// does not: the slot is about to be filled).
+    fn unequip_in(&mut self, item: u32, make: bool) -> bool {
+        let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+        let Some(set) = self.set_of(owner, item) else {
+            return false;
+        };
+        if self.is_made(item) {
+            self.remove_and_destroy(item);
+            return true;
+        }
+        let ammo = self.base_column(item, "Type") == Some(TYPE_AMMO);
+        let (owner, slot) = self.detach(item);
+        self.put_in(owner, item);
+        if let Some(slot) = slot {
+            self.equip_event(EVENT_UNEQUIP, owner, item, slot);
+        }
+        if ammo && make {
+            self.default_ammo(owner, set);
+        }
+        true
+    }
+
+    /// Switches a creature's weapon set (`Equipment::SwitchToSet` `0x007977D0`, DAOLib dev/ITEMS.md, "Read for
+    /// DAOParagonEngine #169 (items)"). Phase 1: each slot of the old set, the active set still, is taken out of its
+    /// slot into the set's own storage, so the Equipment remove callback runs the on-unequip for each item: its stats
+    /// off and an UNEQUIP event. Phase 2: each item stored in the new set is equipped (`CCCreature::Equip`
+    /// `0x006BC7F0`, `0x007979C5`-`0x007979E4`) with the set the storage's iterator gives, which is -1
+    /// (`SlotItemIteratorImpl` `0x007F4E70` writes the key `{0, 0, slot, -1, -1, -1}`), so the Equipment add callback
+    /// (`0x00797D10`) takes it for the active set, still the old one, and runs the on-equip (`0x006C16E0`): stats on,
+    /// the weapon style (`0x006B8D40`) and EQUIP. Only then is the active-set attribute set (`0x00797A6B`), so an EQUIP
+    /// handler still reads the old set as active.
+    pub(crate) fn switch_weapon_set(&mut self, creature: u32, next: i32) {
+        let now = active_set(self.world, creature);
+        if now == next || self.world.get(creature).is_none() {
+            return;
+        }
+        for slot in WEAPON_SLOTS {
+            let Some(item) = self.world.get_mut(creature).and_then(|o| o.equipped.remove(&slot)) else {
+                continue;
+            };
+            self.remove_stats(creature, item);
+            if let Some(o) = self.world.get_mut(creature) {
+                o.weapon_sets.insert((now, slot), item);
+            }
+            self.equip_event(EVENT_UNEQUIP, creature, item, slot);
+        }
+        for slot in WEAPON_SLOTS {
+            let Some(item) = self
+                .world
+                .get_mut(creature)
+                .and_then(|o| o.weapon_sets.remove(&(next, slot)))
+            else {
+                continue;
+            };
+            if let Some(o) = self.world.get_mut(creature) {
+                o.equipped.insert(slot, item);
+            }
+            self.add_stats(creature, item);
+            self.equip_event(EVENT_EQUIP, creature, item, slot);
+        }
+        if let Some(o) = self.world.get_mut(creature) {
+            o.state.insert("weapon_set", next);
+        }
+        self.weapons_changed(creature);
+    }
+
+    /// `GetItemInEquipSlot`: for the main hand a natural weapon (BITE) first; an item being
+    /// destroyed is none.
+    pub(crate) fn item_in_equip_slot(&self, creature: u32, slot: i32, set: i32) -> u32 {
+        let bite = (slot == SLOT_MAIN)
+            .then(|| {
+                self.world
+                    .get(creature)
+                    .and_then(|o| o.equipped.get(&SLOT_BITE).copied())
+            })
+            .flatten();
+        bite.or_else(|| in_slot(self.world, creature, slot, set))
+            .filter(|i| self.world.get(*i).is_some_and(|o| o.destroy_at.is_none()))
+            .unwrap_or(OBJECT_INVALID)
+    }
+}

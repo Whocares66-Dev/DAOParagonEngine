@@ -1,0 +1,325 @@
+//! An item's own properties (the `.uti`'s PropertiesList; AddItemProperty), as the engine keeps and applies them:
+//! DAOLib dev/ITEMS.md "An item's own properties" (lib-agent-2, 2026-10-21, read in the GOG exe; C = read there).
+//!
+//! An item holds parallel lists: the property ids (rows of `itemprps`, table 107), their powers, and the ids of the
+//! effects each put on the wearer (item +0x680, +0x69C, and the saved PropertyEffects).
+//! - Equip (the item-equipped handler 0x006C16E0 calls 0x00759A40 at 0x006C17ED, after the base stats): each IPType-1
+//!   property becomes an effect on the wearer (0x00759190): type `itemprps.Effect` (1012, modify property, for
+//!   attributes, resistances, armour), ints `Int0` and `Int1`, floats `Float0` and `Float1` with the one that
+//!   `ScalingVector` names times the entry's power; the creator is the item and the duration type 4. The scripts'
+//!   APPLY_EFFECT (`ApplyEffectModifyProperty`) adds it to the creature property's modifier. No material or level scales
+//!   it. IPType 3 (restrictions) and 4 (flags) make no effect. C.
+//! - Unequip (0x006C19F0 calls 0x00757B90 at 0x006C1A3E): the effects the item created, duration type 4, come off
+//!   the wearer. The filter, 0x00757B90 (read 2026-10-22): an effect query for creator (effect+0x40) = the item and
+//!   duration type (effect+0x28) = 4, recursing for each rune in +0x4BC (the runes: runes.rs). C.
+//! - `AddItemProperty` (303, 0x00665290) does nothing for an id or power not above 0; an id the item has keeps its old
+//!   power; on a worn item the new property is applied at once (0x006AC9A0, 0x00759190). `RemoveItemProperty` (304,
+//!   0x00665370) takes a worn item's effect off by its stored id (0x00757CF0). `GetItemPropertyPower` (784) sums the
+//!   powers of the entries with the id; `GetItemProperties` (316, 0x00674260) lists the ids, without duplicates, no
+//!   powers. Their bIncludeSubItems does not add the runes' yet (runes.rs keeps them), nor do the on-hit events
+//!   recurse over the runes (0x00758180 does). C.
+//! - On hit: the engine only raises EVENT_TYPE_ITEM_ONHIT (65) per landed blow and per IPType-2 property (0x00757FC0,
+//!   queued by 0x00758180 from the impact 0x006A6080 and, for a shot, the projectile's 0x007E87C0): addressed to the item
+//!   (receiver and sender), int 0 the id, int 1 the power, object 0 the creator, object 1 the item. rules_core.nss:241-283
+//!   (GM_COMBAT only) rolls `ProcChance` and `ItemProp_DoEffect` (sys_itemprops_h) does the rest: [`landed_blow`] is
+//!   that. C. See [`Functions::item_on_hit`].
+//! - A template's list goes through the appender of `AddItemProperty`, 0x00756800 (callers 0x00665357, 0x006AC9B8,
+//!   0x007577A8 and 0x007577D3 inside the template load 0x007572D0, 0x007585D2 in the save load): a duplicate id is
+//!   dropped (`ItemData::of`). C.
+//!
+//! Not done: the item visual effect an IPType-1 or -2 row's `VFX` adds to the item (item visual effects are
+//! kept but not drawn), `CanUseItem`'s restrictions, and how a loaded save restores worn items' effects (a save keeps
+//! the effects and their creators; the engine's is not read).
+
+use crate::effects::{DURATION_EQUIPPED, EffectData};
+use crate::vm::events::{EventData, Queued};
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::value::Value;
+use crate::world::ObjectType;
+
+/// The table `itemprps`.
+const ITEM_PROPERTIES: i32 = 107;
+/// `itemprps.IPType`: passive on the wearer, on hit.
+const IP_PASSIVE: i32 = 1;
+const IP_ON_HIT: i32 = 2;
+/// script.ldf's `EVENT_TYPE_ITEM_ONHIT`.
+pub(crate) const EVENT_ITEM_ONHIT: i32 = 65;
+
+impl Functions<'_> {
+    /// A property row's column; 0 where there is no table or row.
+    fn property_int(&self, id: i32, column: &str) -> i32 {
+        self.data
+            .and_then(|d| d.m2da_int(ITEM_PROPERTIES, column, id, ""))
+            .unwrap_or(0)
+    }
+
+    fn property_float(&self, id: i32, column: &str) -> f32 {
+        self.data
+            .and_then(|d| d.m2da_float(ITEM_PROPERTIES, column, id, ""))
+            .unwrap_or(0.0)
+    }
+
+    /// An item's properties as (id, power), the lists taken as parallel as far as both go.
+    pub(crate) fn item_properties(&self, item: u32) -> Vec<(i32, i32)> {
+        self.item(item).map_or(Vec::new(), |i| {
+            i.props
+                .properties
+                .iter()
+                .copied()
+                .zip(i.props.powers.iter().copied())
+                .collect()
+        })
+    }
+
+    /// The creature wearing an item (in a slot of its active set), if any.
+    fn wearer(&self, item: u32) -> Option<u32> {
+        let owner = self.item(item)?.owner;
+        let o = self.world.get(owner)?;
+        (o.kind == ObjectType::Creature && o.equipped.values().any(|i| *i == item)).then_some(owner)
+    }
+
+    /// `GetItemPropertyPower`: the sum of the powers of the entries with the id.
+    pub(crate) fn item_property_power(&self, item: u32, id: i32) -> i32 {
+        self.item_properties(item)
+            .iter()
+            .filter(|p| p.0 == id)
+            .map(|p| p.1)
+            .sum()
+    }
+
+    /// The effect a passive property puts on its wearer (0x00759190): none for a row with no `Effect` or one that
+    /// is not IPType 1. Its creator is the item, its duration type 4; `ScalingVector` ("Float0" or "Float1") names the
+    /// float the power multiplies, any other leaves them as the table has them.
+    fn property_effect(&mut self, item: u32, id: i32, power: i32) -> Option<EffectData> {
+        let kind = self.property_int(id, "Effect");
+        if self.property_int(id, "IPType") != IP_PASSIVE || kind <= 0 {
+            return None;
+        }
+        let scaling = self
+            .data
+            .and_then(|d| d.m2da_string(ITEM_PROPERTIES, "ScalingVector", id, ""))
+            .unwrap_or_default();
+        let mut floats = [self.property_float(id, "Float0"), self.property_float(id, "Float1")];
+        match scaling.to_ascii_lowercase().as_str() {
+            "float0" => floats[0] *= power as f32,
+            "float1" => floats[1] *= power as f32,
+            _ => {}
+        }
+        let mut e = self.new_effect(kind, item);
+        e.duration_type = DURATION_EQUIPPED;
+        e.ints = vec![self.property_int(id, "Int0"), self.property_int(id, "Int1")];
+        e.floats = floats.to_vec();
+        Some(e)
+    }
+
+    /// Applies one of a worn item's properties to its wearer, keeping the effect's id in the item's list.
+    fn apply_item_property(&mut self, wearer: u32, item: u32, at: usize) {
+        let Some((id, power)) = self.item_properties(item).get(at).copied() else {
+            return;
+        };
+        let Some(e) = self.property_effect(item, id, power) else {
+            return;
+        };
+        let effect_id = e.id;
+        if let Some(i) = self.item_mut(item) {
+            let n = i.props.properties.len();
+            if i.props.property_effects.len() < n {
+                i.props.property_effects.resize(n, -1);
+            }
+            i.props.property_effects[at] = effect_id;
+        }
+        self.apply_effect(wearer, e);
+    }
+
+    /// An item put on: each of its properties applied to the wearer.
+    pub(crate) fn apply_item_properties(&mut self, wearer: u32, item: u32) {
+        for at in 0..self.item_properties(item).len() {
+            self.apply_item_property(wearer, item, at);
+        }
+        // 0x00759A40 does the runes' too (ITEMS.md), each rune the creator of its own (runes.rs).
+        for rune in self.runes_of(item) {
+            self.apply_item_properties(wearer, rune);
+        }
+    }
+
+    /// The runes attached to an item (+0x4BC), the empty slots left out.
+    fn runes_of(&self, item: u32) -> Vec<u32> {
+        self.item(item).map_or(Vec::new(), |i| {
+            i.runes
+                .iter()
+                .copied()
+                .filter(|r| *r != crate::vm::value::OBJECT_INVALID && *r != item)
+                .collect()
+        })
+    }
+
+    /// An item taken off: the effects it created on the wearer (duration type 4), taken off again (0x00757B90).
+    pub(crate) fn unapply_item_properties(&mut self, wearer: u32, item: u32) {
+        if let Some(i) = self.item_mut(item) {
+            i.props.property_effects.iter_mut().for_each(|e| *e = -1);
+        }
+        let ids: Vec<i32> = self.world.get(wearer).map_or(Vec::new(), |o| {
+            o.effects
+                .iter()
+                .filter(|e| e.creator == item && e.duration_type == DURATION_EQUIPPED)
+                .map(|e| e.id)
+                .collect()
+        });
+        for id in ids {
+            self.remove_effect(wearer, id);
+        }
+        // 0x00757B90 recurses for each rune in +0x4BC that resolves to an item (ITEMS.md).
+        for rune in self.runes_of(item) {
+            if self.item(rune).is_some() {
+                self.unapply_item_properties(wearer, rune);
+            }
+        }
+    }
+
+    /// `AddItemProperty`: false where nothing was added.
+    pub(crate) fn add_item_property(&mut self, item: u32, id: i32, power: i32) -> bool {
+        if id <= 0 || power <= 0 || self.item(item).is_none() || self.item_properties(item).iter().any(|p| p.0 == id) {
+            return false;
+        }
+        let Some(i) = self.item_mut(item) else {
+            return false;
+        };
+        let n = i.props.properties.len();
+        i.props.property_effects.resize(n, -1);
+        i.props.properties.push(id);
+        i.props.powers.push(power);
+        i.props.property_effects.push(-1);
+        if let Some(wearer) = self.wearer(item) {
+            self.apply_item_property(wearer, item, n);
+        }
+        true
+    }
+
+    /// `RemoveItemProperty`: the first entry with the id, its effect off a wearer.
+    pub(crate) fn remove_item_property(&mut self, item: u32, id: i32) -> bool {
+        let Some(at) = self.item_properties(item).iter().position(|p| p.0 == id) else {
+            return false;
+        };
+        let wearer = self.wearer(item);
+        let Some(i) = self.item_mut(item) else {
+            return false;
+        };
+        let n = i.props.properties.len();
+        i.props.property_effects.resize(n, -1);
+        let effect = i.props.property_effects.remove(at);
+        i.props.properties.remove(at);
+        i.props.powers.remove(at);
+        if let (Some(wearer), true) = (wearer, effect > 0) {
+            self.remove_effect(wearer, effect);
+        }
+        true
+    }
+
+    /// One landed blow of an item: EVENT_TYPE_ITEM_ONHIT (65, set at 0x007580B6) built by 0x00757FC0 for each of its
+    /// IPType-2 properties and posted by 0x00758180 (`AddEventDeltaTime(0, 0, item, item, 10, ev)`, 0x007581F2): addressed
+    /// to the ITEM, receiver and sender, queued now. `creator` is the attacker's id for a weapon (0x006A61D4; the id
+    /// held at ebp is [I]) and the STRUCK creature's own for an armour proc (0x006A620C, its slot-4 chest item); the
+    /// target field is `[record+4]`, the struck creature; object 0 the creator, object 1 the item, int 0 the id, int 1
+    /// the power, no int 2 in the engine (here 0). The script that runs is engineevents.gda's row 65, `rules_core`
+    /// (`CCObject::EventHandler` 0x00698A50 takes the event's engine script first; `events::event_script`).
+    pub(crate) fn item_on_hit(&mut self, creator: u32, target: u32, item: u32) {
+        for (id, power) in self.item_properties(item) {
+            if self.property_int(id, "IPType") != IP_ON_HIT {
+                continue;
+            }
+            let mut e = EventData::new(EVENT_ITEM_ONHIT);
+            e.creator = creator;
+            e.target = target;
+            e.objects = vec![creator, item];
+            e.ints = vec![id, power, 0];
+            let at = self.world.now;
+            self.world.queue_to(
+                item,
+                Queued {
+                    at,
+                    event: e,
+                    script: None,
+                },
+            );
+        }
+    }
+
+    /// AddItemProperty, RemoveItemProperty, GetItemPropertyPower and GetItemProperties.
+    pub(crate) fn item_property_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let item = m.pop_object()?;
+        match command {
+            303 => {
+                let (id, power) = (m.pop_int()?, m.pop_int()?);
+                self.add_item_property(item, id, power);
+            }
+            304 => {
+                let id = m.pop_int()?;
+                self.remove_item_property(item, id);
+            }
+            784 => {
+                let id = m.pop_int()?;
+                m.pop_int()?; // bIncludeSubItems: the runes' not added yet
+                let power = self.item_property_power(item, id);
+                m.push(Value::Int(power));
+            }
+            _ => {
+                m.pop_int()?; // bIncludeSubItems
+                let ids = self
+                    .item_properties(item)
+                    .into_iter()
+                    .map(|p| Value::Int(p.0))
+                    .collect();
+                m.push(Value::Array(0x40, ids));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// script.ldf's `INVENTORY_SLOT_CHEST`.
+const SLOT_CHEST: i32 = 4;
+
+/// The on-hit events of a swing's or shot's landed blows (0x006A6080, 0x006B6F60 and 0x007E87C0): for each hand whose
+/// result is not 0 or 3 (a miss), the attacker's weapon (the bite slot's item, else the main hand's, the off hand's for
+/// the swing's: the off hand's where its animation name contains "|Left", `0x0069E690` testing the name at swing+0x1C,
+/// not a hand index) and the struck creature's chest item (itself as the creator); for a shot, the ammunition in the
+/// ranged slot, and not for results 0, 3 and 5. C.
+pub fn landed_blow(
+    f: &mut Functions<'_>,
+    attacker: u32,
+    target: u32,
+    swing: &crate::combat::attack::Swing,
+    ranged: bool,
+) {
+    for (hand, h) in swing.hands.iter().enumerate() {
+        let missed = matches!(h.result, 0 | crate::combat::attack::RESULT_MISS) || (ranged && h.result == 5);
+        if missed || (ranged && hand > 0) {
+            continue;
+        }
+        let held = |f: &Functions<'_>, c: u32, slot: i32| {
+            f.world
+                .get(c)
+                .and_then(|o| o.equipped.get(&slot).copied())
+                .filter(|i| f.item(*i).is_some())
+        };
+        let weapon = if ranged {
+            held(f, attacker, crate::items::SLOT_RANGEDAMMO)
+        } else {
+            held(f, attacker, crate::items::SLOT_BITE).or_else(|| {
+                let slot = if swing.left {
+                    crate::items::SLOT_OFFHAND
+                } else {
+                    crate::items::SLOT_MAIN
+                };
+                held(f, attacker, slot)
+            })
+        };
+        if let Some(weapon) = weapon {
+            f.item_on_hit(attacker, target, weapon);
+        }
+        if !ranged && let Some(chest) = held(f, target, SLOT_CHEST) {
+            f.item_on_hit(target, target, chest);
+        }
+    }
+}

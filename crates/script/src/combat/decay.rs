@@ -1,0 +1,317 @@
+//! Corpse decay (DAOLib dev/COMBAT.md "The body bag", lib-agent-2's reading of 0x006BC670, 0x006A3AD0,
+//! 0x0069F360 and 0x006A3A80): a dead creature that may decay counts the time since its death, fades over
+//! the last two seconds of [`Decays::total_ms`], moves its loot into its body bag 1.5 s before the end and is
+//! destroyed (a `DestroyObject` queued 1.5 s ahead) as the fade ends. The host calls [`decay_corpses`] each frame and draws the fade from
+//! `CreatureData::decay.fade` (the creature's alpha, +0x190); it draws nothing here.
+//!
+//! The constants are lib-agent-2's (2026-10-20): 60000 ms in all (`SetCreaturesGlobalMaxTimeBeforeDecay`),
+//! the fade 2000 ms, the step at 1500 ms left (lib-agent-2's notes, part 2). The engine's two calls `Decay(self, 0)` and
+//! `Decay(self, 1)` (the end) are one [`step`] with `atEnd` false or true.
+
+use crate::vm::functions::Functions;
+use crate::world::{ObjectType, World};
+
+/// `[0x00C021C8]`: the fade's length.
+pub const FADE_MS: f64 = 2000.0;
+/// `[0x00C021CC]`: the time left at which the decay step runs.
+pub const STEP_LEFT_MS: f64 = 1500.0;
+/// `[0x00C021C4]`'s default: the time from death to decay.
+pub const TOTAL_MS: f64 = 60000.0;
+/// The corpses allowed to wait to fade: `CorpseLimit` (0x007C4BD0) maps GraphicsDetailLevel (0 to 3) to 5, 10,
+/// 15 or 20. Paragon has no such option; the game's default, 3, gives 20.
+pub const DEFAULT_LIMIT: usize = 20;
+/// With no body bag, a corpse waits this long dead (0x3A98) before the step runs.
+const NO_BAG_WAIT_MS: f64 = 15000.0;
+
+/// The decay's globals, kept in the world.
+#[derive(Clone, Debug)]
+pub struct Decays {
+    /// Milliseconds from death to decay (saved by the game as SavegameCreatureTimeBeforeDecay).
+    pub total_ms: f64,
+    /// The most corpses that may wait: with more waiting, a corpse updated is cut to delay 0.
+    pub limit: usize,
+    /// Every decayable corpse not yet fading (the engine's list at 0x00C3552C).
+    pending: Vec<u32>,
+}
+
+impl Default for Decays {
+    fn default() -> Self {
+        Self {
+            total_ms: TOTAL_MS,
+            limit: DEFAULT_LIMIT,
+            pending: Vec::new(),
+        }
+    }
+}
+
+/// One creature's decay: what the host reads to draw the fade.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CorpseDecay {
+    /// The milliseconds since its death (+0xC88); 0 while it lives.
+    pub dead_ms: f64,
+    /// Whether a delay was set (+0xC8C): it decays whatever its behaviour.
+    pub delay_set: bool,
+    /// Whether the step has run (+0x794).
+    pub stepped: bool,
+    /// The fade's alpha (+0x190) from 1 to 0 while it fades; none when it does not.
+    pub fade: Option<f32>,
+}
+
+/// A creature's `DecayBehaviour` (0x006A3A80), 0 where the host cannot say.
+pub(crate) fn behaviour(f: &Functions<'_>, creature: u32) -> i32 {
+    let appearance = f.world.get(creature).map_or(0, |o| o.appearance & 0xFFFF);
+    f.data.and_then(|d| d.decay_behaviour(appearance)).unwrap_or(0)
+}
+
+/// `SetDecayDelay` (0x0069F360): with 2000 ms or more left before the fade starts, the clock is set so that it
+/// starts `ms` + 1 later; a delay set at all lets the corpse decay whatever its behaviour.
+pub fn set_decay_delay(world: &mut World, creature: u32, ms: f64) {
+    let total = world.decay.total_ms;
+    if let Some(o) = world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) {
+        if total - o.creature.decay.dead_ms >= FADE_MS {
+            o.creature.decay.dead_ms = total - FADE_MS - ms - 1.0;
+        }
+        o.creature.decay.delay_set = true;
+    }
+}
+
+/// Whether a dead creature may decay (0x006A3AD0): yes if a delay was set; no for a party member (inferred),
+/// a NoPermDeath one (+0xBD8), or one placed dead (CREATURE_SPAWN_DEAD above 0); else only behaviours 0 and 3.
+/// The decay-blocking effect (type 4) and +0xBD4 are not read.
+pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
+    let Some(o) = f.world.get(creature) else { return false };
+    if o.creature.decay.delay_set {
+        return true;
+    }
+    if crate::party::pool(f.world).contains(&creature)
+        || o.state.get("no_perm_death").is_some_and(|&v| v != 0)
+        || o.locals
+            .ints
+            .get(crate::effects::death::SPAWN_DEAD)
+            .is_some_and(|&v| v > 0)
+    {
+        return false;
+    }
+    matches!(behaviour(f, creature), 0 | 3)
+}
+
+/// `Decay(atEnd)` (0x006B98E0), once (+0x794): not with no bag before 15 s dead, nor for a corpse that may not
+/// decay (the area pool's +0xB60 is not modelled). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so
+/// the body goes as the fade ends; the world's destroy path takes it) and moves the loot into the body bag. The
+/// bag stays (the creature's destroy leaves it, `World::destroy`). Of the bag's placing at the corpse (0x007526F0) only
+/// its model is played (`dress_body_bag`): the bag was made at the corpse's place; its update (0x0069B900) is not.
+fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
+    let Some(o) = f.world.get(creature) else { return };
+    let bag = o.state.get("body_bag").map(|&b| b as u32);
+    if o.creature.decay.stepped || (bag.is_none() && o.creature.decay.dead_ms < NO_BAG_WAIT_MS) {
+        return;
+    }
+    if !decayable(f, creature) {
+        return;
+    }
+    let delay = if at_end { 0.0 } else { STEP_LEFT_MS / 1000.0 };
+    let at = f.world.now + delay;
+    if let Some(o) = f.world.get_mut(creature) {
+        o.creature.decay.stepped = true;
+        if o.destroy_at.is_none() {
+            o.destroy_at = Some(at);
+        }
+    }
+    if let Some(bag) = bag {
+        crate::items::loot::fill_body_bag(f, bag);
+        dress_body_bag(f.world, bag, creature);
+    }
+}
+
+/// The bag's model taken from its corpse, as the decay step's `0x007526F0` (bag, creature) does for a body bag (+0x600,
+/// here "body_bag_of"; read 2026-10-24): `0x0074CB30` keeps the creature's appearance at the bag's +0x668 (only where it
+/// is 0; from the creature +0x7B0 → +0x58), then `0x0074CB80` names the model, apr_base's `CorpseModel` of that row
+/// (column hash 0xCE39BFCD) or `PLC_BonePile_01_0` where empty, and `0x00752600` sets it. Kept as the bag's
+/// "corpse_appearance" for the host to draw (gen_ip_bodybag's own Appearance, 16, has no model, so the bag is drawn and
+/// picked only from here on). The +0x2BD byte that skips it is not read (inferred 0), nor is the ground snap after it.
+fn dress_body_bag(world: &mut World, bag: u32, creature: u32) {
+    let Some(appearance) = world.get(creature).map(|o| o.appearance & 0xFFFF) else {
+        return;
+    };
+    if let Some(b) = world.get_mut(bag).filter(|b| b.state.contains_key("body_bag_of")) {
+        let kept = b.state.entry("corpse_appearance").or_insert(0);
+        if *kept == 0 {
+            *kept = appearance;
+        }
+    }
+}
+
+/// The corpses' update (0x006BC670), `seconds` after the last: each dead creature that may decay counts its
+/// time; a living one starts again. Creatures frozen by a conversation are not updated.
+pub fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
+    let mut ids: Vec<u32> = f
+        .world
+        .ids()
+        .into_iter()
+        .filter(|&i| f.world.get(i).is_some_and(|o| o.kind == ObjectType::Creature))
+        .collect();
+    ids.sort_unstable();
+    for id in ids {
+        if f.world.update_held(id) {
+            continue;
+        }
+        if !f.world.creature_dead(id) {
+            // Revived (the health handler sets +0xC88 to 0): the decay starts again.
+            if let Some(o) = f.world.get_mut(id) {
+                o.creature.decay = CorpseDecay::default();
+            }
+            f.world.decay.pending.retain(|&p| p != id);
+            continue;
+        }
+        if !decayable(f, id) {
+            continue;
+        }
+        if f.world.decay.pending.len() > f.world.decay.limit {
+            set_decay_delay(f.world, id, 0.0);
+        }
+        let total = f.world.decay.total_ms;
+        let Some(o) = f.world.get_mut(id) else { continue };
+        o.creature.decay.dead_ms += f64::from(seconds) * 1000.0;
+        let (dead, stepped) = (o.creature.decay.dead_ms, o.creature.decay.stepped);
+        if dead >= total {
+            o.creature.decay.fade = Some(0.0);
+            f.world.decay.pending.retain(|&p| p != id);
+            if !stepped {
+                step(f, id, true);
+            }
+            continue;
+        }
+        let left = total - dead;
+        if left < FADE_MS {
+            o.creature.decay.fade = Some((left / FADE_MS) as f32);
+            f.world.decay.pending.retain(|&p| p != id);
+            if left <= STEP_LEFT_MS && !stepped {
+                step(f, id, false);
+            }
+        } else if !f.world.decay.pending.contains(&id) {
+            f.world.decay.pending.push(id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Behaviours;
+    impl crate::world::game::Data for Behaviours {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
+            Some(appearance)
+        }
+    }
+
+    fn corpse(w: &mut World, appearance: i32) -> u32 {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        w.get_mut(c).unwrap().appearance = appearance;
+        w.set_dead_for_test(c, true);
+        c
+    }
+
+    fn run(w: &mut World, seconds: f32, n: usize) {
+        let data = Behaviours;
+        let mut f = Functions::new(w);
+        f.data = Some(&data);
+        for _ in 0..n {
+            f.world.now += f64::from(seconds);
+            decay_corpses(&mut f, seconds);
+            f.world.destroy_due();
+        }
+    }
+
+    #[test]
+    fn a_corpse_fades_in_the_last_two_seconds_and_goes_at_sixty() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        run(&mut w, 1.0, 57);
+        assert_eq!(w.get(c).unwrap().creature.decay.fade, None);
+        run(&mut w, 1.0, 2);
+        // 59 s: 1 s left, half faded, the step (1.5 s left) has run.
+        let d = &w.get(c).unwrap().creature.decay;
+        assert_eq!((d.fade, d.stepped), (Some(0.5), true));
+        // The step ran at 59 s and queued the destroy 1.5 s ahead.
+        assert_eq!(w.get(c).unwrap().destroy_at, Some(60.5));
+        run(&mut w, 1.0, 2);
+        assert!(w.get(c).is_none());
+        assert!(w.destroyed.contains(&c));
+    }
+
+    #[test]
+    fn behaviours_one_and_two_never_decay_and_three_does() {
+        let mut w = World::default();
+        let (one, two, three) = (corpse(&mut w, 1), corpse(&mut w, 2), corpse(&mut w, 3));
+        run(&mut w, 10.0, 7);
+        assert!(w.get(one).is_some() && w.get(two).is_some() && w.get(three).is_none());
+    }
+
+    #[test]
+    fn a_delay_decays_any_and_the_clock_is_global() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 2);
+        set_decay_delay(&mut w, c, 1000.0);
+        // Fade starts 1001 ms after; gone at 3001 ms.
+        run(&mut w, 1.0, 3);
+        assert!(w.get(c).is_some_and(|o| o.creature.decay.fade.is_some()));
+        run(&mut w, 1.0, 1);
+        assert!(w.get(c).is_none());
+        let d = corpse(&mut w, 0);
+        w.decay.total_ms = 5000.0;
+        // Faded by 5 s, but with no bag the step waits for 15 s dead (0x3A98).
+        run(&mut w, 1.0, 14);
+        assert!(w.get(d).is_some_and(|o| o.creature.decay.fade == Some(0.0)));
+        run(&mut w, 1.0, 2);
+        assert!(w.get(d).is_none());
+    }
+
+    #[test]
+    fn too_many_corpses_cut_the_delay_to_nothing() {
+        let mut w = World::default();
+        w.decay.limit = 2;
+        let all: Vec<u32> = (0..5).map(|_| corpse(&mut w, 0)).collect();
+        // The first update fills the pending list; the corpses seen over the limit are cut.
+        run(&mut w, 1.0, 1);
+        let cut = all
+            .iter()
+            .filter(|&&c| w.get(c).is_some_and(|o| o.creature.decay.delay_set))
+            .count();
+        assert_eq!(cut, 2);
+        run(&mut w, 1.0, 3);
+        assert!(all.iter().filter(|&&c| w.get(c).is_none()).count() >= 2);
+    }
+
+    #[test]
+    fn a_living_creature_starts_again_and_a_bag_outlives_its_creature() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        run(&mut w, 1.0, 5);
+        w.set_dead_for_test(c, false);
+        run(&mut w, 1.0, 1);
+        assert_eq!(w.get(c).unwrap().creature.decay, CorpseDecay::default());
+        w.set_dead_for_test(c, true);
+        let area = w.get(c).unwrap().area;
+        let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
+        w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+        // The test's data reads an appearance as its DecayBehaviour: 3 decays.
+        w.get_mut(c).unwrap().appearance = 3;
+        run(&mut w, 1.0, 62);
+        assert!(w.get(c).is_none() && w.get(bag).is_some());
+        assert!(!w.get(bag).unwrap().state.contains_key("body_bag_of"));
+        // The step dressed the bag in its corpse's model (0x007526F0): the creature's appearance kept on it.
+        assert_eq!(w.get(bag).unwrap().state.get("corpse_appearance"), Some(&3));
+    }
+}

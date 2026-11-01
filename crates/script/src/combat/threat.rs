@@ -1,0 +1,95 @@
+//! A creature's threat table: each enemy's threat, kept in order, raised and decayed each frame.
+
+use crate::vm::functions::Functions;
+use crate::world::ObjectType;
+use crate::world::properties::TOTAL;
+
+/// A threat entry's value to every reader and to the sort: the stored threat (+4, the scripts') plus the proximity
+/// bonus (+8, the engine's, rewritten each frame by `decay_threat`) (DAOLib dev/script_commands/threatsystem.md,
+/// "The engine's per-frame update").
+pub(crate) fn threat_total(e: &(u32, f32, f32)) -> f32 {
+    e.1 + e.2
+}
+
+/// The creature's property 40 total is the threat the engine takes from every entry each second
+/// (`PROPERTY_SIMPLE_THREAT_DECREASE_RATE`, -0.5 by the scripts' `AS_SetCommonStats`); inside 60 m (flat) an enemy
+/// adds up to 100 to its entry.
+const THREAT_DECREASE_RATE: i32 = 40;
+const PROXIMITY_RANGE: f32 = 60.0;
+const PROXIMITY_BONUS: f32 = 100.0;
+
+/// The engine's per-frame threat update, 0x00741AC0 (called from 0x006AB620, from `CCCreature::Update` at
+/// 0x006BE7EE; DAOLib dev/script_commands/threatsystem.md, "The engine's per-frame update"): for a creature that is
+/// alive, is not a non-combatant (`Combatant`, +0xBD4, is 0; byte +0xC94, unread, taken as 0) and is in combat (state
+/// non-zero), each entry's stored threat becomes max(threat + ms * 0.001 * rate, 0) (entries at 0 stay), its
+/// proximity term becomes 100 * (60 - d) / 60 for the flat distance d to that enemy under 60 (0 otherwise, or if it
+/// is not a creature), and the table is sorted again by stored plus proximity, stably (see `sort_threat`).
+pub fn decay_threat(f: &mut Functions<'_>, ms: f32) {
+    let rows = f.property_rows();
+    let world = &mut *f.world;
+    for id in world.ids() {
+        if world.update_held(id) || world.creature_dead(id) {
+            continue;
+        }
+        let Some(o) = world.get(id) else { continue };
+        if o.kind != ObjectType::Creature
+            || o.creature.threat.is_empty()
+            || o.state.get("combatant").copied().unwrap_or(0) != 0
+            || o.state.get("combat_state").copied().unwrap_or(0) == 0
+        {
+            continue;
+        }
+        let rate = crate::world::properties::get(&rows, o, THREAT_DECREASE_RATE, TOTAL);
+        let at = o.position;
+        let near: Vec<f32> = o
+            .creature
+            .threat
+            .iter()
+            .map(|e| {
+                world
+                    .get(e.0)
+                    .filter(|x| x.kind == ObjectType::Creature)
+                    .map_or(0.0, |x| {
+                        let d = ((x.position[0] - at[0]).powi(2) + (x.position[1] - at[1]).powi(2)).sqrt();
+                        if d < PROXIMITY_RANGE {
+                            PROXIMITY_BONUS * (PROXIMITY_RANGE - d) / PROXIMITY_RANGE
+                        } else {
+                            0.0
+                        }
+                    })
+            })
+            .collect();
+        let Some(o) = world.get_mut(id) else { continue };
+        for (e, near) in o.creature.threat.iter_mut().zip(near) {
+            e.1 = (e.1 + ms * 0.001 * rate).max(0.0);
+            e.2 = near;
+        }
+        sort_threat(&mut o.creature.threat);
+    }
+}
+
+/// The table sorted most hated first, as 0x00741920 sorts it: MSVC's `std::sort`, which below 33 entries is the
+/// insertion sort 0x00741610 alone, moving an entry before another only when its stored plus proximity is strictly
+/// greater; so equal entries keep their order, a stable sort. The table never holds more than 7.
+fn sort_threat(table: &mut [(u32, f32, f32)]) {
+    table.sort_by(|a, b| threat_total(b).total_cmp(&threat_total(a)));
+}
+
+/// An enemy's threat changed, as `UpdateThreatTable` (0x00741D80, DAOLib
+/// dev/script_commands/threatsystem.md) changes the table: an entry's threat never below 0; a
+/// new enemy appended with its change (at least 0) and no proximity yet, but at 5 entries only if its change is at
+/// least the fifth's stored plus proximity; then sorted, most hated (stored plus proximity) first, and, if there were
+/// more than 5 before, the entry at the old size's last index erased (the exe's cap, off by one: the table reaches 6,
+/// and a 7th newcomer erases the 6th-ranked, not itself).
+pub(crate) fn update_threat(table: &mut Vec<(u32, f32, f32)>, enemy: u32, change: f32) {
+    let n = table.len();
+    match table.iter().rposition(|e| e.0 == enemy) {
+        Some(i) => table[i].1 = (table[i].1 + change).max(0.0),
+        None if n == 5 && change < threat_total(&table[4]) => return,
+        None => table.push((enemy, change.max(0.0), 0.0)),
+    }
+    sort_threat(table);
+    if n > 5 {
+        table.remove(n - 1);
+    }
+}

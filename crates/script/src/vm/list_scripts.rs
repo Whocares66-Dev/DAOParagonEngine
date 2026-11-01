@@ -1,0 +1,274 @@
+//! The add-ins' list scripts: the rows of every `PRCSCR_*.gda` the install has, each a script an area list runs once
+//! when it is made (an add-in's promo items, a codex entry, a world map pin, a quest offer). Read 2026-10-23 in the GOG
+//! exe by paragon-agent-2's helper (DAOParagonEngine #223):
+//!
+//! - **The collection** (0x006FBA00, called by `CSAreaList::ReadAreas` 0x006FBFF0 as a list is read, and by the
+//!   content reload 0x006031C0): an M2DA built from the prefix "PRCSCR_" alone (`M2DA::M2DA`, so not a table m2da_base
+//!   numbers), its rows walked by index 0 to count-1 (its one row vector, sorted by ID). A row is taken when its
+//!   AreaListName (hash 0xF41E4134) is "any" or the list's own name (the list's +0x68), both compares ASCII
+//!   case-insensitive (0x004C0AA0, 0x004C0A50 over 0x004C0350); its Script (0xF333FE09) is pushed on the list's vector
+//!   (+0xCC), except `mem000_additem` while the module's name (`CCModule::ForScript_GetName`, module +0x230) is not
+//!   "Single Player" (0x006FBC27-0x006FBC72).
+//! - **The run** (0x006FA480): each script of the vector in order, `CVirtualMachine::RunScript(script, the controlled
+//!   creature [[app+0xD0]+0x5C] or -1 without an app, 1, 0x50)`: a plain run, no event set (+0x2A8 untouched; 0x50, the
+//!   debug log's "[EventType: %i]", is its only use of a type), OBJECT_SELF the controlled creature.
+//! - **When:** 0x006FA700, the module's area step, runs them the first time it is called for the list (+0xDC clear, set
+//!   after; a new `CSAreaList` starts clear: its constructor 0x006FBE50 zeroes +0xDC); it is called from the world
+//!   update 0x0064B010 (through 0x005FE200, with the module's list +0x2CC), which the area-load machine (0x006C8EF0) calls once in its step 5
+//!   (0x006C915E): after step 4's AREALOAD_PRELOADEXIT (38, or 42 from a save) has been queued and run, before step 8's
+//!   POSTLOADEXIT (39 or 43). So a journey to another list, a new game and a loaded game run them; a door within a list
+//!   does not.
+//!
+//! The scripts guard themselves (a plot flag each, `prm000_add_*` and the rest): the engine runs them on every new list.
+
+use crate::vm::events::{Dispatched, Scripts};
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::world::World;
+
+/// The script the runner holds back outside the single player module (0x00B14F70).
+const MEMORY_BAND: &str = "mem000_additem";
+/// The module the memory band's script is let run in (0x00B14F54).
+const SINGLE_PLAYER: &str = "Single Player";
+/// The type RunScript is given for its log (0x006FA50F).
+const LOG_TYPE: i32 = 0x50;
+
+/// Where the current list is with its scripts: the exe's `CSAreaList` vector (+0xCC) and its run flag (+0xDC).
+#[derive(Clone, Debug, Default)]
+pub struct ListScripts {
+    /// The list the last one was made for, `None` before any.
+    made_for: Option<String>,
+    state: State,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum State {
+    /// Run, or none made.
+    #[default]
+    Done,
+    /// A new list, its area's load not yet at step 5.
+    Made,
+    /// Its area's PRELOADEXIT has run: the scripts run before anything else of the load's.
+    Due,
+}
+
+impl ListScripts {
+    /// The party entered an area of `list`: another list than the one before is a new `CSAreaList`, its flag clear.
+    /// An area of no list of the campaign's makes none: the creation screen's `char_stage` is the module's shared stage
+    /// (`SharedCharacterStage` at module +0x388, built by 0x007072E0: DAOLib dev/CHARGEN.md), not a `CSAreaList`, so
+    /// nothing runs there before creation clears the hero's inventory (`Chargen_ClearInventory`), and the list stays.
+    pub(crate) fn entered(&mut self, list: Option<String>) {
+        let Some(list) = list else { return };
+        if self.made_for.as_deref() != Some(list.as_str()) {
+            self.made_for = Some(list);
+            self.state = State::Made;
+        }
+    }
+
+    /// An area's PRELOADEXIT (38 or 42) has been delivered: the load is at its step 5.
+    pub(crate) fn preload_ran(&mut self) {
+        if self.state == State::Made {
+            self.state = State::Due;
+        }
+    }
+
+    /// Whether the scripts are to run now.
+    pub(crate) fn due(&self) -> bool {
+        self.state == State::Due
+    }
+}
+
+/// The module's shared character stage, where creation and the party picker stand (module +0x350's name, default
+/// `char_stage` at 0x00C35E00; DAOLib dev/CHARGEN.md). The exe builds it as a `SharedCharacterStage` (0x007072E0, held
+/// at module +0x388), not as a `CSAreaList`, so entering it makes no list and runs no list scripts. That the module's
+/// +0x350 is the default in the single player campaign is [I].
+const SHARED_STAGE: &str = "char_stage";
+
+/// Whether an area (by its tag) is the module's shared character stage.
+pub(crate) fn is_shared_stage(tag: &str) -> bool {
+    tag.eq_ignore_ascii_case(SHARED_STAGE)
+}
+
+/// The scripts a list takes from the table (0x006FBA00): its rows in order, those of "any" or the list's name, the
+/// memory band's only in the single player module. Empty scripts are dropped (the engine would push them and run
+/// nothing).
+pub fn list_scripts_of(rows: &[(i32, String, String)], list: &str, module_name: &str) -> Vec<String> {
+    rows.iter()
+        .filter(|(_, area, _)| area.eq_ignore_ascii_case("any") || area.eq_ignore_ascii_case(list))
+        .filter(|(_, _, script)| {
+            !script.eq_ignore_ascii_case(MEMORY_BAND) || module_name.eq_ignore_ascii_case(SINGLE_PLAYER)
+        })
+        .map(|(_, _, script)| script.clone())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Runs the current list's scripts (0x006FA480) where they are due, and marks them run.
+pub(crate) fn run_due(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: Option<&dyn crate::world::game::Data>,
+    done: &mut Dispatched,
+) {
+    if !world.list_scripts.due() {
+        return;
+    }
+    world.list_scripts.state = State::Done;
+    let Some(data) = data else { return };
+    let list = world.list_scripts.made_for.clone().unwrap_or_default();
+    let names = list_scripts_of(&data.list_scripts(), &list, &world.module_name);
+    // OBJECT_SELF the controlled creature, read once before the first (0x006FA4C1).
+    let caller = crate::party::controlled(world);
+    for name in names {
+        let Some(script) = scripts.load(&name) else {
+            done.log.push(format!("no list script {name}"));
+            continue;
+        };
+        let mut functions = Functions::new(world);
+        functions.scripts = Some(&mut *scripts);
+        functions.data = Some(data);
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        let result = machine.run(&script, &mut functions);
+        done.log.append(&mut functions.log);
+        done.ran.push((name, caller, LOG_TYPE, result));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::events::{EventData, Queued};
+    use crate::vm::machine::{Op, Script};
+    use crate::world::ObjectType;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn rows() -> Vec<(i32, String, String)> {
+        [
+            (50, "any", "mem000_additem"),
+            (52, "ANY", "prm000_add_wolfcharm"),
+            (71, "cam100ar_camp_plains", "prm000_add_bodahn2"),
+            (10101, "Orz06al_Orzammar_Mines", "orz510_shale_open_cadash"),
+            (10105, "any", ""),
+        ]
+        .into_iter()
+        .map(|(i, a, s)| (i, a.to_owned(), s.to_owned()))
+        .collect()
+    }
+
+    #[test]
+    fn a_list_takes_the_rows_of_any_and_of_its_name_in_order_and_the_memory_band_only_in_single_player() {
+        assert_eq!(
+            list_scripts_of(&rows(), "orz06al_orzammar_mines", "Single Player"),
+            ["mem000_additem", "prm000_add_wolfcharm", "orz510_shale_open_cadash"]
+        );
+        assert_eq!(
+            list_scripts_of(&rows(), "pre01al_kings_camp", "single player"),
+            ["mem000_additem", "prm000_add_wolfcharm"]
+        );
+        assert_eq!(
+            list_scripts_of(&rows(), "pre01al_kings_camp", "Awakening"),
+            ["prm000_add_wolfcharm"]
+        );
+    }
+
+    struct Table(Vec<(i32, String, String)>);
+
+    impl crate::world::game::Data for Table {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn list_scripts(&self) -> Vec<(i32, String, String)> {
+            self.0.clone()
+        }
+    }
+
+    struct Scripted(HashMap<String, Arc<Script>>);
+
+    impl Scripts for Scripted {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    fn queue(world: &mut World, target: u32, kind: i32) {
+        let mut event = EventData::new(kind);
+        event.target = target;
+        let at = world.now;
+        world.queue(Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+
+    /// Who ran what, in order: the area's load events and the list's scripts between its PRELOADEXIT and POSTLOADEXIT,
+    /// once for a list, again for another list, not for a second area of the same list.
+    #[test]
+    fn a_new_list_runs_its_scripts_once_after_preloadexit_before_postloadexit_on_the_controlled_creature() {
+        let mut world = World::default();
+        world.module_name = "single player".into();
+        let a = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let b = world.add(ObjectType::Area, "b", "b", 0, [0.0; 3]);
+        let c = world.add(ObjectType::Area, "c", "c", 0, [0.0; 3]);
+        world.get_mut(a).unwrap().list = "list_one".into();
+        world.get_mut(b).unwrap().list = "list_one".into();
+        world.get_mut(c).unwrap().list = "list_two".into();
+        for area in [a, b, c] {
+            world.get_mut(area).unwrap().script = "area_script".into();
+        }
+        let hero = world.hero();
+        crate::party::join_new_game(&mut world);
+        let rec = Arc::new(Script::assemble("rec", vec![Op::Retn]));
+        let mut scripts = Scripted(
+            ["area_script", "mem000_additem", "only_two"]
+                .into_iter()
+                .map(|n| (n.to_owned(), rec.clone()))
+                .collect(),
+        );
+        let table = Table(vec![
+            (50, "any".into(), "mem000_additem".into()),
+            (60, "list_two".into(), "only_two".into()),
+        ]);
+        let mut load = |world: &mut World, area: u32| {
+            world.enter(area);
+            for kind in [40, 38, 39] {
+                queue(world, area, kind);
+            }
+            crate::vm::events::dispatch(world, &mut scripts, Some(&table))
+                .ran
+                .into_iter()
+                .map(|(name, by, kind, r)| {
+                    assert!(r.is_ok());
+                    (name, by, kind)
+                })
+                .collect::<Vec<_>>()
+        };
+        let ran = load(&mut world, a);
+        let area = |k| ("area_script".to_owned(), a, k);
+        assert_eq!(
+            ran,
+            [area(40), area(38), ("mem000_additem".to_owned(), hero, 0x50), area(39)]
+        );
+        // The creation screen's stage, even in a list of its own: no `CSAreaList`, nothing run.
+        let stage = world.add(ObjectType::Area, "char_stage", "char_stage", 0, [0.0; 3]);
+        world.get_mut(stage).unwrap().script = "area_script".into();
+        world.get_mut(stage).unwrap().list = "char_stage".into();
+        let ran = load(&mut world, stage);
+        assert_eq!(ran.iter().filter(|r| r.2 == 0x50).count(), 0);
+        // A door within the list: no new list, nothing run again.
+        let ran = load(&mut world, b);
+        assert_eq!(ran.iter().filter(|r| r.2 == 0x50).count(), 0);
+        // Another list: its own and "any"'s, in the table's order.
+        let ran = load(&mut world, c);
+        let names: Vec<&str> = ran.iter().filter(|r| r.2 == 0x50).map(|r| r.0.as_str()).collect();
+        assert_eq!(names, ["mem000_additem", "only_two"]);
+    }
+}

@@ -1,0 +1,175 @@
+//! An item as a save keeps it (issue #20), and an item restored from a save.
+
+use super::{ItemData, ItemProps, ItemTemplate, WEAPON_SLOTS, active_set, stats_of};
+use crate::vm::functions::Functions;
+use crate::vm::value::OBJECT_INVALID;
+use crate::world::{Locals, ObjectType};
+
+/// What a save keeps of an item (issue #20), over the template's.
+#[derive(Clone, Debug, Default)]
+pub struct SavedItem {
+    /// The id the save gave it, 0 for any.
+    pub id: u32,
+    pub resref: String,
+    pub tag: String,
+    pub stack: i32,
+    pub droppable: bool,
+    pub damaged: bool,
+    pub irremovable: bool,
+    pub indestructible: bool,
+    pub stealable: bool,
+    pub plot: bool,
+    pub material: i32,
+    pub ability: i32,
+    pub value: i32,
+    pub locals: Locals,
+    pub props: ItemProps,
+    /// The item's effect record as saved (SavegameEffectList, #318), put back unapplied.
+    pub effects: Vec<crate::effects::EffectData>,
+}
+
+/// Where a restored item is.
+#[derive(Clone, Copy, Debug)]
+pub enum Holding {
+    /// In the owner's backpack (the party's for a member of the pool).
+    Pack,
+    /// Equipped in a slot of a weapon set.
+    Slot { slot: i32, set: i32 },
+}
+
+/// An item as a save's load puts it back: under its saved id, with its saved values over its
+/// template's, in its owner's slot or backpack, and no event raised (the engine's restore of a
+/// saved object sends none). An equipped item's stats are not added to its wearer's modifiers: the
+/// save's properties already hold them; they are only kept to be taken off again.
+pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holding: Holding) -> Option<u32> {
+    let mut resref = saved.resref.to_ascii_lowercase();
+    // The game makes some items from a base template and a material, naming them for both
+    // (gen_im_arm_cht_mas_wms: the massive chest piece in the material wms): no .uti of that name, the
+    // base's is the template, the saved material the rest.
+    let template = loop {
+        if let Some(t) = f.data.and_then(|d| d.item_template(&resref)) {
+            break Some(t);
+        }
+        match resref.rfind('_') {
+            Some(at) if at > 0 => resref.truncate(at),
+            _ => break None,
+        }
+    };
+    // An item whose template cannot be read (an add-in's, enciphered) is kept all the same, as the save has it: the
+    // object, its slot or place in the backpack, its stack and flags; only what the template adds is missing.
+    let t = template.unwrap_or_else(|| {
+        f.log.push(format!("restore: no template for item {}", saved.resref));
+        resref = saved.resref.to_ascii_lowercase();
+        ItemTemplate {
+            stack: saved.stack,
+            value: saved.value,
+            ..ItemTemplate::default()
+        }
+    });
+    let tag = if !saved.tag.is_empty() {
+        saved.tag.clone()
+    } else if t.tag.is_empty() {
+        resref.clone()
+    } else {
+        t.tag.clone()
+    };
+    let id = f.world.add_as(
+        (saved.id != 0).then_some(saved.id),
+        ObjectType::Item,
+        &tag,
+        &saved.resref.to_ascii_lowercase(),
+        OBJECT_INVALID,
+        [0.0; 3],
+    );
+    let mut data = ItemData::of(&t);
+    data.stack = saved.stack.max(1);
+    data.droppable = saved.droppable;
+    data.damaged = saved.damaged;
+    data.irremovable = saved.irremovable;
+    data.indestructible = saved.indestructible;
+    data.stealable = saved.stealable;
+    data.plot = saved.plot;
+    if saved.material != 0 {
+        data.material = saved.material;
+    }
+    if saved.ability > 0 {
+        data.ability = saved.ability;
+    }
+    data.value = saved.value;
+    data.props = saved.props.clone();
+    let mut locals = t.locals;
+    for (k, v) in &saved.locals.ints {
+        locals.ints.insert(k.clone(), *v);
+    }
+    for (k, v) in &saved.locals.floats {
+        locals.floats.insert(k.clone(), *v);
+    }
+    for (k, v) in &saved.locals.strings {
+        locals.strings.insert(k.clone(), v.clone());
+    }
+    for (k, v) in &saved.locals.resources {
+        locals.resources.insert(k.clone(), v.clone());
+    }
+    for (k, v) in &saved.locals.objects {
+        locals.objects.insert(k.clone(), *v);
+    }
+    let (base, material) = (data.base_item, data.material);
+    // The runes are the slots' now (runes.rs), written back from them.
+    let runes = std::mem::take(&mut data.props.subitems);
+    let o = f.world.get_mut(id)?;
+    o.item = Some(data);
+    o.script = t.script;
+    o.locals = locals;
+    o.effects = saved.effects.clone();
+    // The save's MaterialType goes through SetItemMaterialType (0x00758340), which sizes the slots, then its runes.
+    f.fit_runes(id);
+    f.restore_runes(id, &runes);
+    match holding {
+        Holding::Pack => f.put_in(owner, id),
+        Holding::Slot { slot, set } => {
+            let active = active_set(f.world, owner);
+            let Some(c) = f.world.get_mut(owner) else {
+                return Some(id);
+            };
+            if set == active || !WEAPON_SLOTS.contains(&slot) {
+                c.equipped.insert(slot, id);
+            } else {
+                c.weapon_sets.insert((set, slot), id);
+            }
+            let (area, position) = (c.area, c.position);
+            let applied = (set == active || !WEAPON_SLOTS.contains(&slot))
+                .then(|| f.data.map(|d| stats_of(d, base, material)))
+                .flatten()
+                .unwrap_or_default();
+            if let Some(o) = f.world.get_mut(id) {
+                o.area = area;
+                o.position = position;
+                if let Some(i) = &mut o.item {
+                    i.owner = owner;
+                    i.applied = applied;
+                }
+            }
+            // The style is not saved (the creature's writer 0x006B2470 writes none of the combat data, its restore
+            // 0x006BE980 calls neither 0x006B8D40 nor 0x006BDC70; DAOLib dev/ITEMS.md, "When it is recomputed",
+            // a9c9692): the Equipment loader (0x00797F70, vtable slot 27) sets the active set, then adds the items
+            // (0x007626C0), and each active-set item's add callback runs the on-equip, whose recompute (0x006C1808)
+            // is the style's. So it is worked out here as the on-equip of each item of the active set, after it
+            // is placed, not for a stowed set's. The loader adds each item through the location's slot +4
+            // (ItemLocation's add 0x00762240), whose every success joins at 0x00762558: item +0x4E8 set, then slot +0x54.
+            // The same on-equip works the weapon condition out again and moves the conditional passives with it
+            // (`0x0071B970` at `0x006C18A8`, outside the creature +0xC58 test that keeps a restored creature's items'
+            // stats off: properties.rs, `restore_passives`; #303).
+            // The on-equip's replay of the item's record (holder slot 5, 0x006C1859) outside the weapons' slots runs on a
+            // load's equip too: 0x006C16E0's +0xC58 test keeps only the stats (0x0071B3C0, 0x00759A40) off a restored
+            // creature, the replay is after it, before 0x0071B970 (#318).
+            if !WEAPON_SLOTS.contains(&slot) {
+                f.replay_item_effects(id);
+            }
+            if set == active || !WEAPON_SLOTS.contains(&slot) {
+                f.recompute_weapon_style(owner);
+                f.weapons_changed(owner);
+            }
+        }
+    }
+    Some(id)
+}

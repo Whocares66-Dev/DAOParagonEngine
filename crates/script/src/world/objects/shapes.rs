@@ -1,0 +1,248 @@
+//! Objects in a shape (a sphere, a cone, a rectangle) as the engine measures them, facing along a direction, and the
+//! cluster of enemies an ability's area would take.
+
+use crate::commands::Location;
+use crate::vm::functions::Functions;
+use crate::vm::value::{OBJECT_INVALID, Value};
+use crate::world::ObjectType;
+
+/// script.ldf's `SHAPE_*`.
+pub(super) const SHAPE_SPHERE: i32 = 1;
+pub(super) const SHAPE_CONE: i32 = 2;
+
+/// The radius of an ability's area (`GetClusterCenter`, effect_access.md): persistent.gda's (96)
+/// Radius at its AOE_Idx where that is not 0, else its AOE_Param1; doubled for an AOE_Type of 1.
+/// 0 with no tables at hand.
+fn ability_radius(data: Option<&dyn crate::world::game::Data>, ability: i32) -> f32 {
+    let Some(d) = data else { return 0.0 };
+    let index = d.m2da_int(1, "AOE_Idx", ability, "").unwrap_or(0);
+    let radius = if index != 0 {
+        d.m2da_float(96, "Radius", index, "").unwrap_or(0.0)
+    } else {
+        d.m2da_float(1, "AOE_Param1", ability, "").unwrap_or(0.0)
+    };
+    if d.m2da_int(1, "AOE_Type", ability, "") == Some(1) {
+        radius * 2.0
+    } else {
+        radius
+    }
+}
+
+/// An engine angle's direction on the ground: the orientation (-sin a, cos a), `Vector::FromAngle` 0x004EAE30.
+pub(crate) fn direction(facing: f32) -> [f32; 2] {
+    let (s, c) = facing.to_radians().sin_cos();
+    [-s, c]
+}
+
+/// The engine angle along a direction on the ground, -180 to 180: `Vector::ToAngle` 0x004EE570, atan2(-x, y).
+pub(super) fn facing_along(x: f32, y: f32) -> f32 {
+    (-x).atan2(y).to_degrees()
+}
+
+/// Whether an object at `at` with personal space `space` is in a shape at a location (`FilterOrGetObjectsInShape`,
+/// 0x00670EB0, its test at 0x00671101; DAOLib dev/script_commands/get_nearest.md, 8cc56dc): a sphere (0x004EB340, the
+/// object's slot 39 its space) or a cone (0x004EB3B0); any other shape holds nothing. Measured on the ground alone: z
+/// is not read. Whether the object is active, of the type and (with bExcludeDead) living is the caller's.
+pub(super) fn in_shape(at: [f32; 3], space: f32, shape: i32, l: &Location, a: f32, b: f32) -> bool {
+    match shape {
+        SHAPE_SPHERE => within(at, space, l.position, a),
+        SHAPE_CONE => in_cone(at, space, l, a, b),
+        _ => false,
+    }
+}
+
+/// 0x004EB340: the ground distance between centres squared at most (`space` + `reach`) squared.
+fn within(at: [f32; 3], space: f32, centre: [f32; 3], reach: f32) -> bool {
+    let (dx, dy) = (at[0] - centre[0], at[1] - centre[1]);
+    let reach = space + reach;
+    dy * dy + dx * dx <= reach * reach
+}
+
+/// The cone (0x004EB3B0): `angle` its whole width in degrees, refused outside 0 to 180 (the float 180 at 0x00AF14D0),
+/// `length` its reach from the location's position, along the location's orientation (`Vector::ToAngle`, 0x004EE570).
+/// The object is in when it is within `length` plus its space of the apex (0x004EB340) and either its centre lies
+/// strictly between the two edges, or its space touches an edge (0x004EB240): the edges run `length` from the apex at
+/// the orientation's angle plus and minus half the width (`Vector::FromAngle`, 0x004EAE30; the half by the double 0.5
+/// at 0x00AE70F8).
+fn in_cone(q: [f32; 3], space: f32, l: &Location, angle: f32, length: f32) -> bool {
+    if !(0.0..=180.0).contains(&angle) || !within(q, space, l.position, length) {
+        return false;
+    }
+    let p = l.position;
+    let heading = match l.orientation {
+        Some(o) => facing_along(o[0], o[1]),
+        None => l.facing,
+    };
+    let half = angle * 0.5;
+    let edge = |a: f32| {
+        let d = direction(a);
+        [p[0] + length * d[0], p[1] + length * d[1]]
+    };
+    // The edges by get_nearest.md's names: Lft at the angle plus the half, Rgt minus.
+    let (left, right) = (edge(heading + half), edge(heading - half));
+    if (p[1] - right[1]) * (q[0] - right[0]) - (p[0] - right[0]) * (q[1] - right[1]) > 0.0
+        && (left[1] - p[1]) * (q[0] - p[0]) - (left[0] - p[0]) * (q[1] - p[1]) > 0.0
+    {
+        return true;
+    }
+    touches_edge(p, left, q, space) || touches_edge(p, right, q, space)
+}
+
+/// 0x004EB240: whether a circle of `radius` at `q` touches the segment from `p` to `end`: either end strictly inside it,
+/// or the foot of `q` on the segment (0x004EAF10: its share of the way from 0 to the whole, both ends kept) at most
+/// `radius` from it. On the ground (the segment's z is the apex's, so the dot product's z term is nothing).
+fn touches_edge(p: [f32; 3], end: [f32; 2], q: [f32; 3], radius: f32) -> bool {
+    let r2 = radius * radius;
+    let (wx, wy) = (q[0] - p[0], q[1] - p[1]);
+    let (dx, dy) = (end[0] - p[0], end[1] - p[1]);
+    if wx * wx + wy * wy < r2 || (end[0] - q[0]).powi(2) + (end[1] - q[1]).powi(2) < r2 {
+        return true;
+    }
+    let whole = dx * dx + dy * dy;
+    let along = wx * dx + wy * dy;
+    let (fx, fy) = ((along / whole) * dx - wx, (along / whole) * dy - wy);
+    along >= 0.0 && along <= whole && fx * fx + fy * fy <= r2
+}
+
+/// An object type's `OBJECT_TYPE_*` bit back to its kind, for `CreateObject`.
+pub(super) fn kind_of(bit: i32) -> Option<ObjectType> {
+    use ObjectType::*;
+    [
+        Module, Area, Store, Creature, Item, Trigger, Placeable, Waypoint, Sound, Party,
+    ]
+    .into_iter()
+    .find(|k| k.bit() == bit)
+}
+
+impl Functions<'_> {
+    /// The objects of a type in a shape, in id order: of `among` if given, else of the world.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn in_shape(
+        &self,
+        among: Option<Vec<u32>>,
+        kind: i32,
+        shape: i32,
+        l: &Location,
+        a: f32,
+        b: f32,
+        exclude_dead: bool,
+    ) -> Vec<Value> {
+        // GetObjectsInShape walks the location's area's objects (area +0x690); FilterObjectsInShape the array given,
+        // whatever area each is in (0x00670EB0: GetAreaById is asked only without an array).
+        let any_area = among.is_some();
+        let mut ids = among.unwrap_or_else(|| {
+            let mut ids = self.world.ids();
+            ids.sort_unstable();
+            ids
+        });
+        ids.retain(|&id| {
+            self.world.get(id).is_some_and(|o| {
+                (any_area || o.area == l.area)
+                    && o.active
+                    && o.kind.bit() & kind != 0
+                    && !(exclude_dead && self.world.creature_dead(id))
+                    && in_shape(
+                        o.position,
+                        crate::combat::attack::space_of_target(self, id),
+                        shape,
+                        l,
+                        a,
+                        b,
+                    )
+            })
+        });
+        ids.into_iter().map(Value::Object).collect()
+    }
+
+    /// `GetClusterCenter` (0x00671980, DAOLib dev/script_commands/effect_access.md): the middle of
+    /// the best cluster of the creator's enemies an ability's area would take. The candidates are
+    /// the creatures of the creator's area whose 3D squared distance (0x0045B080) from it is within the radius
+    /// squared, the radius the float at +0x68 of the SmartData attribute on creature+0x7C4 (read; that it is the
+    /// perception range is [I]; the entry flags, bit 2 set and bit 0 clear, are not read). The exe takes them in the
+    /// area tree's walk order (0x00685B50: the child on the centre's side of a split first, then the other where the
+    /// split is within the radius), not sorted by distance; Paragon has no such area tree, so they are in the order of
+    /// their distance from it, [I] for the tree order (the order decides which seed and which later one wins ties).
+    /// A stealthed one the exe keeps only within a distance it reads at +0x7F4, not read: left out. Each
+    /// living hostile candidate seeds a cluster; every living candidate in order joins when within
+    /// the radius of the seed and of each member already in. Score is enemies less allies; one
+    /// with at least `size` enemies and a score at least the best so far (ties to the later) is
+    /// then refused when `Random(100) < allies * ally_fail`. The location is the mean of the best
+    /// cluster's enemies' positions, facing 0, in the creator's area; the default (area none) where
+    /// there is none, or, as the exe has it, when the best was seeded by the first candidate.
+    pub(super) fn cluster_center(&mut self, creator: u32, ability: i32, size: i32, ally_fail: i32) -> Location {
+        let none = Location {
+            area: OBJECT_INVALID,
+            ..Location::default()
+        };
+        let Some(me) = self.world.get(creator).filter(|o| o.kind == ObjectType::Creature) else {
+            return none;
+        };
+        if self.world.get(me.area).is_none() {
+            return none;
+        }
+        let (area, at) = (me.area, me.position);
+        let range = match me.creature.perception_range {
+            r if r > 0.0 => r,
+            _ => crate::combat::perception::DEFAULT_RANGE,
+        };
+        let radius = ability_radius(self.data, ability);
+        let d2 = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>();
+        let mut found: Vec<(f32, u32, [f32; 3], bool, bool)> = self
+            .world
+            .ids()
+            .into_iter()
+            .filter_map(|id| self.world.get(id).map(|o| (id, o)))
+            .filter(|(_, o)| o.kind == ObjectType::Creature && o.active && o.area == area)
+            .filter(|(_, o)| o.state.get("stealth").copied().unwrap_or(0) == 0)
+            .map(|(id, o)| {
+                (
+                    d2(at, o.position),
+                    id,
+                    o.position,
+                    !self.world.creature_dead(id),
+                    crate::combat::hostile_to(self.world, creator, id),
+                )
+            })
+            .filter(|c| c.0 <= range * range)
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let r2 = radius * radius;
+        let mut best: Option<(usize, i32, Vec<usize>)> = None;
+        for (seed, s) in found.iter().enumerate() {
+            if !(s.3 && s.4) {
+                continue;
+            }
+            let mut members: Vec<usize> = Vec::new();
+            for (j, c) in found.iter().enumerate() {
+                if c.3 && d2(s.2, c.2) <= r2 && members.iter().all(|&k| d2(found[k].2, c.2) <= r2) {
+                    members.push(j);
+                }
+            }
+            let enemies = members.iter().filter(|&&k| found[k].4).count() as i32;
+            let allies = members.len() as i32 - enemies;
+            let score = enemies - allies;
+            if enemies >= size && best.as_ref().is_none_or(|b| score >= b.1) {
+                if self.random(100) < allies.saturating_mul(ally_fail) {
+                    continue;
+                }
+                best = Some((seed, score, members));
+            }
+        }
+        match best {
+            Some((seed, _, members)) if seed > 0 => {
+                let enemies: Vec<[f32; 3]> = members.iter().filter(|&&k| found[k].4).map(|&k| found[k].2).collect();
+                let n = enemies.len().max(1) as f32;
+                let sum = enemies
+                    .iter()
+                    .fold([0.0; 3], |s, p| [s[0] + p[0], s[1] + p[1], s[2] + p[2]]);
+                Location {
+                    area,
+                    position: sum.map(|c| c / n),
+                    facing: 0.0,
+                    orientation: None,
+                }
+            }
+            _ => none,
+        }
+    }
+}

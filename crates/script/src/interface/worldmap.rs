@@ -1,0 +1,1344 @@
+//! The world map (issue #112): the engine's `WorldMap` and its maps and pins, which the scripts reach by tag and by id.
+//!
+//! Read in the GOG exe by lib-agent-2 (DAOLib `dev/script_commands/arrays.md`, "the world map", 2026-10-18) and, for the travel
+//! event, here (0x007006F0 and its caller 0x00700CA0, read through Ghidra). A map is an object of type 19 (`OBJECT_TYPE_MAP`),
+//! a pin, which the scripts call a location, one of type 17 (`OBJECT_TYPE_MAPPATCH`); both are made from the game's `.map` files
+//! when the module loads (`sp_module_start` asks for `wm_wow` by tag, so they exist by then; that the module makes them from
+//! every `.map` of the install is inferred, the loader was not read). The host gives their definitions (`MapDef`; a reader of the
+//! format is core's), and every state lives here: the pins' statuses, the primary and secondary maps, the player's pin on each
+//! map, the GUI status and the travel under way. The screen (paragon's `gui_map.rs`) draws these and asks for a travel.
+//!
+//! **Where the maps come from** (`WorldMap::LoadMapResources` `0x00701990`, DAOLib arrays.md, "Where the maps come from"): every
+//! resource of type MAP the resource manager lists (`ECResMan::ResMan::ListNames`, the type `L"MAP"` and an empty prefix) becomes a map
+//! object, and `WorldMap::MergeLoadedMaps` (`0x00701550`) copies its pins and connections into the live map of that name. Which sources
+//! `ListNames` walks, and whether a name in several is listed once, is [I]; the host's `MapDef`s come as core reads them.
+//!
+//! **A click on a pin** (`WorldMap::BeginTravelFromAreaTransition` `0x00700CA0`, from `GameModeGUI::HandleMessage_AreaTransitionMessage`
+//! `0x007180E0`; arrays.md, "The click's two arguments"): the message carries the source's AREA-TAG STRING (+4) and the destination's
+//! PIN INDEX (+0x20). The source is the first pin of the primary map whose area string (the pin's +0x158) equals the string
+//! (`0x007C5E30`, `0x004C0DE0`), else an empty `MapLocation` (id -1), sent all the same; the destination is the pin at that index of the
+//! primary map's pins (`0x007C5EE0`; none past the end, and then nothing is sent). No pin's status is read (the movie gates a click to an
+//! active pin on a map that is not read-only). Whether the string's case is told apart is [I] (`0x004C0DE0`: no case flag visible).
+//! 0x007006F0 raises `EVENT_TYPE_BEGIN_TRAVEL` (91) to the module at
+//! once with the strings (the source's area tag, the destination's area tag, the destination's waypoint override), the ints (the
+//! source's terrain, the destination's terrain, the destination's map's world map number) and object 0, the source pin. The
+//! module's script (`sp_module_travel`) takes it from there: it may ask for an encounter or a plot area transition, and ends
+//! with `WorldMapStartTravelling`.
+//!
+//! **The travel** (`WorldMapStartTravelling`, 696, and `WorldMapCompleteRandomEncounter`, 697; arrays.md): a state, 0 none, 1 to a
+//! random encounter's area, 2 to the destination. The movie then animates the route and sends `WorldMapPreTransitionMessage`:
+//! state 1 asks for the area transition to the encounter's area and waypoint, state 2 raises `EVENT_TYPE_WORLDMAP_PRETRANSITION`
+//! (92) to the module, which transitions to the area it stored. The message (`world_map_pre_transition`) comes at once: the movie
+//! sends it at the click, as its animation of the route begins, so the area's load runs while
+//! the route is drawn (DAOLib `dev/script_commands/arrays.md`, "A journey as the engine runs it"). The engine holds in step 7 of its
+//! area load (0x006C91A0..0x006C9238), before POSTLOADEXIT, polling the movie's `GetTravelling` and `GetAnimating` with the game
+//! paused: here the screen says so with `World::set_world_map_animating`, and the area's POSTLOADEXIT (39, 43) waits while it is
+//! set and the world map is the load's screen and up (`set_world_map_load_screen`; `world_map_holds`, from `next_due_to`). `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) has one raiser, 0x007008D0, called from
+//! step 2 of the area-load machine (0x006C8EF0) on EVERY area load while `WorldMap` +0x100 is set (`world_map_area_load`): the
+//! PreTransition handler sets it (`travelling`) and only `WorldMapClosed` clears it. `WorldMapSwapMapsMessage` (`world_map_swap_maps`)
+//! swaps only when both maps are set. A pin's "activated once" flag is the save's field 16792. Not read: whether the movie's message
+//! reaches the engine in the same frame.
+//!
+//! **Leaving a random encounter** (read here in the GOG exe, 2026-10-23; DAOLib `dev/script_commands/arrays.md`, "Leaving a random
+//! encounter", d61f9ab): the encounter leg itself goes to the engine's own stored area and waypoint (+0xC8, +0xE4: state 1's
+//! pre-transition, `travel.area` and `travel.waypoint` here), and the leg after it to the scripts' (state 2's event 92). The
+//! encounter area's exit, reached by its collision and the transition popup (`Placeable_PromptAreaTransition`, not in combat or
+//! a screen) (`wmt_rand_encounter_exit`,
+//! `PLC_AT_DEST_AREA_TAG` "world_map", `PLC_AT_DEST_TAG` "rand") is the scripts' alone: `UT_DoAreaTransition` signals
+//! `EVENT_TYPE_TRANSITION_TO_WORLD_MAP` (1005) to the module, an ordinary script event (no engine code was found reading it, [I]), and
+//! `sp_module_travel` answers "rand" with `WorldMapCompleteRandomEncounter` (697, 0x00700A60): the travel state 2, notified, and
+//! `OpenPrimaryWorldMap` (0x006FFF40), whose `SetFullScreenGUIMessage` opens scene 0x10 unless the GUI status is 0. The movie,
+//! seeing the state change, draws the route before the encounter as travelled and sends the pre-transition, which in state 2
+//! raises `EVENT_TYPE_WORLDMAP_PRETRANSITION` (92); `sp_module_travel` then transitions to the area and waypoint it stored at
+//! `BEGIN_TRAVEL` (`WM_STORED_AREA`, `WM_STORED_WP`). The encounter area is left by that ordinary `DoAreaTransition`, under the
+//! world map as the load's screen (0x006C6060: scene up and +0xA8 non-zero). **Every take-down of the world map's scene closes
+//! it**: its `b` mask is 8 (0x0072ECE0 → `GUIScene` 0x00A55AC0, the mask at +0xA0), so `GUIWorldMap::Close` (0x0072EF40, slot 6, calling
+//! `GUIScene`'s Close 0x00A55910) takes the CloseScreen branch (GUI system slot 0x48) and the movie is finished
+//! (`FinishSceneFromGame`), whose `FinishScene` sends `WorldMapClosed`; that is so for a hide by message (0x0060FAF0), by the
+//! load mode's leave (0x006C5A00 closes its scene +0x14C) and by `GameModeGUI`'s leave popping every full-screen scene
+//! (0x007188C0 → GUI slot 0x40, 0x0060F240 → 0x0060F1E0 → `DragonAgeGUISystem::CloseScene` 0x00606650, which closes a scene
+//! that is up). So the travel's state and +0x100 never outlive the
+//! screen. The module hears 103 on each load made while travelling (above) and 75 at each close, delivered at once.
+//!
+//! **The route** the movie draws (read here in the GOG exe, 0x007C7720 and 0x007C70B0): `WorldMapStartTravelling` finds the
+//! shortest way along the map file's trails from the party's pin to the destination and splits it at the random encounter
+//! (`build_route`, `route`); the movie reads the two halves under `WorldMap.PrimaryMap.TravelPath*RandomEncounter`.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::vm::events::{EventData, Queued};
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::value::OBJECT_INVALID;
+use crate::world::{ObjectType, World};
+
+/// script.ldf's `WM_LOCATION_*`: a pin's status.
+pub const LOCATION_NOT_ACTIVE: i32 = 1;
+pub const LOCATION_ACTIVE: i32 = 2;
+
+/// script.ldf's `EVENT_TYPE_WORLD_MAP_CLOSED`, `EVENT_TYPE_BEGIN_TRAVEL` and `EVENT_TYPE_WORLDMAP_PRETRANSITION`.
+const WORLD_MAP_CLOSED: i32 = 75;
+const BEGIN_TRAVEL: i32 = 91;
+const PRE_TRANSITION: i32 = 92;
+/// `EVENT_TYPE_WORLDMAP_POSTTRANSITION`: raised to the module once the area a travel went to has loaded.
+pub const POST_TRANSITION: i32 = 103;
+
+/// A map's saved player pin and route: its tag, the area string of its player pin, the route's points before a random encounter
+/// and after it (fields 16784, 16785, 16796, 16797).
+pub type MapRoute = (String, String, Vec<(f32, f32)>, Vec<(f32, f32)>);
+
+/// A string reference no entry has.
+pub const NO_STRING: u32 = u32::MAX;
+
+/// A map as the host reads it from its file.
+#[derive(Clone, Debug, Default)]
+pub struct MapDef {
+    /// Its resource's name, as the resource manager lists it (`wide_open_world.map`; the map's +0x150).
+    pub name: String,
+    /// `MapMapParentResRef` (24012): the map whose pins and trails it adds to (`merge_loaded_maps`), empty for none.
+    pub parent: String,
+    pub tag: String,
+    /// The world map number (`WM_*`, the row of `worldmaps`).
+    pub kind: i32,
+    pub pins: Vec<PinDef>,
+    /// The trails between its pins (`MapTrailList`), the graph a route is found along.
+    pub trails: Vec<TrailDef>,
+}
+
+/// A trail as the host reads it from its file: the tags of the pins at its ends (`MapTrailPin1Tag`, `MapTrailPin2Tag`) and its
+/// points on the picture from the first to the second (`MapPointList`).
+#[derive(Clone, Debug, Default)]
+pub struct TrailDef {
+    pub pins: (String, String),
+    pub points: Vec<(i32, i32)>,
+}
+
+/// A pin as the host reads it from its file.
+#[derive(Clone, Debug)]
+pub struct PinDef {
+    pub tag: String,
+    pub name: u32,
+    pub tooltip: u32,
+    /// The area it leads to, by tag.
+    pub area: String,
+    /// The waypoint the file names for arriving there; empty for the target table's.
+    pub waypoint: String,
+    pub terrain: i32,
+    /// The picture's kind (the movie's pin type).
+    pub icon: i32,
+    pub state: i32,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// A map object's own values.
+#[derive(Clone, Debug, Default)]
+pub struct Map {
+    pub tag: String,
+    pub kind: i32,
+    pub pins: Vec<u32>,
+    /// The pin the party is at (+0x16C), `OBJECT_INVALID` for none.
+    pub player: u32,
+    pub trails: Vec<TrailDef>,
+    /// The route being travelled (+0xFC and +0x118, made by 0x007C7720): its points up to a random encounter, the last of
+    /// them the encounter's, and the points after it (all of them on a travel with no encounter). The movie reads them as
+    /// `TravelPathBeforeRandomEncounter` and `TravelPathAfterRandomEncounter`.
+    pub before: Vec<(f32, f32)>,
+    pub after: Vec<(f32, f32)>,
+}
+
+/// A pin object's own values (arrays.md: status +0x88, the status before +0xA4, the flash +0x1A8, activated once +0x1B8).
+#[derive(Clone, Debug)]
+pub struct Pin {
+    pub map: u32,
+    pub def: PinDef,
+    pub status: i32,
+    pub previous: i32,
+    /// Set when the pin became active the first time without the flash suppressed; the screen shows it.
+    pub flash: bool,
+    /// Whether the pin has been active (it never flashes again).
+    pub activated: bool,
+    /// The name `SetWorldMapLocationLocName` gave, else the file's.
+    pub name: u32,
+}
+
+/// The travel under way (`WorldMap` +0xA8, +0xB8, +0xC8, +0xE4, +0x100).
+#[derive(Clone, Debug)]
+pub struct Travel {
+    /// 0 none, 1 to a random encounter's area, 2 to the destination.
+    pub state: u8,
+    pub destination: u32,
+    pub area: String,
+    pub waypoint: String,
+    /// The pre-transition message has been sent for this state.
+    pub started: bool,
+}
+
+/// The world map: the engine's `WorldMap` and the maps it holds.
+#[derive(Clone, Debug)]
+pub struct WorldMap {
+    pub maps: BTreeMap<u32, Map>,
+    pub pins: BTreeMap<u32, Pin>,
+    /// `WM_GUI_STATUS_*`: 0 no use, 1 read only, 2 use.
+    pub gui_status: i32,
+    pub primary: u32,
+    pub secondary: u32,
+    /// Whether the screen is to be up (OpenPrimaryWorldMap, ClosePrimaryWorldMap).
+    pub open: bool,
+    pub travel: Travel,
+    /// `WorldMap` +0x100: set by the PreTransition handler (0x00700B90), cleared only by `WorldMapClosed` (0x00700610). While it
+    /// is set every area load raises POSTTRANSITION (103).
+    pub travelling: bool,
+    /// The screen's movie is travelling its route (`GetTravelling`, asked by 0x0072EDC0): the area's load holds before its
+    /// POSTLOADEXIT while it is set and the world map is the load's screen (`load_screen`). Set and cleared by the screen.
+    pub animating: bool,
+    /// The world map is the area load's screen and is up: `GameModeLoading` +0x14C is 0x10 and `GUIWorldMap` +0xBC is set, the
+    /// two tests load step 7 makes before it asks the movie (0x006C91F2 and 0x006C9206). Told by the host's load screen each
+    /// frame; never kept in a save.
+    pub load_screen: bool,
+    /// What the area load's step 7 last asked of the application's pause (`CClientExoApp::SetPaused` 0x005D6740), for the host
+    /// to apply and take: `Some(true)` while the step holds on the world map's movie (0x006C922E, `SetPaused(1, 0)`),
+    /// `Some(false)` as the step lets the load go on to POSTLOADEXIT (0x006C91E4 or 0x006C9242, `SetPaused(0, 0)`), which
+    /// it does on every area load, whoever paused. Never kept in a save.
+    pub step_pause: Option<bool>,
+}
+
+impl Default for WorldMap {
+    fn default() -> Self {
+        Self {
+            maps: BTreeMap::new(),
+            pins: BTreeMap::new(),
+            gui_status: 0,
+            primary: OBJECT_INVALID,
+            secondary: OBJECT_INVALID,
+            open: false,
+            travel: Travel {
+                state: 0,
+                destination: OBJECT_INVALID,
+                area: String::new(),
+                waypoint: String::new(),
+                started: false,
+            },
+            travelling: false,
+            animating: false,
+            load_screen: false,
+            step_pause: None,
+        }
+    }
+}
+
+impl WorldMap {
+    /// The map of a tag.
+    pub fn map_tagged(&self, tag: &str) -> Option<u32> {
+        self.maps.iter().find(|(_, m)| m.tag == tag).map(|(id, _)| *id)
+    }
+
+    /// The pin of a tag on a map.
+    pub fn pin_tagged(&self, map: u32, tag: &str) -> Option<u32> {
+        self.maps
+            .get(&map)?
+            .pins
+            .iter()
+            .copied()
+            .find(|p| self.pins.get(p).is_some_and(|p| p.def.tag == tag))
+    }
+
+    /// The pins of the primary map.
+    pub fn primary_pins(&self) -> impl Iterator<Item = (u32, &Pin)> {
+        self.maps
+            .get(&self.primary)
+            .into_iter()
+            .flat_map(|m| m.pins.iter())
+            .filter_map(|id| self.pins.get(id).map(|p| (*id, p)))
+    }
+}
+
+fn map_player(wm: &WorldMap, map: u32) -> u32 {
+    wm.maps.get(&map).map_or(OBJECT_INVALID, |m| m.player)
+}
+
+/// The route from `start` to `dest` along the map's trails, as its points (0x007C70B0, read in the GOG exe): a shortest path
+/// over the pins, searched from the destination, a trail's cost the count of its points. A pin's neighbours are its trails in
+/// the file's order (0x007C5FF0 links both ends of each trail whose two tags are pins of the map); the open pin taken next is
+/// the first by the map's order of the least distance (0x007C57E0), and a neighbour's distance is replaced only by a smaller
+/// one (0x007C6480). The trails are then walked from the start, the route's tag at each step the far end of the trail taken
+/// (0x007C7720). Pins are matched by tag (their +0x130; case not told apart here, inferred), the start by the first pin of its
+/// tag (0x007C5F40). None where there is no start or no route; empty where the start is the destination.
+fn route(map: &Map, pins: &BTreeMap<u32, Pin>, start: u32, dest: u32) -> Option<Vec<(f32, f32)>> {
+    let tag = |id: u32| pins.get(&id).map(|p| p.def.tag.as_str());
+    let index_of = |t: &str| {
+        map.pins
+            .iter()
+            .position(|p| tag(*p).is_some_and(|o| o.eq_ignore_ascii_case(t)))
+    };
+    let mut node = tag(start)?.to_owned();
+    let start = index_of(&node)?;
+    let dest = map.pins.iter().position(|p| *p == dest)?;
+    let count = map.pins.len();
+    // Each pin's (neighbour, trail, cost).
+    let mut links: Vec<Vec<(usize, usize, u32)>> = vec![Vec::new(); count];
+    for (i, trail) in map.trails.iter().enumerate() {
+        if let (Some(a), Some(b)) = (index_of(&trail.pins.0), index_of(&trail.pins.1)) {
+            let cost = trail.points.len() as u32;
+            links[a].push((b, i, cost));
+            links[b].push((a, i, cost));
+        }
+    }
+    let mut dist = vec![0u32; count];
+    let mut open = vec![false; count];
+    let mut done = vec![false; count];
+    let mut prev = vec![0usize; count];
+    let mut via = vec![0usize; count];
+    open[dest] = true;
+    let mut at = dest;
+    loop {
+        let next = (0..count)
+            .filter(|&i| open[i])
+            .fold(None, |best: Option<usize>, i| match best {
+                Some(b) if dist[i] >= dist[b] => Some(b),
+                _ => Some(i),
+            });
+        let Some(next) = next else { break };
+        open[next] = false;
+        done[next] = true;
+        at = next;
+        if at == start {
+            break;
+        }
+        for &(n, trail, cost) in &links[at] {
+            let d = dist[at] + cost;
+            if done[n] || (open[n] && d >= dist[n]) {
+                continue;
+            }
+            (prev[n], via[n], dist[n], open[n]) = (at, trail, d, true);
+        }
+    }
+    if at != start {
+        return None;
+    }
+    let mut points = Vec::new();
+    let mut i = start;
+    while i != dest {
+        let trail = &map.trails[via[i]];
+        let place = |&(x, y): &(i32, i32)| (x as f32, y as f32);
+        if node.eq_ignore_ascii_case(&trail.pins.0) {
+            points.extend(trail.points.iter().map(place));
+            node.clone_from(&trail.pins.1);
+        } else {
+            points.extend(trail.points.iter().rev().map(place));
+            node.clone_from(&trail.pins.0);
+        }
+        i = prev[i];
+    }
+    Some(points)
+}
+
+/// `WorldMap::MergeLoadedMaps` (0x00701550) over the maps as loaded (0x00701990, in the order listed): each map whose
+/// parent (`MapMapParentResRef`, 24012, with ".map" put after it when not empty: 0x007C8E40) names a loaded map (0x00700F50:
+/// the first whose resource name, +0x150, is that) is taken out of the list; when that map has no parent of its own (its
+/// +0x148, the parent string's length, 0), the child's pins are first appended to the parent's, each given the parent's map
+/// (0x007C9440: pin +0x70 from the parent's +4), and its trails added (0x007C87E0). A map whose parent is not loaded stays a map
+/// of its own. A child whose parent has a parent of its own is taken out all the same, its pins lost. One pass, in order.
+/// So an add-in's `gwb_wide_open_world.map` (parent `wide_open_world`) puts its pins on the campaign's world map. The parent
+/// lookup ignores ASCII case (0x004C0A50 → 0x004C0350). DAOLib dev/script_commands/arrays.md, "How the maps load and
+/// merge" (8cd8624).
+pub fn merge_loaded_maps(mut maps: Vec<MapDef>) -> Vec<MapDef> {
+    let named = |maps: &[MapDef], name: &str| maps.iter().position(|m| m.name.eq_ignore_ascii_case(name));
+    let mut i = 0;
+    while i < maps.len() {
+        let parent = &maps[i].parent;
+        let Some(j) = (!parent.is_empty())
+            .then(|| named(&maps, &format!("{parent}.map")))
+            .flatten()
+        else {
+            i += 1;
+            continue;
+        };
+        if maps[j].parent.is_empty() {
+            let child = std::mem::take(&mut maps[i]);
+            let to = &mut maps[j];
+            to.pins.extend(child.pins);
+            to.trails.extend(child.trails);
+        }
+        maps.remove(i);
+    }
+    maps
+}
+
+impl World {
+    /// Makes the maps and their pins as objects (the module's, so `GetObjectByTag` finds them), each pin at its file's status,
+    /// once the loaded maps are merged into their parents ([`merge_loaded_maps`]).
+    pub fn add_world_maps(&mut self, defs: Vec<MapDef>) {
+        let module = self.module();
+        for def in merge_loaded_maps(defs) {
+            let map = self.add(ObjectType::Map, &def.tag, &def.tag, module, [0.0; 3]);
+            let mut pins = Vec::new();
+            for p in def.pins {
+                let id = self.add(ObjectType::MapPatch, &p.tag, &p.tag, module, [0.0; 3]);
+                let (status, name) = (p.state, p.name);
+                self.interface.world_map.pins.insert(
+                    id,
+                    Pin {
+                        map,
+                        def: p,
+                        status,
+                        previous: status,
+                        flash: false,
+                        activated: false,
+                        name,
+                    },
+                );
+                pins.push(id);
+            }
+            self.interface.world_map.maps.insert(
+                map,
+                Map {
+                    tag: def.tag,
+                    kind: def.kind,
+                    pins,
+                    player: OBJECT_INVALID,
+                    trails: def.trails,
+                    before: Vec::new(),
+                    after: Vec::new(),
+                },
+            );
+        }
+    }
+
+    /// Sets the statuses a save kept, by map tag and pin tag, and each pin's "activated once" flag (field 16792, the pin's +0x1B8,
+    /// set at load by 0x007F7090) from `activated`, the pins that have it. With `None` (a save of Paragon's older JSON, which kept
+    /// no flag) a pin that was not "not active" is taken as having been active, so it does not flash again. `secondary` is the
+    /// map the toggle swaps to (`SavegameWorldmapSecondaryMap` 16782, which the load reads into `WorldMap` +0x78, 0x00701250;
+    /// DAOLib dev/SAVES.md), none for "" or a tag of no map. It is set after the primary's refresh, without a refresh of its
+    /// own (INFERRED, #169: the load's write of +0x78 is not read to run `SetWorldMapSecondary`'s 0x00700A90).
+    pub fn restore_world_map(
+        &mut self,
+        primary: &str,
+        secondary: &str,
+        gui_status: i32,
+        pins: &[(String, String, i32)],
+        activated: Option<&[(String, String)]>,
+    ) {
+        let wm = &mut self.interface.world_map;
+        for (map, pin, status) in pins {
+            let id = wm.map_tagged(map).and_then(|m| wm.pin_tagged(m, pin));
+            if let Some(p) = id.and_then(|id| wm.pins.get_mut(&id)) {
+                p.status = *status;
+                p.previous = *status;
+                p.activated = match activated {
+                    Some(list) => list.iter().any(|(m, t)| m == map && t == pin),
+                    None => *status != LOCATION_NOT_ACTIVE,
+                };
+            }
+        }
+        wm.gui_status = gui_status;
+        if let Some(map) = wm.map_tagged(primary) {
+            wm.primary = map;
+            self.refresh_player_pins();
+        }
+        let wm = &mut self.interface.world_map;
+        wm.secondary = wm.map_tagged(secondary).unwrap_or(OBJECT_INVALID);
+    }
+
+    /// Each map's player pin and route as a save kept them (`MapObject`'s loader 0x007C7DD0, read here in the GOG exe), by map
+    /// tag: the route's two lists (fields 16796 and 16797, the map's +0xFC and +0x118) replaced by the saved points, and the
+    /// player pin (16785) the first pin of the map whose area string (+0x158) is the saved one (0x007C5D60; none found, the map
+    /// keeps its pin). Call it before [`World::restore_world_map`], whose refresh then moves the primary map's pin to the
+    /// current area's as before. The strings are compared exactly, case and all (0x004C0DE0: DAOLib 806d525).
+    pub fn restore_world_map_routes(&mut self, maps: &[MapRoute]) {
+        let wm = &mut self.interface.world_map;
+        for (tag, player, before, after) in maps {
+            let Some(id) = wm.map_tagged(tag) else { continue };
+            let found = wm.maps[&id]
+                .pins
+                .iter()
+                .copied()
+                .find(|p| !player.is_empty() && wm.pins.get(p).is_some_and(|p| p.def.area == *player));
+            let map = wm.maps.get_mut(&id).expect("found by tag");
+            map.before.clone_from(before);
+            map.after.clone_from(after);
+            if let Some(pin) = found {
+                map.player = pin;
+            }
+        }
+    }
+
+    /// Each map's player pin and route as a save keeps them (`MapObject`'s saver, 0x007C61B0, its player pin at 0x007C638B..0x007C63AF): its tag, the area
+    /// string of its player pin ("" for none: the field is not written) and the route's points before and after the encounter.
+    pub fn world_map_routes(&self) -> Vec<MapRoute> {
+        let wm = &self.interface.world_map;
+        wm.maps
+            .values()
+            .map(|m| {
+                let player = wm.pins.get(&m.player).map(|p| p.def.area.clone()).unwrap_or_default();
+                (m.tag.clone(), player, m.before.clone(), m.after.clone())
+            })
+            .collect()
+    }
+
+    /// `SetWorldMapLocationStatus` (0x0066DA00): the first time a pin becomes active it is marked so and, unless the flash is
+    /// suppressed, flashes; a changed status keeps the one before.
+    pub fn set_world_map_location_status(&mut self, pin: u32, status: i32, suppress_flash: bool) {
+        let Some(p) = self.interface.world_map.pins.get_mut(&pin) else {
+            return;
+        };
+        if !p.activated && p.status != LOCATION_ACTIVE && status == LOCATION_ACTIVE {
+            p.activated = true;
+            if !suppress_flash {
+                p.flash = true;
+            }
+        }
+        if status != p.status {
+            p.previous = p.status;
+            p.status = status;
+        }
+    }
+
+    /// The refresh `SetWorldMapPrimary` and `Secondary` run (0x00700A90): on the primary and then the secondary map, the first pin
+    /// whose area is the current one becomes the player's pin; a map with none keeps its old pin. The current area is the hero's
+    /// (the exe's module's current area; its tag compared, inferred).
+    pub fn refresh_player_pins(&mut self) {
+        let area = self
+            .get(self.hero())
+            .and_then(|h| self.get(h.area))
+            .map(|a| a.tag.clone());
+        let Some(area) = area else { return };
+        let wm = &mut self.interface.world_map;
+        for map in [wm.primary, wm.secondary] {
+            let found = wm.maps.get(&map).and_then(|m| {
+                m.pins
+                    .iter()
+                    .copied()
+                    .find(|p| wm.pins.get(p).is_some_and(|p| p.def.area.eq_ignore_ascii_case(&area)))
+            });
+            if let (Some(pin), Some(m)) = (found, wm.maps.get_mut(&map)) {
+                m.player = pin;
+            }
+        }
+    }
+
+    /// The area transition message's two arguments (`0x00700CA0`, see the head): the source's area-tag string and the destination's
+    /// pin index. The module is sent `EVENT_TYPE_BEGIN_TRAVEL` (see the head); false where there is no primary map or no pin at the
+    /// index, and then nothing is sent. No status is checked.
+    ///
+    /// Only `GameModeGUI` takes the message: its one handler, 0x007180E0, is registered for that mode alone (0x00718A60, the only
+    /// registration of the message's type 0x00C0859C), and the controller (0x00640080) offers a game message to the GUI system,
+    /// which has none for it, and then to the current mode (+0x74). In any other mode (no full-screen screen up: explore, combat,
+    /// a load, a cutscene) the message is dropped: no travel begins and nothing is set. False then.
+    pub fn world_map_travel(&mut self, source_area: &str, index: usize) -> bool {
+        if self.interface.game_mode != crate::tutorials::GM_GUI {
+            return false;
+        }
+        let wm = &self.interface.world_map;
+        let Some(map) = wm.maps.get(&wm.primary) else {
+            return false;
+        };
+        let Some((dest_id, dest)) = map.pins.get(index).and_then(|id| wm.pins.get(id).map(|p| (*id, p))) else {
+            return false;
+        };
+        // The first pin by its area string (the case not told apart here: [I]), else an empty location.
+        let source = wm
+            .primary_pins()
+            .find(|(_, p)| p.def.area.eq_ignore_ascii_case(source_area));
+        let mut event = EventData::new(BEGIN_TRAVEL);
+        event.creator = self.module();
+        event.target = self.module();
+        event.strings = vec![
+            source.map(|(_, p)| p.def.area.clone()).unwrap_or_default(),
+            dest.def.area.clone(),
+            dest.def.waypoint.clone(),
+        ];
+        event.ints = vec![
+            source.map_or(0, |(_, p)| p.def.terrain),
+            dest.def.terrain,
+            wm.maps.get(&dest.map).map_or(0, |m| m.kind),
+        ];
+        event.objects = vec![source.map_or(OBJECT_INVALID, |(id, _)| id)];
+        // +0xB8, `WorldMap.LastClickedPinIndex`: the movie sets it (`MapPinIcon.PinClicked`'s SetValue) just before it sends the
+        // message, and 0x007006F0 writes nothing into the WorldMap; the host's click carries the index, so it is set with it.
+        self.interface.world_map.travel.destination = dest_id;
+        let at = self.now;
+        self.queue(Queued {
+            at,
+            event,
+            script: None,
+        });
+        true
+    }
+
+    /// The primary map's route to the destination (0x007C7720(destination, encounter, override), which `WorldMapStartTravelling`
+    /// (0x00665060 → 0x00700990) calls before it sets the travel's state; read here in the GOG exe). Both lists are cleared; the route starts from `start` (the override pin) or else the map's player
+    /// pin, and its points (`route`) go into the list after the encounter. With an encounter the first k of the n points move to
+    /// the list before it, k = rand() % (n - 2(n/3)) + n/3 + 1 (0x007C7AD8..0x007C7B86), so the encounter, the last of them, is met
+    /// in the route's middle third; with no route its one point is halfway between the player pin and the destination
+    /// (0x007C7B91.., the two pins' places times 0.5).
+    fn build_route(&mut self, encounter: bool, start: u32) {
+        let wm = &self.interface.world_map;
+        let primary = wm.primary;
+        let Some(map) = wm.maps.get(&primary) else { return };
+        let dest = wm.travel.destination;
+        let start = if wm.pins.contains_key(&start) {
+            start
+        } else {
+            map.player
+        };
+        let mut after = route(map, &wm.pins, start, dest).unwrap_or_default();
+        let mut before = Vec::new();
+        if encounter {
+            let n = after.len();
+            if n > 0 {
+                let third = n / 3;
+                let k = self.random_below((n - 2 * third) as i32) as usize + third + 1;
+                before = after.drain(..k).collect();
+            } else {
+                let wm = &self.interface.world_map;
+                let place = |id: u32| wm.pins.get(&id).map(|p| (p.def.x as f32, p.def.y as f32));
+                if let (Some(a), Some(b)) = (place(map_player(wm, primary)), place(dest)) {
+                    before.push(((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5));
+                }
+            }
+        }
+        if let Some(map) = self.interface.world_map.maps.get_mut(&primary) {
+            map.before = before;
+            map.after = after;
+        }
+    }
+
+    /// The movie's `WorldMapPreTransitionMessage` (0x00700B90), which the screen sends at the click, as the route's animation
+    /// begins (arrays.md): it sets `WorldMap` +0x100 (`travelling`); state 1 asks for the area transition to the encounter, state 2
+    /// raises `EVENT_TYPE_WORLDMAP_PRETRANSITION` to the module. There is no wait before it. True where it did; the screen then holds
+    /// the load with `set_world_map_animating` while its movie animates, and closes (`world_map_closed`) after the load.
+    pub fn world_map_pre_transition(&mut self) -> bool {
+        let travel = &mut self.interface.world_map.travel;
+        if travel.state == 0 || travel.started {
+            return false;
+        }
+        travel.started = true;
+        let state = travel.state;
+        let area = (travel.area.clone(), travel.waypoint.clone());
+        self.interface.world_map.travelling = true;
+        match state {
+            1 => self.area_transition = Some(area),
+            _ => {
+                let mut event = EventData::new(PRE_TRANSITION);
+                event.creator = self.module();
+                event.target = self.module();
+                let at = self.now;
+                self.queue(Queued {
+                    at,
+                    event,
+                    script: None,
+                });
+            }
+        }
+        true
+    }
+
+    /// The screen's movie is travelling or animating its route, or has finished (`GetTravelling` or `GetAnimating`, polled by the
+    /// engine's load step 7, 0x006C91A0..0x006C9238): the load's POSTLOADEXIT waits while it is set.
+    pub fn set_world_map_animating(&mut self, animating: bool) {
+        self.interface.world_map.animating = animating;
+    }
+
+    /// Whether the world map is the area load's screen and is up (`GameModeLoading` +0x14C is 0x10, `GUIWorldMap` +0xBC set), as the
+    /// host's load screen says.
+    pub fn set_world_map_load_screen(&mut self, up: bool) {
+        self.interface.world_map.load_screen = up;
+    }
+
+    /// Whether the area load holds this event: the area's POSTLOADEXIT (39, or 43 from a save) waits in step 7 (0x006C91F2..
+    /// 0x006C9233) only while the load's screen is the world map (+0x14C == 0x10), its scene is up (`GUIWorldMap` +0xBC) and its
+    /// movie answers that it is travelling (0x0072EDC0; no movie found answers done). The movie's answer is asked at every poll,
+    /// never kept: here the last answer (`animating`) counts only while the first two hold, so a travel the screen never drew
+    /// (or a screen gone) holds no load.
+    pub(crate) fn world_map_holds(&self, kind: i32) -> bool {
+        let wm = &self.interface.world_map;
+        wm.load_screen && wm.animating && matches!(kind, 39 | 43)
+    }
+
+    /// Whether an area's load has come to its step 7 (0x006C91A0..0x006C9238), where the engine asks the movie and tells it the
+    /// area is loaded (`AreaLoadedNotify`): its POSTLOADEXIT (39, or 43 from a save) is queued and the events before it
+    /// (AREALOAD_SPECIAL 40 and PRELOADEXIT 38, or 41 and 42) have run.
+    pub fn world_map_load_waits(&self) -> bool {
+        (self.has_queued(39) && !self.has_queued(40) && !self.has_queued(38))
+            || (self.has_queued(43) && !self.has_queued(41) && !self.has_queued(42))
+    }
+
+    /// The pause the area load's step 7 asks for (0x006C91A0..0x006C9247, read here in the GOG exe), told to the host through
+    /// `step_pause`. The step first pauses while the area's resources are still loading (0x006C91D6; Paragon has loaded them
+    /// by then) and else unpauses (0x006C91E4); then, with the world map the load's screen and up and its movie travelling
+    /// (`world_map_holds`), it pauses and stays (0x006C922E, `SetPaused(1, 0)`), and otherwise unpauses (0x006C9242,
+    /// `SetPaused(0, 0)`) and goes on to step 8, the load's POSTLOADEXIT. So every area load leaves the game unpaused, the
+    /// pause `GameModeGUI`'s enter took for the world map (0x007187D0) included. `released` is the kind of the event just
+    /// taken from the queue (none when none was due): POSTLOADEXIT (39, or 43 from a save) is the step let go.
+    pub(crate) fn load_step_pause(&mut self, released: Option<i32>) {
+        if matches!(released, Some(39 | 43)) {
+            self.interface.world_map.step_pause = Some(false);
+        } else if released.is_none() {
+            let wm = &self.interface.world_map;
+            if wm.load_screen && wm.animating && self.world_map_load_waits() {
+                self.interface.world_map.step_pause = Some(true);
+            }
+        }
+    }
+
+    /// Step 2 of the area-load machine (0x006C8EF0 calls 0x007008D0 at 0x006C8FE1): on every area load while `WorldMap` +0x100 is set,
+    /// with the world map the loading screen (the caller says so), `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) goes to the module with
+    /// no arguments, at once. So it is raised on an encounter's area load too, and on the destination's. The host calls it before the
+    /// area's AREALOAD_SPECIAL (step 3), the event queued due now.
+    pub fn world_map_area_load(&mut self) {
+        if !self.interface.world_map.travelling {
+            return;
+        }
+        let mut event = EventData::new(POST_TRANSITION);
+        event.creator = self.module();
+        event.target = self.module();
+        let at = self.now;
+        self.queue(Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+
+    /// `WorldMapSwapMapsMessage` (0x00701240, calling 0x00700E00): with both maps set, `SetPrimary` (the secondary's id) and then
+    /// `SetSecondary` (the old primary's id), the ordinary setters with their refresh; with either null, nothing. False where nothing.
+    pub fn world_map_swap_maps(&mut self) -> bool {
+        let wm = &mut self.interface.world_map;
+        if !wm.maps.contains_key(&wm.primary) || !wm.maps.contains_key(&wm.secondary) {
+            return false;
+        }
+        std::mem::swap(&mut wm.primary, &mut wm.secondary);
+        self.refresh_player_pins();
+        true
+    }
+
+    /// The screen was closed (`WorldMapClosedMessage`, 0x00700610): the travel state is reset and `EVENT_TYPE_WORLD_MAP_CLOSED`
+    /// raised to the module with `kind` as its int (the script reads 0 for a cancel, 1 for a travel).
+    pub fn world_map_closed(&mut self, kind: i32) {
+        self.interface.world_map.travel.state = 0;
+        self.interface.world_map.travelling = false;
+        // With the screen gone there is no movie to wait for.
+        self.interface.world_map.animating = false;
+        self.interface.world_map.open = false;
+        let mut event = EventData::new(WORLD_MAP_CLOSED);
+        event.creator = self.module();
+        event.target = self.module();
+        event.ints = vec![kind];
+        let at = self.now;
+        self.queue(Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+}
+
+impl Functions<'_> {
+    /// The world map's commands (arrays.md): `Ok(true)` where `command` was one. None fails for a wrong or missing object: it does
+    /// nothing, as the exe's handlers.
+    pub(crate) fn world_map_command(&mut self, command: u16, m: &mut Machine) -> Result<bool, String> {
+        match command {
+            753 => {
+                let pin = m.pop_object()?;
+                let status = m.pop_int()?;
+                let suppress = m.pop_int()? != 0;
+                self.world.set_world_map_location_status(pin, status, suppress);
+            }
+            754 => {
+                let map = m.pop_object()?;
+                let pin = m.pop_object()?;
+                let wm = &mut self.world.interface.world_map;
+                if wm.maps.get(&map).is_some_and(|m| m.pins.contains(&pin)) {
+                    wm.maps.get_mut(&map).expect("checked").player = pin;
+                }
+            }
+            755 | 756 => {
+                let map = m.pop_object()?;
+                let wm = &mut self.world.interface.world_map;
+                let map = if wm.maps.contains_key(&map) {
+                    map
+                } else {
+                    OBJECT_INVALID
+                };
+                if command == 755 {
+                    wm.primary = map;
+                } else {
+                    wm.secondary = map;
+                }
+                self.world.refresh_player_pins();
+            }
+            752 => self.world.interface.world_map.gui_status = m.pop_int()?,
+            757 => self.world.interface.world_map.open = true,
+            387 => self.world.interface.world_map.open = false,
+            600 => {
+                let pin = m.pop_object()?;
+                let id = m.pop_int()?;
+                if let Some(p) = self.world.interface.world_map.pins.get_mut(&pin) {
+                    p.name = u32::try_from(id).unwrap_or(NO_STRING);
+                }
+            }
+            696 => {
+                let area: Arc<str> = m.pop_string()?;
+                let waypoint: Arc<str> = m.pop_string()?;
+                let source_override = m.pop_object()?;
+                let travel = &mut self.world.interface.world_map.travel;
+                // A random encounter only when both are given.
+                let encounter = !area.is_empty() && !waypoint.is_empty();
+                travel.area = area.to_string();
+                travel.waypoint = waypoint.to_string();
+                travel.state = if encounter { 1 } else { 2 };
+                travel.started = false;
+                self.world.interface.world_map.open = true;
+                self.world.build_route(encounter, source_override);
+            }
+            697 => {
+                let wm = &mut self.world.interface.world_map;
+                wm.travel.state = 2;
+                wm.travel.started = false;
+                wm.open = true;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::machine::{Op, Script};
+    use crate::vm::value::Value;
+
+    fn def() -> Vec<MapDef> {
+        let pin = |tag: &str, area: &str, state: i32, terrain: i32| PinDef {
+            tag: tag.into(),
+            name: 1,
+            tooltip: 2,
+            area: area.into(),
+            waypoint: String::new(),
+            terrain,
+            icon: 0,
+            state,
+            x: 0,
+            y: 0,
+        };
+        vec![MapDef {
+            name: "wide_open_world.map".into(),
+            parent: String::new(),
+            tag: "wm_wow".into(),
+            kind: 1,
+            pins: vec![
+                pin("wml_wow_camp", "camp", 2, 3),
+                pin("wml_wow_lothering", "lot100ar_lothering", 1, 4),
+                pin("wml_wow_redcliffe", "arl100ar_redcliffe_village", 2, 5),
+            ],
+            // Camp to Redcliffe is shorter by Lothering (3 + 2 points) than straight (10); the second trail is written from
+            // Redcliffe's end.
+            trails: vec![
+                TrailDef {
+                    pins: ("wml_wow_camp".into(), "wml_wow_lothering".into()),
+                    points: vec![(1, 1), (2, 2), (3, 3)],
+                },
+                TrailDef {
+                    pins: ("wml_wow_redcliffe".into(), "wml_wow_lothering".into()),
+                    points: vec![(9, 9), (8, 8)],
+                },
+                TrailDef {
+                    pins: ("wml_wow_camp".into(), "wml_wow_redcliffe".into()),
+                    points: (0..10).map(|i| (i, 0)).collect(),
+                },
+            ],
+        }]
+    }
+
+    /// #223: an add-in's map whose parent is loaded gives it its pins and trails and is no map of its own (0x00701550); one
+    /// whose parent is a child itself is dropped with nothing given; one whose parent is not loaded stays its own.
+    #[test]
+    fn an_add_ins_map_merges_into_its_parent() {
+        let mut maps = def();
+        let pin = |tag: &str| PinDef {
+            tag: tag.into(),
+            ..maps[0].pins[0].clone()
+        };
+        let child = |name: &str, parent: &str, pins: Vec<PinDef>| MapDef {
+            name: name.into(),
+            parent: parent.into(),
+            tag: name.trim_end_matches(".map").into(),
+            kind: 1,
+            pins,
+            trails: vec![TrailDef {
+                pins: ("a".into(), "b".into()),
+                points: Vec::new(),
+            }],
+        };
+        let keep = child(
+            "gwb_wide_open_world.map",
+            // The parent lookup ignores ASCII case (0x004C0350).
+            "Wide_Open_World",
+            vec![pin("wml_wow_base"), pin("wml_wow_base2")],
+        );
+        let grandchild = child("deeper.map", "gwb_wide_open_world", vec![pin("wml_lost")]);
+        let orphan = child("orphan.map", "not_loaded", vec![pin("wml_orphan")]);
+        // The child listed before its parent merges all the same: the parent is looked for over the whole list. The
+        // grandchild, first, finds its parent still listed and is dropped; listed after it, it would find it gone (merged
+        // and taken out) and stay a map of its own, as the exe's one pass in order does.
+        let mut after = maps.clone();
+        maps.insert(0, keep.clone());
+        maps.insert(0, grandchild.clone());
+        maps.push(orphan);
+        after.insert(0, keep);
+        after.push(grandchild);
+        let tags = |m: &[MapDef]| m.iter().map(|m| m.tag.clone()).collect::<Vec<_>>();
+        assert_eq!(tags(&merge_loaded_maps(after)), ["wm_wow", "deeper"]);
+        let merged = merge_loaded_maps(maps);
+        let tags: Vec<_> = merged.iter().map(|m| m.tag.as_str()).collect();
+        assert_eq!(tags, ["wm_wow", "orphan"]);
+        let pins: Vec<_> = merged[0].pins.iter().map(|p| p.tag.as_str()).collect();
+        assert_eq!(
+            pins,
+            [
+                "wml_wow_camp",
+                "wml_wow_lothering",
+                "wml_wow_redcliffe",
+                "wml_wow_base",
+                "wml_wow_base2"
+            ]
+        );
+        assert_eq!(merged[0].trails.len(), 4);
+        // In the world, the add-in's pins are the primary map's, found by tag.
+        let mut w = World::default();
+        w.add_world_maps(merged);
+        let map = w.interface.world_map.map_tagged("wm_wow").unwrap();
+        let base = w.by_tag("wml_wow_base", 0).unwrap();
+        assert_eq!(w.interface.world_map.pins[&base].map, map);
+        assert!(w.interface.world_map.maps[&map].pins.contains(&base));
+        assert!(w.by_tag("wml_lost", 0).is_none());
+    }
+
+    #[test]
+    fn the_route_is_the_shortest_along_the_trails() {
+        let (mut w, map, camp, _) = world();
+        let redcliffe = w.by_tag("wml_wow_redcliffe", 0).unwrap();
+        let wm = &mut w.interface.world_map;
+        wm.primary = map;
+        wm.maps.get_mut(&map).unwrap().player = camp;
+        wm.travel.destination = redcliffe;
+        w.build_route(false, OBJECT_INVALID);
+        let m = &w.interface.world_map.maps[&map];
+        let p = |v: &[(i32, i32)]| v.iter().map(|&(x, y)| (x as f32, y as f32)).collect::<Vec<_>>();
+        assert!(m.before.is_empty());
+        assert_eq!(
+            m.after,
+            p(&[(1, 1), (2, 2), (3, 3), (8, 8), (9, 9)]),
+            "the second trail walked backwards"
+        );
+        // An encounter is met in the middle third: of 5 points, after the 2nd to the 4th.
+        w.build_route(true, OBJECT_INVALID);
+        let m = &w.interface.world_map.maps[&map];
+        assert!((2..=4).contains(&m.before.len()), "{}", m.before.len());
+        assert_eq!(m.before.len() + m.after.len(), 5);
+        // No route (the start is the destination): the encounter halfway between the player's pin and the destination.
+        w.interface.world_map.travel.destination = camp;
+        w.build_route(true, OBJECT_INVALID);
+        let m = &w.interface.world_map.maps[&map];
+        assert_eq!((m.before.len(), m.after.len()), (1, 0));
+    }
+
+    fn world() -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        w.add_world_maps(def());
+        let ids = (
+            w.by_tag("wm_wow", 0).unwrap(),
+            w.by_tag("wml_wow_camp", 0).unwrap(),
+            w.by_tag("wml_wow_lothering", 0).unwrap(),
+        );
+        (w, ids.0, ids.1, ids.2)
+    }
+
+    fn run(w: &mut World, ops: Vec<Op>) -> Vec<Value> {
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        let mut m = Machine::default();
+        m.run(&script, &mut f).unwrap();
+        m.stack().to_vec()
+    }
+
+    #[test]
+    fn maps_and_pins_are_objects_found_by_tag() {
+        let (w, map, camp, lothering) = world();
+        assert_eq!(w.get(map).unwrap().kind, ObjectType::Map);
+        assert_eq!(w.get(camp).unwrap().kind, ObjectType::MapPatch);
+        assert_eq!(w.interface.world_map.pins[&lothering].status, LOCATION_NOT_ACTIVE);
+        assert_eq!(w.interface.world_map.pins[&camp].status, LOCATION_ACTIVE);
+    }
+
+    #[test]
+    fn a_pin_flashes_only_the_first_time_it_becomes_active() {
+        let (mut w, _, _, lothering) = world();
+        w.set_world_map_location_status(lothering, LOCATION_ACTIVE, false);
+        let p = &w.interface.world_map.pins[&lothering];
+        assert_eq!((p.status, p.previous, p.flash, p.activated), (2, 1, true, true));
+        w.interface.world_map.pins.get_mut(&lothering).unwrap().flash = false;
+        w.set_world_map_location_status(lothering, 3, false);
+        w.set_world_map_location_status(lothering, LOCATION_ACTIVE, false);
+        let p = &w.interface.world_map.pins[&lothering];
+        assert_eq!((p.status, p.previous, p.flash), (2, 3, false));
+    }
+
+    #[test]
+    fn the_flash_can_be_suppressed() {
+        let (mut w, _, _, lothering) = world();
+        w.set_world_map_location_status(lothering, LOCATION_ACTIVE, true);
+        let p = &w.interface.world_map.pins[&lothering];
+        assert!(p.activated && !p.flash);
+    }
+
+    #[test]
+    fn the_commands_set_the_pins_and_the_primary_map() {
+        let (mut w, map, camp, lothering) = world();
+        run(
+            &mut w,
+            vec![
+                Op::Const(Value::Object(map)),
+                Op::Action { command: 755, args: 1 },
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(2)),
+                Op::Const(Value::Object(lothering)),
+                Op::Action { command: 753, args: 3 },
+                Op::Const(Value::Object(camp)),
+                Op::Const(Value::Object(map)),
+                Op::Action { command: 754, args: 2 },
+                Op::Const(Value::Object(lothering)),
+                Op::Const(Value::Object(OBJECT_INVALID)),
+                Op::Action { command: 754, args: 2 },
+                Op::Action { command: 757, args: 0 },
+                Op::Retn,
+            ],
+        );
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.primary, map);
+        assert_eq!(wm.pins[&lothering].status, LOCATION_ACTIVE);
+        assert_eq!(wm.maps[&map].player, camp);
+        assert!(wm.open);
+    }
+
+    #[test]
+    fn the_primary_map_takes_the_players_pin_from_the_current_area() {
+        let (mut w, map, _, lothering) = world();
+        let area = w.add(
+            ObjectType::Area,
+            "lot100ar_lothering",
+            "lot100ar_lothering",
+            w.module(),
+            [0.0; 3],
+        );
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        w.interface.world_map.primary = map;
+        w.refresh_player_pins();
+        assert_eq!(w.interface.world_map.maps[&map].player, lothering);
+    }
+
+    #[test]
+    fn a_click_names_the_source_by_area_string_and_the_destination_by_index() {
+        let (mut w, map, camp, lothering) = world();
+        w.interface.game_mode = crate::tutorials::GM_GUI;
+        w.interface.world_map.primary = map;
+        // The player's pin is not the source: the string names it (here the pin of the other area).
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = lothering;
+        let index = w.interface.world_map.maps[&map]
+            .pins
+            .iter()
+            .position(|p| *p == lothering)
+            .unwrap();
+        // No status is read: the pin is not active and the click goes through.
+        assert!(w.world_map_travel("camp", index));
+        assert_eq!(w.interface.world_map.travel.destination, lothering);
+        let sent = w.take_due_events_for_test();
+        let e = sent.iter().find(|e| e.kind == BEGIN_TRAVEL).expect("event 91");
+        assert_eq!(e.strings, ["camp", "lot100ar_lothering", ""]);
+        assert_eq!(e.ints, [3, 4, 1]);
+        assert_eq!(e.objects, [camp]);
+        // A string no pin has: an empty location is sent all the same.
+        assert!(w.world_map_travel("nowhere", index));
+        let sent = w.take_due_events_for_test();
+        let e = sent.iter().find(|e| e.kind == BEGIN_TRAVEL).expect("event 91");
+        assert_eq!(e.strings, ["", "lot100ar_lothering", ""]);
+        assert_eq!(e.ints[0], 0);
+        assert_eq!(e.objects, [OBJECT_INVALID]);
+        // An index past the end sends nothing.
+        assert!(!w.world_map_travel("camp", 99));
+        assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
+    }
+
+    #[test]
+    fn the_travel_message_is_dropped_outside_the_gui_mode() {
+        let (mut w, map, _, lothering) = world();
+        w.interface.world_map.primary = map;
+        let index = w.interface.world_map.maps[&map]
+            .pins
+            .iter()
+            .position(|p| *p == lothering)
+            .unwrap();
+        // Explore (no screen up): GameModeGUI alone has a handler; nothing begins, nothing is set.
+        w.interface.game_mode = 0;
+        assert!(!w.world_map_travel("camp", index));
+        assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
+        assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID);
+        // A load (9): the same.
+        w.interface.game_mode = 9;
+        assert!(!w.world_map_travel("camp", index));
+        assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
+        w.interface.game_mode = crate::tutorials::GM_GUI;
+        assert!(w.world_map_travel("camp", index));
+        assert!(w.take_due_events_for_test().iter().any(|e| e.kind == BEGIN_TRAVEL));
+    }
+
+    #[test]
+    fn leaving_an_encounter_opens_the_map_to_travel_on() {
+        let (mut w, ..) = world();
+        // To the encounter: 696 with both strings, the pre-transition asks for the area; the load closes the screen.
+        let script = vec![
+            Op::Const(Value::Object(OBJECT_INVALID)),
+            Op::Const(Value::String("start".into())),
+            Op::Const(Value::String("ran270ar".into())),
+            Op::Action { command: 696, args: 3 },
+            Op::Retn,
+        ];
+        run(&mut w, script);
+        assert!(w.world_map_pre_transition());
+        w.world_map_closed(1);
+        w.take_due_events_for_test();
+        assert!(!w.interface.world_map.open && w.interface.world_map.travel.state == 0);
+        // The exit (sp_module_travel's answer to "rand"): state 2 and the map opened, the pre-transition then raises 92.
+        run(&mut w, vec![Op::Action { command: 697, args: 0 }, Op::Retn]);
+        assert_eq!(w.interface.world_map.travel.state, 2);
+        assert!(w.interface.world_map.open);
+        assert!(w.world_map_pre_transition());
+        assert!(w.interface.world_map.travelling);
+        assert!(w.take_due_events_for_test().iter().any(|e| e.kind == PRE_TRANSITION));
+    }
+
+    #[test]
+    fn travelling_ends_in_the_pre_transition() {
+        let (mut w, ..) = world();
+        // A straight travel: the module is told, once, with no wait for a route.
+        let script = vec![
+            Op::Const(Value::Object(OBJECT_INVALID)),
+            Op::Const(Value::String("".into())),
+            Op::Const(Value::String("".into())),
+            Op::Action { command: 696, args: 3 },
+            Op::Retn,
+        ];
+        run(&mut w, script);
+        assert_eq!(w.interface.world_map.travel.state, 2);
+        assert!(w.interface.world_map.open);
+        assert!(!w.interface.world_map.travelling);
+        assert!(w.world_map_pre_transition(), "no delay before the pre-transition");
+        assert!(w.interface.world_map.travelling, "+0x100 set");
+        assert!(!w.world_map_pre_transition(), "once");
+        assert!(w.take_due_events_for_test().iter().any(|e| e.kind == PRE_TRANSITION));
+        // An encounter: the area transition is asked for, and completing it travels on.
+        let script = vec![
+            Op::Const(Value::Object(OBJECT_INVALID)),
+            Op::Const(Value::String("start".into())),
+            Op::Const(Value::String("ran100ar".into())),
+            Op::Action { command: 696, args: 3 },
+            Op::Retn,
+        ];
+        run(&mut w, script);
+        assert_eq!(w.interface.world_map.travel.state, 1);
+        assert!(w.world_map_pre_transition());
+        assert_eq!(w.area_transition, Some(("ran100ar".into(), "start".into())));
+        run(&mut w, vec![Op::Action { command: 697, args: 0 }, Op::Retn]);
+        assert_eq!(w.interface.world_map.travel.state, 2);
+        assert!(w.world_map_pre_transition());
+        w.world_map_closed(1);
+        assert_eq!(w.interface.world_map.travel.state, 0);
+        assert!(!w.interface.world_map.travelling, "only WorldMapClosed clears +0x100");
+    }
+
+    fn straight_travel(w: &mut World, area: &str, waypoint: &str) {
+        let script = vec![
+            Op::Const(Value::Object(OBJECT_INVALID)),
+            Op::Const(Value::String(waypoint.into())),
+            Op::Const(Value::String(area.into())),
+            Op::Action { command: 696, args: 3 },
+            Op::Retn,
+        ];
+        run(w, script);
+        assert!(w.world_map_pre_transition());
+        w.take_due_events_for_test();
+    }
+
+    #[test]
+    fn the_post_transition_is_raised_on_every_load_while_travelling() {
+        let (mut w, ..) = world();
+        // Outside a travel: none.
+        w.world_map_area_load();
+        assert!(!w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));
+        // The encounter's area load, then the destination's.
+        straight_travel(&mut w, "ran100ar", "start");
+        w.world_map_area_load();
+        let sent = w.take_due_events_for_test();
+        let e = sent
+            .iter()
+            .find(|e| e.kind == POST_TRANSITION)
+            .expect("the encounter's load");
+        assert_eq!((e.target, e.creator), (w.module(), w.module()));
+        assert!(e.ints.is_empty() && e.strings.is_empty() && e.objects.is_empty());
+        w.world_map_area_load();
+        assert!(w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));
+        // The screen closed: a later load raises none.
+        w.world_map_closed(1);
+        w.take_due_events_for_test();
+        w.world_map_area_load();
+        assert!(!w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));
+    }
+
+    #[test]
+    fn the_load_holds_its_postloadexit_while_the_map_animates() {
+        let (mut w, ..) = world();
+        for kind in [39, 38] {
+            let mut e = EventData::new(kind);
+            e.target = w.module();
+            let at = w.now;
+            w.queue(Queued {
+                at,
+                event: e,
+                script: None,
+            });
+        }
+        // No screen: nothing holds.
+        assert!(!w.world_map_holds(39));
+        // The movie's last answer was "travelling", but the world map is not the load's screen (a travel no screen drew, or a
+        // screen gone): step 7 does not ask the movie, and nothing holds.
+        w.set_world_map_animating(true);
+        assert!(!w.world_map_holds(39));
+        assert!(!w.world_map_holds(43));
+        // The world map the load's screen, up.
+        w.set_world_map_load_screen(true);
+        assert!(w.world_map_holds(39));
+        assert!(!w.world_map_load_waits(), "PRELOADEXIT still to run");
+        assert_eq!(w.next_due().map(|q| q.event.kind), Some(38), "PRELOADEXIT is not held");
+        assert!(w.world_map_load_waits(), "step 7");
+        w.interface.world_map.step_pause = None;
+        assert!(w.next_due().is_none(), "POSTLOADEXIT waits");
+        assert!(w.has_queued(39));
+        assert_eq!(
+            w.interface.world_map.step_pause,
+            Some(true),
+            "the step pauses while it waits (0x006C922E)"
+        );
+        // The screen goes (the load's screen no longer the map): the load goes on whatever the last answer was.
+        w.set_world_map_load_screen(false);
+        assert_eq!(w.next_due().map(|q| q.event.kind), Some(39));
+        assert!(w.interface.world_map.animating);
+        assert_eq!(
+            w.interface.world_map.step_pause,
+            Some(false),
+            "the step lets the pause go as POSTLOADEXIT goes (0x006C9242)"
+        );
+    }
+
+    #[test]
+    fn a_pins_activated_flag_is_the_saves_own() {
+        let (mut w, _, camp, lothering) = world();
+        let pins = [
+            ("wm_wow".to_owned(), "wml_wow_camp".to_owned(), LOCATION_ACTIVE),
+            ("wm_wow".to_owned(), "wml_wow_lothering".to_owned(), LOCATION_ACTIVE),
+        ];
+        let flagged = [("wm_wow".to_owned(), "wml_wow_camp".to_owned())];
+        w.restore_world_map("wm_wow", "", 2, &pins, Some(&flagged));
+        assert!(w.interface.world_map.pins[&camp].activated);
+        assert!(
+            !w.interface.world_map.pins[&lothering].activated,
+            "active, but never flagged"
+        );
+        // An older save has no flag: the state stands for it.
+        w.restore_world_map("wm_wow", "", 2, &pins, None);
+        assert!(w.interface.world_map.pins[&lothering].activated);
+    }
+
+    /// A save's route and player pin (0x007C7DD0): the route's lists replaced, the player pin the first of the saved area;
+    /// written as the area string of the pin (0x007C639C), they come back the same.
+    #[test]
+    fn a_maps_route_and_player_pin_come_back_from_a_save() {
+        let (mut w, map, camp, lothering) = world();
+        let route = |player: &str| {
+            vec![(
+                "wm_wow".to_owned(),
+                player.to_owned(),
+                vec![(1.0, 2.0)],
+                vec![(3.0, 4.0), (5.0, 6.0)],
+            )]
+        };
+        // Compared exactly (0x004C0DE0): another case names no pin.
+        w.restore_world_map_routes(&route("LOT100AR_LOTHERING"));
+        assert_eq!(w.interface.world_map.maps[&map].player, OBJECT_INVALID);
+        w.restore_world_map_routes(&route("lot100ar_lothering"));
+        let m = &w.interface.world_map.maps[&map];
+        assert_eq!(
+            (m.player, m.before.clone(), m.after.len()),
+            (lothering, vec![(1.0, 2.0)], 2)
+        );
+        assert_eq!(w.world_map_routes(), route("lot100ar_lothering"));
+        // An area no pin has, or none: the map keeps its pin.
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        w.restore_world_map_routes(&route("nowhere"));
+        w.restore_world_map_routes(&route(""));
+        assert_eq!(w.interface.world_map.maps[&map].player, camp);
+    }
+
+    #[test]
+    fn the_maps_swap_only_when_both_are_set() {
+        let (mut w, map, ..) = world();
+        assert!(!w.world_map_swap_maps(), "neither");
+        w.interface.world_map.primary = map;
+        assert!(!w.world_map_swap_maps(), "no secondary");
+        assert_eq!(w.interface.world_map.primary, map, "nothing changed");
+        let other = w.add(ObjectType::Map, "wm_und", "wm_und", w.module(), [0.0; 3]);
+        w.interface.world_map.maps.insert(
+            other,
+            Map {
+                tag: "wm_und".into(),
+                ..Map::default()
+            },
+        );
+        w.interface.world_map.secondary = other;
+        assert!(w.world_map_swap_maps());
+        assert_eq!(
+            (w.interface.world_map.primary, w.interface.world_map.secondary),
+            (other, map)
+        );
+        w.interface.world_map.primary = OBJECT_INVALID;
+        assert!(!w.world_map_swap_maps(), "no primary");
+        assert_eq!(w.interface.world_map.secondary, map);
+    }
+
+    /// A save's secondary map comes back (16782 into +0x78, #295): Denerim's city map with the wide map behind it, so the
+    /// toggle swaps to it; "" or a tag of no map leaves none.
+    #[test]
+    fn a_saves_secondary_map_comes_back() {
+        let (mut w, map, ..) = world();
+        let other = w.add(ObjectType::Map, "wm_und", "wm_und", w.module(), [0.0; 3]);
+        w.interface.world_map.maps.insert(
+            other,
+            Map {
+                tag: "wm_und".into(),
+                ..Map::default()
+            },
+        );
+        w.restore_world_map("wm_und", "wm_wow", 2, &[], None);
+        assert_eq!(
+            (w.interface.world_map.primary, w.interface.world_map.secondary),
+            (other, map)
+        );
+        assert!(w.world_map_swap_maps(), "the toggle has its other map");
+        w.restore_world_map("wm_und", "", 2, &[], None);
+        assert_eq!(w.interface.world_map.secondary, OBJECT_INVALID);
+        assert!(!w.world_map_swap_maps());
+    }
+}

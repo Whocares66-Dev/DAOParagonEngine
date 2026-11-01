@@ -139,14 +139,14 @@ impl TutorialControl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::functions::Functions;
-    use crate::plots::{PlotData, PlotFlagData};
+    use crate::vm::functions::Functions;
     use crate::world::World;
+    use crate::world::plots::{PlotData, PlotFlagData};
     use std::sync::Arc;
 
     struct Tut;
 
-    impl crate::game::Data for Tut {
+    impl crate::world::game::Data for Tut {
         /// plottypes (worksheet 108): rows 13 and 15 are tutorials.
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             (table == 108 && column == "IsTutorial").then(|| i32::from(matches!(row, 13 | 15)))

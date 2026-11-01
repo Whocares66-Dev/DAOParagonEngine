@@ -1,0 +1,986 @@
+//! The script functions of objects, by their numbers in script.ldf.
+
+use super::shapes::{direction, facing_along};
+use super::{MAX_HEALTH, PLACEABLE_ACTION, PLACEABLE_STATE};
+use crate::commands::Location;
+use crate::effects::EFFECT;
+use crate::vm::functions::Functions;
+use crate::vm::machine::Machine;
+use crate::vm::value::{Engine, OBJECT_INVALID, Value};
+use crate::world::{EngineData, ObjectType};
+use std::sync::Arc;
+
+/// The type byte of an object array.
+pub(super) const OBJECTS: u8 = 0x43;
+
+/// The type bytes of an item property's handle and a player's (ENGINE_STRUCTURE_4 and 5).
+pub(super) const ITEM_PROPERTY: u8 = 0x14;
+pub(super) const PLAYER: u8 = 0x15;
+
+/// How near a creature's position another stands for the place to be taken (`IsLocationSafe`):
+/// a creature's personal space, apr_base's PERSPACE, is not read; half a metre.
+const PERSONAL_SPACE: f32 = 0.5;
+
+/// How far a safe SetPosition searches for a safe spot (0xAE7308).
+pub(super) const SAFE_POSITION_REACH: f32 = 5.0;
+/// The move a creature's body is put back on the ground after (0xAF70B0).
+const SNAP_MOVE: f32 = 0.05;
+/// script.ldf's `GM_LOADING`: the game mode in which a move keeps its z (0x006B5F76).
+pub(super) const GM_LOADING: i32 = 9;
+
+/// A placeable's or trap's int field by its getter's number (and setter's, 0 for none), its key
+/// in the object's state and its default: the template's where the host gives it, else as
+/// scripts set it.
+const FIELDS: &[(u16, u16, &str, i32)] = &[
+    (286, 287, PLACEABLE_STATE, 0),
+    // The use action under way (PLACEABLE_ACTION_*), which the host sets as it sends
+    // EVENT_TYPE_USE.
+    (152, 0, PLACEABLE_ACTION, 0),
+    (818, 0, "treasure_rank", 0),
+    (817, 0, "treasure_category", 0),
+    (154, 0, "auto_remove_key", 0),
+    (157, 0, "pick_lock_level", 0),
+    (155, 0, "key_required", 0),
+    (413, 0, "trap_disarm_difficulty", 0),
+    (411, 0, "trap_detection_difficulty", 0),
+    (0, 416, "trap_detected", 0),
+    (0, 751, "plot_giver", 0),
+    (0, 234, "health", 0),
+    // Whether a conversation is set on it (the template's, which the host says).
+    (444, 0, "has_conversation", 0),
+    // Its name's string id; -1 where the host gives none.
+    (838, 0, "name_strref", -1),
+];
+
+/// The fields a placeable alone has: the getters answer 0 and the setter does nothing for
+/// anything else. The trap's (GetTrapDetectionDifficulty, GetTrapDisarmDifficulty,
+/// SetTrapDetected), a trigger's trap too (DAOLib dev/script_commands/inventory.md, 0x00668A20 and
+/// 0x0074FBD0; SetTrapDetected's walk-grid patch for the pathfinder, 0x0074E5E0, is not made);
+/// and the placeable's own (placeables.md, each by `GetPlaceableById`): its state (-1 for anything
+/// else, `NOT_PLACEABLE`), base type, AutoRemoveKey, KeyRequired, KeyName, PickLock, Rank,
+/// TreasureCategory and LocPopupText.
+const PLACEABLE_ONLY: &[u16] = &[411, 413, 416, 286, 153, 154, 155, 156, 157, 818, 817, 356];
+
+/// The fields whose getters answer 0 for anything not a `CCObject` (HasConversation,
+/// GetNameStrref).
+const OBJECT_ONLY: &[u16] = &[444, 838];
+
+/// What `GetPlaceableState` (0x0065F590, placeables.md) answers for an object that is not a
+/// placeable.
+const NOT_PLACEABLE: i32 = -1;
+
+/// A placeable's text field by its getter's number and its key in the object's `strings`.
+const TEXTS: &[(u16, &str)] = &[(356, "popup_text"), (156, "key_tag")];
+
+impl Functions<'_> {
+    /// An object array's ids.
+    fn pop_objects(m: &mut Machine) -> Result<Vec<u32>, String> {
+        match m.pop()? {
+            Value::Array(_, elements) => Ok(elements.iter().filter_map(Value::object).collect()),
+            v => Err(format!("an array wanted, {v:?} found")),
+        }
+    }
+
+    /// An object, place and space function by its number (one `arity` lists).
+    pub(crate) fn object_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let refused = |w: &crate::world::World, o: u32| {
+            PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
+        };
+        if command == 751 {
+            // SetPlotGiver (0x00663E90, the object's slot 98, 0x0074E6A0; DAOLib
+            // dev/script_commands/plotman.md): a creature's or placeable's flag (+0x25A, saved as
+            // SavegameIsPlotGiver), any non-zero as 1; anything else nothing. The journal's list of
+            // plot givers and the overhead icon (PlotGiver, or PlotDestination for one the party
+            // counts a destination, with the PlotAssist option on), refreshed when the flag
+            // changes, are the host's to draw from the flag.
+            let o = m.pop_object()?;
+            let giver = m.pop_int()? != 0;
+            if let Some(o) = self
+                .world
+                .get_mut(o)
+                .filter(|o| matches!(o.kind, ObjectType::Creature | ObjectType::Placeable))
+            {
+                o.state.insert("plot_giver", giver.into());
+            }
+            return Ok(());
+        }
+        if let Some(&(_, _, key, default)) = FIELDS.iter().find(|f| f.0 != 0 && f.0 == command) {
+            let o = m.pop_object()?;
+            // HasConversation (0x0065DB60, DAOLib dev/script_commands/dialog.md) and
+            // GetNameStrref (0x00669370, objects.md) find the object with `GetObjectById`: an
+            // object not there, an area, the module or the party answers 0 (the name's strref
+            // too, not -1).
+            let unread = OBJECT_ONLY.contains(&command) && self.world.object(o).is_none();
+            let v = if unread {
+                0
+            } else if refused(self.world, o) {
+                if command == 286 { NOT_PLACEABLE } else { 0 }
+            } else {
+                self.state_of(o, key, default)
+            };
+            m.push(Value::Int(v));
+            return Ok(());
+        }
+        if let Some(&(_, _, key, _)) = FIELDS.iter().find(|f| f.1 != 0 && f.1 == command) {
+            let o = m.pop_object()?;
+            let v = m.pop_int()?;
+            if refused(self.world, o) {
+                return Ok(());
+            }
+            if key == PLACEABLE_STATE {
+                self.set_placeable_state(o, v);
+            } else if let Some(o) = self.world.get_mut(o) {
+                o.state.insert(key, v);
+            }
+            return Ok(());
+        }
+        if let Some(&(_, key)) = TEXTS.iter().find(|t| t.0 == command) {
+            let o = m.pop_object()?;
+            let s = self
+                .world
+                .get(o)
+                .filter(|_| !refused(self.world, o))
+                .and_then(|o| o.strings.get(key))
+                .cloned();
+            m.push(Value::String(Arc::from(s.unwrap_or_default())));
+            return Ok(());
+        }
+        match command {
+            // Objects.
+            360 => {
+                // UT_GetNearestObjectByTag: of any type, in the object's area, inactive ones too:
+                // the exe's search filter (0x0067FEC0) leaves out an inactive object only when no
+                // tag is given (lib-agent-2, DAOLib dev/PARTY.md). bhm000pt_tranquility's
+                // MOVED_BOOKCASE finds the inactive bookcase_2 this way to show it.
+                let from = m.pop_object()?;
+                let tag = m.pop_string()?;
+                let include_self = m.pop_int()? != 0;
+                let found = self.world.get(from).and_then(|f| {
+                    let mut ids = self.world.ids();
+                    ids.sort_unstable();
+                    ids.into_iter()
+                        .filter_map(|id| self.world.get(id))
+                        .filter(|o| o.area == f.area && (o.is_active() || !tag.is_empty()))
+                        .filter(|o| o.tag.eq_ignore_ascii_case(&tag))
+                        .filter(|o| include_self || o.id != from)
+                        .map(|o| {
+                            let d = (0..3).map(|i| (o.position[i] - f.position[i]).powi(2)).sum::<f32>();
+                            (d, o.id)
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .map(|(_, id)| id)
+                });
+                m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
+            }
+            140 => {
+                // A disabled object's commands are cleared, as script.ldf says. Activating a creature with an animation
+                // (0x006618B0, DAOLib dev/PARTY.md "Activating with an animation queues a Wait"): the clip is for the host to
+                // play at once (`World::appear_clips`), and a STATIC Wait of 80 % of its length is queued at the front, which
+                // holds the creature's AI (the Harrowing's wisps wait 2.64 s, the demon 3.33 s). nVFX is a visual effect for
+                // the clip's length, holding nothing.
+                let o = m.pop_object()?;
+                let active = m.pop_int()? != 0;
+                let animation = m.pop_int()?;
+                let vfx = m.pop_int()?;
+                let appears = active
+                    && animation != 0
+                    && self
+                        .world
+                        .get(o)
+                        .is_some_and(|x| x.kind == ObjectType::Creature && !x.active);
+                if appears {
+                    let (appearance, gender) = self
+                        .world
+                        .get(o)
+                        .map_or((0, 1), |x| (x.appearance, x.state.get("gender").copied().unwrap_or(1)));
+                    let length = self
+                        .data
+                        .and_then(|d| d.animation_length(appearance, gender, animation));
+                    let id = self.world.next_command_id();
+                    self.world.appear_clips.push((o, animation));
+                    if let Some(length) = length {
+                        if let Some(x) = self.world.get_mut(o) {
+                            x.commands.push_front(crate::commands::CommandData {
+                                id,
+                                kind: crate::commands::WAIT,
+                                floats: vec![length * 0.8],
+                                is_static: true,
+                                ..crate::commands::CommandData::default()
+                            });
+                        }
+                        if vfx > 0 {
+                            crate::effects::apply_visual_effect(self, o, vfx, 2, length, 0);
+                        }
+                    }
+                }
+                // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only clears
+                // its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib dev/PARTY.md), so it stays
+                // active with its commands.
+                let kept = !active && crate::party::in_party(self.world, o);
+                if let Some(x) = self.world.get_mut(o) {
+                    // SetActive clears a deactivation pending either way (0x00698CD0, dev/PARTY.md).
+                    x.deactivating = false;
+                    if !kept {
+                        x.active = active;
+                    }
+                    if !active && !kept {
+                        x.commands.clear();
+                        x.current = None;
+                    }
+                }
+                // Its ClearAllCommands(1, 1) ends a static command under way too (ClearCurrentCommand 0x0073C730), the
+                // death's ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's. The active
+                // party's member keeps its death, which raises the engine's DEATH too.
+                if !active && !kept {
+                    self.world.dying.retain(|d| d.0 != o);
+                }
+            }
+            808 => {
+                // GetTeam: the objects of a type (creatures or placeables) with the team.
+                let team = m.pop_int()?;
+                let kind = m.pop_int()?;
+                let mut ids: Vec<u32> = self
+                    .world
+                    .ids()
+                    .into_iter()
+                    .filter(|&id| {
+                        self.world.get(id).is_some_and(|o| {
+                            o.kind.bit() & kind != 0 && o.state.get("team").copied().unwrap_or(-1) == team
+                        })
+                    })
+                    .collect();
+                ids.sort_unstable();
+                m.push(Value::Array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
+            }
+            468 => {
+                // By their groups, as GetGroupHostility, unless the target's reaction is
+                // overridden (SetReactionOverride): the same answer perception takes.
+                let a = m.pop_object()?;
+                let b = m.pop_object()?;
+                let hostile = self.world.get(a).is_some()
+                    && self.world.get(b).is_some()
+                    && crate::combat::hostile_to(self.world, a, b);
+                m.push(Value::Int(hostile.into()));
+            }
+            214 => {
+                // DestroyObject (0x006599E0, DAOLib dev/script_commands/objects.md): never inside
+                // the calling script. Its slot +0x198 (0x00696A60) sets the destroy pending
+                // (+0x2BD) and queues the engine event 0xB nDelay milliseconds on, which the
+                // world's next events deliver (World::destroy_due: destroyable objects only, never
+                // the hero); with one already pending it does nothing, so the first delay wins.
+                // An item with no delay first leaves its holder at once, destroyable or not
+                // (CCItem's slot, 0x00752C90). Not for an area, the module or the party. Plot and
+                // immortal are not consulted. A negative delay is due at once (AddEventDeltaTime 0x0064ACE0 compares
+                // the milliseconds UNSIGNED against 0, objects.md, so a negative one is a huge delay queued by 0x0064A740;
+                // the sum 0x00A35B90 makes of it a time in the past, [C] by the arithmetic: due at once; the exe's
+                // due time is in the past).
+                let o = m.pop_object()?;
+                let delay = m.pop_int()?;
+                let Some(x) = self.world.object(o) else {
+                    return Ok(());
+                };
+                if x.destroy_at.is_some() {
+                    return Ok(());
+                }
+                if delay == 0 && x.kind == ObjectType::Item {
+                    self.take_item(o);
+                }
+                let at = self.world.now + f64::from(delay.max(0)) / 1000.0;
+                if let Some(x) = self.world.get_mut(o) {
+                    x.destroy_at = Some(at);
+                }
+            }
+            215 => {
+                // IsDestroyable (0x00659A50): the flag +0x2BC, as SetDestroyable or the template
+                // set it, TRUE by default (Object::destroyable); FALSE for no object, an area, the
+                // module or the party.
+                let o = m.pop_object()?;
+                let yes = self.world.get(o).is_some_and(|o| o.destroyable());
+                m.push(Value::Int(yes.into()));
+            }
+            216 => {
+                // SetDestroyable (0x00659AB0): `bDestroyable != 0` into +0x2BC, which the destroy
+                // event reads as it arrives (World::destroy_due); an object whose destroy is
+                // already pending is not destroyed by a later DestroyObject all the same. Nothing
+                // for an area, the module or the party.
+                let o = m.pop_object()?;
+                let v = m.pop_int()?;
+                if let Some(o) = self.world.object_mut(o) {
+                    o.state.insert("destroyable", (v != 0).into());
+                }
+            }
+            306 => {
+                // CreateObject(nType, rTemplate, lLocation, sOverrideScript, bSpawnActive,
+                // bNoPermDeath): the object made from its template as an area's spawn makes a
+                // placed one (level.rs): its tag, script, VarTable, state, abilities, perception
+                // range and appearance (Data::object_template), a creature's items equipped and in
+                // its backpack, then a creature's or placeable's EVENT_TYPE_SPAWN queued. The override script, where
+                // given, is its script in the template's place. A template that does not load, or a type other than a
+                // creature or a placeable, makes nothing (create_object).
+                // The exe's handler is 0x00669550 over CCArea::CreateObject 0x00687830 (objects.md, CreateObject): the
+                // object is made at the location's position in the area of the CONTROLLED creature (the location's own
+                // area is ignored; here it is the location's, [I] the difference), its orientation from the location,
+                // SetActive(bSpawnActive), the override script when not empty; the order of construction, template
+                // load, SPAWN, orientation, active flag and override script is LOAD_EVENTS.md's "EVENT_TYPE_SPAWN (3)".
+                // That the items come before SPAWN is [I].
+                let kind = m.pop_int()?;
+                let template = m.pop_string()?;
+                let l = self.pop_location(m)?;
+                let script = m.pop_string()?;
+                let active = m.pop_int()? != 0;
+                m.pop_int()?; // bNoPermDeath: pools are not kept
+                let made = self.create_object(kind, &template, l, &script, active);
+                m.push(Value::Object(made));
+            }
+            707 => {
+                let area = m.pop_object()?;
+                let tag = m.pop_string()?;
+                let mut ids: Vec<u32> = self
+                    .world
+                    .ids()
+                    .into_iter()
+                    .filter(|&id| {
+                        self.world
+                            .get(id)
+                            .is_some_and(|o| o.area == area && (tag.is_empty() || o.tag.eq_ignore_ascii_case(&tag)))
+                    })
+                    .collect();
+                ids.sort_unstable();
+                m.push(Value::Array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
+            }
+            276 => {
+                let o = m.pop_object()?;
+                let name = m.pop_string()?;
+                if let Some(o) = self.world.get_mut(o) {
+                    o.strings.insert("name", name.to_string());
+                }
+            }
+            210 => {
+                // SetTag (0x006693E0, objects.md): the object out of the module's tag index and
+                // back in with the tag as given (World::retag, which registers it again). An empty tag does nothing, so a
+                // tag cannot be cleared; nor does an area, the module or the party. The tag
+                // "player" is kept by the hero alone: any other object keeps its old tag, put
+                // back in the index all the same.
+                let o = m.pop_object()?;
+                let tag = m.pop_string()?;
+                let Some(x) = self.world.object(o) else {
+                    return Ok(());
+                };
+                if tag.is_empty() {
+                    return Ok(());
+                }
+                let tag = if &*tag == "player" && o != self.world.hero() {
+                    x.tag.clone()
+                } else {
+                    tag.to_string()
+                };
+                self.world.retag(o, &tag);
+            }
+            235 => {
+                // Deprecated_GetMaxHealth (0x0065A2C0, the object's slot +0x128; DAOLib
+                // dev/script_commands/stats.md): a creature's health's total, truncated; a
+                // placeable's maximum (+0x670, as SetMaxHealth keeps it); every other object, a
+                // waypoint too, and no object, -1.
+                let o = m.pop_object()?;
+                let v = match self.world.get(o).map(|o| o.kind) {
+                    Some(ObjectType::Creature) => self
+                        .property(o, crate::combat::HEALTH, crate::world::properties::TOTAL)
+                        .map_or(0, |v| v as i32),
+                    Some(ObjectType::Placeable) => self
+                        .world
+                        .get(o)
+                        .map_or(0, |o| o.state.get(MAX_HEALTH).copied().unwrap_or(0)),
+                    _ => -1,
+                };
+                m.push(Value::Int(v));
+            }
+            // Place and facing.
+            // SetPosition (0x006554B0; lib-agent-2-jumpz.md). Anything not a creature is put where it
+            // is asked, its z as given. A creature asked for a safe position takes GetSafeLocation's
+            // within 5 m (reachable, on the ground), and stays where it is if there is none. Any other
+            // move of a creature ends with its body on the ground (the snap 0x006B1790: z =
+            // GroundHeight, and at the nearest safe place where its capsule overlaps a shape or a creature
+            // there: placement.rs), but in game mode 9 (loading) or for a move of 0.05 m or less. Not ported:
+            // a party member sent onto the controlled creature's own spot takes its formation spot
+            // (0x006AA440).
+            22 => {
+                let o = m.pop_object()?;
+                let mut p = m.pop_vector()?;
+                let safe = m.pop_int()? != 0;
+                let Some((kind, was)) = self.world.get(o).map(|x| (x.kind, x.position)) else {
+                    return Ok(());
+                };
+                if kind == ObjectType::Creature {
+                    let found = safe
+                        .then(|| {
+                            self.data
+                                .and_then(|d| d.safe_location(p, SAFE_POSITION_REACH, &self.safe_probe(o, true)))
+                        })
+                        .flatten();
+                    match found {
+                        Some(Some(spot)) => p = spot,
+                        Some(None) => return Ok(()),
+                        None => {}
+                    }
+                    // The snap (0x006B1790, placement.rs): the ground's z, and the nearest safe place where the
+                    // capsule would overlap a shape or a creature's controller there.
+                    let moved = (0..3).map(|i| (p[i] - was[i]).powi(2)).sum::<f32>().sqrt() > SNAP_MOVE;
+                    if (safe || moved) && self.world.interface.game_mode != GM_LOADING || (safe && found.is_none()) {
+                        p = self.snap_placement(o, p);
+                    }
+                }
+                if let Some(o) = self.world.get_mut(o) {
+                    o.position = p;
+                }
+                self.world.place(o);
+            }
+            656 => {
+                let o = m.pop_object()?;
+                let v = self.world.get(o).map_or([0.0; 3], |o| {
+                    let [x, y] = direction(o.facing);
+                    [x, y, 0.0]
+                });
+                m.push_vector(v);
+            }
+            657 => {
+                let o = m.pop_object()?;
+                let [x, y, _] = m.pop_vector()?;
+                if let Some(o) = self.world.get_mut(o)
+                    && (x != 0.0 || y != 0.0)
+                {
+                    o.facing = facing_along(x, y);
+                }
+                self.world.place(o);
+            }
+            464 => {
+                // GetOrientationFromLocation (0x0065B7B0, locations.md): the orientation vector, raw; a default location's
+                // is (0, 0, 0), a normalized one's keeps its z.
+                let l = self.pop_location(m)?;
+                let [x, y] = direction(l.facing);
+                m.push_vector(l.orientation.unwrap_or([x, y, 0.0]));
+            }
+            161 => {
+                // The angle from A's facing to B, counterclockwise: 0 ahead, 90 left, 180
+                // behind, 270 right.
+                let a = m.pop_object()?;
+                let b = m.pop_object()?;
+                let angle = match (self.world.get(a), self.world.get(b)) {
+                    (Some(a), Some(b)) => {
+                        let f = direction(a.facing);
+                        let d = [b.position[0] - a.position[0], b.position[1] - a.position[1]];
+                        let cross = f[0] * d[1] - f[1] * d[0];
+                        let dot = f[0] * d[0] + f[1] * d[1];
+                        cross.atan2(dot).to_degrees().rem_euclid(360.0)
+                    }
+                    _ => 0.0,
+                };
+                m.push(Value::Float(angle));
+            }
+            23 => {
+                let o = m.pop_object()?;
+                let p = m.pop_vector()?;
+                if let Some(o) = self.world.get_mut(o) {
+                    let (x, y) = (p[0] - o.position[0], p[1] - o.position[1]);
+                    if x != 0.0 || y != 0.0 {
+                        o.facing = facing_along(x, y);
+                    }
+                }
+                self.world.place(o);
+            }
+            24 => {
+                // bInvert TRUE (the default) faces the target; FALSE turns the other way, as the
+                // ballista's script (cli220ip_ballista_top) uses it for a model built backwards.
+                let o = m.pop_object()?;
+                let target = m.pop_object()?;
+                let toward = m.pop_int()? != 0;
+                let at = self.world.get(target).map(|t| t.position);
+                if let (Some(at), Some(o)) = (at, self.world.get_mut(o)) {
+                    let (x, y) = (at[0] - o.position[0], at[1] - o.position[1]);
+                    if x != 0.0 || y != 0.0 {
+                        o.facing = if toward {
+                            facing_along(x, y)
+                        } else {
+                            facing_along(-x, -y)
+                        };
+                    }
+                }
+                self.world.place(o);
+            }
+            460 => {
+                let mut l = self.pop_location(m)?;
+                l.position = m.pop_vector()?;
+                let v = self.keep_location(l);
+                m.push(v);
+            }
+            658 => {
+                let mut l = self.pop_location(m)?;
+                // SetLocationFacing: the orientation from a script facing (locations.md), kept as the engine angle.
+                l.facing = crate::commands::mirror_facing(m.pop_float()?);
+                l.orientation = None; // (-sin a, -cos a, 0): z is lost
+                let v = self.keep_location(l);
+                m.push(v);
+            }
+            462 => {
+                let mut l = self.pop_location(m)?;
+                l.area = m.pop_object()?;
+                let v = self.keep_location(l);
+                m.push(v);
+            }
+            465 => {
+                // SetLocationOrientation (0x0065B860, DAOLib dev/script_commands/locations.md): the
+                // vector stored normalized, and an empty or tiny one (|v|² ≤ 1e-6) as (1, 0, 0),
+                // a facing of -90. A location keeps a facing here, the facing along the vector on
+                // the ground (a vertical one -180, as the exe reads (0, 0, 1) back); a z is kept in
+                // `orientation` (the vector normalized), the length is not.
+                let mut l = self.pop_location(m)?;
+                let [x, y, z] = m.pop_vector()?;
+                let length = (x * x + y * y + z * z).sqrt();
+                l.orientation = None;
+                l.facing = if x * x + y * y + z * z <= 1e-6 {
+                    -90.0
+                } else {
+                    // The vector normalized with its z kept, where it has one (locations.md).
+                    if z != 0.0 {
+                        l.orientation = Some([x / length, y / length, z / length]);
+                    }
+                    facing_along(x, y)
+                };
+                let v = self.keep_location(l);
+                m.push(v);
+            }
+            456 => {
+                // IsLocationSafe: in an area, and no living creature standing there. The walkmesh
+                // is not here (the walk grid is the host's), so walkable is not asked.
+                let l = self.pop_location(m)?;
+                let safe = self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area)
+                    && !self.world.ids().into_iter().filter_map(|o| self.world.get(o)).any(|o| {
+                        o.kind == ObjectType::Creature
+                            && !self.world.creature_dead(o.id)
+                            && o.area == l.area
+                            && (o.position[0] - l.position[0]).hypot(o.position[1] - l.position[1]) < PERSONAL_SPACE
+                    });
+                m.push(Value::Int(safe.into()));
+            }
+            659 => {
+                // No walkmesh to search: the location is taken as safe, on the ground (the found
+                // point is put on it, 0x0073E75B).
+                let mut l = self.pop_location(m)?;
+                if let Some(z) = self.data.and_then(|d| d.ground_height(l.position)) {
+                    l.position[2] = z;
+                }
+                let v = self.keep_location(l);
+                m.push(v);
+            }
+            606 => {
+                // GetMeleeRingPosition (0x0066CAC0, objects.md): the centre of the creature's ring
+                // nRingIndex, (0, 0, 0) for anything not a creature or an index not below its
+                // ring count (compared unsigned, so a negative one too). The rings are melee_ring.rs's:
+                // ring 0 the creature's own, rings 1 to 9 where its appearance has meleering1 to 9 rows.
+                let o = m.pop_object()?;
+                let ring = m.pop_int()?;
+                let v = self
+                    .world
+                    .get(o)
+                    .filter(|o| o.kind == ObjectType::Creature)
+                    .and_then(|_| {
+                        crate::combat::melee_ring::ring_geoms(self, o)
+                            .get(ring as u32 as usize)
+                            .map(|g| g.centre)
+                    })
+                    .unwrap_or([0.0; 3]);
+                m.push_vector(v);
+            }
+            186 => {
+                // GetVisualEffectLocation (0x006646B0, DAOLib dev/script_commands/
+                // effect_access.md): for a visual effect (type 4) alone, by its object 0, which its
+                // start makes its holder: an area gives the effect's vectors 0 and 1 (applied at a
+                // location), any other object where it is now, in an area. Anything else, an
+                // effect never applied, or a holder gone: the default location (area none).
+                let e = match m.pop()? {
+                    Value::Engine(Engine { kind: EFFECT, id }) => match self.world.engine(id) {
+                        Some(EngineData::Effect(e)) => e.clone(),
+                        _ => crate::effects::EffectData::default(),
+                    },
+                    v => return Err(format!("an effect wanted, {v:?} found")),
+                };
+                let none = Location {
+                    area: OBJECT_INVALID,
+                    ..Location::default()
+                };
+                let holder = e.objects.first().copied().unwrap_or(OBJECT_INVALID);
+                let l = match self.world.get(holder) {
+                    _ if e.kind != 4 => none,
+                    Some(a) if a.kind == ObjectType::Area => Location {
+                        area: holder,
+                        position: e.vectors.first().copied().unwrap_or_default(),
+                        facing: e.vectors.get(1).map_or(0.0, |v| v[0]),
+                        orientation: None,
+                    },
+                    Some(o) if o.area != 0 && o.area != OBJECT_INVALID => Location {
+                        area: o.area,
+                        position: o.position,
+                        facing: o.facing,
+                        orientation: None,
+                    },
+                    _ => none,
+                };
+                let v = self.keep_location(l);
+                m.push(v);
+            }
+            445 => {
+                let creator = m.pop_object()?;
+                let ability = m.pop_int()?;
+                let size = m.pop_int()?;
+                let ally_fail = m.pop_int()?;
+                m.pop_int()?; // bReturnFirstMatch: popped and never read by the exe
+                let l = self.cluster_center(creator, ability, size, ally_fail);
+                let v = self.keep_location(l);
+                m.push(v);
+            }
+            // Space.
+            673 | 197 => {
+                let among = if command == 197 {
+                    Some(Self::pop_objects(m)?)
+                } else {
+                    None
+                };
+                let kind = m.pop_int()?;
+                let shape = m.pop_int()?;
+                let l = self.pop_location(m)?;
+                let a = m.pop_float()?;
+                let b = m.pop_float()?;
+                m.pop_float()?; // fC: no shape here uses it
+                let exclude_dead = m.pop_int()? != 0;
+                let found = self.in_shape(among, kind, shape, &l, a, b, exclude_dead);
+                m.push(Value::Array(OBJECTS, found));
+            }
+            46 => {
+                // CheckLineOfSightObject (0x00668DB0, math.md): FALSE for an object missing or in another area;
+                // else the ray from the source's position to the target's, each 1.8 m up (`EYE_HEIGHT`), over
+                // the level (`Data::line_of_sight`, 0x0067C3F0). Where the host has no collision, seen.
+                let a = m.pop_object()?;
+                let b = m.pop_object()?;
+                let seen = match (self.world.get(a), self.world.get(b)) {
+                    (Some(a), Some(b)) if a.area == b.area => {
+                        let eye = |p: [f32; 3]| [p[0], p[1], p[2] + crate::combat::perception::EYE_HEIGHT];
+                        self.data
+                            .and_then(|d| d.line_of_sight(eye(a.position), eye(b.position)))
+                            .unwrap_or(true)
+                    }
+                    _ => false,
+                };
+                m.push(Value::Int(seen.into()));
+            }
+            47 => {
+                // CheckLineOfSightVector (0x00655CA0, math.md): the same ray between two ground points, 1.8 m
+                // added to each z, in OBJECT_SELF's area; FALSE for a caller in no area.
+                let from = m.pop_vector()?;
+                let to = m.pop_vector()?;
+                let eye = |p: [f32; 3]| [p[0], p[1], p[2] + crate::combat::perception::EYE_HEIGHT];
+                let in_area = self
+                    .world
+                    .get(m.caller)
+                    .is_some_and(|o| self.world.get(o.area).is_some());
+                let seen = in_area
+                    && self
+                        .data
+                        .and_then(|d| d.line_of_sight(eye(from), eye(to)))
+                        .unwrap_or(true);
+                m.push(Value::Int(seen.into()));
+            }
+            39 => {
+                // IsInTrigger: triggers' shapes are not read; in none.
+                m.pop_object()?;
+                m.pop_object()?;
+                m.push(Value::Int(0));
+            }
+            334 => {
+                // GetAOEFlags (0x00668A20, the AOE cast's block at 0x00668CA7, aoe.md): the area of effect's +0x4DC;
+                // 0 for anything else.
+                let o = m.pop_object()?;
+                let flags = self.world.get(o).and_then(|o| o.aoe.as_ref()).map_or(0, |a| a.flags);
+                m.push(Value::Int(flags));
+            }
+            335 => {
+                // SetAOEFlags (0x0066BE50, at 0x0066C0EE): the int whole into +0x4DC; nothing for anything else.
+                let o = m.pop_object()?;
+                let flags = m.pop_int()?;
+                if let Some(a) = self.world.get_mut(o).and_then(|o| o.aoe.as_mut()) {
+                    a.flags = flags;
+                }
+            }
+            337 => {
+                // GetCreaturesInAOE (0x00672CC0 → 0x007E5E60): the area's creatures listed in the area of effect.
+                let aoe = m.pop_object()?;
+                let creatures = crate::combat::aoe::creatures_in(self.world, aoe);
+                m.push(Value::Array(
+                    OBJECTS,
+                    creatures.into_iter().map(Value::Object).collect(),
+                ));
+            }
+            336 => {
+                // IsInAOE (0x0066E040, aoe.md): whether the creature's list of the areas of effect
+                // it has entered, as their scans keep it (+0xBA8, 0x006AE2B0), holds the id; FALSE for
+                // anything not a creature, and for an id that is no area of effect (not looked up).
+                let creature = m.pop_object()?;
+                let aoe = m.pop_object()?;
+                m.push(Value::Int(crate::combat::aoe::listed(self.world, creature, aoe).into()));
+            }
+            745 => {
+                // DoAreaTransition: kept for the host, which loads the area and places the party.
+                let area = m.pop_string()?;
+                let waypoint = m.pop_string()?;
+                // CCModule::ForScript_DoAreaTransition (0x00600A40) looks the tag up in the module's areas (map +0x2D0,
+                // then each area list +0x300) and returns false at 0x00600B66 for a tag none has: no request, no
+                // loading mode, the waypoint never read; command 745's wrapper (0x0065F5F0) answers the script 0
+                // (DAOLib dev/LOAD_EVENTS.md:207, lib-agent-2). The bhm200 stair's "none" ends here.
+                let known = self.data.and_then(|d| d.area_known(&area)).unwrap_or(true);
+                let ok = !area.is_empty() && known;
+                if ok {
+                    self.world.area_transition = Some((area.to_string(), waypoint.to_string()));
+                }
+                m.push(Value::Int(ok.into()));
+            }
+            // Placeables.
+            151 => {
+                // SetPlaceableActionResult (0x0074FC10, lib-agent-2's reading): on success, the
+                // state its controller's row gives the action (SuccessN, or SuccessNa with the
+                // variation) set as SetPlaceableState does; -1 changes nothing. The action under
+                // way (GetPlaceableAction) is cleared either way.
+                let o = m.pop_object()?;
+                let action = m.pop_int()?;
+                let success = m.pop_int()? != 0;
+                let variation = m.pop_int()? != 0;
+                let row = self.placeable_row(o, None);
+                if let Some(p) = self.world.get_mut(o) {
+                    p.state.remove(PLACEABLE_ACTION);
+                }
+                let to = row.and_then(|r| {
+                    let n = [0, 3].into_iter().find(|&n| r[n] == action && action != 0)?;
+                    Some(if variation { r[n + 2] } else { r[n + 1] })
+                });
+                if let Some(to) = to.filter(|&to| success && to != -1) {
+                    self.set_placeable_state(o, to);
+                }
+            }
+            153 => {
+                // GetPlaceableBaseType (0x0065EFC0, placeables.md): placeable_types' (93) BaseType
+                // at its Appearance's row, read at its template's load into a byte (so its low 8
+                // bits); 0 where the row or the tables are missing (the constructor's default, not
+                // read), and for anything not a placeable. "base_type" where the host gives one.
+                let o = m.pop_object()?;
+                let v = match self.world.get(o).filter(|_| !refused(self.world, o)) {
+                    None => 0,
+                    Some(p) => p.state.get("base_type").copied().unwrap_or_else(|| {
+                        self.data
+                            .and_then(|d| d.m2da_int(93, "BaseType", p.appearance, ""))
+                            .map_or(0, |t| t & 0xFF)
+                    }),
+                };
+                m.push(Value::Int(v));
+            }
+            // The plot actions control.
+            796 => {
+                let id = m.pop_int()?;
+                let state = m.pop_int()?;
+                self.plot_action_table();
+                self.world.plot_actions.set_state(id, state);
+            }
+            797 => {
+                let id = m.pop_int()?;
+                m.push(Value::Int(
+                    self.world.plot_actions.states.get(&id).copied().unwrap_or(0),
+                ));
+            }
+            798 => {
+                let id = m.pop_int()?;
+                let count = m.pop_int()?;
+                self.world.plot_actions.counts.insert(id, count);
+            }
+            799 => {
+                let id = m.pop_int()?;
+                m.push(Value::Int(
+                    self.world.plot_actions.counts.get(&id).copied().unwrap_or(0),
+                ));
+            }
+            810 => {
+                let set = m.pop_int()?;
+                self.plot_action_table();
+                self.world.plot_actions.set_set(set);
+            }
+            795 => self.world.plot_actions.enabled = m.pop_int()? != 0,
+            // Plots, by their files (plots.rs).
+            381 => {
+                // GetPlotSummary: the flag's journal text; "" for none.
+                let plot = m.pop_string()?;
+                let flag = m.pop_int()?;
+                let journal = self.plot(&plot).and_then(|p| p.flag(flag).map(|f| f.journal));
+                let text = journal
+                    .filter(|&j| j != u32::MAX)
+                    .and_then(|j| self.data.and_then(|d| d.string(j as i32)))
+                    .unwrap_or_default();
+                m.push(Value::String(Arc::from(text)));
+            }
+            853 => {
+                // GetPlotGUID: the plot's GUID by its resref; "" for none.
+                let plot = m.pop_string()?;
+                let guid = self.plot(&plot).map(|p| p.guid.clone()).unwrap_or_default();
+                m.push(Value::String(Arc::from(guid)));
+            }
+            181 => {
+                // GetPlotFlagRewardId: the flag's reward (a row of the rewards table); 0 for none.
+                let plot = m.pop_string()?;
+                let flag = m.pop_int()?;
+                let reward = self.plot(&plot).and_then(|p| p.flag(flag).map(|f| f.reward));
+                m.push(Value::Int(reward.unwrap_or(0)));
+            }
+            // Conversations: not played yet.
+            344 => m.push(Value::Int(0)),
+            // GetPCSpeaker (0x00661870, DAOLib dev/script_commands/dialog.md): the creature the
+            // player controls, whatever conversation runs or none; no conversation state is read,
+            // so a controlled follower is answered rather than the hero.
+            438 => m.push(Value::Object(crate::party::controlled(self.world))),
+            440 => {
+                // BeginConversation(oInitiator, oTarget, rDialogFile): asked of the host, which
+                // plays the target's conversation (or the one named) and says so (dialogue.rs).
+                let initiator = m.pop_object()?;
+                let target = m.pop_object()?;
+                let file = m.pop_string()?.to_string();
+                self.log
+                    .push(format!("BeginConversation {initiator} {target} {file:?}"));
+                self.world.conversations.push((initiator, target, file));
+                m.push(Value::Int(1));
+            }
+            626 => {
+                // None are playing, so clearing them succeeds.
+                m.pop_object()?;
+                m.push(Value::Int(1));
+            }
+            // Locals of type resource.
+            736 => {
+                let o = m.pop_object()?;
+                let name = m.pop_string()?;
+                let r = self.world.get(o).and_then(|o| o.locals.resources.get(&*name)).cloned();
+                m.push(Value::Resource(Arc::from(r.unwrap_or_default())));
+            }
+            737 => {
+                let o = m.pop_object()?;
+                let name = m.pop_string()?.to_string();
+                let r = m.pop_string()?.to_string();
+                if let Some(o) = self.world.get_mut(o) {
+                    o.locals.resources.insert(name, r);
+                }
+            }
+            // Locals of type location, player and item property.
+            75 => {
+                let o = m.pop_object()?;
+                let name = m.pop_string()?;
+                let l = self.world.get(o).and_then(|o| o.locals.locations.get(&*name)).copied();
+                let v = self.keep_location(l.unwrap_or(Location {
+                    area: OBJECT_INVALID,
+                    ..Location::default()
+                }));
+                m.push(v);
+            }
+            76 => {
+                let o = m.pop_object()?;
+                let name = m.pop_string()?.to_string();
+                let l = self.pop_location(m)?;
+                if let Some(o) = self.world.get_mut(o) {
+                    o.locals.locations.insert(name, l);
+                }
+            }
+            // A player and an item property are kept as the handles given (no player or item
+            // property structure is made here yet), the null handle where none was set. The exe
+            // registers no implementation of 93 and 94 (DAOLib dev/script_commands.csv).
+            78 | 93 => {
+                let o = m.pop_object()?;
+                let name = m.pop_string()?;
+                let locals = self.world.get(o).map(|o| &o.locals);
+                let (kept, kind) = if command == 78 {
+                    (locals.and_then(|l| l.players.get(&*name)), PLAYER)
+                } else {
+                    (locals.and_then(|l| l.item_properties.get(&*name)), ITEM_PROPERTY)
+                };
+                m.push(kept.cloned().unwrap_or(Value::Engine(Engine { kind, id: 0 })));
+            }
+            79 | 94 => {
+                let o = m.pop_object()?;
+                let name = m.pop_string()?.to_string();
+                let kind = if command == 79 { PLAYER } else { ITEM_PROPERTY };
+                let v = m.pop()?;
+                if !matches!(v, Value::Engine(e) if e.kind == kind) {
+                    return Err(format!("SetLocal ({command}) given {v:?}"));
+                }
+                if let Some(o) = self.world.get_mut(o) {
+                    let locals = &mut o.locals;
+                    let map = if command == 79 {
+                        &mut locals.players
+                    } else {
+                        &mut locals.item_properties
+                    };
+                    map.insert(name, v);
+                }
+            }
+            // The data tables.
+            11 => {
+                let table = m.pop_int()?;
+                let file = m.pop_string()?;
+                let rows = self.data.and_then(|d| d.m2da_rows(table, &file));
+                m.push(Value::Int(rows.unwrap_or(0)));
+            }
+            856 => {
+                let table = m.pop_int()?;
+                let index = m.pop_int()?;
+                let file = m.pop_string()?;
+                let id = self.data.and_then(|d| d.m2da_row_id(table, index, &file));
+                m.push(Value::Int(id.unwrap_or(-1)));
+            }
+            841 => {
+                let table = m.pop_int()?;
+                let hash = m.pop_int()?;
+                let row = m.pop_int()?;
+                let v = self.data.and_then(|d| d.m2da_int_hashed(table, hash, row));
+                m.push(Value::Int(v.unwrap_or(0)));
+            }
+            _ => unreachable!("arity() lists only these"),
+        }
+        Ok(())
+    }
+}
+
+/// The arguments the object, place and space functions take (script.ldf).
+pub(crate) fn arity(command: u16) -> Option<u8> {
+    // A 0 in FIELDS is no function (0 is PrintInteger).
+    if command == 0 {
+        return None;
+    }
+    if FIELDS.iter().any(|f| f.0 == command) || TEXTS.iter().any(|t| t.0 == command) {
+        return Some(1);
+    }
+    if FIELDS.iter().any(|f| f.1 == command) {
+        return Some(2);
+    }
+    Some(match command {
+        344 | 438 => 0,                                           // DialogIsAmbient, GetPCSpeaker
+        215 | 235 | 656 | 464 | 659 | 186 | 337 | 153 | 626 => 1, // IsDestroyable, ..., ClearAmbientDialogs
+        797 | 799 | 810 | 795 | 853 => 1,                         // GetPlotActionState, ..., GetPlotGUID
+        808 | 468 | 214 | 707 | 276 | 210 | 657 | 161 | 23 => 2,  // GetTeam, ..., SetFacingPosition
+        460 | 658 | 606 | 46 | 39 | 336 | 745 | 796 | 798 => 2,   // SetLocationPosition, ..., SetPlotActionCount
+        381 | 181 | 736 | 11 => 2,                                // GetPlotSummary, ..., GetM2DARows
+        216 => 2,                                                 // SetDestroyable
+        334 => 1,                                                 // GetAOEFlags
+        335 => 2,                                                 // SetAOEFlags
+        456 => 1,                                                 // IsLocationSafe
+        462 | 465 | 47 => 2,                                      // SetLocationArea, ..., CheckLineOfSightVector
+        75 | 78 | 93 => 2,                                        // GetLocalLocation, Player, ItemProperty
+        76 | 79 | 94 => 3,                                        // SetLocalLocation, Player, ItemProperty
+        360 | 22 | 24 | 440 | 737 | 856 | 841 => 3,               // UT_GetNearestObjectByTag, ..., GetHashedM2DAInt
+        140 | 151 => 4,                                           // SetObjectActive, SetPlaceableActionResult
+        445 => 5,                                                 // GetClusterCenter
+        306 => 6,                                                 // CreateObject
+        673 => 7,                                                 // GetObjectsInShape
+        197 => 8,                                                 // FilterObjectsInShape
+        _ => return None,
+    })
+}

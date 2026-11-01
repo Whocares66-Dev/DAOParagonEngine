@@ -3,12 +3,19 @@
 //! it from what it loads (the module, its areas and what they place) and keeps it beside Bevy's
 //! entities; the script functions read and change it.
 
+pub(crate) mod creature;
+pub(crate) mod game;
+pub(crate) mod objects;
+pub(crate) mod placement;
+pub(crate) mod plots;
+pub(crate) mod properties;
+
 use std::collections::{HashMap, VecDeque};
 
 use crate::commands::{CommandData, Location};
 use crate::effects::EffectData;
-use crate::events::{EventData, Queued};
-use crate::value::OBJECT_INVALID;
+use crate::vm::events::{EventData, Queued};
+use crate::vm::value::OBJECT_INVALID;
 
 /// The base modes (slot 10 of the mode's vftable answers true: Explore, Combat, Dead, FlyCam, Fixed); the others are stacked.
 fn is_base_mode(mode: i32) -> bool {
@@ -99,9 +106,9 @@ pub struct Locals {
     pub resources: HashMap<String, String>,
     pub locations: HashMap<String, Location>,
     /// Players and item properties by name, as the handles the scripts gave (objects.rs).
-    pub players: HashMap<String, crate::value::Value>,
+    pub players: HashMap<String, crate::vm::value::Value>,
     pub commands: HashMap<String, CommandData>,
-    pub item_properties: HashMap<String, crate::value::Value>,
+    pub item_properties: HashMap<String, crate::vm::value::Value>,
 }
 
 /// A journal entry as a save keeps it (`QEST`).
@@ -185,7 +192,7 @@ pub struct Object {
     /// How bloodied it is (`SetCreatureGoreLevel`), 0 to 1.
     pub gore: f32,
     /// The abilities it has, in the order given (abilities.rs: the exe's per-type vectors).
-    pub abilities: crate::abilities::Abilities,
+    pub abilities: crate::combat::abilities::Abilities,
     /// The event types its script is not sent (EnablevEvent).
     pub disabled_events: std::collections::HashSet<i32>,
     /// The effects on it (their ids the game's, effects.rs).
@@ -219,11 +226,11 @@ pub struct Object {
     /// party's are `World::recipes`. None for any other object.
     pub recipes: Vec<i32>,
     /// A projectile's own values (effects.rs); none for any other object.
-    pub projectile: Option<crate::effects::Projectile>,
+    pub projectile: Option<crate::effects::projectiles::Projectile>,
     /// A store's own values (store.rs); none for any other object.
     pub store: Option<crate::store::StoreData>,
     /// An area of effect's own values (aoe.rs); none for any other object.
-    pub aoe: Option<crate::aoe::AoeData>,
+    pub aoe: Option<crate::combat::aoe::AoeData>,
 }
 
 impl Object {
@@ -333,7 +340,7 @@ pub struct World {
     /// game mode, the world map, map pins, level-up flags, achievements, ...
     pub interface: crate::interface::Interface,
     /// The creatures' melee rings and who holds their places (melee_ring.rs).
-    pub melee: crate::melee_ring::Rings,
+    pub melee: crate::combat::melee_ring::Rings,
     /// Each creature's path blocker (CCCreature::PathBlocker, 0x006A7E10): the placeable over the cell its last
     /// path search barred (answer 6), set by the host when RequestPath answers 6; COMMAND_COMPLETE with status -9
     /// (`PATH_ACTION_REQUIRED`) carries it as object 2 (0x00743DD0, DAOLib dev/COMBAT.md).
@@ -351,7 +358,7 @@ pub struct World {
     /// `hold_effect` and `remove_effect`.
     pub effect_poses: Vec<(u32, i32, bool)>,
     /// The plot actions control (objects.rs).
-    pub plot_actions: crate::objects::PlotActions,
+    pub plot_actions: crate::world::objects::plot_actions::PlotActions,
     /// The journal as a save keeps it (issue #20): no script command writes it yet, so it is what a load gave.
     pub journal: Journal,
     /// The Chanter's board ShowChantersGUI built, for the screen (chanters.rs); none until then and after it is cleared.
@@ -362,20 +369,20 @@ pub struct World {
     /// Who the player controls and who follows outside the party (party.rs).
     pub party_state: crate::party::PartyData,
     /// The party's tracking as `0x00631F30` last stored it (party +0x414..0x430; perception.rs).
-    pub survival: crate::perception::Survival,
+    pub survival: crate::combat::perception::Survival,
     /// survival.gda's rows, kept by the first refresh that had the tables (perception.rs).
-    pub survival_tables: Option<crate::perception::SurvivalTables>,
+    pub survival_tables: Option<crate::combat::perception::SurvivalTables>,
     /// The effect events being run at once (effects.rs): the applied effect's validity, the
     /// effects being removed, how deep.
     pub(crate) effect_events: crate::effects::Running,
     /// properties.gda's rows, read once (properties.rs).
-    pub(crate) property_rows: Option<std::sync::Arc<crate::properties::Rows>>,
+    pub(crate) property_rows: Option<std::sync::Arc<crate::world::properties::Rows>>,
     /// Creatures a death effect took, for the host to play their death (effects.rs): the
     /// creature, its killer and when. `expire_effects` finishes each `effects::DEATH_DELAY` after
     /// that; a host playing the death animation moves the time with `play_death`.
     pub dying: Vec<(u32, u32, f64)>,
     /// The corpses' decay globals and the corpses waiting to fade (decay.rs).
-    pub decay: crate::decay::Decays,
+    pub decay: crate::combat::decay::Decays,
     /// Objects whose update the engine skips while a conversation plays: its owner and the
     /// player's character, or a staged cutscene's actors (CCCreature::Update returns at once for
     /// them in GM_DIALOG, 0x006BE500, lib-agent-2's reading): no commands, no effect ageing, no
@@ -401,7 +408,7 @@ pub struct World {
     /// lists are not known, and then `by_tag` searches every object.
     pub current_list: Option<String>,
     /// The add-in scripts the current area list runs once (list_scripts.rs: `CSAreaList` +0xCC/+0xDC).
-    pub list_scripts: crate::list_scripts::ListScripts,
+    pub list_scripts: crate::vm::list_scripts::ListScripts,
     /// The module's name, `CCModule::ForScript_GetName` (module +0x230): the start menu's LoadModule argument,
     /// "single player", which the host gives. The list scripts' runner tests it without case (0x006FBC3C, 0x004C0350).
     pub module_name: String,
@@ -482,7 +489,7 @@ impl Default for World {
             effect_events: Default::default(),
             property_rows: None,
             dying: Vec::new(),
-            decay: crate::decay::Decays::default(),
+            decay: crate::combat::decay::Decays::default(),
             frozen: Default::default(),
             moving: Default::default(),
             spawn_dead_pending: Vec::new(),
@@ -513,7 +520,7 @@ impl Default for World {
         // #34: the hero is in the party's pool from the start, so it has tactics, a new object's
         // (combat.rs's `fresh_tactics`).
         if let Some(h) = world.objects.get_mut(&world.hero) {
-            crate::combat::fresh_tactics(&mut h.creature);
+            crate::combat::tactics::fresh_tactics(&mut h.creature);
             // The hero maker's CharType 1 (0x0069D910, `push 1; call 0x0069E480` at 0x0069DA05).
             h.state.insert(CHAR_TYPE, 1);
         }
@@ -789,7 +796,7 @@ impl World {
     pub fn max_slots(&self, o: u32) -> i32 {
         self.get(self.pack_of(o))
             .and_then(|p| p.state.get(MAX_SLOTS).copied())
-            .unwrap_or(crate::loot::BACKPACK_MAX as i32)
+            .unwrap_or(crate::items::loot::BACKPACK_MAX as i32)
     }
 
     /// Who an inventory's events (INVENTORY_ADDED, INVENTORY_REMOVED) go to. An object's own inventory:
@@ -839,7 +846,7 @@ impl World {
     pub fn plot_flag(&self, plot: &str, flag: i32) -> bool {
         self.plots
             .get(&plot.to_ascii_lowercase())
-            .is_some_and(|w| crate::plots::stored(w, flag))
+            .is_some_and(|w| crate::world::plots::stored(w, flag))
     }
 
     /// A plot's stored words by its key (plots.rs), `file`'s where none are kept yet.
@@ -886,7 +893,7 @@ impl World {
     /// `Functions::set_plot_flag` is the engine's write.
     pub fn set_plot_flag(&mut self, plot: &str, flag: i32, set: bool) {
         let words = self.plots.entry(plot.to_ascii_lowercase()).or_default();
-        if (0..crate::plots::FIRST_DEFINED).contains(&flag) {
+        if (0..crate::world::plots::FIRST_DEFINED).contains(&flag) {
             let bit = 1u32 << (flag % 32);
             let word = &mut words[(flag / 32) as usize];
             *word = if set { *word | bit } else { *word & !bit };
@@ -1206,13 +1213,13 @@ impl World {
 
     /// The events waiting, taken, for a test.
     #[cfg(test)]
-    pub(crate) fn take_due_events_for_test(&mut self) -> Vec<crate::events::EventData> {
+    pub(crate) fn take_due_events_for_test(&mut self) -> Vec<crate::vm::events::EventData> {
         self.queue.drain(..).map(|(_, _, q, _)| q.event).collect()
     }
 
     /// The events waiting, taken with the object each is to be delivered to, for a test.
     #[cfg(test)]
-    pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, crate::events::EventData)> {
+    pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, crate::vm::events::EventData)> {
         self.queue.drain(..).map(|(_, to, q, _)| (to, q.event)).collect()
     }
 
@@ -1304,7 +1311,7 @@ impl World {
             .get(&id)
             .is_some_and(|o| o.kind == ObjectType::Creature && !o.creature.regions.is_empty())
         {
-            crate::aoe::enter_regions(self, id, Vec::new());
+            crate::combat::aoe::enter_regions(self, id, Vec::new());
         }
         let o = self.objects.remove(&id)?;
         self.destroyed.push(id);
@@ -1381,7 +1388,7 @@ impl World {
 
     /// The next event due, as `next_due`, with the object it is delivered to.
     pub fn next_due_to(&mut self) -> Option<(u32, Queued)> {
-        crate::effects::land_projectiles(self);
+        crate::effects::projectiles::land_projectiles(self);
         self.destroy_due();
         let at = self
             .queue
@@ -1539,7 +1546,7 @@ impl World {
         // the shared character stage is none.
         let stage = self
             .get(area)
-            .is_some_and(|a| crate::list_scripts::is_shared_stage(&a.tag));
+            .is_some_and(|a| crate::vm::list_scripts::is_shared_stage(&a.tag));
         let list = self.current_list.clone().filter(|_| !stage);
         self.list_scripts.entered(list);
     }
@@ -1557,7 +1564,7 @@ impl Object {
 #[cfg(test)]
 mod clock_tests {
     use super::*;
-    use crate::events::Queued;
+    use crate::vm::events::Queued;
 
     /// #52: IsHero (500) answers the creature's CharType == 1 (0x00660A20): the world's hero has it from its make, a
     /// template's CharType 1 (aluviandarkstar's) gives it, any other value or none (the constructor's 0xFF) does not, an
@@ -1565,7 +1572,7 @@ mod clock_tests {
     #[test]
     fn is_hero_reads_the_char_type() {
         use crate::combat::tests::call;
-        use crate::value::Value::{Int as I, Object as O};
+        use crate::vm::value::Value::{Int as I, Object as O};
         let mut w = World::default();
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
@@ -1614,7 +1621,7 @@ mod clock_tests {
         assert_eq!(w.play_time() as i32, 4_251);
         let event = |kind: i32, at: f64| Queued {
             at,
-            event: crate::events::EventData::new(kind),
+            event: crate::vm::events::EventData::new(kind),
             script: None,
         };
         w.queue_to(7, event(1, 140.0));
@@ -1629,7 +1636,7 @@ mod clock_tests {
     fn event(kind: i32, at: f64) -> Queued {
         Queued {
             at,
-            event: crate::events::EventData::new(kind),
+            event: crate::vm::events::EventData::new(kind),
             script: None,
         }
     }
