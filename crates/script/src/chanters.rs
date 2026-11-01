@@ -23,7 +23,7 @@ use crate::vm::value::OBJECT_INVALID;
 
 /// `jobboards` and `jobboardplots` (m2da_base's ids).
 const JOB_BOARDS: i32 = 115;
-const JOB_BOARD_PLOTS: i32 = 116;
+pub(crate) const JOB_BOARD_PLOTS: i32 = 116;
 
 /// One quest of the board, as the movie reads it (`Journal.ChanterBoard.ChanterEntries.<i>.*`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub struct ChanterBoard {
 }
 
 impl Functions<'_> {
-    fn text_of(&self, strref: u32) -> String {
+    pub(crate) fn text_of(&self, strref: u32) -> String {
         if strref == u32::MAX {
             return String::new();
         }

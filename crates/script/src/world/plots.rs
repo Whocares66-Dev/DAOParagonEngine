@@ -21,6 +21,8 @@ use crate::vm::value::Value;
 /// script.ldf's `EVENT_TYPE_SET_PLOT` and `EVENT_TYPE_GET_PLOT`.
 pub const SET_PLOT: i32 = 27;
 pub const GET_PLOT: i32 = 28;
+/// `EVENT_TYPE_PLOT_COMPLETED`, raised by Journal::CompletePlot (0x006F5380) with its resref as string 0.
+pub const PLOT_COMPLETED: i32 = 98;
 
 /// The first defined flag: one below it is stored, one at or above it the plot script's.
 pub const FIRST_DEFINED: i32 = 128;
@@ -219,68 +221,220 @@ impl Functions<'_> {
     /// flag that ends the plot completes an entry already listed whatever its text (0x007600A7 to 0x00760101;
     /// PlotFlagEndsPlot, 13005, read by Plots::GetFlagEndsPlot 0x0075C7D0).
     fn journal_flag(&mut self, plot: &str, flag: i32) {
+        use crate::interface::{QuestBanner, QuestNotice};
         let Some(data) = self.plot(plot) else { return };
-        if !is_quest_type(data.entry_type) {
-            return;
-        }
         let Some(f) = data.flag(flag) else {
             return;
         };
+        // The path by entry type (Plots::GetPlotEntryType 0x0075C510; 0x0075FE23/0x0075FE2E): type 1 the journal's; type 12
+        // too unless a `jobboardplots` row (116) has this plot as PlotRef and this flag as VisibleFlag (0x0075FCD1 to
+        // 0x0075FD97); any other type the codex path (0x0075FDAA), which this crate does not take (no codex entries or alerts).
+        match data.entry_type {
+            1 => {}
+            12 if !self.is_board_visible_flag(&data.resref, flag) => {}
+            _ => return,
+        }
         let text = (f.journal != u32::MAX)
             .then(|| self.data.and_then(|d| d.string(f.journal as i32)))
             .flatten()
             .is_some_and(|t| !t.is_empty());
+        let ends = f.ends_plot;
+        let resref = data.resref.clone();
+        // `name`: PlotName (13008), the resref without text (0x0075FE92 to 0x0075FEAC).
+        let name = Some(self.text_of(data.name))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| resref.clone());
+        let listed = |j: &crate::world::Journal, r: &str| j.active.iter().any(|e| e.resref.eq_ignore_ascii_case(r));
+        // `top` (0x0075FEB1 to 0x0075FED8): no parent, or the parent in the journal's PlotGroups (Journal::IsInPlotGroups
+        // 0x006EBAC0, a case-insensitive name test). PlotGroups is filled by the plot manager's load (0x0075DB80, from
+        // CCParty::EnsurePlotManager 0x0062EBC0) with every plot of entry type 14 (Plots::IsPlotGroupType 0x0075BCA0) through
+        // Journal::AddPlotGroup (0x006F1DF0), and by the save's GROU list (0x006F7290; not read from the save yet). `inferred,
+        // #169`: which plot-struct field gives the group's name string (taken as the plot's resref, as a parent field holds
+        // it), and the load order.
+        let top = data.parent.is_empty()
+            || self
+                .world
+                .journal
+                .groups
+                .iter()
+                .any(|g| g.eq_ignore_ascii_case(&data.parent))
+            || self.plot(&data.parent).is_some_and(|p| p.entry_type == 14);
+        let mut banner = false;
+        if !listed(&self.world.journal, &resref)
+            && top
+            && data.entry_type != 12
+            && matches!(data.priority, 0 | 1)
+            && text
+            && !ends
+        {
+            // 5.1: PartyAlerts::AddUberQuestAlert (0x00628FE0, call 0x0075FF59); BL = 1 (0x0075FF5E). The test at 0x0075FEFD
+            // asks PlotList alone, so a completed plot meeting the rest gets a banner too: `inferred (literal code; not
+            // seen in play)`.
+            self.world.interface.quest_banners.push_back(QuestBanner {
+                resref: resref.clone(),
+                name: name.clone(),
+                priority: data.priority,
+            });
+            banner = true;
+        } else if !top {
+            // 5.2 (0x0075FF64/0x0075FF6B): a parent in PlotList goes on to the update (0x0075FF75); otherwise AddEntry with
+            // text (0x0075FFC1) and the tail ends (0x0075FFC6): no alert, and no completion even on an ending flag.
+            if !listed(&self.world.journal, &data.parent) {
+                if text {
+                    self.add_entry(&data, f.journal);
+                }
+                return;
+            }
+        }
+        // 5.3 (0x0075FFCB): with text, Journal::UpdateEntry (0x0076003D).
+        if text {
+            self.update_entry(&data, f.journal);
+            let done = self
+                .world
+                .journal
+                .completed
+                .iter()
+                .any(|e| e.resref.eq_ignore_ascii_case(&resref));
+            // Not after a banner or an ending flag, and not for a completed plot (0x00760067): AddJournalAlert(resref,
+            // name, 0, 0) (0x007600A0), "Quest updated".
+            if !banner && !ends && !done {
+                self.world.interface.quest_notices.push(QuestNotice {
+                    resref: resref.clone(),
+                    name: name.clone(),
+                    completed: false,
+                });
+            }
+        }
+        // 5.4 (0x007600A7): an ending flag. In PlotList (0x007600B8, after the update): AddJournalAlert(resref, name,
+        // completed = top, 0) (0x007600F0); then, listed or not, Journal::CompletePlot (0x00760101; 0x006F5380).
+        if !ends {
+            return;
+        }
+        if listed(&self.world.journal, &resref) {
+            self.world.interface.quest_notices.push(QuestNotice {
+                resref: resref.clone(),
+                name,
+                completed: top,
+            });
+        }
+        self.complete_plot(&resref);
+    }
+
+    /// Whether a `jobboardplots` row (116) has this plot as PlotRef (hash 0x67CF4C46) and this flag as VisibleFlag (0x9623699D):
+    /// the Chanter's board shows the quest then, and the flag files no journal entry (0x0075FCD1 to 0x0075FD97).
+    fn is_board_visible_flag(&self, resref: &str, flag: i32) -> bool {
+        use crate::chanters::JOB_BOARD_PLOTS;
+        let Some(data) = self.data else { return false };
+        (0..data.m2da_rows(JOB_BOARD_PLOTS, "").unwrap_or(0)).any(|index| {
+            let row = data.m2da_row_id(JOB_BOARD_PLOTS, index, "").unwrap_or(index);
+            data.m2da_int(JOB_BOARD_PLOTS, "VisibleFlag", row, "") == Some(flag)
+                && data
+                    .m2da_string(JOB_BOARD_PLOTS, "PlotRef", row, "")
+                    .is_some_and(|p| p.eq_ignore_ascii_case(resref))
+        })
+    }
+
+    /// The entry a plot is filed as: a quest-typed parent plot is the parent, any other the group.
+    fn entry_of(&self, data: &PlotData, text: u32) -> crate::world::JournalEntry {
         let (parent, group) = match self.plot(&data.parent).filter(|p| is_quest_type(p.entry_type)) {
             Some(_) => (data.parent.clone(), String::new()),
             None => (String::new(), data.parent.clone()),
         };
-        let journal = &mut self.world.journal;
-        let done = journal
-            .completed
-            .iter()
-            .any(|e| e.resref.eq_ignore_ascii_case(&data.resref));
-        if done {
-            return;
+        crate::world::JournalEntry {
+            resref: data.resref.clone(),
+            parent,
+            group,
+            title: Some(data.name).filter(|n| *n != u32::MAX),
+            text: Some(text),
+            updated: true,
+            ..Default::default()
         }
-        let listed = journal
+    }
+
+    /// Journal::AddEntry (0x006F1CF0): the plot filed in PlotList with the flag's text (nothing if it is listed already).
+    fn add_entry(&mut self, data: &PlotData, text: u32) {
+        let entry = self.entry_of(data, text);
+        let journal = &mut self.world.journal;
+        if !journal
             .active
             .iter()
-            .position(|e| e.resref.eq_ignore_ascii_case(&data.resref));
-        let at = match (listed, text) {
-            (Some(at), true) => {
-                journal.active[at].text = Some(f.journal);
-                journal.active[at].updated = true;
-                at
-            }
-            (Some(at), false) => at,
-            (None, true) => {
-                journal.active.push(crate::world::JournalEntry {
-                    resref: data.resref.clone(),
-                    parent,
-                    group,
-                    title: Some(data.name).filter(|n| *n != u32::MAX),
-                    text: Some(f.journal),
-                    updated: true,
-                    ..Default::default()
-                });
-                journal.active.len() - 1
-            }
-            (None, false) => return,
-        };
-        if f.ends_plot {
-            journal.active[at].completed = true;
-            if journal.active[at].parent.is_empty() {
-                let resref = journal.active[at].resref.clone();
-                let (finished, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut journal.active)
-                    .into_iter()
-                    .partition(|e| e.resref == resref || e.parent.eq_ignore_ascii_case(&resref));
-                journal.active = rest;
-                journal.completed.extend(finished.into_iter().map(|mut e| {
-                    e.completed = true;
-                    e
-                }));
-            }
+            .any(|e| e.resref.eq_ignore_ascii_case(&data.resref))
+        {
+            journal.active.push(entry);
         }
+    }
+
+    /// Journal::UpdateEntry (0x006F5040): a listed plot takes the flag's text and is marked updated; one not listed is filed;
+    /// a completed plot is left alone (paragon-alert.md: B, 0x006F5040).
+    fn update_entry(&mut self, data: &PlotData, text: u32) {
+        let entry = self.entry_of(data, text);
+        let journal = &mut self.world.journal;
+        if journal
+            .completed
+            .iter()
+            .any(|e| e.resref.eq_ignore_ascii_case(&data.resref))
+        {
+            return;
+        }
+        match journal
+            .active
+            .iter()
+            .position(|e| e.resref.eq_ignore_ascii_case(&data.resref))
+        {
+            Some(at) => {
+                journal.active[at].text = Some(text);
+                journal.active[at].updated = true;
+            }
+            None => journal.active.push(entry),
+        }
+    }
+
+    /// Journal::CompletePlot (0x006F5380): a listed entry is marked completed; it and the entries whose parent names it move
+    /// from PlotList to CompletedPlots. A plot not listed is not found and nothing happens.
+    fn complete_plot(&mut self, resref: &str) {
+        let journal = &mut self.world.journal;
+        let Some(at) = journal
+            .active
+            .iter()
+            .position(|e| e.resref.eq_ignore_ascii_case(resref))
+        else {
+            return;
+        };
+        journal.active[at].completed = true;
+        // The plot and the entries whose parent (+0xE8) names it move from PlotList to CompletedPlots, with no condition on
+        // the plot's own parent (lib-agent batch 09, two readings, 0x006F5380).
+        let resref = journal.active[at].resref.clone();
+        let (finished, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut journal.active)
+            .into_iter()
+            .partition(|e| e.resref == resref || e.parent.eq_ignore_ascii_case(&resref));
+        journal.active = rest;
+        // The moved entries' updated flag (+0x170) is cleared; the active plot (+0xD8) is cleared if it was one of them.
+        if finished.iter().any(|e| e.resref.eq_ignore_ascii_case(&journal.marked)) {
+            journal.marked.clear();
+        }
+        journal.completed.extend(finished.into_iter().map(|mut e| {
+            e.completed = true;
+            e.updated = false;
+            e
+        }));
+        // With fireEvent (SetPlotFlag passes 1, 0x00760101) EVENT_TYPE_PLOT_COMPLETED (98, the type 0x62 stored at +0x20,
+        // 0x006F56FB; lib-agent batch 09, ScriptConstants.h:2713), string 0 the resref, queued through AddEventDeltaTime
+        // (0x006F571C). `inferred, #169`: the module as creator and receiver, and the zero delay (lib-agent's note says "to the
+        // module"; batch 09 names no recipient).
+        let module = self.world.module();
+        let mut e = EventData::new(PLOT_COMPLETED);
+        e.creator = module;
+        e.target = module;
+        e.strings = vec![resref.to_owned()];
+        let at = self.world.now;
+        self.world.queue_delayed_to(
+            module,
+            crate::vm::events::Queued {
+                at,
+                event: e,
+                script: None,
+            },
+        );
     }
 
     /// Runs a plot's script on its event at once (0x0075BEA0): run as the hero (OBJECT_SELF),
@@ -360,6 +514,237 @@ mod tests {
     use std::collections::HashMap;
 
     const GUID: &str = "7F0D8B7B630644D3BB8DC50023550AB7";
+
+    /// The quest alerts `SetPlotFlag` raises (paragon-alert.md, "The cases"; 0x0075FEF6 to 0x00760106).
+    mod alerts {
+        use super::*;
+        use crate::interface::{QuestBanner, QuestNotice};
+        use crate::world::JournalEntry;
+
+        /// Flags: 0 text; 1 text, ends; 2 text; 3 no text, ends; 5 text (the board's VisibleFlag of "board_top").
+        /// (resref, entry type, parent, priority)
+        const PLOTS: [(&str, i32, &str, i32); 8] = [
+            ("top1", 1, "grp", 0),
+            ("top2", 1, "", 2),
+            ("sub", 1, "top1", 0),
+            ("nolist", 1, "", 5),
+            ("orphan", 1, "nolist", 0),
+            ("board_top", 12, "", 0),
+            ("grp", 14, "", 0),
+            ("bare", 1, "", 1),
+        ];
+
+        struct Quests;
+
+        impl crate::world::game::Data for Quests {
+            fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+                (table == 116 && column == "VisibleFlag").then_some(5)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
+                (table == 116 && column == "PlotRef").then(|| "board_top".to_owned())
+            }
+            fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+                (table == 116).then_some(1)
+            }
+            fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+                (table == 116).then_some(index)
+            }
+            fn string(&self, id: i32) -> Option<String> {
+                Some(if id == 5 {
+                    "Quest name".into()
+                } else {
+                    format!("text {id}")
+                })
+            }
+            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                let (resref, entry_type, parent, priority) = *PLOTS.iter().find(|p| p.0 == plot)?;
+                let flag = |id, journal, ends_plot| PlotFlagData {
+                    id,
+                    name: "F".into(),
+                    reward: 0,
+                    journal,
+                    ends_plot,
+                    assists: Vec::new(),
+                };
+                Some(Arc::new(PlotData {
+                    guid: resref.to_ascii_uppercase(),
+                    resref: resref.into(),
+                    name: 5,
+                    entry_type,
+                    parent: parent.into(),
+                    priority,
+                    flags: vec![
+                        flag(0, 10, false),
+                        flag(1, 11, true),
+                        flag(2, 12, false),
+                        flag(3, u32::MAX, true),
+                        flag(5, 15, false),
+                    ],
+                    ..PlotData::default()
+                }))
+            }
+        }
+
+        fn listed(world: &mut World, resref: &str) {
+            world.journal.active.push(JournalEntry {
+                resref: resref.into(),
+                ..Default::default()
+            });
+        }
+
+        fn set(world: &mut World, plot: &str, flag: i32) {
+            let mut f = Functions::new(world);
+            f.data = Some(&Quests);
+            f.set_plot_flag(plot, flag, true, 0, false);
+        }
+
+        fn notice(resref: &str, completed: bool) -> QuestNotice {
+            QuestNotice {
+                resref: resref.into(),
+                name: "Quest name".into(),
+                completed,
+            }
+        }
+
+        /// A new top quest of priority 0 or 1: the banner (0x00628FE0) and the update, no small alert; a second flag then says
+        /// "updated" at once.
+        #[test]
+        fn a_new_top_quest_of_low_priority_gets_the_banner_only() {
+            let mut w = World::default();
+            set(&mut w, "top1", 0);
+            assert_eq!(
+                w.interface.quest_banners,
+                [QuestBanner {
+                    resref: "top1".into(),
+                    name: "Quest name".into(),
+                    priority: 0
+                }]
+            );
+            assert!(w.interface.quest_notices.is_empty());
+            assert_eq!(w.journal.active.len(), 1);
+            set(&mut w, "top1", 2);
+            assert_eq!(w.interface.quest_banners.len(), 1);
+            assert_eq!(w.interface.quest_notices, [notice("top1", false)]);
+            // Priority 1 too.
+            set(&mut w, "bare", 0);
+            assert_eq!(w.interface.quest_banners.len(), 2);
+            assert_eq!(w.interface.quest_banners[1].priority, 1);
+        }
+
+        /// Priority 2 or more has no banner: "updated" at once.
+        #[test]
+        fn a_new_top_quest_of_higher_priority_says_updated_at_once() {
+            let mut w = World::default();
+            set(&mut w, "top2", 0);
+            assert!(w.interface.quest_banners.is_empty());
+            assert_eq!(w.interface.quest_notices, [notice("top2", false)]);
+            assert_eq!(w.journal.active.len(), 1);
+        }
+
+        /// A completed plot (UpdateEntry does nothing for it) gives no alert.
+        #[test]
+        fn a_completed_plot_gives_no_alert() {
+            let mut w = World::default();
+            w.journal.completed.push(JournalEntry {
+                resref: "top2".into(),
+                ..Default::default()
+            });
+            set(&mut w, "top2", 0);
+            assert!(w.interface.quest_banners.is_empty() && w.interface.quest_notices.is_empty());
+            assert!(w.journal.active.is_empty());
+        }
+
+        /// The banner test (0x0075FEFD) asks PlotList alone: a completed top plot of priority 0 with text, not ending, gets a
+        /// banner and no small alert (`inferred (literal code; not seen in play)`).
+        #[test]
+        fn a_completed_top_plot_of_low_priority_still_gets_the_banner() {
+            let mut w = World::default();
+            w.journal.completed.push(JournalEntry {
+                resref: "top1".into(),
+                ..Default::default()
+            });
+            set(&mut w, "top1", 0);
+            assert_eq!(w.interface.quest_banners.len(), 1);
+            assert!(w.interface.quest_notices.is_empty());
+            assert!(w.journal.active.is_empty());
+        }
+
+        /// An ending flag of a plot in PlotList: completed = top. A top quest says "completed", a sub-quest "updated".
+        #[test]
+        fn an_ending_flag_of_a_listed_plot_says_completed_for_a_top_quest_only() {
+            let mut w = World::default();
+            listed(&mut w, "top1");
+            w.journal.active.push(JournalEntry {
+                resref: "sub".into(),
+                parent: "top1".into(),
+                ..Default::default()
+            });
+            set(&mut w, "sub", 1);
+            assert_eq!(w.interface.quest_notices, [notice("sub", false)]);
+            assert!(w.interface.quest_banners.is_empty());
+            // CompletePlot moves the plot and its parts to CompletedPlots, whether or not it has a quest parent.
+            assert!(w.journal.completed.iter().any(|e| e.resref == "sub" && e.completed));
+            assert_eq!(w.journal.active.len(), 1);
+            w.interface.quest_notices.clear();
+            set(&mut w, "top1", 1);
+            assert_eq!(w.interface.quest_notices, [notice("top1", true)]);
+            assert!(w.journal.active.is_empty());
+            assert_eq!(w.journal.completed.len(), 2);
+            // CompletePlot raises EVENT_TYPE_PLOT_COMPLETED (98) with the resref, for the sub-quest and for the quest.
+            let events: Vec<_> = w
+                .queue
+                .iter()
+                .filter(|q| q.1.event.kind == PLOT_COMPLETED)
+                .map(|q| q.1.event.strings.clone())
+                .collect();
+            assert_eq!(events, [["sub"], ["top1"]]);
+        }
+
+        /// An ending flag of a plot not in PlotList (and with no text to file it by): no alert; CompletePlot finds nothing.
+        #[test]
+        fn an_ending_flag_of_a_plot_not_listed_gives_no_alert() {
+            let mut w = World::default();
+            set(&mut w, "top2", 3);
+            assert!(w.interface.quest_banners.is_empty() && w.interface.quest_notices.is_empty());
+            assert!(w.journal.active.is_empty() && w.journal.completed.is_empty());
+        }
+
+        /// Not top and the parent not in PlotList: AddEntry alone, no alert, no completion even on an ending flag.
+        #[test]
+        fn a_part_of_an_unlisted_quest_is_filed_bare() {
+            let mut w = World::default();
+            set(&mut w, "orphan", 0);
+            assert_eq!(w.journal.active.len(), 1);
+            assert!(w.interface.quest_banners.is_empty() && w.interface.quest_notices.is_empty());
+            set(&mut w, "orphan", 1);
+            assert!(w.interface.quest_banners.is_empty() && w.interface.quest_notices.is_empty());
+            assert!(w.journal.completed.is_empty() && !w.journal.active[0].completed);
+        }
+
+        /// Type 12 has no banner; its flag the board shows (a jobboardplots row's VisibleFlag) files nothing.
+        #[test]
+        fn a_job_board_plot_gets_no_banner() {
+            let mut w = World::default();
+            set(&mut w, "board_top", 5);
+            assert!(w.journal.active.is_empty() && w.interface.quest_notices.is_empty());
+            set(&mut w, "board_top", 0);
+            assert!(w.interface.quest_banners.is_empty());
+            assert_eq!(w.interface.quest_notices, [notice("board_top", false)]);
+        }
+
+        /// The same value set twice raises nothing the second time (the gate, 0x0075FC78).
+        #[test]
+        fn the_same_value_set_twice_raises_nothing() {
+            let mut w = World::default();
+            set(&mut w, "top1", 0);
+            set(&mut w, "top1", 0);
+            assert_eq!(w.interface.quest_banners.len(), 1);
+            assert!(w.interface.quest_notices.is_empty());
+        }
+    }
 
     /// One plot, plt_test, whose flag 3 the file sets, run by "plot_test".
     struct OnePlot;
@@ -561,6 +946,13 @@ mod tests {
                     assists: Vec::new(),
                 };
                 let (parent, flags) = match plot {
+                    "lot_plot_group" => {
+                        return Some(Arc::new(PlotData {
+                            resref: plot.into(),
+                            entry_type: 14,
+                            ..PlotData::default()
+                        }));
+                    }
                     "gen00pt_generic_actions" => ("", vec![flag(0, 16466, false)]),
                     "lot100pt_bandits" => ("lot_plot_group", vec![flag(0, 9, false), flag(1, 16466, true)]),
                     _ => return None,

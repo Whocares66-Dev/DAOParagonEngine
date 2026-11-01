@@ -125,6 +125,11 @@ pub struct JournalEntry {
 pub struct Journal {
     pub active: Vec<JournalEntry>,
     pub completed: Vec<JournalEntry>,
+    /// The journal's `PlotGroups` (Journal+0xA0, bound by name at 0x006F668F; `Journal::IsInPlotGroups` 0x006EBAC0 compares a
+    /// name case-insensitively with each group's ResRef; `Journal::AddPlotGroup` 0x006F1DF0 is the only writer). The save's GROU
+    /// list (0x408D) adds to it on load (0x006F7290): not read from the save yet, so this stays empty; the plot manager's load
+    /// (0x0075DB80) fills the rest from the plots of entry type 14, which `journal_flag` consults directly.
+    pub groups: Vec<String>,
     /// The resref of the quest `SetActiveQuest` marked.
     pub marked: String,
     /// Codex entries opened by the player since they were unlocked (`MarkCodexAsRead`): their plots' resrefs.

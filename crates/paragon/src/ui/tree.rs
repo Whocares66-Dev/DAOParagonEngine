@@ -710,7 +710,10 @@ pub struct Tree {
     pub approvals: Vec<crate::ui::approval::ApprovalView>,
     /// The engine's tutorial control as the popup layer reads it (gui_tutorials.rs).
     pub tutorials: crate::ui::tutorials::View,
-    pub alerts: Vec<crate::ui::approval::AlertView>,
+    pub alerts: crate::ui::approval::Alerts,
+    /// The quest the journal is to open at (`GUIJournal.NotificationQuest`, `NotificationQuestIsCompleted`), as `GUI.GoToQuest`
+    /// primed it (gui.rs).
+    pub journal_notice: (String, bool),
     /// The creature whose tactics the interface has written since the world was last read (gui_tactics.rs).
     pub tactics_written: Option<u32>,
     /// The party's pool (the hero first, then every follower with a state) and their names.
@@ -1075,6 +1078,11 @@ impl Tree {
                     },
                     _ => None,
                 }
+            }
+            // The quest a notification's click points at (`GoToQuest`'s 0x00707DB0 sets GUIJournal +0xC0 and +0x110).
+            "GUIJournal" if rest == ["NotificationQuest"] => Some(self.journal_notice.0.clone()),
+            "GUIJournal" if rest == ["NotificationQuestIsCompleted"] => {
+                Some(u8::from(self.journal_notice.1).to_string())
             }
             "GUIJournal" => Some(
                 match rest {
@@ -1591,7 +1599,8 @@ impl Tree {
             "PartyPicker.SelectedPartyMember" => self.picker.as_ref().map_or(0, |p| p.chosen.len()),
             "Party.Members" => self.members.len(),
             "Party.Approval" => self.approvals.len(),
-            "Party.Alerts" => self.alerts.len(),
+            "Party.Alerts" => self.alerts.list.len(),
+            "Party.UberAlerts" => self.alerts.uber.len(),
             "Party.Summons" | "Party.PoolMembers" => 0,
             "GUIInventory.PartyBackpackView" | "GUIInventory.PartyPlotItemsView" | "GUIStore.PartyBackpackView" => {
                 self.backpack_items.len()
@@ -1636,7 +1645,9 @@ impl Tree {
             ["QuickbarLocked"] => Some("0".into()),
             ["HoldPositions"] => Some(u8::from(self.hold).to_string()),
             ["PartyPickerGUIStatus"] => Some(self.picker_status.to_string()),
-            ["Approval", ..] | ["Alerts", ..] => crate::ui::approval::get(&self.approvals, &self.alerts, rest),
+            ["Approval", ..] | ["Alerts", ..] | ["UberAlerts", ..] => {
+                crate::ui::approval::get(&self.approvals, &self.alerts, rest)
+            }
             _ => None,
         }
     }

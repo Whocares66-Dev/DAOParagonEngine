@@ -91,7 +91,7 @@ pub use interface::sound::SoundRequest;
 pub use interface::worldmap::{
     LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap, merge_loaded_maps,
 };
-pub use interface::{GameMode, Interface, Popup, may_autosave};
+pub use interface::{GameMode, Interface, Popup, QuestBanner, QuestNotice, may_autosave};
 pub use items::item_props::landed_blow;
 pub use items::loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, close_container, container_acquire_item, create_items_in,
@@ -133,7 +133,7 @@ pub use world::game::{Data, ObjectTemplate};
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use world::placement::{Controller, Placed, SafeProbe};
 pub use world::plots::stored as plot_stored;
-pub use world::plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};
+pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};
 pub use world::properties::{
     health_of, property, property_kind, regenerate, restore_dead, restore_passives, restore_property,
 };

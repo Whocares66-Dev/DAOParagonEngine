@@ -48,6 +48,25 @@ pub struct ModeRequest {
     pub cutscene: Option<(String, Vec<(String, u32)>)>,
 }
 
+/// The party's "quest updated / quest completed" alert (`Party.Alerts` type 1) a plot flag's setting raised:
+/// `PartyAlerts::AddJournalAlert` (0x00629CA0, called at 0x007600A0 and 0x007600F0 of `SetPlotFlag`). The host's interface
+/// drops it in the loading mode (0x00629CAE) and keeps one alert of the type, rewriting it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuestNotice {
+    pub resref: String,
+    pub name: String,
+    pub completed: bool,
+}
+
+/// The "new quest" banner (`Party.UberAlerts` type 1): `PartyAlerts::AddUberQuestAlert` (0x00628FE0, called at 0x0075FF59).
+/// Queued in order, not deduplicated, not gated by the game mode.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuestBanner {
+    pub resref: String,
+    pub name: String,
+    pub priority: i32,
+}
+
 /// What the interface and the game's meta functions keep, in the world.
 #[derive(Clone, Debug)]
 pub struct Interface {
@@ -161,6 +180,10 @@ pub struct Interface {
     /// OnItemAdded 0x006313A0, then 0x00629620), at most one at a time (0x00628500(3)); until the host's
     /// interface takes it (`take_items_alert`).
     pub items_alert: bool,
+    /// The quest alerts `SetPlotFlag` raised (`journal_flag`), in order, until the host's interface takes them.
+    pub quest_notices: Vec<QuestNotice>,
+    /// The new-quest banners `SetPlotFlag` raised, in order, until the host's interface takes them.
+    pub quest_banners: std::collections::VecDeque<QuestBanner>,
     /// The tutorials' control (+0x498 of the module): the pages waiting, `Tutorials.Enabled`, the pause (tutorials.rs).
     pub tutorials: crate::tutorials::TutorialControl,
     /// The standing base mode: the last request for Explore, Combat, Dead, FlyCam or Fixed, which the controller's base slot
@@ -245,6 +268,8 @@ impl Default for Interface {
             captured_on_death: false,
             approval_notices: Vec::new(),
             items_alert: false,
+            quest_notices: Vec::new(),
+            quest_banners: std::collections::VecDeque::new(),
             tutorials: Default::default(),
             base_mode: GameMode::Explore,
             mode_requests: Default::default(),

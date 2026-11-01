@@ -15,10 +15,17 @@
 //!   notification on the party (party+0x330, 0x006298F0, DAOLib dev/script_commands/Party.md), a pending one for the same
 //!   follower taking the amount and going if the sum is 0: here paragon-script's notices, taken each frame into the
 //!   alert list.
-//! - notifications.gfx's ActionScript: `NotificationArea` observes `Party.Alerts` and lists each `.Type` (8 approval), plays
-//!   its sound and writes `.New` 0 for a new one; `Alert` writes "<LOC_APPROVAL_INCREASED with .ObjectID.Name> (+N)" (or
-//!   decreased) from `.IntegerArg`, fades after five seconds and sends `Party.HideAlert <type>` (CCParty's HideAlertMessage,
-//!   0x0062F220, not read: the first alert of the type is taken off here, inferred).
+//! - notifications.gfx's ActionScript: `NotificationArea` observes `Party.Alerts` and rebuilds every alert on each notice
+//!   (`RemoveAllChildren`), plays each new one's sound and writes `.New` 0 for it (one with `.WasUber` set is shown silent,
+//!   in its "Default" frame); `Alert` writes "<LOC_APPROVAL_INCREASED with .ObjectID.Name> (+N)" (or decreased) from
+//!   `.IntegerArg`, LOC_QUEST_UPDATED or LOC_QUEST_COMPLETED from `.QuestCompleted` for a quest (type 1), fades after five
+//!   seconds and sends `Party.HideAlert <type>`; a quest's click sends `GUI.GoToQuest <.QuestResRef> <.QuestCompleted>`
+//!   first. `UberNotificationArea` observes `Party.UberAlerts`: a head whose `.New` is 1 is played (`UberAlert` reads
+//!   `.Type`, `.QuestName`, `.IntegerArg`, `.CustomText`, `.CustomIcon`) and its `.New` written 0; at the banner's end it
+//!   sends `Party.HideUberAlert`.
+//! - The engine (paragon-alert.md, "For the port" 6 to 9; gui-16 and gui-17 for the record): the party's alert container
+//!   (`Notifications`, party+0x330) holds `Alerts` (+0x68) and `UberAlerts` (+0x84), each an ordered list notified on every
+//!   add, rewrite and removal; `Party.HideAlert` is `RemoveByType` (0x0062F220 → 0x00628970), the first of the type taken off.
 
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
@@ -26,6 +33,11 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::Creature;
+use paragon_script::GameMode;
+use std::collections::VecDeque;
+
+/// The alert type of a quest's update or completion, and of the new-quest banner (Alert.as's ALERT_QUEST).
+pub const ALERT_QUEST: i32 = 1;
 
 /// The alert type of an approval change (Alert.as's ALERT_APPROVAL).
 pub const ALERT_APPROVAL: i32 = 8;
@@ -43,21 +55,175 @@ pub struct ApprovalView {
     pub description: String,
 }
 
-/// One of the party's alerts (`Party.Alerts.<n>`).
+/// One of the party's alerts (`Party.Alerts.<n>` or `Party.UberAlerts.<n>`): the engine's `Alert` record (0x180 bytes,
+/// `Alert::Alert` 0x00627DD0), of whose eleven members these are the ones Paragon raises.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AlertView {
     pub kind: i32,
-    /// The creature it is about (`.ObjectID`) and its name (`.ObjectID.Name`).
+    /// The creature it is about (`.ObjectID`, 0xFFFFFFFF in a new record, 0x00627E40) and its name (`.ObjectID.Name`).
     pub object: u32,
     pub name: String,
-    /// `.IntegerArg`: the approval's amount.
+    /// `.IntegerArg`: the approval's amount; a quest banner's priority (0x0062909B).
     pub amount: i32,
-    /// Not yet shown (the movie writes 0 once it has played it in).
+    /// Not yet shown (true from `Alert::Alert`, 0x00627F3B; the movie writes 0 once it has played it in).
     pub new: bool,
+    /// `.QuestResRef`, `.QuestName`, `.QuestCompleted` (`Alert::SetQuest` 0x00627D50).
+    pub quest_resref: String,
+    pub quest_name: String,
+    pub quest_completed: bool,
+    /// `.WasUber`: raised at a banner's end (`HideUberAlert` 0x00629E50), shown without its sound and slide-in.
+    pub was_uber: bool,
 }
 
-/// What the tree answers below `Party.Approval` and `Party.Alerts`.
-pub fn get(approvals: &[ApprovalView], alerts: &[AlertView], rest: &[&str]) -> Option<String> {
+impl AlertView {
+    /// A new record of a type, as `Alert::Alert` (0x00627DD0) leaves it: `New` true, `ObjectID` 0xFFFFFFFF, the rest empty.
+    fn of(kind: i32) -> Self {
+        Self {
+            kind,
+            object: u32::MAX,
+            new: true,
+            ..Default::default()
+        }
+    }
+
+    /// A member below `Party.Alerts.<n>` or `Party.UberAlerts.<n>`.
+    fn field(&self, tail: &[&str]) -> Option<String> {
+        Some(match tail {
+            ["Type"] => self.kind.to_string(),
+            ["New"] => u8::from(self.new).to_string(),
+            ["WasUber"] => u8::from(self.was_uber).to_string(),
+            ["IntegerArg"] => self.amount.to_string(),
+            ["ObjectID"] => self.object.to_string(),
+            ["ObjectID", "Name"] => self.name.clone(),
+            ["QuestResRef"] => self.quest_resref.clone(),
+            ["QuestName"] => self.quest_name.clone(),
+            ["QuestCompleted"] => u8::from(self.quest_completed).to_string(),
+            ["CustomText" | "CustomIcon" | "Portrait"] => String::new(),
+            _ => return None,
+        })
+    }
+}
+
+/// The party's alert container (`Notifications`, party+0x330, built by 0x00629520): `Alerts` (+0x68) and `UberAlerts`
+/// (+0x84), and how many times each has been notified (its observers told). The count is in each list's digest, so a
+/// rewrite giving the same fields (a second update of the same quest) still reaches the movie.
+#[derive(Clone, Debug, Default)]
+pub struct Alerts {
+    pub list: Vec<AlertView>,
+    pub uber: VecDeque<AlertView>,
+    pub notified: u32,
+    pub uber_notified: u32,
+}
+
+impl Alerts {
+    /// `Alerts` notified (the list's slot +0x24, as at 0x00629CF8).
+    fn notify(&mut self) {
+        self.notified = self.notified.wrapping_add(1);
+    }
+
+    /// `UberAlerts` notified (0x006290BD).
+    fn notify_uber(&mut self) {
+        self.uber_notified = self.uber_notified.wrapping_add(1);
+    }
+
+    /// `PartyAlerts::AddJournalAlert` (0x00629CA0): nothing in the loading mode (GM_LOADING 9, 0x00629CAE); else the party's
+    /// one alert of type 1 (`GetOrCreateByType(1)` 0x00629B90: the first found, else a new one appended, `New` true only
+    /// then), rewritten in place by `Alert::SetQuest` (0x00627D50, called at 0x00629CD4) and `WasUber` (0x00629CED), and
+    /// the list notified (0x00629CF8).
+    pub fn journal_alert(&mut self, mode: GameMode, resref: &str, name: &str, completed: bool, was_uber: bool) {
+        if mode == GameMode::Loading {
+            return;
+        }
+        let at = match self.list.iter().position(|a| a.kind == ALERT_QUEST) {
+            Some(at) => at,
+            None => {
+                self.list.push(AlertView::of(ALERT_QUEST));
+                self.list.len() - 1
+            }
+        };
+        let a = &mut self.list[at];
+        a.quest_resref = resref.to_owned();
+        a.quest_name = name.to_owned();
+        a.quest_completed = completed;
+        a.was_uber = was_uber;
+        self.notify();
+    }
+
+    /// `PartyAlerts::AddUberQuestAlert` (0x00628FE0): a new record (not pooled, not deduplicated, no mode test) of type 1
+    /// with the quest, `QuestCompleted` 0 (0x00629083) and `IntegerArg` the priority (0x0062909B), appended to `UberAlerts`
+    /// (0x006290B1) and notified (0x006290BD).
+    pub fn uber_quest_alert(&mut self, resref: &str, name: &str, priority: i32) {
+        self.uber.push_back(AlertView {
+            quest_resref: resref.to_owned(),
+            quest_name: name.to_owned(),
+            amount: priority,
+            ..AlertView::of(ALERT_QUEST)
+        });
+        self.notify_uber();
+    }
+
+    /// `PartyAlerts::HideUberAlert` (0x00629E50; `Party.HideUberAlert` through `CCParty::HandleMessage_HideUberAlertMessage`
+    /// 0x0062F240): the head banner taken off and `UberAlerts` notified; a quest's (type 1) leaves the small alert in its
+    /// place, `AddJournalAlert(QuestResRef, QuestName, completed = the plot in CompletedPlots, wasUber = 1)` (0x00629F0C to
+    /// 0x00629F5A). Types 2 (codex) and 7 (ability) raise their own alerts there; Paragon makes no banner of those yet.
+    pub fn hide_uber(&mut self, mode: GameMode, completed: impl Fn(&str) -> bool) {
+        let Some(head) = self.uber.pop_front() else { return };
+        if head.kind == ALERT_QUEST {
+            let done = completed(&head.quest_resref);
+            self.journal_alert(mode, &head.quest_resref, &head.quest_name, done, true);
+        }
+        self.notify_uber();
+    }
+
+    /// `Party.HideAlert <type>` (`RemoveByType` 0x00628970, from 0x0062F220): the first alert of the type goes, the list
+    /// notified.
+    pub fn hide(&mut self, kind: i32) {
+        if let Some(at) = self.list.iter().position(|a| a.kind == kind) {
+            self.list.remove(at);
+            self.notify();
+        }
+    }
+
+    /// An approval notice into the list: added to the pending alert for the follower (gone if the sum is 0), as the party's
+    /// queue merges them, else a new alert.
+    pub fn approval(&mut self, follower: u32, name: String, amount: i32) {
+        match self
+            .list
+            .iter()
+            .position(|a| a.kind == ALERT_APPROVAL && a.object == follower)
+        {
+            Some(at) => {
+                let sum = self.list[at].amount.saturating_add(amount);
+                if sum == 0 {
+                    self.list.remove(at);
+                } else {
+                    self.list[at].amount = sum;
+                }
+            }
+            None => self.list.push(AlertView {
+                object: follower,
+                name,
+                amount,
+                ..AlertView::of(ALERT_APPROVAL)
+            }),
+        }
+        self.notify();
+    }
+
+    /// The items-received alert: one at a time, the movie showing it until it has played it in.
+    fn items_received(&mut self) {
+        if !self.list.iter().any(|a| a.kind == ALERT_ITEMS_RECEIVED) {
+            self.list.push(AlertView {
+                object: 0,
+                ..AlertView::of(ALERT_ITEMS_RECEIVED)
+            });
+            self.notify();
+        }
+    }
+}
+
+/// What the tree answers below `Party.Approval`, `Party.Alerts` and `Party.UberAlerts`.
+pub fn get(approvals: &[ApprovalView], alerts: &Alerts, rest: &[&str]) -> Option<String> {
     match rest {
         // The lists' notices: their digests (an observer is told when one changes; an alert's `.New` is not in it, so the
         // movie's own write does not rebuild the list).
@@ -77,82 +243,57 @@ pub fn get(approvals: &[ApprovalView], alerts: &[AlertView], rest: &[&str]) -> O
                 _ => None,
             }
         }
-        ["Alerts"] => Some(
+        // The notice count first: a rewrite in place changes no field the list shows (paragon-alert.md, "What Paragon lacks" 3).
+        ["Alerts"] => Some(format!(
+            "{}|{}",
+            alerts.notified,
             alerts
+                .list
                 .iter()
                 .map(|a| format!("{}:{}:{}", a.kind, a.object, a.amount))
                 .collect::<Vec<_>>()
-                .join(","),
-        ),
-        ["Alerts", n, tail @ ..] => {
-            let a = alerts.get(n.parse::<usize>().ok()?)?;
-            match tail {
-                ["Type"] => Some(a.kind.to_string()),
-                ["New"] => Some(u8::from(a.new).to_string()),
-                ["WasUber"] => Some("0".into()),
-                ["IntegerArg"] => Some(a.amount.to_string()),
-                ["ObjectID"] => Some(a.object.to_string()),
-                ["ObjectID", "Name"] => Some(a.name.clone()),
-                ["QuestCompleted"] => Some("0".into()),
-                ["CustomText" | "QuestResRef"] => Some(String::new()),
-                _ => None,
-            }
-        }
+                .join(",")
+        )),
+        ["UberAlerts"] => Some(format!("{}|{}", alerts.uber_notified, alerts.uber.len())),
+        ["Alerts", n, tail @ ..] => alerts.list.get(n.parse::<usize>().ok()?)?.field(tail),
+        ["UberAlerts", n, tail @ ..] => alerts.uber.get(n.parse::<usize>().ok()?)?.field(tail),
         _ => None,
     }
 }
 
-/// The movie's write of an alert's `.New` (`Party.Alerts.<n>.New`), kept on the alert rather than by its path (the list
-/// moves under it): whether the path was one.
-pub fn set(alerts: &mut [AlertView], path: &str, value: &str) -> bool {
-    let Some(rest) = path.strip_prefix("Party.Alerts.") else {
+/// The movie's write of an alert's `.New` (`Party.Alerts.<n>.New`, `Party.UberAlerts.<n>.New`), kept on the alert rather
+/// than by its path (the list moves under it): whether the path was one. Not a notice: no digest changes.
+pub fn set(alerts: &mut Alerts, path: &str, value: &str) -> bool {
+    let (rest, uber) = if let Some(rest) = path.strip_prefix("Party.Alerts.") {
+        (rest, false)
+    } else if let Some(rest) = path.strip_prefix("Party.UberAlerts.") {
+        (rest, true)
+    } else {
         return false;
     };
     let Some((n, "New")) = rest.split_once('.') else {
         return false;
     };
-    if let Some(a) = n.parse::<usize>().ok().and_then(|n| alerts.get_mut(n)) {
+    let alert = n.parse::<usize>().ok().and_then(|n| {
+        if uber {
+            alerts.uber.get_mut(n)
+        } else {
+            alerts.list.get_mut(n)
+        }
+    });
+    if let Some(a) = alert {
         a.new = value.trim().parse::<f64>().unwrap_or(0.0) != 0.0;
     }
     true
-}
-
-/// `Party.HideAlert <type>`: the alert has faded out (or was clicked); the first of that type goes.
-pub fn hide(alerts: &mut Vec<AlertView>, kind: i32) {
-    if let Some(at) = alerts.iter().position(|a| a.kind == kind) {
-        alerts.remove(at);
-    }
-}
-
-/// An approval notice into the list: added to the pending alert for the follower (gone if the sum is 0), as the party's
-/// queue merges them, else a new alert.
-pub fn notice(alerts: &mut Vec<AlertView>, follower: u32, name: String, amount: i32) {
-    match alerts
-        .iter()
-        .position(|a| a.kind == ALERT_APPROVAL && a.object == follower)
-    {
-        Some(at) => {
-            let sum = alerts[at].amount.saturating_add(amount);
-            if sum == 0 {
-                alerts.remove(at);
-            } else {
-                alerts[at].amount = sum;
-            }
-        }
-        None => alerts.push(AlertView {
-            kind: ALERT_APPROVAL,
-            object: follower,
-            name,
-            amount,
-            new: true,
-        }),
-    }
 }
 
 /// Each frame: the approval records as the world holds them, and the notices the scripts queued taken into the alerts.
 pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res<Talks>, install: Res<Install>) {
     let notices = paragon_script::take_approval_notices(&mut world.0);
     let items_received = paragon_script::take_items_alert(&mut world.0);
+    // SetPlotFlag's quest alerts and banners (paragon-script `journal_flag`), in the order raised.
+    let quest_notices = std::mem::take(&mut world.0.interface.quest_notices);
+    let quest_banners = std::mem::take(&mut world.0.interface.quest_banners);
     let w = &world.0;
     // The follower's name (`.ObjectID.Name`): the scripts' (SetName), else its template's (.utc LocName, a string
     // reference), else its tag. Read once a notice comes.
@@ -197,16 +338,36 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
     tree.approvals = approvals;
     for (follower, amount) in notices {
         info!("gui: approval notice {follower} {amount:+}");
-        notice(&mut tree.alerts, follower, name(follower), amount);
+        tree.alerts.approval(follower, name(follower), amount);
     }
-    // One items-received alert at a time: the movie shows it until it has played it in.
-    if items_received && !tree.alerts.iter().any(|a| a.kind == ALERT_ITEMS_RECEIVED) {
-        tree.alerts.push(AlertView {
-            kind: ALERT_ITEMS_RECEIVED,
-            new: true,
-            ..Default::default()
-        });
+    if items_received {
+        tree.alerts.items_received();
     }
+    // AddJournalAlert's mode test (0x00629CAE) is made here, when the host takes the notice, not when SetPlotFlag raised it
+    // (inferred, #169: the same frame's mode; a load's change of mode between the two is not seen).
+    let mode = w.interface.game_mode;
+    for n in quest_notices {
+        info!(
+            "gui: quest {} {} ({})",
+            if n.completed { "completed" } else { "updated" },
+            n.resref,
+            n.name
+        );
+        tree.alerts.journal_alert(mode, &n.resref, &n.name, n.completed, false);
+    }
+    for b in quest_banners {
+        info!("gui: new quest {} ({}, priority {})", b.resref, b.name, b.priority);
+        tree.alerts.uber_quest_alert(&b.resref, &b.name, b.priority);
+    }
+}
+
+/// `Party.HideUberAlert`: the banner played (`UberNotificationArea.ClearHeadAlert`) taken off, a quest's small alert in its
+/// place (`Alerts::hide_uber`); `Journal::IsInCompletedPlots` (0x006EBBF0) asked of the world's journal.
+pub fn hide_uber(alerts: &mut Alerts, world: &paragon_script::World) {
+    let journal = &world.journal;
+    alerts.hide_uber(world.interface.game_mode, |resref| {
+        journal.completed.iter().any(|e| e.resref.eq_ignore_ascii_case(resref))
+    });
 }
 
 #[cfg(test)]
@@ -215,11 +376,11 @@ mod tests {
 
     #[test]
     fn notices_merge_and_alerts_read() {
-        let mut alerts = Vec::new();
-        notice(&mut alerts, 7, "Alistair".into(), 5);
-        notice(&mut alerts, 9, "Leliana".into(), -2);
-        notice(&mut alerts, 7, "Alistair".into(), 3);
-        assert_eq!(alerts.len(), 2);
+        let mut alerts = Alerts::default();
+        alerts.approval(7, "Alistair".into(), 5);
+        alerts.approval(9, "Leliana".into(), -2);
+        alerts.approval(7, "Alistair".into(), 3);
+        assert_eq!(alerts.list.len(), 2);
         assert_eq!(get(&[], &alerts, &["Alerts", "0", "IntegerArg"]).as_deref(), Some("8"));
         assert_eq!(
             get(&[], &alerts, &["Alerts", "0", "ObjectID", "Name"]).as_deref(),
@@ -229,10 +390,10 @@ mod tests {
         assert!(set(&mut alerts, "Party.Alerts.1.New", "0"));
         assert_eq!(get(&[], &alerts, &["Alerts", "1", "New"]).as_deref(), Some("0"));
         assert!(!set(&mut alerts, "Party.QuickbarExpandValue", "0"));
-        notice(&mut alerts, 9, "Leliana".into(), 2);
-        assert_eq!(alerts.len(), 1);
-        hide(&mut alerts, ALERT_APPROVAL);
-        assert!(alerts.is_empty());
+        alerts.approval(9, "Leliana".into(), 2);
+        assert_eq!(alerts.list.len(), 1);
+        alerts.hide(ALERT_APPROVAL);
+        assert!(alerts.list.is_empty());
     }
 
     #[test]
@@ -242,10 +403,105 @@ mod tests {
             approval: -4,
             description: "Neutral".into(),
         }];
-        assert_eq!(get(&a, &[], &["Approval"]).as_deref(), Some("12:-4"));
-        assert_eq!(get(&a, &[], &["Approval", "0", "ObjectID"]).as_deref(), Some("12"));
-        assert_eq!(get(&a, &[], &["Approval", "0", "Approval"]).as_deref(), Some("-4"));
-        assert_eq!(get(&a, &[], &["Approval", "0", "Desc"]).as_deref(), Some("Neutral"));
-        assert_eq!(get(&a, &[], &["Approval", "1", "Desc"]), None);
+        let none = Alerts::default();
+        assert_eq!(get(&a, &none, &["Approval"]).as_deref(), Some("12:-4"));
+        assert_eq!(get(&a, &none, &["Approval", "0", "ObjectID"]).as_deref(), Some("12"));
+        assert_eq!(get(&a, &none, &["Approval", "0", "Approval"]).as_deref(), Some("-4"));
+        assert_eq!(get(&a, &none, &["Approval", "0", "Desc"]).as_deref(), Some("Neutral"));
+        assert_eq!(get(&a, &none, &["Approval", "1", "Desc"]), None);
+    }
+
+    /// AddJournalAlert in the loading mode (0x00629CAE) makes nothing and notifies nothing.
+    #[test]
+    fn a_quest_alert_in_the_loading_mode_is_dropped() {
+        let mut alerts = Alerts::default();
+        let before = get(&[], &alerts, &["Alerts"]);
+        alerts.journal_alert(GameMode::Loading, "q", "Quest", false, false);
+        assert!(alerts.list.is_empty());
+        assert_eq!(get(&[], &alerts, &["Alerts"]), before);
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", false, false);
+        assert_eq!(alerts.list.len(), 1);
+    }
+
+    /// One alert of type 1, rewritten in place (GetOrCreateByType 0x00629B90, SetQuest 0x00627D50): `New` only from the
+    /// record's making, the digest changed by each rewrite even when the fields are the same.
+    #[test]
+    fn a_second_quest_alert_rewrites_the_first_in_place() {
+        let mut alerts = Alerts::default();
+        alerts.approval(7, "Alistair".into(), 2);
+        alerts.journal_alert(GameMode::Explore, "q1", "First", false, false);
+        let path = |f: &'static str| ["Alerts", "1", f];
+        assert_eq!(get(&[], &alerts, &path("Type")).as_deref(), Some("1"));
+        assert_eq!(get(&[], &alerts, &path("New")).as_deref(), Some("1"));
+        assert_eq!(get(&[], &alerts, &path("QuestResRef")).as_deref(), Some("q1"));
+        assert_eq!(get(&[], &alerts, &path("QuestName")).as_deref(), Some("First"));
+        assert_eq!(get(&[], &alerts, &path("QuestCompleted")).as_deref(), Some("0"));
+        assert_eq!(get(&[], &alerts, &path("WasUber")).as_deref(), Some("0"));
+        assert_eq!(get(&[], &alerts, &path("ObjectID")).as_deref(), Some("4294967295"));
+        // The movie plays it in; its write is no notice.
+        let digest = get(&[], &alerts, &["Alerts"]);
+        assert!(set(&mut alerts, "Party.Alerts.1.New", "0"));
+        assert_eq!(get(&[], &alerts, &["Alerts"]), digest);
+        // The same quest again: the same fields, a new notice, still not new.
+        alerts.journal_alert(GameMode::Explore, "q1", "First", false, false);
+        assert_ne!(get(&[], &alerts, &["Alerts"]), digest);
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(get(&[], &alerts, &path("New")).as_deref(), Some("0"));
+        // Another quest completed: the same record.
+        alerts.journal_alert(GameMode::Explore, "q2", "Second", true, false);
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(get(&[], &alerts, &path("QuestResRef")).as_deref(), Some("q2"));
+        assert_eq!(get(&[], &alerts, &path("QuestCompleted")).as_deref(), Some("1"));
+        // Faded out: gone; the next is a new record again.
+        alerts.hide(ALERT_QUEST);
+        assert_eq!(alerts.list.len(), 1);
+        alerts.journal_alert(GameMode::Explore, "q3", "Third", false, false);
+        assert_eq!(get(&[], &alerts, &path("New")).as_deref(), Some("1"));
+    }
+
+    /// The banners queue in order (AddUberQuestAlert 0x00628FE0, no dedup, no mode test); HideUberAlert (0x00629E50) pops
+    /// the head and leaves the small alert, silent (WasUber 1), completed as the journal has it.
+    #[test]
+    fn a_banner_ends_in_the_small_alert() {
+        let mut alerts = Alerts::default();
+        alerts.uber_quest_alert("q1", "First", 0);
+        alerts.uber_quest_alert("q1", "First", 0);
+        alerts.uber_quest_alert("q2", "Second", 1);
+        assert_eq!(alerts.uber.len(), 3);
+        let head = |f: &'static str| ["UberAlerts", "0", f];
+        assert_eq!(get(&[], &alerts, &head("Type")).as_deref(), Some("1"));
+        assert_eq!(get(&[], &alerts, &head("New")).as_deref(), Some("1"));
+        assert_eq!(get(&[], &alerts, &head("QuestName")).as_deref(), Some("First"));
+        assert_eq!(get(&[], &alerts, &head("IntegerArg")).as_deref(), Some("0"));
+        assert_eq!(get(&[], &alerts, &head("CustomText")).as_deref(), Some(""));
+        assert_eq!(get(&[], &alerts, &head("CustomIcon")).as_deref(), Some(""));
+        let digest = get(&[], &alerts, &["UberAlerts"]);
+        assert!(set(&mut alerts, "Party.UberAlerts.0.New", "0"));
+        assert_eq!(get(&[], &alerts, &["UberAlerts"]), digest);
+        assert!(!alerts.uber[0].new);
+        // The first played: the second, the same quest, is the head and new; the small alert says "updated".
+        alerts.hide_uber(GameMode::Explore, |_| false);
+        assert_ne!(get(&[], &alerts, &["UberAlerts"]), digest);
+        assert_eq!(alerts.uber.len(), 2);
+        assert!(alerts.uber[0].new);
+        let small = &alerts.list[0];
+        assert_eq!((small.kind, small.quest_resref.as_str()), (ALERT_QUEST, "q1"));
+        assert!(small.was_uber && !small.quest_completed && small.new);
+        alerts.hide_uber(GameMode::Explore, |_| false);
+        // A plot completed meanwhile says "completed"; the small alert is the same record.
+        alerts.hide_uber(GameMode::Explore, |r| r == "q2");
+        assert!(alerts.uber.is_empty());
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.list[0].quest_resref, "q2");
+        assert!(alerts.list[0].quest_completed);
+        // An empty queue: nothing.
+        let digest = get(&[], &alerts, &["UberAlerts"]);
+        alerts.hide_uber(GameMode::Explore, |_| false);
+        assert_eq!(get(&[], &alerts, &["UberAlerts"]), digest);
+        // In the loading mode the banner still goes, with no small alert.
+        alerts.hide(ALERT_QUEST);
+        alerts.uber_quest_alert("q4", "Fourth", 0);
+        alerts.hide_uber(GameMode::Loading, |_| false);
+        assert!(alerts.uber.is_empty() && alerts.list.is_empty());
     }
 }

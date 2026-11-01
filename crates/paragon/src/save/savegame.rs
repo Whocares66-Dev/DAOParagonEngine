@@ -611,6 +611,9 @@ pub fn world_from_save(
             .collect(),
         ..Default::default()
     };
+    // The journal's PlotGroups (Journal+0xA0) also take each group of the save's GROU list (field 0x408D, name 0x408E;
+    // Journal::ReadFromSave 0x006F7290), which covers groups of add-ins not loaded: not read from the save yet (daolib-sys has
+    // no such list); `Journal::groups` stays empty and the type-14 plots stand in (paragon-script `journal_flag`).
     let routes: Vec<_> = save
         .campaign
         .world_map_maps

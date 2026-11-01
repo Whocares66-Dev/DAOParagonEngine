@@ -3351,8 +3351,25 @@ fn screen_message(
         // An alert faded out or clicked (notifications.gfx's `Alert.Hide`).
         "Party.HideAlert" => {
             if let Some(&kind) = n.first() {
-                crate::ui::approval::hide(&mut tree.0.lock().unwrap().alerts, kind);
+                tree.0.lock().unwrap().alerts.hide(kind);
             }
+        }
+        // A banner played to its end (UberNotificationArea's `ClearHeadAlert`): CCParty's HideUberAlertMessage (0x0062F240).
+        "Party.HideUberAlert" => crate::ui::approval::hide_uber(&mut tree.0.lock().unwrap().alerts, &world.0),
+        // A quest alert's click (Alert.as `OnButtonAction`): `GoToQuest <resref> <completed>` (GoToQuestMessage, handler
+        // 0x00606860): the Journal's NotificationQuest and NotificationQuestIsCompleted set (0x00707DB0; its codex, PRC tab
+        // and content id cleared, which Paragon answers as empty already), then `SetFullScreenGUIMessage("Journal")`
+        // (0x00605DB0, sent at 0x006068A7). The completed flag comes as the movie read `.QuestCompleted`, "0" or "1" here
+        // (the engine's message takes a byte from a Boolean, gui-09: Paragon's tree answers the member as a number).
+        "GoToQuest" => {
+            let mut words = args.split_whitespace();
+            let quest = words.next().unwrap_or_default().to_owned();
+            let completed = words
+                .next()
+                .is_some_and(|c| c == "true" || c.parse::<f64>().is_ok_and(|v| v != 0.0));
+            info!("gui: go to quest {quest} (completed {completed})");
+            tree.0.lock().unwrap().journal_notice = (quest, completed);
+            return screen_message("SetFullScreenGUI Journal", tree, world, install, cache, talks);
         }
         // The tutorial box's Next or Close (popuplayer's `Tutorials.ConsumeTutorial`, 0 the head, else all).
         "Tutorials.ConsumeTutorial" => crate::ui::tutorials::consume(world, n.first().copied().unwrap_or(0)),
