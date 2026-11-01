@@ -1,14 +1,18 @@
 //! The modes' gate (`InputModes`, DAOLib dev/INPUT.md "The modes' groups"; which groups are on when, read for #352):
 //! a numbered input is down, and a key's message text is sent, only when the groups on now let it through.
 //!
-//! - **The groups** are `RegisterInputMessages`' (0x006DC900, tables.rs's [`GROUP_RULES`]): each allows some inputs and
-//!   texts, bars others, and may bar every input or text it does not allow, or allow every text.
+//! - **The groups** are named. `RegisterInputMessages` (0x006DC900, tables.rs's [`GROUP_RULES`]) makes the engine's,
+//!   each allowing some inputs and texts, barring others, and maybe barring every input or text it does not allow, or
+//!   allowing every text; the interface's movies make their own by name (`CreateContext`, `EnableGameMessage`,
+//!   `BlockGameMessage`, `BlockGameMessagesByDefault`; DAOLib dev/GUI.md's fscommand table).
 //! - **Which are on**: three slots and a set. A group goes into one or the other, never both
-//!   (`Activate` 0x00890CA0 refuses a group in the set, `Push` 0x00890D40 one in a slot); a refused one is dropped.
+//!   (`Activate` 0x00890CA0 refuses a group in the set, `Push` 0x00890D40 one in a slot); a refused one is dropped, as is
+//!   a name no group has.
 //!   - [`Slot::GameMode`] (+0xB0): the game mode's group, put by the mode's Enter and taken by its Leave. The
 //!     conversation's goes on at its first line (0x00691716), not on entering the mode. CharGen's Leave takes only
 //!     `GameModeCharGen`, so `GameModeCharGen_LevelUp` stays until the next mode's Enter replaces it.
-//!   - [`Slot::Interface`] (+0xB4): the top of the interface's context stack (`GuiFSCommand::PushContext`, `PopContext`).
+//!   - [`Slot::Interface`] (+0xB4): the top of the interface's context stack (`PushContext` 0x005205A0, `PopContext`
+//!     0x0051FA40, which takes the name off the stack and puts back the one under it).
 //!   - [`Slot::Cursor`] (+0xB8): what the cursor is over, chosen every frame by the explore and combat modes'
 //!     `UpdateInputContext` (0x00710120). The other modes only put and take `CursorOverGUI` (0x00694730), so a cursor
 //!     group the explore mode left stays on through a conversation, a cutscene or a screen.
@@ -28,23 +32,30 @@ use bevy::prelude::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
     GameMode = 0,
-    /// The interface's context stack's top. Not fed yet: the movies' `CreateContext`, `PushContext` and
-    /// `ActivateContext` fscommands (gui.rs) make groups by name at run time, which the gate does not take yet (#352).
-    #[allow(dead_code)]
     Interface = 1,
     Cursor = 2,
 }
 
-/// One group's rules, folded from `RegisterInputMessages`' calls.
+/// A group, by its place among the groups made: the engine's first, in [`Group`]'s order, then the movies'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct GroupId(u16);
+
+impl From<Group> for GroupId {
+    fn from(group: Group) -> Self {
+        Self(group as u16)
+    }
+}
+
+/// One group's rules.
 #[derive(Debug, Default)]
 struct Rules {
     allowed_inputs: HashSet<NumberedInput>,
     barred_inputs: HashSet<NumberedInput>,
-    allowed_texts: HashSet<&'static str>,
-    barred_texts: HashSet<&'static str>,
+    allowed_texts: HashSet<Box<str>>,
+    barred_texts: HashSet<Box<str>>,
     /// Byte +1: every input not allowed is barred.
     bar_other_inputs: bool,
-    /// Byte +0: every text not allowed is barred.
+    /// Byte +0: every text not allowed is barred (`BlockGameMessagesByDefault` 0x0051C390 sets it too).
     bar_other_texts: bool,
     /// Byte +0x2C: every text is allowed (0x0088E690).
     allow_all_texts: bool,
@@ -72,22 +83,35 @@ impl Rules {
     }
 }
 
-/// The groups' rules and the groups on now.
+/// The groups, their rules and which are on now.
 #[derive(Resource, Debug)]
 pub struct InputModes {
-    rules: HashMap<Group, Rules>,
-    slots: [Option<Group>; 3],
-    pushed: HashSet<Group>,
+    groups: Vec<Rules>,
+    by_name: HashMap<Box<str>, GroupId>,
+    slots: [Option<GroupId>; 3],
+    pushed: HashSet<GroupId>,
+    /// The interface's context stack (0x00C315BC), its top in [`Slot::Interface`].
+    contexts: Vec<GroupId>,
 }
 
 impl Default for InputModes {
     fn default() -> Self {
-        let mut rules: HashMap<Group, Rules> = Group::ALL.iter().map(|g| (*g, Rules::default())).collect();
+        let mut modes = Self {
+            groups: Vec::new(),
+            by_name: HashMap::default(),
+            slots: [None; 3],
+            pushed: HashSet::default(),
+            contexts: Vec::new(),
+        };
+        for group in Group::ALL {
+            let id = modes.create(group.name());
+            debug_assert_eq!(id, GroupId::from(group));
+        }
         for (group, rule) in GROUP_RULES {
-            let r = rules.get_mut(group).expect("every group is defined");
+            let r = modes.rules_mut(*group);
             match *rule {
-                Rule::AllowText(t) => _ = r.allowed_texts.insert(t),
-                Rule::BarText(t) => _ = r.barred_texts.insert(t),
+                Rule::AllowText(t) => _ = r.allowed_texts.insert(t.into()),
+                Rule::BarText(t) => _ = r.barred_texts.insert(t.into()),
                 Rule::AllowInput(i) => _ = r.allowed_inputs.insert(i),
                 Rule::BarInput(i) => _ = r.barred_inputs.insert(i),
                 Rule::BarOtherTexts => r.bar_other_texts = true,
@@ -95,51 +119,103 @@ impl Default for InputModes {
                 Rule::AllowAllTexts => r.allow_all_texts = true,
             }
         }
-        Self {
-            rules,
-            slots: [None; 3],
-            pushed: HashSet::default(),
-        }
+        modes
     }
 }
 
 impl InputModes {
+    /// The group of a name, made if there is none (0x00890AE0, `CreateContext` 0x0051BF70's).
+    pub fn create(&mut self, name: &str) -> GroupId {
+        if let Some(id) = self.by_name.get(name) {
+            return *id;
+        }
+        let id = GroupId(self.groups.len() as u16);
+        self.groups.push(Rules::default());
+        self.by_name.insert(name.into(), id);
+        id
+    }
+
+    /// The group of a name, if one was made.
+    pub fn named(&self, name: &str) -> Option<GroupId> {
+        self.by_name.get(name).copied()
+    }
+
+    fn rules_mut(&mut self, group: impl Into<GroupId>) -> &mut Rules {
+        &mut self.groups[group.into().0 as usize]
+    }
+
+    /// `InputModeGroup::Allow` (0x0088F810, `EnableGameMessage` 0x0051C1B0's): the group lets the text through.
+    pub fn allow_text(&mut self, group: GroupId, text: &str) {
+        self.rules_mut(group).allowed_texts.insert(text.into());
+    }
+
+    /// 0x0088F860 (`BlockGameMessage` 0x0051C2A0's): the group stops the text.
+    pub fn bar_text(&mut self, group: GroupId, text: &str) {
+        self.rules_mut(group).barred_texts.insert(text.into());
+    }
+
+    /// `BlockGameMessagesByDefault` (0x0051C390): the group stops every text it does not allow.
+    pub fn bar_other_texts(&mut self, group: GroupId) {
+        self.rules_mut(group).bar_other_texts = true;
+    }
+
     /// `Activate` (0x00890CA0): the group into the slot, in place of what was there, unless it is in the set.
-    pub fn activate(&mut self, slot: Slot, group: Group) {
+    pub fn activate(&mut self, slot: Slot, group: impl Into<GroupId>) {
+        let group = group.into();
         if !self.pushed.contains(&group) {
             self.slots[slot as usize] = Some(group);
         }
     }
 
     /// `Deactivate` (0x00890DB0): the slot emptied if it holds this group.
-    pub fn deactivate(&mut self, slot: Slot, group: Group) {
-        if self.slots[slot as usize] == Some(group) {
+    pub fn deactivate(&mut self, slot: Slot, group: impl Into<GroupId>) {
+        if self.slots[slot as usize] == Some(group.into()) {
             self.slots[slot as usize] = None;
         }
     }
 
     /// `Push` (0x00890D40): the group into the set, unless it is in a slot.
-    pub fn push(&mut self, group: Group) {
+    pub fn push(&mut self, group: impl Into<GroupId>) {
+        let group = group.into();
         if !self.slots.contains(&Some(group)) {
             self.pushed.insert(group);
         }
     }
 
     /// `Pop` (0x0088F8B0): the group out of the set.
-    pub fn pop(&mut self, group: Group) {
-        self.pushed.remove(&group);
+    pub fn pop(&mut self, group: impl Into<GroupId>) {
+        self.pushed.remove(&group.into());
+    }
+
+    /// `PushContext` (0x005205A0): the group onto the interface's stack and into its slot.
+    pub fn push_context(&mut self, group: GroupId) {
+        self.contexts.push(group);
+        self.activate(Slot::Interface, group);
+    }
+
+    /// `PopContext` (0x0051FA40): the group taken off the interface's stack where it is (0x0051F550), and the one now on
+    /// top put in the slot, or the slot emptied.
+    pub fn pop_context(&mut self, group: GroupId) {
+        let Some(at) = self.contexts.iter().rposition(|g| *g == group) else {
+            return;
+        };
+        self.contexts.remove(at);
+        match self.contexts.last() {
+            Some(top) => self.activate(Slot::Interface, *top),
+            None => self.deactivate(Slot::Interface, group),
+        }
     }
 
     /// The group in a slot.
     #[cfg(test)]
-    fn slot(&self, slot: Slot) -> Option<Group> {
+    fn slot(&self, slot: Slot) -> Option<GroupId> {
         self.slots[slot as usize]
     }
 
     /// Whether the group is in the set.
     #[cfg(test)]
-    fn is_pushed(&self, group: Group) -> bool {
-        self.pushed.contains(&group)
+    fn is_pushed(&self, group: impl Into<GroupId>) -> bool {
+        self.pushed.contains(&group.into())
     }
 
     fn on(&self) -> impl Iterator<Item = &Rules> {
@@ -147,7 +223,7 @@ impl InputModes {
             .iter()
             .flatten()
             .chain(self.pushed.iter())
-            .filter_map(|g| self.rules.get(g))
+            .map(|g| &self.groups[g.0 as usize])
     }
 
     /// `AllowsInput` (0x0088EDE0): no group on bars the input and one allows it.
@@ -194,7 +270,7 @@ mod tests {
         modes.push(Group::Console);
         assert!(!modes.is_pushed(Group::Console));
         modes.deactivate(Slot::Interface, Group::GameModeExplore);
-        assert_eq!(modes.slot(Slot::Interface), Some(Group::Console));
+        assert_eq!(modes.slot(Slot::Interface), Some(Group::Console.into()));
     }
 
     #[test]
@@ -204,5 +280,25 @@ mod tests {
         assert!(modes.allows_text("SaveGameMessage -1 2"));
         modes.push(Group::DisableAll);
         assert!(!modes.allows_text("SaveGameMessage -1 2"));
+    }
+
+    #[test]
+    fn a_movies_context_is_made_by_name_and_stacked() {
+        let mut modes = InputModes::default();
+        assert_eq!(modes.named("GameModeExplore"), Some(Group::GameModeExplore.into()));
+        let a = modes.create("InventoryContext");
+        assert_eq!(modes.create("InventoryContext"), a);
+        modes.allow_text(a, "SelectResponseMessage 3");
+        modes.bar_other_texts(a);
+        modes.push_context(a);
+        assert!(modes.allows_text("SelectResponseMessage 3"));
+        assert!(!modes.allows_text("SaveGameMessage -1 2"));
+        let b = modes.create("PopupContext");
+        modes.push_context(b);
+        assert_eq!(modes.slot(Slot::Interface), Some(b));
+        modes.pop_context(b);
+        assert_eq!(modes.slot(Slot::Interface), Some(a));
+        modes.pop_context(a);
+        assert_eq!(modes.slot(Slot::Interface), None);
     }
 }

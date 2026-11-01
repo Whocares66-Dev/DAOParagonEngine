@@ -11,12 +11,112 @@
 //!   (0x00710120) puts the first that holds of mouse-look, a box being dragged, the interface, the aim, nothing under
 //!   the cursor, and what is under it; in the other modes 0x00694730 only puts `CursorOverGUI` over the interface and
 //!   takes it off it, so what the explore mode left stays.
+//! - **The interface's** ([`Slot::Interface`] and the set): what the movies ask by fscommand ([`ContextCommand`]),
+//!   applied at the next frame's start.
 
 use super::modes::{InputModes, Slot};
 use super::tables::Group;
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
+use std::sync::{Arc, Mutex};
+
+/// A movie's fscommand on the input's groups (DAOLib dev/GUI.md's fscommand table), each with the group's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContextCommand {
+    /// `CreateContext` (0x0051BF70): the group made.
+    Create(String),
+    /// `PushContext` (0x005205A0).
+    Push(String),
+    /// `PopContext` (0x0051FA40).
+    Pop(String),
+    /// `ActivateContext` (0x0051C000): into the set.
+    Activate(String),
+    /// `DeactivateContext` (0x0051C090): out of the set.
+    Deactivate(String),
+    /// `EnableGameMessage` (0x0051C1B0): the group and the text it lets through.
+    Enable(String, String),
+    /// `BlockGameMessage` (0x0051C2A0): the group and the text it stops.
+    Block(String, String),
+    /// `BlockGameMessagesByDefault` (0x0051C390).
+    BlockByDefault(String),
+}
+
+impl ContextCommand {
+    /// The fscommand of this name with its argument (`"<context> <message text>"` for the two messages', the text
+    /// keeping its spaces), if it is one of these.
+    pub fn parse(name: &str, args: &str) -> Option<Self> {
+        let args = args.trim();
+        let split = || args.split_once(' ').map(|(g, t)| (g.to_owned(), t.trim().to_owned()));
+        Some(match name {
+            "CreateContext" => Self::Create(args.to_owned()),
+            "PushContext" => Self::Push(args.to_owned()),
+            "PopContext" => Self::Pop(args.to_owned()),
+            "ActivateContext" => Self::Activate(args.to_owned()),
+            "DeactivateContext" => Self::Deactivate(args.to_owned()),
+            "EnableGameMessage" => split().map(|(g, t)| Self::Enable(g, t))?,
+            "BlockGameMessage" => split().map(|(g, t)| Self::Block(g, t))?,
+            "BlockGameMessagesByDefault" => Self::BlockByDefault(args.to_owned()),
+            _ => return None,
+        })
+    }
+}
+
+/// The movies' commands since the last frame, shared with the interface's hosts (gui.rs), which run apart.
+#[derive(Resource, Clone, Default)]
+pub struct ContextCommands(Arc<Mutex<Vec<ContextCommand>>>);
+
+impl ContextCommands {
+    pub fn send(&self, command: ContextCommand) {
+        self.0.lock().unwrap().push(command);
+    }
+}
+
+/// The movies' commands applied, in the order they came. A name no group has is dropped by all but `CreateContext`.
+pub fn interface(commands: Res<ContextCommands>, mut modes: ResMut<InputModes>) {
+    let commands = std::mem::take(&mut *commands.0.lock().unwrap());
+    for command in commands {
+        debug!("input context: {command:?}");
+        match command {
+            ContextCommand::Create(name) => _ = modes.create(&name),
+            ContextCommand::Push(name) => {
+                if let Some(g) = modes.named(&name) {
+                    modes.push_context(g);
+                }
+            }
+            ContextCommand::Pop(name) => {
+                if let Some(g) = modes.named(&name) {
+                    modes.pop_context(g);
+                }
+            }
+            ContextCommand::Activate(name) => {
+                if let Some(g) = modes.named(&name) {
+                    modes.push(g);
+                }
+            }
+            ContextCommand::Deactivate(name) => {
+                if let Some(g) = modes.named(&name) {
+                    modes.pop(g);
+                }
+            }
+            ContextCommand::Enable(name, text) => {
+                if let Some(g) = modes.named(&name) {
+                    modes.allow_text(g, &text);
+                }
+            }
+            ContextCommand::Block(name, text) => {
+                if let Some(g) = modes.named(&name) {
+                    modes.bar_text(g, &text);
+                }
+            }
+            ContextCommand::BlockByDefault(name) => {
+                if let Some(g) = modes.named(&name) {
+                    modes.bar_other_texts(g);
+                }
+            }
+        }
+    }
+}
 
 /// `SetGameMode`'s modes (script.ldf's `GM_*`).
 const GM_EXPLORE: i32 = 0;

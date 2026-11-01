@@ -43,6 +43,7 @@ impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<modes::InputModes>()
             .init_resource::<contexts::ModeContext>()
+            .init_resource::<contexts::ContextCommands>()
             .init_resource::<bindings::Registered>()
             .init_resource::<Inputs>()
             .add_message::<KeyMessage>()
@@ -55,7 +56,9 @@ impl Plugin for InputPlugin {
             )
             .add_systems(
                 PreUpdate,
-                (contexts::game_mode, contexts::cursor).in_set(InputSet::Contexts),
+                (contexts::interface, contexts::game_mode, contexts::cursor)
+                    .chain()
+                    .in_set(InputSet::Contexts),
             )
             .add_systems(
                 PreUpdate,

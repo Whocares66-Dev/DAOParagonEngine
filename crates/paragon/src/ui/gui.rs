@@ -1452,6 +1452,8 @@ struct Hook {
     messages: Arc<Mutex<Vec<String>>>,
     /// The interface sounds the movie asked for (`PlayGUISound`).
     sounds: crate::audio::gamesound::InterfaceSounds,
+    /// The movie's context fscommands, for the input's groups (input/contexts.rs).
+    contexts: crate::input::contexts::ContextCommands,
     movie: String,
     /// `dialog_tags` (table 143): DialogTag, MarkupTag, in row order.
     tags: Vec<(String, String)>,
@@ -1781,10 +1783,22 @@ impl Host for Hook {
                 }
                 None
             }
-            // Cursors, contexts and the rest: nothing to do yet.
-            "StopGUISound" | "SetCursor" | "CreateContext" | "PushContext" | "PopContext" | "ActivateContext"
-            | "DeactivateContext" | "BlockGameMessage" | "EnableGameMessage" | "MoveToFront" | "AdvanceFrame"
-            | "SetTimeScale" | "Warning" => None,
+            // The input's groups: the movie's contexts and the messages each lets through (input/contexts.rs).
+            "CreateContext"
+            | "PushContext"
+            | "PopContext"
+            | "ActivateContext"
+            | "DeactivateContext"
+            | "EnableGameMessage"
+            | "BlockGameMessage"
+            | "BlockGameMessagesByDefault" => {
+                if let Some(command) = crate::input::contexts::ContextCommand::parse(name, args) {
+                    self.contexts.send(command);
+                }
+                None
+            }
+            // Cursors and the rest: nothing to do yet.
+            "StopGUISound" | "SetCursor" | "MoveToFront" | "AdvanceFrame" | "SetTimeScale" | "Warning" => None,
             _ => {
                 self.log(format!("fscommand {name} {args}"));
                 None
@@ -1941,6 +1955,7 @@ struct Shares<'w> {
     calls: Res<'w, GuiCalls>,
     messages: Res<'w, Messages>,
     sounds: Res<'w, crate::audio::gamesound::InterfaceSounds>,
+    contexts: Res<'w, crate::input::contexts::ContextCommands>,
     registered: Res<'w, crate::ui::portrait::Registered>,
     world: ResMut<'w, ScriptWorld>,
     paperdoll: Option<Res<'w, crate::ui::paperdoll::FigureTarget>>,
@@ -1970,6 +1985,7 @@ fn drive(
         calls,
         messages,
         sounds,
+        contexts,
         registered,
         mut world,
         paperdoll,
@@ -2180,6 +2196,7 @@ fn drive(
                     calls: calls.0.clone(),
                     messages: messages.0.clone(),
                     sounds: sounds.clone(),
+                    contexts: contexts.clone(),
                     movie: movie.name.clone(),
                     tags: crate::conversation::dialogue::dialog_tags(&index),
                 };
