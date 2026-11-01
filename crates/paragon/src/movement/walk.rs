@@ -303,6 +303,9 @@ pub(crate) fn click_route(
     >,
     mut world: ResMut<crate::scripting::ScriptWorld>,
     taken: Res<crate::ui::hud::ClickTaken>,
+    time: Res<Time<Real>>,
+    // PlayerSteering's last accepted click: its point (+0x40) and tick in ms (+0x50).
+    mut last_click: Local<Option<(Vec2, f64)>>,
 ) {
     let Some(grid) = grid else { return };
     // The act button's release on no object (controls.rs): the ground walked to, the pick's point where the level has
@@ -330,16 +333,34 @@ pub(crate) fn click_route(
     // group move (paragon-script's group_move, 0x006389F0): the player's order (the follow leaves
     // it), the other selected members each to its slot about the point, a move under way
     // retargeted in place; what else they were doing hard-cleared by the new move's add behaviour (a cast cut short;
-    // commands.gda row 20, issue_move). Run or walked as
-    // the party's run/walk toggle (+0x4A8) says.
+    // commands.gda row 20, issue_move).
     if let Ok((at, mut walker, object)) = walkers.single_mut() {
         if let Some(object) = object {
             let w = &mut world.0;
             if w.creature_dead(object.0) {
                 return;
             }
+            // PlayerSteering::MoveToPoint (0x00764020): a click within 1000 ms of the last accepted one and within 0.1 m
+            // of its point on the ground (squared distance under 0.01, 0x00AF7498) is dropped, its point and tick not
+            // kept; else both are kept, and no move is ordered where the creature stands within 0.1 m of the point
+            // (0x00AE7D70, in three dimensions). Two readings agree.
+            let now = time.elapsed_secs_f64() * 1000.0;
+            if let Some((point, tick)) = *last_click
+                && now - tick < 1000.0
+                && point.distance_squared(hit) < 0.01
+            {
+                return;
+            }
+            *last_click = Some((hit, now));
+            let goal = hit.extend(height.unwrap_or(at.translation.z));
+            if at.translation.distance_squared(goal) < 0.1 * 0.1 {
+                return;
+            }
             let ground = |spot: [f32; 3], toward: [f32; 3]| crate::movement::follow::free_toward(&grid.0, spot, toward);
-            let run = w.party_state.run;
+            // The group move is asked with run 1, a literal (0x00764122): a click runs the party whatever the run/walk
+            // toggle (+0x4A8), which only the steering reads (PlayerSteering::ReadInput 0x00763A00). Whether the walk then
+            // runs is the move update's, on a long path only (`runs`, 0x007A9130).
+            let run = true;
             paragon_script::group_move(
                 w,
                 [hit.x, hit.y, height.unwrap_or(at.translation.z)],
