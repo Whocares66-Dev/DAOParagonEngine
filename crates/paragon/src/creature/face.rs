@@ -7,6 +7,12 @@
 //! graph, whose bone targets give each master bone its difference from the reference pose (a turn and a move). The
 //! clock is the voice's position, the frame clock without a sound.
 //!
+//! The end (#353; StopAnimation 0x0084EC40, the player's Update 0x00850FB0): a face that has run its length holds its
+//! last pose; stopping its voice (StopVO 0x00A5D360: the next line's, or the conversation's end) snapshots that pose
+//! ([`FaceFade`]) and eases it to rest linearly over 2 s, w = 1 - 0.5 d (0x00B2B56C = 2.0, 0x00AE70F8 = 0.5).
+//! INFERRED (#169): a skipped line's StopVO resets the face at once (its resetFace, the skip's +0x2C9) where Paragon
+//! fades it; a new face on the same creature ends the fade.
+//!
 //! The output is bones: the node composes rotation = FaceFX x animated and translation = animated + FaceFX
 //! (ObjectNode 0x0055E9D0), so it is written after the body's pose and the look-at (lookat.rs), not blended with them.
 //! The pose is peeled off before the next frame's look-at, then put on again after it, so a bone nothing animates
@@ -59,6 +65,17 @@ pub struct FaceRig {
     bones: Vec<Option<Entity>>,
     applied: HashMap<Entity, Applied>,
 }
+
+/// A stopped face's last pose easing to rest (StopAnimation's snapshot, faded by the player's update).
+#[derive(Component)]
+pub struct FaceFade {
+    face: Face,
+    /// When the voice was stopped, on the frame clock.
+    since: f32,
+}
+
+/// How long a stopped face takes to ease to rest (0x00B2B56C).
+const FADE: f32 = 2.0;
 
 /// A face animation playing on a creature, for the voice of a slot (or none: a cut's).
 #[derive(Component)]
@@ -195,17 +212,26 @@ fn begin(
     rigs: Query<(), With<FaceRig>>,
     playing: Query<(Entity, &FacePlay)>,
 ) {
+    // StopVO: the face's last pose snapshotted to fade (StopAnimation).
+    let now = time.elapsed_secs();
+    let stop = |commands: &mut Commands, e: Entity, p: &FacePlay| {
+        let mut entity = commands.entity(e);
+        entity.remove::<FacePlay>();
+        if let Some(face) = p.face.clone() {
+            entity.insert(FaceFade { face, since: now });
+        }
+    };
     for Hush(slot) in hushes.read() {
         for (e, p) in &playing {
             if p.slot == Some(*slot) {
-                commands.entity(e).remove::<FacePlay>();
+                stop(&mut commands, e, p);
             }
         }
     }
     for s in speaks.read() {
         for (e, p) in &playing {
             if p.slot == Some(s.slot) {
-                commands.entity(e).remove::<FacePlay>();
+                stop(&mut commands, e, p);
             }
         }
         let Some(speaker) = s.speaker else { continue };
@@ -213,6 +239,8 @@ fn begin(
             .iter()
             .find(|(_, o, figure)| o.0 == speaker && rigs.contains(figure.entity()))
         else {
+            let drawn = speakers.iter().any(|(_, o, _)| o.0 == speaker);
+            debug!("face: speaker {speaker} has no face rig (drawn with a figure: {drawn})");
             continue;
         };
         let line = line_of(&s.clip.name);
@@ -222,7 +250,7 @@ fn begin(
         };
         let Some(anim) = set.find(line) else { continue };
         info!("face {line}: {:.1} s", set.anim_end(anim));
-        commands.entity(entity).insert(FacePlay {
+        commands.entity(entity).remove::<FaceFade>().insert(FacePlay {
             end: set.anim_end(anim),
             set,
             anim,
@@ -234,10 +262,12 @@ fn begin(
     }
 }
 
-/// Each face at its time: the voice's position, else the frame clock; ended when the animation is.
+/// Each face at its time: the voice's position, else the frame clock; past its end, its last pose held until its voice
+/// is stopped (`begin`). A fade run out is taken away.
 fn clock(
     mut commands: Commands,
     time: Res<Time>,
+    fades: Query<(Entity, &FaceFade)>,
     voices: Query<(&Speaking, Option<&AudioSink>)>,
     rigs: crate::creature::figure::Figured<&FaceRig>,
     mut playing: Query<(Entity, &mut FacePlay)>,
@@ -248,16 +278,14 @@ fn clock(
             .slot
             .and_then(|slot| voices.iter().find(|(s, _)| s.0 == slot))
             .and_then(|(_, sink)| sink.map(|s| s.position().as_secs_f32()));
-        let t = heard.unwrap_or(time.elapsed_secs() - play.started);
-        // The voice ends a little after the face (the line's timer is the voice's less 0.3 s).
-        // A cut's face ends with its action (cutscene.rs), holding where it ended till then.
-        if t > play.end + 0.5 && play.slot.is_some() {
-            commands.entity(entity).remove::<FacePlay>();
-            continue;
-        }
-        let t = if play.slot.is_some() { t } else { t.min(play.end) };
+        let t = heard.unwrap_or(time.elapsed_secs() - play.started).min(play.end);
         play.at = t;
         play.face = rig.actor.evaluate(&play.set, play.anim, t);
+    }
+    for (entity, fade) in &fades {
+        if time.elapsed_secs() - fade.since >= FADE {
+            commands.entity(entity).remove::<FaceFade>();
+        }
     }
 }
 
@@ -278,13 +306,21 @@ fn restore(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Witho
 
 /// The face put on the bones: rotation = FaceFX x animated, translation = animated + FaceFX.
 fn apply(
+    time: Res<Time>,
     mut rigs: Query<(&FigureOf, &mut FaceRig)>,
     plays: Query<&FacePlay>,
+    fades: Query<&FaceFade>,
     mut bones: Query<&mut Transform, Without<FaceRig>>,
 ) {
     for (of, mut rig) in &mut rigs {
-        let Some(face) = plays.get(of.0).ok().and_then(|play| play.face.as_ref()) else {
-            continue;
+        // A face playing at full weight, else a stopped one's snapshot at w = 1 - 0.5 d.
+        let (face, weight) = match (plays.get(of.0).ok().and_then(|p| p.face.as_ref()), fades.get(of.0)) {
+            (Some(face), _) => (face, 1.0),
+            (None, Ok(fade)) => (
+                &fade.face,
+                (1.0 - (time.elapsed_secs() - fade.since) / FADE).clamp(0.0, 1.0),
+            ),
+            _ => continue,
         };
         let mut applied = Vec::new();
         for (bone, f) in rig.bones.iter().zip(&face.bones) {
@@ -295,8 +331,8 @@ fn apply(
             // take it as they are. The turn in the actor's own axes (`rotation_delta`) turned the head about the
             // wrong axis when tried (Jowan's head swung sideways, its mouth hardly opened).
             let r = f.node_rotation;
-            let turn = Quat::from_xyzw(r[0], r[1], r[2], r[3]).normalize();
-            let out = (base.0 + Vec3::from_array(f.position_delta), turn * base.1);
+            let turn = Quat::IDENTITY.slerp(Quat::from_xyzw(r[0], r[1], r[2], r[3]).normalize(), weight);
+            let out = (base.0 + Vec3::from_array(f.position_delta) * weight, turn * base.1);
             t.translation = out.0;
             t.rotation = out.1;
             applied.push((bone, Applied { base, out }));
