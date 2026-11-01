@@ -8,7 +8,7 @@ use crate::interface::GameMode;
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, ObjectType};
+use crate::world::{EngineData, ObjectType, World};
 use std::sync::Arc;
 
 /// The type byte of an object array.
@@ -215,24 +215,7 @@ impl Functions<'_> {
                 // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only clears
                 // its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib dev/PARTY.md), so it stays
                 // active with its commands.
-                let kept = !active && crate::party::in_party(self.world, o);
-                if let Some(x) = self.world.get_mut(o) {
-                    // SetActive clears a deactivation pending either way (0x00698CD0, dev/PARTY.md).
-                    x.deactivating = false;
-                    if !kept {
-                        x.active = active;
-                    }
-                    if !active && !kept {
-                        x.commands.clear();
-                        x.current = None;
-                    }
-                }
-                // Its ClearAllCommands(1, 1) ends a static command under way too (ClearCurrentCommand 0x0073C730), the
-                // death's ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's. The active
-                // party's member keeps its death, which raises the engine's DEATH too.
-                if !active && !kept {
-                    self.world.dying.retain(|d| d.0 != o);
-                }
+                self.world.set_active(o, active);
             }
             808 => {
                 // GetTeam: the objects of a type (creatures or placeables) with the team.
@@ -836,8 +819,11 @@ impl Functions<'_> {
                 let reward = self.plot(&plot).and_then(|p| p.flag(flag).map(|f| f.reward));
                 m.push(Value::Int(reward.unwrap_or(0)));
             }
-            // Conversations: not played yet.
-            344 => m.push(Value::Int(0)),
+            // DialogIsAmbient (0x0065DC00): the client app's +0x214, which the conversation's last action or condition set.
+            344 => m.push(Value::Int(self.world.conversation_globals.ambient.into())),
+            // GetConversationEntryParameter (0x0065DBD0): the client app's +0x210, the last action's or condition's
+            // ScriptParameter.
+            443 => m.push(Value::Int(self.world.conversation_globals.parameter)),
             // GetPCSpeaker (0x00661870, DAOLib dev/script_commands/dialog.md): the creature the
             // player controls, whatever conversation runs or none; no conversation state is read,
             // so a controlled follower is answered rather than the hero.
@@ -951,6 +937,65 @@ impl Functions<'_> {
     }
 }
 
+impl World {
+    /// `SetActive` of an object at once (CCCreature 0x006B5D90, the body of SetObjectActive without its animation). A
+    /// creature in the active party is not deactivated: it only clears its +0x421 (0x00631830, 0x006B5D9C-0x006B5DC6, DAOLib
+    /// dev/PARTY.md), so it stays active with its commands. A deactivation pending is cleared either way (0x00698CD0), and a
+    /// deactivation's ClearAllCommands(1, 1) ends a static command under way too (ClearCurrentCommand 0x0073C730), the death's
+    /// ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's.
+    pub(crate) fn set_active(&mut self, o: u32, active: bool) {
+        let kept = !active && crate::party::in_party(self, o);
+        if let Some(x) = self.get_mut(o) {
+            x.deactivating = false;
+            if !kept {
+                x.active = active;
+            }
+            if !active && !kept {
+                x.commands.clear();
+                x.current = None;
+            }
+        }
+        if !active && !kept {
+            self.dying.retain(|d| d.0 != o);
+        }
+    }
+
+    /// Dialogue mode entered (BeginConversation 0x006913E0 -> DeactivateHostiles 0x0068F6B0; both branches, forced or not,
+    /// and only with an active conversation, which dialogue mode always has here): the objects of ClientAIMaster's id set
+    /// (app+0xC4; 0x00649BE0 AddObject), in id order, that are creatures, not dead (IsDead 0x006A3660), hostile to the
+    /// party's group (the creature's IsHostile, 0x006B8250: the group matrix alone, no reaction override) and active are
+    /// deactivated (`set_active`, slot 0x140), and each is put on the list (+0x1B8) even where the party exception left it
+    /// active. Inferred (#169): the set is the world's objects (one area is loaded), the party's group is 0, no other
+    /// writer of IsHostile exists, the +0x70 slot 0x6C test is "active", and the list is not emptied at the start
+    /// (0x0068F420's 0x005198D0 call is unsettled; the only clear is `reactivate_hostiles`).
+    pub(crate) fn deactivate_hostiles(&mut self) {
+        let mut ids = self.ids();
+        ids.sort_unstable();
+        for id in ids {
+            let hostile = self.get(id).is_some_and(|o| {
+                o.kind == ObjectType::Creature
+                    && o.active
+                    && !self.creature_dead(id)
+                    && self.hostile(0, o.state.get("group").copied().unwrap_or(0))
+            });
+            if hostile {
+                self.set_active(id, false);
+                self.dialog_deactivated.push(id);
+            }
+        }
+    }
+
+    /// Dialogue mode left (Leave 0x006910D0 -> ReactivateHostiles 0x0068F7A0): every listed object that still exists is
+    /// activated, dead or not, hostile or not, and the list emptied.
+    pub(crate) fn reactivate_hostiles(&mut self) {
+        for id in std::mem::take(&mut self.dialog_deactivated) {
+            if self.get(id).is_some() {
+                self.set_active(id, true);
+            }
+        }
+    }
+}
+
 /// The arguments the object, place and space functions take (script.ldf).
 pub(crate) fn arity(command: u16) -> Option<u8> {
     // A 0 in FIELDS is no function (0 is PrintInteger).
@@ -964,25 +1009,25 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         return Some(2);
     }
     Some(match command {
-        344 | 438 => 0,                                           // DialogIsAmbient, GetPCSpeaker
+        344 | 438 | 443 => 0, // DialogIsAmbient, GetPCSpeaker, GetConversationEntryParameter
         215 | 235 | 656 | 464 | 659 | 186 | 337 | 153 | 626 => 1, // IsDestroyable, ..., ClearAmbientDialogs
-        797 | 799 | 810 | 795 | 853 => 1,                         // GetPlotActionState, ..., GetPlotGUID
-        808 | 468 | 214 | 707 | 276 | 210 | 657 | 161 | 23 => 2,  // GetTeam, ..., SetFacingPosition
-        460 | 658 | 606 | 46 | 39 | 336 | 745 | 796 | 798 => 2,   // SetLocationPosition, ..., SetPlotActionCount
-        381 | 181 | 736 | 11 => 2,                                // GetPlotSummary, ..., GetM2DARows
-        216 => 2,                                                 // SetDestroyable
-        334 => 1,                                                 // GetAOEFlags
-        335 => 2,                                                 // SetAOEFlags
-        456 => 1,                                                 // IsLocationSafe
-        462 | 465 | 47 => 2,                                      // SetLocationArea, ..., CheckLineOfSightVector
-        75 | 78 | 93 => 2,                                        // GetLocalLocation, Player, ItemProperty
-        76 | 79 | 94 => 3,                                        // SetLocalLocation, Player, ItemProperty
-        360 | 22 | 24 | 440 | 737 | 856 | 841 => 3,               // UT_GetNearestObjectByTag, ..., GetHashedM2DAInt
-        140 | 151 => 4,                                           // SetObjectActive, SetPlaceableActionResult
-        445 => 5,                                                 // GetClusterCenter
-        306 => 6,                                                 // CreateObject
-        673 => 7,                                                 // GetObjectsInShape
-        197 => 8,                                                 // FilterObjectsInShape
+        797 | 799 | 810 | 795 | 853 => 1, // GetPlotActionState, ..., GetPlotGUID
+        808 | 468 | 214 | 707 | 276 | 210 | 657 | 161 | 23 => 2, // GetTeam, ..., SetFacingPosition
+        460 | 658 | 606 | 46 | 39 | 336 | 745 | 796 | 798 => 2, // SetLocationPosition, ..., SetPlotActionCount
+        381 | 181 | 736 | 11 => 2, // GetPlotSummary, ..., GetM2DARows
+        216 => 2,             // SetDestroyable
+        334 => 1,             // GetAOEFlags
+        335 => 2,             // SetAOEFlags
+        456 => 1,             // IsLocationSafe
+        462 | 465 | 47 => 2,  // SetLocationArea, ..., CheckLineOfSightVector
+        75 | 78 | 93 => 2,    // GetLocalLocation, Player, ItemProperty
+        76 | 79 | 94 => 3,    // SetLocalLocation, Player, ItemProperty
+        360 | 22 | 24 | 440 | 737 | 856 | 841 => 3, // UT_GetNearestObjectByTag, ..., GetHashedM2DAInt
+        140 | 151 => 4,       // SetObjectActive, SetPlaceableActionResult
+        445 => 5,             // GetClusterCenter
+        306 => 6,             // CreateObject
+        673 => 7,             // GetObjectsInShape
+        197 => 8,             // FilterObjectsInShape
         _ => return None,
     })
 }

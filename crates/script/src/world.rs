@@ -256,6 +256,17 @@ pub const DAY_MS: i64 = 7_200_000;
 /// reads as day 450,381 and 3,296,000 ms.
 const NEW_GAME_TIMER_MS: f64 = (450_381 * DAY_MS + 3_296_000) as f64;
 
+/// The client app's two conversation globals (`CClientExoApp` +0x210 and +0x214). Outside any conversation they hold
+/// whatever the last action or condition left (DAOLib dev/script_commands/dialog.md, DialogIsAmbient).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConversationGlobals {
+    /// +0x210: the action's or condition's ScriptParameter (GetConversationEntryParameter).
+    pub parameter: i32,
+    /// +0x214: an action's conversation's ambient flag (+0x35), a condition's line's ConversationLineAmbient (12207)
+    /// (DialogIsAmbient).
+    pub ambient: bool,
+}
+
 #[derive(Debug)]
 pub struct World {
     objects: HashMap<u32, Object>,
@@ -312,6 +323,12 @@ pub struct World {
     /// text id to a list at +0x2F0 of the player object, IsLineAvailable's 0x007F0C80 refuses one
     /// in it). The host's conversations keep and read them (paragon's dialogue.rs).
     pub lines_spoken: std::collections::HashSet<u32>,
+    /// The client app's conversation globals, which every conversation action and condition sets before its script and
+    /// does not restore (the action 0x007EEDC0 at 0x007EEDF1 and 0x007EEE00; the condition 0x007F0420; DAOLib dev/PLOTS.md):
+    /// what GetConversationEntryParameter (443, 0x0065DBD0) and DialogIsAmbient (344, 0x0065DC00) read.
+    pub conversation_globals: ConversationGlobals,
+    /// The hostiles dialogue mode deactivated (GameModeDialog +0x1B8), to be activated as it is left.
+    dialog_deactivated: Vec<u32>,
     /// The objects a script placed or turned (SetPosition, SetLocation, SetFacing,
     /// SetOrientation, SetFacingPosition, SetFacingObject) since the host last took them, so it
     /// moves what shows them to the script's place and facing instead of reading its own back.
@@ -458,6 +475,8 @@ impl Default for World {
             listeners: Vec::new(),
             conversations: Vec::new(),
             lines_spoken: Default::default(),
+            conversation_globals: Default::default(),
+            dialog_deactivated: Vec::new(),
             placed: Vec::new(),
             cutscene: None,
             cutscene_replacements: Vec::new(),
@@ -1093,6 +1112,14 @@ impl World {
         // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
         // place (DAOLib dev/script_commands/game_modes.md).
         self.interface.previous_game_mode = old;
+        // Dialogue mode's enter deactivates the hostiles (BeginConversation 0x006913E0) and its leave lets them go
+        // (0x006910D0).
+        if old == GameMode::Dialog {
+            self.reactivate_hostiles();
+        }
+        if mode == GameMode::Dialog {
+            self.deactivate_hostiles();
+        }
         // The cutscene mode's enter holds the world (0x005D5540(1), 0x00692B17) and its leave lets it go
         // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.
         self.held = mode == GameMode::Cutscene;

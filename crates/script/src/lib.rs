@@ -137,4 +137,4 @@ pub use world::plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT
 pub use world::properties::{
     health_of, property, property_kind, regenerate, restore_dead, restore_passives, restore_property,
 };
-pub use world::{CHAR_TYPE, DAY_MS, Journal, JournalEntry, Locals, Object, ObjectType, World};
+pub use world::{CHAR_TYPE, ConversationGlobals, DAY_MS, Journal, JournalEntry, Locals, Object, ObjectType, World};

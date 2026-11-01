@@ -186,6 +186,8 @@ struct dl_conversation
     std::vector<std::optional<Line>> lines;
     std::vector<std::uint32_t> starts;
     std::string voiceBank; // ConversationVOBank (12004), in UTF-8
+    core::ConversationEnd end;
+    std::string endPlot, endScript; // its end action's plot and script (12003), in UTF-8
 };
 
 struct dl_walk_patches
@@ -3888,6 +3890,9 @@ extern "C"
             }
             out->starts = out->file->Starts();
             out->voiceBank = Utf8(out->file->VoiceBank());
+            out->end = out->file->End();
+            out->endPlot = Utf8(out->end.plot);
+            out->endScript = Utf8(out->end.script);
             return out.release();
         });
     }
@@ -4003,6 +4008,12 @@ extern "C"
     {
         return child < dl_conversation_child_count(conversation, at) ? conversation->lines[at]->line.children[child]
                                                                         : 0xFFFFFFFF;
+    }
+
+    void dl_conversation_end(const dl_conversation *conversation, dl_plot_check *end)
+    {
+        *end = {conversation->endPlot.c_str(), conversation->end.flag, static_cast<uint8_t>(conversation->end.value ? 1 : 0),
+                conversation->endScript.c_str(), conversation->end.parameter};
     }
 
     const char *dl_conversation_voice_bank(const dl_conversation *conversation)

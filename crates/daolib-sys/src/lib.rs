@@ -549,6 +549,7 @@ pub mod ffi {
         pub fn dl_conversation_child_count(conversation: *const Conversation, at: u32) -> u32;
         pub fn dl_conversation_child(conversation: *const Conversation, at: u32, child: u32) -> u32;
         pub fn dl_conversation_voice_bank(conversation: *const Conversation) -> *const c_char;
+        pub fn dl_conversation_end(conversation: *const Conversation, end: *mut PlotCheck);
         pub fn dl_conversation_start_count(conversation: *const Conversation) -> u32;
         pub fn dl_conversation_start(conversation: *const Conversation, at: u32) -> u32;
         pub fn dl_walk_patches_parse(data: *const u8, len: usize) -> *mut WalkPatches;
@@ -3046,6 +3047,10 @@ pub struct Conversation {
     /// Its voice bank (ConversationVOBank, 12004): a line's voice is `<bank>/VO/<strref>_m` (or
     /// `_f`); empty where it has none.
     pub voice_bank: String,
+    /// Its end action (ConversationEnd, 12003; core's `ConversationFile::End`): the plot's flag set to `test` and the script
+    /// run with `parameter`. Built by `parse` with the engine's defaults where the file lacks it (no plot, no script, flag 0,
+    /// the value true); a `Default` conversation has an empty one.
+    pub end: PlotCheck,
 }
 
 impl Conversation {
@@ -3133,11 +3138,15 @@ impl Conversation {
             .map(|i| unsafe { ffi::dl_conversation_start(raw, i) })
             .collect();
         let voice_bank = text(unsafe { ffi::dl_conversation_voice_bank(raw) });
+        let mut end = empty();
+        unsafe { ffi::dl_conversation_end(raw, &mut end) };
+        let end = check(&end);
         unsafe { ffi::dl_conversation_free(raw) };
         Ok(Self {
             lines,
             starts,
             voice_bank,
+            end,
         })
     }
 }

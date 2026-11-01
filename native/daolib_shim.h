@@ -695,6 +695,9 @@ extern "C"
     // The conversation's voice bank (ConversationVOBank, 12004): the FMOD project and sample bank its
     // lines' voice is in, `<bank>/VO/<strref>_m` (DAOLib dev/PARAGON_AUDIO.md); empty where it has none.
     const char *dl_conversation_voice_bank(const dl_conversation *conversation);
+    // Its end action (ConversationEnd, 12003; core's ConversationFile::End, with the engine's defaults for what the file
+    // lacks): the same five fields as a line's action, `test` the value the flag is set to.
+    void dl_conversation_end(const dl_conversation *conversation, dl_plot_check *end);
     uint32_t dl_conversation_start_count(const dl_conversation *conversation);
     uint32_t dl_conversation_start(const dl_conversation *conversation, uint32_t at);
 

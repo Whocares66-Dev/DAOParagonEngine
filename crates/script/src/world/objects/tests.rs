@@ -1437,3 +1437,58 @@ fn a_location_keeps_the_engine_angle_of_a_script_facing() {
     let got = run(&mut world, area, ops);
     assert_eq!(location_of(&world, &got[0]).facing, 90.0);
 }
+
+/// DialogIsAmbient and GetConversationEntryParameter read the client app's +0x214 and +0x210 (0x0065DC00, 0x0065DBD0),
+/// which the conversation's last action or condition set and left (0x007EEDC0, 0x007F0420).
+#[test]
+fn the_conversation_globals_are_the_last_actions() {
+    use crate::combat::tests::call;
+    use Value::Int as I;
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    assert_eq!(call(&mut world, c, 344, &[]), [I(0)]);
+    assert_eq!(call(&mut world, c, 443, &[]), [I(0)]);
+    world.conversation_globals = crate::world::ConversationGlobals {
+        parameter: 7,
+        ambient: true,
+    };
+    assert_eq!(call(&mut world, c, 344, &[]), [I(1)]);
+    assert_eq!(call(&mut world, c, 443, &[]), [I(7)]);
+}
+
+/// Dialogue mode deactivates the hostiles on entering (0x0068F6B0: creatures, not dead, hostile to the party's group,
+/// active) and activates what it listed on leaving (0x0068F7A0), whether or not it died meanwhile; a party member stays
+/// active.
+#[test]
+fn dialogue_mode_deactivates_and_reactivates_the_hostiles() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let creature = |world: &mut World, tag: &str, group: i32| {
+        let c = world.add(ObjectType::Creature, tag, tag, area, [0.0; 3]);
+        world.get_mut(c).unwrap().state.insert("group", group);
+        world.set_dead_for_test(c, false);
+        c
+    };
+    let hostile = creature(&mut world, "hostile", 1);
+    let dying = creature(&mut world, "dying", 1);
+    let dead = creature(&mut world, "dead", 1);
+    let friend = creature(&mut world, "friend", 2);
+    let ally = creature(&mut world, "ally", 1);
+    world.set_dead_for_test(dead, true);
+    world.get_mut(ally).unwrap().state.insert("follower_state", 1);
+    world.set_game_mode(GameMode::Dialog, true);
+    assert!(!world.get(hostile).unwrap().active);
+    assert!(!world.get(dying).unwrap().active);
+    assert!(world.get(dead).unwrap().active, "a dead one is left alone");
+    assert!(world.get(friend).unwrap().active);
+    assert!(world.get(ally).unwrap().active, "a party member stays active");
+    world.set_dead_for_test(dying, true);
+    world.set_game_mode(GameMode::Explore, true);
+    assert!(world.get(hostile).unwrap().active);
+    assert!(
+        world.get(dying).unwrap().active,
+        "one that died meanwhile is activated all the same"
+    );
+    assert!(world.get(dead).unwrap().active);
+}
