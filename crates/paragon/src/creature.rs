@@ -8,4 +8,5 @@ pub(crate) mod figure;
 pub(crate) mod lean;
 pub(crate) mod lookat;
 pub(crate) mod model_lod;
+pub(crate) mod root_motion;
 pub(crate) mod tilt;

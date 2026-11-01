@@ -58,6 +58,7 @@ extern "C"
     typedef struct dl_gff4 dl_gff4;
     typedef struct dl_grid dl_grid;
     typedef struct dl_clip dl_clip;
+    typedef struct dl_gad dl_gad;
     typedef struct dl_gff3 dl_gff3;
     typedef struct dl_area dl_area;
     typedef struct dl_character dl_character;
@@ -418,6 +419,22 @@ extern "C"
     uint32_t dl_clip_key_count(const dl_clip *clip, uint32_t channel);
     // Writes a channel's keys: key_count times, and key_count values of four floats.
     int dl_clip_keys(const dl_clip *clip, uint32_t channel, float *times, float *values);
+
+    // -- A clip's root motion (.gad, core's gad::GadOf, DAOLib #287): the gob's translation and rotation keyed through
+    // the clip, sampled as the engine samples them (the first key held before its time, the last after; a lerp, and a
+    // slerp the short way, between).
+
+    dl_gad *dl_gad_parse(const uint8_t *data, size_t len);
+    void dl_gad_free(dl_gad *gad);
+    float dl_gad_length(const dl_gad *gad); // seconds
+    int dl_gad_has_gob_anim(const dl_gad *gad); // AnimationHasGobAnim (4008)
+    // The summary (gad::SummaryOf): the last translation key less the first, and the turn from the first rotation key to
+    // the last in degrees (Quaternion::Yaw: +y's heading, toward -x positive).
+    void dl_gad_travel(const dl_gad *gad, float *xyz);
+    float dl_gad_yaw_degrees(const dl_gad *gad);
+    // The gob at a time (seconds): 1 with its translation (x, y, z) or rotation (x, y, z, w), 0 where it has no keys.
+    int dl_gad_position_at(const dl_gad *gad, float time, float *xyz);
+    int dl_gad_orientation_at(const dl_gad *gad, float time, float *xyzw);
 
     // -- A face (FaceFX, core's facefx::, DAOLib #206): a line's animation set (.fxe) and an actor (.fxa: the
     // bones the face moves and the face graph). The engine plays a line's animation on the actor's bones.

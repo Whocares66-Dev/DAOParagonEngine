@@ -23,6 +23,8 @@ pub use sound::{
 };
 mod face;
 pub use face::{Face, FaceActor, FaceBone, FaceSet};
+mod gad;
+pub use gad::Gad;
 mod effect;
 pub use effect::{
     AgeKey, Attachment, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, RemoteMaterial,
@@ -121,6 +123,7 @@ pub mod ffi {
     pub type Gff4 = Opaque;
     pub type Grid = Opaque;
     pub type Clip = Opaque;
+    pub type Gad = Opaque;
     pub type FaceSet = Opaque;
     pub type FaceActor = Opaque;
 
@@ -494,6 +497,15 @@ pub mod ffi {
         pub fn dl_clip_channel_is_rotation(clip: *const Clip, channel: u32) -> i32;
         pub fn dl_clip_key_count(clip: *const Clip, channel: u32) -> u32;
         pub fn dl_clip_keys(clip: *const Clip, channel: u32, times: *mut f32, values: *mut f32) -> i32;
+
+        pub fn dl_gad_parse(data: *const u8, len: usize) -> *mut Gad;
+        pub fn dl_gad_free(gad: *mut Gad);
+        pub fn dl_gad_length(gad: *const Gad) -> f32;
+        pub fn dl_gad_has_gob_anim(gad: *const Gad) -> i32;
+        pub fn dl_gad_travel(gad: *const Gad, xyz: *mut f32);
+        pub fn dl_gad_yaw_degrees(gad: *const Gad) -> f32;
+        pub fn dl_gad_position_at(gad: *const Gad, time: f32, xyz: *mut f32) -> i32;
+        pub fn dl_gad_orientation_at(gad: *const Gad, time: f32, xyzw: *mut f32) -> i32;
 
         pub fn dl_gff3_parse(data: *const u8, len: usize) -> *mut Gff3;
         pub fn dl_gff3_free(gff: *mut Gff3);

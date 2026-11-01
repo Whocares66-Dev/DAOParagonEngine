@@ -18,6 +18,7 @@
 #include "dao/core/Campaign.h"
 #include "dao/core/Character.h"
 #include "dao/core/Clip.h"
+#include "dao/core/Gad.h"
 #include "dao/core/Collision.h"
 #include "dao/core/Conversation.h"
 #include "dao/core/Cutscene.h"
@@ -676,6 +677,12 @@ struct dl_clip
 {
     core::clip::Clip clip;
     std::vector<std::string> nodes, whats;
+};
+
+struct dl_gad
+{
+    core::gad::Gad gad;
+    core::gad::Summary summary;
 };
 
 struct dl_face_set
@@ -2529,6 +2536,70 @@ extern "C"
             times[i] = keys[i].time;
             std::memcpy(values + i * 4, keys[i].value.data(), sizeof(float) * 4);
         }
+        return 1;
+    }
+
+    // -- A clip's root motion (.gad)
+
+    dl_gad *dl_gad_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_gad * {
+            Parsed parsed;
+            if (!parsed.Parse(data, len, "root motion"))
+                return nullptr;
+            auto gad = core::gad::GadOf(*parsed.file);
+            if (!gad)
+            {
+                Fail("not a clip's root motion");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_gad>();
+            out->gad = std::move(*gad);
+            out->summary = core::gad::SummaryOf(out->gad);
+            return out.release();
+        });
+    }
+
+    void dl_gad_free(dl_gad *gad)
+    {
+        delete gad;
+    }
+
+    float dl_gad_length(const dl_gad *gad)
+    {
+        return gad->summary.length;
+    }
+
+    int dl_gad_has_gob_anim(const dl_gad *gad)
+    {
+        return gad->summary.hasGobAnim ? 1 : 0;
+    }
+
+    void dl_gad_travel(const dl_gad *gad, float *xyz)
+    {
+        std::memcpy(xyz, gad->summary.translation.data(), sizeof(float) * 3);
+    }
+
+    float dl_gad_yaw_degrees(const dl_gad *gad)
+    {
+        return gad->summary.yawDegrees;
+    }
+
+    int dl_gad_position_at(const dl_gad *gad, float time, float *xyz)
+    {
+        auto at = core::gad::PositionAt(gad->gad.translation, time);
+        if (!at)
+            return 0;
+        std::memcpy(xyz, at->data(), sizeof(float) * 3);
+        return 1;
+    }
+
+    int dl_gad_orientation_at(const dl_gad *gad, float time, float *xyzw)
+    {
+        auto at = core::gad::OrientationAt(gad->gad.rotation, time);
+        if (!at)
+            return 0;
+        std::memcpy(xyzw, at->data(), sizeof(float) * 4);
         return 1;
     }
 

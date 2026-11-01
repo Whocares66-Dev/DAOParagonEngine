@@ -1098,3 +1098,21 @@ fn a_mesh_shaped_placeable_blocks_the_character_controller() {
         beside.centre
     );
 }
+
+/// A clip's root motion (DAOLib #287): the walk's stop to the pause carries the creature 0.813 m along +y over 1.033 s,
+/// turning nothing; the walk's loop has none.
+#[test]
+fn a_stop_clips_root_motion() {
+    let Some(game) = game() else { return };
+    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let stop = daolib_sys::Gad::parse(&index.read("mh_m.mov_wf_p_lfoot.gad").expect("gad")).expect("parse gad");
+    assert!(stop.has_gob_anim());
+    assert!((stop.length() - 1.033).abs() < 0.01, "{}", stop.length());
+    let travel = stop.travel();
+    assert!(travel[0].abs() < 0.05 && (travel[1] - 0.813).abs() < 0.01, "{travel:?}");
+    assert!(stop.yaw_degrees().abs() < 1.0);
+    let half = stop.position_at(stop.length() / 2.0).expect("a translation key");
+    assert!(half[1] > 0.0 && half[1] < 0.813);
+    let walk = daolib_sys::Gad::parse(&index.read("mh_m.mov_wf.gad").expect("gad")).expect("parse gad");
+    assert!(walk.position_at(0.5).is_none());
+}
