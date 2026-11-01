@@ -659,9 +659,11 @@ impl Playing {
                         camera_from = x.start;
                         camera_id = u32::try_from(x.actor).ok();
                     }
-                    // A frame buffer effect (AFBE) runs from its start to its stop; da_dof's parameters are its
-                    // curves, named (core's EffectParameter), the latest action started the one that holds.
-                    FRAME_BUFFER_EFFECT if x.effect == "da_dof" && t <= x.stop && x.start >= dof_from => {
+                    // A frame buffer effect (AFBE) runs from its start to before its stop: the step updates each action
+                    // at its exact stop, where tLocal = stop - start removes it (0x007D47AF-0x007D47E0, 0x007D8B00).
+                    // da_dof's parameters are its curves, named (core's EffectParameter), the latest action started
+                    // the one that holds.
+                    FRAME_BUFFER_EFFECT if x.effect == "da_dof" && t < x.stop && x.start >= dof_from => {
                         dof_from = x.start;
                         dof = Some(crate::render::dof::Dof::of_parameters(&x.parameters, |curve| {
                             sample(x, curve, at)

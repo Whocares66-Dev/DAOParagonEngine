@@ -231,6 +231,11 @@ struct Active {
     sound: Option<Entity>,
     /// Seconds into the movie; it starts at the first frame.
     clock: f32,
+    /// A cut's movie: the cut it plays for, closed when that cut is gone or replaced.
+    cut: Option<String>,
+    /// A cut's movie: the cut's time when it began. Its clock is then the cut's (the player's external clock, +0x48),
+    /// so it keeps with the cut's voices through slow frames and pauses; any other runs on its own (BinkWait).
+    cut_began: Option<f32>,
     started: bool,
     last_time: f64,
     ended: bool,
@@ -394,8 +399,9 @@ fn play(
         if let Some(e) = &failed {
             warn!("movie {}: {e}", active.request.name);
         }
-        // A cut's movie is closed with its cut.
-        let cut_over = active.request.origin == Origin::Cutscene && cutscenes.playing.is_none();
+        // A cut's movie is closed with its cut, or when another cut takes its place.
+        let cut_over = active.request.origin == Origin::Cutscene
+            && cutscenes.playing.as_ref().map(|p| &p.name) != active.cut.as_ref();
         if skip || cut_over || active.ended || failed.is_some() {
             let why = if skip {
                 "skipped"
@@ -485,6 +491,11 @@ fn play(
                     .id();
             })
             .id();
+        let cut = cutscenes
+            .playing
+            .as_ref()
+            .filter(|_| next.origin == Origin::Cutscene)
+            .map(|p| p.name.clone());
         movies.active = Some(Active {
             request: next,
             info,
@@ -497,6 +508,8 @@ fn play(
             picture,
             sound: None,
             clock: 0.0,
+            cut,
+            cut_began: None,
             started: false,
             last_time: -1.0,
             ended: false,
@@ -531,10 +544,16 @@ fn present(
     mut movies: ResMut<Movies>,
     mut images: ResMut<Assets<Image>>,
     mut sounds: ResMut<Assets<MovieSound>>,
+    cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut nodes: Query<&mut Node>,
 ) {
     let Some(active) = movies.active.as_mut() else { return };
+    let cut_t = cutscenes
+        .playing
+        .as_ref()
+        .filter(|_| active.request.origin == Origin::Cutscene)
+        .map(|p| p.t);
     if active.ahead.is_none()
         && let Ok(f) = active.frames.lock().unwrap().try_recv()
     {
@@ -546,12 +565,15 @@ fn present(
             return;
         }
         active.started = true;
+        active.cut_began = cut_t;
         if let Some(stream) = active.stream.clone()
             && active.info.audio_rate > 0
         {
             let handle = sounds.add(MovieSound(stream));
             active.sound = Some(commands.spawn((AudioPlayer(handle), PlaybackSettings::DESPAWN)).id());
         }
+    } else if let Some((t, began)) = cut_t.zip(active.cut_began) {
+        active.clock = (t - began).max(active.clock);
     } else {
         active.clock += time.delta_secs();
     }
