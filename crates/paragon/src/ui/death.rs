@@ -64,6 +64,10 @@ pub(crate) fn tell(
             t.saves.files.len()
         );
     }
+    // The scene's close empties its hint (GUIDeath::Close 0x0072E250: DeathHint set to an empty TlkString, id -1).
+    if *was && !dead {
+        tree.0.lock().unwrap().death_hint.clear();
+    }
     tree.0.lock().unwrap().captured = world.0.interface.captured_on_death;
     *was = dead;
 }

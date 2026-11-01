@@ -253,7 +253,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::party::open,
                     crate::ui::party::keys,
                     crate::ui::party::hold,
-                    crate::ui::death::tell,
+                    (crate::ui::death::tell, crate::ui::saves::closed),
                     actions,
                     appearance_head,
                     portrait_talk,

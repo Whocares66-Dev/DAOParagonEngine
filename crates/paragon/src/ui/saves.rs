@@ -692,6 +692,19 @@ pub fn into_game(world: &mut World) {
 
 /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the world
 /// they were over: the loot panel's container, the store, the party picker, the Chanter's board.
+/// The save and load screen's close (GUISaveLoad::Close 0x0072DFB0): SaveLoadProxy::SetMode(0), which sets the mode to 0
+/// and the four selections to -1 and empties the save list (0x006CF4E3-0x006CF541). Paragon keeps no selection of its
+/// own (the movie does), so the mode and the list.
+pub(crate) fn closed(tree: Res<crate::ui::gui::SharedTree>, mut was: Local<bool>) {
+    let mut t = tree.0.lock().unwrap();
+    let up = t.up(Screen::SaveLoad);
+    if *was && !up {
+        t.saves.mode = 0;
+        t.saves.files.clear();
+    }
+    *was = up;
+}
+
 fn close_screens(world: &mut World) {
     let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>() else {
         return;
