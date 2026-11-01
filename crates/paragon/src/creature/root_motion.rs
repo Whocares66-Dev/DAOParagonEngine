@@ -117,13 +117,18 @@ pub struct RootMotionEnded {
 #[derive(Resource, Default)]
 struct RanOut(Vec<Entity>);
 
+/// The root motion's frame in `Update`: the movement controller runs before it (its stop or turn begun or cut, its
+/// facing change written), and the creature's place and facing are final after it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RootMotionSet;
+
 pub struct RootMotionPlugin;
 
 impl Plugin for RootMotionPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<RootMotionEnded>()
             .init_resource::<RanOut>()
-            .add_systems(Update, (apply, ended).chain());
+            .add_systems(Update, (apply, ended).chain().in_set(RootMotionSet));
     }
 }
 
