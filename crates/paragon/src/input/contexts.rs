@@ -23,6 +23,8 @@ use std::sync::{Arc, Mutex};
 
 /// A movie's fscommand on the input's groups (DAOLib dev/GUI.md's fscommand table), each with the group's name.
 #[derive(Clone, Debug, PartialEq, Eq)]
+// Sent by the interface's hosts alone (gui.rs).
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub enum ContextCommand {
     /// `CreateContext` (0x0051BF70): the group made.
     Create(String),
@@ -42,6 +44,7 @@ pub enum ContextCommand {
     BlockByDefault(String),
 }
 
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 impl ContextCommand {
     /// The fscommand of this name with its argument (`"<context> <message text>"` for the two messages', the text
     /// keeping its spaces), if it is one of these.
@@ -66,6 +69,7 @@ impl ContextCommand {
 #[derive(Resource, Clone, Default)]
 pub struct ContextCommands(Arc<Mutex<Vec<ContextCommand>>>);
 
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 impl ContextCommands {
     pub fn send(&self, command: ContextCommand) {
         self.0.lock().unwrap().push(command);

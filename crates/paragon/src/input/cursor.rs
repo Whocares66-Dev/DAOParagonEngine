@@ -33,7 +33,7 @@
 //!   "standard". Then, but for "standard", "_pressed" is put on while the act button is held (input 0x49
 //!   `Pre_PerformAction`, bound to button 0xD at 0x006E6A38).
 //!
-//! INFERRED (#169): the device of input 0x32 (`ShowSecondaryInteraction`, bound at 0x006E6B6C) taken as Shift; the
+//! Input 0x32 (`ShowSecondaryInteraction`) is Shift alone (bound at 0x006E6B6C, input/tables.rs). INFERRED (#169): the
 //! party's flags bit 4, the creature's +0xC94 and +0x4F8 taken as clear; 0x0071BEC0 taken as "has the ability" and
 //! 0x007613A0 as "a backpack item of that tag"; the controller's +0x20 == 1 taken as the tactical view and the slot
 //! 0x48 as the middle button's grab being under way (camera.rs); outside the explore and combat modes (a
@@ -272,7 +272,7 @@ fn choose(
     over: Res<crate::ui::hud::PointerOverGui>,
     buttons: Res<crate::input::controls::MouseButtons>,
     mouse: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
+    inputs: Res<crate::input::Inputs>,
     orbit: Res<crate::input::controls::Orbit>,
     camera: Option<Res<crate::input::camera::GameCamera>>,
     dialogs: Query<&crate::scripting::ScriptObject, With<crate::conversation::dialogue::Dialog>>,
@@ -303,7 +303,7 @@ fn choose(
     } else {
         match *under {
             UnderCursor::Object(id) => {
-                let secondary = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+                let secondary = inputs.down(crate::input::NumberedInput::ShowSecondaryInteraction);
                 let dialog = dialogs.iter().any(|o| o.0 == id);
                 let name = object_cursor(w, &install.0, id, secondary, dialog);
                 if name != STANDARD && mouse.pressed(buttons.act) {

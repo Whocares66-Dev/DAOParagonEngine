@@ -2099,7 +2099,10 @@ fn drive(
         .finishing
         .retain(|s| names_have(&movie_names, s.movie()));
     for (i, movie) in movies.0.iter_mut().enumerate() {
-        // A screen being closed is told so first (its `FinishScene`: a level-up sends its end there, an abort its refunds).
+        // A screen being closed is told so first, as `GUISystem::CloseScreen` tells it (0x00511940 → 0x00518CD0,
+        // `_root.FinishSceneFromGame`): the movie's `SceneManager.EndMovie` runs its scene's `FinishScene_<label>`, where
+        // it pops its input contexts (PopContext), then its class's `FinishScene` (a level-up sends its end there, an
+        // abort its refunds).
         {
             let mut t = tree.0.lock().unwrap();
             let top = t.top();
@@ -2108,7 +2111,7 @@ fn drive(
                     t.finished = true;
                     drop(t);
                     if let Some(gui) = movie.gui.as_mut() {
-                        gui.invoke(top.class(), "FinishScene", &[]);
+                        gui.invoke("_root", "FinishSceneFromGame", &[]);
                     }
                 } else if !names_have(&movie_names, top.movie()) {
                     // The screen's movie is not among those played: nothing to tell.
@@ -2116,16 +2119,16 @@ fn drive(
                 }
             }
         }
-        // A screen a mode's leave popped is told so as it goes (its `FinishScene`, as a hide by message tells it): the world
-        // map's sends `WorldMapClosed` there, which ends the travel (0x00700610).
+        // A screen a mode's leave popped is told so as it goes (`_root.FinishSceneFromGame`, as a hide by message tells
+        // it): the world map's `FinishScene` sends `WorldMapClosed`, which ends the travel (0x00700610).
         {
             let mut t = tree.0.lock().unwrap();
             if let Some(at) = t.finishing.iter().position(|s| s.movie() == movie.name) {
-                let screen = t.finishing.remove(at);
+                t.finishing.remove(at);
                 if !screen_open(&movie.name, &t) {
                     drop(t);
                     if let Some(gui) = movie.gui.as_mut() {
-                        gui.invoke(screen.class(), "FinishScene", &[]);
+                        gui.invoke("_root", "FinishSceneFromGame", &[]);
                     }
                 }
             }

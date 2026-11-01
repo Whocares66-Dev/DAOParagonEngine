@@ -193,13 +193,14 @@ impl InputModes {
         self.activate(Slot::Interface, group);
     }
 
-    /// `PopContext` (0x0051FA40): the group taken off the interface's stack where it is (0x0051F550), and the one now on
-    /// top put in the slot, or the slot emptied.
+    /// `PopContext` (0x0051FA40): the stack cut at the group's first place from the bottom (0x0051F550), it and all above
+    /// it gone (0x0051F910), and the one now on top put in the slot, or the slot emptied. One stack for the whole
+    /// interface, by name: a movie's pushes above its own context go with it.
     pub fn pop_context(&mut self, group: GroupId) {
-        let Some(at) = self.contexts.iter().rposition(|g| *g == group) else {
+        let Some(at) = self.contexts.iter().position(|g| *g == group) else {
             return;
         };
-        self.contexts.remove(at);
+        self.contexts.truncate(at);
         match self.contexts.last() {
             Some(top) => self.activate(Slot::Interface, *top),
             None => self.deactivate(Slot::Interface, group),
@@ -300,5 +301,11 @@ mod tests {
         assert_eq!(modes.slot(Slot::Interface), Some(a));
         modes.pop_context(a);
         assert_eq!(modes.slot(Slot::Interface), None);
+        // A pop takes what is above it too; with nothing left, only the popped name is deactivated (0x0051FA40), so a
+        // group pushed above it stays in the slot.
+        modes.push_context(a);
+        modes.push_context(b);
+        modes.pop_context(a);
+        assert_eq!(modes.slot(Slot::Interface), Some(b));
     }
 }

@@ -281,10 +281,11 @@ fn decode(mut video: Video, frames: SyncSender<Frame>, stream: Arc<Stream>, fail
     stream.done.store(true, Ordering::Relaxed);
 }
 
-/// Space or Escape while a movie plays skips it, the key taken from the game. Not a cut's movie: SkipMovieMessage is the
-/// input context of GameModeMovie alone (0x006DC130), and a cut plays its movie in cutscene mode, whose skip is the cut's
+/// `SkipMovieMessage` (Escape or Space) while a movie plays skips it. Not a cut's movie: the message is let through by
+/// the movie mode's group alone (0x006DC130), and a cut plays its movie in cutscene mode, whose skip is the cut's
 /// (cutscene.rs), which stops the movie with it.
-fn keys(mut keys: ResMut<ButtonInput<KeyCode>>, mut movies: ResMut<Movies>) {
+fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Movies>) {
+    let asked = keys.read().any(|m| *m == crate::input::KeyMessage::SkipMovie);
     if movies
         .active
         .as_ref()
@@ -292,10 +293,8 @@ fn keys(mut keys: ResMut<ButtonInput<KeyCode>>, mut movies: ResMut<Movies>) {
     {
         return;
     }
-    if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Escape) {
+    if asked {
         movies.skip = true;
-        keys.clear_just_pressed(KeyCode::Space);
-        keys.clear_just_pressed(KeyCode::Escape);
     }
 }
 

@@ -1028,7 +1028,8 @@ fn asked(
     }
 }
 
-/// T: the nearest creature with a conversation within 4 m of the camera.
+/// T: the nearest creature with a conversation within 4 m of the camera. Paragon's own key for trying conversations,
+/// not the game's.
 fn talk_key(
     keys: Res<ButtonInput<KeyCode>>,
     dialogue: Res<Dialogue>,
@@ -1092,10 +1093,12 @@ fn test_talk(
     }
 }
 
-/// 1 to 9 choose a reply; Space goes on past a line that offers none.
+/// The keys' messages through the conversation mode's group (input.rs; `Input::RegisterActions` 0x006E30D0's fixed
+/// bindings): 1 to 6 `SelectResponseMessage 0..5`, a reply chosen; Escape `SkipDialogMessage`, the line skipped (Space
+/// is the pause's, as in the game).
 fn choose(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    mut keys: MessageReader<crate::input::KeyMessage>,
     mut input: ResMut<DialogueInput>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
@@ -1104,8 +1107,17 @@ fn choose(
     mut dialogue: ResMut<Dialogue>,
     held: Res<RepliesHeld>,
 ) {
+    // This frame's keys, read whatever happens below: a message left unread would be taken a frame late.
+    let (mut skipped, mut response) = (false, None);
+    for m in keys.read() {
+        match *m {
+            crate::input::KeyMessage::SkipDialog => skipped = true,
+            crate::input::KeyMessage::SelectResponse(n) => response = Some(usize::from(n)),
+            _ => {}
+        }
+    }
     let Some(playing) = dialogue.0.as_mut() else { return };
-    // A line's cut holding its replies: nothing is chosen until it lets them go.
+    // A line's cut holding its replies: nothing is chosen until it lets them go (its skip is the cut's, cutscene.rs).
     if held.0 {
         return;
     }
@@ -1117,22 +1129,11 @@ fn choose(
         talks: &talks,
         owner,
     };
-    let digits = [
-        KeyCode::Digit1,
-        KeyCode::Digit2,
-        KeyCode::Digit3,
-        KeyCode::Digit4,
-        KeyCode::Digit5,
-        KeyCode::Digit6,
-        KeyCode::Digit7,
-        KeyCode::Digit8,
-        KeyCode::Digit9,
-    ];
     let now = time.elapsed_secs();
     let given = input.0.take();
     // For a second after a continue taken by itself, neither choices nor skips are taken.
     let deaf = now < playing.deaf_until;
-    let skip = !deaf && (keys.just_pressed(KeyCode::Space) || given == Some(0));
+    let skip = !deaf && (skipped || given == Some(0));
     // The replies come at the line's timer, or at once when it is skipped (the voice playing on
     // until the next line starts).
     if !playing.offered && (now >= playing.offer_at || skip) {
@@ -1148,9 +1149,7 @@ fn choose(
     let chosen = if !playing.offered || deaf {
         None
     } else {
-        digits
-            .iter()
-            .position(|k| keys.just_pressed(*k))
+        response
             .or_else(|| given.filter(|g| *g > 0).map(|g| g - 1))
             .or_else(|| (lone_continue && skip).then_some(0))
     }

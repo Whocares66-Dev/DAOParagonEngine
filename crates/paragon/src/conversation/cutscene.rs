@@ -1407,16 +1407,22 @@ fn prepare(
     }
 }
 
-/// Space or Escape (or the remote control's skip): a script's cutscene to its next skip marker,
-/// else to its end; a line's cut to its next skip marker, else its replies offered at once.
+/// The skip (or the remote control's): a script's cutscene to its next skip marker, else to its end, on
+/// `SkipCutsceneMessage` (Escape, the cutscene mode's); a line's cut to its next skip marker, else its replies offered
+/// at once, on `SkipDialogMessage` (Escape, the conversation mode's), while it holds them.
 fn skip(
-    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut keys: MessageReader<crate::input::KeyMessage>,
     mut input: ResMut<crate::conversation::dialogue::DialogueInput>,
     mut cutscenes: ResMut<Cutscenes>,
     mut sounds: MessageWriter<CutsceneSound>,
     mut movies: ResMut<crate::ui::video::Movies>,
 ) {
     let asked = std::mem::take(&mut cutscenes.skip);
+    let (cut, dialog) = keys.read().fold((false, false), |(c, d), m| match m {
+        crate::input::KeyMessage::SkipCutscene => (true, d),
+        crate::input::KeyMessage::SkipDialog => (c, true),
+        _ => (c, d),
+    });
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
     };
@@ -1424,13 +1430,12 @@ fn skip(
     if line && !playing.holding_replies() {
         return;
     }
-    let pressed = keys.just_pressed(KeyCode::Space) || (!line && keys.just_pressed(KeyCode::Escape));
-    // While a line cut holds its replies a choice given from outside skips, as Space does.
+    let pressed = if line { dialog } else { cut };
+    // While a line cut holds its replies a choice given from outside skips, as the key does.
     let given = line && input.0.take().is_some();
     if !(asked || pressed || given) {
         return;
     }
-    keys.clear_just_pressed(KeyCode::Space);
     if !line {
         movies.skip_cut();
     }

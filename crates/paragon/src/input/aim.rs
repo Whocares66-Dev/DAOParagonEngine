@@ -140,8 +140,6 @@ pub struct Aim {
 pub struct AbilityTargeting {
     pub aim: Option<Aim>,
     generation: u32,
-    /// Escape cancelled the aim this frame, so it does not open the Escape menu too (gui.rs `screen_keys`).
-    pub escape_taken: bool,
 }
 
 impl AbilityTargeting {
@@ -393,18 +391,19 @@ pub fn cancel(targeting: &mut AbilityTargeting, sounds: &crate::audio::gamesound
     }
 }
 
-/// Escape's press cancels (0x006E683D: key 1, DIK_ESCAPE, its press). The targeting contexts bind
-/// `ToggleFullScreenGUIMessage MainMenu` too (0x006E0346, the `ToggleMainMenu` action, Escape by keymap.gda); INFERRED
-/// (#169): that the cancel alone answers Escape while aiming (the dispatch of two bindings of one key is not read).
+/// `CancelAbilityTargetingMessage` cancels: Escape's press (0x006E683D) or the right button's release, whatever is
+/// held. The targeting groups bar `ToggleFullScreenGUIMessage MainMenu` (Escape's too, the `ToggleMainMenu` action's),
+/// so while aiming Escape cancels and opens no menu (input.rs's gate).
 fn escape(
-    keys: Res<ButtonInput<KeyCode>>,
+    mut keys: MessageReader<crate::input::KeyMessage>,
     sounds: Res<crate::audio::gamesound::InterfaceSounds>,
     mut targeting: ResMut<AbilityTargeting>,
 ) {
-    targeting.escape_taken = false;
-    if keys.just_pressed(KeyCode::Escape) && targeting.aiming() {
+    let asked = keys
+        .read()
+        .any(|m| *m == crate::input::KeyMessage::CancelAbilityTargeting);
+    if asked && targeting.aiming() {
         cancel(&mut targeting, &sounds);
-        targeting.escape_taken = true;
     }
 }
 
