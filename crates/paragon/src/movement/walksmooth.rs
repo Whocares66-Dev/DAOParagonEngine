@@ -12,7 +12,7 @@
 //!
 //! [`Smoother::step`] is the driver's choice (0x00A4E1B0) between a leg and a pass on each call. Not ported: the
 //! follower's next waypoint (P+0x88) is fixed at 0, because Paragon plans a whole path before anything follows it
-//! ([`Smoother::is_settled`] says how that ends the passes), and P+0x8C (a large mover near its goal, which turns the passes between legs off), which Paragon does not track.
+//! ([`Smoother::is_settled`] says how that ends the passes), and P+0x8C, the far-goal byte (DAOLib PATHFINDING.md ca9e2e4: set when the goal is more than 29 m from the explore camera's focus; with it set the engine skips the between-leg passes and the corner commit), which is not modelled: Paragon always runs them.
 
 use crate::movement::walkgrid::{Mover, WalkGrid};
 use bevy::prelude::*;
@@ -261,8 +261,8 @@ impl<'a> Smoother<'a> {
         }
     }
 
-    /// 0x00A4C4A0 asks W.30 and W.3C to have reached the last point (or P+0x8C to be set, which Paragon does not
-    /// track). INFERRED, the follower model: Paragon plans a whole path before anything follows it, so the follower's
+    /// 0x00A4C4A0 asks W.30 and W.3C to have reached the last point (or P+0x8C, the far-goal byte, to be set: goal more than 29 m
+    /// from the camera's focus, DAOLib ca9e2e4; not modelled, Paragon always runs the passes). INFERRED, the follower model: Paragon plans a whole path before anything follows it, so the follower's
     /// next waypoint (W.44) stays at 0, and the corner pass cannot get past 0x00A4BA70's `W.3C - W.44 > 5`; the path
     /// is finished when the window is at the end and the corner pass is settled by that test (the same as the engine's
     /// own end once its follower has walked on). Moving the base on as the corner pass settles was measured worse

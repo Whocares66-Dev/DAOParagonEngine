@@ -396,7 +396,7 @@ impl Functions<'_> {
                     let found = safe
                         .then(|| {
                             self.data
-                                .and_then(|d| d.safe_location(p, SAFE_POSITION_REACH, &self.safe_probe(o, true)))
+                                .and_then(|d| d.safe_location(p, SAFE_POSITION_REACH, &self.safe_probe(o)))
                         })
                         .flatten();
                     match found {

@@ -300,7 +300,7 @@ fn push(
     let spaces = crate::combat::attack::per_space(f, mover) + crate::combat::attack::per_space(f, b);
     let spot = add(p, scale(away, spaces));
     let reach = PUSH_REACH * crate::combat::attack::per_space(f, b);
-    let probe_b = f.safe_probe(b, false);
+    let probe_b = f.safe_probe(b);
     let Some(Some(found)) = f.data.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
         return false;
     };
