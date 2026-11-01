@@ -906,6 +906,7 @@ fn refresh_tree(
     }
     tree.area = area_names.1.clone();
     tree.game_mode = w.interface.game_mode;
+    tree.completion = w.interface.completion;
     tree.loading_up = load_screen.up;
     tree.loading_text.clone_from(&load_screen.text);
     tree.loading_outro = load_screen.outro;

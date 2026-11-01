@@ -619,6 +619,9 @@ pub struct Tree {
     pub army: Option<crate::ui::army::ArmyView>,
     /// The death screen's hint (`GUIDeath.DeathHint`) and the party's CapturedOnDeath.
     pub death_hint: String,
+    /// The game's completion, 0 to 100 (script command 844), the character record's `GameCompletionPercentage` (a float
+    /// attribute at GUICharacterRecord +0xC4).
+    pub completion: f32,
     pub captured: bool,
     /// `Party.BackpackSize` and `Party.BackpackMaxSize`.
     pub backpack: (usize, usize),
@@ -1120,7 +1123,7 @@ impl Tree {
                 self.loading_text.clone()
             }),
             "GameMode" if rest == ["CloseSceneCompletely"] => Some("1".into()),
-            "GUICharacterRecord" if rest == ["GameCompletionPercentage"] => Some("0".into()),
+            "GUICharacterRecord" if rest == ["GameCompletionPercentage"] => Some(self.completion.to_string()),
             "SelectedChar" => self.member(self.selected, rest),
             "GameModeController" => match rest {
                 ["CurrentGameMode"] => Some((self.game_mode as i32).to_string()),
