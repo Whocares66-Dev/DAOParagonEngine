@@ -942,6 +942,12 @@ impl World {
     }
 
     pub fn set_game_mode(&mut self, mode: GameMode, force: bool) {
+        // -1 (GM_INVALID) asks for no mode: it goes straight to the base slot's store (0x0064165A), replacing a waiting base
+        // request, and switches nothing (DAOLib dev/script_commands/game_modes.md, 5a934ff).
+        if mode == GameMode::Invalid {
+            self.interface.base_mode = mode;
+            return;
+        }
         // A script's cutscene takes no request while it plays (GameModeCutscene, vftable 0x00B0E76C: slot 10, base mode, and
         // slot 12, interruptible, are the false stub 0x005C5E80; slot 11, finished, 0x006922D0 reads +0xCC, set only when the
         // player's update ends, 0x00691F40; DAOLib dev/CUTSCENES.md "Who takes it"). A stack mode's request (a conversation,

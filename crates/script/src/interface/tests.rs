@@ -577,6 +577,16 @@ fn set_game_mode_drops_a_number_with_no_mode() {
     assert!(world.next_due_to().is_none());
 }
 
+/// SetGameMode(-1) switches nothing and files -1 in the base slot over a waiting base request (0x0064165A).
+#[test]
+fn set_game_mode_invalid_only_fills_the_base_slot() {
+    let mut world = World::default();
+    world.set_game_mode(GameMode::Invalid, false);
+    assert_eq!(world.interface.game_mode, GameMode::Explore);
+    assert_eq!(world.interface.base_mode, GameMode::Invalid);
+    assert!(world.next_due_to().is_none());
+}
+
 fn told(world: &mut World) -> Vec<(i32, GameMode, Vec<GameMode>)> {
     let module = world.module();
     let mut told = Vec::new();
