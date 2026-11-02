@@ -4,7 +4,7 @@
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::EffectLibrary;
 use crate::render::vfx::materials::VfxAssets;
-use crate::render::vfx::playing::{DURATION, VisualEffect, end};
+use crate::render::vfx::playing::{DURATION, VisualEffect, end, spawn_visual};
 use crate::render::vfx::start::{LocationAnchor, spawn_effect};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
@@ -56,7 +56,6 @@ pub(crate) fn selection_rings(
     mut assets: VfxAssets,
     objects: Query<(Entity, &ScriptObject, Option<&Ring>)>,
     rings: Query<&RingOf>,
-    effects: Query<&VisualEffect>,
     roots: Query<Entity, With<LevelRoot>>,
     camera: Option<Res<crate::camera::GameCamera>>,
 ) {
@@ -90,10 +89,8 @@ pub(crate) fn selection_rings(
         if ring.and_then(|r| rings.get(r.0).ok()).map(|r| r.row) == want {
             continue;
         }
-        if let Some(r) = ring
-            && let Ok(effect) = effects.get(r.0)
-        {
-            end(&mut commands, r.0, effect);
+        if let Some(r) = ring {
+            end(&mut commands, r.0);
         }
         let Some(row) = want else { continue };
         let appearance = w.get(object.0).map_or(0, |o| o.appearance);
@@ -115,11 +112,14 @@ pub(crate) fn selection_rings(
         if effect.asset.phases[DURATION].is_some() {
             effect.phase = DURATION;
         }
-        commands.spawn((
-            Name::new(format!("ring {row} on {}", object.0)),
+        spawn_visual(
+            &mut commands,
+            (
+                Name::new(format!("ring {row} on {}", object.0)),
+                RingOf { creature: entity, row },
+            ),
             effect,
-            RingOf { creature: entity, row },
-        ));
+        );
     }
 }
 
@@ -147,8 +147,8 @@ pub(crate) fn aim_ring(
     let wanted = area.mark;
     let same = |p: &(Entity, Entity, i64, u32)| wanted.is_some_and(|m| (m.row, m.generation) == (p.2, p.3));
     if let Some(p) = placed.as_ref().filter(|p| !same(p)).copied() {
-        if let Ok(effect) = effects.get(p.0) {
-            end(&mut commands, p.0, effect);
+        if effects.contains(p.0) {
+            end(&mut commands, p.0);
         } else if let Ok(mut e) = commands.get_entity(p.1) {
             e.try_despawn();
         }
@@ -194,9 +194,7 @@ pub(crate) fn aim_ring(
     if effect.asset.phases[DURATION].is_some() {
         effect.phase = DURATION;
     }
-    let entity = commands
-        .spawn((Name::new(format!("vfx {} aim", mark.row)), effect))
-        .id();
+    let entity = spawn_visual(&mut commands, Name::new(format!("vfx {} aim", mark.row)), effect);
     *placed = Some((entity, anchor, mark.row, mark.generation));
 }
 

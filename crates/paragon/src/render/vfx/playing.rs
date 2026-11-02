@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// (the table at 0x00B23D94: vfxcast 500, vfximpact 502, vfxduration 501, vfxcessation 503).
 pub(crate) const PHASES: [i32; 4] = [500, 502, 501, 503];
 
-const IMPACT: usize = 1;
+pub(crate) const IMPACT: usize = 1;
 
 pub(crate) const DURATION: usize = 2;
 
@@ -84,6 +84,9 @@ pub struct VisualEffect {
     pub(crate) lights: Vec<LightSim>,
     /// The owner's shapes the emitters with an attachment are born on, bound once at the effect's start.
     pub(crate) shapes: Vec<BoundShape>,
+    /// By item: the bone (lower case) whose shapes a crust effect's type-4 emitters are born on, the parent of the owner's hook
+    /// node (0x0054B760; inferred, see `simulate_emitters`).
+    pub(crate) bones: Vec<Option<String>>,
     /// The place an effect at a location is made at (its owner, gone with it): see [`LocationAnchor`].
     pub(crate) anchor: Option<Entity>,
     /// Its remote material's live values: the model's, as its clips' channels 33 to 35 write them (RemoteMaterialTintColor,
@@ -163,20 +166,31 @@ pub(crate) fn stop(commands: &mut Commands, entity: Entity, effect: &mut VisualE
         false
     } else {
         effect.phase = DONE;
-        end(commands, entity, effect);
+        end(commands, entity);
         true
     }
 }
 
-/// Destroys an effect: its nodes, those on the owner's hooks with them, and its drawing.
-pub(crate) fn end(commands: &mut Commands, entity: Entity, effect: &VisualEffect) {
-    for e in effect
+/// An entity an effect owns: its nodes, its root, the entities drawing its emitters and the anchor of one at a location.
+/// They go with the effect (`linked_spawn`), whatever the way it ends.
+#[derive(Component)]
+#[relationship(relationship_target = EffectParts)]
+pub(crate) struct PartOf(pub(crate) Entity);
+
+/// The entities of an effect ([`PartOf`]).
+#[derive(Component)]
+#[relationship_target(relationship = PartOf, linked_spawn)]
+pub(crate) struct EffectParts(Vec<Entity>);
+
+/// Spawns an effect with `extra` on its entity, and makes the entities it already holds its [`PartOf`]. (The emitters'
+/// mesh particles join it as they are made.)
+pub(crate) fn spawn_visual(commands: &mut Commands, extra: impl Bundle, effect: VisualEffect) -> Entity {
+    let parts: Vec<Entity> = effect
         .nodes
         .iter()
         .chain([&effect.root])
         .copied()
         .chain(effect.emitters.iter().map(|e| e.mesh_entity))
-        .chain(effect.emitters.iter().flat_map(|e| e.chunky.iter().map(|c| c.0)))
         .chain(
             effect
                 .emitters
@@ -184,12 +198,33 @@ pub(crate) fn end(commands: &mut Commands, entity: Entity, effect: &VisualEffect
                 .filter_map(|e| e.splat_mesh.as_ref().map(|s| s.0)),
         )
         .chain(effect.anchor)
-        .chain([entity])
-    {
-        if let Ok(mut e) = commands.get_entity(e) {
-            e.try_despawn();
+        .collect();
+    let entity = commands.spawn((effect, extra)).id();
+    for part in parts {
+        commands.entity(part).try_insert(PartOf(entity));
+    }
+    entity
+}
+
+/// Destroys an effect: its parts go with it ([`PartOf`]), the nodes on the owner's hooks among them.
+pub(crate) fn end(commands: &mut Commands, entity: Entity) {
+    if let Ok(mut e) = commands.get_entity(entity) {
+        e.try_despawn();
+    }
+}
+
+/// A burst event's arming (`TriggerEmitterBurst`, 0x00549800: byte +0x410 of the EmitType-1 emitters, every one for an empty
+/// name, else the one named).
+fn arm_bursts(emitters: &mut [EmitterSim], is_burst: impl Fn(usize) -> bool, target: Option<usize>) {
+    for sim in emitters {
+        if is_burst(sim.item) && target.is_none_or(|t| t == sim.item) {
+            sim.armed = true;
         }
     }
+}
+
+fn is_burst(asset: &EffectAsset, item: usize) -> bool {
+    asset.effect.items[item].emitter.as_ref().is_some_and(|e| e.kind == 1)
 }
 
 /// Moves each effect's phase on by the frame's step and puts its clip's values on its nodes and
@@ -205,14 +240,14 @@ pub(crate) fn advance_effects(
     for (entity, mut effect) in &mut effects {
         // The owner gone (destroyed: 0x0079EC20 ends its effects at once).
         if transforms.get(effect.root).is_err() {
-            end(&mut commands, entity, &effect);
+            end(&mut commands, entity);
             continue;
         }
         // The real clock's for a PauseAnimate row (object flag 0x2000, 0x007EA9CA; 0x005502D0), else the game's.
         let step = object_delta(&time, &real, effect.asset.row.pause_animate);
         effect.step = step;
         if effect.phase >= DONE {
-            end(&mut commands, entity, &effect);
+            end(&mut commands, entity);
             continue;
         }
         let asset = effect.asset.clone();
@@ -240,7 +275,7 @@ pub(crate) fn advance_effects(
         }
         let before = effect.time;
         effect.time += step;
-        let mut fired: Vec<usize> = Vec::new();
+        let mut fired: Vec<Option<usize>> = Vec::new();
         if let Some(clip) = &asset.phases[effect.phase]
             && step > 0.0
         {
@@ -270,15 +305,13 @@ pub(crate) fn advance_effects(
                     effect.phase = DURATION;
                 }
                 if effect.phase >= DONE {
-                    end(&mut commands, entity, &effect);
+                    end(&mut commands, entity);
                     continue;
                 }
             }
         }
-        for item in fired {
-            if let Some(e) = effect.emitters.iter_mut().find(|e| e.item == item) {
-                e.armed = true;
-            }
+        for target in fired {
+            arm_bursts(&mut effect.emitters, |item| is_burst(&asset, item), target);
         }
         // The active clips, heaviest last as the tree's list has them: the cessation over the fading duration.
         let mut active: Vec<(&PhaseClip, f32, f32)> = Vec::with_capacity(2);
@@ -418,6 +451,36 @@ mod tests {
         assert!(impact_only(&asset([None, clip(1.0), clip(0.0), None])));
         assert!(!impact_only(&asset([None, clip(1.0), clip(2.0), None])));
         assert!(!impact_only(&asset([None, None, None, None])));
+    }
+
+    /// TriggerEmitterBurst (0x00549800): no text arms every burst emitter, a name only its own, and an emitter that is no
+    /// burst never.
+    #[test]
+    fn a_burst_event_with_no_name_arms_every_burst_emitter() {
+        let emitter = daolib_sys::Emitter {
+            kind: 1,
+            ..Default::default()
+        };
+        let sims = || -> Vec<EmitterSim> {
+            (0..3)
+                .map(|item| {
+                    let mut sim = EmitterSim::bare(&emitter);
+                    sim.item = item;
+                    sim
+                })
+                .collect()
+        };
+        let armed = |sims: &[EmitterSim]| sims.iter().map(|s| s.armed).collect::<Vec<_>>();
+        let burst = |item: usize| item != 2;
+        let mut all = sims();
+        arm_bursts(&mut all, burst, None);
+        assert_eq!(armed(&all), [true, true, false]);
+        let mut one = sims();
+        arm_bursts(&mut one, burst, Some(1));
+        assert_eq!(armed(&one), [false, true, false]);
+        let mut not_a_burst = sims();
+        arm_bursts(&mut not_a_burst, burst, Some(2));
+        assert_eq!(armed(&not_a_burst), [false; 3]);
     }
 
     /// FitDurationToVisual: every branch of 0x0079FA70.

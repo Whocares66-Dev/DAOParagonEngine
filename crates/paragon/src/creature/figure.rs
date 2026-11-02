@@ -318,6 +318,8 @@ mod tests {
         ("PhysicsPart", Home::Part),
         ("Ring", Home::Relationship),
         ("RingOf", Home::Relationship),
+        ("EffectParts", Home::Relationship),
+        ("PartOf", Home::Relationship),
         ("VisualEffect", Home::Own),
         ("TrailRibbon", Home::Own),
         ("CloneOf", Home::Creature),

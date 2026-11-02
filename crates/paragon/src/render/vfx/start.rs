@@ -9,10 +9,11 @@ use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
 use crate::render::vfx::emitter::{EmitterSim, Live};
 use crate::render::vfx::lights::{LightSim, enhanced_light};
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
-use crate::render::vfx::playing::{DURATION, VisualEffect, end, fitted_duration, next_phase, stop};
+use crate::render::vfx::playing::{DURATION, VisualEffect, end, fitted_duration, next_phase, spawn_visual, stop};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -62,6 +63,7 @@ pub struct LocationAnchor;
 pub(crate) struct OwnerParts<'w, 's> {
     parts: Query<'w, 's, &'static PhysicsPart>,
     names: Query<'w, 's, &'static Name>,
+    parents: Query<'w, 's, &'static ChildOf>,
     weapons: crate::creature::figure::Figured<'w, 's, &'static crate::world::level::Weapons>,
 }
 
@@ -114,6 +116,35 @@ fn bind_shapes(
         by_node.extend(own);
     }
     by_node.into_values().flatten().collect()
+}
+
+/// By item, the bone a crust effect's type-4 emitters are born on (0x0054B760): the parent of the owner's hook node that
+/// the emitter's crust hook is paired with (the first of its id, as [`spawn_effect`] pairs it), by its name in lower case.
+fn hook_bones(
+    asset: &EffectAsset,
+    owner_hooks: &[(u8, Entity)],
+    parents: &Query<&ChildOf>,
+    names: &Query<&Name>,
+) -> Vec<Option<String>> {
+    let items = &asset.effect.items;
+    items
+        .iter()
+        .map(|item| {
+            if !asset.row.crust
+                || !item
+                    .emitter
+                    .as_ref()
+                    .is_some_and(|e| e.attachment.is_some_and(|a| a.kind == 4))
+            {
+                return None;
+            }
+            let hook_item = std::iter::successors(Some(item), |i| i.parent.and_then(|p| items.get(p)))
+                .find_map(|i| i.crust_hook)?;
+            let hook = owner_hooks.iter().find(|h| h.0 == hook_item)?.1;
+            let bone = parents.get(hook).ok()?.parent();
+            Some(names.get(bone).ok()?.as_str().to_ascii_lowercase())
+        })
+        .collect()
 }
 
 /// Starts each visual effect the script world keeps on an object drawn, and the instant ones it
@@ -178,7 +209,11 @@ pub(crate) fn start_effects(
         if effect.asset.phases[DURATION].is_some() {
             effect.phase = DURATION;
         }
-        commands.spawn((Name::new(format!("vfx {} on {owner}", room.model)), effect));
+        spawn_visual(
+            &mut commands,
+            Name::new(format!("vfx {} on {owner}", room.model)),
+            effect,
+        );
     }
     for (owner, model) in &models {
         let Some(asset) = library.model_effect(&install.0, &definitions.0, &mut assets, &look, &model.0) else {
@@ -198,7 +233,7 @@ pub(crate) fn start_effects(
         if effect.asset.phases[DURATION].is_some() {
             effect.phase = DURATION;
         }
-        commands.spawn((Name::new(format!("vfx {} on {owner}", model.0)), effect));
+        spawn_visual(&mut commands, Name::new(format!("vfx {} on {owner}", model.0)), effect);
     }
     let mut drawn: HashMap<u32, Entity> = objects.iter().map(|(e, o)| (o.0, e)).collect();
     // A weapon or shield its wielder has equipped is an owner of its own for the effects added to the item
@@ -265,7 +300,7 @@ pub(crate) fn start_effects(
         if !wanted.iter().any(|w| (w.0, w.1) == key) {
             // Its holder deactivated: ended at once (slot +0x8C, above), its cessation not played.
             if world.0.get(key.0).is_some_and(|o| !o.active) {
-                end(&mut commands, entity, &effect);
+                end(&mut commands, entity);
             } else if !effect.stopping {
                 effect.removed = true;
                 stop(&mut commands, entity, &mut effect);
@@ -385,6 +420,7 @@ pub(crate) fn start_effects(
             .any(|i| i.emitter.as_ref().is_some_and(|e| e.attachment.is_some()))
         {
             effect.shapes = bind_shapes(&install.0, owner, is_item, &children, &physics);
+            effect.bones = hook_bones(&effect.asset, &owner_hooks, &physics.parents, &physics.names);
             debug!(
                 "vfx {row} on {object}: {} shapes bound (item {is_item})",
                 effect.shapes.len()
@@ -410,7 +446,7 @@ pub(crate) fn start_effects(
         }
         made.insert((object, id.unwrap_or(0)), (!at_location).then_some(owner));
         debug!("vfx {row} started on {object} (at a location: {at_location})");
-        commands.spawn((Name::new(format!("vfx {row} on {object}")), effect));
+        spawn_visual(&mut commands, Name::new(format!("vfx {row} on {object}")), effect);
     }
 }
 
@@ -558,6 +594,8 @@ pub(crate) fn spawn_effect(
                 Transform::IDENTITY,
                 Visibility::Hidden,
                 NoFrustumCulling,
+                // Its sort centre, moved to its quads each frame (#380); `calculate_bounds` leaves out what is never culled.
+                Aabb::default(),
                 ChildOf(level_root),
             ));
             match material {
@@ -627,6 +665,7 @@ pub(crate) fn spawn_effect(
         emitters,
         step: 0.0,
         shapes: Vec::new(),
+        bones: Vec::new(),
         anchor: None,
         remote: asset_remote,
     };

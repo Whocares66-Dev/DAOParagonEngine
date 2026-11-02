@@ -17,8 +17,10 @@ use crate::render::vfx::emitter::splats::{SplatRecord, draw_splats};
 use crate::render::vfx::emitter::step::step_emitter;
 use crate::render::vfx::materials::VfxMaterial;
 use crate::render::vfx::playing::{MOST_STEP, VisualEffect};
+use crate::render::vfx::start::BoundShape;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::LevelRoot;
+use bevy::camera::primitives::Aabb;
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
@@ -269,7 +271,7 @@ pub(crate) struct EmitterSim {
 #[cfg(test)]
 impl EmitterSim {
     /// An emitter's sim with nothing born from it yet, as the tests begin: no particles, not armed.
-    fn bare(emitter: &Emitter) -> Self {
+    pub(crate) fn bare(emitter: &Emitter) -> Self {
         Self {
             item: 0,
             live: Live::of(emitter),
@@ -295,12 +297,33 @@ impl EmitterSim {
 /// (GraphicsDetailLevel 3, 0x00458EB0): 1000, 80 and 30 m.
 const LOD_DISTANCES: [f32; 3] = [1000.0, 80.0, 30.0];
 
-/// What an emitter's drawing writes.
+/// An object placed with its emitters' motion frames reset (`SetPlaceTeleport`, Object slot 6, 0x00547940: the place, then
+/// `UpdateMotionFrames(1)` on every emitter, so an emitter's previous frame is the new one and no particle is born along the
+/// move; plain `SetPlace` leaves them). Sent for the object a script placed, which the level loader's placed models do at
+/// their first step; that a script's SetPosition places by this and not by `SetPlace` is inferred.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct PlaceTeleport(pub Entity);
+
+/// What an emitter's drawing writes, and what moves it.
 #[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct EmitterDraw<'w> {
+pub(crate) struct EmitterDraw<'w, 's> {
     budget: ResMut<'w, QuadBudget>,
     mesh_materials: ResMut<'w, Assets<DaoVfxMesh>>,
     meshes: ResMut<'w, Assets<Mesh>>,
+    /// The emitters' sort centres (#380).
+    bounds: Query<'w, 's, &'static mut Aabb>,
+    teleports: MessageReader<'w, 's, PlaceTeleport>,
+}
+
+/// An emitter's place and inheritance frame the step before: its own where it has been stepped, else where it now is, and
+/// where it now is again after a teleport (`UpdateMotionFrames(1)`).
+fn motion_frames(
+    previous: Option<(Affine3A, Affine3A)>,
+    now: Affine3A,
+    frame: Affine3A,
+    teleported: bool,
+) -> (Affine3A, Affine3A) {
+    previous.filter(|_| !teleported).unwrap_or((now, frame))
 }
 
 /// Each emitter's step and its quads, after the frame's transforms are propagated: particles in
@@ -308,7 +331,7 @@ pub(crate) struct EmitterDraw<'w> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn simulate_emitters(
     mut commands: Commands,
-    mut effects: Query<&mut VisualEffect>,
+    mut effects: Query<(Entity, &mut VisualEffect)>,
     globals: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
     roots: Query<(Entity, &GlobalTransform), With<LevelRoot>>,
@@ -330,7 +353,10 @@ pub(crate) fn simulate_emitters(
         budget,
         mesh_materials,
         meshes,
+        bounds,
+        teleports,
     } = &mut draw;
+    let teleported: Vec<Entity> = teleports.read().map(|t| t.0).collect();
     budget.next_frame();
     let ground = ground.as_deref();
     // The party's effects stop their births in a cut, but for the cut's own actors (SuspendForCutscene 0x0067C980: slot
@@ -351,9 +377,10 @@ pub(crate) fn simulate_emitters(
         up: eye_affine.transform_vector3(Vec3::Y).normalize_or_zero(),
         right: eye_affine.transform_vector3(Vec3::X).normalize_or_zero(),
     };
-    for mut effect in &mut effects {
+    for (effect_entity, mut effect) in &mut effects {
         let effect = &mut *effect;
         let step = effect.step;
+        let teleported = teleported.contains(&effect.owner);
         let asset = effect.asset.clone();
         let holder = effect
             .key
@@ -361,48 +388,63 @@ pub(crate) fn simulate_emitters(
             .or_else(|| objects.get(effect.owner).ok().map(|o| o.0));
         let emit = !holder.is_some_and(|h| silent.contains(&h));
         // The bound shapes where the owner's nodes are now (the sampler reads PhysX's world getters).
-        let world_shapes: Vec<WorldShape> = effect
-            .shapes
-            .iter()
-            .filter_map(|b| {
-                let at = to_level * globals.get(b.node).ok()?.affine() * b.local;
-                let s = &b.shape;
-                Some(match s.kind {
-                    daolib_sys::ShapeKind::Capsule => WorldShape {
-                        kind: s.kind,
-                        a: at.transform_point3(Vec3::new(0.0, -s.height * 0.5, 0.0)),
-                        b: at.transform_point3(Vec3::new(0.0, s.height * 0.5, 0.0)),
-                        radius: s.radius * at.matrix3.y_axis.length(),
-                        half: Vec3::ZERO,
-                        volume: s.volume,
-                    },
-                    _ => WorldShape {
-                        kind: s.kind,
-                        a: Vec3::from(at.translation),
-                        b: Vec3::from(at.translation),
-                        radius: s.radius * at.matrix3.y_axis.length(),
-                        half: Vec3::from_array(s.dimensions),
-                        volume: s.volume,
-                    },
-                })
+        let world_shape = |b: &BoundShape| -> Option<WorldShape> {
+            let at = to_level * globals.get(b.node).ok()?.affine() * b.local;
+            let s = &b.shape;
+            Some(match s.kind {
+                daolib_sys::ShapeKind::Capsule => WorldShape {
+                    kind: s.kind,
+                    a: at.transform_point3(Vec3::new(0.0, -s.height * 0.5, 0.0)),
+                    b: at.transform_point3(Vec3::new(0.0, s.height * 0.5, 0.0)),
+                    radius: s.radius * at.matrix3.y_axis.length(),
+                    half: Vec3::ZERO,
+                    volume: s.volume,
+                },
+                _ => WorldShape {
+                    kind: s.kind,
+                    a: Vec3::from(at.translation),
+                    b: Vec3::from(at.translation),
+                    radius: s.radius * at.matrix3.y_axis.length(),
+                    half: Vec3::from_array(s.dimensions),
+                    volume: s.volume,
+                },
             })
-            .collect();
+        };
+        let world_shapes: Vec<WorldShape> = effect.shapes.iter().filter_map(world_shape).collect();
         for sim in &mut effect.emitters {
             let item = &asset.effect.items[sim.item];
             let Some(emitter) = item.emitter.as_ref() else { continue };
-            // Type 4 is the shapes of the skeleton parent of the node the owner is attached to (0x00548A70: the owner's
-            // first ObjectAttachDependency's node's parent's physics actor; lib-agent-2's emat4 note): a creature's crust
-            // has no such attach, so nothing binds and the emitters emit at their nodes, which is every type-4 model
-            // (fire_crust, ice_imp, stealth, sylvan_fire, ashwraith, all crusts); a weapon in a gloved hand's wrist capsule
-            // is not ported. Type 1 is the owner's own shapes.
-            if emitter.attachment.is_some_and(|a| a.kind != 4) && emitter.spawn_volume.is_none() {
-                sim.shapes.clone_from(&world_shapes);
-                sim.shares.resize(sim.shapes.len(), 0.0);
+            // Type 1 is the owner's own shapes. Type 4 binds by two routes: an item in hand takes the shapes of the skeleton
+            // parent of the node it is attached to (0x00548A70: the first ObjectAttachDependency's node's parent's physics
+            // actor; lib-agent-2's emat4 note), not ported; a crust effect's takes those of the parent bone of its owner's
+            // hook node (0x0054B760, called from BindEmittersToPhysics 0x0054DD80 before its emitter loop; render-39), so the
+            // fire, ice and stealth crusts are born over the body part's shapes. That the owner's bones carry live actors is
+            // inferred (`bones`, start.rs); a bone with no spawn shape binds nothing and the emitter emits at its node (hooks
+            // 2, 3, 4 and 9's parents; 5, 19, 20, 22 and 23's are unread).
+            if let Some(a) = emitter.attachment.filter(|_| emitter.spawn_volume.is_none()) {
+                if a.kind != 4 {
+                    sim.shapes.clone_from(&world_shapes);
+                    sim.shares.resize(sim.shapes.len(), 0.0);
+                } else if let Some(Some(bone)) = effect.bones.get(sim.item) {
+                    sim.shapes = effect
+                        .shapes
+                        .iter()
+                        .filter(|b| b.shape.node.eq_ignore_ascii_case(bone))
+                        .filter_map(world_shape)
+                        .collect();
+                    sim.shares.resize(sim.shapes.len(), 0.0);
+                }
             }
             let Some(&node) = effect.nodes.get(sim.item) else {
                 continue;
             };
-            let Ok(global) = globals.get(node) else { continue };
+            // A node that is gone (a hook on a part taken off) leaves nothing to draw from: its last quads are hidden.
+            let Ok(global) = globals.get(node) else {
+                if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
+                    v.set_if_neq(Visibility::Hidden);
+                }
+                continue;
+            };
             let now = to_level * global.affine();
             // The inheritance frame: 1 the emitter, 2 its parent, 3 the model's root.
             let frame_entity = match emitter.particle_inheritance {
@@ -453,7 +495,7 @@ pub(crate) fn simulate_emitters(
                     );
                 }
             }
-            let (previous, previous_frame) = sim.previous.unwrap_or((now, frame));
+            let (previous, previous_frame) = motion_frames(sim.previous, now, frame, teleported);
             step_emitter(
                 sim,
                 emitter,
@@ -496,6 +538,7 @@ pub(crate) fn simulate_emitters(
                     effect.opacity * cut,
                     asset.tint.filter(|_| emitter.use_variation_tint),
                     root_entity,
+                    effect_entity,
                     mesh_materials,
                 );
                 continue;
@@ -504,10 +547,19 @@ pub(crate) fn simulate_emitters(
             // distortion's, DistortionVFX.vsh, the only such family of the emitters drawn.
             let tangents = matches!(material, Some(VfxMaterial::Distortion(_)));
             // A cleared emit bit skips the fill, so nothing of the emitter draws (0x00553C69, render's filled byte 0x0055012A).
-            let shown = emit
-                && sim.fade > 0.0
-                && cut > 0.0
-                && fill(sim, emitter, &eye, at, effect.scale, opacity, tangents, budget, meshes);
+            let filled = if emit && sim.fade > 0.0 && cut > 0.0 {
+                fill(sim, emitter, &eye, at, effect.scale, opacity, tangents, budget, meshes)
+            } else {
+                None
+            };
+            let shown = filled.is_some();
+            // The emitter sorts as one, by the centre of its quads (#380); an Aabb set only when it moves, or Bevy extracts
+            // the mesh anew each frame.
+            if let Some(aabb) = filled
+                && let Ok(mut current) = bounds.get_mut(sim.mesh_entity)
+            {
+                current.set_if_neq(aabb);
+            }
             if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
                 let want = if shown {
                     Visibility::Inherited
@@ -556,6 +608,22 @@ pub(crate) fn life_share(p: &Particle) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_teleport_gives_the_emitter_its_new_place_as_the_one_before() {
+        let (old, new) = (
+            Affine3A::from_translation(Vec3::X),
+            Affine3A::from_translation(Vec3::Y * 9.0),
+        );
+        let was = Some((old, old));
+        assert_eq!(
+            motion_frames(was, new, new, false),
+            (old, old),
+            "a plain place leaves the frames"
+        );
+        assert_eq!(motion_frames(was, new, new, true), (new, new));
+        assert_eq!(motion_frames(None, new, new, false), (new, new));
+    }
 
     #[test]
     fn a_cut_silences_the_party_but_its_own_actors_and_a_silent_emitter_keeps_its_burst() {

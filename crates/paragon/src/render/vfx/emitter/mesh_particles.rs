@@ -4,6 +4,7 @@
 use crate::render::material::DaoVfxMesh;
 use crate::render::vfx::emitter::fill::age_map;
 use crate::render::vfx::emitter::{EmitterSim, life_share};
+use crate::render::vfx::playing::PartOf;
 use bevy::camera::visibility::NoFrustumCulling;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
@@ -26,6 +27,7 @@ pub(crate) fn draw_mesh_particles(
     opacity: f32,
     tint: Option<Vec4>,
     root: Entity,
+    effect: Entity,
     materials: &mut Assets<DaoVfxMesh>,
 ) {
     let up = Vec3::from_array(emitter.mesh_up_axis).normalize_or(Vec3::Z);
@@ -41,6 +43,7 @@ pub(crate) fn draw_mesh_particles(
                 Transform::IDENTITY,
                 Visibility::Hidden,
                 ChildOf(root),
+                PartOf(effect),
             ))
             .id();
         for chunk in chunks {

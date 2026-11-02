@@ -1,7 +1,7 @@
 //! The visual effects' sounds (DAOLib dev/AUDIO.md Q9): the sound of each phase an effect enters, played at the effect,
 //! the duration's as one voice that follows it. The effects themselves are render/vfx's.
 
-use crate::render::vfx::playing::{DONE, DURATION, VisualEffect};
+use crate::render::vfx::playing::{CESSATION, DONE, DURATION, IMPACT, VisualEffect};
 use crate::scripting::ScriptWorld;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -54,9 +54,9 @@ pub(crate) fn effect_sounds(
         }
         let row = &effect.asset.row;
         let (path, what) = match effect.phase {
-            1 => (row.sound_impact.trim(), "spell impact"),
-            2 => (row.sound_duration.trim(), "spell duration"),
-            3 => (row.sound_cessation.trim(), "spell cessation"),
+            IMPACT => (row.sound_impact.trim(), "spell impact"),
+            DURATION => (row.sound_duration.trim(), "spell duration"),
+            CESSATION => (row.sound_cessation.trim(), "spell cessation"),
             _ => continue,
         };
         if path.is_empty() {

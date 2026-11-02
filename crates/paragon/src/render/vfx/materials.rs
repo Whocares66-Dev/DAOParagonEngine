@@ -312,7 +312,9 @@ impl EffectLibrary {
 
     /// An effect mesh's material: its material object's pass, drawn where it is VFX.mat's Chunky family
     /// (VFXChunky0.psh) or GeneralGui.mat's reticles (Reticle.psh, ReticleTint.psh). The row's tint is not laid on
-    /// it (whether a mesh node's UseVariationTint takes it, as an emitter's does, is not read).
+    /// it: SetVariationTint (0x00546700) gives a mesh node (kind 1) the tint when the blueprint's byte +0x1AA (slot 10,
+    /// 0x0057CF00) is set, as an emitter's +0x2BC; core does not read that byte for a mesh node yet (its label is open:
+    /// CHARACTERS.md has +0x1AA written from MMHMeshDefaultHidden, 6346, at 0x00595108), so no mesh takes it.
     fn mesh_material(
         &mut self,
         install: &daolib_sys::Index,

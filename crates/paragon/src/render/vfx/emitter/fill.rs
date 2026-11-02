@@ -3,6 +3,7 @@
 
 use crate::render::material::ATTRIBUTE_VFX_FRAME;
 use crate::render::vfx::emitter::{EmitterSim, Particle, is_ribbon, life_share};
+use bevy::camera::primitives::Aabb;
 use bevy::mesh::Indices;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
@@ -125,7 +126,9 @@ fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3) {
 
 /// An emitter's quads (the fill, 0x00550860): each particle's colour and two scales from the age
 /// map times the live multipliers and its size, its axes by the emitter's facing, corners
-/// P -/+ A -/+ B; a ribbon's by its own fill. Returns whether there is anything to draw.
+/// P -/+ A -/+ B; a ribbon's by its own fill. Returns the quads' bounds, or none where there is nothing to draw: the
+/// emitter's place for the transparent sort, which orders emitters farthest first, per emitter (DAOLib EFFECTS.md,
+/// "Sorting"; #380).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fill(
     sim: &EmitterSim,
@@ -137,13 +140,11 @@ pub(crate) fn fill(
     tangents: bool,
     budget: &mut QuadBudget,
     meshes: &mut Assets<Mesh>,
-) -> bool {
+) -> Option<Aabb> {
     if sim.particles.is_empty() {
-        return false;
+        return None;
     }
-    let Some(mut mesh) = meshes.get_mut(&sim.mesh) else {
-        return false;
-    };
+    let mut mesh = meshes.get_mut(&sim.mesh)?;
     let mut quads = if is_ribbon(emitter) {
         ribbon_quads(sim, emitter, eye, emitter_at, opacity)
     } else {
@@ -152,9 +153,7 @@ pub(crate) fn fill(
     // The pool's grant (0x00562570): the first so many particles; a refusal draws nothing this frame. A ribbon's are the
     // 32-byte pool's whatever its material (0x00585234).
     let pool = usize::from(tangents && !is_ribbon(emitter));
-    let Some(granted) = budget.allocate(pool, quads.len() as u32) else {
-        return false;
-    };
+    let granted = budget.allocate(pool, quads.len() as u32)?;
     quads.truncate(granted as usize);
     let n = quads.len();
     let (mut positions, mut uvs, mut frames, mut colours) = (
@@ -177,6 +176,7 @@ pub(crate) fn fill(
         }
         indices.extend([base, base + 1, base + 2, base + 2, base + 3, base]);
     }
+    let bounds = bounds_of(&positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_attribute(ATTRIBUTE_VFX_FRAME, frames);
@@ -184,7 +184,19 @@ pub(crate) fn fill(
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangents);
     mesh.insert_indices(Indices::U32(indices));
-    true
+    bounds
+}
+
+/// The box around some positions, in the mesh's own space (which is the level's): the centre Bevy sorts a transparent
+/// mesh by, since the entity itself sits at the root's origin (`NoFrustumCulling` leaves `calculate_bounds` out).
+fn bounds_of(positions: &[[f32; 3]]) -> Option<Aabb> {
+    let (first, rest) = positions.split_first()?;
+    let first = Vec3::from_array(*first);
+    let (min, max) = rest.iter().fold((first, first), |(min, max), p| {
+        let p = Vec3::from_array(*p);
+        (min.min(p), max.max(p))
+    });
+    Some(Aabb::from_min_max(min, max))
 }
 
 /// A vertex of the engine's 32-byte particle vertex: place, TEXCOORD0 (u, v, frame, alternate),
@@ -324,6 +336,14 @@ fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, emitter_at: Vec3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sort_centre_is_the_middle_of_the_quads() {
+        assert!(bounds_of(&[]).is_none());
+        let aabb = bounds_of(&[[0.0, 2.0, -1.0], [4.0, 0.0, 1.0], [2.0, 1.0, 0.0]]).unwrap();
+        assert_eq!(Vec3::from(aabb.center), Vec3::new(2.0, 1.0, 0.0));
+        assert_eq!(Vec3::from(aabb.half_extents), Vec3::new(2.0, 1.0, 1.0));
+    }
 
     #[test]
     fn the_age_map_is_linear_and_flat_past_its_ends() {

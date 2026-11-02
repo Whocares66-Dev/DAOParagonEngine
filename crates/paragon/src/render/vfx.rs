@@ -54,6 +54,7 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
 pub use asset::EffectLibrary;
+pub use emitter::PlaceTeleport;
 pub(crate) use materials::VfxAssets;
 pub(crate) use playing::object_delta;
 pub use projectile::{Landed, hold_point};
@@ -65,6 +66,7 @@ impl Plugin for VfxPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EffectLibrary>()
             .init_resource::<Lcg>()
+            .add_message::<PlaceTeleport>()
             .add_systems(
                 Update,
                 (

@@ -1427,6 +1427,7 @@ pub(super) fn trace_clips(
 /// put it, and the cut's release (0x007E10A0) can tell a creature a script moved from one it did not.
 pub(super) fn places_to_world(
     mut world: ResMut<ScriptWorld>,
+    mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
     mut creatures: Query<(
         Entity,
         &ScriptObject,
@@ -1471,6 +1472,8 @@ pub(super) fn places_to_world(
     for (entity, object, mut at, walker, acting) in &mut creatures {
         let Some(o) = world.0.get_mut(object.0) else { continue };
         if placed.contains(&object.0) {
+            // Its effects' emitters leave no streak along the move (SetPlaceTeleport 0x00547940).
+            teleports.write(crate::render::vfx::PlaceTeleport(entity));
             at.translation = Vec3::from_array(o.position);
             at.rotation = Quat::from_rotation_z(o.facing.to_radians());
             if let Some(mut walker) = walker {
@@ -1839,7 +1842,9 @@ mod acting_places {
     #[test]
     fn an_acting_creature_keeps_its_own_place() {
         let mut app = App::new();
-        app.init_resource::<ScriptWorld>().add_systems(Update, places_to_world);
+        app.init_resource::<ScriptWorld>()
+            .add_message::<crate::render::vfx::PlaceTeleport>()
+            .add_systems(Update, places_to_world);
         let (acting, walking) = {
             let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
             let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
