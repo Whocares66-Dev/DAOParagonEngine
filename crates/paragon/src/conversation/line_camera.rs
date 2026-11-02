@@ -35,6 +35,11 @@ fn dialogue_shot(at: Vec3, off: Vec3, partner: Vec3, creature: bool) -> (Vec3, V
     (at + off + swung.extend(0.0), -aim.extend(0.06))
 }
 
+/// The party member a line with no cut is shot past, kept undrawn: `show_active` writes every creature's visibility back from
+/// the script world, so a `Visibility` set here alone would not hold.
+#[derive(Component)]
+pub struct ShotHidden;
+
 /// A conversation's line without a cut, as the dialogue camera shows it (0x0068D4B0: lib-agent-2,
 /// 2026-10-18; DAOLib dev/CUTSCENES.md): a close-up of the speaker, snapped every frame (a new speaker a hard cut),
 /// [`dialogue_shot`], its vertical field of view 40 degrees over the aspect; the other party hidden (alpha 0, 0x0068E0C2)
@@ -43,6 +48,7 @@ fn dialogue_shot(at: Vec3, off: Vec3, partner: Vec3, creature: bool) -> (Vec3, V
 /// cast, slot 4). The bones are last frame's: this runs ahead of the frame's propagation.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn dialogue_view(
+    mut commands: Commands,
     world: Res<crate::scripting::ScriptWorld>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
@@ -50,7 +56,6 @@ pub(crate) fn dialogue_view(
         (Entity, &crate::scripting::ScriptObject, &Transform),
         Without<crate::render::render_path::PathCamera>,
     >,
-    mut seen: Query<&mut Visibility>,
     children: Query<&Children>,
     bones: Query<(&Name, &GlobalTransform)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
@@ -79,8 +84,8 @@ pub(crate) fn dialogue_view(
     if let Some(entity) = *hidden
         && shot.is_none_or(|(_, (partner, _))| partner != entity)
     {
-        if let Ok(mut visibility) = seen.get_mut(entity) {
-            *visibility = Visibility::Inherited;
+        if let Ok(mut partner) = commands.get_entity(entity) {
+            partner.remove::<ShotHidden>();
         }
         *hidden = None;
     }
@@ -88,9 +93,7 @@ pub(crate) fn dialogue_view(
         return;
     };
     if *hidden != Some(partner) {
-        if let Ok(mut visibility) = seen.get_mut(partner) {
-            *visibility = Visibility::Hidden;
-        }
+        commands.entity(partner).insert(ShotHidden);
         *hidden = Some(partner);
     }
     let creature = world

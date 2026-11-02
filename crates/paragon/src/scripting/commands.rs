@@ -154,15 +154,18 @@ pub(super) fn stance(
 pub(crate) fn show_active(
     world: Res<ScriptWorld>,
     rooms: Res<crate::world::rooms::RoomVisibility>,
-    mut objects: Query<(&ScriptObject, &mut Visibility)>,
+    mut objects: Query<(
+        &ScriptObject,
+        &mut Visibility,
+        Has<crate::conversation::cutscene::CutHidden>,
+        Has<crate::conversation::line_camera::ShotHidden>,
+    )>,
 ) {
-    if !world.is_changed() && !rooms.is_changed() {
-        return;
-    }
-    for (object, mut visibility) in &mut objects {
+    // Every frame: a cut's ChangeVisibility (CutHidden) comes and goes without the world changing.
+    for (object, mut visibility, cut_hidden, shot_hidden) in &mut objects {
         let active = world.0.get(object.0).map(|o| o.active);
         // An object in a room the party has never seen is not drawn (rooms.rs); its scripts and AI run on.
-        let wanted = if active.unwrap_or(false) && !rooms.hidden.contains(&object.0) {
+        let wanted = if active.unwrap_or(false) && !rooms.hidden.contains(&object.0) && !cut_hidden && !shot_hidden {
             Visibility::Inherited
         } else {
             Visibility::Hidden

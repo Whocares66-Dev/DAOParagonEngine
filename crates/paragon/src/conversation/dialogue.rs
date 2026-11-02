@@ -291,6 +291,23 @@ impl Dialogue {
         })
     }
 
+    /// Whether the conversation's line has a voice playing at `now` (the player's lines speaking, +0xE8, which
+    /// `CutscenePlayer::IsFinished` 0x007CD290 waits on for a PlayUntilVo cut).
+    pub fn voice_speaking(&self, now: f32) -> bool {
+        self.0.as_ref().is_some_and(|p| p.voice_until.is_some_and(|t| now < t))
+    }
+
+    /// Whether the line's reply is a lone one and the offer shows no "(Continue.)": the one `GameModeDialog::Update` takes by
+    /// itself when the line's cut has finished (0x0068DED1: one reply, whose text is empty, and +0x1B4 clear).
+    pub fn continue_by_cut(&mut self, talks: &Talks, shows_continue: bool) {
+        if !shows_continue
+            && self.lone_continue(talks)
+            && let Some(p) = self.0.as_mut()
+        {
+            p.continue_now = true;
+        }
+    }
+
     /// A line cut's voice started, for the line `file` `line`: it ends then. The movie's OnNPCLineFinished comes at that end
     /// (ActionSpeakLine's update, 0x007CFC69), and where the replies have not come by then (the line's timer, RunTime - 0.3 s,
     /// ShowResponses 0x00690B70) the movie never shows the line (Conversation.as, OnNPCLineFinished, HasResponses).
@@ -453,6 +470,10 @@ struct Playing {
     offered: bool,
     /// Choices and skips are not taken until then, a second after a continue taken by itself.
     deaf_until: f32,
+    /// A line cut's finish asked for the lone empty reply to be taken (`Dialogue::continue_by_cut`).
+    continue_now: bool,
+    /// Lines passed over in a row (the conversation's +0x90, 0x007F1EF0): a shown line sets it to 0.
+    passed: u32,
     /// A slideshow's (BeginSlideshow, built forced): no participants, the Slideshow scene; and each line's picture by its
     /// index (`ConversationLineSlideShowTexture`, 12218), which the scene reads as `Conversation.Picture`.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))]
@@ -783,6 +804,8 @@ struct Runner<'a> {
     scripts: &'a mut dyn ConversationScripts,
     talks: &'a Talks,
     owner: u32,
+    /// The conversation's count of lines passed over in a row (+0x90): IsLineAvailable fails from 1000.
+    passed: u32,
 }
 
 impl Runner<'_> {
@@ -793,34 +816,50 @@ impl Runner<'_> {
             scripts: self.scripts,
             talks: self.talks,
             owner,
+            passed: 0,
         }
     }
 
-    /// Whether a line's condition holds: its script's (an int other than 0), then its plot's. The condition's script
-    /// (0x007F0420) first sets the client app's +0x210 to the condition's parameter and +0x214 to the line's own
-    /// ConversationLineAmbient (12207, the field 0x2FAF it reads), whether or not it has a script. That they are set for
-    /// every condition asked, the script's or not, is inferred (#169): IsLineAvailable (0x007F0D30)'s call of 0x007F0420
-    /// is not read, nor that 0x007EF8E0 is the condition's parameter.
-    fn holds(&mut self, l: &ConversationLine) -> bool {
+    /// `IsLineAvailable` (0x007F0D30): the script condition (0x007F0420), the plot condition (0x007EF090), not seen in the
+    /// game for Visibility 2 (0x007F0C80), not used in this conversation for Visibility 1 (0x007F05B0) and fewer than 1000
+    /// lines passed over in a row (+0x90), all evaluated and ANDed with `&`, none skipped: a failed script still has its
+    /// plot condition asked, and its plot script run.
+    fn available(&mut self, once: &HashSet<u32>, i: u32, l: &ConversationLine) -> bool {
+        let script = self.script_holds(l);
+        let plot = self.plot_holds(l);
+        let unseen = visible(self.world, once, i, l);
+        script & plot & unseen & (self.passed < 1000)
+    }
+
+    /// The line's script condition (`RunLineConditionScript` 0x007F0420; the script must run, answer an int and not 0). It
+    /// first sets the client app's +0x210 to the condition's parameter and +0x214 to the line's own ConversationLineAmbient
+    /// (12207), whether or not it has a script (stores at 0x007F0486 and 0x007F04CA). No script is true.
+    fn script_holds(&mut self, l: &ConversationLine) -> bool {
         let check = &l.condition;
         self.world.0.conversation_globals = paragon_script::ConversationGlobals {
             parameter: check.parameter,
             ambient: l.ambient,
         };
-        if !check.script.is_empty() {
-            match self.scripts.run(self.world, &check.script, self.owner) {
-                Ok(Some(answer)) if answer != 0 => {}
-                Ok(_) => return false,
-                Err(e) => {
-                    warn!("conversation condition {}: {e}", check.script);
-                    return false;
-                }
+        if check.script.is_empty() {
+            return true;
+        }
+        match self.scripts.run(self.world, &check.script, self.owner) {
+            Ok(Some(answer)) => answer != 0,
+            Ok(None) => false,
+            Err(e) => {
+                warn!("conversation condition {}: {e}", check.script);
+                false
             }
         }
+    }
+
+    /// The line's plot condition (`PlotConditionHolds` 0x007EF090): no plot is true, else the flag's value (the plot's
+    /// script called, as the engine's GetPlotFlag does) is the test.
+    fn plot_holds(&mut self, l: &ConversationLine) -> bool {
+        let check = &l.condition;
         if check.plot.is_empty() || check.flag < 0 {
             return true;
         }
-        // As the engine reads it, the plot's script called: a defined flag is its answer.
         let set = self.scripts.plot_flag(self.world, &check.plot, check.flag, self.owner);
         set == (check.test != 0)
     }
@@ -890,10 +929,10 @@ fn first_holding(
     player: bool,
     once: &HashSet<u32>,
 ) -> Option<u32> {
-    candidates.iter().copied().find(|&i| {
-        line(c, i).is_some_and(|l| l.player == player && visible(run.world, once, i, l))
-            && line(c, i).is_some_and(|l| run.holds(l))
-    })
+    candidates
+        .iter()
+        .copied()
+        .find(|&i| line(c, i).is_some_and(|l| l.player == player && run.available(once, i, l)))
 }
 
 /// `Conversation::Advance` (0x007F1910) from the NPC line `cur`, by the reply taken or none (−1): the NPC line it plays
@@ -945,8 +984,16 @@ fn advance(
 /// false it passes up. None ends the conversation. A line that made the conversation ambient stops here: it goes on as
 /// a bark (`Playing::ambient`, the caller's to hand over).
 fn arrive(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
+    let going_on = arrive_through(run, playing, npc);
+    playing.passed = run.passed;
+    going_on
+}
+
+/// The loop of `arrive`: PlayLine counts a line passed over (+0x90 + 1, 0x007F1EF0) and a shown one sets the count to 0;
+/// the pass-through ends when IsLineAvailable fails at 1000 in a row, where it used to end at 64.
+fn arrive_through(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
     let mut npc = npc;
-    for _ in 0..64 {
+    loop {
         if !show_line(run, playing, npc) {
             return false;
         }
@@ -958,8 +1005,10 @@ fn arrive(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
             None => return false,
         };
         if !passed_over(run.talks, &l) {
+            run.passed = 0;
             return true;
         }
+        run.passed += 1;
         let worded = playing
             .replies
             .iter()
@@ -974,7 +1023,6 @@ fn arrive(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
             None => return false,
         }
     }
-    false
 }
 
 /// An NPC line made the one shown (PlayLine 0x007F1EF0): its switches at its start, PlayLine's ambient switch, its
@@ -1005,17 +1053,11 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
     run_action(run, &l.action, playing.ambient);
     spoken(run.world, &mut playing.once, npc, &l);
     playing.line = npc;
-    let replies: Vec<u32> = l
+    let mut offered: Vec<u32> = l
         .children
         .iter()
         .copied()
-        .filter(|&i| {
-            line(&playing.conversation, i).is_some_and(|r| r.player && visible(run.world, &playing.once, i, r))
-        })
-        .collect();
-    let mut offered: Vec<u32> = replies
-        .into_iter()
-        .filter(|&i| line(&playing.conversation, i).is_some_and(|r| run.holds(r)))
+        .filter(|&i| line(&playing.conversation, i).is_some_and(|r| r.player && run.available(&playing.once, i, r)))
         .collect();
     // As the engine offers them (lib-agent-2: OfferReplies 0x007F1A40, ShowResponses 0x00690B70):
     // those with text, the empty "continue" only where none has; the first with FastPath moved to
@@ -1100,6 +1142,7 @@ fn start(
             scripts: &mut scripts,
             talks: &talks,
             owner: s.owner,
+            passed: 0,
         };
         let file = s.file.strip_suffix(".dlg").unwrap_or(&s.file);
         let conversation = match install
@@ -1158,6 +1201,8 @@ fn start(
                 offer_at: 0.0,
                 offered: false,
                 deaf_until: 0.0,
+                continue_now: false,
+                passed: 0,
                 voice_until: None,
                 spoken: false,
                 slideshow: s.forced,
@@ -1551,6 +1596,7 @@ fn choose(
         scripts: &mut scripts,
         talks: &talks,
         owner,
+        passed: playing.passed,
     };
     let now = time.elapsed_secs();
     let given = input.0.take();
@@ -1569,6 +1615,10 @@ fn choose(
     let lone_continue = playing.replies.len() == 1
         && line(&playing.conversation, playing.replies[0]).is_some_and(|r| talks.text(r.text).is_empty());
     let by_itself = lone_continue && (voice_done || (skip && playing.voice_until.is_some()));
+    // A line cut that has finished, with a lone empty reply (GameModeDialog::Update 0x0068DED1): taken by itself, whatever
+    // the deaf second, which it then starts (+0x258 = 1.0, 0x0068DF4A).
+    let by_cut = std::mem::take(&mut playing.continue_now);
+    let by_itself = by_itself || by_cut;
     let chosen = if !playing.offered || deaf {
         None
     } else {
@@ -1703,9 +1753,15 @@ fn voice_line(
     } else {
         voice.as_ref().map(|v| now + v.seconds)
     };
-    // The line's timer: the voice's length less 0.3 s, none without a voice.
-    playing.offer_at = voice.as_ref().map_or(now, |v| now + (v.seconds - 0.3).max(0.0));
-    playing.offered = voice.is_none();
+    // The line's timer (ShowLine 0x0068E250): the voice's length, or 1.0 (0x00C01814) for a NoVOIngame line, less 0.3
+    // (0x00C01810), none below 0: 0.7 s for a NoVOIngame line, none for a line with no voice file.
+    let no_vo = line(&playing.conversation, playing.line).is_some_and(|l| l.no_vo_in_game);
+    playing.offer_at = if no_vo {
+        now + (1.0 - 0.3)
+    } else {
+        voice.as_ref().map_or(now, |v| now + (v.seconds - 0.3).max(0.0))
+    };
+    playing.offered = voice.is_none() && !no_vo;
     match voice.filter(|_| !by_cut) {
         Some(clip) => {
             info!("voice {} ({:.1} s)", clip.name, clip.seconds);
@@ -1833,6 +1889,7 @@ fn bark_on(
             scripts: &mut scripts,
             talks: &talks,
             owner,
+            passed: 0,
         };
         if line(&bark.conversation, bark.line).is_some_and(|l| l.revert_animation) {
             rows.write(crate::scripting::performer::PlayRow {
@@ -2085,7 +2142,8 @@ mod tests {
             Ok(self.returns.get(name).copied())
         }
 
-        fn plot_flag(&mut self, _: &mut ScriptWorld, _: &str, _: i32, _: u32) -> bool {
+        fn plot_flag(&mut self, _: &mut ScriptWorld, plot: &str, flag: i32, _: u32) -> bool {
+            self.log.push(format!("get {plot} {flag}"));
             false
         }
 
@@ -2117,6 +2175,7 @@ mod tests {
             scripts: &mut mock,
             talks: &talks,
             owner: 9,
+            passed: 0,
         };
         assert!(run_action(&mut run, &check("s", 5, "p", 3, 0), true));
         assert_eq!(run.world.0.conversation_globals.parameter, 5);
@@ -2152,9 +2211,47 @@ mod tests {
             scripts: &mut mock,
             talks: &talks,
             owner: 4,
+            passed: 0,
         };
         assert!(run_action(&mut run, &end_action(&c), true));
         assert_eq!(mock.log, ["run done owner=4 parameter=7 ambient=true", "set p 2 true"]);
+    }
+
+    /// IsLineAvailable (0x007F0D30): every term is evaluated, none skipped (a failed script still has its plot asked), a
+    /// spoken line's script is run, and 1000 lines passed over in a row fail it.
+    #[test]
+    fn a_spoken_lines_condition_is_still_run() {
+        let mut world = ScriptWorld(paragon_script::World::default());
+        let talks = Talks::default();
+        let mut mock = Mock::default();
+        mock.returns.insert("yes".into(), 1);
+        let mut run = Runner {
+            world: &mut world,
+            scripts: &mut mock,
+            talks: &talks,
+            owner: 3,
+            passed: 0,
+        };
+        let once_only = ConversationLine {
+            visibility: 1,
+            condition: check("yes", 2, "", -1, 1),
+            ..Default::default()
+        };
+        let mut once = HashSet::new();
+        assert!(run.available(&once, 0, &once_only));
+        once.insert(0);
+        assert!(!run.available(&once, 0, &once_only));
+        // A script that fails still has the plot condition asked.
+        let failing = ConversationLine {
+            condition: check("no", 0, "p", 4, 0),
+            ..once_only.clone()
+        };
+        assert!(!run.available(&once, 1, &failing));
+        run.passed = 1000;
+        assert!(!run.available(&HashSet::new(), 2, &once_only));
+        run.passed = 999;
+        assert!(run.available(&HashSet::new(), 2, &once_only));
+        assert_eq!(mock.log[2..4], ["run no owner=3 parameter=0 ambient=false", "get p 4"]);
     }
 
     fn two_replies() -> Conversation {
@@ -2194,6 +2291,7 @@ mod tests {
             scripts: &mut mock,
             talks: &talks,
             owner: 9,
+            passed: 0,
         };
         assert_eq!(advance(&mut run, &c, &mut once, 0, Some(1), false), None);
         assert_eq!(advance(&mut run, &c, &mut once, 0, Some(2), false), Some(3));
@@ -2235,6 +2333,8 @@ mod tests {
             offer_at: 0.0,
             offered: false,
             deaf_until: 0.0,
+            continue_now: false,
+            passed: 0,
             slideshow: false,
             slides: Vec::new(),
             end: end_action(&Conversation::default()),
@@ -2247,6 +2347,7 @@ mod tests {
             scripts: &mut mock,
             talks: &talks,
             owner: 9,
+            passed: 0,
         };
         assert!(show_line(&mut run, &mut playing, 0));
         assert!(

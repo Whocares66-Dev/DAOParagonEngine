@@ -38,7 +38,7 @@
 //!   and pitch, its roll kept). Its CameraFOV (13) over the screen's aspect is the vertical field
 //!   (0x007CDC90).
 //! - A movie (APBM, 42) goes to the video player at its start (video.rs, #94), the cut's clock going on under it; a
-//!   script cutscene's spoken line (23) plays its voice (audio.rs's Cutscene slot; the face is #30, not yet); its subtitle
+//!   script cutscene's spoken line (23) plays its voice (audio.rs's Cutscene slot, its face from creature/face.rs); its subtitle
 //!   shows from its start until the next line or the end, for there is no duration without the
 //!   voice. The clock never waits for a voice.
 //! - A script's cutscene ends at its last frame, or skipped (Space or Escape) to its next skip
@@ -61,8 +61,9 @@
 //!   clears type-2 effects' visuals in the area (0x007F2FF0): nothing to do here, for no type-2 effect exists (effects.gda
 //!   has no row 2, script.ldf no constant).
 //!
-//! Not yet: a stage camera's LookingFrom and LookingAt targets; shakes (20), head tracking, links to another actor, visibility (32), drawn
-//! weapons (41), sounds, faces; effects' models (fxm_, fxa_: #28); the clips' events.
+//! Not yet: a stage camera's LookingFrom and LookingAt targets; shakes (20), links to another actor (27), the lights (33-35),
+//! cloth physics (36), snapping to the walk mesh (38), drawn weapons (41), gore (45), fog (46); a clip's travel (GAD); effects'
+//! models (fxm_, fxa_: #28); the clips' events.
 //!
 //! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line, which
 //! observes `Cutscene.SubtitleText`), not the Cutscene scene (0x05, cutscene.gfx): GameModeCutscene's enter shows scene 4
@@ -113,6 +114,13 @@ const ENTERS_DIALOGUE: i32 = 86;
 /// the party leader's height less 1.75, read once at the cut's start, from wherever it stands then. So over a track, which
 /// sets the place afresh each step, it is that lift once; with no track under it, it climbs each update, as the engine's does.
 const AUTO_ADJUST_HEIGHT: u8 = 43;
+/// ActionChangeVisibility (update 0x007D44C0, Reset 0x007D44D0): every live update `Actor::SetVisible(visible)` (0x007D4220),
+/// field 5680 (core's `visible`); nothing restores it until the action is reset or the cut let go.
+const CHANGE_VISIBILITY: u8 = 32;
+/// ActionOrientationFollowsCurve (update 0x007CFD60): the actor turned to the heading of the velocity its position track
+/// (MoveSpline, 0x007D32F0) last stored, FromYawPitchRoll(ToAngle(v), 0, 0) kept as its base orientation in the stage
+/// (SetOrientationInStage, storeBase 1; DAOLib dev/CUTSCENES.md, "The curve's slope").
+const ORIENTATION_FOLLOWS_CURVE: u8 = 39;
 /// An animation action the follower animation hack took off its actor's list (0x004A62E0 at 0x007E3592), kept in its place
 /// so the others' indices stand: of no type played here.
 const STRIPPED: u8 = u8::MAX;
@@ -478,6 +486,11 @@ pub struct Figure {
 #[derive(Component)]
 pub struct Acting;
 
+/// A creature a cut's ChangeVisibility (32) has hidden: `show_active` leaves it undrawn while this stays, and the cut's
+/// release takes it off (`Action::Reset` 0x007D44D0 restores the actor's own visibility; the destructor 0x007DBAE0 calls it).
+#[derive(Component)]
+pub struct CutHidden;
+
 /// A creature a cutscene let go, its pause and its walker's facing to be given back (`settle`).
 #[derive(Component)]
 struct Released;
@@ -501,6 +514,82 @@ fn quat(q: [f32; 4]) -> Quat {
     }
 }
 
+/// A curve's slope at a time (`Curve::SlopeAt` 0x007D2760): 0 under two vertices; the time clamped to the curve's span; the
+/// segment the first whose end is not before it; 0 where the segment is no longer than 1e-6 s or its transition is a step
+/// (2) or unknown. Linear: the rise over the span. Bezier: dV/ds of the segment's value curve at the s where its time
+/// curve reaches the time (0x007CCDF0), divided by the span, not by dT/ds (so true only for evenly spaced controls). It
+/// belongs beside core's `ValueAt` (a core `SlopeAt` through the shim is asked for); until then it is here.
+pub fn slope_at(curve: &daolib_sys::CutsceneCurve, time: f32) -> f32 {
+    let v = &curve.vertices;
+    if v.len() < 2 {
+        return 0.0;
+    }
+    let t = time.clamp(v[0].time, v[v.len() - 1].time);
+    let Some(k) = (0..v.len() - 1).find(|&k| v[k + 1].time >= t) else {
+        return 0.0;
+    };
+    let (a, b) = (&v[k], &v[k + 1]);
+    let span = b.time - a.time;
+    if span <= 1e-6 {
+        return 0.0;
+    }
+    match a.transition {
+        1 => (b.value - a.value) / span,
+        0 => {
+            // The time curve through the segment's four times, monotone for controls between the ends.
+            let x = |s: f32| {
+                let u = 1.0 - s;
+                u * u * u * a.time
+                    + 3.0 * u * u * s * a.control1[0]
+                    + 3.0 * u * s * s * a.control2[0]
+                    + s * s * s * b.time
+            };
+            // 0x007CCDF0: bisection on [0, 1], at most 20 steps, until |x(s) - t| <= 1e-5.
+            let (mut lo, mut hi) = (0.0f32, 1.0f32);
+            let mut s = 0.5;
+            for _ in 0..20 {
+                s = 0.5 * (lo + hi);
+                let off = x(s) - t;
+                if off.abs() <= 1e-5 {
+                    break;
+                }
+                if off < 0.0 {
+                    lo = s;
+                } else {
+                    hi = s;
+                }
+            }
+            let dv = a.value * (-3.0 + 6.0 * s - 3.0 * s * s)
+                + a.control1[1] * (3.0 - 12.0 * s + 9.0 * s * s)
+                + a.control2[1] * (6.0 * s - 9.0 * s * s)
+                + b.value * 3.0 * s * s;
+            dv / span
+        }
+        _ => 0.0,
+    }
+}
+
+/// The velocity a position track (MoveSpline) stores on its actor (0x007D32F0, actor +0x70): its three curves' slopes at
+/// the cut's time, the track last updated at its stop once it has stopped.
+fn track_velocity(track: &CutsceneAction, time: f32) -> Vec3 {
+    let at = time.min(track.stop);
+    let slope = |i: usize| track.curves.get(i).map_or(0.0, |c| slope_at(c, at));
+    Vec3::new(slope(0), slope(1), slope(2))
+}
+
+/// An orientation-follows-curve action's turn for an actor at a time: the engine's `Vector::ToAngle` (0x004EE570, degrees,
+/// 0 along +y, counter-clockwise) of the actor's latest begun position track's velocity, in the stage's frame. With no
+/// position track begun the velocity is the zero its constructor left (inferred, #169: ToAngle of zero is 0 here).
+pub fn follow_curve_turn(actor: &CutsceneActor, time: f32, stage: (Vec3, Quat)) -> Quat {
+    let velocity = actor
+        .actions
+        .iter()
+        .filter(|x| x.kind_type == POSITION && x.start - NEAR <= time)
+        .max_by(|a, b| a.start.total_cmp(&b.start))
+        .map_or(Vec3::ZERO, |track| track_velocity(track, time));
+    stage.1 * euler((-velocity.x).atan2(velocity.y).to_degrees(), 0.0, 0.0)
+}
+
 /// Where a position track puts its actor at a time (0x007D0660).
 pub fn position_at(actor: &CutsceneActor, track: &CutsceneAction, time: f32, stage: (Vec3, Quat)) -> Vec3 {
     let c = Vec3::new(sample(track, 0, time), sample(track, 1, time), sample(track, 2, time));
@@ -522,7 +611,6 @@ pub fn orientation_at(actor: &CutsceneActor, track: &CutsceneAction, time: f32, 
     stage.1 * quat(actor.origin_orientation) * e
 }
 
-/// Whether an action is live at a time: within 1e-4 s of its interval.
 /// A cut's head tracking live for an actor (ACHT; DAOLib dev/CUTSCENES.md, "ActionHeadtracking"): its start and the look-at
 /// multiplier it sets on its first frame (5621). Its realign flags (5628, 5629) change only the look-at's offset (+0x110,
 /// 0x007D0850), taken as no turn (lookat.rs).
@@ -532,6 +620,7 @@ pub struct Headtrack {
     pub speed: f32,
 }
 
+/// Whether an action is live at a time: within 1e-4 s of its interval.
 fn live(action: &CutsceneAction, t: f32) -> bool {
     action.start - NEAR <= t && t <= action.stop + NEAR
 }
@@ -600,6 +689,18 @@ impl Playing {
             extras: CutExtras::default(),
             auto_lift: None,
         }
+    }
+
+    /// Whether an actor is hidden as of the time shown: the value the latest begun ChangeVisibility set (it is set on every
+    /// live update, so a stopped one keeps its last). Its crust case (another actor's +0x508 = this actor's id: the object's
+    /// show or hide alone) is not done: core does not read field 5640 (inferred, #169).
+    fn hidden(&self, actor: usize) -> bool {
+        self.cut.actors[actor]
+            .actions
+            .iter()
+            .filter(|x| x.kind_type == CHANGE_VISIBILITY && x.start - NEAR <= self.t)
+            .max_by(|a, b| a.start.total_cmp(&b.start))
+            .is_some_and(|x| !x.visible)
     }
 
     /// The objects it has bound (the player's records +0xF0).
@@ -758,9 +859,32 @@ impl Playing {
         (places, camera)
     }
 
-    /// Whether a line cut's replies are still held: before its timer, its run time less 0.3 s.
+    /// A line cut's timer (ShowLine 0x0068E250, at 0x0068E4B4): its run time, or 1.0 (0x00C01814) where it waits on its voice
+    /// (PlayUntilVo) and the line is NoVOIngame, less 0.3 (0x00C01810), none below 0.
+    fn timer(&self) -> f32 {
+        let run = if self.cut.play_until_vo && self.no_voice {
+            1.0
+        } else {
+            self.cut.run_time
+        };
+        (run - LINE_EARLY).max(0.0)
+    }
+
+    /// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's NoVOIngame and
+    /// ShowResponses clears for a cut that does not wait on its voice).
+    fn shows_continue(&self) -> bool {
+        self.no_voice && self.cut.play_until_vo
+    }
+
+    /// Whether a line cut's replies are still held: before its timer.
     pub fn holding_replies(&self) -> bool {
-        self.line.is_some() && !self.replies_offered && !self.ended && self.t < self.cut.run_time - LINE_EARLY
+        self.line.is_some() && !self.replies_offered && !self.ended && self.t < self.timer()
+    }
+
+    /// `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes (+0x11C), with no
+    /// line still speaking (+0xE8).
+    fn finished(&self, speaking: bool) -> bool {
+        self.ended && !(self.cut.play_until_vo && speaking)
     }
 
     /// The clock moved on by a frame's seconds (the first two updates by none), and the state as of
@@ -828,6 +952,8 @@ impl Playing {
                         acted.roll = sample(x, 2, at);
                     }
                     CAMERA_FOV => acted.fov = Some(sample(x, 0, at)),
+                    // Once per step, over what the tracks left, and kept after its stop (storeBase 1).
+                    ORIENTATION_FOLLOWS_CURVE => acted.orientation = Some(follow_curve_turn(actor, at, self.stage)),
                     // A stage place (category 10, after the tracks; 0x007DC720): the .stg's place
                     // of the action's tag, at S.p + R(S.q)·place.pos snapped to the ground
                     // (0x007DA4F0; GroundHeight here, inferred the same), facing S.q ⊗ place.ori,
@@ -1341,7 +1467,7 @@ fn release(commands: &mut Commands, playing: Playing, world: &mut ScriptWorld) {
             None
         };
         let mut e = commands.entity(entity);
-        e.try_remove::<Acting>().try_insert(Released);
+        e.try_remove::<Acting>().try_remove::<CutHidden>().try_insert(Released);
         if let Some(mut back) = back {
             // Put on the ground as a run-time SetPosition puts a creature (its snap 0x006B1790, for a
             // move over 0.05 m outside loading: GroundHeight with both rays; lib-agent-2, #72). That
@@ -1571,28 +1697,28 @@ fn follow_dialogue(
     }
 }
 
-/// The conversation's replies held while a line's cut holds them; a lone empty continue taken by
-/// itself once the cut has finished (0x0068DED1; finished is ended, there being no voices yet).
+/// The conversation's replies held while a line's cut holds them; a lone empty continue taken by itself once the cut is
+/// finished (`CutscenePlayer::IsFinished` 0x007CD290: ended, and for a PlayUntilVo cut with no line still speaking), when no
+/// "(Continue.)" is shown (0x0068DED1).
 fn hold_replies(
+    time: Res<Time>,
     mut cutscenes: ResMut<Cutscenes>,
     mut held: ResMut<crate::conversation::dialogue::RepliesHeld>,
-    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    mut dialogue: ResMut<crate::conversation::dialogue::Dialogue>,
     talks: Res<crate::conversation::dialogue::Talks>,
-    mut input: ResMut<crate::conversation::dialogue::DialogueInput>,
 ) {
     let hold = cutscenes.playing.as_ref().is_some_and(Playing::holding_replies);
     if held.0 != hold {
         held.0 = hold;
     }
+    let speaking = dialogue.voice_speaking(time.elapsed_secs());
     if let Some(playing) = cutscenes.playing.as_mut()
         && playing.line.is_some()
-        && playing.ended
+        && playing.finished(speaking)
         && !playing.continued
     {
         playing.continued = true;
-        if dialogue.lone_continue(&talks) {
-            input.0 = Some(1);
-        }
+        dialogue.continue_by_cut(&talks, playing.shows_continue());
     }
 }
 
@@ -1935,6 +2061,27 @@ fn advance(
         let Ok((mut at, player)) = actors.get_mut(entity) else {
             continue;
         };
+        if playing.cut.actors[i]
+            .actions
+            .iter()
+            .any(|x| x.kind_type == CHANGE_VISIBILITY)
+        {
+            let hidden = playing.hidden(i);
+            let mut e = commands.entity(entity);
+            if hidden {
+                e.try_insert(CutHidden);
+            } else {
+                e.try_remove::<CutHidden>();
+            }
+            // A figure has no script object for `show_active` to draw it by.
+            if acted.figure {
+                e.try_insert(if hidden {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                });
+            }
+        }
         if let Some(p) = acted.position {
             at.translation = p;
         }
@@ -2454,6 +2601,102 @@ mod tests {
             vertices: vec![vertex(0.0, 0.0, 9), vertex(1.0, 1.0, 1)],
         };
         assert_eq!(odd.value_at(0.5), -1.0);
+    }
+
+    /// ChangeVisibility (0x007D44C0): the latest begun action's value stands, after its stop too.
+    #[test]
+    fn an_actor_is_as_visible_as_its_latest_change() {
+        let change = |start: f32, stop: f32, visible: bool| CutsceneAction {
+            kind_type: CHANGE_VISIBILITY,
+            start,
+            stop,
+            visible,
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: 10.0,
+            actors: vec![CutsceneActor {
+                actions: vec![change(1.0, 2.0, false), change(5.0, 6.0, true)],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        for (t, hidden) in [(0.5, false), (1.5, true), (4.0, true), (5.5, false), (9.0, false)] {
+            playing.t = t;
+            assert_eq!(playing.hidden(0), hidden, "at {t}");
+        }
+    }
+
+    /// ShowLine's timer (0x0068E250) and IsFinished (0x007CD290) for a line's cut.
+    #[test]
+    fn a_line_cuts_timer_and_finish() {
+        let cut = |play_until_vo| Cutscene {
+            run_time: 5.0,
+            play_until_vo,
+            ..Default::default()
+        };
+        let line = || Some(("c".to_owned(), 1));
+        let mut waits = Playing::new("t".into(), cut(true), (Vec3::ZERO, Quat::IDENTITY), line());
+        assert!((waits.timer() - 4.7).abs() < 1e-6);
+        assert!(!waits.shows_continue());
+        // PlayUntilVo with a NoVOIngame line: 1.0 less 0.3, and the "(Continue.)" shown.
+        waits.no_voice = true;
+        assert!((waits.timer() - 0.7).abs() < 1e-6);
+        assert!(waits.shows_continue());
+        // Not waiting on its voice: the run time, whatever the line.
+        let mut runs_on = Playing::new("t".into(), cut(false), (Vec3::ZERO, Quat::IDENTITY), line());
+        runs_on.no_voice = true;
+        assert!((runs_on.timer() - 4.7).abs() < 1e-6);
+        assert!(!runs_on.shows_continue());
+        // Finished: ended, and a PlayUntilVo cut also with no line speaking.
+        assert!(!waits.finished(false));
+        waits.ended = true;
+        assert!(waits.finished(false));
+        assert!(!waits.finished(true));
+        runs_on.ended = true;
+        assert!(runs_on.finished(true));
+    }
+
+    /// `Curve::SlopeAt` (0x007D2760) and OrientationFollowsCurve (0x007CFD60): the heading of a track's velocity, kept
+    /// after the action's stop.
+    #[test]
+    fn an_actor_follows_its_track_heading() {
+        let mut bezier = vertex(0.0, 0.0, 0);
+        bezier.control1 = [1.0, 10.0];
+        bezier.control2 = [2.0, 20.0];
+        let curve = |vertices: Vec<CurveVertex>| CutsceneCurve { base: 0.0, vertices };
+        // Under two vertices: none. Linear: rise over span. Step and clamped ends: the first segment's, the last's.
+        assert_eq!(slope_at(&curve(vec![vertex(0.0, 5.0, 1)]), 0.5), 0.0);
+        let linear = curve(vec![vertex(0.0, 0.0, 1), vertex(2.0, 8.0, 2), vertex(4.0, 8.0, 1)]);
+        assert!((slope_at(&linear, 1.0) - 4.0).abs() < 1e-5);
+        assert_eq!(slope_at(&linear, 3.0), 0.0);
+        assert!((slope_at(&linear, -5.0) - 4.0).abs() < 1e-5);
+        // A Bezier on the straight line of slope 10 has it throughout.
+        let line = curve(vec![bezier, vertex(3.0, 30.0, 1)]);
+        assert!((slope_at(&line, 1.5) - 10.0).abs() < 1e-2);
+        // A track going along +x turns its actor to -90 degrees (0 along +y, counter-clockwise), on the stage's frame.
+        let track = |stop: f32| CutsceneAction {
+            kind_type: POSITION,
+            stop,
+            curves: vec![
+                curve(vec![vertex(0.0, 0.0, 1), vertex(10.0, 10.0, 1)]),
+                curve(vec![]),
+                curve(vec![]),
+            ],
+            ..Default::default()
+        };
+        let actor = CutsceneActor {
+            actions: vec![track(4.0)],
+            origin_orientation: [0.0, 0.0, 0.0, 1.0],
+            ..Default::default()
+        };
+        let stage = (Vec3::ZERO, Quat::from_rotation_z(0.5));
+        let turned = follow_curve_turn(&actor, 2.0, stage) * Vec3::Y;
+        let wanted = Quat::from_rotation_z(0.5 - std::f32::consts::FRAC_PI_2) * Vec3::Y;
+        assert!((turned - wanted).length() < 1e-5);
+        // Held after the track's stop, the slope read at the stop.
+        assert!((follow_curve_turn(&actor, 9.0, stage) * Vec3::Y - wanted).length() < 1e-5);
     }
 
     #[test]
