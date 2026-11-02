@@ -324,6 +324,7 @@ fn main() -> AppExit {
         creature::model_lod::ModelLodPlugin,
         creature::root_motion::RootMotionPlugin,
         render::vignette::VignettePlugin,
+        render::pillarbox::PillarboxPlugin,
         save::saving::SavingPlugin,
     ))
     .add_plugins((

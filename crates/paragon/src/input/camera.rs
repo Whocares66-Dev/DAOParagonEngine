@@ -766,6 +766,7 @@ pub(crate) fn dialogue_view(
     bones: Query<(&Name, &GlobalTransform)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
     windows: Query<&Window>,
+    pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     mut hidden: Local<Option<Entity>>,
 ) {
     let place = |id: u32| {
@@ -817,7 +818,7 @@ pub(crate) fn dialogue_view(
         .iter()
         .next()
         .map_or(16.0 / 9.0, |w| w.width() / w.height().max(1.0));
-    let fov = (40.0 / aspect).to_radians();
+    let fov = (40.0 / pillarbox.aspect(aspect)).to_radians();
     // Bevy's (x, y, z) is the game's (x, z, -y).
     let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);
     for (mut camera, mut projection) in &mut cameras {

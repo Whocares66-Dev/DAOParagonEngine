@@ -1,0 +1,265 @@
+//! The 16:9 pillarbox of conversations and cutscenes: on a window wider than 16:9, entering either mode gives the area's
+//! camera and every interface movie a centred 16:9 rectangle, and leaving gives them the whole window back
+//! (IGraphicsInternal slots 63 and 64, 0x005273B0 and 0x005274C0, called by GameModeDialog::Enter 0x0068FE4C and
+//! Leave 0x0069110D, GameModeCutscene::Enter 0x006929B6 and Leave 0x006924A0). On a narrower window nothing changes: the
+//! movies' own bars do that side (cutscene.rs's `Letterbox`).
+//!
+//! The rectangle is worked out once, on entering. A resize inside the mode gives the camera the whole window and leaves
+//! the interface where it was, as slot 17 (0x00527A70) does.
+//!
+//! The sides are black: the game's clear is the camera's viewport's, and the back buffer around it stays black. A
+//! Bevy camera's clear fills its whole target, with the area's colour behind a sky dome (level.rs), so the sides are
+//! blacked after the main pass, where the frame effects will read them as the game's read its back buffer.
+
+use crate::render::render_path::PathCamera;
+use bevy::camera::{CameraOutputMode, ClearColorConfig, Viewport};
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::prelude::*;
+use bevy::render::RenderApp;
+use bevy::render::camera::ExtractedCamera;
+use bevy::render::render_resource::{
+    Buffer, BufferDescriptor, BufferUsages, Extent3d, Origin3d, TexelCopyBufferInfo, TexelCopyBufferLayout,
+    TextureUsages,
+};
+use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
+use bevy::render::view::ViewTarget;
+use bevy::window::PrimaryWindow;
+use paragon_script::GameMode;
+
+pub struct PillarboxPlugin;
+
+impl Plugin for PillarboxPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Pillarbox>().add_systems(Update, follow_modes);
+        if let Some(render) = app.get_sub_app_mut(RenderApp) {
+            render.add_systems(
+                Core3d,
+                black_sides
+                    .after(Core3dSystems::MainPass)
+                    .before(Core3dSystems::EarlyPostProcess),
+            );
+        }
+    }
+}
+
+/// A centred rectangle of the window: the full height, from `x`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rectangle {
+    pub x: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// 0x005273B0's rectangle for a window: none at 16:9 or narrower. The compare is of two floats, so 1920x1080 is out
+/// (0x00527414, 0x0052741C; the constant 0x00AF6C68 is 16/9 as a float).
+pub fn rectangle(width: u32, height: u32) -> Option<Rectangle> {
+    if height == 0 || width as f32 / height as f32 <= 16f32 / 9f32 {
+        return None;
+    }
+    // Truncated, and each half on its own (0x0052742D..0x0052744F).
+    let boxed = (f64::from(height as f32) * 16.0 / 9.0) as u32;
+    Some(Rectangle {
+        x: (width >> 1) - boxed / 2,
+        width: boxed,
+        height,
+    })
+}
+
+/// Where the camera and the interface are drawn.
+#[derive(Resource, Default, Debug)]
+pub struct Pillarbox {
+    /// In a conversation or a cutscene.
+    in_mode: bool,
+    /// The window's size last seen.
+    window: (u32, u32),
+    /// The camera's rectangle, when it isn't given the whole window.
+    camera: Option<Rectangle>,
+    /// The interface's rectangle (ScaleformRenderer +0x24..+0x34), when it isn't given the whole window.
+    interface: Option<Rectangle>,
+}
+
+impl Pillarbox {
+    /// The modes and the window, this frame.
+    fn step(&mut self, in_mode: bool, window: (u32, u32)) {
+        if in_mode != self.in_mode {
+            self.camera = in_mode.then(|| rectangle(window.0, window.1)).flatten();
+            self.interface = self.camera;
+        } else if window != self.window {
+            self.camera = None;
+            // Kept, as slot 17 keeps it; one that no longer fits the window can't be drawn into its frame, where the
+            // game's device clips it.
+            self.interface = self
+                .interface
+                .filter(|r| r.x + r.width <= window.0 && r.height <= window.1);
+        }
+        self.in_mode = in_mode;
+        self.window = window;
+    }
+
+    /// The interface's rectangle in a window of `window`'s size: `(x, (width, height))`. ResizeView 0x005111B0 takes it
+    /// in place of the screen's, for the view's place and for the size its scale below 1024x768 is worked from.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    pub fn interface(&self, window: (u32, u32)) -> (u32, (u32, u32)) {
+        self.interface.map_or((0, window), |r| (r.x, (r.width, r.height)))
+    }
+
+    /// The camera's aspect in a window of aspect `window`. A cut's and a conversation's fields of view divide by it
+    /// (slot 7 of the camera, 0x007CDCEE), and 0x00A25A10 sets it from the camera's viewport.
+    pub fn aspect(&self, window: f32) -> f32 {
+        self.camera
+            .map_or(window, |r| r.width as f32 / (r.height as f32).max(1.0))
+    }
+}
+
+fn follow_modes(
+    world: Res<crate::scripting::ScriptWorld>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut cameras: Query<&mut Camera, With<PathCamera>>,
+    mut pillarbox: ResMut<Pillarbox>,
+) {
+    let Ok(window) = windows.single() else { return };
+    let in_mode = matches!(world.0.interface.game_mode, GameMode::Dialog | GameMode::Cutscene);
+    pillarbox.step(in_mode, (window.physical_width(), window.physical_height()));
+    let wanted = pillarbox
+        .camera
+        .map(|r| (UVec2::new(r.x, 0), UVec2::new(r.width, r.height)));
+    for mut camera in &mut cameras {
+        if camera.viewport.as_ref().map(|v| (v.physical_position, v.physical_size)) != wanted {
+            camera.viewport = wanted.map(|(physical_position, physical_size)| Viewport {
+                physical_position,
+                physical_size,
+                ..default()
+            });
+            // Bevy's last blit scissors to the viewport and clears the rest of the window with this.
+            camera.output_mode = CameraOutputMode::Write {
+                blend_state: None,
+                clear_color: ClearColorConfig::Custom(Color::BLACK),
+            };
+        }
+    }
+}
+
+/// A camera with a viewport: the frame outside it made black, from a buffer of zeros kept for the next frame.
+fn black_sides(
+    view: ViewQuery<(&ViewTarget, &ExtractedCamera)>,
+    device: Res<RenderDevice>,
+    mut zeros: Local<Option<Buffer>>,
+    mut ctx: RenderContext,
+) {
+    let (target, camera) = view.into_inner();
+    let Some(viewport) = camera.viewport.as_ref() else {
+        return;
+    };
+    let frame = target.main_texture();
+    let Some(texel) = frame.format().block_copy_size(None) else {
+        return;
+    };
+    let size = frame.size();
+    let (x, width) = (viewport.physical_position.x, viewport.physical_size.x);
+    if !frame.usage().contains(TextureUsages::COPY_DST) || x + width > size.width {
+        return;
+    }
+    let row = RenderDevice::align_copy_bytes_per_row((x.max(size.width - x - width) * texel) as usize) as u32;
+    let needed = u64::from(row) * u64::from(size.height);
+    if zeros.as_ref().is_none_or(|b| b.size() < needed) {
+        *zeros = Some(device.create_buffer(&BufferDescriptor {
+            label: Some("paragon pillarbox zeros"),
+            size: needed,
+            usage: BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        }));
+    }
+    let Some(zeros) = zeros.as_ref() else { return };
+    let encoder = ctx.command_encoder();
+    for (from, side) in [(0, x), (x + width, size.width - x - width)] {
+        if side == 0 {
+            continue;
+        }
+        let mut place = frame.as_image_copy();
+        place.origin = Origin3d { x: from, y: 0, z: 0 };
+        encoder.copy_buffer_to_texture(
+            TexelCopyBufferInfo {
+                buffer: zeros,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: None,
+                },
+            },
+            place,
+            Extent3d {
+                width: side,
+                height: size.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn none_at_sixteen_nine_or_narrower() {
+        for (w, h) in [
+            (1920, 1080),
+            (2560, 1440),
+            (1280, 720),
+            (1920, 1200),
+            (1024, 768),
+            (1920, 0),
+        ] {
+            assert_eq!(rectangle(w, h), None, "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn a_wider_window_is_centred() {
+        assert_eq!(
+            rectangle(2560, 1080),
+            Some(Rectangle {
+                x: 320,
+                width: 1920,
+                height: 1080
+            })
+        );
+        // 3440x1440: 2560 wide, from 440.
+        assert_eq!(rectangle(3440, 1440).map(|r| (r.x, r.width)), Some((440, 2560)));
+        // The height's 16/9 truncated: 1366x768 is 1365.33, 1365 wide; its half 682, the window's 683.
+        assert_eq!(rectangle(1366, 768).map(|r| (r.x, r.width)), Some((1, 1365)));
+    }
+
+    #[test]
+    fn entered_and_left() {
+        let mut p = Pillarbox::default();
+        p.step(false, (2560, 1080));
+        assert_eq!(p.interface((2560, 1080)), (0, (2560, 1080)));
+        p.step(true, (2560, 1080));
+        assert_eq!(p.interface((2560, 1080)), (320, (1920, 1080)));
+        assert!((p.aspect(2560.0 / 1080.0) - 16.0 / 9.0).abs() < 1e-5);
+        p.step(false, (2560, 1080));
+        assert_eq!(p.interface((2560, 1080)), (0, (2560, 1080)));
+        assert_eq!(p.aspect(2.0), 2.0);
+    }
+
+    #[test]
+    fn a_resize_inside_gives_the_camera_the_window_and_keeps_the_interface() {
+        let mut p = Pillarbox::default();
+        p.step(true, (2560, 1080));
+        p.step(true, (2600, 1080));
+        assert_eq!(p.camera, None);
+        assert_eq!(p.interface((2600, 1080)), (320, (1920, 1080)));
+        // What no longer fits the frame goes.
+        p.step(true, (1920, 1080));
+        assert_eq!(p.interface((1920, 1080)), (0, (1920, 1080)));
+    }
+
+    #[test]
+    fn entering_at_sixteen_nine_changes_nothing() {
+        let mut p = Pillarbox::default();
+        p.step(true, (1920, 1080));
+        assert_eq!(p.camera, None);
+        assert_eq!(p.interface((1920, 1080)), (0, (1920, 1080)));
+    }
+}

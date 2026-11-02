@@ -261,6 +261,8 @@ fn set_up_cameras(
                 camera.remove::<(GameGrade, crate::render::frame::GameFrameEffects, CompositingSpace)>();
                 camera.insert((
                     Hdr,
+                    // Written to outside a viewport (pillarbox.rs).
+                    CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
                     Tonemapping::TonyMcMapface,
                     // The area's glow, its da_bloom's GlowIntensity, at Bevy's natural bloom for 0.25.
                     Bloom {

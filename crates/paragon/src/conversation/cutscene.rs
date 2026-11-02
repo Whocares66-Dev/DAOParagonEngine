@@ -1220,7 +1220,9 @@ fn bind(
             continue;
         }
         let template = if actor.creature.is_empty() {
-            actor.model.clone()
+            // A name works with or without its extension: as given, then with `.mmh` (Actor::Bind 0x007E38EF through
+            // CreateModelNode 0x005275C0, `.mmh` at 0x00AF6C70); the figure's files are named by adding it.
+            actor.model.trim_end_matches(".mmh").to_owned()
         } else {
             actor.creature.trim_end_matches(".utc").to_owned()
         };
@@ -2021,6 +2023,7 @@ fn show_subtitle(
 fn drive_camera(
     cutscenes: Res<Cutscenes>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
     mut before: Local<Option<(Transform, f32)>>,
 ) {
@@ -2045,7 +2048,7 @@ fn drive_camera(
     for (mut camera, mut projection) in &mut cameras {
         if let Projection::Perspective(p) = projection.as_mut() {
             before.get_or_insert((*camera, p.fov));
-            p.fov = (fov / aspect).to_radians();
+            p.fov = (fov / pillarbox.aspect(aspect)).to_radians();
         }
         *camera = Transform::from_translation(bevy(eye)).looking_to(forward, up);
     }

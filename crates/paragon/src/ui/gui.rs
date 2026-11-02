@@ -403,8 +403,9 @@ fn over_frame(
     views: Query<&Camera, With<crate::render::frame::GameFrameEffects>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     load: Option<ResMut<crate::ui::loadscreen::LoadScreen>>,
+    pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     mut frame: ResMut<InterfaceFrame>,
-    mut nodes: Query<&mut ImageNode, With<MovieNode>>,
+    mut nodes: Query<(&mut ImageNode, &mut Node), With<MovieNode>>,
 ) {
     let Some(device) = shared.0.device.lock().unwrap().clone() else {
         return;
@@ -418,11 +419,21 @@ fn over_frame(
     {
         load.over_frame = on;
     }
-    shared.0.layers.set(on, blank, &device.device, size);
+    let (x, view) = pillarbox.interface(size);
+    shared.0.layers.set(on, blank, &device.device, view, x);
     if frame.on != on {
         frame.on = on;
-        for mut node in &mut nodes {
+        for (mut node, _) in &mut nodes {
             node.color = if on { Color::NONE } else { Color::WHITE };
+        }
+    }
+    // A movie with a picture of its own (not drawn over the frame) lies in the interface's rectangle too.
+    let left = Val::Percent(x as f32 / size.0.max(1) as f32 * 100.0);
+    let width = Val::Percent(view.0 as f32 / size.0.max(1) as f32 * 100.0);
+    for (_, mut node) in &mut nodes {
+        if node.left != left || node.width != width {
+            node.left = left;
+            node.width = width;
         }
     }
 }
@@ -440,10 +451,16 @@ fn interface_over_frame(
     let target = view.into_inner();
     let Some(over) = shared.0.layers.take() else { return };
     let frame: &wgpu::Texture = target.main_texture();
-    let size = frame.size();
-    if over.picture.size() != size || frame.format() != wgpu::TextureFormat::Rgba8Unorm {
+    let size = over.picture.size();
+    if over.origin + size.width > frame.width()
+        || size.height > frame.height()
+        || frame.format() != wgpu::TextureFormat::Rgba8Unorm
+    {
         return;
     }
+    // The interface's rectangle of the frame: all of it unless pillarboxed (0x005273B0).
+    let mut place = frame.as_image_copy();
+    place.origin.x = over.origin;
     let encoder = ctx.command_encoder();
     if over.blank {
         let view = over.picture.create_view(&Default::default());
@@ -461,13 +478,13 @@ fn interface_over_frame(
             ..Default::default()
         });
     } else {
-        encoder.copy_texture_to_texture(frame.as_image_copy(), over.picture.as_image_copy(), size);
+        encoder.copy_texture_to_texture(place, over.picture.as_image_copy(), size);
     }
     for (_, buffer) in over.buffers {
         ctx.add_command_buffer(buffer);
     }
     let encoder = ctx.command_encoder();
-    encoder.copy_texture_to_texture(over.picture.as_image_copy(), frame.as_image_copy(), size);
+    encoder.copy_texture_to_texture(over.picture.as_image_copy(), place, size);
 }
 
 /// A movie's picture: a texture of the window's size with no bytes of its own, which wgpu clears to zero (transparent
@@ -1998,6 +2015,7 @@ struct Shares<'w> {
     registered: Res<'w, crate::ui::portrait::Registered>,
     world: ResMut<'w, ScriptWorld>,
     paperdoll: Option<Res<'w, crate::ui::paperdoll::FigureTarget>>,
+    pillarbox: Res<'w, crate::render::pillarbox::Pillarbox>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2028,6 +2046,7 @@ fn drive(
         registered,
         mut world,
         paperdoll,
+        pillarbox,
     } = shares;
     // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
     // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
@@ -2041,12 +2060,18 @@ fn drive(
         return;
     }
     let dt = time.delta_secs();
-    // The pointer: the window's, or what the remote control set (a test with no window to point at).
-    let cursor = remote.cursor.or_else(|| {
-        window
-            .physical_cursor_position()
-            .map(|c| (f64::from(c.x), f64::from(c.y)))
-    });
+    // The views are the interface's rectangle (ResizeView 0x005111B0); the data the movies observe stays the window's.
+    let (view_x, view) = pillarbox.interface(size);
+    // The pointer: the window's, or what the remote control set (a test with no window to point at), from the
+    // rectangle's left (inferred: GFx's view places the mouse by its viewport, as it places the picture).
+    let cursor = remote
+        .cursor
+        .or_else(|| {
+            window
+                .physical_cursor_position()
+                .map(|c| (f64::from(c.x), f64::from(c.y)))
+        })
+        .map(|(x, y)| (x - f64::from(view_x), y));
     let mut notches: f32 = wheel
         .read()
         .map(|e| {
@@ -2227,7 +2252,7 @@ fn drive(
             let Some(device) = device.clone() else { return };
             let index = install.0.clone();
             let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
-            let mut movie_size = size;
+            let mut movie_size = view;
             let result = (|| {
                 let swf = converted(&index, &file)?;
                 // What a movie loads: other movies (the fonts), and pictures by `img://`.
@@ -2282,7 +2307,7 @@ fn drive(
                     device,
                     &swf,
                     &file.replace(".gfx", ".swf"),
-                    size,
+                    view,
                     files,
                     Some(Box::new(hook)),
                     &init,
@@ -2298,7 +2323,7 @@ fn drive(
             match result {
                 Ok(gui) => {
                     movie.gui = Some(gui);
-                    movie.size = size;
+                    movie.size = view;
                     movie.own = movie_size;
                     movie.pointer_held = cursor;
                 }
@@ -2336,11 +2361,11 @@ fn drive(
             }
         }
         // The window changed: the view is the new size and the movie is laid out again, as the engine does.
-        if movie.size != size {
-            gui.resize(size);
-            movie.size = size;
+        if movie.size != view {
+            gui.resize(view);
+            movie.size = view;
             if let Some(mut image) = images.get_mut(&movie.image) {
-                *image = blank_image(size);
+                *image = blank_image(view);
             }
             gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
         }

@@ -9,6 +9,7 @@ pub(crate) mod glow;
 pub(crate) mod grade;
 pub(crate) mod irradiance;
 pub(crate) mod material;
+pub(crate) mod pillarbox;
 pub(crate) mod render_path;
 pub(crate) mod shadow;
 pub(crate) mod sky;

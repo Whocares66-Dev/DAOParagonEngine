@@ -40,8 +40,11 @@ struct Inner {
     /// The frame under the movies is black, not the scene: the engine does not render the world while a loading screen
     /// is up (the scene's flag 1, DAOLib dev/GUI.md), and the back buffer is then its clear (inferred).
     blank: bool,
-    /// The picture the movies are drawn into in turn: Rgba8Unorm, gamma as the vanilla frame is, the window's size.
+    /// The picture the movies are drawn into in turn: Rgba8Unorm, gamma as the vanilla frame is, the interface's size:
+    /// the window's, or the pillarbox's.
     picture: Option<wgpu::Texture>,
+    /// Where in the frame the picture sits, from the left.
+    origin: u32,
     /// This frame's command buffers, by the movie's place in the order (main world), with the player's id.
     recorded: Vec<Option<(u64, wgpu::CommandBuffer)>>,
     /// The last frame's, taken at extraction: the picture, whether it starts black, the buffers in the movies' order
@@ -55,6 +58,7 @@ struct Inner {
 
 struct Extracted {
     picture: Option<wgpu::Texture>,
+    origin: u32,
     blank: bool,
     buffers: Vec<(usize, wgpu::CommandBuffer)>,
 }
@@ -63,17 +67,20 @@ struct Extracted {
 /// command buffers in order, each with its movie's place (for what the engine draws between two movies).
 pub struct Over {
     pub picture: wgpu::Texture,
+    /// Where in the frame the picture sits, from the left.
+    pub origin: u32,
     pub blank: bool,
     pub buffers: Vec<(usize, wgpu::CommandBuffer)>,
 }
 
 impl Layers {
     /// The main world's choice for this frame, before the movies draw: over the frame or not, a black frame under them,
-    /// and the picture made again when the window's size has changed.
-    pub fn set(&self, on: bool, blank: bool, device: &wgpu::Device, size: (u32, u32)) {
+    /// and the picture made again when the interface's size has changed; `origin` is where it sits in the frame.
+    pub fn set(&self, on: bool, blank: bool, device: &wgpu::Device, size: (u32, u32), origin: u32) {
         let mut inner = self.0.lock().unwrap();
         inner.on = on;
         inner.blank = blank;
+        inner.origin = origin;
         let fits = inner.picture.as_ref().is_some_and(|p| (p.width(), p.height()) == size);
         if on && !fits && size.0 > 0 && size.1 > 0 {
             inner.picture = Some(device.create_texture(&wgpu::TextureDescriptor {
@@ -146,8 +153,10 @@ impl Layers {
         }
         inner.in_flight.extend(players);
         let (picture, blank) = (inner.picture.clone().filter(|_| inner.on), inner.blank && inner.on);
+        let origin = inner.origin;
         inner.extracted = Some(Extracted {
             picture,
+            origin,
             blank,
             buffers,
         });
@@ -158,6 +167,7 @@ impl Layers {
         let mut inner = self.0.lock().unwrap();
         let Extracted {
             picture,
+            origin,
             blank,
             buffers,
         } = inner.extracted.take()?;
@@ -167,6 +177,7 @@ impl Layers {
         }
         Some(Over {
             picture,
+            origin,
             blank,
             buffers,
         })
