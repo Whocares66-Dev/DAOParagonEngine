@@ -38,11 +38,12 @@
 //!   and the material's reflection cube.
 //!
 //! Not ported: CanBeOccluded lamps' visible-light test (no vanilla layout lamp is CanBeOccluded), the lighting-quality-0 path (0x00BF22C8) that lights a figure by its
-//! single best lamp as a sun, the lamps' flicker (the register colour is rgb times flicker +0x1BC times intensity
-//! +0x1B4 times fade, 0x0046B482-0x0046B4E2; here flicker and intensity are 1), and the clear of every slot when the
+//! single best lamp as a sun, the intensity (+0x1B4, 1 for a layout lamp; the register colour is rgb times
+//! flicker +0x1BC times intensity times fade, 0x0046B482-0x0046B4E2; the flicker is lamp_flicker.rs), and the clear of every slot when the
 //! layout changes (the priority mark, +0x194, is set only by a cutscene actor's model, which has no lamps here).
 //! A state with no probe takes zero matrices and default_blackcubemap.dds (0x0046B80F-0x0046B8F9).
 
+use crate::render::lamp_flicker::{Factors, LampFlicker, LampSlot};
 use crate::render::material::DaoCharacter;
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::world::level::{DrawnAs, LevelLamp, LevelLights, LevelRoot, Player};
@@ -292,11 +293,13 @@ fn light_figures(
         Option<&mut FigureLit>,
     )>,
     mut materials: ResMut<Assets<DaoCharacter>>,
+    flickers: Query<&LampFlicker>,
 ) {
     let (Some(lights), Ok(root)) = (lights, roots.single()) else {
         return;
     };
     let step = time.delta_secs();
+    let factors = Factors::of(&flickers);
     let ground = crate::movement::ground::current();
     let to_level = root.affine().inverse();
     let mut places: HashMap<Entity, Place> = HashMap::default();
@@ -364,7 +367,8 @@ fn light_figures(
                 Some(crate::render::material::PointLight {
                     position: root.transform_point(lamp.at),
                     reach: lamp.radius,
-                    colour: lamp.colour * h.weight(),
+                    // rgb times the flicker (+0x1BC) times the intensity (1) times the fade (0x0046B482-0x0046B4E2).
+                    colour: lamp.colour * factors.get(LampSlot::Fill(h.fill)) * h.weight(),
                 })
             })
             .collect();
@@ -431,6 +435,9 @@ mod tests {
             radius,
             version,
             room: None,
+            variation: 0.0,
+            period: 0.0,
+            period_delta: 0.0,
         }
     }
 

@@ -11,6 +11,7 @@
 //! one root turned -90° about X, so every transform below is the file's own.
 
 use crate::convert;
+use crate::render::lamp_flicker::{LampFlicker, LampSlot, SteadyLumens};
 use crate::render::material::{
     DaoStatic, DaoStaticParams, DefaultTextures, PointLight as ObjectLight, StaticVariant, vector,
 };
@@ -69,6 +70,11 @@ pub struct LevelLights {
 }
 
 impl LevelLights {
+    /// A lamp of the level by its index.
+    pub(crate) fn lamp(&self, i: usize) -> Option<&LevelLamp> {
+        self.lamps.get(i)
+    }
+
     /// The lamps a loader takes for figures: the level's, then the fills, from `fills_from`.
     fn lamps_and_fills(&self) -> (Vec<LevelLamp>, usize) {
         let mut all = self.lamps.clone();
@@ -354,6 +360,11 @@ pub(crate) struct LevelLamp {
     /// The blueprint's Version (+0x197), the second key of the choosing sort.
     pub(crate) version: u8,
     pub(crate) room: Option<i32>,
+    /// The blueprint's IntensityVariation, period and period delta (bp+0x148, +0x14C, +0x150): it flickers only when the
+    /// variation is above 0 (render/lamp_flicker.rs).
+    pub(crate) variation: f32,
+    pub(crate) period: f32,
+    pub(crate) period_delta: f32,
 }
 
 /// A light probe of the level, from a room's layout, in the level's space, and the room whose layout placed it.
@@ -1472,6 +1483,11 @@ impl Loader<'_> {
             reflection,
             relief_map,
             alpha_mode: variant.alpha_mode(),
+            fed_by: if lighting.lamps.iter().any(|&i| self.lamps[i].variation > 0.0) {
+                lighting.lamps.clone()
+            } else {
+                Vec::new()
+            },
         });
         self.cache.statics.insert(cache_key, handle.clone());
         handle
@@ -2746,6 +2762,9 @@ fn room_lights(
                 radius: lamp.radius,
                 version: lamp.version,
                 room: room_id,
+                variation: lamp.variation,
+                period: lamp.period,
+                period_delta: lamp.period_delta,
             });
         }
         // Every probe stays (0x0058E725): an inline list is taken as it is, even all zeros (a cube and a black
@@ -2834,6 +2853,15 @@ fn sun_light(colour: Vec3) -> DirectionalLight {
     }
 }
 
+/// The flicker a lamp has, if it has one (IntensityVariation above 0, 0x0055FC08).
+fn lamp_flicker(
+    slot: LampSlot,
+    lamp: &LevelLamp,
+    seed: &mut crate::render::lamp_flicker::RandomWaveSeed,
+) -> Option<LampFlicker> {
+    LampFlicker::of(slot, lamp.variation, lamp.period, lamp.period_delta, seed)
+}
+
 /// A lamp as Bevy's point light, for the enhanced path: as bright, at half its reach, as the
 /// game's is there (its cos² fall-off gives half the colour at half the reach, by N.L, on the
 /// albedo; Bevy's light is the albedo over pi times the illuminance, I / d²), and fading out at
@@ -2886,12 +2914,13 @@ pub fn spawn_level(
         Res<GameDir>,
     ),
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
-    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions): (
+    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions, mut wave_seed): (
         ResMut<Assets<crate::render::material::DaoFlowingWater>>,
         ResMut<Assets<crate::render::material::DaoLava>>,
         ResMut<Assets<crate::render::material::DaoClouds>>,
         ResMut<Assets<crate::render::material::DaoVista>>,
         ResMut<Assets<crate::render::material::DaoDistortion>>,
+        ResMut<crate::render::lamp_flicker::RandomWaveSeed>,
     ),
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
@@ -3071,14 +3100,26 @@ pub fn spawn_level(
             commands.spawn((crate::render::shadow::vanilla_sun(direction), ChildOf(world)));
         }
     }
-    for lamp in &loader.lamps {
-        commands.spawn((
+    // A lamp with an IntensityVariation above 0 flickers (render/lamp_flicker.rs): its entity holds the one factor both
+    // paths read, the enhanced path's point light and the vanilla path's registers.
+    for (i, lamp) in loader.lamps.iter().enumerate() {
+        let light = point_light(lamp);
+        let mut entity = commands.spawn((
             Name::new(format!("lamp {}", lamp.name)),
-            point_light(lamp),
+            SteadyLumens(light.intensity),
+            light,
             Transform::from_translation(lamp.at),
             PathLight,
             ChildOf(world),
         ));
+        if let Some(flicker) = lamp_flicker(LampSlot::Lamp(i), lamp, &mut wave_seed) {
+            entity.insert(flicker);
+        }
+    }
+    for (i, fill) in fills.iter().enumerate() {
+        if let Some(flicker) = lamp_flicker(LampSlot::Fill(i), fill, &mut wave_seed) {
+            commands.spawn((Name::new(format!("fill {}", fill.name)), flicker, ChildOf(world)));
+        }
     }
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));

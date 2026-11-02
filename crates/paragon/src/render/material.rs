@@ -338,6 +338,9 @@ pub struct DaoStatic {
     #[sampler(14)]
     pub relief_map: Handle<Image>,
     pub alpha_mode: AlphaMode,
+    /// The level's lamps (indices into `LevelLights`' lamps) that feed the light registers in order, when any of them
+    /// flickers (render/lamp_flicker.rs scales their colours); empty for a mesh lit by steady lamps alone.
+    pub fed_by: Vec<usize>,
 }
 
 impl Material for DaoStatic {
