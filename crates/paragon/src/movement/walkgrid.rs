@@ -381,10 +381,10 @@ impl WalkGrid {
         self.height(row, column)
     }
 
-    /// The engine's IsFree (0x00A46FC0) for a mover of this personal space and the end test
-    /// RequestPath and IsLocationSafe use (0x00A62A90: radius `size * 0.5`, no stamps, no counters).
-    pub fn is_free(&self, p: Vec2, size: f32) -> bool {
-        self.is_free_with(p, size * 0.5, false, false)
+    /// The engine's IsFree (0x00A46FC0) and the end test RequestPath and IsLocationSafe use (0x00A62A90): half the
+    /// controller's +4, `Mover::stamp_radius`, no stamps, no counters.
+    pub fn is_free(&self, p: Vec2, stamp_radius: f32) -> bool {
+        self.is_free_with(p, stamp_radius * 0.5, false, false)
     }
 
     /// IsFree (0x00A46FC0) with its two flags: `stamps` counts kind 6 as blocking too (flagA), `crowd`
@@ -559,7 +559,7 @@ impl WalkGrid {
         let step = self.cell * 0.5;
         if dir != Vec2::ZERO && step > 0.0 {
             let first = at + dir * step;
-            if self.is_free(first, m.size) && ray(first) {
+            if self.is_free(first, m.stamp_radius()) && ray(first) {
                 return Some(first);
             }
             let across = Vec2::new(dir.y, -dir.x);
@@ -568,7 +568,7 @@ impl WalkGrid {
                 let n = ((d + 0.01) / step) as i32;
                 for k in -n..=n {
                     let p = at + dir * d + across * k as f32;
-                    if self.is_free(p, m.size) && ray(p) {
+                    if self.is_free(p, m.stamp_radius()) && ray(p) {
                         return Some(p);
                     }
                 }
@@ -604,7 +604,7 @@ impl WalkGrid {
                     }
                     let (s, c) = (angle as f32).to_radians().sin_cos();
                     let p = start + Vec2::new(dir.x * c - dir.y * s, dir.x * s + dir.y * c) * d;
-                    if self.is_free(p, m.size) {
+                    if self.is_free(p, m.stamp_radius()) {
                         return Some(p);
                     }
                 }
@@ -728,7 +728,7 @@ impl WalkGrid {
             .iter()
             .copied()
             .skip(if ring.retry { 2 } else { 0 })
-            .find(|p| self.is_free(*p, m.size) && (!ring.door || sees(*p)));
+            .find(|p| self.is_free(*p, m.stamp_radius()) && (!ring.door || sees(*p)));
         let centre = to_world(centre);
         accepted
             .and_then(|p| self.get_safe_location(p, 0.0, if ring.door { 1.5 } else { 3.0 }, m, false))
@@ -773,7 +773,7 @@ impl WalkGrid {
         reachable: bool,
         ray: &dyn Fn(Vec2) -> bool,
     ) -> Option<Vec2> {
-        if min_radius == 0.0 && self.is_free(at, m.size) && ray(at) {
+        if min_radius == 0.0 && self.is_free(at, m.stamp_radius()) && ray(at) {
             return Some(at);
         }
         let step = self.cell * 0.5;
@@ -783,7 +783,7 @@ impl WalkGrid {
         let mut r = if min_radius > 0.0 { min_radius } else { step };
         while r <= max_radius {
             for p in Self::ring(at, r, step) {
-                if self.is_free(p, m.size) && ray(p) && (!reachable || self.sight(at, p)) {
+                if self.is_free(p, m.stamp_radius()) && ray(p) && (!reachable || self.sight(at, p)) {
                     return Some(p);
                 }
             }
@@ -1784,14 +1784,14 @@ impl WalkGrid {
     ) -> Option<Route> {
         let (mut start, mut goal) = (from, to);
         let dir = (goal - start).normalize_or_zero();
-        if !self.is_free(goal, m.size) {
+        if !self.is_free(goal, m.stamp_radius()) {
             // The result of NearestFree is ignored by RequestPath when it finds nothing.
             if let Some(g) = self.nearest_free(goal, -dir, GOAL_REACH, m) {
                 goal = g;
             }
         }
         let mut moved_start = None;
-        if !self.is_free(start, m.size) {
+        if !self.is_free(start, m.stamp_radius()) {
             if let Some(s) = self.fan_search(start, dir, START_REACH, m) {
                 start = s;
             } else if let Some(s) = self.nearest_free(start, dir, START_REACH, m) {
@@ -2285,6 +2285,21 @@ pub(crate) mod tests {
         assert!(g.triangle_clear(east));
     }
 
+    /// IsFree's radius is half the controller's +4 (0x00A62A90): a human's 0.105 m, not half its PersonalSpace. A spot 0.385 m
+    /// from a wall cell's middle, as den211's door's use spot is, is free for it: the box does not reach that cell.
+    #[test]
+    fn is_free_takes_half_the_stamp_radius() {
+        let g = grid();
+        let human = Mover {
+            size: 0.35,
+            class: 0,
+            budget: None,
+        };
+        let spot = g.centre(2, 2).truncate() + Vec2::new(0.385, 0.0);
+        assert!(g.is_free(spot, human.stamp_radius()));
+        assert!(!g.is_free(spot, human.size));
+    }
+
     #[test]
     fn is_free_blocks_by_kind_and_by_distance_to_the_cells_middle() {
         let g = grid();
@@ -2329,7 +2344,7 @@ pub(crate) mod tests {
             .find_route(start, blocked, m)
             .expect("a route to the blocked goal's neighbour");
         let end = route.points.last().unwrap().truncate();
-        assert!(g.is_free(end, m.size));
+        assert!(g.is_free(end, m.stamp_radius()));
         assert!(end.distance(blocked) <= GOAL_REACH);
         assert!(end.y > blocked.y, "back toward the start (larger y)");
         assert!(route.moved_start.is_none());
@@ -2359,12 +2374,12 @@ pub(crate) mod tests {
         let route = g.find_route(blocked, open, m).expect("a route from the blocked cell");
         assert!(g.fan_search(blocked, open - blocked, START_REACH, m).is_some());
         assert!(route.moved_start.is_none());
-        assert!(g.is_free(route.points[0].truncate(), m.size));
+        assert!(g.is_free(route.points[0].truncate(), m.stamp_radius()));
         // NearestFree itself finds free ground toward the goal, which a caller moves a creature to.
         let near = g
             .nearest_free(blocked, open - blocked, START_REACH, m)
             .expect("ground within 5 m");
-        assert!(g.is_free(near, m.size) && near.distance(blocked) <= START_REACH);
+        assert!(g.is_free(near, m.stamp_radius()) && near.distance(blocked) <= START_REACH);
         // A free start is never moved.
         assert!(
             g.find_route(open, g.centre(8, 8).truncate(), m)
@@ -2807,7 +2822,7 @@ pub(crate) mod tests {
         let found = g
             .get_safe_location(at, 0.0, 5.0, m, false)
             .expect("free ground past the box");
-        assert!(g.is_free(found, m.size));
+        assert!(g.is_free(found, m.stamp_radius()));
         assert!(found.y <= at.y, "ties go to the low-y row");
         assert!((found - at).abs().max_element() > 1.0);
         assert_eq!(g.get_safe_location(at, 0.0, 1.0, m, false), None);

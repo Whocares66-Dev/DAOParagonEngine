@@ -468,7 +468,7 @@ pub fn use_spot(
             } else {
                 at + (user_at - at).normalize_or_zero() * radius
             };
-            (!retry && grid.is_free(spot, mover.size) && (!door || sees(spot)))
+            (!retry && grid.is_free(spot, mover.stamp_radius()) && (!door || sees(spot)))
                 .then(|| grid.get_safe_location(spot, 0.0, if door { 1.5 } else { 3.0 }, mover, true))
                 .flatten()
                 .or_else(|| grid.get_safe_location(at, 0.0, 1.5 + personal_space + interact, mover, false))
@@ -647,7 +647,7 @@ mod tests {
         let object = &*object;
         let from = Vec2::new(16.0, -8.0);
         let spot = use_spot(&install, &grid, object, None, from.extend(stairs.at.z), 0.35, false).expect("a spot");
-        assert!(grid.is_free(spot, Mover::default().size));
+        assert!(grid.is_free(spot, Mover::default().stamp_radius()));
         let route = grid.find_route(from, spot, Mover::default()).expect("an answer");
         let barred = route.barred.expect("answer 6");
         let (r, c) = grid.cell_of(barred);
@@ -1205,7 +1205,7 @@ mod tests {
         let Some((grid, door, spot)) = tower_door_spot() else {
             return;
         };
-        assert!(grid.is_free(spot, Mover::default().size), "{spot:?}");
+        assert!(grid.is_free(spot, Mover::default().stamp_radius()), "{spot:?}");
         // Along the door's facing (-30 degrees, so (0.5, 0.866)) from the door, not along the line from the user.
         let along = (spot - door.truncate()).normalize();
         assert!(along.dot(Vec2::new(0.5, 0.866)) > 0.9, "{spot:?}");

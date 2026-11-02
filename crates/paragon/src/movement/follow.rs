@@ -30,7 +30,7 @@ use bevy::prelude::*;
 pub fn free_toward(grid: &crate::movement::walkgrid::WalkGrid, spot: [f32; 3], toward: [f32; 3]) -> Option<[f32; 3]> {
     let (from, to) = (Vec2::new(spot[0], spot[1]), Vec2::new(toward[0], toward[1]));
     let mover = crate::movement::walkgrid::Mover::default();
-    let at = if grid.is_free(from, mover.size) {
+    let at = if grid.is_free(from, mover.stamp_radius()) {
         from
     } else {
         grid.nearest_free(from, to - from, crate::movement::walkgrid::GOAL_REACH, mover)?
