@@ -1116,3 +1116,41 @@ fn a_stop_clips_root_motion() {
     let walk = daolib_sys::Gad::parse(&index.read("mh_m.mov_wf.gad").expect("gad")).expect("parse gad");
     assert!(walk.position_at(0.5).is_none());
 }
+
+/// A placeable's shape answers a ray with its model's sound material (the top node's `MMHNodeSoundMaterial`, 6330;
+/// `Physics::GetActorSoundMaterial` 0x0081C4F0 for an actor with an owner), not the 0 of a level actor with no record.
+#[test]
+fn a_placeables_shape_gives_its_models_sound_material() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let mut found = Vec::new();
+    for row in 0..3000 {
+        let Ok(daolib_sys::Cell::Text(name)) = index.table_cell("placeable_types.gda", row, "ModelName") else {
+            continue;
+        };
+        let name = name.trim().to_ascii_lowercase();
+        let (Ok(phy), Ok(mmh)) = (index.read(&format!("{name}.phy")), index.read(&format!("{name}.mmh"))) else {
+            continue;
+        };
+        let mut scene = daolib_sys::Collision::new();
+        if scene.add_prop(&phy, &mmh, [0.0; 3], [0.0, 0.0, 0.0, 1.0]).is_none() {
+            continue;
+        }
+        // Down through the model's middle, and across it, whichever meets a shape.
+        let hit = scene
+            .cast([0.0, 0.0, 50.0], [0.0, 0.0, -50.0], 0x4)
+            .or_else(|| scene.cast([-50.0, 0.0, 0.5], [50.0, 0.0, 0.5], 0x4));
+        if let Some(h) = hit.filter(|h| h.sound != 0) {
+            found.push((name, h.sound));
+        }
+        if found.len() >= 3 {
+            break;
+        }
+    }
+    println!("{found:?}");
+    assert!(
+        !found.is_empty(),
+        "some model of the install carries a nonzero sound material"
+    );
+}

@@ -17,7 +17,7 @@ pub struct Hit {
     /// The unit normal of the triangle met, on its upper side (z >= 0).
     pub normal: [f32; 3],
     /// The surface's sound (a `sound_geometry_mat_types` row): the fourth word of the level's actor record met, which the
-    /// engine reads at 0x0081C4F0 for a ray's hit (DAOLib dev/COLLISION.md's actor record); 0 for no record and placeables.
+    /// engine reads at 0x0081C4F0 for a ray's hit (DAOLib dev/COLLISION.md's actor record); 0 for no record. A placeable's shape gives its model's sound material instead (the first top node's `MMHNodeSoundMaterial`, 6330, which the exe caches at Object +0x2F0 by 0x00543E70; that the first top is the node is inferred, 0 with none).
     pub sound: i32,
     /// The ray report's edge angle in degrees (`RaycastReportAll::onHit` 0x00828400, record +0x30): how closely the ray passes
     /// a sphere's, box's (at most 45) or capsule's edge, seen from its start; 0 for any other shape.

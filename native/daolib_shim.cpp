@@ -564,6 +564,8 @@ struct dl_collision
         // The groups mask written over every shape's (PhysicsActor::SetGroupsMask 0x0081E5F0, as a door's
         // CCPlaceable::SetCollisionBlocking 0x0074D350 writes it); 0 keeps each shape's own.
         std::uint32_t mask = 0;
+        // The model's sound material (its first top node's MMHNodeSoundMaterial, Hierarchy::SoundMaterial; 0 with none).
+        std::int32_t soundMaterial = 0;
         // Where it is placed, and its kinematic shapes (cobj MMHNodeCollisionObjType 1): each one's solid, the node it
         // hangs under (lower case) and its pose under that node, so that it follows the node as the node moves
         // (dl_collision_prop_set_node_pose; DAOLib dev/COLLISION.md section 2).
@@ -740,25 +742,29 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
         found = true;
     };
     auto cast = [&](const MaskedMeshes &meshes, const std::vector<Solid> &solids, const paragon::physics::Bounds &index,
-                    std::int32_t prop, std::uint32_t over) {
+                    std::int32_t prop, std::uint32_t over, std::int32_t material) {
         auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
+        // A placeable's shape answers with its model's sound material (Physics::GetActorSoundMaterial 0x0081C4F0 for an
+        // actor with an owner: the Object's +0x2F0, from the model's top node); the level's, with its actor record's.
+        auto sound = [prop, material](std::int32_t own) { return prop >= 0 ? material : own; };
         for (const auto &entry : meshes.entries)
             if (core::collision::Meets(bits(entry.bits0), mask))
-                keep(entry.mesh->Ray(from, dir, least, best, entry.pose), bits(entry.bits0), entry.room, entry.sound, prop);
+                keep(entry.mesh->Ray(from, dir, least, best, entry.pose), bits(entry.bits0), entry.room,
+                     sound(entry.sound), prop);
         for (const auto at : index.Ray(from, dir, best))
         {
             const auto &shape = solids[at];
             if (core::collision::Meets(bits(shape.bits0), mask))
                 keep(paragon::physics::Ray(from, dir, least, best, shape.kind, shape.dimensions, shape.radius,
                                            shape.height, shape.pose),
-                     bits(shape.bits0), shape.room, shape.sound, prop, &shape);
+                     bits(shape.bits0), shape.room, sound(shape.sound), prop, &shape);
         }
     };
-    cast(c.level, c.solids, *c.solidIndex, -1, 0);
+    cast(c.level, c.solids, *c.solidIndex, -1, 0, 0);
     for (size_t i = 0; i < c.props.size(); ++i)
         if (c.props[i].enabled)
             cast(c.props[i].meshes, c.props[i].solids, *c.props[i].solidIndex, static_cast<std::int32_t>(i),
-                 c.props[i].mask);
+                 c.props[i].mask, c.props[i].soundMaterial);
     return found;
 }
 
@@ -6577,6 +6583,8 @@ extern "C"
             const auto placed = PoseOf({turn[0], turn[1], turn[2], turn[3]}, {at[0], at[1], at[2]});
             dl_collision::Prop prop;
             prop.placed = placed;
+            if (hierarchy)
+                prop.soundMaterial = hierarchy->SoundMaterial();
             const auto phyHash = std::hash<std::string_view>{}(
                 std::string_view(reinterpret_cast<const char *>(phy), len));
             for (std::size_t index = 0; index < shapes.size(); ++index)
