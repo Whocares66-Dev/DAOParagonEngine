@@ -34,6 +34,8 @@ pub(crate) mod journal;
 pub(crate) mod loadscreen;
 #[cfg(feature = "gui")]
 pub(crate) mod map;
+#[cfg(feature = "gui")]
+pub(crate) mod messages;
 pub(crate) mod options;
 #[cfg(feature = "gui")]
 pub(crate) mod options_menu;

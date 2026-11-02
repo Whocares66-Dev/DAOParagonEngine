@@ -32,6 +32,10 @@ pub struct Member {
     pub gender: i32,
     /// Whether the creature is in combat (`InCombat`), and its auto level-up switch (`Stats.AutoLevelUp`).
     pub in_combat: bool,
+    /// `SetCanChangeEquipment(FALSE)` (creature +0x5F4, the attribute `CanChangeEquipment` that `CCCreature::InitMembers` 0x006B4DB4 files
+    /// under the creature's token, which the save writer stores as SavegameCreatureCanChangeEquipment): the paperdoll and the
+    /// inventory lock their slots.
+    pub equipment_locked: bool,
     pub auto_level: bool,
     /// Whether it can level up from its sheet (`CanLevelUpFromCharacterSheet`).
     pub can_level_up: bool,
@@ -549,6 +553,19 @@ impl HeroEntry {
     }
 }
 
+/// What `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60) does with the HUD's seven scenes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hud {
+    /// All seven up (`ShowHud`, slot 0x6C): explore and combat.
+    #[default]
+    Up,
+    /// NavBar, ArmyControl, Minimap, Portraits and Quickbar shown, FloatyLayer and Notifications hidden: the GUI mode over a
+    /// full-screen panel or a box, creation over a panel, a save's load.
+    Panel,
+    /// All seven down (`HideHud` 0x00606D50 or `CloseHud` 0x00606CF0).
+    Down,
+}
+
 /// A call the engine makes into a movie: `object.method` on the movie named, with its arguments.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Invoke {
@@ -750,6 +767,20 @@ pub struct Tree {
     /// `MeetsItemPropertyCondition`'s answers (0x006ACF60) by creature, item and property, while a screen is up
     /// (requirements.rs: a script's, which the movie's synchronous question cannot run).
     pub item_conditions: HashMap<(u32, u32, i32), bool>,
+    /// `GUI.SelectedChar` (+0x15C) where it is not the controlled creature: the character arrows' or an alert's follower
+    /// (`SetSelectedChar` 0x0060C830, which leaves the controlled creature be). Any selection change makes it the controlled
+    /// one again (`CCParty::OnSelectionChanged` 0x00637220).
+    pub selected_char: Option<u32>,
+    /// The creature controlled when the tree was last made, for that change.
+    pub last_controlled: u32,
+    /// The follower the next GUI mode opens on (`SetFollowerForGui` 0x00606C60, +0x1F4; taken by `SelectDefaultCharacter`
+    /// 0x0060C890 as the mode enters).
+    pub gui_follower: Option<u32>,
+    /// A script's box switched to the GUI mode to be shown (`ShowPendingDialogBox` 0x0060BA80: PopupLayer the mode's
+    /// screen), until the box closes.
+    pub popup_gui: bool,
+    /// The HUD's scenes, as the last mode change or the Escape menu's show left them.
+    pub hud: Hud,
     /// The creature whose tactics the interface has written since the world was last read (gui_tactics.rs).
     pub tactics_written: Option<u32>,
     /// The party's pool (the hero first, then every follower with a state) and their names.
@@ -892,6 +923,46 @@ impl Tree {
     /// Whether the skills' or the spells' screen is up (the `abilities` movie).
     pub fn abilities_up(&self) -> bool {
         matches!(self.screen, Screen::Skills | Screen::SpellsTalents)
+    }
+
+    /// `IsFullScreenPanelShown` (0x00606DB0): any of its twelve scenes up. The rest (the Escape menu, the options, the
+    /// save screen, the party picker...) don't keep the HUD.
+    pub fn full_screen_panel(&self) -> bool {
+        std::iter::once(self.screen)
+            .chain(self.pushed.iter().copied())
+            .any(|s| {
+                matches!(
+                    s,
+                    Screen::CharacterRecord
+                        | Screen::LevelUp
+                        | Screen::Inventory
+                        | Screen::Journal
+                        | Screen::SpellsTalents
+                        | Screen::Skills
+                        | Screen::Map
+                        | Screen::WorldMap
+                        | Screen::Chanters
+                        | Screen::Tactics
+                        | Screen::Store
+                        | Screen::Crafting
+                )
+            })
+            || self.container.is_some()
+    }
+
+    /// `HandleMessage_DialogBoxClosedMessage` (0x0060FB50), which every dialog result sends: the box's +0x1FA cleared, and
+    /// PopupLayer off the full-screen stack, which ends the GUI mode if it was the last there.
+    pub fn dialog_box_closed(&mut self) {
+        self.popup = false;
+        self.popup_gui = false;
+    }
+
+    /// `SetSelectedChar` (0x0060C830): the screens' creature; `None` is the controlled one. The index follows at once, for a
+    /// movie that reads it before the tree is next made.
+    pub fn set_selected_char(&mut self, creature: Option<u32>) {
+        self.selected_char = creature;
+        let id = creature.unwrap_or(self.last_controlled);
+        self.selected = self.members.iter().position(|m| m.id == id).unwrap_or(usize::MAX);
     }
 
     /// Whether any full-screen screen is up (not the loot panel's container).
@@ -1727,7 +1798,9 @@ impl Tree {
             ["Equipment", n] => m.equipment.get(&n.parse::<i32>().ok()?).map(|i| i.id.to_string()),
             ["Equipment", n, field @ ..] => m.equipment.get(&n.parse::<i32>().ok()?)?.field(field),
             ["EquipmentLayout"] => Some("0".into()),
-            ["CanChangeEquipment"] | ["CanSwitchWeaponSets"] => Some(u8::from(!m.in_combat).to_string()),
+            // The script's switch (+0x5F4), 1 unless a script turned it off. (`CanSwitchWeaponSets`, +0x644, has no writer read: 1.)
+            ["CanChangeEquipment"] => Some(u8::from(!m.equipment_locked).to_string()),
+            ["CanSwitchWeaponSets"] => Some("1".into()),
             ["ActiveWeaponSet"] => Some(m.weapon_set.to_string()),
             ["InCombat"] => Some(u8::from(m.in_combat).to_string()),
             ["Stats", "AutoLevelUp"] => Some(u8::from(m.auto_level).to_string()),
@@ -1882,6 +1955,16 @@ mod tests {
             }],
             ..Tree::default()
         }
+    }
+
+    #[test]
+    fn equipment_is_locked_by_the_scripts_switch_and_not_by_combat() {
+        let mut t = tree();
+        t.members[0].in_combat = true;
+        assert_eq!(t.get("Party.Members.0.CanChangeEquipment").as_deref(), Some("1"));
+        assert_eq!(t.get("Party.Members.0.InCombat").as_deref(), Some("1"));
+        t.members[0].equipment_locked = true;
+        assert_eq!(t.get("Party.Members.0.CanChangeEquipment").as_deref(), Some("0"));
     }
 
     #[test]

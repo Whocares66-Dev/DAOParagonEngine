@@ -44,36 +44,82 @@ impl Plugin for GameSoundPlugin {
     }
 }
 
-/// The interface sounds the movies asked for (`PlayGUISound`: a row of `sound_gui` and a column),
-/// taken by [`interface_sounds`] and played.
+/// What a movie asks of the sound.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum InterfaceSound {
+    /// `PlayGUISound`: a row of `sound_gui` and a column.
+    Play(i32, String),
+    /// `StopGUISound`: the same.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the interface movies ask; without them nothing does
+    Stop(i32, String),
+    /// `PlaySound`: an event by its path (`GUIManager::PlaySound` 0x00522BF0).
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the interface movies ask; without them nothing does
+    Event(String),
+}
+
+/// The interface sounds the movies asked for, taken by [`interface_sounds`].
 #[derive(Resource, Default, Clone)]
-pub struct InterfaceSounds(Arc<std::sync::Mutex<Vec<(i32, String)>>>);
+pub struct InterfaceSounds(Arc<std::sync::Mutex<Vec<InterfaceSound>>>);
 
 impl InterfaceSounds {
-    pub fn push(&self, row: i32, column: &str) {
+    fn send(&self, sound: InterfaceSound) {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push((row, column.to_owned()));
+            .push(sound);
+    }
+
+    pub fn push(&self, row: i32, column: &str) {
+        self.send(InterfaceSound::Play(row, column.to_owned()));
+    }
+
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the interface movies ask; without them nothing does
+    pub fn stop(&self, row: i32, column: &str) {
+        self.send(InterfaceSound::Stop(row, column.to_owned()));
+    }
+
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the interface movies ask; without them nothing does
+    pub fn event(&self, path: &str) {
+        self.send(InterfaceSound::Event(path.to_owned()));
     }
 }
 
 /// The interface's sounds (DAOLib dev/AUDIO.md, "The interface's sounds", lib-agent-2's reading of
 /// 0x00522C30): a negative row plays nothing; the cell of `sound_gui` at the row and the column
-/// (the movies send `Click`), else row 0's (empty), is an FMOD event path played as it is, 2-D.
+/// (the movies send `Click`), else row 0's (empty), is an FMOD event path played as it is, 2-D: by the backend's PlaySound
+/// (0x005BC7F0), so a looping event loops, until `StopGUISound` (0x00522DC0) finds the same cell and calls the backend's
+/// StopSound (0x005BA100; the fade map's background, FadeMap.as:155). The stop is the scripts' StopSound's.
 fn interface_sounds(
     sounds: Res<InterfaceSounds>,
     install: Res<crate::world::level::Install>,
     listener: Res<crate::audio::mixer::Listener>,
     mut mixer: ResMut<Mixer>,
+    mut started: ResMut<Started>,
 ) {
     let _phase = daolib_sys::profile::phase("sys gamesound::interface_sounds");
     let taken = std::mem::take(&mut *sounds.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-    for (row, column) in taken {
+    for sound in taken {
+        let (row, column) = match &sound {
+            InterfaceSound::Play(row, column) | InterfaceSound::Stop(row, column) => (*row, column.as_str()),
+            InterfaceSound::Event(path) => {
+                let voices = crate::audio::creature_sound::start_event(
+                    &mut mixer,
+                    &listener,
+                    path,
+                    listener.at,
+                    false,
+                    true,
+                    &[],
+                    "interface",
+                );
+                started.0.extend(voices.into_iter().map(|v| (path.clone(), v)));
+                continue;
+            }
+        };
         if row < 0 {
             continue;
         }
-        let cell = |row: i32| match install.0.table_cell("sound_gui.gda", row, &column) {
+        let cell = |row: i32| match install.0.table_cell("sound_gui.gda", row, column) {
             Ok(daolib_sys::Cell::Text(t)) if !t.trim().is_empty() => Some(t.trim().to_owned()),
             _ => None,
         };
@@ -81,7 +127,30 @@ fn interface_sounds(
             debug!("interface sound {row} {column}: none");
             continue;
         };
-        crate::audio::creature_sound::play_event(&mut mixer, &listener, &path, listener.at, false, &[], "interface");
+        if matches!(sound, InterfaceSound::Stop(..)) {
+            stop_started(&mut mixer, &started, &path);
+            continue;
+        }
+        let voices = crate::audio::creature_sound::start_event(
+            &mut mixer,
+            &listener,
+            &path,
+            listener.at,
+            false,
+            true,
+            &[],
+            "interface",
+        );
+        started.0.extend(voices.into_iter().map(|v| (path.clone(), v)));
+    }
+}
+
+/// The backend's StopSound: the voices of the event's path that sound yet.
+fn stop_started(mixer: &mut Mixer, started: &Started, event: &str) {
+    for (path, v) in &started.0 {
+        if path.eq_ignore_ascii_case(event) {
+            mixer.fade_out(*v, 0.1);
+        }
     }
 }
 
@@ -290,13 +359,7 @@ fn script_requests(
                 }
                 ducking.push(&ids, &e);
             }
-            SoundRequest::Stop { event } => {
-                for (path, v) in &started.0 {
-                    if path.eq_ignore_ascii_case(&event) {
-                        mixer.fade_out(*v, 0.1);
-                    }
-                }
-            }
+            SoundRequest::Stop { event } => stop_started(&mut mixer, &started, &event),
             SoundRequest::MusicIntensity(n) => {
                 music.write(MusicCommand::State(n as i32));
             }

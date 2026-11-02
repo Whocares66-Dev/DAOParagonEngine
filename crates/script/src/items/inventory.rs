@@ -667,6 +667,14 @@ impl Functions<'_> {
         true
     }
 
+    /// An item taken out of its holder and added to `to` again (the store's close, 0x007EC8B0: `ForScript_RemoveItem(item, -1)` then
+    /// `ItemLocation::AddItemTo`, so an item that can stack merges onto what is there). No `can_add` test: the add refuses nothing it
+    /// cannot place (what does not fit is placed).
+    pub(crate) fn reseat(&mut self, item: u32, to: u32) {
+        self.take_item(item);
+        self.add_item(item, to);
+    }
+
     /// `body` run with the bits `bits` or'd into the global item flags, which are put back after.
     pub(crate) fn with_flags<R>(&mut self, bits: u32, body: impl FnOnce(&mut Self) -> R) -> R {
         let flags = self.world.inventory_flags;

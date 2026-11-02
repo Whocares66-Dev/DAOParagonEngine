@@ -25,7 +25,18 @@
 //!   default and the item split's amount, maximum and stack with `SetValue`, and `PopupLayer.as` reads them back; the tree keeps
 //!   what is written, and [`unset`] answers what is not as the reset leaves it.
 //!
-//! Inferred: that a string id with no text is what fails the text's test (0x004D1E90 answers its +0x25 byte).
+//! - One box at a time (`ShowPopup` 0x00606BD0): a request is refused while a box waits to be shown (+0x1F9) or is up (+0x1FA),
+//!   and the callers drop the answer, so a script that asks twice gets one box.
+//! - The box waits for a mode that shows it (`ShowPendingDialogBox` 0x0060BA80, called by the pregame, GUI, creation and dead
+//!   modes' updates and GameModeExplore::Update at 0x0071327F, which combat inherits): so one asked for in a conversation
+//!   or a load waits for its end. Unless the mode is already GUI, pregame, creation or dead, the showing switches to the GUI
+//!   mode with PopupLayer as its screen (`SetGameMode(3)`, `GameModeGUI::SetScreen(0x1E)`), which pauses the game; the
+//!   box's close ends the mode (`HandleMessage_DialogBoxClosedMessage` 0x0060FB50).
+//!
+//! Inferred (#169): that a string id with no text is what fails the text's test (0x004D1E90 answers its +0x25 byte); that the input's filter is the name filter (the dog's name is the one input box the scripts ask for);
+//! that GameModeCombat runs the explore update's call; that the box's text is valid (0x00606BEB's refusal of an invalid
+//! one is not ported). `world.interface.popups` is the script side's queue: the gate is applied here, as it's taken, which
+//! keeps the first asked and drops the rest as 0x00606BD0 would have.
 
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
@@ -36,11 +47,34 @@ use bevy::prelude::*;
 /// The `popups` table (m2da_base's ID).
 const POPUPS: i32 = 207;
 
-/// The next script box, when none is up and no conversation or cutscene is: written under `GUIPopupLayer` and shown by the
-/// popup movie, which takes the pointer and the keys until a button is pressed.
+/// What the gate leaves of the boxes asked for: while one is up nothing, else the first, the one waiting (0x00606BD0).
+fn gate<T>(asked: &mut Vec<T>, up: bool) {
+    let keep = usize::from(!up);
+    if asked.len() > keep {
+        debug!("gui: {} popups dropped: one is up or waiting", asked.len() - keep);
+        asked.truncate(keep);
+    }
+}
+
+/// The modes that run `ShowPendingDialogBox` (0x0060BA80's callers).
+fn shows_pending(mode: paragon_script::GameMode) -> bool {
+    use paragon_script::GameMode::*;
+    matches!(mode, Explore | Combat | Gui | Pregame | CharGen | Dead)
+}
+
+/// The modes the box needs no switch from (0x0060BAC1).
+fn needs_gui_mode(mode: paragon_script::GameMode) -> bool {
+    use paragon_script::GameMode::*;
+    !matches!(mode, Gui | Pregame | CharGen | Dead)
+}
+
+/// The script box waiting, shown when no box is up and the mode runs the pending box: written under `GUIPopupLayer` and shown
+/// by the popup movie, which takes the pointer and the keys until a button is pressed.
 pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<Install>, talks: Res<Talks>) {
     let mut t = tree.0.lock().unwrap();
-    if world.0.interface.popups.is_empty() || t.popup || t.front_end != 2 || t.game_mode.is_dialog_or_cutscene() {
+    gate(&mut world.0.interface.popups, t.popup);
+    let mode = world.0.interface.game_mode;
+    if world.0.interface.popups.is_empty() || t.popup || t.front_end != 2 || !shows_pending(mode) {
         return;
     }
     let p = world.0.interface.popups.remove(0);
@@ -54,6 +88,9 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
         info!("gui: popup {} has no text: not shown", p.message);
         return;
     }
+    // Only a box that will be shown switches the mode: the refusal (0x00606BD0) changes nothing, and no button would ever
+    // end a mode entered for a box that is not there.
+    t.popup_gui = needs_gui_mode(mode);
     // The row's labels up to the first without text (0x00709280 stops counting there), numbered by their column (1 to 4).
     let buttons: Vec<(i32, String)> = (1..=4)
         .map_while(|i| {
@@ -164,7 +201,8 @@ pub(crate) fn message(
     let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     let input = {
         let mut t = tree.0.lock().unwrap();
-        t.popup = false;
+        // The handler (0x007098C0) sends DialogBoxClosedMessage.
+        t.dialog_box_closed();
         t.written.get("GUIPopupLayer.InputText").cloned().unwrap_or_default()
     };
     let (Some(&kind), Some(&button)) = (n.first(), n.get(1)) else {
@@ -202,5 +240,36 @@ mod tests {
         assert_eq!(unset("PickerDefault").as_deref(), Some("0"));
         assert_eq!(unset("CheckboxControlledAttribute").as_deref(), Some(""));
         assert_eq!(unset("NoSuch"), None);
+    }
+
+    use paragon_script::GameMode;
+
+    #[test]
+    fn a_second_box_is_dropped_and_none_comes_over_one_up() {
+        let mut asked = vec![1, 2, 3];
+        gate(&mut asked, false);
+        assert_eq!(asked, [1]);
+        gate(&mut asked, false);
+        assert_eq!(asked, [1]);
+        gate(&mut asked, true);
+        assert!(asked.is_empty());
+    }
+
+    #[test]
+    fn a_box_waits_for_a_mode_that_shows_it_and_switches_from_the_worlds() {
+        for mode in [
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::Loading,
+            GameMode::PartyPicker,
+        ] {
+            assert!(!shows_pending(mode), "{mode:?}");
+        }
+        for mode in [GameMode::Explore, GameMode::Combat] {
+            assert!(shows_pending(mode) && needs_gui_mode(mode), "{mode:?}");
+        }
+        for mode in [GameMode::Gui, GameMode::Pregame, GameMode::CharGen, GameMode::Dead] {
+            assert!(shows_pending(mode) && !needs_gui_mode(mode), "{mode:?}");
+        }
     }
 }

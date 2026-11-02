@@ -6,8 +6,7 @@ use crate::ui::gui::SharedTree;
 use crate::ui::options::Options;
 use bevy::prelude::*;
 
-/// The options' messages. False where the message is not one (a hide of the screen is let on to the screen's handling, after
-/// the values not kept are put back).
+/// The options' messages. False where the message is not one.
 pub fn message(message: &str, tree: &SharedTree) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     match name {
@@ -26,12 +25,24 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
             tree.0.lock().unwrap().options.restore(group);
             true
         }
-        "GameModeController.HideGUIScreen" | "HideGuiScene" if matches!(args.trim(), "Options" | "OptionsMenu") => {
-            tree.0.lock().unwrap().options.revert();
-            false
-        }
         _ => false,
     }
+}
+
+/// The screen's show and close (`GUIOptions::OnShow` 0x0072EBE0, `Close` 0x0072EC00): a show takes the live values as the backup,
+/// and every close puts it back, however the screen went: its own Cancel and OK (the OK has committed, so it changes nothing),
+/// a hide, a Tab to another screen, a mode's pop. The values are read each frame (`apply`), so the revert takes effect with the
+/// next. (The exe re-applies the controls, audio and video groups at the close; Paragon acts on the volumes and the
+/// difficulty only.)
+pub fn show_and_close(tree: Res<SharedTree>, mut was_up: Local<bool>) {
+    let mut t = tree.0.lock().unwrap();
+    let up = t.up(crate::ui::tree::Screen::Options);
+    if up && !*was_up {
+        t.options.backup();
+    } else if !up && *was_up {
+        t.options.revert();
+    }
+    *was_up = up;
 }
 
 /// Reads the options at the start and hands what Paragon acts on to the game: the difficulty, the sound volumes.

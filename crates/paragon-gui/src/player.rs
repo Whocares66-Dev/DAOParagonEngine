@@ -95,9 +95,30 @@ pub type Files = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
 
 impl Observers {
     /// A new observer, or an old one's token changed (it keeps its place).
+    /// `AddTokenObserver` (0x0051A3C0, DAOLib dev/GUI.md): a label already held gives its observer's id back and keeps the first
+    /// path, the movie then storing the new callback under that id so that the earlier one goes quiet; it is resolved again, so a
+    /// value is delivered at once (inferred: that the re-resolve delivers). Else a new observer, its id counting down from
+    /// 0x7FFFFFFE (0x0051A109, 0x0051A414).
+    fn legacy(&mut self, label: Option<String>, path: &str) -> i64 {
+        if let Some(label) = &label
+            && let Some(held) = self.list.iter_mut().find(|o| o.label.as_ref() == Some(label))
+        {
+            held.last = None;
+            return held.id;
+        }
+        self.next_legacy += 1;
+        let id = 0x7FFF_FFFF - self.next_legacy;
+        self.add(id, path.to_owned(), 0.0);
+        if let Some(o) = self.list.iter_mut().find(|o| o.id == id) {
+            o.label = label;
+        }
+        id
+    }
+
     fn add(&mut self, id: i64, path: String, delay: f32) {
         let observer = Observer {
             id,
+            label: None,
             path,
             last: None,
             delay,
@@ -114,6 +135,8 @@ impl Observers {
 /// waited.
 struct Observer {
     id: i64,
+    /// The label `AddTokenObserver` was given: the engine keys these observers by it (`ScaleformManager` +0x3C).
+    label: Option<String>,
     path: String,
     last: Option<String>,
     delay: f32,
@@ -143,7 +166,7 @@ struct Observers {
     /// In the order they were registered: a later one is told later in a batch (the quickbar's expansion is told after its
     /// screen width, and so ends as the game leaves it).
     list: Vec<Observer>,
-    /// The ids of observers added by `ExternalInterface.call("AddTokenObserver")`, which the engine counts up from here.
+    /// How many observers `ExternalInterface.call("AddTokenObserver")` has added, whose ids the engine counts down from 0x7FFFFFFE.
     next_legacy: i64,
 }
 
@@ -225,10 +248,11 @@ impl ExternalInterfaceProvider for External {
         if name == "AddTokenObserver"
             && let Some(Value::String(path)) = args.get(2)
         {
-            let mut observers = self.0.observers.borrow_mut();
-            observers.next_legacy += 1;
-            let id = 0x4000_0000 + observers.next_legacy;
-            observers.add(id, path.clone(), 0.0);
+            let label = match args.first() {
+                Some(Value::String(label)) => Some(label.clone()),
+                _ => None,
+            };
+            let id = self.0.observers.borrow_mut().legacy(label, path);
             self.0.traces.borrow_mut().push(format!("observe {id} {path}"));
             return Value::Number(id as f64);
         }
@@ -794,8 +818,24 @@ fn quality() -> ruffle_render::quality::StageQuality {
 mod observer_tests {
     use super::*;
 
+    #[test]
+    fn a_label_held_gives_its_first_observer_back() {
+        let mut observers = Observers::default();
+        let a = observers.legacy(Some("cb".into()), "A.B");
+        assert_eq!(a, 0x7FFF_FFFE);
+        let b = observers.legacy(Some("other".into()), "C.D");
+        assert_eq!(b, 0x7FFF_FFFD);
+        // The same label: the same id, the first path kept, the list not grown.
+        assert_eq!(observers.legacy(Some("cb".into()), "E.F"), a);
+        assert_eq!(observers.list.len(), 2);
+        assert_eq!(observers.list[0].path, "A.B");
+        // No label: always a new one.
+        assert_ne!(observers.legacy(None, "A.B"), observers.legacy(None, "A.B"));
+    }
+
     fn observer(delay: f32, last: Option<&str>) -> Observer {
         Observer {
+            label: None,
             id: 1,
             path: "A.B".into(),
             last: last.map(str::to_owned),

@@ -13,6 +13,9 @@
 //! - Showing the scene raises EVENT_TYPE_GUI_OPENED with GUI_STORE (32), as every ShowScene does (DAOLib dev/GUI.md;
 //!   gui.rs's scene_events): module_core's store tutorial follows.
 //!
+//! - The close is CloseStoreMessage (0x007EC8B0): every item's trade state cleared (prices read it), the sold and the bought
+//!   added again so stacks merge.
+//!
 //! Inferred: that the screen opens once the conversation whose line asked for it has ended (the plots' GEN_OPEN_STORE is
 //! set by a reply's action); the movie's own check of the purse right after its BuyItem (StoreItemEntry plays the error sound when the
 //! purse has not changed by then) sees the purse a frame late here, so a purchase sounds as an error.
@@ -25,7 +28,14 @@ use bevy::prelude::*;
 
 /// The store OpenStore asked for, opened once nothing else is up and no conversation or cutscene runs; the store let go
 /// when its screen is closed.
-pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up: Local<bool>) {
+pub(crate) fn open(
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Res<Talks>,
+    mut up: Local<bool>,
+) {
     let mut t = tree.0.lock().unwrap();
     if t.front_end != 2 {
         return;
@@ -36,7 +46,13 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
     }
     if *up {
         *up = false;
-        world.0.interface.store = None;
+        // The close (`Store::HandleMessage_CloseStoreMessage` 0x007EC8B0): the trade states cleared and what was sold or
+        // bought added again to merge.
+        if let Some(store) = world.0.interface.store.take() {
+            crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+                paragon_script::store::close(f, store)
+            });
+        }
         info!("gui: store closed");
         return;
     }

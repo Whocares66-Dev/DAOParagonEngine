@@ -722,7 +722,7 @@ fn close_screens(world: &mut World) {
     t.screen = Screen::None;
     t.closing = false;
     t.finished = false;
-    t.popup = false;
+    t.dialog_box_closed();
     t.saves.mode = 0;
     t.container = None;
     t.store = None;

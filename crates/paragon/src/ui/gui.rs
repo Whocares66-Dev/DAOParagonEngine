@@ -18,7 +18,7 @@
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::hud::GuiTaken;
-use crate::ui::tree::{Invoke, Member, Screen, Slot, Tree};
+use crate::ui::tree::{Hud, Invoke, Member, Screen, Slot, Tree};
 use crate::world::level::Install;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -231,6 +231,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::map::script_open,
                     crate::ui::map::travel,
                     crate::ui::options_menu::apply,
+                    crate::ui::options_menu::show_and_close,
                     crate::ui::credits::pregame,
                     crate::ui::credits::show,
                 )
@@ -267,7 +268,7 @@ impl Plugin for GuiPlugin {
                     screens,
                     scene_events,
                     (book_scene, book_blur).chain(),
-                    screen_pause,
+                    (screen_pause, hud_on_mode_change),
                     saving_scene,
                     quit_asked,
                     front_end,
@@ -559,21 +560,20 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
         // The Saving scene, from the save's mode's enter until its movie's outro has ended (saving.rs).
         "savescreen" => tree.saving_up,
-        // (The Escape menu has the world to itself: the game hides the HUD under it.)
-        // (Nor in the party picker, whose own portraits are at the bottom.)
+        // The HUD's scenes as the last mode change left them (`hud_on_mode`), and in GM_DEAD not at all: seen in play (Eluvian's
+        // `gui` in the mode lists Tooltips, PopupLayer and DeathScreen alone).
         // The alerts (an approval's change among them) are shown in a conversation too, where most approval changes are
         // made; not over the start menu or creation.
-        // In GM_DEAD the death screen has the frame to itself: seen in play (Eluvian's `gui` in the mode lists Tooltips,
-        // PopupLayer and DeathScreen alone; which call takes the HUD's scenes down was not read, #155).
-        "notifications" => tree.front_end == 2 && !tree.up(Screen::MainMenu) && tree.game_mode != GameMode::Dead,
-        "quickbar" | "portraits" | "minimap" | "navbar" => {
-            !matches!(
-                tree.game_mode,
-                GameMode::Dialog | GameMode::Cutscene | GameMode::PartyPicker | GameMode::Dead
-            ) && tree.front_end == 2
-                && !tree.up(Screen::MainMenu)
+        "notifications" => {
+            tree.front_end == 2
+                && tree.game_mode != GameMode::Dead
+                && (tree.hud == Hud::Up || tree.game_mode.is_dialog_or_cutscene())
         }
-        "floatylayer" | "armycontrol" => tree.game_mode != GameMode::Dead,
+        "quickbar" | "portraits" | "minimap" | "navbar" => tree.front_end == 2 && tree.hud != Hud::Down,
+        "armycontrol" => tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
+        "floatylayer" => {
+            tree.game_mode != GameMode::Dead && (tree.hud == Hud::Up || tree.game_mode.is_dialog_or_cutscene())
+        }
         _ => true,
     }
 }
@@ -637,6 +637,51 @@ fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)
             *visibility = want;
         }
     }
+}
+
+/// What `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60, the mode switch's call after the new mode's enter) does with the
+/// HUD. Explore and combat show it; the GUI mode and creation keep it over one of the twelve panels (`IsFullScreenPanelShown`
+/// 0x00606DB0), as does the GUI mode with a box up (+0x1FA) and a save's load (the loading mode's state 3), with the floaty
+/// layer and the alerts hidden; the GUI mode with neither hides it (`HideHud` 0x00606D50), any other mode closes it
+/// (`CloseHud` 0x00606CF0).
+///
+/// INFERRED (#169): the alerts' hide in explore and combat under the tutorial control's +0x88 (0x0060BDB7) is not ported, the
+/// field not being read.
+fn hud_on_mode(mode: GameMode, panel: bool, popup: bool, loading_kind: i32) -> Hud {
+    match mode {
+        GameMode::Explore | GameMode::Combat => Hud::Up,
+        GameMode::Gui | GameMode::CharGen if panel => Hud::Panel,
+        GameMode::Gui if popup => Hud::Panel,
+        GameMode::Loading if loading_kind == 3 => Hud::Panel,
+        _ => Hud::Down,
+    }
+}
+
+/// The mode switch's HUD (`hud_on_mode`), asked only when the mode changes: moving between screens in the GUI mode leaves it,
+/// so a cycle from the inventory to the options keeps it, where the options alone hide it. The Escape menu's show hides it
+/// whatever the mode's change left (`GUIMainMenu::OnShow` 0x0072E130 → HideHud), and nothing undoes that until the next change.
+fn hud_on_mode_change(
+    tree: Res<SharedTree>,
+    world: Res<ScriptWorld>,
+    mut last_mode: Local<Option<GameMode>>,
+    mut menu_was_up: Local<bool>,
+) {
+    let mode = world.0.interface.game_mode;
+    let mut t = tree.0.lock().unwrap();
+    if *last_mode != Some(mode) {
+        *last_mode = Some(mode);
+        t.hud = hud_on_mode(
+            mode,
+            t.full_screen_panel(),
+            t.popup_gui || t.popup,
+            world.0.interface.loading_kind,
+        );
+    }
+    let menu = t.up(Screen::MainMenu);
+    if menu && !*menu_was_up {
+        t.hud = Hud::Down;
+    }
+    *menu_was_up = menu;
 }
 
 /// The scenes up in the game, by script.ldf's `GUI_*` id, each with whether it is the inventory as a container's view: the
@@ -1213,7 +1258,10 @@ fn refresh_tree(
             pending: shown(o.commands.front()),
             race: o.state.get("race").copied().unwrap_or(0),
             gender: o.state.get("gender").copied().unwrap_or(1),
-            in_combat: false,
+            // `[[+0xC60]] == 1` (CCCombatData's state) as the floaty layer reads `IsInCombat` (floaty.rs): `combat_state` 1.
+            // inferred: that the token `InCombat` (CCCreature::InitMembers 0x006B4DB4) is that state.
+            in_combat: o.state.get("combat_state").copied() == Some(1),
+            equipment_locked: o.state.get("can_change_equipment").copied() == Some(0),
             auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
             can_level_up,
             equipment,
@@ -1264,16 +1312,24 @@ fn refresh_tree(
         .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
         .collect();
     let controlled = paragon_script::controlled(w);
+    // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220 →
+    // `SetSelectedChar`).
+    if tree.last_controlled != controlled {
+        tree.last_controlled = controlled;
+        tree.selected_char = None;
+    }
     // Nobody controlled: no member is the selected one.
-    tree.selected = ids.iter().position(|&i| i == controlled).unwrap_or(usize::MAX);
+    let selected_id = tree.selected_char.unwrap_or(controlled);
+    tree.selected = ids.iter().position(|&i| i == selected_id).unwrap_or(usize::MAX);
     tree.selection = paragon_script::selection(w);
     tree.hold = w.party_state.hold;
-    // The controlled creature's quickbar: its current bar's slots, as the party data's QuickSlots list is rebuilt from the
+    // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but for the
+    // screens' arrows): its current bar's slots, as the party data's QuickSlots list is rebuilt from the
     // bar (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
     // ability row read once. An item slot shows its item (0x0062D760: SourceItem, its tag, name and template, and the item's
     // own icon in place of the ability's).
     let mut slots = vec![Slot::default(); paragon_script::QUICKSLOTS as usize];
-    if let Some(bar) = w.interface.quickbars.get(&controlled) {
+    if let Some(bar) = w.interface.quickbars.get(&selected_id) {
         for (&(b, n), record) in &bar.slots {
             let (ability, item) = (record.ability, record.item);
             if b != bar.current || !(0..paragon_script::QUICKSLOTS).contains(&n) || ability == 0 {
@@ -1304,7 +1360,7 @@ fn refresh_tree(
     // How much of its cooldown each ability has left (0 ready, (0,1] cooling), against the row's Cooldown seconds.
     let now = w.now;
     let cooling = |ability: i32, total: f32| -> f32 {
-        let left = w.get(controlled).map_or(0.0, |o| {
+        let left = w.get(selected_id).map_or(0.0, |o| {
             o.creature
                 .cooldowns
                 .iter()
@@ -1318,7 +1374,7 @@ fn refresh_tree(
             (left as f32 / total.max(left as f32).max(0.001)).clamp(0.001, 1.0)
         }
     };
-    let conjuring = crate::scripting::abilities::conjuring_of(&casts, controlled);
+    let conjuring = crate::scripting::abilities::conjuring_of(&casts, selected_id);
     tree.slots = slots
         .into_iter()
         .enumerate()
@@ -1329,7 +1385,7 @@ fn refresh_tree(
             let usable = if slot.ability == 0 {
                 Ok(())
             } else {
-                paragon_script::quickslot_usable(w, Some(&data), controlled, n as i32, conjuring)
+                paragon_script::quickslot_usable(w, Some(&data), selected_id, n as i32, conjuring)
             };
             slot.unusable = usable.is_err();
             slot.error = usable.err().flatten().unwrap_or(0);
@@ -1921,6 +1977,20 @@ impl Host for Hook {
                 self.tree.lock().unwrap().quit = true;
                 None
             }
+            // "<event path>": an event played as it is (`GuiFSCommand::PlaySound` 0x0051D300 → 0x00522BF0).
+            "PlaySound" => {
+                self.sounds.event(args.trim());
+                None
+            }
+            // As PlayGUISound, stopping the event (`GuiFSCommand::StopGUISound` 0x0051BC50 → 0x00522DC0).
+            "StopGUISound" => {
+                if let Some((row, column)) = args.trim().split_once(' ')
+                    && let Ok(row) = row.trim().parse::<i32>()
+                {
+                    self.sounds.stop(row, column.trim());
+                }
+                None
+            }
             "SendMessage" => {
                 info!("gui {}: SendMessage {args}", self.movie);
                 crate::ui::chanters::accepted_now(&mut self.tree.lock().unwrap(), args);
@@ -1964,8 +2034,9 @@ impl Host for Hook {
                 }
                 None
             }
-            // Cursors and the rest: nothing to do yet.
-            "StopGUISound" | "SetCursor" | "MoveToFront" | "AdvanceFrame" | "SetTimeScale" | "Warning" => None,
+            // `GuiFSCommand::SetCursor` (0x0051C420) only writes the movie's +0xE4, which nothing in GuiMovie's code reads
+            // (0x00510000-0x00526000: its constructor, destructor and this): as good as nothing. The rest: nothing yet.
+            "SetCursor" | "MoveToFront" | "AdvanceFrame" | "SetTimeScale" | "Warning" => None,
             _ => {
                 self.log(format!("fscommand {name} {args}"));
                 None
@@ -1979,6 +2050,15 @@ impl Host for Hook {
             _ => "",
         };
         match name {
+            // The typed route (`ExternalCommands.SendMessageValues`, GuiExternal::SendMessage 0x0051C83B), as the text the
+            // handlers take (messages.rs). No shipped movie calls it.
+            "SendMessage" => {
+                if let Some(message) = crate::ui::messages::from_values(args) {
+                    info!("gui {}: SendMessage (values) {message}", self.movie);
+                    self.messages.lock().unwrap().push(message);
+                }
+                ExternalValue::Undefined
+            }
             "GetValue" | "GetString" | "GetNumber" => {
                 let mut tree = self.tree.lock().unwrap();
                 match tree.get(path) {
@@ -2828,6 +2908,30 @@ fn drive(
             );
         }
     }
+    // `HandleMessage_InvokeCallbackMessage` (0x0060ED40) finds the movie by name and calls it now, hidden or not, and comes to
+    // nothing with none loaded: what the loop above has left of the callbacks.
+    let left = {
+        let mut t = tree.0.lock().unwrap();
+        let (callbacks, rest): (Vec<Invoke>, Vec<Invoke>) = std::mem::take(&mut t.invokes)
+            .into_iter()
+            .partition(|c| c.argument.is_some());
+        t.invokes = rest;
+        callbacks
+    };
+    for call in left {
+        match movies
+            .0
+            .iter_mut()
+            .find(|m| m.name == call.movie)
+            .and_then(|m| m.gui.as_mut())
+        {
+            Some(gui) => {
+                let args: Vec<_> = call.argument.into_iter().map(ExternalValue::String).collect();
+                gui.invoke(&call.object, &call.method, &args);
+            }
+            None => debug!("gui: no movie {} for {}.{}", call.movie, call.object, call.method),
+        }
+    }
     scripted(&mut movies);
 }
 
@@ -3273,7 +3377,9 @@ fn screen_message(
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let name = name.strip_prefix("GUI.").unwrap_or(name);
     let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
-    let who = paragon_script::controlled(&world.0);
+    // The creature a `GUI.SelectedChar` message goes to.
+    let controlled = paragon_script::controlled(&world.0);
+    let who = tree.0.lock().unwrap().selected_char.unwrap_or(controlled);
     match name {
         // `ToggleFullScreenGUI <scene>`: hides the scene if it is the one up, else shows it (any other full-screen
         // GUI is hidden first).
@@ -3396,27 +3502,66 @@ fn screen_message(
                 });
             }
             if name == "InvokeCallback" {
-                tree.popup = false;
+                tree.dialog_box_closed();
             }
         }
         // The Escape menu's Quit (MainMenu.as:170): back to the start menu, the game let go (gui_saves::run_jobs).
         "GameModeController.ExitToStartMenuMessage" | "GameModeController.ShutDownToStartMenuMessage" => {
             tree.0.lock().unwrap().to_start_menu = true;
         }
-        // Spending the points: the level-up screen, for a creature (`GoToLevelUp <creature> <0>`).
+        // Spending the points (`GoToLevelUp <creature> <flag>`: the record's button 0, a level-up alert's 1). The handler
+        // (0x0060C700) opens nothing: it runs PLAYERLEVELUP (0x18) at once on the module with object 0 the creature, whose
+        // sys_chargen asks StartCharGen(creature, 1) out of combat in explore or the GUI (DAOLib dev/CHARGEN.md; `front_end`
+        // answers). The creature is the controlled one where the flag is set and it may level up by its +0xB84, else the
+        // message's where CCCreature::CanLevelUp (0x006ACBC0) says so, else nobody.
         "GoToLevelUp" => {
-            let mut tree = tree.0.lock().unwrap();
-            if tree.game_mode.is_dialog_or_cutscene() {
-                return true;
+            let asked = n.first().and_then(|c| u32::try_from(*c).ok());
+            let flagged = n.get(1).is_some_and(|f| *f != 0);
+            let can = |c: u32| {
+                tree.0
+                    .lock()
+                    .unwrap()
+                    .members
+                    .iter()
+                    .any(|m| m.id == c && m.can_level_up)
+            };
+            let target = levelup_target(
+                controlled,
+                world.0.interface.can_level_up.contains(&controlled),
+                flagged,
+                asked,
+                can,
+            );
+            if let Some(creature) = target {
+                run_chargen(world, install, cache, talks, creature, 24, vec![]);
             }
-            let c = n.first().and_then(|c| u32::try_from(*c).ok()).unwrap_or(who);
-            if paragon_script::party_members(&world.0).contains(&c) {
-                paragon_script::select(&mut world.0, c, false);
-            }
-            tree.levelup = c;
-            tree.screen = Screen::LevelUp;
-            world.0.interface.open_container = None;
         }
+        // `GoToItem <item>` (handler 0x00606A70): the Inventory full screen; the item is not read.
+        "GoToItem" => return screen_message("SetFullScreenGUI Inventory", tree, world, install, cache, talks),
+        // `GoToGuiWithFollowerMessage <screen> <follower>` (handler 0x0060B430): a follower of the party's pool only
+        // (`CCParty::IsInPartyPool`), then its screen full screen; the next GUI mode opens on it (0x00606C60, `screen_pause`).
+        "GoToGuiWithFollower" | "GoToGuiWithFollowerMessage" => {
+            let mut words = args.split_whitespace();
+            let screen = words.next().unwrap_or_default().to_owned();
+            let follower = words
+                .next()
+                .and_then(|w| w.parse::<f64>().ok())
+                .map(|v| v as i64 as u32);
+            let Some(follower) = follower.filter(|f| paragon_script::party_pool(&world.0).contains(f)) else {
+                return true;
+            };
+            tree.0.lock().unwrap().gui_follower = Some(follower);
+            return screen_message(
+                &format!("SetFullScreenGUI {screen}"),
+                tree,
+                world,
+                install,
+                cache,
+                talks,
+            );
+        }
+        // Every dialog result's (0x0060FB50).
+        "DialogBoxClosed" | "DialogBoxClosedMessage" => tree.0.lock().unwrap().dialog_box_closed(),
         // The level-up screen's events, as the engine raises them from its messages (DAOLib dev/CHARGEN.md): each is run at once
         // on the module with the creature as object 0, and sys_chargen applies it.
         "GUILevelUp.CharGenStart"
@@ -3464,16 +3609,26 @@ fn screen_message(
         "Party.HoldPositions" => {
             world.0.party_state.hold = matches!(args.trim(), "true" | "1");
         }
-        "SelectNextCharacterMessage" | "SelectPreviousCharacterMessage" => {
+        // `SelectAdjacentCharacter` (0x0060EE60; next 0x0060F3B0, previous 0x0060F3C0): the screens' creature steps through the
+        // active party from the one selected, wrapping, and the controlled creature stays who it is (`SetSelectedChar`
+        // 0x0060C830). With the record up the module is told at once: event 95, CHAR_RECORD_OPENED, object 0 the new one.
+        //
+        // INFERRED (#169): the party's +0x2E0, which walks the pool instead, and its +0x100 list of ids skipped, taken as
+        // off and empty: neither's writer is read.
+        "SelectNextCharacterMessage"
+        | "SelectPreviousCharacterMessage"
+        | "SelectNextCharacter"
+        | "SelectPreviousCharacter" => {
             let members = paragon_script::members_in_order(&world.0);
-            if let Some(at) = members.iter().position(|&m| m == who) {
-                let step = if name == "SelectNextCharacterMessage" {
-                    1
-                } else {
-                    members.len() - 1
+            if let Some(next) = adjacent_member(&members, who, name.starts_with("SelectNext")) {
+                let record_up = {
+                    let mut t = tree.0.lock().unwrap();
+                    t.set_selected_char(Some(next));
+                    t.up(Screen::CharacterRecord)
                 };
-                let next = members[(at + step) % members.len()];
-                paragon_script::select(&mut world.0, next, false);
+                if record_up {
+                    run_chargen(world, install, cache, talks, next, 95, vec![]);
+                }
                 // The skills' and the spells' screen reads the new creature's list as soon as it is told of it.
                 abilities_chains(tree, world, install, cache, talks, next);
             }
@@ -3579,6 +3734,28 @@ fn screen_message(
         _ => return false,
     }
     true
+}
+
+/// The creature `GoToLevelUp` (0x0060C700) raises its event for: the controlled one where the message's flag is set and that
+/// creature's +0xB84 says it may, else the message's where it can level up.
+fn levelup_target(
+    controlled: u32,
+    controlled_may: bool,
+    flagged: bool,
+    asked: Option<u32>,
+    can_level_up: impl Fn(u32) -> bool,
+) -> Option<u32> {
+    if controlled_may && flagged {
+        return Some(controlled);
+    }
+    asked.filter(|c| can_level_up(*c))
+}
+
+/// The next or previous of the list from the one given, wrapping; nothing where it is not in the list (0x0060EE60).
+fn adjacent_member(members: &[u32], from: u32, next: bool) -> Option<u32> {
+    let at = members.iter().position(|&m| m == from)?;
+    let step = if next { 1 } else { members.len() - 1 };
+    Some(members[(at + step) % members.len()])
 }
 
 /// The level-up's list of a type for a creature, made by paragon-script's `ability_chains` (the one rule of what it has and can
@@ -3807,6 +3984,11 @@ fn screen_keys(
             KeyMessage::SwitchWeaponSet if playing => {
                 out.push("InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet".into())
             }
+            // The one GUI message a binding may make (0x00611A20); the groups have let its text through.
+            KeyMessage::Other(text) if text.starts_with("InvokeCallbackMessage ") => out.push(text.into()),
+            KeyMessage::Other(text) if !crate::ui::messages::bindable(text) => {
+                debug!("gui: a binding may not make {text}");
+            }
             _ => {}
         }
     }
@@ -3946,8 +4128,11 @@ fn screen_pause(
 ) {
     let up = {
         let tree = tree.0.lock().unwrap();
-        // The party picker is its own mode (12, gui_party.rs), not GameModeGUI.
-        tree.front_end == 2 && tree.screen != Screen::PartyPicker && (tree.any_screen() || tree.container.is_some())
+        // The party picker is its own mode (12, gui_party.rs), not GameModeGUI. A script's box switches to this mode to be
+        // shown (`ShowPendingDialogBox` 0x0060BA80).
+        tree.front_end == 2
+            && (tree.popup_gui
+                || (tree.screen != Screen::PartyPicker && (tree.any_screen() || tree.container.is_some())))
     };
     if std::mem::replace(&mut *was_up, up) == up {
         let interface = &world.0.interface;
@@ -3969,6 +4154,13 @@ fn screen_pause(
     if up {
         *entered = true;
         world.0.enter_gui_mode(time.is_paused());
+        // The enter's `SelectDefaultCharacter` (0x0060C890, at 0x007188A3): the follower asked for, once, else the controlled
+        // creature.
+        {
+            let mut t = tree.0.lock().unwrap();
+            let follower = t.gui_follower.take();
+            t.set_selected_char(follower);
+        }
         if !time.is_paused() {
             time.pause();
             *ours = true;
@@ -4006,6 +4198,7 @@ fn front_end(
     talks: Res<Talks>,
     mut state: ResMut<CharGenState>,
     mut listed: Local<bool>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
 ) {
     let request = world.0.interface.start_chargen.take();
     let front = {
@@ -4024,11 +4217,27 @@ fn front_end(
                 state.gender = 1;
                 info!("front end: character creation");
             }
+            // The level-up (0x0066B0E0, mode 1, no gate): a creature with auto level-up on is sent AutoLevelUpMessage (event
+            // 56 on the module, 0x007FCF60); else scene 0x2E on it. (`auto` below, the lock let go first.)
+            Some((creature, 1)) if !world.0.interface.auto_level_up.get(&creature).is_some_and(|a| *a != 0) => {
+                t.levelup = creature;
+                t.screen = Screen::LevelUp;
+                t.pushed.clear();
+                t.closing = false;
+                t.finished = false;
+                world.0.interface.open_container = None;
+            }
+            Some((_, 1)) => {}
             Some((creature, mode)) => debug!("front end: StartCharGen {creature} mode {mode} not answered"),
             None => {}
         }
         t.front_end
     };
+    if let Some((creature, 1)) = request
+        && world.0.interface.auto_level_up.get(&creature).is_some_and(|a| *a != 0)
+    {
+        run_chargen(&mut world, &install.0, &mut cache, &talks, creature, 56, vec![]);
+    }
     // The hero list, and its first character chosen, as the start menu comes up (GameModePregame's start, 0x0064CB50 →
     // 0x006D0720).
     if front == 0 && !*listed {
@@ -4062,6 +4271,7 @@ fn actions(
     mut stage: ResMut<crate::ui::stage::Stage>,
     time: Res<Time>,
     mut job: ResMut<crate::ui::saves::SaveJob>,
+    mut logged: Local<std::collections::HashSet<String>>,
 ) {
     let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
     let was_finished = tree.0.lock().unwrap().finished;
@@ -4178,8 +4388,13 @@ fn actions(
             .or_else(|| message.strip_prefix("SelectedChar.AcquireAllItems "))
             .and_then(|n| n.trim().parse::<u32>().ok())
         {
-            // The loot panel's Take All: everything the container holds into the controlled creature's backpack.
-            let to = paragon_script::controlled(&world.0);
+            // The loot panel's Take All: everything the container holds into the selected creature's backpack.
+            let to = tree
+                .0
+                .lock()
+                .unwrap()
+                .selected_char
+                .unwrap_or_else(|| paragon_script::controlled(&world.0));
             let loot = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
                 paragon_script::acquire_all_items(f, to, id)
             });
@@ -4189,7 +4404,12 @@ fn actions(
             .or_else(|| message.strip_prefix("SelectedChar.AcquireItem "))
             .and_then(|n| n.trim().parse::<u32>().ok())
         {
-            let to = paragon_script::controlled(&world.0);
+            let to = tree
+                .0
+                .lock()
+                .unwrap()
+                .selected_char
+                .unwrap_or_else(|| paragon_script::controlled(&world.0));
             let loot = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
                 paragon_script::acquire_item(f, to, id)
             });
@@ -4229,11 +4449,19 @@ fn actions(
                 paragon_script::set_quickslot(&mut world.0, Some(&data), creature, slot, ability, tag);
             }
         } else {
-            debug!("gui: unhandled message {message}");
+            // As the exe a message it has no class or receiver for comes to nothing; the log says which, once each.
+            let name = crate::ui::messages::name_of(&message).to_owned();
+            if logged.insert(name.clone()) {
+                match crate::ui::messages::find(&name) {
+                    Some(known) => info!("gui: {name} ({}): no handler in Paragon: {message}", known.name),
+                    None => info!("gui: unknown message {message}"),
+                }
+            }
         }
     }
     // The screen told it is closing has had its messages taken: it is gone.
-    if was_finished {
+    // (Not if a message taken above has switched screens meanwhile: that cleared `finished`, and the pop would take the new one.)
+    if was_finished && tree.0.lock().unwrap().finished {
         let mut tree = tree.0.lock().unwrap();
         // The top one goes; what is under it (the Escape menu under the save screen) shows again.
         if tree.pushed.pop().is_none() {
@@ -4329,6 +4557,70 @@ fn specialisation_open(w: &paragon_script::World, data: &crate::scripting::insta
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_hud_follows_the_mode_and_the_panels() {
+        // Explore and combat show it; a panel keeps part of it; the Escape menu's mode, the options, hides it.
+        assert_eq!(hud_on_mode(GameMode::Explore, false, false, 0), Hud::Up);
+        assert_eq!(hud_on_mode(GameMode::Combat, true, false, 0), Hud::Up);
+        assert_eq!(hud_on_mode(GameMode::Gui, true, false, 0), Hud::Panel);
+        assert_eq!(hud_on_mode(GameMode::Gui, false, false, 0), Hud::Down);
+        // A box keeps it in the GUI mode only; creation needs a panel.
+        assert_eq!(hud_on_mode(GameMode::Gui, false, true, 0), Hud::Panel);
+        assert_eq!(hud_on_mode(GameMode::CharGen, false, true, 0), Hud::Down);
+        assert_eq!(hud_on_mode(GameMode::CharGen, true, false, 0), Hud::Panel);
+        // A save's load keeps it, an area's closes it; so does any other mode.
+        assert_eq!(hud_on_mode(GameMode::Loading, false, false, 3), Hud::Panel);
+        assert_eq!(hud_on_mode(GameMode::Loading, false, false, 7), Hud::Down);
+        assert_eq!(hud_on_mode(GameMode::Dialog, false, false, 0), Hud::Down);
+    }
+
+    #[test]
+    fn the_twelve_panels_keep_the_hud() {
+        let mut t = Tree::default();
+        for s in [Screen::MainMenu, Screen::Options, Screen::SaveLoad, Screen::PartyPicker] {
+            t.screen = s;
+            assert!(!t.full_screen_panel(), "{s:?}");
+        }
+        for s in [
+            Screen::CharacterRecord,
+            Screen::LevelUp,
+            Screen::Inventory,
+            Screen::Journal,
+            Screen::SpellsTalents,
+            Screen::Skills,
+            Screen::Map,
+            Screen::WorldMap,
+            Screen::Chanters,
+            Screen::Tactics,
+            Screen::Store,
+            Screen::Crafting,
+        ] {
+            t.screen = s;
+            assert!(t.full_screen_panel(), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn a_level_up_goes_to_who_the_handler_says() {
+        let yes = |_| true;
+        let no = |_| false;
+        // The alert's flag and the controlled creature's own may: the controlled one.
+        assert_eq!(levelup_target(1, true, true, Some(2), no), Some(1));
+        // The record's button, or a controlled creature that may not: the message's, if it can.
+        assert_eq!(levelup_target(1, true, false, Some(2), yes), Some(2));
+        assert_eq!(levelup_target(1, false, true, Some(2), yes), Some(2));
+        assert_eq!(levelup_target(1, true, false, Some(2), no), None);
+        assert_eq!(levelup_target(1, false, false, None, yes), None);
+    }
+
+    #[test]
+    fn the_character_arrows_step_the_party_and_wrap() {
+        assert_eq!(adjacent_member(&[1, 2, 3], 3, true), Some(1));
+        assert_eq!(adjacent_member(&[1, 2, 3], 1, false), Some(3));
+        assert_eq!(adjacent_member(&[1, 2, 3], 2, true), Some(3));
+        assert_eq!(adjacent_member(&[1, 2, 3], 9, true), None);
+    }
+
     #[test]
     fn the_world_map_opens_only_with_a_gui_status() {
         assert!(world_map_refused(Some(Screen::WorldMap), Screen::None, 0));

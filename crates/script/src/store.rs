@@ -346,6 +346,35 @@ impl Functions<'_> {
     }
 }
 
+/// The store screen's close (`Store::HandleMessage_CloseStoreMessage` 0x007EC8B0): every store item's and backpack item's trade
+/// state goes to 0, and the store items that were sold (2) and the backpack items that were bought (1) are taken out and added
+/// again, backpack's first, so that stacks that differed only in their state merge. (The exe also sends telemetry, and clears
+/// the `Store` token; the latter is the interface's.)
+pub fn close(f: &mut Functions<'_>, store: u32) {
+    let party = f.world.party();
+    let store_items = f.world.backpack(store).to_vec();
+    let pack_items = f.world.backpack(party).to_vec();
+    let sold: Vec<u32> = store_items
+        .iter()
+        .copied()
+        .filter(|i| trade_of(f.world, *i) == 2)
+        .collect();
+    let bought: Vec<u32> = pack_items
+        .iter()
+        .copied()
+        .filter(|i| trade_of(f.world, *i) == 1)
+        .collect();
+    for item in store_items.iter().chain(&pack_items) {
+        set_trade(f.world, *item, 0);
+    }
+    for item in bought {
+        f.reseat(item, party);
+    }
+    for item in sold {
+        f.reseat(item, store);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -492,6 +521,22 @@ mod tests {
         assert_eq!(s.with(|f| sell(f, store, sword, 1)), Ok(10));
         set_trade(&mut s.world, sword, 0);
         assert_eq!(s.with(|f| sell(f, store, sword, 1)), Err(Refused::NotHeld));
+    }
+
+    #[test]
+    fn closing_the_store_clears_the_trade_state_and_merges_what_was_sold() {
+        let mut s = scene(stock_of(&[("potion", 1, false)], |d| d.gold = 500));
+        let (store, hero) = (s.store, s.hero);
+        let potion = s.with(|f| f.create_items("potion", hero, 1, "", true));
+        assert!(s.with(|f| sell(f, store, potion, 1)).is_ok());
+        assert_eq!(trade_of(&s.world, potion), 2);
+        s.with(|f| close(f, store));
+        assert_eq!(trade_of(&s.world, potion), 0);
+        // The sold potion was taken out and added again, so it stacks with the store's own if the base item allows.
+        assert_eq!(s.world.backpack(store).len(), s.held(store).len());
+        for i in s.world.backpack(store) {
+            assert_eq!(trade_of(&s.world, *i), 0);
+        }
     }
 
     #[test]
