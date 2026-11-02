@@ -1,29 +1,40 @@
-// The game's ground shader out of doors, Terrain1.psh (Terrain.mat's "HighLod" semantic, with
-// Terrain1.vsh), ported from the listings elgara-agent's tools made of the game's own
-// (DAOElgaraShaders, build/scratch/fog/terrain1.psh.txt and terrain1.vsh.txt, the fxc dump with
-// its constant table, read 2026-10-18). Its registers, where it reads them, are named beside each
-// line.
+// The game's ground shader out of doors: Terrain1.psh with Terrain2.vsh (Terrain.mat's "HighLod" draw: the SM3
+// block with Detail="MEDIUM" is Terrain2.vsh with Terrain1.psh, there is no HIGH block; that detail 3 takes it is
+// INFERRED, #169). Ported from the listing elgara-agent's tools made of the game's own pixel shader (DAOElgaraShaders,
+// build/scratch/fog/terrain1.psh.txt, the fxc dump with its constant table, read 2026-10-18); the vertex shader's
+// outputs as reviewed on #370 (o8.w the specular's fade, v1 the tint). Its registers, where it reads them, are named
+// beside each line.
 //
 // A tile's ground is painted from the level's palette, an atlas of up to eight textures (cols x
 // rows cells, each with a border), by three masks over the tile: MaskV's red, green and blue each
 // name a palette layer (0 to 7, as k * 2/15), and MaskA and MaskA2 hold the eight layers' weights,
 // of which the three named are taken and made to sum to one. Each layer is tiled over the tile by
-// its own scale (mml_mUVScaleValues, eight numbers) and sampled with the slopes of its own tiling,
-// so its mipmaps follow the tiling and not the wrap. The normal comes the same way from the normal
-// palette (x in alpha, y in green). The light is the sun alone (no lamp lights the ground) plus the
-// area's ambient, both by the lightmap's alpha squared, and the lightmap's colour; then the fog.
+// its own scale (mml_mUVScaleValues, eight numbers). The first layer is sampled with the slopes of its own tiling,
+// so its mipmaps follow the tiling and not the wrap, except that its normal is read (listing line 119, texldd
+// r8, r6, s5, r3, r3) with the x slope as both gradients; the second and third by the hardware's own slopes (texld),
+// the wrap's seams taking the smallest mipmap. The normal comes the same way from the normal palette (x in alpha,
+// y in green). The light is the sun alone plus the lightmap's colour, by the lightmap's alpha squared, and the tint
+// (Terrain2.vsh's v1, c4 + mml_vTintAddValue) added after; then the specular, then the fog.
+//
+// The specular (listing lines 165-201, 263-273): the layers' mml_vSpecularColor by the raw masks (MaskA and MaskA2),
+// its power 255 w + 1; the sun's Blinn lobe times 3 plus the probe's cube at the lod 9 (1 - power / 255), times the
+// colour, the palette's alpha, 0.25 + 0.75 (shadow lightmap alpha), and Terrain2.vsh's o8.w = 1 - sat((d - 32) / 32)
+// with d the eye's distance: whole to 32 m, gone at 64. Per pixel here, per vertex in the game.
+//
+// DATerrain.sta clamps the palette, normal palette, masks and lightmap: the coordinates are held half a texel in,
+// which is what clamping does at the base level of a bilinear read (the textures here are bound with Repeat).
 //
 // The game works in gamma space: textures bound as stored, the colour written as it is (gamma.rs).
 //
-// Departures, marked: the game samples its second and third layers without the slopes (texld, the
-// wrap's seams taking the smallest mipmap); here all three take their own. MaskV is read as its
-// texels are (textureLoad): a filtered layer number between two would name no layer. The binormal
-// is the tile's tangent crossed with its normal on the side the file's binormal lies (Bevy keeps a
-// tangent's w, not a binormal), so a file binormal off the right angle is squared to it.
+// Departures, marked: MaskV is read as its texels are (textureLoad): a filtered layer number between two would
+// name no layer. The binormal is the tile's tangent crossed with its normal on the side the file's binormal lies
+// (Bevy keeps a tangent's w, not a binormal), so a file binormal off the right angle is squared to it. Terrain2.vsh's
+// two lights (g_vLightParams[0, 1, 9, 11], v0 and the cosine terms of v1) are taken as none: INFERRED (#169), a frame
+// capture of a terrain draw would say.
 //
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
-// drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1). The specular the listing reckons (per-layer colours, mml_vSpecularColor, the
-// probe's cube) is multiplied by Terrain1.vsh's TEXCOORD6.w, a literal 0: the ground has none.
+// drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of
+// field (oC1).
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
@@ -39,6 +50,7 @@ struct DaoTerrain {
     uv_scale: array<vec4<f32>, 2>,    // c23, c24: mml_mUVScaleValues' first two rows, the eight layers'
     fog_colour: vec4<f32>,            // c21, mml_vFogParams[0]: rgb, w the intensity squared
     fog: vec4<f32>,                   // c22.x one less the cap; y 1 where the level has fog
+    specular: array<vec4<f32>, 8>,    // c9 to c16, mml_vSpecularColor: the eight layers' colour, w the power
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTerrain;
@@ -54,6 +66,14 @@ struct DaoTerrain {
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var mask_a2_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(11) var normal_texture: texture_2d<f32>;   // s5, smpNormalMapPalette
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var normal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(13) var reflection_texture: texture_cube<f32>; // s10, smpCubemap0
+@group(constants::MATERIAL_BIND_GROUP) @binding(14) var reflection_sampler: sampler;
+
+// DATerrain.sta's clamp: a coordinate held half a texel in from the edge.
+fn clamped(uv: vec2<f32>, size: vec2<u32>) -> vec2<f32> {
+    let half_texel = 0.5 / vec2<f32>(size);
+    return clamp(uv, half_texel, vec2<f32>(1.0) - half_texel);
+}
 
 // c30, c31, c32.x: which of the eight layers a mask value names, as eight ones and noughts
 // (|v - k * 2/15| < 1/16).
@@ -96,16 +116,33 @@ struct Layer {
     normal: vec2<f32>,
 };
 
-fn layer(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> Layer {
-    let p = pick(v);
-    let scale = scale_of(p);
+// A layer's place in the palette, the tile's coordinates tiled by its scale into its cell.
+fn layer_at(v: f32, uv: vec2<f32>) -> vec2<f32> {
+    let scale = scale_of(pick(v));
+    return fract(uv * scale) * material.palette_parameters.zw + cell_of(v);
+}
+
+// The first layer (r6.xy): the diffuse with its tiling's slopes (texldd r3, r6, s0, r3, r3.zwzw), the normal with
+// the x slope as both gradients (texldd r8, r6, s5, r3, r3).
+fn layer_first(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> Layer {
+    let scale = scale_of(pick(v));
     let inside = material.palette_parameters.zw;
-    let at = fract(uv * scale) * inside + cell_of(v);
+    let at = layer_at(v, uv);
     let gx = ddx_uv * inside * scale;
     let gy = ddy_uv * inside * scale;
     var out: Layer;
-    out.colour = textureSampleGrad(palette_texture, palette_sampler, at, gx, gy);
-    let n = textureSampleGrad(normal_texture, normal_sampler, at, gx, gy);
+    out.colour = textureSampleGrad(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)), gx, gy);
+    let n = textureSampleGrad(normal_texture, normal_sampler, clamped(at, textureDimensions(normal_texture)), gx, gx);
+    out.normal = vec2<f32>(n.a, n.g);
+    return out;
+}
+
+// The second and third (texld r9, r6.zwzw, s5; r1.xz): the hardware's slopes of the wrapped coordinates.
+fn layer_plain(v: f32, uv: vec2<f32>) -> Layer {
+    let at = layer_at(v, uv);
+    var out: Layer;
+    out.colour = textureSample(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)));
+    let n = textureSample(normal_texture, normal_sampler, clamped(at, textureDimensions(normal_texture)));
     out.normal = vec2<f32>(n.a, n.g);
     return out;
 }
@@ -116,14 +153,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(mask_v_texture));
     let texel = clamp(vec2<i32>(uv * size), vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1));
     let mask_v = textureLoad(mask_v_texture, texel, 0);
-    let mask_a = textureSample(mask_a_texture, mask_a_sampler, uv);   // r10
-    let mask_a2 = textureSample(mask_a2_texture, mask_a2_sampler, uv); // r4
+    let mask_a = textureSample(mask_a_texture, mask_a_sampler, clamped(uv, textureDimensions(mask_a_texture)));    // r10
+    let mask_a2 = textureSample(mask_a2_texture, mask_a2_sampler, clamped(uv, textureDimensions(mask_a2_texture))); // r4
 
     let ddx_uv = dpdx(uv);
     let ddy_uv = dpdy(uv);
-    let a = layer(mask_v.r, uv, ddx_uv, ddy_uv);
-    let b = layer(mask_v.g, uv, ddx_uv, ddy_uv);
-    let c = layer(mask_v.b, uv, ddx_uv, ddy_uv);
+    let a = layer_first(mask_v.r, uv, ddx_uv, ddy_uv);
+    let b = layer_plain(mask_v.g, uv);
+    let c = layer_plain(mask_v.b, uv);
     var w = vec3<f32>(
         weight_of(pick(mask_v.r), mask_a, mask_a2),
         weight_of(pick(mask_v.g), mask_a, mask_a2),
@@ -142,18 +179,38 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let nz = sqrt(max(1.0 - dot(nm, nm), 0.0));
     let n = normalize(nz * geometric + nm.x * tangent + nm.y * binormal);
 
-    // The sun and the ambient, by the lightmap's alpha squared (the shadow taken as 1), and the
-    // lightmap's colour.
-    var lit = material.ambient.rgb;                    // v0
+    // The sun, by the lightmap's alpha squared (the shadow taken as 1), and the lightmap's colour; v0 is none (the
+    // lights are taken as none), the tint (v1) is added after.
+    var lit = vec3<f32>(0.0);
     if (material.sun_direction.w > 0.0) {
         lit += max(dot(n, -material.sun_direction.xyz), 0.0) * material.sun_color.rgb;
     }
     let lightmap_uv = uv * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
-    let lightmap = textureSample(lightmap_texture, lightmap_sampler, lightmap_uv); // r3
+    let lightmap = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture))); // r3
     // Terrain1.psh's Sh: the maps' shadow, none on what faces away from the sun; it lowers the sun's light
     // and the bake by 15 percent of itself (0.15 + 0.35 sat(g_vCameraPosition.w), whose w is 0).
     let shadow = max(sun_shadow(p), 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0));
-    var colour = (lit * lightmap.a * (shadow * lightmap.a) + lightmap.rgb * mix(1.0, shadow, 0.15)) * albedo.rgb;
+    let lit_shadow = shadow * lightmap.a;
+    var colour = (lit * lightmap.a * lit_shadow + lightmap.rgb * mix(1.0, shadow, 0.15) + material.ambient.rgb) * albedo.rgb;
+
+    // The specular: the layers' colours by the raw masks, the power in its w.
+    let s = mask_a.x * material.specular[0] + mask_a.y * material.specular[1] + mask_a.z * material.specular[2]
+        + mask_a.w * material.specular[3] + mask_a2.x * material.specular[4] + mask_a2.y * material.specular[5]
+        + mask_a2.z * material.specular[6] + mask_a2.w * material.specular[7];
+    let power = 255.0 * s.w + 1.0;
+    let to_eye_unit = normalize(view.world_position - p);        // v6 normalised
+    let half_vector = normalize(to_eye_unit - material.sun_direction.xyz);
+    let n_dot_l = dot(n, -material.sun_direction.xyz);
+    let lobe = select(0.0, pow(max(dot(n, half_vector), 0.0), power), n_dot_l >= 0.0);
+    // The probe's cube by the eye reflected about the normal, in the game's axes (Bevy's (x, y, z) is the game's
+    // (x, -z, y)), at the lod 9 (1 - power / 255).
+    let reflected = 2.0 * dot(n, to_eye_unit) * n - to_eye_unit;
+    let cube_lod = 9.0 * (1.0 - power / 255.0);
+    let cube = textureSampleLevel(reflection_texture, reflection_sampler, vec3<f32>(reflected.x, -reflected.z, reflected.y), cube_lod).rgb;
+    let fade = 1.0 - saturate((distance(view.world_position, p) - 32.0) * 0.03125); // Terrain2.vsh's o8.w
+    let specular = (lobe * 3.0 * material.sun_color.rgb + cube) * (s.rgb * albedo.a)
+        * (lit_shadow * 0.75 + 0.25) * fade;
+    colour += specular;
 
     if (material.fog.y > 0.0) {
         let to_eye = view.world_position - p;

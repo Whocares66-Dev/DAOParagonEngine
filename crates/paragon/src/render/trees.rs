@@ -18,8 +18,10 @@
 //! instance's level of detail is the engine's ([`tree_levels`]): its near and far (0x0052E260), its
 //! level from the eye's distance (0x00536010), and what SpeedTree's GetLodValues gives at that level
 //! (0x0052CD60), which the baker asked the DLL for: the geometry's level per part, the fronds' and
-//! leaves' alpha reference and the billboard's fade. Not yet: the wind, leaf meshes, the sun's
-//! shadows.
+//! leaves' alpha reference and the billboard's fade. An instance's size is its box's scaled half-diagonal
+//! (0x0052E360), scaled by the graphics detail's factor (0x0052E8F0). `_bsh_` and `_gra_` models have no billboards
+//! (0x00533F18). Not yet: the wind
+//! (needs SpeedWind's matrices from the DLL), leaf meshes, the sun's shadows.
 
 use crate::render::material::{BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart};
 use crate::render::render_path::{AreaLook, PathCamera, PathMaterials, Vanilla};
@@ -193,8 +195,9 @@ struct Card {
 
 /// A tree as tools/spt_bake made it.
 struct Baked {
-    /// The tree's size (GetTreeSize), which its levels of detail go by.
-    size: f32,
+    /// Half the bounding box's size (GetBoundingBox after Compute), whose scaled length is the instance's radius, which
+    /// its levels of detail go by (UpdateBoundingSphere 0x0052E360; DAOLib dev/TREES.md).
+    half_extent: Vec3,
     /// The branches' diffuse and normal maps, the composite's (fronds' and leaves') diffuse, the
     /// billboards' diffuse and normal atlases.
     bark: String,
@@ -368,8 +371,9 @@ impl Baked {
         if r.take(4)? != b"PTRE" || r.u32()? != 4 {
             return Err("not a baked tree of this version".into());
         }
-        r.floats::<3>(2)?; // the box
-        let size = r.f32()?;
+        let [min, max] = r.floats::<3>(2)?.try_into().map_err(|_| "the box")?;
+        let half_extent = (Vec3::from_array(max) - Vec3::from_array(min)) * 0.5;
+        r.f32()?; // the size (GetTreeSize): not what the levels of detail go by
         r.f32()?; // the size's variance
         let bark = r.string()?;
         let bark_normal = r.string()?;
@@ -445,7 +449,7 @@ impl Baked {
             .collect::<Result<Vec<_>, String>>()?;
         let collision_objects = r.u32()?;
         Ok(Self {
-            size,
+            half_extent,
             bark,
             bark_normal,
             composite,
@@ -690,10 +694,10 @@ fn tree_levels(
 
 /// A tree's parts, with what each is drawn from.
 struct Parts {
-    /// The parts each instance has: the material's part, the slot and the alpha cut (0 none).
-    slots: Vec<(TreePart, LodSlot, f32)>,
+    /// The parts each instance has: the material's part, the slot.
+    slots: Vec<(TreePart, LodSlot)>,
     levels: Arc<TreeLevels>,
-    size: f32,
+    half_extent: Vec3,
     bark: String,
     bark_normal: String,
     composite: String,
@@ -701,19 +705,42 @@ struct Parts {
     billboard: Option<Billboard>,
 }
 
+/// An instance's size for its levels of detail: the length of half its box times its scale
+/// (UpdateBoundingSphere 0x0052E360 stores it at +0x110, which SetLodDistances reads at 0x0052E263; not the
+/// .spt's size token, which is 100 for grass whose box is a few metres).
+fn lod_size(half_extent: Vec3, scale: f32) -> f32 {
+    (half_extent * scale).length()
+}
+
 /// An instance's near and far, between which its level of detail goes from 1 to 0 (0x0052E260):
-/// its size by its scale, between 2 and 30, takes near from 15 to 20 m and far from 35 to 120 m,
+/// its size ([`lod_size`]), between 2 and 30, takes near from 15 to 20 m and far from 35 to 120 m,
 /// each times its draw distance's factor (near 0x00AF6E50: 1, 1.5, 2, 0.001; far 0x00AF6E60: 1,
 /// 1.5, 2, 0.004).
-fn lod_distances(size: f32, scale: f32, draw_distance: i32) -> (f32, f32) {
+fn lod_distances(size: f32, draw_distance: i32, detail: i32) -> (f32, f32) {
     let (near_factor, far_factor) = match draw_distance {
         1 => (1.5, 1.5),
         2 => (2.0, 2.0),
         3 => (0.001, 0.004),
         _ => (1.0, 1.0),
     };
-    let t = ((size * scale).clamp(2.0, 30.0) - 2.0) / 28.0;
-    ((15.0 + 5.0 * t) * near_factor, (35.0 + 85.0 * t) * far_factor)
+    let t = (size.clamp(2.0, 30.0) - 2.0) / 28.0;
+    let detail = lod_factor(detail);
+    (
+        (15.0 + 5.0 * t) * near_factor * detail,
+        (35.0 + 85.0 * t) * far_factor * detail,
+    )
+}
+
+/// The factor SetCameraAndLodFactor (0x0052E8F0) squares into near² and far² (0x00BF73F8) in the game modes 0 and 1,
+/// which SetGraphicsDetailLevel (0x00458EB0) sets by VideoOptions.GraphicsDetailLevel: 0.5, 1, 1.2, 1.5. Other
+/// modes also multiply by min(3, 60° / fov), which goes with the conversation camera (not here).
+fn lod_factor(detail: i32) -> f32 {
+    match detail.clamp(0, 3) {
+        0 => 0.5,
+        1 => 1.0,
+        2 => 1.2,
+        _ => 1.5,
+    }
 }
 
 /// Places the level's trees and grass under `root` (the level's root, in the game's space).
@@ -739,6 +766,7 @@ pub fn spawn(
         return;
     }
     let started = std::time::Instant::now();
+    let detail = crate::ui::options::Options::load().number("VideoOptions.GraphicsDetailLevel") as i32;
     let file = |id: i32| -> Option<String> {
         let name = layout.trees.get(usize::try_from(id).ok()?)?.to_ascii_lowercase();
         Some(if name.ends_with(".spt") {
@@ -765,35 +793,41 @@ pub fn spawn(
                 .map(|l| add(indexed_mesh(&tree.fronds, l)))
                 .collect(),
             leaves: (0..tree.leaves.len()).map(|l| add(leaf_mesh(tree, l))).collect(),
-            billboard: add(tree.billboard.as_ref().map(billboard_mesh)),
+            // Compute (0x00533F18) sets the model's +0xD58 from its name, and BuildBillboards and DrawBillboards skip such a
+            // model. INFERRED (#169): that the name (+0x1C8) is the .spt's file name.
+            billboard: add(tree
+                .billboard
+                .as_ref()
+                .filter(|_| !(name.contains("_bsh_") || name.contains("_gra_")))
+                .map(billboard_mesh)),
             cut_away: tree.collision_objects > 0,
         };
         let any = |meshes: &[Option<Handle<Mesh>>]| meshes.iter().any(Option::is_some);
         let mut slots = Vec::new();
         if any(&levels.branches) {
-            slots.push((TreePart::Branch, LodSlot::Branch, 0.0));
+            slots.push((TreePart::Branch, LodSlot::Branch));
         }
         if any(&levels.fronds) {
             // Cut by the alpha reference GetLodValues gives each instance, 84 of 255 at full detail (the
             // model's opaque alpha), not the DLL's own alpha test value (0.2 for the Fade's grass):
             // SPT_Fronds.sta's "alpha ref ... changing this dynamically in code".
-            slots.push((TreePart::Frond, LodSlot::Frond, OPAQUE_ALPHA));
+            slots.push((TreePart::Frond, LodSlot::Frond));
         }
         if any(&levels.leaves) {
             // The two leaf levels GetLodValues gives, each drawn with its own alpha reference (0x0052DE10).
-            slots.push((TreePart::Leaf, LodSlot::Leaf(0), OPAQUE_ALPHA));
-            slots.push((TreePart::Leaf, LodSlot::Leaf(1), OPAQUE_ALPHA));
+            slots.push((TreePart::Leaf, LodSlot::Leaf(0)));
+            slots.push((TreePart::Leaf, LodSlot::Leaf(1)));
         }
         if levels.billboard.is_some() {
             // SPT_Billboards.sta: the alpha test passes above 84 of 255.
-            slots.push((TreePart::Billboard, LodSlot::Billboard, OPAQUE_ALPHA));
+            slots.push((TreePart::Billboard, LodSlot::Billboard));
         }
         parts.insert(
             name.clone(),
             Parts {
                 slots,
                 levels: Arc::new(levels),
-                size: tree.size,
+                half_extent: tree.half_extent,
                 bark: tree.bark.clone(),
                 bark_normal: tree.bark_normal.clone(),
                 composite: tree.composite.clone(),
@@ -827,9 +861,9 @@ pub fn spawn(
         // node's tint into the instance, 0x52DFA0 writes it to +0xC5C per part drawn); the level's EnvTreeColorLevelTint is
         // read into the controller list and never reaches the draw.
         let tint = Vec4::from_array(tree.tint);
-        let (near, far) = lod_distances(tree_parts.size, tree.scale, tree.draw_distance);
+        let (near, far) = lod_distances(lod_size(tree_parts.half_extent, tree.scale), tree.draw_distance, detail);
         let levels = &tree_parts.levels;
-        for (part, slot, cut) in &tree_parts.slots {
+        for (part, slot) in &tree_parts.slots {
             let first = match slot {
                 LodSlot::Branch => levels.branches.iter().flatten().next(),
                 LodSlot::Frond => levels.fronds.iter().flatten().next(),
@@ -847,7 +881,7 @@ pub fn spawn(
                         _ => (stem(&tree_parts.composite), String::new()),
                     };
                     let billboard = tree_parts.billboard.as_ref().filter(|_| *part == TreePart::Billboard);
-                    tree_materials(*part, *cut, &diffuse, &normal, tint, billboard, look, &mut assets)
+                    tree_materials(*part, &diffuse, &normal, tint, billboard, look, &mut assets)
                 })
                 .clone();
             // Hidden until tree_levels gives it its level, in this frame's PostUpdate.
@@ -882,7 +916,6 @@ pub fn spawn(
 /// Both paths' materials of a tree's part with a tint.
 fn tree_materials(
     part: TreePart,
-    cut: f32,
     diffuse: &str,
     normal: &str,
     tint: Vec4,
@@ -890,13 +923,15 @@ fn tree_materials(
     look: &AreaLook,
     assets: &mut TreeAssets,
 ) -> PathMaterials {
+    // Branches are not alpha tested; the rest are cut by the alpha reference (OPAQUE_ALPHA at full detail).
+    let cut = if part == TreePart::Branch { 0.0 } else { OPAQUE_ALPHA };
     let mut image = |name: &str, srgb: bool| (!name.is_empty()).then(|| (assets.image)(name, srgb)).flatten();
     let stored = image(diffuse, false).unwrap_or_default();
     let normal_stored = image(normal, false).unwrap_or_else(|| assets.flat_normal.clone());
     let srgb = image(diffuse, true);
     let mut params = DaoTreeParams {
         color_multiplier: tint,
-        variant: Vec4::new(part as u8 as f32, cut, 0.0, 0.0),
+        variant: Vec4::new(part as u8 as f32, cut, OPAQUE_ALPHA, 0.0),
         ..default()
     };
     if let Some((direction, colour)) = look.sun {
@@ -952,7 +987,22 @@ fn tree_materials(
 
 #[cfg(test)]
 mod tests {
-    use super::LodValues;
+    use super::{LodValues, lod_distances, lod_size};
+    use bevy::prelude::*;
+
+    #[test]
+    fn lod_size_is_the_scaled_half_diagonal() {
+        // A box 6 x 8 x 0 across scaled by 0.5: half (3, 4, 0) x 0.5 has length 2.5, in the clamp's range.
+        let size = lod_size(Vec3::new(3.0, 4.0, 0.0), 0.5);
+        assert!((size - 2.5).abs() < 1e-6);
+        // Below 2 the near and far are the least (15 and 35 m), above 30 the most (20 and 120).
+        assert_eq!(lod_distances(0.1, 0, 1), (15.0, 35.0));
+        assert_eq!(lod_distances(99.0, 0, 1), (20.0, 120.0));
+        assert_eq!(lod_distances(99.0, 2, 1), (40.0, 240.0));
+        // Grass at detail 3: size 2 or less, 15 and 35 m times 1.5.
+        assert_eq!(lod_distances(0.1, 0, 3), (22.5, 52.5));
+        assert_eq!(lod_distances(0.1, 0, 0), (7.5, 17.5));
+    }
 
     fn sample(branch: i32, alpha: f32, fade: f32) -> LodValues {
         LodValues {

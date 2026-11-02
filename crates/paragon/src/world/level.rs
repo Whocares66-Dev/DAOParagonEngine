@@ -1177,7 +1177,7 @@ impl Loader<'_> {
                 Vanilla::Character(self.eye_material(object, &[], None, lighting))
             }
             Some(object) if object.pixel_shader == "terrain1.psh" => {
-                Vanilla::Terrain(self.terrain_material(&key, object, part))
+                Vanilla::Terrain(self.terrain_material(&key, object, part, lighting))
             }
             Some(object) if object.pixel_shader == "sky.psh" => Vanilla::Sky(self.sky_material(&key, object)),
             Some(object) if matches!(object.pixel_shader.as_str(), "water0.psh" | "water0nospec.psh") => {
@@ -1938,12 +1938,13 @@ impl Loader<'_> {
         key: &str,
         object: &MaterialObject,
         part: Option<&LightmapPart>,
+        lighting: &ObjectLighting,
     ) -> Handle<crate::render::material::DaoTerrain> {
         let (atlas, place) = match part {
             Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
             None => (String::new(), [0.0, 0.0, 1.0, 1.0]),
         };
-        let cache_key = format!("{key}|{atlas}|{place:?}");
+        let cache_key = format!("{key}|{atlas}|{place:?}|{:?}", lighting.probe);
         if let Some(found) = self.cache.terrains.get(&cache_key) {
             return found.clone();
         }
@@ -1990,6 +1991,11 @@ impl Loader<'_> {
             // 0x00464310, which chooses the ambient group only then), and every terrain draw of the unmodified game has
             // it 0 (the Fade's, frame_capture 2026-10-23, #206: the room layouts' (0.24, 0.29, 0.18) on its props alone).
             ambient: tint_add.truncate().extend(1.0),
+            // Terrain2.vsh's v1 is c4 + mml_vTintAddValue, added after the lightmap (c4 is 0, below).
+            specular: {
+                let colours = numbers("mml_vspecularcolor");
+                std::array::from_fn(|i| four(&colours, i * 4))
+            },
             palette_dimensions: four(&numbers("mml_vpalette_dimensions"), 0),
             palette_parameters: four(&numbers("mml_vpalette_parameters"), 0),
             uv_scale: [four(&scales, 0), four(&scales, 4)],
@@ -2003,6 +2009,7 @@ impl Loader<'_> {
             params.fog_colour = colour.extend(intensity * intensity);
             params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
         }
+        let reflection = self.probe_cube(lighting);
         let handle = self.terrains.add(crate::render::material::DaoTerrain {
             params,
             palette,
@@ -2011,6 +2018,7 @@ impl Loader<'_> {
             mask_a,
             mask_a2,
             normal_palette,
+            reflection,
         });
         self.cache.terrains.insert(cache_key, handle.clone());
         handle

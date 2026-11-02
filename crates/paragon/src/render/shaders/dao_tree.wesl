@@ -34,14 +34,12 @@ struct DaoTree {
     sun_color: vec4<f32>,        // g_vLightDiffuse
     fog_colour: vec4<f32>,       // mml_vFogParams[0]: rgb, and w the intensity squared
     fog: vec4<f32>,              // x one less the cap; y 1 where the level has fog
-    variant: vec4<f32>,          // x 0 branch, 1 frond, 2 leaf card, 3 billboard; y > 0 alpha tested
+    variant: vec4<f32>,          // x 0 branch, 1 frond, 2 leaf card, 3 billboard; y > 0 alpha tested; z the billboards' alpha reference (trees.rs's OPAQUE_ALPHA, SPT_Billboards.sta)
     billboard_size: vec4<f32>,   // the billboard's width, height, number of images and their cross-fade
     billboard: array<vec4<f32>, 32>, // g_v360TexCoords: per image right top, left top; left bottom, right bottom
 };
 
 const TAU: f32 = 6.28318548;
-// The billboards' alpha reference, 84 of 255 (SPT_Billboards.sta's DS_ALPHAREF).
-const BILLBOARD_ALPHA: f32 = 0.329411775;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTree;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var diffuse_texture: texture_2d<f32>;
@@ -97,13 +95,6 @@ fn billboard_uv(image: u32, uv: vec2<f32>) -> vec2<f32> {
     return mix(bottom, top, uv.y);
 }
 
-// The side a card's corners lie along where it stands still (the mesh's own positions, which the
-// enhanced path draws): level, and across the leaf's normal. trees.rs places them by the same rule.
-fn card_right(normal: vec3<f32>) -> vec3<f32> {
-    let across = cross(vec3<f32>(0.0, 0.0, 1.0), normal);
-    return select(vec3<f32>(1.0, 0.0, 0.0), normalize(across), length(across) > 0.001);
-}
-
 @vertex
 fn vertex(in: Vertex) -> VertexOutput {
     var out: VertexOutput;
@@ -148,7 +139,7 @@ fn vertex(in: Vertex) -> VertexOutput {
     } else if (part == 2u) {
         // spt_leafcards.vsh: the card's corner, turned by the eye's azimuth and pitch
         // (g_vCameraAngles), added to its centre. Here the eye's own right and up.
-        let centre = in.position - (in.corner.x * card_right(in.normal) + vec3<f32>(0.0, 0.0, in.corner.y));
+        let centre = in.position - (in.corner.x * in.tangent.xyz + vec3<f32>(0.0, 0.0, in.corner.y));
         let right = normalize(view.world_from_view[0].xyz);
         let up = normalize(view.world_from_view[1].xyz);
         world = world_from_local * vec4<f32>(centre, 1.0);
@@ -188,8 +179,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let uv1 = billboard_uv(in.images.y, in.uv);
         let decal0 = textureSample(diffuse_texture, diffuse_sampler, uv0);
         let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
-        let pass0 = alpha_passes(decal0.a * in.alpha.x, BILLBOARD_ALPHA);
-        let pass1 = alpha_passes(decal1.a * in.alpha.y, BILLBOARD_ALPHA);
+        let pass0 = alpha_passes(decal0.a * in.alpha.x, material.variant.z);
+        let pass1 = alpha_passes(decal1.a * in.alpha.y, material.variant.z);
         if (!pass0 && !pass1) {
             discard;
         }

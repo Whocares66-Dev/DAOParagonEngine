@@ -365,6 +365,8 @@ pub struct DaoTerrainParams {
     pub uv_scale: [Vec4; 2],
     pub fog_colour: Vec4,
     pub fog: Vec4,
+    /// mml_vSpecularColor: the eight layers' specular colour, w the power (0 to 1, 255 w + 1).
+    pub specular: [Vec4; 8],
 }
 
 /// Terrain.mat's "HighLod" semantic, Terrain1.vsh and Terrain1.psh: a terrain tile's ground,
@@ -391,6 +393,10 @@ pub struct DaoTerrain {
     #[texture(11)]
     #[sampler(12)]
     pub normal_palette: Handle<Image>,
+    /// The nearest probe's reflection cube (smpCubemap0).
+    #[texture(13, dimension = "cube")]
+    #[sampler(14)]
+    pub reflection: Handle<Image>,
 }
 
 impl Material for DaoTerrain {
