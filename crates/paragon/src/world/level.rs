@@ -423,7 +423,7 @@ struct Cache {
     two_bone: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     /// Chunks drawn without a skin, their joints taken off (`Loader::unskinned`).
     unskinned: HashMap<AssetId<Mesh>, Handle<Mesh>>,
-    images: HashMap<(String, bool), Option<Handle<Image>>>,
+    images: HashMap<(String, bool, Addressing), Option<Handle<Image>>>,
     /// The enhanced path's: a material per material object, and the textures made for it.
     enhanced: HashMap<String, Handle<StandardMaterial>>,
     normal_maps: HashMap<String, Option<Handle<Image>>>,
@@ -993,45 +993,53 @@ impl Loader<'_> {
     /// takes its textures through it (the call at 0x004F5D30). dirtrocks.mao names ter_dirtrock_*.dds, which no
     /// source of the install has: the game draws them so, a flat grey.
     fn image(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
-        let found = self.find_image(name, srgb);
+        self.image_addressed(name, srgb, Addressing::Wrap)
+    }
+
+    /// [`Self::image`] with the sampler's addressing its pass's state names (`SamplerName`'s ADDRESSU and ADDRESSV): the
+    /// Image holds the sampler in Bevy, so the addressing is part of the cache's key.
+    fn image_addressed(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
+        let found = self.find_image(name, srgb, addressing);
         self.not_held(&found);
         found
     }
 
-    fn find_image(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
+    fn find_image(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
         let file = Self::dds(name);
-        if let Some(found) = self.cache.images.get(&(file.clone(), srgb)) {
+        if let Some(found) = self.cache.images.get(&(file.clone(), srgb, addressing)) {
             return found.clone();
         }
         if file != MISSING_TEXTURE && !self.install.has(&file) {
             self.cache
                 .missing
                 .push(format!("{file}: no resource {file} (default_missing.dds drawn)"));
-            let fallback = self.find_image(MISSING_TEXTURE, srgb);
-            self.cache.images.insert((file, srgb), fallback.clone());
+            let fallback = self.find_image(MISSING_TEXTURE, srgb, addressing);
+            self.cache.images.insert((file, srgb, addressing), fallback.clone());
             return fallback;
         }
-        self.find_image_or_none(&file, srgb)
+        self.find_image_or_none(&file, srgb, addressing)
     }
 
     /// A texture, or none where the install has no copy of it: what Paragon names itself (a room's lightmap atlas),
     /// whose absence it answers with its own default.
-    fn image_or_none(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
-        let found = self.find_image_or_none(name, srgb);
+    fn image_or_none(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
+        let found = self.find_image_or_none(name, srgb, addressing);
         self.not_held(&found);
         found
     }
 
-    fn find_image_or_none(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
-        let key = (Self::dds(name), srgb);
+    fn find_image_or_none(&mut self, name: &str, srgb: bool, addressing: Addressing) -> Option<Handle<Image>> {
+        let key = (Self::dds(name), srgb, addressing);
         if let Some(found) = self.cache.images.get(&key) {
             return found.clone();
         }
         // Read and decoded on the pool; a texture the install has no copy of is missing now, as it was.
         let image = if self.install.has(&key.0) {
-            let (file, srgb) = key.clone();
-            self.later(1, move |install| read_image(install, &file, srgb).map(|i| vec![i]))
-                .pop()
+            let (file, srgb, addressing) = key.clone();
+            self.later(1, move |install| {
+                read_image_addressed(install, &file, srgb, addressing).map(|i| vec![i])
+            })
+            .pop()
         } else {
             self.cache.missing.push(format!("{}: no resource {}", key.0, key.0));
             None
@@ -1438,7 +1446,7 @@ impl Loader<'_> {
         let lightmap = if atlas.is_empty() {
             None
         } else {
-            self.image_or_none(&atlas, false)
+            self.image_or_none(&atlas, false, Addressing::Clamp)
         }
         .unwrap_or_else(|| self.defaults.black.clone());
 
@@ -2032,22 +2040,24 @@ impl Loader<'_> {
             return found.clone();
         }
         let defaults = self.defaults;
-        let mut texture = |slot: &str, fallback: &Handle<Image>| {
+        // DATerrain.sta: the normal palette, the three masks and the lightmap are CLAMP (smpNormalMapPalette, smpMaskA,
+        // smpMaskA2, smpMaskV); smpPalette is not named there, and an unnamed sampler starts wrapped (0x0086F550).
+        let mut texture = |slot: &str, fallback: &Handle<Image>, addressing: Addressing| {
             object
                 .texture(slot)
-                .and_then(|name| self.image(name, false))
+                .and_then(|name| self.image_addressed(name, false, addressing))
                 .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
         };
         // Terrain.mat's smpPalette is Default_Missing; its three masks name no default (inferred: black).
-        let palette = texture("palette", &defaults.missing);
-        let normal_palette = texture("normal", &defaults.flat_normal);
-        let mask_v = texture("maskv", &defaults.black);
-        let mask_a = texture("maska", &defaults.black);
-        let mask_a2 = texture("maska2", &defaults.black);
+        let palette = texture("palette", &defaults.missing, Addressing::Wrap);
+        let normal_palette = texture("normal", &defaults.flat_normal, Addressing::Clamp);
+        let mask_v = texture("maskv", &defaults.black, Addressing::Clamp);
+        let mask_a = texture("maska", &defaults.black, Addressing::Clamp);
+        let mask_a2 = texture("maska2", &defaults.black, Addressing::Clamp);
         let lightmap = if atlas.is_empty() {
             None
         } else {
-            self.image_or_none(&atlas, false)
+            self.image_or_none(&atlas, false, Addressing::Clamp)
         }
         // Terrain.mat's HighLod smpLightmap default is Default_White.
         .unwrap_or_else(|| self.defaults.white.clone());
@@ -2137,7 +2147,7 @@ impl Loader<'_> {
         } else if atlas.is_empty() {
             None
         } else {
-            self.image_or_none(&atlas, false)
+            self.image_or_none(&atlas, false, Addressing::Clamp)
         }
         .unwrap_or(missing);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
@@ -2236,9 +2246,11 @@ impl Loader<'_> {
         }
         let disc = object
             .texture("celestialbody")
-            .and_then(|name| self.image(name, false))
+            // Sky.sta: smpCelestialBody is TEXADD_BORDER, border colour 0 (transparent black); the shader leaves out what
+            // lies past the picture, and the edge is clamped here (Bevy's border needs a wgpu feature it does not ask for).
+            .and_then(|name| self.image_addressed(name, false, Addressing::Clamp))
             // Sky.mat's CelestialBody default is DefaultMoon (defaultmoon.dds, textures.erf).
-            .or_else(|| self.image("defaultmoon", false))
+            .or_else(|| self.image_addressed("defaultmoon", false, Addressing::Clamp))
             .unwrap_or_else(|| self.defaults.black.clone());
         let params = self.look.sky.unwrap_or_default();
         let handle = self.skies.add(crate::render::material::DaoSky {
@@ -2581,9 +2593,44 @@ const MISSING_TEXTURE: &str = "default_missing.dds";
 /// (0x004F6F30 gives it) when the name's own is not found by 0x004F72D0.
 const MISSING_OBJECT: &str = "default_miss01";
 
+/// How a texture's sampler addresses outside 0 to 1: the unnamed sampler's wrap (0x0086F550), or the CLAMP the lightmaps and
+/// masks have in their pass states. It is part of the image's key (in Bevy the sampler belongs to the `Image`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Addressing {
+    #[default]
+    Wrap,
+    Clamp,
+}
+
+/// The sampler of a picture: linear, mipmapped, addressed as asked, and at the options' anisotropy
+/// (VideoOptions.AnisotropicFilteringLevel; the `.sta` reader drops SAMP_MAXANISOTROPY, 0x004F9EB8, and the reset
+/// sets it from an object not yet read, 0x0086FD5E: INFERRED, #169, that the option is that level, for every linear sampler).
+fn picture_sampler(addressing: Addressing) -> ImageSampler {
+    static LEVEL: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    let level = *LEVEL.get_or_init(|| {
+        let option = crate::ui::options::Options::load().number("VideoOptions.AnisotropicFilteringLevel");
+        (option as u16).clamp(1, 16)
+    });
+    let mode = match addressing {
+        Addressing::Wrap => ImageAddressMode::Repeat,
+        Addressing::Clamp => ImageAddressMode::ClampToEdge,
+    };
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: mode,
+        address_mode_v: mode,
+        anisotropy_clamp: level,
+        ..ImageSamplerDescriptor::linear()
+    })
+}
+
 /// A texture of the game's (`<name>.dds`), decoded as sRGB for Bevy's own materials, or as stored
 /// for the game's shaders, which work in gamma space; tiling.
 pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, String> {
+    read_image_addressed(install, file, srgb, Addressing::Wrap)
+}
+
+/// [`read_image`] with the addressing its sampler has.
+fn read_image_addressed(install: &Index, file: &str, srgb: bool, addressing: Addressing) -> Result<Image, String> {
     let _phase = daolib_sys::profile::phase("read_image (Bevy dds decode)");
     let bytes = install.read(file).map_err(|e| e.to_string())?;
     // A plain 16 bits a pixel (A4R4G4B4: the creatures' tint masks, the hair cards'
@@ -2602,11 +2649,7 @@ pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, Stri
             TextureFormat::Rgba8Unorm
         };
         let mut image = convert::with_mips(&picture, format, |_| {});
-        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-            address_mode_u: ImageAddressMode::Repeat,
-            address_mode_v: ImageAddressMode::Repeat,
-            ..ImageSamplerDescriptor::linear()
-        });
+        image.sampler = picture_sampler(addressing);
         return Ok(image);
     }
     Image::from_buffer(
@@ -2614,13 +2657,9 @@ pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, Stri
         ImageType::Extension("dds"),
         CompressedImageFormats::BC,
         srgb,
-        // The game's textures tile (a wall's coordinates run from -4.9 to 3.75); Bevy's
+        // The game's textures tile (a wall's coordinates run from -4.9 to 3.75), as an unnamed sampler wraps; Bevy's
         // linear sampler clamps at the edge, which smears the last texel across.
-        ImageSampler::Descriptor(ImageSamplerDescriptor {
-            address_mode_u: ImageAddressMode::Repeat,
-            address_mode_v: ImageAddressMode::Repeat,
-            ..ImageSamplerDescriptor::linear()
-        }),
+        picture_sampler(addressing),
         RenderAssetUsages::RENDER_WORLD,
     )
     .map_err(|e| e.to_string())
@@ -3438,7 +3477,7 @@ pub fn spawn_level(
                     // reads its own.
                     let _phase = daolib_sys::profile::phase("mesh node lightmap");
                     if let Some(part) = part
-                        && let Some(atlas) = loader.image_or_none(&part.atlas, true)
+                        && let Some(atlas) = loader.image_or_none(&part.atlas, true, Addressing::Clamp)
                     {
                         let [u, v, su, sv] = part.offset_scale;
                         entity.insert(Lightmap {
@@ -3847,7 +3886,7 @@ pub(crate) fn spawn_stage_set(
                         entity.insert((Mesh3d(handle), materials));
                     }
                     if let Some(part) = part
-                        && let Some(atlas) = loader.image_or_none(&part.atlas, true)
+                        && let Some(atlas) = loader.image_or_none(&part.atlas, true, Addressing::Clamp)
                     {
                         let [u, v, su, sv] = part.offset_scale;
                         entity.insert(Lightmap {

@@ -149,14 +149,6 @@ impl EffectLibrary {
                     .and_then(|v| crate::render::material::vector(&v))
                     .unwrap_or(Vec4::ONE)
             });
-            if family > 0.5 {
-                // GeneralGui.mat's pass has no depth test (Reticle.sta) because the game draws its group (3dGUI) before
-                // the characters, which then cover the ring; Bevy draws a blended mesh after the opaque ones, so the ring
-                // is depth tested instead (the shader lifts it off the ground), written nowhere.
-                state.depth_test = true;
-                state.depth_write = false;
-                state.depth_compare = bevy::render::render_resource::CompareFunction::GreaterEqual;
-            }
             let texture = mao
                 .textures()
                 .into_iter()
@@ -353,6 +345,14 @@ impl EffectLibrary {
                     ));
                 }
             };
+            if family > 0.5 {
+                // GeneralGui.mat's pass has no depth test (Reticle.sta) because the game draws its group (3dGUI) before
+                // the characters, which then cover the ring; Bevy draws a blended mesh after the opaque ones, so the ring
+                // is depth tested instead (the shader lifts it off the ground), written nowhere.
+                state.depth_test = true;
+                state.depth_write = false;
+                state.depth_compare = bevy::render::render_resource::CompareFunction::GreaterEqual;
+            }
             let texture = mao
                 .textures()
                 .into_iter()
