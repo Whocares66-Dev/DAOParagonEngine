@@ -886,6 +886,11 @@ fn walk(
             walker.motion = Motion::Idle;
         }
 
+        // Entering idle or stop resets the run's lean controller (0x00A6ABF0, 0x00A6AD50 call 0x00A6E200).
+        if matches!(walker.motion, Motion::Idle | Motion::Stopping) {
+            walker.lean.reset();
+        }
+
         // The capsule is moved only while the movement controller has a state (#177): the creature
         // update calls the controller 0x00A644E0 (at 0x006BB9CA) and moves the capsule (0x006B6880, at
         // 0x006BBA39) only when it answers true, and it answers false in state 0 (its +0xF0), a
@@ -930,12 +935,27 @@ fn walk(
             let exploring =
                 performer.is_none_or(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) == walker.run);
             let leaning = run && exploring && walker.run_lean.is_some() && walker.speed >= walker.run_speed - 1e-6;
-            if leaning {
-                walker.lean.update(dt, heading);
-            } else {
-                walker.lean.reset();
-            }
-            let (straight, left, right) = walker.lean.weights();
+            // The controller is asked only while leaning (0x00A6A9A0; the move flags' strafe bits it also tests are
+            // set only in combat, 0x00A6A0B0); otherwise the lean is 0 and the controller keeps its state. It is
+            // reset on entering idle and stop (EnterIdle 0x00A6ABF0, 0x00A6AD50).
+            let lean = if leaning { walker.lean.update(dt, heading) } else { 0.0 };
+            let (straight, left, right) = crate::creature::lean::Lean::weights(lean);
+            // The shares the exe gives the cycles (they total 1 while leaning). Bevy's transitions force the main clip's
+            // weight to what the fades leave (advance_transitions), so the others are weighed relative to it, which
+            // blends them to their shares (the exe's own weights are absolute; review of #368, finding 2).
+            let shares = [
+                (walker.walk, (if blended { 1.0 - run_weight } else { 1.0 }) * straight),
+                (walker.run, run_weight * straight),
+                (walker.run_lean.map(|l| l.0), left * run_weight),
+                (walker.run_lean.map(|l| l.1), right * run_weight),
+            ];
+            let main = transitions.as_deref().and_then(|t| t.get_main_animation());
+            let main_share = main.and_then(|m| shares.iter().find(|(n, _)| *n == Some(m)).map(|(_, w)| *w));
+            let main_weight = main.and_then(|m| player.animation(m)).map_or(1.0, |a| a.weight());
+            let relative = |share: f32| match main_share {
+                Some(ms) => (share / ms.max(1e-4)).min(1e4) * main_weight,
+                None => share,
+            };
             if let Some((left_node, right_node)) = walker.run_lean {
                 for (node, weight) in [(left_node, left), (right_node, right)] {
                     if walking && leaning && weight > 0.0 {
@@ -944,7 +964,7 @@ fn walk(
                         }
                         if let Some(active) = player.animation_mut(node) {
                             active.set_speed(rate);
-                            active.set_weight(weight * run_weight);
+                            active.set_weight(relative(weight * run_weight));
                         }
                     } else if player.is_playing_animation(node) {
                         player.stop(node);
@@ -964,7 +984,7 @@ fn walk(
                     if let Some(active) = player.animation_mut(node) {
                         active.set_speed(rate);
                         if blended || straight < 1.0 {
-                            active.set_weight(weight);
+                            active.set_weight(relative(weight));
                         }
                     }
                 } else if player.is_playing_animation(node) {

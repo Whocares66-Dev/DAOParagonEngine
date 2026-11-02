@@ -6,7 +6,11 @@
 //! second, signed by the turn's side (a left turn negative). It moves toward that at a rate that grows by half each
 //! frame, up to 0.002 a millisecond, or up to 0.05 when the turn reverses; when the heading holds it decays to 0 the
 //! same way. The run's `runleanl` takes the negative lean, `runleanr` the positive, and `runf` (and `walkf`) the rest,
-//! 1 - |lean|. Turning stopped, the controller is reset (0x00A6E200).
+//! 1 - |lean|. The controller is asked only while those hold (0x00A6A9A0: no combat, both lean clips present, the run
+//! speed, and the move flags' strafe bits 0x10 and 0x20 clear, which 0x00A6A0B0 sets only while strafing, i.e. in
+//! combat, so out of combat they are always clear); a frame it is not asked gives lean 0 and leaves the controller's
+//! heading and lean as they were, so a run resumed after a slower stretch starts from the old heading. It is reset only
+//! on entering idle (EnterIdle 0x00A6ABF0) and stop (0x00A6AD50) (0x00A6E200).
 
 use bevy::math::Vec2;
 
@@ -22,7 +26,7 @@ const GROWTH: f32 = 1.5;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Lean {
     heading: Option<Vec2>,
-    pub value: f32,
+    value: f32,
     rate: f32,
 }
 
@@ -79,9 +83,10 @@ impl Lean {
         *self = Self::default();
     }
 
-    /// The run's three weights from the lean: `runf`, `runleanl`, `runleanr` (0x00A69BD0).
-    pub fn weights(&self) -> (f32, f32, f32) {
-        (1.0 - self.value.abs(), (-self.value).max(0.0), self.value.max(0.0))
+    /// The run's three weights from the lean the controller gave this frame: `runf`, `runleanl`, `runleanr`
+    /// (0x00A69BD0). The lean is the update's result, or 0 on a frame the controller was not asked (below).
+    pub fn weights(lean: f32) -> (f32, f32, f32) {
+        (1.0 - lean.abs(), (-lean).max(0.0), lean.max(0.0))
     }
 }
 
@@ -107,7 +112,7 @@ mod tests {
             lean.update(dt, heading(a));
         }
         assert!(lean.value < -0.9, "{}", lean.value);
-        let (runf, left, right) = lean.weights();
+        let (runf, left, right) = Lean::weights(lean.value);
         assert!(left > 0.9 && right == 0.0 && runf < 0.1);
         // Straight again: back to 0.
         for _ in 0..120 {

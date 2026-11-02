@@ -63,10 +63,6 @@ pub fn rest_key(clip: &Clip, rest: &HashMap<String, Vec3>) -> String {
 
 /// A game clip as a Bevy one for a model whose nodes rest at `rest` (their translations, by name in lower case).
 pub fn bevy_clip(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
-    clip_of(clip, rest)
-}
-
-fn clip_of(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
     let mut out = AnimationClip::default();
     for channel in &clip.channels {
         if channel.keys.is_empty() {

@@ -11,7 +11,7 @@
 //! a turn, or a start of 90 or 180 degrees, the clip's rotation is the turn (DAOLib dev/ANIMATION.md, d517ac9).
 //!
 //! The movement controller (movement/walk.rs) starts it ([`RootMotion::start`]) with the scales it chooses from the clip's
-//! [`totals`], writes no position while it holds, and takes the creature back on [`RootMotionEnded`].
+//! [`totals`], writes no position while it holds, and takes the creature back when the component is gone (removed at the clip's end, or by a stop).
 
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
@@ -105,17 +105,6 @@ impl RootMotion {
     }
 }
 
-/// A root motion ended: run out (`cut` false), or its component removed by the controller or a stop (`cut` true).
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RootMotionEnded {
-    pub entity: Entity,
-    pub cut: bool,
-}
-
-/// The creatures whose root motion ran out this frame, so their removal is not reported as a cut.
-#[derive(Resource, Default)]
-struct RanOut(Vec<Entity>);
-
 /// The root motion's frame in `Update`: the movement controller runs before it (its stop or turn begun or cut, its
 /// facing change written), and the creature's place and facing are final after it.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -125,17 +114,14 @@ pub struct RootMotionPlugin;
 
 impl Plugin for RootMotionPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<RootMotionEnded>()
-            .init_resource::<RanOut>()
-            .add_systems(Update, (apply, ended).chain().in_set(RootMotionSet));
+        app.add_systems(Update, apply.in_set(RootMotionSet));
     }
 }
 
 /// Each creature placed and turned by its clip's root motion; at the clip's end the component removed.
 fn apply(
     mut commands: Commands,
-    time: Res<Time<Real>>,
-    mut ran_out: ResMut<RanOut>,
+    time: Res<Time>,
     script: Res<crate::scripting::ScriptWorld>,
     mut moved: Query<
         (
@@ -164,7 +150,6 @@ fn apply(
         // Its last frame is applied before it ends (RootMotion::Update), so the clip's whole travel is made.
         let t = motion.time.min(length);
         if motion.time >= length {
-            ran_out.0.push(entity);
             commands.entity(entity).remove::<RootMotion>();
         }
         let (place, facing) = motion.at(t);
@@ -174,19 +159,6 @@ fn apply(
             walker.facing = facing;
         }
     }
-}
-
-/// [`RootMotionEnded`] for each removal, however it came.
-fn ended(
-    mut removed: RemovedComponents<RootMotion>,
-    mut ran_out: ResMut<RanOut>,
-    mut out: MessageWriter<RootMotionEnded>,
-) {
-    for entity in removed.read() {
-        let cut = !ran_out.0.contains(&entity);
-        out.write(RootMotionEnded { entity, cut });
-    }
-    ran_out.0.clear();
 }
 
 #[cfg(test)]

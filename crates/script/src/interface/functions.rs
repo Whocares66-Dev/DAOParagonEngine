@@ -20,7 +20,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (484, 1), // PlayMusic
     (332, 0), // RevealCurrentMap: no area map yet
     (364, 2), // ShowAsAllyOnMap
-    (805, 2), // SetLookAtEnabled: heads do not track yet
     (803, 3), // FB_SetEffectResource: no post effects driven by scripts yet
     (804, 2), // FB_SetEffectEnabled
     (800, 2), // SetAtmosphere: the atmosphere is the area's alone yet
@@ -252,6 +251,13 @@ impl Functions<'_> {
             let o = m.pop_object()?;
             let name = m.pop_string()?.to_string();
             crate::world::creature::set_sound_set(self.world, o, &name, true);
+            return Ok(());
+        }
+        if command == 805 {
+            // SetLookAtEnabled(oCreature, bEnabled) (0x0066BE50): the look-at's side applies it (inferred, #169).
+            let o = m.pop_object()?;
+            let enabled = m.pop_int()? != 0;
+            self.world.look_at_asked.push((o, enabled));
             return Ok(());
         }
         if command == 322 {

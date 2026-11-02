@@ -89,6 +89,8 @@ pub struct Performer {
     /// hands back to the pause, and the generator that picks it (`idle_twitch`).
     twitch_next: f32,
     twitching: Option<f32>,
+    /// The pause is the main clip and its random speed has been drawn (`idle_twitch`).
+    pause_speed_set: bool,
     rng: u32,
     /// Its draw and sheathing clips' events that move its weapons (3 EquipR, 4 EquipL, 5 UnequipR,
     /// 6 UnequipL), by animation row, each its time in seconds and id (`weapon_events`).
@@ -131,6 +133,18 @@ pub struct Performer {
     gesture: Option<(f32, AnimationNodeIndex, i32)>,
     /// The interact command (type 37) under way: its reposition and sync animation (`interact`).
     pub(super) interact: Option<super::interact::Interacting>,
+    /// The row of the animation last played (the animation controller's current animation, AnimBase +0x13C, which the
+    /// look-at's resume reads), and the main node it was seen on. Inferred: the engine sets +0x13C where its animation set
+    /// plays a row; here it is the last main animation that is one of the clips loaded for a row.
+    last_row: Option<i32>,
+    last_node: Option<AnimationNodeIndex>,
+}
+
+/// Whether the animation table's row has DisableLookAt set (`GdaTables::GetAnimDisableLookAt` 0x005CA660, read by
+/// `CCCreature::ResumeLookAt` 0x006A0040): draw and sheathe, the damage and death rows and most reactions.
+pub(crate) fn disables_look_at(install: &daolib_sys::Index, row: i32) -> bool {
+    use paragon_script::Data;
+    InstallData::new(install, None).m2da_int(TABLE_ANIMATIONS, "DisableLookAt", row, "") == Some(1)
 }
 
 /// A deathblow under way, on the attacker (CommandDeathBlow, its start 0x00745E10 and sub-action 37: lib-agent-2).
@@ -382,7 +396,10 @@ const EVADE_FACING: f32 = 30.0;
 /// `0x00549E30` gives W >= 1 the override alone): the layer is let go when the clip ends, its fall unresolved.
 const OVERRIDE_WEIGHT: f32 = 1.0;
 const OVERRIDE_RISE: f32 = 0.20;
-/// The equip overlay's (rows 108, 109) fall: a stand-in.
+/// The equip overlay's (rows 108, 109) rise: they are played at a 3.0 blend, 1/3 s (inferred, #169: the flinch's 5.0 is the
+/// only rise read).
+const UPPER_RISE: f32 = 1.0 / 3.0;
+/// The equip overlay's (rows 108, 109) fall: a stand-in (inferred, #169).
 const UPPER_FALL: f32 = 0.35;
 
 /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`,
@@ -425,14 +442,19 @@ pub(super) fn additive_animations(
                     performer.upper = None;
                 }
             } else if let Some(active) = player.animation_mut(node) {
-                let rise = (t / OVERRIDE_RISE).min(1.0);
-                // The flinch holds to the clip's end; the equip overlay (`upper`) keeps its stand-in fall.
+                let rise = (t / if slot == 0 { OVERRIDE_RISE } else { UPPER_RISE }).min(1.0);
+                // The flinch holds to the clip's end, its fall unresolved (inferred, #169); the equip overlay (`upper`)
+                // keeps its stand-in fall.
                 let fall = if slot == 0 {
                     1.0
                 } else {
                     ((length - t) / UPPER_FALL).min(1.0)
                 };
-                active.set_weight(OVERRIDE_WEIGHT * rise.min(fall));
+                // The exe's share is the weight itself; hung flat under the graph's root beside the base clips, whose
+                // weights total 1, Bevy's share is w / (1 + w), so the weight is w / (1 - w) (capped near 1: the
+                // sampler gives W >= 1 the override alone, 0x00549E30).
+                let w = (OVERRIDE_WEIGHT * rise.min(fall)).clamp(0.0, 0.9999);
+                active.set_weight(w / (1.0 - w));
             }
         }
     }
@@ -886,6 +908,16 @@ pub(super) fn idle_twitch(
     let now = creature_clock(&world);
     let party = paragon_script::members_in_order(&world.0);
     for (object, mut performer, mut player, mut transitions) in &mut creatures {
+        // The pause played as row 1 runs at its speed + (rand % 90) / 100 - 0.45 (0x0069B478), drawn when it becomes the
+        // main clip.
+        let pause_main = transitions.get_main_animation() == Some(performer.pause);
+        if pause_main && !performer.pause_speed_set {
+            let speed = 1.0 + (performer.random() % 90) as f32 / 100.0 - 0.45;
+            if let Some(active) = player.animation_mut(performer.pause) {
+                active.set_speed(speed);
+            }
+        }
+        performer.pause_speed_set = pause_main;
         // A one-shot's end hands back to the pause (the animation set's Done, 0x00696C50, at 3.0: the game's Pause after a
         // cast's end comes 0.8 s after Cast Direct end 290 while the caster's AI Wait runs, Eluvian's animation.played).
         if let Some((back, clip, blend)) = performer.stopping
@@ -1068,6 +1100,7 @@ impl Performer {
             stance_known: false,
             combat_seen: false,
             twitch_next: 0.0,
+            pause_speed_set: false,
             twitching: None,
             rng: 0x9E37_79B9,
             events: HashMap::default(),
@@ -1087,7 +1120,31 @@ impl Performer {
             blow: None,
             gesture: None,
             interact: None,
+            last_row: None,
+            last_node: None,
         }
+    }
+
+    /// The current animation's row (AnimBase +0x13C) given the main animation now playing: the row of the clip when this
+    /// is a new one (the pause is row 1), else the last (a movement cycle is the movement controller's, not the set's).
+    pub(crate) fn current_row(&mut self, main: Option<AnimationNodeIndex>) -> Option<i32> {
+        if main != self.last_node {
+            self.last_node = main;
+            let row = main.and_then(|node| {
+                if node == self.pause {
+                    return Some(1);
+                }
+                self.clips
+                    .iter()
+                    .chain(self.borrowed_clips.iter())
+                    .find(|(_, (n, _))| *n == node)
+                    .map(|(row, _)| *row)
+            });
+            if row.is_some() {
+                self.last_row = row;
+            }
+        }
+        self.last_row
     }
 
     /// Whether a deathblow of it puts it on the camera's follow list (`Blow::followed`).
@@ -1697,6 +1754,22 @@ mod run_tests {
 
     fn line(points: &[(f32, f32)]) -> Vec<Vec3> {
         points.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect()
+    }
+
+    /// The current animation (AnimBase +0x13C, which the look-at's resume reads) is the last row played: a node that is no
+    /// row's (a movement cycle) leaves it.
+    #[test]
+    fn the_current_row_is_the_last_one_played() {
+        let (pause, hit, walk) = (
+            AnimationNodeIndex::new(1),
+            AnimationNodeIndex::new(2),
+            AnimationNodeIndex::new(3),
+        );
+        let mut performer = Performer::new(pause, HashMap::from_iter([(103, (hit, 1.0))]));
+        assert_eq!(performer.current_row(None), None);
+        assert_eq!(performer.current_row(Some(pause)), Some(1));
+        assert_eq!(performer.current_row(Some(hit)), Some(103));
+        assert_eq!(performer.current_row(Some(walk)), Some(103));
     }
 
     #[test]

@@ -447,6 +447,13 @@ pub struct World {
     /// runs (events::dispatch), as the exe's deactivation, which follows the handler, clears them.
     /// The value: the command's type and status, as its COMPLETE carries them.
     pub(crate) deactivated_at_end: HashMap<u32, (i32, i32)>,
+    /// The objects a command ended on since the host last looked (the shared end, 0x00746900, which resumes the look-at:
+    /// `CCCreature::ResumeLookAt` 0x006A0040, DAOLib dev/ANIMATION.md); the look-at's side drains it.
+    pub commands_ended: Vec<u32>,
+    /// What scripts and effects asked of a creature's look-at since the host last looked (object, enabled): SetLookAtEnabled
+    /// (805, 0x0066BE50; enabled resumes, disabled puts it to neutral and off: inferred, #169) and a paralysis
+    /// (`SetAnimationPaused` 0x0069F590 disables it, 0x006C9E60); drained by the look-at.
+    pub look_at_asked: Vec<(u32, bool)>,
     /// Use-ability commands queued on a creature (the creature, the ability) whose modal check is still to run:
     /// `CCObject::QueueCommand` (0x0073CD10) ends a type-25 command's queueing with the stats' modal check
     /// 0x0071DEE0(0, ability, 0) (0x0073CEF3), which switches off the creature's modal abilities of the same
@@ -529,6 +536,8 @@ impl Default for World {
             module_name: String::new(),
             inventory_flags: 0,
             deactivated_at_end: HashMap::new(),
+            commands_ended: Vec::new(),
+            look_at_asked: Vec::new(),
             queued_abilities: Vec::new(),
             instant_visuals: Vec::new(),
             appear_clips: Vec::new(),

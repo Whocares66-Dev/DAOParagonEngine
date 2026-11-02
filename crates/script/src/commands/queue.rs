@@ -429,6 +429,8 @@ impl World {
         if let Some(o) = self.get_mut(object) {
             o.previous = Some(done.clone());
         }
+        // EndShared (0x00746900) then resumes the creature's look-at (CCCreature::ResumeLookAt, 0x006A0040).
+        self.commands_ended.push(object);
         let mut event = EventData::new(COMMAND_COMPLETE);
         event.creator = object;
         event.target = object;

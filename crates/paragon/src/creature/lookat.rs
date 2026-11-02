@@ -35,6 +35,7 @@
 use crate::conversation::cutscene::{Acting, Cutscenes};
 use crate::conversation::dialogue::Dialogue;
 use crate::scripting::{ScriptObject, ScriptWorld};
+use bevy::animation::transition::AnimationTransitions;
 use bevy::app::AnimationSystems;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -115,6 +116,12 @@ pub struct LookAt {
     /// tracking it follows.
     bound: bool,
     track: Option<f32>,
+    /// Whether the look-at is on (the engine's mode 1; mode 0 does nothing, LookAt::Apply 0x006CA990): a command's end
+    /// puts it off when the current animation has DisableLookAt and on otherwise (`CCCreature::ResumeLookAt` 0x006A0040), and
+    /// the commands ended on the creature it has seen.
+    on: bool,
+    /// Whether a conversation had it as a participant last frame (~Conversation resumes each, 0x007F1040).
+    in_conv: bool,
     /// Whether it had a target last frame, for the multiplier drawn as one is acquired or lost.
     had: bool,
     /// The multiplier on its turn speeds (0.75 to 1 on acquiring a target, 0.4 to 0.6 on losing one).
@@ -181,6 +188,8 @@ pub fn make(
         next: 0.0,
         bound: false,
         track: None,
+        on: true,
+        in_conv: false,
         had: false,
         multiplier: 1.0,
         rng: seed | 1,
@@ -229,6 +238,8 @@ impl LookAt {
             next: 0.0,
             bound: false,
             track: None,
+            on: true,
+            in_conv: false,
             had: false,
             multiplier: 1.0,
             rng: 7,
@@ -334,11 +345,13 @@ fn talk_pair(dialogue: Option<&Dialogue>, world: &ScriptWorld, player: u32) -> O
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn look_at(
     time: Res<Time>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     dialogue: Option<Res<Dialogue>>,
     cutscenes: Option<Res<Cutscenes>>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut LookAt)>,
     creatures: Query<(Option<&ScriptObject>, Has<Acting>)>,
+    install: Option<Res<crate::world::level::Install>>,
+    mut performers: Query<(&mut crate::scripting::performer::Performer, &AnimationTransitions)>,
     controlled: Query<&ScriptObject, With<crate::movement::follow::Controlled>>,
     mut bones: Query<&mut Transform, Without<LookAt>>,
 ) {
@@ -367,16 +380,52 @@ pub(crate) fn look_at(
             continue;
         };
         let object = object.map(|o| o.0);
+        // The current animation's row, followed every frame; ResumeLookAt reads it (0x006A0040).
+        let row = performers
+            .get_mut(entity)
+            .ok()
+            .and_then(|(mut p, t)| p.current_row(t.get_main_animation()));
+        // ResumeLookAt (0x006A0040): the animation's DisableLookAt puts the look-at to neutral and off
+        // (ResetToNeutralNoRestart 0x006CAB40); otherwise it goes on (CCreatureAnimController::Resume 0x006CAB00, which
+        // does nothing in mode 1 or 2). Run where the engine runs it: a command's end (EndShared 0x00746900), the end of a
+        // conversation for each participant (Conversation::~Conversation 0x007F1040) and a cut's letting go
+        // (Conversation::ReleaseLookAt 0x007F2800).
+        let mut resume = false;
+        if let Some(o) = object {
+            resume |= world.0.commands_ended.contains(&o);
+        }
+        // A script's or a paralysis's request (SetLookAtEnabled; SetAnimationPaused): off at neutral, or resumed.
+        let mut disabled = false;
+        if let Some(o) = object {
+            for &(_, enabled) in world.0.look_at_asked.iter().filter(|(who, _)| *who == o) {
+                disabled = !enabled;
+                resume |= enabled;
+            }
+        }
         let dead = object.is_some_and(|o| world.0.creature_dead(o));
         let eye = at.translation + Vec3::Z * EYE_HEIGHT;
         let facing_now = at.rotation.to_euler(EulerRot::ZXY).0;
         // Slot 1: set at each line with no cut, cleared for every participant at the conversation's end
         // (0x007F108A).
+        let was_talking = look.talk.is_some();
         match (pair, object) {
             (Some((speaker, other)), Some(me)) if me == speaker && other != speaker => look.talk = Some(other),
             (Some((speaker, other)), Some(me)) if me == other && other != speaker => look.talk = Some(speaker),
             _ if !talking => look.talk = None,
             _ => {}
+        }
+        resume |= was_talking && look.talk.is_none();
+        // ~Conversation resumes each participant, not only those given slot 1 (0x007F1040).
+        let in_conv = talking && (look.talk.is_some() || look.in_conv);
+        resume |= look.in_conv && !talking;
+        look.in_conv = in_conv;
+        if disabled {
+            look.on = false;
+            look.eyes_part = Part {
+                speed: -1.0,
+                ..Part::default()
+            };
+            look.head_part = look.eyes_part;
         }
         // Bound by a cut: back to neutral at once and off (0x007F2460, once in a conversation); let go (the cut
         // over, and its conversation): on again from neutral at a multiplier of 1 (0x007F2800).
@@ -398,6 +447,23 @@ pub(crate) fn look_at(
                 ..Part::default()
             };
             look.head_part = look.eyes_part;
+            // ResetToNeutral leaves it on, then ResumeLookAt follows.
+            look.on = true;
+            resume = true;
+        }
+        if resume && let (Some(install), Some(row)) = (install.as_deref(), row) {
+            if crate::scripting::performer::disables_look_at(&install.0, row) {
+                look.on = false;
+                look.eyes_part = Part {
+                    speed: -1.0,
+                    ..Part::default()
+                };
+                look.head_part = look.eyes_part;
+            } else {
+                look.on = true;
+            }
+        } else if resume {
+            look.on = true;
         }
         // The frame it turns from, bound or not, is the creature's facing now (0x007D0850 each step of a cut's head
         // tracking: +0x100 the actor's orientation). Inferred: the realign offset (+0x110, 0x006CA450's fifth output or
@@ -411,7 +477,15 @@ pub(crate) fn look_at(
             (yaw, f32::atan2(d.z, d.truncate().length()))
         };
         let mut hold = false;
-        let aim = if look.bound {
+        // A cut's head tracking begins with a Resume (0x007D0D00), whatever the last row disabled.
+        if look.bound && acting && tracks.get(&entity).is_some_and(|(t, _)| look.track != Some(t.start)) {
+            look.on = true;
+        }
+        let aim = if !look.on {
+            // Off (mode 0): LookAt::Apply does nothing, the parts at neutral.
+            hold = true;
+            None
+        } else if look.bound {
             // A cut's head tracking (0x007D0D00): from its start the look-at is on again (Resume) at the action's
             // speed as its multiplier, toward the target actor's eyes with no test of distance or side; with no
             // target, toward neutral. With none live it holds where it is, the creature's own update being off.
@@ -496,6 +570,10 @@ pub(crate) fn look_at(
             look.written.insert(bone, (out, delta));
         }
     }
+    // What was asked this frame is seen (drained without waking what watches the world).
+    let asked = world.bypass_change_detection();
+    asked.0.commands_ended.clear();
+    asked.0.look_at_asked.clear();
 }
 
 #[cfg(test)]

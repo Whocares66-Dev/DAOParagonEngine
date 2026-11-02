@@ -333,6 +333,8 @@ pub(in crate::scripting) fn effect_poses(
                 walker.turning = None;
                 if kind == EFFECT_PARALYZE {
                     player.pause_all();
+                    // SetAnimationPaused also disables the look-at (0x0069F590, 0x006C9E60).
+                    world.0.look_at_asked.push((object.0, false));
                     performer.pose = Some(Pose {
                         kind,
                         row: 0,
