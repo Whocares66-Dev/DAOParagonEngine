@@ -130,6 +130,7 @@ fn visual_effects_kept_handed_over_and_taken_at_death() {
 
     // Death stops the crust (kept, valid), and a script's innate apply on the corpse adds none.
     Functions::new(&mut world).apply_death_natively(c, c);
+    expire(&mut world);
     assert_eq!(world.get(c).unwrap().effects.len(), 1);
     assert!(world.get(c).unwrap().effects[0].visual_stopped);
     let mut again = call(3006, DURATION_INNATE, 0);
@@ -903,6 +904,7 @@ fn a_creature_in_execute_effect_keeps_its_queue_as_it_dies() {
         },
     );
     apply_with_data(&mut world, killer, victim, TYPE_DEATH, 3, 0.0, Some(&rows));
+    expire(&mut world);
     let o = world.get(victim).unwrap();
     assert!(world.is_dead(victim));
     assert_eq!(o.current.as_ref().map(|c| c.kind), Some(EXECUTE_EFFECT));
@@ -1261,15 +1263,24 @@ fn death_kills_and_hands_the_death_on() {
     let o = world.get(victim).unwrap();
     // The death command is ExecuteEffect, queued in front, static (0x007A13EC -> 0x006977C0 -> 0x00695F20), its add
     // behaviour clearing the rest; a death (duration type 6) carries no data (0x00695F71 fills it for INSTANT only).
-    assert!(world.is_dead(victim) && o.current.is_none());
+    assert!(o.current.is_none());
     assert_eq!(o.commands.len(), 1);
     let death = &o.commands[0];
     assert!(death.kind == EXECUTE_EFFECT && death.is_static && death.ints.is_empty() && death.objects.is_empty());
     assert_eq!(o.state.get("immortal"), Some(&0));
+    // The apply writes no health (0x007A12E0): the death command's first update does (0x007AAC10, 0x007AB313), the flag 0.
+    assert!(!world.is_dead(victim));
+    assert!(expire(&mut world).is_empty());
+    assert!(world.is_dead(victim));
     assert_eq!(
-        crate::combat::property(o, crate::combat::HEALTH, crate::combat::CURRENT),
+        crate::combat::property(
+            world.get(victim).unwrap(),
+            crate::combat::HEALTH,
+            crate::combat::CURRENT
+        ),
         0.0
     );
+    let o = world.get(victim).unwrap();
     // Made a death effect, and kept.
     assert_eq!((o.effects.len(), o.effects[0].duration_type), (1, DURATION_DEATH));
     assert_eq!(
@@ -1343,6 +1354,8 @@ fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
     assert_eq!(f.log.first().map(String::as_str), Some("33"));
     f.deathblow_death(attacker, target, 3);
     f.deathblow_death(attacker, plain, 0);
+    assert!(!world.is_dead(target));
+    expire(&mut world);
     let o = world.get(target).unwrap();
     assert!(world.is_dead(target));
     // The second death effect is refused (0x007A1920, duration type 6 held already): kept in the list, marked invalid.
@@ -1436,13 +1449,16 @@ fn creatures_placed_dead_or_playing_dead() {
 struct Projectiles;
 
 impl crate::world::game::Data for Projectiles {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        // Row 5 is ballistic, swept; row 3 straight.
+        matches!((table, column, row), (1006, "Simulation" | "StaticCollisions", 5)).then_some(1)
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
         match (table, column, row) {
             (1006, "InitialSpeed" | "TopSpeed", 3) => Some(10.0),
-            (1006, "Acceleration", 3) => Some(0.0),
+            (1006, "Acceleration" | "Mass", 3) => Some(0.0),
+            (1006, "Mass", 5) => Some(1.0),
+            (1006, "InitialSpeed", 5) => Some(10.0),
             _ => None,
         }
     }
@@ -1488,19 +1504,28 @@ fn projectiles_fired_land_on_their_event_target() {
             other => panic!("{other:?}"),
         }
     };
+    // The host's frames: the game time moves by 0.05 s, the projectiles fly and no ray meets anything.
+    let frames = |w: &mut World, to: f64| {
+        while w.now + 0.05 < to {
+            w.now += 0.05;
+            crate::effects::projectiles::fly_projectiles(w, &mut |_, _, _| None);
+        }
+        w.now = to;
+        crate::effects::projectiles::fly_projectiles(w, &mut |_, _, _| None);
+    };
     assert_eq!(fire(&mut world, 0, me), OBJECT_INVALID);
-    // 20 m at 10 m/s: two seconds.
+    // 20 m at 10 m/s: two seconds, after the frame of the launch (0x007E80E0 moves nothing).
     let p = fire(&mut world, 3, me);
     assert_eq!(call(&mut world, me, 207, &[O(p)]), [I(256)]);
     // In no area (0x00679EA0 takes none).
     assert_eq!(world.get(p).unwrap().area, OBJECT_INVALID);
     assert_eq!(world.get(p).unwrap().position, [0.0; 3]);
-    world.now = 1.0;
+    frames(&mut world, 1.0);
     assert!(world.next_due().is_none());
-    // Frame by frame it arrives within a frame of the two seconds (ability.rs's `Flight`).
-    world.now = 1.9;
+    assert!((world.get(p).unwrap().position[1] - 9.5).abs() < 0.01);
+    frames(&mut world, 1.9);
     assert!(world.next_due().is_none());
-    world.now = 2.05;
+    frames(&mut world, 2.1);
     let impact = world.next_due().unwrap().event;
     assert_eq!((impact.kind, impact.creator, impact.target), (29, p, me));
     assert_eq!(
@@ -1511,13 +1536,13 @@ fn projectiles_fired_land_on_their_event_target() {
     assert!(world.get(p).is_none());
     // No event target: nothing sent.
     fire(&mut world, 3, OBJECT_INVALID);
-    world.now = 10.0;
+    frames(&mut world, 10.0);
     assert!(world.next_due().is_none());
     // A custom event in the default's place.
     let p = fire(&mut world, 3, me);
     let custom = call(&mut world, me, 106, &[I(1234)]);
     call(&mut world, me, 371, &[O(p), custom[0].clone()]);
-    world.now = 20.0;
+    frames(&mut world, 20.0);
     let impact = world.next_due().unwrap().event;
     assert_eq!((impact.kind, impact.creator), (1234, p));
     // Homing: at the target where it stands, (0, 0, 0) its point.
@@ -1536,9 +1561,28 @@ fn projectiles_fired_land_on_their_event_target() {
     let got = run(&mut world, me, ops);
     let [O(h)] = got[..] else { panic!("{got:?}") };
     assert_eq!(world.get(h).unwrap().projectile.as_ref().unwrap().target, target);
-    world.now = 30.0;
+    frames(&mut world, 30.0);
     let impact = world.next_due().unwrap().event;
     assert_eq!(impact.locations[0].position, [3.0, 4.0, 0.0]);
+    // A ballistic row (row 5) falls short of a far point and lands where the level stops it, the host's ray.
+    let shot = fire(&mut world, 5, me);
+    frames(&mut world, 31.0);
+    assert!(world.next_due().is_none());
+    assert!(world.get(shot).unwrap().position[2] < -1.0);
+    let floor = |from: [f32; 3], to: [f32; 3], _| {
+        (to[2] < -2.0).then_some((
+            [from[0], from[1], -2.0],
+            crate::combat::attack::Struck::Wall { surface: None },
+        ))
+    };
+    crate::effects::projectiles::fly_projectiles(&mut world, &mut { floor });
+    world.now = 31.05;
+    crate::effects::projectiles::fly_projectiles(&mut world, &mut { floor });
+    let impact = world.next_due().unwrap().event;
+    assert_eq!(
+        (impact.kind, impact.creator, impact.locations[0].position[2]),
+        (29, shot, -2.0)
+    );
 }
 
 #[test]

@@ -324,11 +324,11 @@ pub struct Projectile {
     /// The arrival as predicted at the launch (`Flight::seconds_to`, a 60 Hz prediction): for the launch sound's length
     /// and as the bound past which a flight that never moves is ended; the arrival itself is the per-frame flight's.
     arrives: f32,
-    /// The running speed (the exe's velocity length, +0x450), the metres flown along the ground and the game time of
-    /// the last step: `CProjectile::UpdateFlying` (0x007E9170) steps by each frame's own dt.
-    speed: f32,
-    travelled: f32,
+    /// The flight (`paragon_script::Flying`, the one every projectile flies: `CProjectile::UpdateFlying`, 0x007E9170, stepping by
+    /// each frame's own dt), the game time of its last step, and the caster's space its sweep skips (`arrow_sweep_skip`).
+    flying: paragon_script::Flying,
     last: f32,
+    skip: f32,
     /// When it has struck: its target's health then, so the next frame (after the dispatcher has
     /// run the impact) can say what it did.
     struck: Option<Option<f32>>,
@@ -1264,6 +1264,7 @@ impl Abilities<'_> {
             let from = body.at.translation;
             let distance = from.truncate().distance(to.truncate());
             let seconds = flight.seconds_to(distance);
+            let skip = paragon_script::arrow_sweep_skip(self.with(|f| paragon_script::per_space(f, object)));
             self.say(format!(
                 "{now:.2} s: object {object} launches projectile {} of ability {ability} at {target}: {distance:.1} m, {seconds:.2} s",
                 state.row.projectile
@@ -1282,9 +1283,9 @@ impl Abilities<'_> {
                 flight,
                 launched: now,
                 arrives: now + seconds,
-                speed: flight.initial,
-                travelled: 0.0,
+                flying: paragon_script::Flying::new((from + Vec3::Z * PROJECTILE_HEIGHT).to_array()),
                 last: now,
+                skip,
                 struck: None,
             });
         }
@@ -1381,6 +1382,11 @@ pub(super) fn use_abilities(
     // The melee rings: places whose holders have stopped attacking their owner are let go, and the
     // creatures their owners perceive are recorded on the places they stand on.
     paragon_script::sweep_melee_rings(&mut abilities.world.0);
+    // The projectiles the scripts fired fly as the others do, swept by the level's ray (0x007E9170).
+    let ground = abilities.ground;
+    paragon_script::fly_projectiles(&mut abilities.world.0, &mut |a, b, m| {
+        ground.and_then(|g| g.arrow_ray(a, b, m))
+    });
     let grid = abilities.grid;
     abilities.with(|f| ring_walls_refresh(grid, f));
     // The projectiles: each flies on, strikes on arriving, and says what it did the frame after.
@@ -1404,18 +1410,38 @@ pub(super) fn use_abilities(
             }
             continue;
         }
-        // One frame of the flight, by the game clock's dt (a pause stops it): the speed from the running one, the
-        // position moved by it, and the arrival where the remainder is within the step (0x007E9170).
+        // One frame of the flight, by the game clock's dt (a pause stops it): the aim re-read (the target where it stands,
+        // else the point it was aimed at: 0x007E7120), the velocity and the move, the step swept against the level, and the
+        // arrival within a step of the aim (0x007E9170).
         let dt = (now - p.last).max(0.0);
         p.last = now;
-        let total = p.from.truncate().distance(p.to.truncate()).max(1e-3);
-        p.speed = p.flight.step(p.speed, dt);
-        let step = p.speed * dt;
-        let arrived = total - p.travelled <= step || now >= p.arrives + 10.0;
-        p.travelled = if arrived { total } else { p.travelled + step };
-        let along = (p.travelled / total).min(1.0);
-        at.translation = p.start.lerp(p.to + Vec3::Z * PROJECTILE_HEIGHT, along);
-        if arrived {
+        let aim = abilities
+            .world
+            .0
+            .get(p.target)
+            .filter(|_| !abilities.world.0.creature_dead(p.target))
+            .map_or(p.to, |o| Vec3::from_array(o.position))
+            + Vec3::Z * PROJECTILE_HEIGHT;
+        let ground = abilities.ground;
+        let mut ray = |a: [f32; 3], b: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(a, b, m));
+        let (flight, caster, target, skip) = (p.flight, p.caster, p.target, p.skip);
+        let (stop, arrived) = p
+            .flying
+            .update(&flight, dt, aim.to_array(), skip, caster, target, &mut ray);
+        at.translation = Vec3::from_array(p.flying.at);
+        let [vx, vy, _] = p.flying.velocity;
+        if drawn_as_model && vx.hypot(vy) > 1e-3 {
+            at.rotation = Quat::from_rotation_z(-vx.atan2(vy));
+        }
+        if arrived && stop.is_none() && p.flying.lost() {
+            // Past 1000 m it is removed with no impact (0x007E9630).
+            commands.entity(entity).despawn();
+            continue;
+        }
+        if arrived || stop.is_some() {
+            // It lands where it stopped, else at the target's feet (inferred: the impact's point; a stop's other object is not
+            // taken as the target, +0x4C0, and the attack record's result 5 is an attack's alone).
+            let point = stop.map_or(aim - Vec3::Z * PROJECTILE_HEIGHT, |s| Vec3::from_array(s.point));
             let health = current_of(&abilities.world.0, p.target, 7);
             paragon_script::cast_impact_with(
                 &mut abilities.world.0,
@@ -1423,13 +1449,15 @@ pub(super) fn use_abilities(
                 p.ability,
                 p.target,
                 p.item,
-                p.to.to_array(),
+                point.to_array(),
                 &[],
                 p.result,
             );
             let line = format!(
                 "{now:.2} s: projectile of ability {} arrives at {}: ABILITY_CAST_IMPACT queued (at {:.1} m/s)",
-                p.ability, p.target, p.speed
+                p.ability,
+                p.target,
+                p.flying.speed()
             );
             abilities.say(line);
             p.struck = Some(health);
@@ -1437,7 +1465,7 @@ pub(super) fn use_abilities(
                 shooter: p.caster,
                 target: p.target,
                 row: p.row,
-                phase: crate::audio::creature_sound::ProjectilePhase::Arrived { hit: true },
+                phase: crate::audio::creature_sound::ProjectilePhase::Arrived { hit: stop.is_none() },
             });
             if !drawn_as_model {
                 at.scale = Vec3::ZERO;
@@ -1501,6 +1529,7 @@ pub(super) fn use_abilities(
                 crate::render::vfx::hold_point(entity, p.crust, &children, &hooks, &names, &globals, to_level)
             {
                 p.start = hold;
+                p.flying = paragon_script::Flying::new(hold.to_array());
             }
             projectile_sounds.write(crate::audio::creature_sound::ProjectileSound {
                 shooter: p.caster,

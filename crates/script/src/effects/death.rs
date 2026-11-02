@@ -161,19 +161,19 @@ impl Functions<'_> {
     }
 
     /// The engine's own work for a death effect (EFFECT_TYPE_DEATH, 7) its script left valid
-    /// (the exe's 0x007A12E0, read by lib-agent-2): the target's health 0 (the exe's IsDead is
-    /// health at or below 0, which is all IsDead reads; there is no flag) and,
-    /// for a creature, its death handed to the host. What else the native side removes is not
+    /// (the exe's 0x007A12E0, read by lib-agent-2): for a creature, its death handed to the host, and its health 0 not
+    /// yet: the apply handler writes none (0x007A12E0 has no health write, though its old citation said so), the
+    /// death command's sub-action does ([`Functions::drop_dying_health`], each update of `expire_effects`). A placeable's
+    /// health is its state's, set here (inferred: its own death step is not read). What else the native side removes is not
     /// read: the scripts remove the effects they choose. A placeable's death the scripts send
     /// DEATH for themselves, so it is not handed on; a ghost's is, and its deactivation ends it.
     pub(super) fn apply_death_natively(&mut self, target: u32, killer: u32) {
         let now = self.world.now;
-        let was_dead = self.world.creature_dead(target);
         let Some(o) = self.world.get_mut(target) else { return };
-        o.properties
-            .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
         // A placeable's health is its state's (`properties::health_of`), so it reads dead too.
         if o.kind == ObjectType::Placeable {
+            o.properties
+                .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
             o.state.insert("health", 0);
         }
         // The death effect's apply removes the creature's innate visual effects, its crust: the
@@ -218,8 +218,23 @@ impl Functions<'_> {
         // control passes on where it was the only one.
         if creature {
             crate::party::on_death(self.world, target);
-            // The health handler's death branch (0x006BC51B-0x006BC533): the party's tracking again for a party member.
-            self.health_changed(target, was_dead, false);
         }
+    }
+
+    /// The death command's write of the health (ExecuteEffect, sub-action 51, 0x007AAC10: in its duration type 6 branch, each
+    /// update, a creature whose health is above 0 gets slot 0x48 (0x007AB313-0x007AB33B; DAOLib dev/COMBAT.md) written 0, the
+    /// flag 0), so a creature the death effect has been applied to reads dead from the command's first update on, not before,
+    /// and one the scripts healed meanwhile is brought down again. The write runs the health handler
+    /// ([`Functions::health_changed`]: the perception list cleared, the party's tracking again). Inferred: that the update is
+    /// each `expire_effects`'s, as the command reaches its first tick in the frame it was queued or the next.
+    pub(crate) fn drop_dying_health(&mut self, creature: u32) {
+        if self.world.creature_dead(creature) {
+            return;
+        }
+        if let Some(o) = self.world.get_mut(creature) {
+            o.properties
+                .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
+        }
+        self.health_changed(creature, false, false);
     }
 }

@@ -1,5 +1,7 @@
 //! Projectiles: fired by the scripts, flown and landed on their event's target.
 
+use crate::combat::ability::Flight;
+use crate::combat::attack::{Flying, Struck};
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
@@ -9,12 +11,11 @@ impl Functions<'_> {
     /// A projectile a script fires (FireProjectile, FireHomingProjectile: the shared handler
     /// 0x00661C70, DAOLib dev/script_commands/objects.md): none for nType 0 (OBJECT_INVALID);
     /// else a `CProjectile` with the fields the handler writes, its owner none (-1, never set),
-    /// pushed by its id. Its flight is prj_base's row nType (ability.rs's `Flight`): it lands
-    /// when it has flown from its source to the target point, or to the homing target where it
-    /// stands now (the exe homes: the destination is re-read each update, COMBAT.md:149-158, 0x007E7120;
-    /// the port flies straight, the target's later moves not followed: the arrow sweep's and the visuals' to
-    /// bring in, not this port step's; the wide angle's arc is inferred, objects.md:163). With no tables at hand it lands
-    /// at once. It is put in no area (objects.md, "A projectile is put in no area", read 2026-10-29 by lib-agent-2): the
+    /// pushed by its id. Its flight is prj_base's row nType, the one flight of every projectile
+    /// ([`Flying`], flown by [`fly_projectiles`] with the host's ray): it lands when it has flown from its source to the
+    /// target point, or to the homing target where it stands now (the exe re-reads the destination each update,
+    /// 0x007E7120), or is stopped by the level (a ballistic row's only end); the wide angle's arc is inferred,
+    /// objects.md:163. With no tables at hand it lands at once. It is put in no area (objects.md, "A projectile is put in no area", read 2026-10-29 by lib-agent-2): the
     /// handler discards the area it looks up and the projectile manager's add (0x00679EA0) takes none; its flight's wall
     /// sweep (0x007E8C10) meets the current area's scene, the host's to draw and sweep.
     #[allow(clippy::too_many_arguments)]
@@ -31,13 +32,8 @@ impl Functions<'_> {
         if kind == 0 {
             return OBJECT_INVALID;
         }
-        let aim = self.world.get(target).map_or(point, |o| o.position);
-        let distance = (0..3).map(|i| (aim[i] - source[i]).powi(2)).sum::<f32>().sqrt();
-        let seconds = self
-            .data
-            .and_then(|d| crate::combat::ability::Flight::read(d, kind))
-            .map_or(0.0, |f| f.seconds_to(distance));
-        let lands_at = self.world.now + f64::from(seconds);
+        let flight = self.data.and_then(|d| Flight::read(d, kind));
+        let last = self.world.now;
         let id = self.world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, source);
         if let Some(o) = self.world.get_mut(id) {
             o.projectile = Some(Projectile {
@@ -48,7 +44,10 @@ impl Functions<'_> {
                 wide_angle,
                 event_target,
                 impact: None,
-                lands_at,
+                flight,
+                flying: Flying::new(source),
+                last,
+                landed: false,
             });
         }
         id
@@ -59,7 +58,7 @@ impl Functions<'_> {
 /// writes (DAOLib dev/script_commands/objects.md): its prj_base row (+0x4A4), the target point
 /// (+0x4E0) and object (+0x4C0, none for FireProjectile), the crust effect (+0x4AC, the effect the start 0x007E7062
 /// makes and keeps at +0x480), the wide angle (+0x4B9), the event target (+0x4C4), the custom impact event (+0x4F4,
-/// SetProjectileImpactEvent's), and when its flight ends. Its source position (+0x4D0) is the object's position. The
+/// SetProjectileImpactEvent's), its flight and where it is, and whether it has landed. Its source position (+0x4D0) is the object's position. The
 /// caster's crust hook (+0x4B4, read only by the hold-node function 0x007E6DA0) keeps the constructor's 2 and is not
 /// kept here: a script projectile has no caster (owner +0x4BC -1), so no hold node, and its model sits at its source
 /// (objects.md, "The crust is two fields", read 2026-10-29 by lib-agent-2).
@@ -72,11 +71,52 @@ pub struct Projectile {
     pub wide_angle: bool,
     pub event_target: u32,
     pub impact: Option<EventData>,
-    pub lands_at: f64,
+    /// The row's flight, none where no tables were at hand (the projectile then lands on its first update).
+    pub flight: Option<Flight>,
+    pub flying: Flying,
+    /// The game time of its last update.
+    pub last: f64,
+    pub landed: bool,
 }
 
-/// The projectiles whose flight has ended land (the impact, 0x007E89F0, objects.md): each at
-/// the homing target where that is still there, else at its target point, then is destroyed
+/// Every projectile a script fired flown to the game time now (`CProjectile::UpdateFlying`, 0x007E9170): its destination
+/// re-read, its step swept by the host's `ray(from, to, mask)` (the level's, 0x007E8C10; a script projectile has no caster,
+/// so no space of one to skip: inferred), and its flight ended on a stop or an arrival, the projectile left where it is to
+/// land ([`land_projectiles`]). One flown past 1000 m is removed with no impact (0x007E9630). The host runs this each frame
+/// before the world's events are taken; a frame of no time moves nothing.
+pub fn fly_projectiles(world: &mut World, ray: &mut dyn FnMut([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>) {
+    let now = world.now;
+    for id in world.ids() {
+        let Some(p) = world.get(id).and_then(|o| o.projectile.clone()) else {
+            continue;
+        };
+        if p.landed {
+            continue;
+        }
+        let aim = world.get(p.target).map_or(p.point, |t| t.position);
+        let mut flying = p.flying;
+        let dt = (now - p.last).max(0.0) as f32;
+        let (stop, arrived) = match &p.flight {
+            Some(flight) => flying.update(flight, dt, aim, 0.0, OBJECT_INVALID, p.target, &mut *ray),
+            None => flying.finish(aim, None, OBJECT_INVALID, p.target, &mut *ray),
+        };
+        let lost = arrived && stop.is_none() && flying.lost();
+        if lost {
+            world.destroy(id);
+            continue;
+        }
+        if let Some(o) = world.get_mut(id) {
+            o.position = flying.at;
+            if let Some(p) = o.projectile.as_mut() {
+                p.flying = flying;
+                p.last = now;
+                p.landed = stop.is_some() || arrived;
+            }
+        }
+    }
+}
+
+/// The projectiles whose flight has ended land (the impact, 0x007E89F0, objects.md): each where it stopped, then is destroyed
 /// at once; the exe keeps it `ImpactTimeout` seconds (0 on every spell row read) and plays its cessation
 /// (EFFECTS.md:482-528): left for the visuals, not this port step. The event goes to the event
 /// target, looked up with `GetObjectById`; with none (OBJECT_INVALID, the default, or an area,
@@ -99,7 +139,7 @@ pub(crate) fn land_projectiles(world: &mut World) {
             world
                 .get(id)
                 .and_then(|o| o.projectile.as_ref())
-                .is_some_and(|p| p.lands_at <= now)
+                .is_some_and(|p| p.landed)
         })
         .collect();
     due.sort_unstable();
@@ -108,7 +148,7 @@ pub(crate) fn land_projectiles(world: &mut World) {
         let (area, Some(p)) = (o.area, o.projectile.clone()) else {
             continue;
         };
-        let at = world.get(p.target).map_or(p.point, |t| t.position);
+        let at = o.position;
         if world.object(p.event_target).is_some() {
             let event = match p.impact.filter(|e| e.kind != 0) {
                 Some(mut e) => {

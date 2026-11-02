@@ -264,7 +264,8 @@ pub fn remove_visual_effects(functions: &mut Functions<'_>, target: u32, row: i3
 }
 
 /// Ends every temporary effect whose time is up by the world's clock (`World::now`), each with its
-/// REMOVE_EFFECT event on its holder's script, and finishes each death left in `World::dying`
+/// REMOVE_EFFECT event on its holder's script, brings each creature dying down to health 0
+/// ([`Functions::drop_dying_health`]), and finishes each death left in `World::dying`
 /// [`DEATH_DELAY`] or more ago ([`finish_death`]). The host calls this each frame, after moving
 /// the clock on; nothing else expires effects.
 pub fn expire_effects(functions: &mut Functions<'_>) {
@@ -285,6 +286,13 @@ pub fn expire_effects(functions: &mut Functions<'_>) {
     }
     for (holder, id) in due {
         functions.remove_effect(holder, id);
+    }
+    // The death commands' writes of the health come before a death's end.
+    let dying: Vec<u32> = functions.world.dying.iter().map(|d| d.creature).collect();
+    for creature in dying {
+        if !functions.world.update_held(creature) {
+            functions.drop_dying_health(creature);
+        }
     }
     let finished: Vec<u32> = functions
         .world

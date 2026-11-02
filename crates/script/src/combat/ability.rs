@@ -157,17 +157,21 @@ const FLIGHT_STEP: f32 = 1.0 / 60.0;
 /// re-aimed at the destination, and the position moved by `v × dt`, or set to the destination when the remainder is
 /// under a step. The speed is kept from frame to frame, so the floor lifts it once and the acceleration is added on top:
 /// Arcane Bolt (InitialSpeed 5, MinSpeed 15, Acceleration 10) flies 15 + 10 t, not max(15, 5 + 10 t). The swept
-/// collision and the over-1000 m removal are the host's.
-/// Not ported: a projectile with `Simulation` set (0x007E9170's ballistic branch, a velocity gaining Mass × three
-/// constants at 0x00C11840 × dt, constants unread); it is flown as a straight one.
+/// collision and the over-1000 m removal are the host's. A `Simulation` row skips all that: its velocity gains `Mass` x
+/// (0, 0, -9.81) x dt (the three floats at 0x00C11840, read 2026-11-02), nothing re-aims it and no arrival test ends it;
+/// [`crate::combat::attack::Flying`] flies both.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flight {
     pub initial: f32,
     pub acceleration: f32,
     pub min: f32,
     pub top: f32,
-    /// prj_base's `Simulation` (ballistic): read, not ported.
+    /// prj_base's `Simulation` (ballistic): the velocity falls by `mass` x gravity, the speed rules are not used.
     pub simulation: bool,
+    /// prj_base's `Mass` (read at the launch, 0x007E80E0): the ballistic path's scale, not a force's.
+    pub mass: f32,
+    /// prj_base's `StaticCollisions` (+0x38): whether the flight is swept against the level (0x007E8C10).
+    pub static_collisions: bool,
 }
 
 impl Flight {
@@ -184,12 +188,18 @@ impl Flight {
         let simulation = data
             .m2da_int(TABLE_PROJECTILES, "Simulation", projectile, "")
             .is_some_and(|s| s != 0);
+        let mass = float("Mass").unwrap_or(0.0);
+        let static_collisions = data
+            .m2da_int(TABLE_PROJECTILES, "StaticCollisions", projectile, "")
+            .is_some_and(|s| s != 0);
         Some(Self {
             initial,
             acceleration,
             min,
             top,
             simulation,
+            mass,
+            static_collisions,
         })
     }
 

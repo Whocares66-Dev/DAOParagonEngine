@@ -8,6 +8,7 @@
 //! `GetAttackImpactDamageEffect` (695) and applies it. The host walks, turns and plays the swing
 //! ([`attack_pending`] and [`attack_impact`] are its calls); the records are kept here.
 
+use crate::combat::ability::Flight;
 use crate::effects::{EFFECT, EffectData};
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
@@ -90,88 +91,155 @@ pub fn arrow_sweep_skip(per_space: f32) -> f32 {
     per_space + 1.2
 }
 
-/// An arrow in flight, one step per update (0x007E9170, COMBAT.md:152): the aim is re-read each step, the arrow moves toward it
-/// by up to speed x dt, and the step's old to new position is swept, once the distance flown before the step has reached the
-/// skip. A homing polyline, not one chord.
+/// The ground a ballistic flight falls on, the three floats at 0x00C11840 (0, 0, -9.81: read 2026-11-02), m/s². A `Simulation`
+/// row's velocity gains `Mass` x this x dt (0x007E9170); the mass scales the fall, it is not a force.
+const GRAVITY: [f32; 3] = [0.0, 0.0, -9.81];
+
+/// A flight ends within this of its destination (0x00B23A4C, 0.01 m), and a step shorter than [`SHORTEST_STEP`] ends it too.
+const ARRIVED_WITHIN: f32 = 0.01;
+const SHORTEST_STEP: f32 = 1e-6;
+
+/// The most a projectile flies (+0x468 over 1000 m, 0x00AEBC00): it is then removed with no impact (0x007E9630).
+pub const LONGEST_FLIGHT: f32 = 1000.0;
+
+/// A projectile in flight, the one model of every `CProjectile` (0x007E9170, DAOLib dev/EFFECTS.md, "Flight integration"):
+/// a bow's arrow, a spell's bolt, a trap's or a ballista's shot, a script's. The first update after the release launches it
+/// (0x007E80E0: the velocity is `InitialSpeed` x the way to the aim, nothing moves). Each later one sets the velocity, moves
+/// the position by it x dt (to the aim where that is nearer than the step), sweeps the step against the level and ends the
+/// flight on a hit, a step under a micron, or, for a straight flight, within 1 cm of its aim. A straight flight (`Simulation`
+/// 0) re-reads its aim each update and runs at the row's speed ([`Flight::step`]), a homing polyline; a ballistic one
+/// (`Simulation` 1) keeps its velocity and gains the fall, never arriving at its aim. The host supplies the aim and the ray.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Arrow {
+pub struct Flying {
     pub at: [f32; 3],
+    /// The velocity (+0x450), m/s: its length is the running speed, its direction the model's.
+    pub velocity: [f32; 3],
     /// The distance flown (+0x468), added after a step's sweep.
     pub flown: f32,
-    /// Its speed: prj_base's InitialSpeed at first, then each update `Flight::step` (CProjectile Update 0x007E9170, DAOLib
-    /// dev/EFFECTS.md), the one flight model of the ability projectiles too.
-    pub speed: f32,
+    launched: bool,
 }
 
-impl Arrow {
-    pub fn new(at: [f32; 3], speed: f32) -> Self {
-        Self { at, flown: 0.0, speed }
+type Ray<'a> = &'a mut dyn FnMut([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>;
+
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..3).map(|i| (b[i] - a[i]).powi(2)).sum::<f32>().sqrt()
+}
+
+impl Flying {
+    /// A projectile held at `at`, to be launched by its first update.
+    pub fn new(at: [f32; 3]) -> Self {
+        Self {
+            at,
+            velocity: [0.0; 3],
+            flown: 0.0,
+            launched: false,
+        }
     }
 
-    /// One update of `dt` seconds: the speed first, then the step ([`Arrow::step`]) by speed x dt.
-    pub fn fly(
+    /// The running speed (the velocity's length).
+    pub fn speed(&self) -> f32 {
+        distance([0.0; 3], self.velocity)
+    }
+
+    /// Whether it has flown past [`LONGEST_FLIGHT`]: the engine removes it then, with no impact.
+    pub fn lost(&self) -> bool {
+        self.flown >= LONGEST_FLIGHT
+    }
+
+    /// One update of `dt` seconds toward `aim`: the launch on the first, then the velocity, the move and the sweep. `skip` is the
+    /// caster's `PerSpace` + 1.2 ([`arrow_sweep_skip`]), the distance flown before the static test runs, which a ballistic
+    /// row never skips (0x007E6A10); the sweep runs only for a row with `StaticCollisions`. Answers where it stopped and what it
+    /// stuck in, and whether the flight has ended (a stop does not say so itself: the engine ends it there). A paused frame
+    /// (`dt` 0) does nothing once launched: the engine does not update a held world's projectiles.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
         &mut self,
-        flight: &crate::combat::ability::Flight,
+        flight: &Flight,
         dt: f32,
         aim: [f32; 3],
         skip: f32,
         shooter: u32,
         target: u32,
-        ray: impl FnOnce([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>,
+        ray: Ray<'_>,
     ) -> (Option<ArrowStop>, bool) {
-        self.speed = flight.step(self.speed, dt);
-        self.step(aim, self.speed * dt, skip, shooter, target, ray)
+        let toward = |from: [f32; 3]| {
+            let d: [f32; 3] = std::array::from_fn(|i| aim[i] - from[i]);
+            let length = distance([0.0; 3], d);
+            if length > 0.0 { d.map(|v| v / length) } else { [0.0; 3] }
+        };
+        if !self.launched {
+            self.launched = true;
+            self.velocity = toward(self.at).map(|v| v * flight.initial);
+            return (None, false);
+        }
+        if dt <= 0.0 {
+            return (None, false);
+        }
+        if flight.simulation {
+            for (v, g) in self.velocity.iter_mut().zip(GRAVITY) {
+                *v += g * flight.mass * dt;
+            }
+        } else {
+            let speed = flight.step(self.speed(), dt);
+            self.velocity = toward(self.at).map(|v| v * speed);
+        }
+        let delta = self.velocity.map(|v| v * dt);
+        let to = if distance(self.at, aim) < distance([0.0; 3], delta) {
+            aim
+        } else {
+            std::array::from_fn(|i| self.at[i] + delta[i])
+        };
+        let sweep = flight
+            .static_collisions
+            .then_some(if flight.simulation { 0.0 } else { skip });
+        let (stop, moved) = self.travel(to, sweep, shooter, target, ray);
+        let arrived =
+            moved < SHORTEST_STEP || (!flight.simulation && distance(self.at, aim) < ARRIVED_WITHIN) || self.lost();
+        (stop, arrived)
     }
 
-    /// One step toward `aim` by at most `reach` metres; `ray(from, to, mask)` is the host's closest-shape ray. Answers where
-    /// it stopped and what it stuck in when the step met a wall or an object that counts ([`arrow_stopped_by`]); the arrow
-    /// then lies at the hit point. Also true when it has reached the aim (the second answer).
-    pub fn step(
+    /// The rest of the path in one step, to `aim`, swept as an update's is (`sweep`: the skip, none for no sweep): the planned
+    /// impact's finish of a shot, and a row not read. Answers as [`Flying::update`] does.
+    pub fn finish(
         &mut self,
         aim: [f32; 3],
-        reach: f32,
-        skip: f32,
+        sweep: Option<f32>,
         shooter: u32,
         target: u32,
-        ray: impl FnOnce([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>,
+        ray: Ray<'_>,
     ) -> (Option<ArrowStop>, bool) {
-        let d: [f32; 3] = std::array::from_fn(|i| aim[i] - self.at[i]);
-        let length = d.iter().map(|v| v * v).sum::<f32>().sqrt();
-        let (to, moved, arrived) = if length <= reach {
-            (aim, length, true)
-        } else {
-            (
-                std::array::from_fn(|i| self.at[i] + d[i] / length * reach),
-                reach,
-                false,
-            )
-        };
-        let swept = if self.flown >= skip && moved > 0.0 {
-            ray(self.at, to, ARROW_MASK).filter(|(_, struck)| arrow_stopped_by(*struck, shooter, target))
-        } else {
-            None
-        };
+        self.launched = true;
+        let (stop, _) = self.travel(aim, sweep, shooter, target, ray);
+        (stop, true)
+    }
+
+    /// The position moved to `to`, the step's old to new position swept once the distance flown before it has reached the
+    /// skip (0x007E8C10, the ray under [`ARROW_MASK`]); a stop that counts ([`arrow_stopped_by`]) leaves it at the hit point.
+    /// Answers the stop and the length moved.
+    fn travel(
+        &mut self,
+        to: [f32; 3],
+        sweep: Option<f32>,
+        shooter: u32,
+        target: u32,
+        ray: Ray<'_>,
+    ) -> (Option<ArrowStop>, f32) {
+        let moved = distance(self.at, to);
+        let swept = sweep
+            .filter(|skip| self.flown >= *skip && moved > 0.0)
+            .and_then(|_| ray(self.at, to, ARROW_MASK))
+            .filter(|(_, struck)| arrow_stopped_by(*struck, shooter, target));
         if let Some((point, struck)) = swept {
             self.at = point;
-            return (
-                Some(ArrowStop {
-                    point,
-                    object: match struck {
-                        Struck::Wall { .. } => None,
-                        Struck::Object(id) => Some(id),
-                    },
-                    surface: match struck {
-                        Struck::Wall { surface } => surface,
-                        Struck::Object(_) => None,
-                    },
-                }),
-                false,
-            );
+            let (object, surface) = match struck {
+                Struck::Wall { surface } => (None, surface),
+                Struck::Object(id) => (Some(id), None),
+            };
+            return (Some(ArrowStop { point, object, surface }), moved);
         }
         self.at = to;
         self.flown += moved;
-        // The engine's 1000 m cap on a flight (EFFECTS.md, CProjectile Update 0x007E9170) ends it as an arrival.
-        (None, arrived || self.flown >= 1000.0)
+        (None, moved)
     }
 }
 
@@ -979,14 +1047,45 @@ mod tests {
         }
     }
 
+    /// prj_base's Arrow row: 60 m/s, swept against the level.
+    const ARROW: Flight = Flight {
+        initial: 60.0,
+        acceleration: 0.0,
+        min: 60.0,
+        top: 60.0,
+        simulation: false,
+        mass: 0.0,
+        static_collisions: true,
+    };
+
+    /// A projectile launched by its first update (nothing moves on it) at `aim`.
+    fn launched(at: [f32; 3], flight: &Flight, aim: [f32; 3]) -> Flying {
+        let mut flying = Flying::new(at);
+        assert_eq!(
+            flying.update(flight, 0.1, aim, 0.0, 1, 2, &mut |_, _, _| panic!("swept")),
+            (None, false)
+        );
+        assert_eq!(flying.at, at);
+        flying
+    }
+
     #[test]
     fn an_arrow_is_blocked_by_a_wall_but_a_miss_stays() {
-        let mut arrow = Arrow::new([0.0; 3], 60.0);
+        let mut arrow = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
+        assert_eq!(arrow.velocity, [60.0, 0.0, 0.0]);
         arrow.flown = 2.0;
-        let (stop, _) = arrow.step([10.0, 0.0, 0.0], 5.0, arrow_sweep_skip(0.4), 1, 2, |_, _, mask| {
-            assert_eq!(mask, 0x1024);
-            Some(([3.0, 0.0, 0.0], Struck::Wall { surface: Some(5) }))
-        });
+        let (stop, _) = arrow.update(
+            &ARROW,
+            5.0 / 60.0,
+            [10.0, 0.0, 0.0],
+            arrow_sweep_skip(0.4),
+            1,
+            2,
+            &mut |_, _, mask| {
+                assert_eq!(mask, 0x1024);
+                Some(([3.0, 0.0, 0.0], Struck::Wall { surface: Some(5) }))
+            },
+        );
         // A wall writes no object; its surface's sound row rides the stop (0x007E67F0 plays it there).
         assert_eq!((stop.unwrap().object, stop.unwrap().surface), (None, Some(5)));
         assert_eq!(arrow.at, [3.0, 0.0, 0.0]);
@@ -1004,25 +1103,38 @@ mod tests {
     #[test]
     fn the_caster_and_the_target_never_block_and_the_start_is_skipped() {
         for id in [1, 2] {
-            let mut arrow = Arrow::new([0.0; 3], 60.0);
+            let mut arrow = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
             arrow.flown = 5.0;
-            let (stop, _) = arrow.step([10.0, 0.0, 0.0], 1.0, 1.6, 1, 2, |_, _, _| {
+            let (stop, _) = arrow.update(&ARROW, 1.0 / 60.0, [10.0, 0.0, 0.0], 1.6, 1, 2, &mut |_, _, _| {
                 Some(([5.0; 3], Struck::Object(id)))
             });
             assert_eq!(stop, None);
-            assert_eq!(arrow.flown, 6.0);
+            assert!((arrow.flown - 6.0).abs() < 1e-4);
         }
         // Another object blocks and is the one struck.
-        let mut arrow = Arrow::new([0.0; 3], 60.0);
+        let mut arrow = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
         arrow.flown = 5.0;
-        let (stop, _) = arrow.step([10.0, 0.0, 0.0], 1.0, 1.6, 1, 2, |_, _, _| {
+        let (stop, _) = arrow.update(&ARROW, 1.0 / 60.0, [10.0, 0.0, 0.0], 1.6, 1, 2, &mut |_, _, _| {
             Some(([0.5; 3], Struck::Object(9)))
         });
         assert_eq!((stop.unwrap().object, stop.unwrap().surface), (Some(9), None));
         // Under the skip nothing is swept at all (the ray is never asked), and the distance flown grows.
-        let mut arrow = Arrow::new([0.0; 3], 60.0);
-        let (stop, arrived) = arrow.step([1.0, 0.0, 0.0], 5.0, 1.6, 1, 2, |_, _, _| panic!("swept"));
+        let mut arrow = launched([0.0; 3], &ARROW, [1.0, 0.0, 0.0]);
+        let (stop, arrived) = arrow.update(&ARROW, 5.0 / 60.0, [1.0, 0.0, 0.0], 1.6, 1, 2, &mut |_, _, _| {
+            panic!("swept")
+        });
         assert_eq!((stop, arrived, arrow.flown), (None, true, 1.0));
+        // A row without StaticCollisions is never swept.
+        let spell = Flight {
+            static_collisions: false,
+            ..ARROW
+        };
+        let mut bolt = launched([0.0; 3], &spell, [10.0, 0.0, 0.0]);
+        bolt.flown = 5.0;
+        let (stop, _) = bolt.update(&spell, 1.0 / 60.0, [10.0, 0.0, 0.0], 1.6, 1, 2, &mut |_, _, _| {
+            panic!("swept")
+        });
+        assert_eq!(stop, None);
     }
 
     #[test]
@@ -1040,11 +1152,11 @@ mod tests {
             .sqrt();
         assert!((off - 0.5).abs() < 0.01, "{off}");
         // It flies on to the fixed point with no wall in the way: never stopped, arrived only at the 1000 m cap.
-        let mut arrow = Arrow::new(p, 60.0);
+        let mut arrow = launched(p, &ARROW, dest);
         let mut stops = 0;
         let mut done = false;
         for _ in 0..40 {
-            let (stop, arrived) = arrow.step(dest, 60.0, 1.6, 1, 2, |_, _, _| None);
+            let (stop, arrived) = arrow.update(&ARROW, 1.0, dest, 1.6, 1, 2, &mut |_, _, _| None);
             stops += usize::from(stop.is_some());
             if arrived {
                 done = true;
@@ -1053,9 +1165,9 @@ mod tests {
         }
         assert!(done && stops == 0 && arrow.flown >= 1000.0 - 0.01);
         // A wall behind the target stops it; the swing is not made BLOCKED by it (the host leaves a miss alone: result 3 stays).
-        let mut arrow = Arrow::new(p, 60.0);
+        let mut arrow = launched(p, &ARROW, dest);
         arrow.flown = 5.0;
-        let (stop, _) = arrow.step(dest, 60.0, 1.6, 1, 2, |_, _, _| {
+        let (stop, _) = arrow.update(&ARROW, 1.0, dest, 1.6, 1, 2, &mut |_, _, _| {
             Some(([20.0, 0.0, 1.0], Struck::Wall { surface: Some(5) }))
         });
         assert!(stop.is_some());
@@ -1063,6 +1175,65 @@ mod tests {
         // block_arrow is not applied to a miss by the host; and if it were, a miss stays a miss.
         block_arrow(&mut miss);
         assert_eq!(miss.hands[0].result, RESULT_MISS);
+    }
+
+    #[test]
+    fn a_straight_flight_homes_on_its_moving_aim_and_arrives_within_a_centimetre() {
+        let mut bolt = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
+        // The aim moves each update: the velocity turns to it, its length the row's.
+        bolt.update(&ARROW, 0.01, [0.0, 10.0, 0.0], 0.0, 1, 2, &mut |_, _, _| None);
+        assert!(bolt.at[0].abs() < 1e-6 && (bolt.at[1] - 0.6).abs() < 1e-5);
+        assert!((bolt.speed() - 60.0).abs() < 1e-3);
+        // Within a step of the aim it is put there and has arrived.
+        let (_, arrived) = bolt.update(&ARROW, 1.0, [0.0, 10.0, 0.0], 0.0, 1, 2, &mut |_, _, _| None);
+        assert!(arrived && bolt.at == [0.0, 10.0, 0.0]);
+    }
+
+    #[test]
+    fn a_ballistic_flight_falls_by_its_mass_and_is_ended_by_the_ground_alone() {
+        let trap = Flight {
+            initial: 60.0,
+            simulation: true,
+            mass: 2.0,
+            ..ARROW
+        };
+        let aim = [100.0, 0.0, 0.0];
+        let mut shot = launched([0.0; 3], &trap, aim);
+        // The velocity gains Mass x (0, 0, -9.81) x dt each update, and nothing re-aims it.
+        for _ in 0..10 {
+            let (stop, arrived) = shot.update(&trap, 0.1, aim, 1.6, 1, 2, &mut |_, _, _| None);
+            assert_eq!((stop, arrived), (None, false));
+        }
+        assert!((shot.velocity[2] + 19.62).abs() < 1e-3);
+        assert_eq!(shot.velocity[0], 60.0);
+        assert!((shot.at[2] + 10.791).abs() < 0.01);
+        // Passing over its aim ends nothing (no arrival test), and its sweep never skips: the first step is swept.
+        let mut shot = launched([0.0; 3], &trap, aim);
+        let mut asked = 0;
+        let (stop, _) = shot.update(&trap, 0.1, aim, 1.6, 1, 2, &mut |_, _, _| {
+            asked += 1;
+            Some(([2.0, 0.0, -0.1], Struck::Wall { surface: None }))
+        });
+        assert!(stop.is_some() && asked == 1);
+        // A stopped flight (a step of nothing) ends the flight all the same.
+        let mut still = launched([0.0; 3], &Flight { initial: 0.0, ..trap }, aim);
+        assert!(
+            still
+                .update(
+                    &Flight {
+                        initial: 0.0,
+                        mass: 0.0,
+                        ..trap
+                    },
+                    0.1,
+                    aim,
+                    0.0,
+                    1,
+                    2,
+                    &mut |_, _, _| None
+                )
+                .1
+        );
     }
 
     #[test]

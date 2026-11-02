@@ -234,7 +234,7 @@ struct Shot {
     skip: f32,
     /// The arrow in flight once launched, the time of its last step, whether it has reached its aim, and where it was
     /// stopped by a wall or an object (the host draws it stuck there: `ProjectilePhase::Arrived`).
-    arrow: Option<paragon_script::Arrow>,
+    arrow: Option<paragon_script::Flying>,
     last: f32,
     arrived: bool,
     stuck: Option<paragon_script::ArrowStop>,
@@ -489,16 +489,12 @@ impl Attacking<'_> {
             {
                 shot.launched = true;
                 shot.last = now;
-                let speed = shot.flight.map_or(60.0, |f| f.initial);
                 shot.arrow = self.world.0.get(object).map(|o| {
-                    paragon_script::Arrow::new(
-                        o.creature.prop01.unwrap_or([
-                            o.position[0],
-                            o.position[1],
-                            o.position[2] + ARROW_LAUNCH_HEIGHT,
-                        ]),
-                        speed,
-                    )
+                    paragon_script::Flying::new(o.creature.prop01.unwrap_or([
+                        o.position[0],
+                        o.position[1],
+                        o.position[2] + ARROW_LAUNCH_HEIGHT,
+                    ]))
                 });
                 // A miss (result 3 alone) is retargeted at the release (0x007E822A -> 0x007E76D0): a fixed point past the target.
                 if s.swing.hands[0].result == paragon_script::RESULT_MISS
@@ -536,7 +532,7 @@ impl Attacking<'_> {
                 }
             }
             // The arrow's steps (0x007E9170, DAOLib dev/COMBAT.md:152): each frame it re-reads its aim, moves toward it at the
-            // flight's speed and sweeps the step (0x007E8C10, `paragon_script::Arrow::step`); a stop makes the swing's hits BLOCKED
+            // flight's speed and sweeps the step (0x007E8C10, `paragon_script::Flying::update`); a stop makes the swing's hits BLOCKED
             // and the impact comes at once, at the hit point. At the planned impact an arrow not yet there finishes its path.
             if let Some(shot) = s.shot.as_mut()
                 && shot.launched
@@ -549,7 +545,7 @@ impl Attacking<'_> {
                 let dt = (now - shot.last).max(0.0);
                 shot.last = now;
                 let ground = self.ground;
-                let ray = |a: [f32; 3], b: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(a, b, m));
+                let mut ray = |a: [f32; 3], b: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(a, b, m));
                 // With a miss's target id -1 the original target is not excluded from the sweep (0x007E8CF9).
                 let ignored = if shot.miss.is_some() {
                     paragon_script::OBJECT_INVALID
@@ -558,9 +554,9 @@ impl Attacking<'_> {
                 };
                 let before = Vec3::from_array(arrow.at);
                 let (stop, arrived) = match shot.flight.as_ref().filter(|_| !due) {
-                    Some(flight) => arrow.fly(flight, dt, aim, shot.skip, object, ignored, ray),
+                    Some(flight) => arrow.update(flight, dt, aim, shot.skip, object, ignored, &mut ray),
                     // At the planned impact (or with no row read) the arrow finishes its path in one step.
-                    None => arrow.step(aim, f32::MAX, shot.skip, object, ignored, ray),
+                    None => arrow.finish(aim, Some(shot.skip), object, ignored, &mut ray),
                 };
                 shot.arrow = Some(arrow);
                 shot.arrived = arrived || due;
