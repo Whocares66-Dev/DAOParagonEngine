@@ -140,9 +140,11 @@ pub struct CreatureData {
     pub party_ai_off: bool,
     /// Its appearance before `SetAppearanceType` changed it.
     pub original_appearance: Option<i32>,
-    /// Its heartbeat's interval in seconds, while it beats (`InitHeartbeat`). Raising
-    /// EVENT_TYPE_HEARTBEAT on it is the host's.
+    /// Its heartbeat's interval in seconds, while it beats (`InitHeartbeat`, +0xC98); the update raises
+    /// EVENT_TYPE_HEARTBEAT2 ([`crate::creature_update::raise_update_events`]).
     pub heartbeat: Option<f32>,
+    /// The update's own timers: the heartbeat's and the roam check's.
+    pub timers: crate::creature_update::UpdateTimers,
     /// Its rank in each class, as `SetClassRank` set it (creature.rs), by class.
     pub class_ranks: HashMap<i32, i32>,
     /// Its attack's record: the swing's results, times and damage effects (attack.rs).
@@ -177,6 +179,22 @@ pub struct CreatureData {
     /// its own crossings (0x006AE100) and by an area of effect's scan (0x007E5950) (aoe.rs); what `IsInAOE` (0x006AE2B0)
     /// and `GetCreaturesInAOE` (0x007E5E60) read.
     pub regions: Vec<u32>,
+}
+
+/// The state key of a creature whose current command is conjuring an ability (the first sub-action of type 7, which
+/// `ForScript_IsConjuring` 0x0073C7B0 reports to IsConjuring 0x00659CC0). The host files it as a cast enters and leaves
+/// its conjure ([`set_conjuring`]); the cast itself is the host's (`Casting`), out of the script world's reach.
+pub(crate) const CONJURING: &str = "conjuring";
+
+/// Files whether a creature is conjuring, for IsConjuring (731).
+pub fn set_conjuring(world: &mut World, o: u32, conjuring: bool) {
+    if let Some(c) = world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
+        if conjuring {
+            c.state.insert(CONJURING, 1);
+        } else {
+            c.state.remove(CONJURING);
+        }
+    }
 }
 
 /// An object's property of a value type, as `GetCreatureProperty` answers it, without

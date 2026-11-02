@@ -31,6 +31,9 @@ pub(crate) fn call(world: &mut World, caller: u32, command: u16, args: &[Value])
 
 fn creature(world: &mut World) -> u32 {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    // The hero in the same area: a creature in no AI level list is not updated (creature_update.rs).
+    let hero = world.hero();
+    world.get_mut(hero).unwrap().area = area;
     world.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
 }
 
@@ -468,6 +471,12 @@ fn threat_table() {
     assert_eq!(call(&mut w, c, 199, &[O(c), I(1)]), [F(5.0)]);
     assert_eq!(call(&mut w, c, 198, &[O(c), O(b)]), [F(7.0)]);
     assert_eq!(call(&mut w, c, 200, &[O(c), I(5)]), [O(OBJECT_INVALID)]);
+    // An index at or past the end, or negative (an unsigned compare), reads the shared default entry 0x00C0CA74, the
+    // bytes {0xFFFFFFFF, 0.0, 0.0} (read in the exe's data): no object, a threat of 0.
+    for i in [2, 5, -1, i32::MIN] {
+        assert_eq!(call(&mut w, c, 200, &[O(c), I(i)]), [O(OBJECT_INVALID)]);
+        assert_eq!(call(&mut w, c, 199, &[O(c), I(i)]), [F(0.0)]);
+    }
     call(&mut w, c, 203, &[O(c), O(b)]);
     assert_eq!(call(&mut w, c, 200, &[O(c), I(0)]), [O(a)]);
     call(&mut w, c, 202, &[O(c)]);
@@ -1162,4 +1171,38 @@ fn saved_tactics_are_restored_and_read_by_the_scripts() {
     assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(0)]);
     assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(0)]);
     assert!(w.get(c).unwrap().creature.party_ai_off);
+}
+
+/// GetAbilitiesDueToAOEs (389, 0x006734B0): the areas of effect among the creature's regions, in order, each with a
+/// non-zero ability; a trigger is skipped.
+#[test]
+fn abilities_due_to_the_areas_of_effect_the_creature_stands_in() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let aoe = |w: &mut World, ability: i32| {
+        let id = w.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
+        w.get_mut(id).unwrap().aoe = Some(crate::combat::aoe::AoeData {
+            ability,
+            ..Default::default()
+        });
+        id
+    };
+    let (first, none, last) = (aoe(&mut w, 11), aoe(&mut w, 0), aoe(&mut w, 22));
+    let trigger = w.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+    w.get_mut(c).unwrap().creature.regions = vec![first, trigger, none, last];
+    assert_eq!(call(&mut w, c, 389, &[O(c)]), [Value::Array(INTS, vec![I(11), I(22)])]);
+    assert_eq!(call(&mut w, c, 389, &[O(trigger)]), [Value::Array(INTS, vec![])]);
+}
+
+/// IsConjuring (731, 0x00659CC0): what the host filed as the creature's cast in its conjure.
+#[test]
+fn is_conjuring_follows_what_the_host_files() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(call(&mut w, c, 731, &[O(c)]), [I(0)]);
+    set_conjuring(&mut w, c, true);
+    assert_eq!(call(&mut w, c, 731, &[O(c)]), [I(1)]);
+    set_conjuring(&mut w, c, false);
+    assert_eq!(call(&mut w, c, 731, &[O(c)]), [I(0)]);
 }

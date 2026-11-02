@@ -297,6 +297,23 @@ fn send(world: &mut World, kind: i32, perceiver: u32, other: u32, ints: Vec<i32>
     );
 }
 
+/// `CCCreature::SendPerceptionAppear` (0x006AFCF0): APPEAR is raised unless the perceiver has switched type 25 off (the
+/// gate 0x00698490(25)) or, the other not being an active party member (checked in ECX, 0x006AFD1F), either has
+/// `Combatant` (+0xBD4) = 1. Used by the pending announcement, `appear` and `TriggerPerception`.
+fn send_appear(world: &mut World, perceiver: u32, other: u32, ints: Vec<i32>) {
+    let combatant = |id: u32| {
+        world
+            .get(id)
+            .and_then(|x| x.state.get("combatant").copied())
+            .unwrap_or(0)
+    };
+    let suppressed = !crate::party::in_party(world, other) && (combatant(perceiver) == 1 || combatant(other) == 1);
+    if suppressed || crate::vm::events::gated(world, perceiver, APPEAR) {
+        return;
+    }
+    send(world, APPEAR, perceiver, other, ints);
+}
+
 /// An object's group (`GetGroupId`): 0 where none is given.
 pub(crate) fn group(world: &World, id: u32) -> i32 {
     world.get(id).and_then(|o| o.state.get("group")).copied().unwrap_or(0)
@@ -393,13 +410,7 @@ pub(crate) fn appear(world: &mut World, perceiver: u32, other: u32) {
     }
     c.perceived.push(other);
     c.announced.insert(other, hostile);
-    send(
-        world,
-        APPEAR,
-        perceiver,
-        other,
-        vec![hostile.into(), stealth.into(), 0, 0],
-    );
+    send_appear(world, perceiver, other, vec![hostile.into(), stealth.into(), 0, 0]);
 }
 
 /// `TriggerPerception`'s add (`0x006B32A0` to `CCCreature::AddPerceived` `0x006B3240`): `EVENT_TYPE_PERCEPTION_APPEAR` is always raised
@@ -416,7 +427,7 @@ pub(crate) fn trigger(world: &mut World, perceiver: u32, other: u32) {
     {
         return;
     }
-    send(world, APPEAR, perceiver, other, vec![1, 1, 0, 0]);
+    send_appear(world, perceiver, other, vec![1, 1, 0, 0]);
 }
 
 /// One perception update for every creature in the world, active and alive, in the order of their
@@ -519,7 +530,7 @@ fn update(
     // room being in view). An inactive one does nothing at all: `CCCreature::Update` skips the whole update while its
     // active byte +0x2C5 is 0 (0x006BE4D9-0x006BE4E0), as the candidates' filter does.
     if world.creature_dead(perceiver)
-        || !me.active
+        || !crate::creature_update::updates_combatant(world, perceiver)
         || world.get(me.area).is_none()
         || !view(world, perceiver, perceiver)
     {
@@ -554,7 +565,9 @@ fn update(
     let lost = |o: u32| match world.get(o) {
         None => true,
         Some(x) => {
-            x.area != area
+            // `CRoom::SeesRoom` (0x00A285D0) of the perceiver's room on the other's (+0x41C) comes first (0x006A8D60).
+            !view(world, perceiver, o)
+                || x.area != area
                 || world.creature_dead(o)
                 || !x.active
                 || ground_distance_squared(at, x.position) >= KEEP_RANGE * KEEP_RANGE
@@ -577,7 +590,7 @@ fn update(
             p.creature.announced.insert(o, hostile);
         }
         let stealth = stealthed(world, o);
-        send(world, APPEAR, perceiver, o, vec![hostile.into(), stealth.into(), 1, 0]);
+        send_appear(world, perceiver, o, vec![hostile.into(), stealth.into(), 1, 0]);
     }
 
     // (2) The lost: out of the list, then DISAPPEAR, int 0 hostile (as last announced for one
@@ -661,7 +674,7 @@ fn update(
             let every = leader && party.appear_every_update;
             arm(world, perceiver, o, false);
             if expired || every {
-                send(world, APPEAR, perceiver, o, vec![0, 1, 0, every.into()]);
+                send_appear(world, perceiver, o, vec![0, 1, 0, every.into()]);
             }
             continue;
         }
@@ -694,8 +707,12 @@ mod tests {
     /// An area, a perceiver at its origin (group 0) and a creature `at` of `group`.
     fn setup(group: i32, at: [f32; 3]) -> (World, u32, u32, u32) {
         let mut w = World::default();
-        // The hero has no area; out of the way.
+        // The hero is in the area, or nothing in it is in an AI level list (level -1: not updated).
         let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let hero = w.hero();
+        // (Inactive, so that it perceives and is perceived by none: the cases are the two creatures'.)
+        w.get_mut(hero).unwrap().area = area;
+        w.get_mut(hero).unwrap().active = false;
         let me = w.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
         let other = w.add(ObjectType::Creature, "o", "o", area, at);
         w.get_mut(other).unwrap().state.insert("group", group);
@@ -766,6 +783,7 @@ mod tests {
         w.get_mut(me).unwrap().active = false;
         w.get_mut(foe).unwrap().position = [33.0, 0.0, 0.0];
         w.get_mut(hero).unwrap().area = area;
+        w.get_mut(hero).unwrap().active = true;
         // In a conversation: nothing.
         w.interface.game_mode = GameMode::Dialog;
         perceive(&mut w, SEE);
@@ -1442,6 +1460,34 @@ mod tests {
     }
 
     #[test]
+    fn a_creature_out_of_the_perceivers_rooms_view_is_let_go() {
+        // IsStillPerceived (0x006A8D60) asks `CRoom::SeesRoom` first: out of the rooms' view, lost within 60 m.
+        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        perceive(&mut w, SEE);
+        assert!(perceives(&w, me, foe));
+        events(&mut w);
+        let blind_rooms: &dyn Fn(&World, u32, u32) -> bool = &|_, a, b| a == b;
+        perceive_with(&mut w, blind_rooms, SEE);
+        assert!(!perceives(&w, me, foe));
+        assert!(events(&mut w).iter().any(|e| e.0 == me && e.1 == DISAPPEAR));
+    }
+
+    #[test]
+    fn a_non_combatant_raises_and_hears_no_appear_unless_the_other_is_in_the_party() {
+        // UpdatePerception is skipped for `Combatant` 1 (0x006BE4B0), and SendPerceptionAppear (0x006AFCF0) sends nothing
+        // when either has it, the other not being an active party member, nor when the perceiver switched type 25 off.
+        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        w.get_mut(foe).unwrap().state.insert("combatant", 1);
+        perceive(&mut w, SEE);
+        assert!(perceives(&w, me, foe), "kept in the list all the same");
+        assert!(events(&mut w).iter().all(|e| e.1 != APPEAR));
+        let (mut w, _, me, _) = setup(1, [10.0, 0.0, 0.0]);
+        w.get_mut(me).unwrap().disabled_events.insert(APPEAR);
+        perceive(&mut w, SEE);
+        assert!(events(&mut w).iter().all(|e| e.0 != me));
+    }
+
+    #[test]
     fn disappear_is_suppressed_for_a_non_combatant_not_in_the_party_and_by_the_gate() {
         // 0x006B8B3B-0x006B8B88: not built for a lost creature that is not ACTIVE in the party when the perceiver's or
         // its own `Combatant` (+0xBD4) is 1, nor when the perceiver has type 26 switched off (0x00698490).
@@ -1466,7 +1512,9 @@ mod tests {
             lose(&|w, me, _| {
                 w.get_mut(me).unwrap().state.insert("combatant", 1);
             }),
-            (true, false)
+            // The perceiver's own `Combatant` 1 keeps UpdatePerception from running at all (0x006BE4B0), so its list
+            // stands; the test inside DISAPPEAR for it is unreachable once that gate is in.
+            (false, false)
         );
         assert_eq!(
             lose(&|w, me, _| {

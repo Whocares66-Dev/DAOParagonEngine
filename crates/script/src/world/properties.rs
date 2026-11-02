@@ -554,6 +554,9 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
     for id in world.ids() {
         let frozen = world.frozen.contains(&id);
         let dead = world.creature_dead(id);
+        // UpdateRegeneration is in the statue block of CCCreature::Update (0x006BE4B0): a statue, a non-combatant or a
+        // creature in no AI level list does not regenerate.
+        let free = crate::creature_update::updates_free(world, id);
         let Some(o) = world.get_mut(id) else { continue };
         // A frozen object (a conversation's participant) neither regenerates nor ages its effects:
         // their end times move on with the clock.
@@ -565,7 +568,7 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
             }
             continue;
         }
-        if o.kind != ObjectType::Creature || dead {
+        if o.kind != ObjectType::Creature || dead || !free {
             continue;
         }
         // In combat is the combat state equal to 1, not merely set: CCCreature::Update hands
@@ -643,7 +646,10 @@ mod tests {
     }
 
     fn creature(world: &mut World) -> u32 {
-        world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3])
+        // The hero in the same area: a creature in no AI level list is not updated (creature_update.rs).
+        let (hero, module) = (world.hero(), world.module());
+        world.get_mut(hero).unwrap().area = module;
+        world.add(ObjectType::Creature, "c", "c", module, [0.0; 3])
     }
 
     #[test]

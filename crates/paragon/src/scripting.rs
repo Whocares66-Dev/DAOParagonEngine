@@ -40,6 +40,7 @@ use performer::{
     PlayRow, additive_animations, appear_clips, deathblow, evade, fetch_clips, idle_twitch, lod_bands,
     mark_named_nodes, move_weapons, places_to_world, play_rows, trace_clips,
 };
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// script.ldf's `COMMAND_FAILED`.
@@ -284,6 +285,7 @@ impl Plugin for ScriptPlugin {
                     ambient_continue,
                     run_scripts,
                     use_abilities,
+                    conjuring_to_world,
                     fetch_clips,
                     carry_out,
                     evade,
@@ -450,6 +452,27 @@ pub(crate) fn exit_area(
     }
 }
 
+/// Files on each creature whether its cast is in its conjure, for IsConjuring (0x00659CC0): the cast is the host's
+/// (`Casting`), the script world answers the command.
+fn conjuring_to_world(
+    casts: Query<(&ScriptObject, &abilities::Casting)>,
+    mut world: ResMut<ScriptWorld>,
+    mut filed: Local<HashSet<u32>>,
+) {
+    let now: HashSet<u32> = casts
+        .iter()
+        .filter(|(_, c)| c.conjuring().is_some())
+        .map(|(s, _)| s.0)
+        .collect();
+    for o in filed.difference(&now) {
+        paragon_script::set_conjuring(&mut world.0, *o, false);
+    }
+    for o in now.difference(&filed) {
+        paragon_script::set_conjuring(&mut world.0, *o, true);
+    }
+    *filed = now;
+}
+
 /// The world's clock to the game's (held in a cutscene: `World::tick`), and every event due delivered.
 pub(crate) fn run_scripts(
     time: Res<Time>,
@@ -527,6 +550,8 @@ pub(crate) fn run_scripts(
     paragon_script::regenerate(&mut functions, time.delta_secs());
     // The threat decay and proximity term (0x00741AC0, from CCCreature::Update).
     paragon_script::decay_threat(&mut functions, time.delta_secs() * 1000.0);
+    // The update's own events: the roam check (0x006A2D30) and the heartbeat (0x006BE889).
+    paragon_script::raise_update_events(functions.world, time.delta_secs() * 1000.0);
     // The dead creatures' decay (decay.rs): the fade is `creature.decay.fade`; the end destroys the creature.
     paragon_script::decay_corpses(&mut functions, time.delta_secs());
     for line in functions.log.drain(..) {

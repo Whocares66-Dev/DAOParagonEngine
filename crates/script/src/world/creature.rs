@@ -37,8 +37,8 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     (160, 0, "weapons_unsheathed", 0),
     // The template's TreasureCategory, where the host gives it.
     (315, 0, "treasure_category", 0),
-    // Frozen as a statue; a ghost; what an item's usability test answered: kept, nothing reads
-    // them yet.
+    // Frozen as a statue (+0xC94: the update's statue block, creature_update.rs, is skipped); a ghost; what an item's
+    // usability test answered: kept, nothing reads the last two yet.
     (0, 642, "statue", 0),
     (0, 643, "ghost", 0),
     (0, 813, "can_use_item", 0),

@@ -1078,13 +1078,16 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let interval = m.pop_float()?;
                 if let Some(o) = self.world.get_mut(o) {
+                    // ForScript_InitHeartbeat (0x0069F440): the interval (+0xC98) and the accumulator (+0xC9C) = 0.
                     o.creature.heartbeat = Some(interval);
+                    o.creature.timers.heartbeat_s = 0.0;
                 }
             }
             343 => {
                 let o = m.pop_object()?;
                 if let Some(o) = self.world.get_mut(o) {
                     o.creature.heartbeat = None;
+                    o.creature.timers.heartbeat_s = 0.0;
                 }
             }
             _ => unreachable!("arity() lists only these"),

@@ -17,6 +17,7 @@ pub mod chanters;
 mod combat;
 mod commands;
 pub mod crafting;
+mod creature_update;
 mod effects;
 pub mod in_way;
 mod interface;
@@ -64,7 +65,7 @@ pub use combat::threat::decay_threat;
 pub use combat::{
     REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
 };
-pub use combat::{ability_open, hostile_to};
+pub use combat::{ability_open, hostile_to, set_conjuring};
 pub use commands::animation::{AnimationStep, PlayingAnimation};
 pub use commands::interact;
 pub use commands::queue::{queue_command_back, queue_command_front, queue_player_command};
@@ -75,6 +76,7 @@ pub use commands::{
     SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS, SUBACTION_PENDING, SUBACTION_SWING, SUBACTION_WAIT,
     SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, USE_ABILITY, USE_OBJECT, WAIT, mirror_facing,
 };
+pub use creature_update::{HEARTBEAT2, ROAM_DIST_EXCEEDED, raise_update_events};
 pub use effects::animation::{animation_priority, top_animation_effect, update_execute_effect};
 pub use effects::death::{SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, finish_death, play_death};
 pub use effects::projectiles::Projectile;

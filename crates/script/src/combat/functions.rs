@@ -3,7 +3,7 @@
 use super::body_bag::{body_bag, spawn_body_bag};
 use super::tactics::{LOAD_TACTICS_PRESET, Tactic};
 use super::threat::{threat_total, update_threat};
-use super::{HEALTH, INTS, MANA_STAMINA, OBJECTS, hostile_to};
+use super::{CONJURING, HEALTH, INTS, MANA_STAMINA, OBJECTS, hostile_to};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -132,6 +132,9 @@ impl Functions<'_> {
                 m.push(Value::Int(n as i32));
             }
             200 | 199 => {
+                // GetThreatEnemy (200) and GetThreatValueByIndex (199, 0x0065A0A0 -> 0x00740D10): an index out of range
+                // (unsigned, so a negative one too) reads the shared default entry 0x00C0CA74, {-1, 0.0, 0.0} in the
+                // exe's data: no object, 0.0 (DAOLib dev/script_commands/threatsystem.md).
                 let o = m.pop_object()?;
                 let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
                 let entry = self.creature_data(o).and_then(|c| c.threat.get(i)).copied();
@@ -249,7 +252,10 @@ impl Functions<'_> {
             169 => {
                 let o = m.pop_object()?;
                 let hostile_only = m.pop_int()? != 0;
-                let list = self.creature_data(o).map_or(Vec::new(), |c| c.perceived.clone());
+                // The exe's list is a `std::set` of ids (+0xC18, ForScript_GetPerceivedCreatureList 0x006B3330): ascending, as
+                // vanilla answers.
+                let mut list = self.creature_data(o).map_or(Vec::new(), |c| c.perceived.clone());
+                list.sort_unstable();
                 let found = list
                     .into_iter()
                     .filter(|&p| self.world.get(p).is_some())
@@ -388,9 +394,20 @@ impl Functions<'_> {
                 m.push(Value::Int(n as i32));
             }
             389 => {
-                // In no area of effect (none is made yet).
-                m.pop_object()?;
-                m.push(Value::Array(INTS, Vec::new()));
+                // GetAbilitiesDueToAOEs (0x006734B0, DAOLib dev/script_commands.csv): the creature's +0xBA8 list walked in
+                // order, the triggers skipped, each area of effect's ability (+0x4D4) pushed when it is not 0; an
+                // array. Empty for anything not a creature.
+                let o = m.pop_object()?;
+                let abilities: Vec<Value> = self
+                    .creature_data(o)
+                    .map(|c| c.regions.clone())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|r| self.world.get(r).and_then(|r| r.aoe.as_ref()).map(|a| a.ability))
+                    .filter(|&a| a != 0)
+                    .map(Value::Int)
+                    .collect();
+                m.push(Value::Array(INTS, abilities));
             }
             816 => {
                 // GetConditionedAbilities (0x006743A0 over `ScriptBackend::ForScript_GetConditionedAbilities`
@@ -411,9 +428,16 @@ impl Functions<'_> {
                 m.push(Value::Array(INTS, modes.into_iter().map(Value::Int).collect()));
             }
             731 => {
-                // Conjuring: no ability is used yet.
-                m.pop_object()?;
-                m.push(Value::Int(0));
+                // IsConjuring (ScriptCommand 0x00659CC0): 1 when ForScript_IsConjuring (0x0073C7B0) gives sub-action type 7,
+                // the current command's first, which is the conjure of an ability's use. The host files it on the creature
+                // (`CONJURING`) as its cast enters and leaves the conjure phase; rules_core's damage test of a caster asks it.
+                let o = m.pop_object()?;
+                let yes = self.creature_data(o).is_some()
+                    && self
+                        .world
+                        .get(o)
+                        .is_some_and(|c| c.state.get(CONJURING).is_some_and(|v| *v != 0));
+                m.push(Value::Int(yes.into()));
             }
             819 => {
                 // CanUseConditionedAbility (0x0066C1F0 over 0x0071C310, DAOLib

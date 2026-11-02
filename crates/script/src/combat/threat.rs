@@ -20,7 +20,7 @@ const PROXIMITY_BONUS: f32 = 100.0;
 
 /// The engine's per-frame threat update, 0x00741AC0 (called from 0x006AB620, from `CCCreature::Update` at
 /// 0x006BE7EE; DAOLib dev/script_commands/threatsystem.md, "The engine's per-frame update"): for a creature that is
-/// alive, is not a non-combatant (`Combatant`, +0xBD4, is 0; byte +0xC94, unread, taken as 0) and is in combat (state
+/// alive, is updated (`creature_update::updates_free`: in an AI level list, active, `Combatant` +0xBD4 and the statue byte +0xC94 both 0 (`SetCreatureIsStatue`)) and is in combat (state
 /// non-zero), each entry's stored threat becomes max(threat + ms * 0.001 * rate, 0) (entries at 0 stay), its
 /// proximity term becomes 100 * (60 - d) / 60 for the flat distance d to that enemy under 60 (0 otherwise, or if it
 /// is not a creature), and the table is sorted again by stored plus proximity, stably (see `sort_threat`).
@@ -28,13 +28,12 @@ pub fn decay_threat(f: &mut Functions<'_>, ms: f32) {
     let rows = f.property_rows();
     let world = &mut *f.world;
     for id in world.ids() {
-        if world.update_held(id) || world.creature_dead(id) {
+        if !crate::creature_update::updates_free(world, id) || world.creature_dead(id) {
             continue;
         }
         let Some(o) = world.get(id) else { continue };
         if o.kind != ObjectType::Creature
             || o.creature.threat.is_empty()
-            || o.state.get("combatant").copied().unwrap_or(0) != 0
             || o.state.get("combat_state").copied().unwrap_or(0) == 0
         {
             continue;
