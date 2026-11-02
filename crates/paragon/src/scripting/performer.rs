@@ -1760,9 +1760,12 @@ pub(super) fn step_animation(
 
 /// An ability's clip as the creature's own: core's lookup falls back to the creature's pause where its trees have
 /// no clip for an animation (the rat's and the stone golem's have no cast), and the engine plays nothing then. A
-/// clip of a cast row (`CASTS`) that is the pause itself is therefore none; any other row's is kept.
+/// clip of a cast row (`CASTS`) that is the pause itself is therefore none; any other row's is kept. So is an evade's
+/// (rows 181 and 176): the wolf's and the ogre's trees have none, a target without the row never evades (HasAnimation(181),
+/// 0x006AAE20 gate 2, DAOLib dev/ANIMATION.md "Evade / miss"), and its pause played as the evade cut its own swings short.
 pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<String> {
-    file.filter(|f| !CASTS.contains(&row) || Some(f.as_str()) != pause)
+    let own = !CASTS.contains(&row) && row != EVADE_V1 && row != EVADE_V2;
+    file.filter(|f| own || Some(f.as_str()) != pause)
 }
 
 /// #277: which walks run (`run_flag`, `runs`, `long_way`: the move update 0x007A9130 and 0x00A62E00).

@@ -18,6 +18,9 @@ use paragon_script::{
     TURN, USE_ABILITY, USE_OBJECT, WAIT,
 };
 
+/// anim_combat 100 `enter`, a non-humanoid's start of combat.
+const ENTER: i32 = 100;
+
 /// A creature in combat (its combat state set) stands and moves as its combat trees have it: their
 /// pause its idle, their run its move at the appearance's Game_CbtSpeed (the engine's combat
 /// movement, apr_base); out of combat its exploring pause and walk again. An idle creature takes up
@@ -90,6 +93,18 @@ pub(super) fn stance(
         } else if edge && (!humanoid || !unsheathed) {
             // Its leave (0x006ABBF0): a non-humanoid or a sheathed creature calls 0x006A7F30(0) at once.
             performer.stance_wanted = false;
+        }
+        // A non-humanoid entering combat with no command under way plays row 100 `enter` (0x006ABA40): a PlayAnimation put
+        // in front, static, with no add behaviour of its own (override -1), which holds it a clip's length before its first
+        // attack (the wolf's 0.75 s in vanilla). A humanoid's draw is the Sheathing below.
+        if edge && fighting && !humanoid && o.current.is_none() {
+            let enter = CommandData {
+                kind: PLAY_ANIMATION,
+                ints: vec![ENTER, 1, 0, 1],
+                is_static: true,
+                ..CommandData::default()
+            };
+            paragon_script::queue_command_front(&mut world.0, object.0, enter, -1);
         }
         // A humanoid leaving combat with WeaponsDrawn set does nothing (0x006ABBF0): its weapons and trees stay.
         let kept = edge && !fighting && humanoid && template_drawn;

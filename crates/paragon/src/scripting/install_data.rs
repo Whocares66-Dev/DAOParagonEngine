@@ -538,5 +538,10 @@ mod death_loot_tests {
             Some("c_rat.pause.ani")
         );
         assert_eq!(own_clip(cast, None, Some("p.ani")), None);
+        // An evade that is the pause (the wolf's) is none.
+        assert_eq!(
+            own_clip(181, Some("c_wolf.pause.ani".into()), Some("c_wolf.pause.ani")),
+            None
+        );
     }
 }
