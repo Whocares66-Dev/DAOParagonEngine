@@ -335,7 +335,31 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
     o.current_quickbar = c.current_quickbar;
     o.quickbar_locked = u8::from(c.quickbar_locked);
     o.auto_level_up = u8::from(c.auto_level_up);
-    o.morph_name = a.s(&c.appearance.morph_name);
+    let app = &c.appearance;
+    o.has_appearance_type = i32::from(app.kind.is_some());
+    o.appearance_type = app.kind.unwrap_or(0);
+    o.has_appearance_gender = i32::from(app.gender.is_some());
+    o.appearance_gender = app.gender.unwrap_or(0);
+    o.has_appearance_original = i32::from(app.original.is_some());
+    o.appearance_original = app.original.unwrap_or(0);
+    o.gore = app.gore;
+    o.decapitated = u8::from(app.decapitated);
+    (o.heraldry, o.heraldry_count) = a.v(app.heraldry.iter().map(|h| *h as u8).collect());
+    o.morph_name = a.s(&app.morph_name);
+    (o.class_ranks, o.class_rank_count) = a.v(c.class_ranks.iter().flat_map(|(c, r)| [*c, *r]).collect());
+    o.class_rank_count = c.class_ranks.len() as u32;
+    if let Some(p) = &c.portrait {
+        o.has_portrait = 1;
+        o.portrait = [
+            p.pitch,
+            p.yaw,
+            p.tint,
+            p.expression,
+            p.distance,
+            p.position_h,
+            p.position_v,
+        ];
+    }
     o.equipment_set = c.equipment_set;
     (o.equipment, o.equipment_count) = items(a, &c.equipment);
     (o.backpack, o.backpack_count) = items(a, &c.backpack);
@@ -746,13 +770,30 @@ impl Save {
     }
 }
 
+/// A save with nothing in it (core's `savegame::Blank`): the `original` of [`Save::write_original`] for a game that
+/// was not loaded from a save, with every scalar the engine writes for the caller to set.
+pub fn blank() -> Result<Vec<u8>> {
+    let raw = unsafe { sys::dl_save_blank() };
+    if raw.is_null() {
+        return Err(last_error());
+    }
+    let handle = Handle(raw);
+    let mut len = 0usize;
+    let p = unsafe { sys::dl_save_written_bytes(handle.0, &mut len) };
+    Ok(unsafe { std::slice::from_raw_parts(p, len) }.to_vec())
+}
+
 impl Meta {
-    /// The metadata of a save written: `original`'s (the base slot's `.das.met`) with this one's time played, level,
-    /// area and name set.
-    pub fn write(&self, original: &[u8]) -> Result<Vec<u8>> {
+    /// The metadata of a save written: `original`'s (the base slot's `.das.met`) with this one's fields set, or with no
+    /// original core's blank metadata (`SaveMeta::Blank`) with them set.
+    pub fn write(&self, original: Option<&[u8]>) -> Result<Vec<u8>> {
         let mut m: sys::dl_save_meta = zeroed();
         m.seconds_played = self.seconds_played;
         m.level = self.level;
+        m.character_class = self.class;
+        m.gender = self.gender;
+        m.race = self.race;
+        m.background = self.background;
         let put = |to: &mut [c_char], text: &str| {
             let n = text.len().min(to.len() - 1);
             for (d, s) in to.iter_mut().zip(text.as_bytes()[..n].iter()) {
@@ -761,6 +802,8 @@ impl Meta {
         };
         put(&mut m.area, &self.area);
         put(&mut m.name, &self.name);
+        put(&mut m.character, &self.character);
+        let original = original.unwrap_or_default();
         let raw = unsafe { sys::dl_save_meta_write(original.as_ptr(), original.len(), &m) };
         if raw.is_null() {
             return Err(last_error());

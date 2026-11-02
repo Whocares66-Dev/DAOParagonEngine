@@ -1847,7 +1847,11 @@ extern "C"
     void dl_save_written_counts(const dl_save_written *w, uint32_t *created, uint32_t *removed, uint32_t *renumbered,
                                 uint32_t *unwritten);
     void dl_save_written_free(dl_save_written *w);
-    // The metadata of a save written: the original's .das.met with the time played, level, area and name set.
+    // A save with nothing in it (core's savegame::Blank), as the bytes of a written save: to give dl_save_write as
+    // `original` for a game that was not loaded from a save. Null if core made none.
+    dl_save_written *dl_save_blank(void);
+    // The metadata of a save written: the original's .das.met, or with len 0 core's blank metadata (SaveMeta::Blank), with
+    // the time played, level, area, name, character, class, gender, race and background set.
     dl_save_written *dl_save_meta_write(const uint8_t *original, size_t len, const dl_save_meta *meta);
 
     // -- An area's colour grade, as its row of areadata.gda (Area Data) gives it, read by

@@ -31,6 +31,10 @@ target_link_libraries(daolib_shim PRIVATE DAOLib::core PhysXCharacterKinematic P
 target_include_directories(daolib_shim SYSTEM PRIVATE "${paragon_physx_SOURCE_DIR}/physx/include")
 target_compile_definitions(daolib_shim PRIVATE PX_PHYSX_STATIC_LIB DISABLE_CUDA_PHYSX)
 target_compile_definitions(daolib_shim PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+# The shim's one object holds the core's save model and its templates: past MSVC's default section limit.
+if(MSVC)
+    target_compile_options(daolib_shim PRIVATE /bigobj)
+endif()
 
 # Everything Rust links, in one folder: the shim, the core, and the core's
 # own dependency from vcpkg.

@@ -611,12 +611,13 @@ mod sys {
             unwritten: *mut u32,
         );
         pub fn dl_save_written_free(w: *mut dl_save_written);
+        pub fn dl_save_blank() -> *mut dl_save_written;
         pub fn dl_save_meta_write(original: *const u8, len: usize, meta: *const dl_save_meta) -> *mut dl_save_written;
     }
 }
 
 mod write;
-pub use write::Written;
+pub use write::{Written, blank};
 
 /// A list of the shim's: empty for none (a null pointer is not a slice).
 fn list<'a, T>(p: *const T, n: u32) -> &'a [T] {

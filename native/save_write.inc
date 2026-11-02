@@ -576,6 +576,8 @@ void BuildStats(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v)
                 Put(at->combatRegen, view.combat_regen, true);
         }
     };
+    // The hero and a pool member are a CPS1, with a quick bar.
+    s.hasQuickbar = c.kind != sv::Creature::Kind::Area;
     lay(s.stats, Span(v.stats, v.stat_count));
     lay(s.heroicStats, Span(v.heroic_stats, v.heroic_stat_count));
     lay(s.heroicPartyStats, Span(v.heroic_party_stats, v.heroic_party_stat_count));
@@ -658,7 +660,15 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
     if (make)
         c.eventScript = Wide(v.event_script);
     if (v.name && *v.name)
-        Put(c.nameText, Wide(v.name), false);
+    {
+        // The name is written with its reference (the talk-table string it replaces): the model's, else the hero's
+        // default_player template's name (215786, "Jaden") or none. [I] that character creation leaves the template's.
+        if (make && !c.nameStrref)
+            c.nameStrref = v.has_name_strref ? v.name_strref
+                           : c.kind == sv::Creature::Kind::Hero ? 215786u
+                                                                : sv::kNoStrref;
+        Put(c.nameText, Wide(v.name), make);
+    }
     Put(c.immortal, v.immortal, make);
     Put(c.plot, v.plot, make);
     Put(c.plotGiver, v.plot_giver, make);
@@ -685,6 +695,85 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
         Put(c.timeSinceDeath, v.time_since_death, true);
         Put(c.controllable, v.controllable, true);
         Put(c.poolName, Wide(v.pool_name), true);
+        // What the model holds that a creature of the file would already have: its look, ranks and portrait camera,
+        // and the values of a creature the engine made (the label is the kind's: APP1 the hero's, APL1 a pool
+        // member's, APC1 an area's).
+        sv::Appearance look;
+        look.label = c.kind == sv::Creature::Kind::Hero ? "APP1" : c.kind == sv::Creature::Kind::Pool ? "APL1" : "APC1";
+        if (v.has_appearance_type)
+            look.type = static_cast<uint16_t>(v.appearance_type);
+        if (v.has_appearance_gender)
+            look.gender = static_cast<uint8_t>(v.appearance_gender);
+        if (v.has_appearance_original)
+            look.originalType = static_cast<uint16_t>(v.appearance_original);
+        look.gore = v.gore;
+        look.decapitated = v.decapitated;
+        if (v.heraldry_count)
+            look.heraldryVariation = std::vector<std::uint8_t>(v.heraldry, v.heraldry + v.heraldry_count);
+        look.morphName = Wide(v.morph_name);
+        // The seven bytes a hero's armour variation is saved with (a real save's hero; the party's creatures have 0xFF
+        // after the first), where the model has none. [I]
+        if (!look.heraldryVariation && c.kind != sv::Creature::Kind::Area)
+            look.heraldryVariation = std::vector<std::uint8_t>{0, 0, 0, 0, 0, 0, 255};
+        if (!c.appearance)
+            c.appearance = std::move(look);
+        // What a creature the engine made holds that the model keeps no value of: the engine's fresh struct (every
+        // scalar not set is 0xFF in it, DAOLib dev/SAVE_WRITER.md), as the hero and pool members of a real save have
+        // them. [I] from one real save's hero.
+        if (!c.bodybagId)
+            c.bodybagId = 0xFFFFFFFFu;
+        if (c.kind != sv::Creature::Kind::Area)
+        {
+            Put(c.maxItems, -1, true);
+            Put(c.money, -1, true);
+            Put(c.canChangeEquipment, static_cast<uint8_t>(1), true);
+            Put(c.heartbeatInterval, 1.0f, true);
+        }
+        if (v.class_rank_count && !c.classRanks)
+        {
+            std::vector<sv::ClassRank> ranks;
+            for (uint32_t i = 0; i < v.class_rank_count; ++i)
+            {
+                sv::ClassRank r;
+                r.classId = static_cast<uint32_t>(v.class_ranks[i * 2]);
+                r.rank = static_cast<uint32_t>(v.class_ranks[i * 2 + 1]);
+                ranks.push_back(r);
+            }
+            c.classRanks = std::move(ranks);
+        }
+        if (v.has_name_strref)
+            Put(c.nameStrref, v.name_strref, true);
+        if (v.sound_set && *v.sound_set)
+            Put(c.playerSoundSet, Wide(v.sound_set), true);
+        Put(c.canLevelUp, static_cast<int8_t>(c.kind != sv::Creature::Kind::Area ? -1 : v.can_level_up), true);
+    }
+    if (make && c.kind == sv::Creature::Kind::Hero && !v.has_portrait)
+    {
+        // The default row of portraits.gda (DAOLib dev/GUI.md): the camera a hero not yet framed has. [I] that the engine
+        // saves the row's values for a new hero (a real save's hero has them).
+        sv::Portrait p;
+        p.pitch = -7.5f;
+        p.yaw = 23.5f;
+        p.tint = 1.0f;
+        p.expression = 0.0f;
+        p.distance = 0.675f;
+        p.positionH = 0.007f;
+        p.positionV = 0.038f;
+        c.portrait = p;
+    }
+    if (v.has_portrait)
+    {
+        sv::Portrait p;
+        if (c.portrait)
+            p = *c.portrait;
+        p.pitch = v.portrait[0];
+        p.yaw = v.portrait[1];
+        p.tint = v.portrait[2];
+        p.expression = v.portrait[3];
+        p.distance = v.portrait[4];
+        p.positionH = v.portrait[5];
+        p.positionV = v.portrait[6];
+        c.portrait = p;
     }
     if (c.stats && v.has_stats)
     {
@@ -1205,7 +1294,9 @@ extern "C"
         return Guard([&]() -> dl_save_written * {
             const auto bytes = Copied(original, len);
             auto read = sv::Read(bytes);
-            if (!read || !read->hero)
+            // A blank save has no hero: the model's is made.
+            const bool fresh = read && !read->hero && read->areas.empty();
+            if (!read || (!read->hero && !fresh))
             {
                 Fail("the original is not a saved game with a hero");
                 return nullptr;
@@ -1216,8 +1307,20 @@ extern "C"
             if (const auto dups = read->DuplicateIds(); !dups.empty())
                 ctx.notes.push_back("the original holds " + std::to_string(dups.size()) + " object ids more than once");
             auto &save = *read;
+            if (fresh)
+            {
+                // A save from core's Blank: what the engine's own fresh structs hold that the blank's do not (the
+                // campaign's module id and resource, the id pools as a save has them; the build is the blank's).
+                save.hero.emplace();
+                save.hero->kind = sv::Creature::Kind::Hero;
+                save.campaign.id = 1;
+                save.campaign.resource = L"single player";
+                save.idPools = {{1, 0x3FFFFFFFu}, {0, 0}, {2, 0x7FFFFFFFu}};
+            }
+            if (fresh)
+                save.party.id = ctx.Claim(top->party.id);
             PutCampaign(save.campaign, top->campaign);
-            PutCreature(ctx, *save.hero, top->hero, false);
+            PutCreature(ctx, *save.hero, top->hero, fresh);
             PutParty(ctx, save.party, top->party);
             save.timePlayedSeconds = top->seconds_played;
             save.state.worldDay = top->world_day;
@@ -1226,8 +1329,16 @@ extern "C"
             for (const auto &view : Span(areas, area_count))
             {
                 const std::wstring tag = Wide(view.tag);
-                const auto at = std::find_if(save.areas.begin(), save.areas.end(),
+                auto at = std::find_if(save.areas.begin(), save.areas.end(),
                                              [&](const auto &a) { return SameText(a.tag, tag); });
+                if (at == save.areas.end() && fresh)
+                {
+                    sv::Area made;
+                    made.tag = tag;
+                    made.id = ctx.Claim(view.id);
+                    save.areas.push_back(std::move(made));
+                    at = save.areas.end() - 1;
+                }
                 if (at == save.areas.end())
                 {
                     ctx.notes.push_back("area " + Utf8(tag) + " is not in the original: not written");
@@ -1294,22 +1405,43 @@ extern "C"
         delete w;
     }
 
+    // A save with nothing in it (core's savegame::Blank), to give dl_save_write as the original.
+    dl_save_written *dl_save_blank(void)
+    {
+        return Guard([&]() -> dl_save_written * {
+            auto out = std::make_unique<dl_save_written>();
+            out->bytes = core::savegame::Blank();
+            if (out->bytes.empty())
+            {
+                Fail("core made no blank save");
+                return nullptr;
+            }
+            return out.release();
+        });
+    }
+
     // The metadata of a save written: the original's .met with what the load screen shows set.
     dl_save_written *dl_save_meta_write(const uint8_t *original, size_t len, const dl_save_meta *meta)
     {
         return Guard([&]() -> dl_save_written * {
-            const auto bytes = Copied(original, len);
+            // No original: core's blank metadata, every field the load list shows set.
+            const auto bytes = len ? Copied(original, len) : core::SaveMeta::Blank();
             auto parsed = core::SaveMeta::Parse(bytes);
             if (!parsed)
             {
                 Fail("not a save's metadata");
                 return nullptr;
             }
-            // Only the four fields given change; the class, race, story and the rest ride along (core's Write).
+            // The story and the file's other fields ride along (core's Write).
             parsed->secondsPlayed = meta->seconds_played;
             parsed->level = meta->level;
             parsed->area = Wide(meta->area);
             parsed->name = Wide(meta->name);
+            parsed->character = Wide(meta->character);
+            parsed->characterClass = meta->character_class;
+            parsed->gender = meta->gender;
+            parsed->race = meta->race;
+            parsed->background = meta->background;
             auto written = core::SaveMeta::Write(bytes, *parsed);
             if (!written)
             {

@@ -10,6 +10,7 @@
 
 #![cfg_attr(not(feature = "remote"), allow(dead_code))]
 
+use bevy::ecs::world::World;
 use daolib_sys::save::{Meta, Save, SavedCreature, SavedItem, find_save};
 use std::path::{Path, PathBuf};
 
@@ -117,27 +118,46 @@ pub struct Made {
     pub written: daolib_sys::save::Written,
 }
 
-/// Writes `save` laid over the original `base` (`<character>/<slot>`) into a new slot folder of the same character.
-/// `slot` names it (a new name, never one that exists), else the next `Slot_<n>`; `name` is the save's own name that
-/// the load screen shows.
+/// Writes `save` as a saved game of the original into a new slot folder. With a `base` (`<character>/<slot>`) it is laid
+/// over that save's file and metadata, into the same character's saves; with none, over core's blank save and blank
+/// metadata (`savegame::Blank`, `SaveMeta::Blank`), into the saves of `meta.character` under the first characters folder
+/// (PARAGON_DOCUMENTS, else the profile). `slot` names the folder (a new name, never one that exists), else the next
+/// `Slot_<n>`; `name` is the save's own name that the load screen shows; `meta` is what the load list shows of it.
 pub fn write_slot(
     mut save: Save,
-    base: &str,
+    base: Option<&str>,
     slot: Option<&str>,
     name: &str,
     deactivating: &dyn Fn(u32) -> bool,
+    mut meta: Meta,
 ) -> Result<Made, String> {
-    let base_das = find_save(base).ok_or_else(|| format!("no save {base} in the profile"))?;
-    let base_folder = base_das.parent().ok_or("the base save has no folder")?;
-    let saves = base_folder.parent().ok_or("the base save has no character")?;
-    let character = saves
-        .parent()
-        .and_then(|c| c.file_name())
-        .map(|c| c.to_string_lossy().into_owned())
-        .ok_or("the base save has no character")?;
+    let (saves, base_das, character) = match base {
+        Some(base) => {
+            let das = find_save(base).ok_or_else(|| format!("no save {base} in the profile"))?;
+            let saves = das
+                .parent()
+                .and_then(|f| f.parent())
+                .ok_or("the base save has no character")?
+                .to_path_buf();
+            let character = saves
+                .parent()
+                .and_then(|c| c.file_name())
+                .map(|c| c.to_string_lossy().into_owned())
+                .ok_or("the base save has no character")?;
+            (saves, Some(das), character)
+        }
+        None => {
+            let characters = daolib_sys::save::characters_dirs()
+                .into_iter()
+                .next()
+                .ok_or("no characters folder to save into")?;
+            let character = remove_invalid_characters(&meta.character, "Hero");
+            (characters.join(&character).join("Saves"), None, character)
+        }
+    };
     let slot = match slot {
         Some(s) => s.to_owned(),
-        None => next_slot(saves),
+        None => next_slot(&saves),
     };
     if slot.is_empty() || !slot.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
         return Err(format!("{slot:?} is not a slot name: letters, digits, - and _"));
@@ -146,46 +166,62 @@ pub fn write_slot(
     if folder.exists() {
         return Err(format!("the slot {slot} exists: a write goes only to a new one"));
     }
-    let original = std::fs::read(&base_das).map_err(|e| format!("{}: {e}", base_das.display()))?;
+    let base_folder = base_das.as_ref().and_then(|d| d.parent());
+    let original = match &base_das {
+        Some(das) => std::fs::read(das).map_err(|e| format!("{}: {e}", das.display()))?,
+        None => daolib_sys::save::blank().map_err(|e| e.to_string())?,
+    };
     with_areas(&mut save);
     quirks(&mut save, deactivating);
     let written = save.write_original(&original).map_err(|e| e.to_string())?;
     // The metadata: the base's through core's SaveMeta::Write with the time played, the hero's level and the save's name
-    // set (the area name is the base's; the class, race and story ride along).
-    let met_path = std::fs::read_dir(base_folder)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .find(|p| p.to_string_lossy().to_ascii_lowercase().ends_with(".das.met"));
+    // set (the area name is the base's; the class, race and story ride along), or the blank's with all of it set.
+    let met_path = match base_folder {
+        Some(base_folder) => std::fs::read_dir(base_folder)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .find(|p| p.to_string_lossy().to_ascii_lowercase().ends_with(".das.met")),
+        None => None,
+    };
+    meta.seconds_played = save.seconds_played;
+    meta.name = name.to_owned();
+    if let Some(level) = hero_level(&save) {
+        meta.level = level;
+    }
     let met = match &met_path {
         Some(path) => {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut meta = Meta::parse(&bytes).map_err(|e| e.to_string())?;
-            meta.seconds_played = save.seconds_played;
-            meta.name = name.to_owned();
-            if let Some(level) = hero_level(&save) {
-                meta.level = level;
-            }
-            Some(meta.write(&bytes).map_err(|e| e.to_string())?)
+            let mut base_meta = Meta::parse(&bytes).map_err(|e| e.to_string())?;
+            base_meta.seconds_played = meta.seconds_played;
+            base_meta.name = meta.name.clone();
+            base_meta.level = meta.level;
+            base_meta.write(Some(&bytes)).map_err(|e| e.to_string())?
         }
-        None => None,
+        None => meta.write(None).map_err(|e| e.to_string())?,
     };
     // The folder is made new (create_dir fails if it appeared meanwhile), then the files.
+    std::fs::create_dir_all(&saves).map_err(|e| format!("{}: {e}", saves.display()))?;
     std::fs::create_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let das = folder.join(base_das.file_name().ok_or("the base save has no file name")?);
+    // The base's file name, else the save's name with what a file name cannot hold dropped.
+    let file: std::ffi::OsString = match &base_das {
+        Some(das) => das.file_name().ok_or("the base save has no file name")?.to_owned(),
+        None => format!("{}.das", remove_invalid_characters(name, "savegame")).into(),
+    };
+    let das = folder.join(&file);
     std::fs::write(&das, &written.bytes).map_err(|e| format!("{}: {e}", das.display()))?;
-    if let (Some(path), Some(met)) = (&met_path, met) {
-        let to = folder.join(path.file_name().ok_or("no file name")?);
-        std::fs::write(&to, met).map_err(|e| format!("{}: {e}", to.display()))?;
-    }
+    let to = folder.join(format!("{}.met", file.to_string_lossy()));
+    std::fs::write(&to, met).map_err(|e| format!("{}: {e}", to.display()))?;
     // The picture of the slot and the character's: the base's, which the load screen shows.
-    for e in std::fs::read_dir(base_folder)
-        .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok())
-    {
-        let file = e.file_name().to_string_lossy().to_ascii_lowercase();
-        if file == "screen.dds" || file.ends_with(".jpg") {
-            let _ = std::fs::copy(e.path(), folder.join(e.file_name()));
+    if let Some(base_folder) = base_folder {
+        for e in std::fs::read_dir(base_folder)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok())
+        {
+            let file = e.file_name().to_string_lossy().to_ascii_lowercase();
+            if file == "screen.dds" || file.ends_with(".jpg") {
+                let _ = std::fs::copy(e.path(), folder.join(e.file_name()));
+            }
         }
     }
     Ok(Made {
@@ -198,25 +234,69 @@ pub fn write_slot(
     })
 }
 
-/// The running game written as a save of the original over `base`.
+/// `ECString::RemoveInvalidCharacters` (0x004C3CF0) with the engine's two
+/// case-keeping calls (false, false, false): each character kept only if it is in `A-Za-z0-9` (set 0x00AF0300), so a
+/// space, a mark and anything not ASCII is dropped and the case stays. The engine names a save's file with it, `savegame`
+/// where nothing is left (`SaveGame::Write` 0x00646377), and a hero's folder, `Hero` (`SaveGame::MakeNewHeroFolderName`
+/// 0x00645B15).
+fn remove_invalid_characters(text: &str, fallback: &str) -> String {
+    let kept: String = text.chars().filter(char::is_ascii_alphanumeric).collect();
+    if kept.is_empty() { fallback.to_owned() } else { kept }
+}
+
+/// What the load list shows of the running game (the engine's `.das.met`, 0x00648110: the character, the area's name, the
+/// class by property 27, the level by 15, the race and gender of the hero, the background by 37; `ui/saves.rs`
+/// `write_meta` keeps the same for Paragon's own).
+fn meta_of(world: &World) -> Meta {
+    let script = world.resource::<crate::scripting::ScriptWorld>();
+    let w = &script.0;
+    let h = w.hero();
+    let character = w
+        .get(h)
+        .map(|o| o.strings.get("name").cloned().unwrap_or_else(|| o.tag.clone()))
+        .unwrap_or_default();
+    #[cfg(feature = "gui")]
+    let area = world
+        .get_resource::<crate::ui::gui::SharedTree>()
+        .map(|t| t.0.lock().unwrap().area.clone())
+        .unwrap_or_default();
+    #[cfg(not(feature = "gui"))]
+    let area = String::new();
+    Meta {
+        area,
+        character,
+        name: String::new(),
+        seconds_played: w.play_time() as i32,
+        level: paragon_script::property(w, h, 15, 1) as i32,
+        class: paragon_script::property(w, h, 27, 1) as i32,
+        gender: w.get(h).and_then(|o| o.state.get("gender").copied()).unwrap_or(0),
+        race: w.get(h).and_then(|o| o.state.get("race").copied()).unwrap_or(0),
+        background: paragon_script::property(w, h, 37, 1) as i32,
+    }
+}
+
+/// The running game written as a save of the original: over `base`, else (`base` none, and the game not loaded from a save
+/// of the original, or `blank`) over core's blank save.
 pub fn save_original(
-    world: &mut bevy::ecs::world::World,
+    world: &mut World,
     base: Option<&str>,
     slot: Option<&str>,
     name: &str,
+    blank: bool,
 ) -> Result<Made, String> {
     let (save, _) = crate::save::capture::capture_game(world)?;
     let base = match base {
-        Some(b) => b.to_owned(),
+        Some(b) => Some(b.to_owned()),
+        None if blank => None,
         None => world
             .get_resource::<crate::save::savegame::LoadedGame>()
             .map(|l| l.name.clone())
-            .filter(|n| !n.starts_with("paragon:") && !n.ends_with(".json"))
-            .ok_or("no base: a game that was not loaded from a save of the original needs a `base`")?,
+            .filter(|n| !n.starts_with("paragon:") && !n.ends_with(".json")),
     };
+    let meta = meta_of(world);
     let script = &world.resource::<crate::scripting::ScriptWorld>().0;
     let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
-    write_slot(save, &base, slot, name, &deactivating)
+    write_slot(save, base.as_deref(), slot, name, &deactivating, meta)
 }
 
 #[cfg(test)]
@@ -270,6 +350,50 @@ mod tests {
         let p = &save.areas[0].placeables;
         assert_eq!((p[0].tag.as_str(), p[0].active), ("", true));
         assert_eq!((p[1].tag.as_str(), p[1].active), ("door", false));
+    }
+
+    #[test]
+    fn names_keep_only_ascii_letters_and_digits() {
+        assert_eq!(remove_invalid_characters("Blank two", "savegame"), "Blanktwo");
+        assert_eq!(remove_invalid_characters("Lyna's save #3!", "savegame"), "Lynassave3");
+        assert_eq!(remove_invalid_characters("..", "savegame"), "savegame");
+        assert_eq!(remove_invalid_characters("", "Hero"), "Hero");
+    }
+
+    /// A save written over core's blank holds the hero, the party's id and an area as given, and reads back.
+    #[test]
+    fn a_save_over_the_blank_reads_back() {
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        save.hero = SavedCreature {
+            id: 4,
+            template: "default_player".into(),
+            tag: "player".into(),
+            name: Some("Lyna".into()),
+            active: true,
+            ..Default::default()
+        };
+        save.party.id = 3;
+        let area = SavedArea {
+            tag: "bhn100ar_castle_cousland".into(),
+            id: 9,
+            ..Default::default()
+        };
+        save.areas.push(area);
+        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let written = save.write_original(&blank).expect("written");
+        let back = Save::parse(&written.bytes).expect("reads");
+        assert_eq!(back.hero.template, "default_player");
+        assert_eq!(back.hero.name.as_deref(), Some("Lyna"));
+        assert_eq!(back.party.id, 3);
+        assert_eq!(back.area_tags, vec!["bhn100ar_castle_cousland".to_owned()]);
     }
 
     #[test]

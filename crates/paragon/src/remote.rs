@@ -290,7 +290,14 @@ fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if param(&params, "format").and_then(Value::as_str) == Some("original") {
         let base = param(&params, "base").and_then(Value::as_str);
         let slot = param(&params, "slot").and_then(Value::as_str);
-        let made = crate::save::savewrite::save_original(world, base, slot, &name).map_err(bad)?;
+        let made = crate::save::savewrite::save_original(
+            world,
+            base,
+            slot,
+            &name,
+            param(&params, "blank").and_then(Value::as_bool).unwrap_or(false),
+        )
+        .map_err(bad)?;
         let w = &made.written;
         return Ok(json!({
             "saved": name, "format": "original", "character": made.character, "slot": made.slot,

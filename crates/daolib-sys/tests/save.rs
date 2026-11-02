@@ -353,7 +353,7 @@ fn a_saves_metadata_is_written_over_its_file() {
     };
     let meta = Meta::parse(&bytes).expect("metadata");
     assert_eq!(
-        meta.write(&bytes).expect("written"),
+        meta.write(Some(&bytes)).expect("written"),
         bytes,
         "unchanged is byte for byte"
     );
@@ -361,7 +361,7 @@ fn a_saves_metadata_is_written_over_its_file() {
     changed.seconds_played += 3600;
     changed.level += 2;
     changed.name = "A longer name than the file had".into();
-    let out = changed.write(&bytes).expect("written");
+    let out = changed.write(Some(&bytes)).expect("written");
     let again = Meta::parse(&out).expect("reads");
     assert_eq!(
         (again.seconds_played, again.level, again.name.as_str()),
@@ -639,4 +639,23 @@ fn a_pins_activated_flag_is_kept_in_json() {
     old.as_object_mut().unwrap().remove("world_map_activated");
     let back: daolib_sys::save::SavedCampaign = serde_json::from_value(old).unwrap();
     assert_eq!(back.world_map_activated, None);
+}
+
+/// With no original, the metadata is written over core's blank one and every field the load list shows is set.
+#[test]
+fn blank_metadata_takes_every_field_it_is_given() {
+    let meta = Meta {
+        area: "Castle Cousland".into(),
+        character: "Lyna".into(),
+        name: "A save".into(),
+        seconds_played: 27,
+        level: 3,
+        class: 1,
+        gender: 2,
+        race: 3,
+        background: 5,
+    };
+    let out = meta.write(None).expect("written");
+    let again = Meta::parse(&out).expect("reads");
+    assert_eq!(again, meta);
 }
