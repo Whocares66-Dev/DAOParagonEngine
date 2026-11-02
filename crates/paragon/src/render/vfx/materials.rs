@@ -2,7 +2,7 @@
 //! a mesh emitter's), an effect model's mesh materials, the pictures they bind, and the fog the area gives them.
 
 use crate::render::material::{
-    DaoDistortion, DaoDistortionParams, DaoVfx, DaoVfxMesh, DaoVfxMeshParams, DaoVfxParams, VfxBlend, VfxMeshState,
+    DaoDistortion, DaoDistortionParams, DaoVfx, DaoVfxMesh, DaoVfxMeshParams, DaoVfxParams, 
 };
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectLibrary, EffectMesh, node_mesh_files};
@@ -143,12 +143,7 @@ impl EffectLibrary {
                 "vfx0_vt_addv.psh" => (true, true),
                 other => return Err(format!("{object}.mao: {semantic}'s {other} is not ported")),
             };
-            let lower = semantic.to_ascii_lowercase();
-            let blend = if lower.contains("addv") || lower.contains("alternatedecal") {
-                VfxBlend::Additive
-            } else {
-                VfxBlend::Alpha
-            };
+            let state = crate::render::material::pass_draw(definitions, &pass.state);
             // The material's own multiplier, or the effect's tint on a UseVariationTint node
             // (SetTint, 0x00546700, writes the parameter).
             let user_colour = tint.unwrap_or_else(|| {
@@ -180,7 +175,8 @@ impl EffectLibrary {
                     0.0,
                     if addv { 1.0 } else { 0.0 },
                     if volume { 1.0 } else { 0.0 },
-                    if volume { 1.0 } else { 0.0 },
+                    // Alpha tested above 0 (the VolTex families' states).
+                    if state.alpha_test.is_some() { 1.0 } else { 0.0 },
                 ),
                 ..default()
             };
@@ -189,7 +185,7 @@ impl EffectLibrary {
                 params,
                 decal,
                 volume: volume_decal,
-                blend,
+                state,
             })))
         })();
         let made = made.map_err(|e| warn!("{e}")).ok();
@@ -334,20 +330,11 @@ impl EffectLibrary {
                     .and_then(|v| v.trim().trim_end_matches(['f', 'F']).parse::<f32>().ok())
                     .unwrap_or(default)
             };
-            let lower = semantic.to_ascii_lowercase();
-            let (family, state) = match pixel.as_str() {
-                "vfxchunky0.psh" => (
-                    0.0,
-                    if lower.contains("addv") {
-                        VfxMeshState::Additive
-                    } else if lower.contains("blend") {
-                        VfxMeshState::Blend
-                    } else {
-                        VfxMeshState::Opaque
-                    },
-                ),
-                "reticle.psh" => (1.0, VfxMeshState::Reticle),
-                "reticletint.psh" => (2.0, VfxMeshState::Reticle),
+            let state = crate::render::material::pass_draw(definitions, &pass.state);
+            let family = match pixel.as_str() {
+                "vfxchunky0.psh" => 0.0,
+                "reticle.psh" => 1.0,
+                "reticletint.psh" => 2.0,
                 other => {
                     return Err(format!(
                         "{object}.mao: {semantic}'s {other} is not ported for an effect's mesh"
@@ -385,7 +372,8 @@ impl EffectLibrary {
                     family: Vec4::new(
                         number("mml_fInvertAlphaFresnel", 0.0),
                         family,
-                        if family > 0.5 { 1.0 } else { 0.0 },
+                        // Alpha tested above 0 (Reticle.sta).
+                        if state.alpha_test.is_some() { 1.0 } else { 0.0 },
                         0.0,
                     ),
                 },

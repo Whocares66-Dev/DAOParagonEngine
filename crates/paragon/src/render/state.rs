@@ -1,16 +1,23 @@
-//! A pass's render state (a `.sta`, DAOLib #295) as Bevy's pipeline and sampler settings.
+//! A pass's render state (a `.sta`, DAOLib #295) as Bevy's pipeline settings: [`Draw`] is the one hashable key every
+//! family's material holds (from `MaterialObject.state`) and [`apply`] the one place `specialize` sets it.
 //!
 //! The engine draws a pass under DefaultState.sta's values with the pass's named ones over them, restoring the defaults
 //! for what the next state does not name (`MaterialState` and its manager, 0x004F93B0 to 0x004FC2C0; `ApplyState`
 //! 0x004FBFF0 step 7), so a pass never inherits from the one before. Core reads that (`sta::Effective`; the shim gives
 //! it as [`RenderState`]); this maps the engine's own codes (`sta::DeviceValue`, 0x004F98B0, and `sta::SamplerValue`,
-//! 0x004F9F10) to what a Bevy material's `specialize` and sampler take. The anisotropy is never a material's: the engine
-//! refuses SAMP_MAXANISOTROPY from a file (0x004F9EB8), the options give it.
+//! 0x004F9F10) to wgpu's. The anisotropy is never a material's: the engine refuses SAMP_MAXANISOTROPY from a file
+//! (0x004F9EB8), the options give it.
+//!
+//! An alpha test is not a pipeline setting in wgpu: [`Draw::alpha_test`] reaches each shader's uniform instead.
 //!
 //! Sampler states are not here: the family states name them by `SamplerName` (3,339 of the install's 4,510 entries), which
 //! [`RenderState`] leaves out, and in Bevy a sampler belongs to the `Image`.
 
-use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction, Face};
+use bevy::prelude::AlphaMode;
+use bevy::render::render_resource::{
+    BlendComponent, BlendFactor, BlendOperation, BlendState, ColorWrites, CompareFunction, DepthBiasState, Face,
+    RenderPipelineDescriptor,
+};
 use daolib_sys::RenderState;
 
 // `sta::DeviceState`, the render states' order in the engine (0x004F93B0).
@@ -21,15 +28,54 @@ const DEST_BLEND: usize = 6;
 const CULL_MODE: usize = 7;
 const Z_FUNC: usize = 8;
 const ALPHA_BLEND_ENABLE: usize = 11;
+const ALPHA_TEST_ENABLE: usize = 4;
+const ALPHA_REF: usize = 9;
+const ALPHA_FUNC: usize = 10;
 const COLOR_WRITE_MASK: usize = 32;
+const SLOPE_SCALE_DEPTH_BIAS: usize = 35;
+const DEPTH_BIAS: usize = 46;
 const BLEND_OP: usize = 33;
 const SEPARATE_ALPHA_BLEND_ENABLE: usize = 47;
 const SRC_BLEND_ALPHA: usize = 48;
 const DEST_BLEND_ALPHA: usize = 49;
 const BLEND_OP_ALPHA: usize = 50;
 
-/// What a pass's state says to a pipeline.
-#[derive(Clone, Debug, PartialEq)]
+/// ALPHATESTENABLE's test: the pixel passes where its alpha, in 0 to 255, compares to the reference by the function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AlphaTest {
+    /// The engine's code of the function (`sta::DeviceValue`, 26 never to 33 always: CMP_GREATER is 30).
+    pub function: u32,
+    /// ALPHAREF, 0 to 255.
+    pub reference: u32,
+}
+
+impl AlphaTest {
+    /// The test as a shader's uniform reads it: x the function's code (26 to 33), y the reference over 255, z 1.
+    pub fn uniform(test: Option<Self>) -> bevy::math::Vec4 {
+        test.map_or(bevy::math::Vec4::ZERO, |t| {
+            bevy::math::Vec4::new(t.function as f32, t.reference as f32 / 255.0, 1.0, 0.0)
+        })
+    }
+
+    /// Whether a pixel of `alpha` (0 to 1, as 8 bits) passes: what the shaders do with the uniform.
+    #[cfg(test)]
+    pub fn passes(self, alpha: f32) -> bool {
+        let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+        match self.function {
+            26 => false,
+            27 => a < self.reference,
+            28 => a == self.reference,
+            29 => a <= self.reference,
+            30 => a > self.reference,
+            31 => a != self.reference,
+            32 => a >= self.reference,
+            _ => true,
+        }
+    }
+}
+
+/// What a pass's state says to a pipeline: the key a material's pipeline is specialised on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Draw {
     /// ZENABLE (1, or 2 for a W buffer, which Bevy has not): off, nothing is tested or written.
     pub depth_test: bool,
@@ -45,6 +91,70 @@ pub struct Draw {
     pub blend: Option<BlendState>,
     /// COLORWRITEMASK, the low four bits red, green, blue, alpha.
     pub color_write_mask: u32,
+    /// DEPTHBIAS, as the float's bits, and SLOPESCALEDEPTHBIAS: the same, both turned round for reverse-Z in [`apply`].
+    pub depth_bias: u32,
+    pub slope_bias: u32,
+    /// ALPHATESTENABLE with ALPHAFUNC and ALPHAREF.
+    pub alpha_test: Option<AlphaTest>,
+}
+
+impl Draw {
+    /// The state of a thing the camera fades through (a prop in the way, `material_fade.rs`): blended by its alpha and,
+    /// as Bevy's blended draws are, not written to the depth.
+    pub fn faded(self) -> Self {
+        let factor = BlendComponent {
+            src_factor: BlendFactor::SrcAlpha,
+            dst_factor: BlendFactor::OneMinusSrcAlpha,
+            operation: BlendOperation::Add,
+        };
+        Self {
+            blend: Some(BlendState {
+                color: factor,
+                alpha: factor,
+            }),
+            depth_write: false,
+            ..self
+        }
+    }
+
+    /// The `AlphaMode` Bevy chooses the render phase by: blended where the state blends, else opaque. A test is the
+    /// shader's, not an `AlphaMode::Mask`.
+    pub fn alpha_mode(&self) -> AlphaMode {
+        if self.blend.is_some() {
+            AlphaMode::Blend
+        } else {
+            AlphaMode::Opaque
+        }
+    }
+}
+
+/// Sets a specialised pipeline to a pass's state: the faces culled, the depth write, compare and bias, the blend and the
+/// colour write mask. Bevy's depth is reverse-Z, so the bias pushes the other way: the slope scale is negated, and the
+/// constant (INFERRED, #169: DEPTHBIAS is a fraction of the 24-bit range of Direct3D 9's buffer) likewise.
+pub fn apply(descriptor: &mut RenderPipelineDescriptor, draw: &Draw) {
+    descriptor.primitive.cull_mode = draw.cull;
+    if let Some(depth) = descriptor.depth_stencil.as_mut() {
+        depth.depth_write_enabled = Some(draw.depth_write && draw.depth_test);
+        depth.depth_compare = Some(if draw.depth_test {
+            draw.depth_compare
+        } else {
+            CompareFunction::Always
+        });
+        // A state with no bias leaves the pipeline's own (a shadow pass's, Bevy's).
+        if draw.depth_bias != 0 || draw.slope_bias != 0 {
+            depth.bias = DepthBiasState {
+                constant: (-f32::from_bits(draw.depth_bias) * 16_777_216.0) as i32,
+                slope_scale: -f32::from_bits(draw.slope_bias),
+                clamp: 0.0,
+            };
+        }
+    }
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        for target in fragment.targets.iter_mut().flatten() {
+            target.blend = draw.blend;
+            target.write_mask = ColorWrites::from_bits_truncate(draw.color_write_mask);
+        }
+    }
 }
 
 fn blend_factor(code: u32) -> BlendFactor {
@@ -119,6 +229,12 @@ pub fn draw(state: &RenderState) -> Draw {
         },
         blend: (get(ALPHA_BLEND_ENABLE).unwrap_or(0) != 0).then_some(BlendState { color: colour, alpha }),
         color_write_mask: get(COLOR_WRITE_MASK).unwrap_or(15) & 15,
+        depth_bias: get(DEPTH_BIAS).unwrap_or(0),
+        slope_bias: get(SLOPE_SCALE_DEPTH_BIAS).unwrap_or(0),
+        alpha_test: (get(ALPHA_TEST_ENABLE).unwrap_or(0) != 0).then(|| AlphaTest {
+            function: get(ALPHA_FUNC).unwrap_or(33),
+            reference: get(ALPHA_REF).unwrap_or(0) & 255,
+        }),
     }
 }
 
@@ -209,6 +325,25 @@ mod tests {
                 CompareFunction::Always
             )
         );
+    }
+
+    /// ALPHATESTENABLE, ALPHAFUNC and ALPHAREF: Static1_Punch's state tests GREATER than 127; a pixel passes by the function.
+    #[test]
+    fn the_alpha_test_is_read_and_compares() {
+        let d = draw(&state(&[(ALPHA_TEST_ENABLE, 1), (ALPHA_FUNC, 30), (ALPHA_REF, 127)]));
+        let test = d.alpha_test.expect("tested");
+        assert!(test.passes(128.0 / 255.0) && !test.passes(127.0 / 255.0));
+        assert!(draw(&state(&[(ALPHA_FUNC, 30)])).alpha_test.is_none());
+        let at_least = AlphaTest { function: 32, reference: 8 };
+        assert!(at_least.passes(8.0 / 255.0) && !at_least.passes(7.0 / 255.0));
+        assert_eq!(AlphaTest::uniform(None), bevy::math::Vec4::ZERO);
+    }
+
+    /// The phase follows the blend.
+    #[test]
+    fn the_alpha_mode_follows_the_blend() {
+        assert!(matches!(draw(&state(&[(ALPHA_BLEND_ENABLE, 1)])).alpha_mode(), AlphaMode::Blend));
+        assert!(matches!(draw(&state(&[])).alpha_mode(), AlphaMode::Opaque));
     }
 
     /// CULL_CW removes Bevy's back faces and CULL_CCW its front faces.

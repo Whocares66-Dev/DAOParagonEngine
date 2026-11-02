@@ -91,12 +91,12 @@ impl FadeAssets<'_> {
     fn write(&mut self, materials: &PathMaterials, original: &PathMaterials, alpha: f32) {
         match (&materials.vanilla, &original.vanilla) {
             (Vanilla::Static(h), Vanilla::Static(o)) => {
-                let Some((opacity, mode)) = self.statics.get(o).map(|m| (m.params.misc.x, m.alpha_mode)) else {
+                let Some((opacity, state)) = self.statics.get(o).map(|m| (m.params.misc.x, m.state)) else {
                     return;
                 };
                 if let Some(mut m) = self.statics.get_mut(h) {
                     m.params.misc.x = opacity * alpha;
-                    m.alpha_mode = if alpha < 1.0 { AlphaMode::Blend } else { mode };
+                    m.state = if alpha < 1.0 { state.faded() } else { state };
                 }
             }
             (Vanilla::Character(h), Vanilla::Character(o)) => {

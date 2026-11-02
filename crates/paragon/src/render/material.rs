@@ -8,8 +8,22 @@ use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
+use crate::render::state::Draw;
 
 pub struct DaoMaterialPlugin;
+
+/// Gives a material its pass's render state as the key its pipeline is specialised on (`state::Draw`, from
+/// `MaterialObject.state`): the material holds `state` and has `#[bind_group_data(Draw)]`; its `specialize` calls
+/// `state::apply` and its `alpha_mode` is the state's.
+macro_rules! draw_state {
+    ($material:ty) => {
+        impl From<&$material> for crate::render::state::Draw {
+            fn from(material: &$material) -> Self {
+                material.state
+            }
+        }
+    };
+}
 
 /// The game draws in the groups of `dadefaultsub.sub.xml` (packages/core/data/subqueuefiles.erf; core's SubmissionProgram,
 /// DAOLib #293; dev/EFFECTS.md, "The draw order"), in the order the file lists them: among them the sky dome (`SkyDome`,
@@ -255,6 +269,9 @@ pub struct DaoStaticParams {
     /// The dynamic light (g_vLightParams[9] and [11], with g_bShaderControlBooleans[0]): an
     /// effect's light (vfx.rs), its place and reach in Bevy's space, its colour, w 1 where given.
     pub dynamic_light: [Vec4; 2],
+    /// The pass state's alpha test (`state::AlphaTest::uniform`): x the function's code, y the reference over 255, z 1
+    /// where there is one.
+    pub alpha_test: Vec4,
 }
 
 /// Which of the game's static shaders a [`DaoStatic`] is.
@@ -298,13 +315,6 @@ impl StaticVariant {
         }
     }
 
-    pub fn alpha_mode(self) -> AlphaMode {
-        match self {
-            Self::Opaque | Self::Black | Self::Prop | Self::Relief | Self::Static3 => AlphaMode::Opaque,
-            Self::Alpha | Self::PropAlpha => AlphaMode::Blend,
-            Self::Punch | Self::PropPunch => AlphaMode::Mask(0.3),
-        }
-    }
 }
 
 impl Default for DaoStaticParams {
@@ -326,6 +336,7 @@ impl Default for DaoStaticParams {
             fog_colour: Vec4::ZERO,
             fog: Vec4::ZERO,
             dynamic_light: [Vec4::ZERO; 2],
+            alpha_test: Vec4::ZERO,
         }
     }
 }
@@ -344,8 +355,10 @@ impl DaoStaticParams {
 
 /// static.mat's "Default" semantic, Static1.vsh and Static1.psh, and the variants of it
 /// ([`StaticVariant`]). Every texture is bound as stored
-/// (not sRGB): the shader works in the game's gamma space.
+/// (not sRGB): the shader works in the game's gamma space. Drawn under its pass's render state (`state`): the blend and
+/// the depth write are the state's, its alpha test the shader's (`params.alpha_test`).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(Draw)]
 pub struct DaoStatic {
     #[uniform(0)]
     pub params: DaoStaticParams,
@@ -372,11 +385,14 @@ pub struct DaoStatic {
     #[texture(13)]
     #[sampler(14)]
     pub relief_map: Handle<Image>,
-    pub alpha_mode: AlphaMode,
+    /// Its pass's render state (`render::state::draw`).
+    pub state: Draw,
     /// The level's lamps (indices into `LevelLights`' lamps) that feed the light registers in order, when any of them
     /// flickers (render/lamp_flicker.rs scales their colours); empty for a mesh lit by steady lamps alone.
     pub fed_by: Vec<usize>,
 }
+
+draw_state!(DaoStatic);
 
 impl Material for DaoStatic {
     fn fragment_shader() -> ShaderRef {
@@ -384,7 +400,17 @@ impl Material for DaoStatic {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        self.alpha_mode
+        self.state.alpha_mode()
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        crate::render::state::apply(descriptor, &key.bind_group_data);
+        Ok(())
     }
 }
 
@@ -410,6 +436,7 @@ pub struct DaoTerrainParams {
 /// Terrain.mat's "HighLod" semantic, Terrain1.vsh and Terrain1.psh: a terrain tile's ground,
 /// painted from the level's palette by its masks. Every texture is bound as stored (not sRGB).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(Draw)]
 pub struct DaoTerrain {
     #[uniform(0)]
     pub params: DaoTerrainParams,
@@ -435,11 +462,29 @@ pub struct DaoTerrain {
     #[texture(13, dimension = "cube")]
     #[sampler(14)]
     pub reflection: Handle<Image>,
+    /// Its pass's render state (`render::state::draw`).
+    pub state: Draw,
 }
+
+draw_state!(DaoTerrain);
 
 impl Material for DaoTerrain {
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon/render/shaders/dao_terrain.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.state.alpha_mode()
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        crate::render::state::apply(descriptor, &key.bind_group_data);
+        Ok(())
     }
 }
 
@@ -458,6 +503,7 @@ pub struct DaoVistaParams {
 /// Vista.mat's "Default" semantic, Vista3.vsh and Vista3.psh: the distant scenery, a picture of far country. Every
 /// texture is bound as stored (not sRGB).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(Draw)]
 pub struct DaoVista {
     #[uniform(0)]
     pub params: DaoVistaParams,
@@ -469,11 +515,29 @@ pub struct DaoVista {
     #[texture(3)]
     #[sampler(4)]
     pub lightmap: Handle<Image>,
+    /// Its pass's render state (`render::state::draw`).
+    pub state: Draw,
 }
+
+draw_state!(DaoVista);
 
 impl Material for DaoVista {
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon/render/shaders/dao_vista.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.state.alpha_mode()
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        crate::render::state::apply(descriptor, &key.bind_group_data);
+        Ok(())
     }
 }
 
@@ -566,32 +630,38 @@ pub fn sky_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sun: Vec3) -> DaoSky
 
 /// Sky.mat's "Sky" semantic, Sky.vsh and Sky.psh: a level's sky dome.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(Draw)]
 pub struct DaoSky {
     #[uniform(0)]
     pub params: DaoSkyParams,
     #[texture(1)]
     #[sampler(2)]
     pub disc: Handle<Image>,
+    /// Its pass's render state (`render::state::draw`).
+    pub state: Draw,
 }
+
+draw_state!(DaoSky);
 
 impl Material for DaoSky {
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon/render/shaders/dao_sky.wesl".into()
     }
-
     /// Sky.sta: no culling (the dome is seen from inside), depth tested and not written.
+    fn alpha_mode(&self) -> AlphaMode {
+        self.state.alpha_mode()
+    }
+
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
         _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-        _key: bevy::pbr::MaterialPipelineKey<Self>,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        descriptor.primitive.cull_mode = None;
-        if let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.depth_write_enabled = Some(false);
-        }
+        crate::render::state::apply(descriptor, &key.bind_group_data);
         Ok(())
     }
+
 }
 
 /// The uniform block of [`DaoClouds`], laid out as `shaders/dao_clouds.wesl`'s `DaoClouds`.
@@ -632,7 +702,7 @@ pub fn clouds_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sky: DaoSkyParams
 /// Clouds.mat's "Clouds" semantic, Clouds.vsh and Clouds.psh: the clouds of a level's sky dome,
 /// blended over the sky. Drawn under its pass's render state (Clouds.sta, `render/state.rs`).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(DaoCloudsKey)]
+#[bind_group_data(Draw)]
 pub struct DaoClouds {
     #[uniform(0)]
     pub params: DaoCloudsParams,
@@ -654,29 +724,7 @@ pub struct DaoClouds {
     pub state: crate::render::state::Draw,
 }
 
-/// The pipeline [`DaoClouds`] is drawn with: the parts of its state a pipeline has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct DaoCloudsKey {
-    blend: Option<bevy::render::render_resource::BlendState>,
-    depth_write: bool,
-    depth_compare: bevy::render::render_resource::CompareFunction,
-    cull: Option<bevy::render::render_resource::Face>,
-}
-
-impl From<&DaoClouds> for DaoCloudsKey {
-    fn from(material: &DaoClouds) -> Self {
-        Self {
-            blend: material.state.blend,
-            depth_write: material.state.depth_write && material.state.depth_test,
-            depth_compare: if material.state.depth_test {
-                material.state.depth_compare
-            } else {
-                bevy::render::render_resource::CompareFunction::Always
-            },
-            cull: material.state.cull,
-        }
-    }
-}
+draw_state!(DaoClouds);
 
 impl Material for DaoClouds {
     fn fragment_shader() -> ShaderRef {
@@ -685,7 +733,7 @@ impl Material for DaoClouds {
 
     /// Clouds.sta: SRCALPHA, INVSRCALPHA.
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
+        self.state.alpha_mode()
     }
 
     /// The dome's draws are the `SkyDome` group's, before every other blended one ([`order_bias`]).
@@ -704,17 +752,7 @@ impl Material for DaoClouds {
         _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         key: bevy::pbr::MaterialPipelineKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        let state = key.bind_group_data;
-        descriptor.primitive.cull_mode = state.cull;
-        if let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.depth_write_enabled = Some(state.depth_write);
-            depth.depth_compare = Some(state.depth_compare);
-        }
-        if let Some(fragment) = descriptor.fragment.as_mut() {
-            for target in fragment.targets.iter_mut().flatten() {
-                target.blend = state.blend;
-            }
-        }
+        crate::render::state::apply(descriptor, &key.bind_group_data);
         Ok(())
     }
 }
@@ -743,8 +781,9 @@ pub struct DaoWaterParams {
 }
 
 /// Water.mat's "Default" and "NoSpec" semantics: Water0.vsh with Water0.psh or Water0NoSpec.psh
-/// (`shaders/dao_water.wesl`), blended over what is behind.
+/// (`shaders/dao_water.wesl`), blended over what is behind. Drawn under Water.sta: not culled, depth written, a slope bias.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(Draw)]
 pub struct DaoWater {
     #[uniform(0)]
     pub params: DaoWaterParams,
@@ -757,7 +796,11 @@ pub struct DaoWater {
     pub reflection: Handle<Image>,
     /// Its draw group's bias ([`order_bias`]).
     pub order: f32,
+    /// Its pass's render state (`render::state::draw`).
+    pub state: crate::render::state::Draw,
 }
+
+draw_state!(DaoWater);
 
 impl Material for DaoWater {
     fn fragment_shader() -> ShaderRef {
@@ -765,7 +808,17 @@ impl Material for DaoWater {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
+        self.state.alpha_mode()
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        crate::render::state::apply(descriptor, &key.bind_group_data);
+        Ok(())
     }
 
     /// `WaterPlanes`, before the transparent geometry and the emitters ([`order_bias`]).
@@ -800,6 +853,7 @@ pub struct DaoFlowingWaterParams {
 /// Water.mat's "FlowingWater" semantic: WaterFlowing0.vsh with WaterFlowing0.psh
 /// (`shaders/dao_flowing_water.wesl`), blended over what is behind. Its distortion pass is not here.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(Draw)]
 pub struct DaoFlowingWater {
     #[uniform(0)]
     pub params: DaoFlowingWaterParams,
@@ -820,7 +874,11 @@ pub struct DaoFlowingWater {
     pub water_mask: Handle<Image>,
     /// Its draw group's bias ([`order_bias`]).
     pub order: f32,
+    /// Its pass's render state (`render::state::draw`).
+    pub state: Draw,
 }
+
+draw_state!(DaoFlowingWater);
 
 impl Material for DaoFlowingWater {
     fn fragment_shader() -> ShaderRef {
@@ -828,7 +886,17 @@ impl Material for DaoFlowingWater {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
+        self.state.alpha_mode()
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        crate::render::state::apply(descriptor, &key.bind_group_data);
+        Ok(())
     }
 
     /// `WaterPlanes` or, with the distortion class, `DistortionDiffuse_Water`: either way before the transparent geometry
@@ -855,6 +923,7 @@ pub struct DaoLavaParams {
 
 /// Lava.mat's "Opaque" semantic: Lava0.vsh with Lava0.psh (`shaders/dao_lava.wesl`), opaque and unlit.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(Draw)]
 pub struct DaoLava {
     #[uniform(0)]
     pub params: DaoLavaParams,
@@ -866,11 +935,29 @@ pub struct DaoLava {
     #[texture(3)]
     #[sampler(4)]
     pub noise: Handle<Image>,
+    /// Its pass's render state (`render::state::draw`).
+    pub state: Draw,
 }
+
+draw_state!(DaoLava);
 
 impl Material for DaoLava {
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon/render/shaders/dao_lava.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.state.alpha_mode()
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        crate::render::state::apply(descriptor, &key.bind_group_data);
+        Ok(())
     }
 }
 
@@ -1223,21 +1310,26 @@ impl Default for DaoVfxParams {
     }
 }
 
-/// How a VFX.mat family blends (lib-agent-2's table of its semantics, DAOLib's dev/EFFECTS.md).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum VfxBlend {
-    /// Blend, ContactSheetBlend, Blend_Atm: SRCALPHA, INVSRCALPHA.
-    Alpha,
-    /// Addv, ContactSheetAddv, and the alternate decal's both: SRCALPHA, ONE.
-    Additive,
+/// The draw state of a pass by its state file's name ("Clouds.sta"): the file over DefaultState.sta mapped (`state::draw`),
+/// or Direct3D's defaults where the install has no such file.
+pub fn pass_draw(definitions: &daolib_sys::Materials, file: &str) -> Draw {
+    definitions.state(file).map_or_else(
+        || {
+            crate::render::state::draw(&daolib_sys::RenderState {
+                device: [None; daolib_sys::STATE_COUNT],
+                samplers: [[None; daolib_sys::SAMPLER_STATE_COUNT]; daolib_sys::SAMPLER_STAGES],
+            })
+        },
+        |state| crate::render::state::draw(&state),
+    )
 }
 
 /// VFX.mat's sprite families (`shaders/dao_vfx.wesl` says which shaders): a particle emitter's
-/// quads, built each frame in the level's space, drawn with no culling, depth tested and not
-/// written (the families' render states), sorted with the transparent geometry. One for both
-/// render paths: the game's effects are their own light.
+/// quads, built each frame in the level's space, drawn under their pass's render state (the families' states: no
+/// culling, depth tested and not written, SRCALPHA over INVSRCALPHA or ONE), sorted with the transparent geometry. One
+/// for both render paths: the game's effects are their own light.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(DaoVfxKey)]
+#[bind_group_data(Draw)]
 pub struct DaoVfx {
     #[uniform(0)]
     pub params: DaoVfxParams,
@@ -1249,23 +1341,11 @@ pub struct DaoVfx {
     #[texture(3, dimension = "3d")]
     #[sampler(4)]
     pub volume: Handle<Image>,
-    pub blend: VfxBlend,
+    /// Its pass's render state (`pass_draw`).
+    pub state: Draw,
 }
 
-/// The pipeline [`DaoVfx`] is drawn with: its blend.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct DaoVfxKey {
-    additive: bool,
-}
-
-impl From<&DaoVfx> for DaoVfxKey {
-    fn from(material: &DaoVfx) -> Self {
-        Self {
-            additive: material.blend == VfxBlend::Additive,
-        }
-    }
-}
+draw_state!(DaoVfx);
 
 impl Material for DaoVfx {
     fn vertex_shader() -> ShaderRef {
@@ -1277,7 +1357,7 @@ impl Material for DaoVfx {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        AlphaMode::Blend
+        self.state.alpha_mode()
     }
 
     /// No prepass nor shadow: a particle writes no depth and casts no shadow (the families'
@@ -1290,15 +1370,14 @@ impl Material for DaoVfx {
         false
     }
 
-    /// The particle's vertex (place, uv, frame, colour), the family's blend as the game sets it
-    /// (the shader's colour is not premultiplied), no culling, and no depth written.
+    /// The particle's vertex (place, uv, frame, colour), and the pass's state (the shader's colour is not
+    /// premultiplied).
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
         layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         key: bevy::pbr::MaterialPipelineKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
         let vertex_layout = layout.0.get_layout(&[
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
             Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
@@ -1306,27 +1385,7 @@ impl Material for DaoVfx {
             Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
         ])?;
         descriptor.vertex.buffers = vec![vertex_layout];
-        descriptor.primitive.cull_mode = None;
-        if let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.depth_write_enabled = Some(false);
-        }
-        let colour = BlendComponent {
-            src_factor: BlendFactor::SrcAlpha,
-            dst_factor: if key.bind_group_data.additive {
-                BlendFactor::One
-            } else {
-                BlendFactor::OneMinusSrcAlpha
-            },
-            operation: BlendOperation::Add,
-        };
-        if let Some(fragment) = descriptor.fragment.as_mut() {
-            for target in fragment.targets.iter_mut().flatten() {
-                target.blend = Some(BlendState {
-                    color: colour,
-                    alpha: colour,
-                });
-            }
-        }
+        crate::render::state::apply(descriptor, &key.bind_group_data);
         Ok(())
     }
 }
@@ -1348,48 +1407,24 @@ pub struct DaoVfxMeshParams {
     pub family: Vec4,
 }
 
-/// How a [`DaoVfxMesh`] is blended and depth tested, by its semantic's state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum VfxMeshState {
-    /// VFX.mat's Chunky: opaque, depth written.
-    Opaque,
-    /// ChunkyBlend: SRCALPHA, INVSRCALPHA, depth tested, not written.
-    Blend,
-    /// ChunkyAddv: SRCALPHA, ONE.
-    Additive,
-    /// GeneralGui.mat's Reticle.sta: SRCALPHA, INVSRCALPHA with no depth test (ZENABLE false), as the game's capture
-    /// of the selection rings' draws shows it (Eluvian's frame_capture: ZENABLE 0, ALPHATESTENABLE 1, ALPHAREF 0).
-    Reticle,
-}
-
 /// An effect model's mesh node (`mshh`) drawn by its material's family: VFX.mat's Chunky semantics (VFXChunky0.vsh
 /// and VFXChunky0.psh) or GeneralGui.mat's (Reticle.vsh with Reticle.psh or ReticleTint.psh, the selection rings).
-/// `shaders/dao_vfx_mesh.wesl` names the listings. Not culled (the states' CULL_CW is not matched yet).
+/// `shaders/dao_vfx_mesh.wesl` names the listings. Drawn under its pass's render state (Chunky.sta, ChunkyBlend.sta,
+/// ChunkyAddv.sta; GeneralGui.mat's Reticle.sta with no depth test and CULL_CW, as the game's capture of the selection
+/// rings' draws shows it: ZENABLE 0, ALPHATESTENABLE 1, ALPHAREF 0).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(DaoVfxMeshKey)]
+#[bind_group_data(Draw)]
 pub struct DaoVfxMesh {
     #[uniform(0)]
     pub params: DaoVfxMeshParams,
     #[texture(1)]
     #[sampler(2)]
     pub decal: Handle<Image>,
-    pub state: VfxMeshState,
+    /// Its pass's render state (`pass_draw`).
+    pub state: Draw,
 }
 
-/// The pipeline [`DaoVfxMesh`] is drawn with: its state.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct DaoVfxMeshKey {
-    state: u8,
-}
-
-impl From<&DaoVfxMesh> for DaoVfxMeshKey {
-    fn from(material: &DaoVfxMesh) -> Self {
-        Self {
-            state: material.state as u8,
-        }
-    }
-}
+draw_state!(DaoVfxMesh);
 
 impl Material for DaoVfxMesh {
     fn vertex_shader() -> ShaderRef {
@@ -1401,10 +1436,7 @@ impl Material for DaoVfxMesh {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        match self.state {
-            VfxMeshState::Opaque => AlphaMode::Opaque,
-            _ => AlphaMode::Blend,
-        }
+        self.state.alpha_mode()
     }
 
     fn enable_prepass() -> bool {
@@ -1415,48 +1447,20 @@ impl Material for DaoVfxMesh {
         false
     }
 
-    /// The mesh's place, normal and uv; the state's blend and depth as the game sets them.
+    /// The mesh's place, normal and uv; the pass's state.
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
         layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         key: bevy::pbr::MaterialPipelineKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction};
         let vertex_layout = layout.0.get_layout(&[
             Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
             Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
             Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
         ])?;
         descriptor.vertex.buffers = vec![vertex_layout];
-        descriptor.primitive.cull_mode = None;
-        let state = key.bind_group_data.state;
-        let opaque = state == VfxMeshState::Opaque as u8;
-        if let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.depth_write_enabled = Some(opaque);
-            if state == VfxMeshState::Reticle as u8 {
-                depth.depth_compare = Some(CompareFunction::Always);
-            }
-        }
-        if !opaque {
-            let colour = BlendComponent {
-                src_factor: BlendFactor::SrcAlpha,
-                dst_factor: if state == VfxMeshState::Additive as u8 {
-                    BlendFactor::One
-                } else {
-                    BlendFactor::OneMinusSrcAlpha
-                },
-                operation: BlendOperation::Add,
-            };
-            if let Some(fragment) = descriptor.fragment.as_mut() {
-                for target in fragment.targets.iter_mut().flatten() {
-                    target.blend = Some(BlendState {
-                        color: colour,
-                        alpha: colour,
-                    });
-                }
-            }
-        }
+        crate::render::state::apply(descriptor, &key.bind_group_data);
         Ok(())
     }
 }

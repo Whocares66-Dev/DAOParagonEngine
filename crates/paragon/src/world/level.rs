@@ -293,6 +293,8 @@ struct MaterialObject {
     /// Whether its definition's second pass is DistortionGeom.vsh with DistortionGeom.psh (DistortionMaskDiffuse.mat's
     /// Prop and Static semantics: "Pass 1", DistortionMask.sta), drawn over the first (see [`Loader::distortion_over`]).
     distortion_pass: bool,
+    /// Its pass's render state (`render::state::draw`): the pipeline settings and the alpha test.
+    draw: crate::render::state::Draw,
     /// Whether the engine draws it: its definition has a semantic and a valid technique for it
     /// (`SelectTechnique`, DAOLib #298). One with none draws nothing.
     drawn: bool,
@@ -331,16 +333,10 @@ impl MaterialObject {
         StaticVariant::of(&self.pixel_shader)
     }
 
-    /// Whether its shader tests alpha or blends: by its definition's or pixel shader's name, or
-    /// its render state's (a punch-through state, "...Pnch.sta", tests alpha: the lashes' strip,
-    /// drawn opaque, was a dark band about the eyes).
+    /// Whether its pass's state tests alpha or blends (a punch-through state, "...Pnch.sta", tests alpha: the lashes'
+    /// strip, drawn opaque, was a dark band about the eyes).
     fn is_cut_out(&self) -> bool {
-        self.definition.contains("alpha")
-            || self.pixel_shader.contains("alpha")
-            || self.pixel_shader.contains("punch")
-            || self.state.contains("pnch")
-            || self.state.contains("punch")
-            || self.state.contains("alpha")
+        self.draw.alpha_test.is_some() || self.draw.blend.is_some()
     }
 }
 
@@ -1101,6 +1097,7 @@ impl Loader<'_> {
                     pass.as_ref().map_or(&[], |p| &p.parameters),
                     &mao.parameters(),
                 );
+                let draw = self.pass_state(&state);
                 Some(Arc::new(MaterialObject {
                     definition,
                     material: mao.material(),
@@ -1109,6 +1106,7 @@ impl Loader<'_> {
                     pixel_shader,
                     state,
                     distortion_pass,
+                    draw,
                     // A definition the archive has but no technique of it is valid draws nothing: INFERRED (#169),
                     // MATERIALS.md marks the engine's treatment of an invalid semantic [I] (the exe may give a wholly
                     // invalid material Default_Miss01, 0x004F49B0, if the material's vtable +0x1C answers its validity:
@@ -1468,6 +1466,7 @@ impl Loader<'_> {
             params.misc.y = reflection;
         }
         params.variant.x = variant as u8 as f32;
+        params.alpha_test = crate::render::state::AlphaTest::uniform(object.draw.alpha_test);
         // mml_fReliefAspect, static.mat's default 1.
         params.variant.y = parameter("mml_freliefaspect")
             .and_then(|v| v.trim().parse().ok())
@@ -1495,7 +1494,7 @@ impl Loader<'_> {
             emissive_mask,
             reflection,
             relief_map,
-            alpha_mode: variant.alpha_mode(),
+            state: object.draw,
             fed_by: if lighting.lamps.iter().any(|&i| self.lamps[i].variation > 0.0) {
                 lighting.lamps.clone()
             } else {
@@ -2080,6 +2079,7 @@ impl Loader<'_> {
             mask_a2,
             normal_palette,
             reflection,
+            state: object.draw,
         });
         self.cache.terrains.insert(cache_key, handle.clone());
         handle
@@ -2145,6 +2145,7 @@ impl Loader<'_> {
             params,
             diffuse,
             lightmap,
+            state: object.draw,
         });
         self.cache.vistas.insert(cache_key, handle.clone());
         handle
@@ -2217,7 +2218,11 @@ impl Loader<'_> {
             .or_else(|| self.image("defaultmoon", false))
             .unwrap_or_else(|| self.defaults.black.clone());
         let params = self.look.sky.unwrap_or_default();
-        let handle = self.skies.add(crate::render::material::DaoSky { params, disc });
+        let handle = self.skies.add(crate::render::material::DaoSky {
+            params,
+            disc,
+            state: object.draw,
+        });
         self.cache.skies.insert(key.to_owned(), handle.clone());
         handle
     }
@@ -2245,7 +2250,7 @@ impl Loader<'_> {
         let mut params = self.look.clouds.unwrap_or_default();
         params.opacity.x = opacity;
         let order = self.order(object);
-        let state = self.pass_state(object);
+        let state = object.draw;
         let handle = self.clouds.add(crate::render::material::DaoClouds {
             params,
             texture_a,
@@ -2260,11 +2265,9 @@ impl Loader<'_> {
 
     /// The pipeline settings of a material object's pass state (`render::state::draw`): its `.sta` over DefaultState.sta,
     /// or Direct3D's defaults where the install has no such file.
-    fn pass_state(&mut self, object: &MaterialObject) -> crate::render::state::Draw {
-        let state = self.definitions.state(&object.state).unwrap_or_else(|| {
-            self.cache
-                .missing
-                .push(format!("{}: no render state file", object.state));
+    fn pass_state(&mut self, file: &str) -> crate::render::state::Draw {
+        let state = self.definitions.state(file).unwrap_or_else(|| {
+            self.cache.missing.push(format!("{file}: no render state file"));
             daolib_sys::RenderState {
                 device: [None; daolib_sys::STATE_COUNT],
                 samplers: [[None; daolib_sys::SAMPLER_STATE_COUNT]; daolib_sys::SAMPLER_STAGES],
@@ -2337,11 +2340,13 @@ impl Loader<'_> {
             .unwrap_or_else(|| self.defaults.flat_normal.clone());
         let reflection = self.probe_cube(lighting);
         let order = self.order(object);
+        let state = object.draw;
         let handle = self.waters.add(crate::render::material::DaoWater {
             params,
             normal_map,
             reflection,
             order,
+            state,
         });
         self.cache.waters.insert(cache_key, handle.clone());
         handle
@@ -2418,6 +2423,7 @@ impl Loader<'_> {
             decal,
             water_mask,
             order,
+            state: object.draw,
         });
         self.cache.flows.insert(cache_key, handle.clone());
         handle
@@ -2457,7 +2463,12 @@ impl Loader<'_> {
             .unwrap_or_else(|| self.defaults.missing.clone());
         let handle = self
             .lavas
-            .add(crate::render::material::DaoLava { params, decal, noise });
+            .add(crate::render::material::DaoLava {
+                params,
+                decal,
+                noise,
+                state: object.draw,
+            });
         self.cache.lavas.insert(key.to_owned(), handle.clone());
         handle
     }

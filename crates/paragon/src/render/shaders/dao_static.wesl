@@ -61,6 +61,10 @@ struct DaoStatic {
     fog: vec4<f32>,        // mml_vFogParams[1].x: one less the cap; y 1 where the level has fog
     // g_vLightParams[9] (place, reach) and [11] (colour; w 1 where there is one)
     dynamic_light: array<vec4<f32>, 2>,
+    // The pass state's alpha test (ALPHATESTENABLE, ALPHAFUNC, ALPHAREF): x the function's code (26 never, 27 less,
+    // 28 equal, 29 less or equal, 30 greater, 31 not equal, 32 greater or equal, 33 always), y the reference over 255,
+    // z 1 where there is a test.
+    alpha_test: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoStatic;
@@ -147,11 +151,42 @@ fn relief_uv(uv: vec2<f32>, eye: vec4<f32>, depth: f32) -> vec2<f32> {
     return found;
 }
 
+// The pixel shader's alpha test (the render state's, after the shader's own texkill): the alpha as 8 bits against the
+// reference.
+fn alpha_test_discards(alpha: f32) -> bool {
+    if (material.alpha_test.z == 0.0) {
+        return false;
+    }
+    let a = u32(round(saturate(alpha) * 255.0));
+    let r = u32(round(material.alpha_test.y * 255.0));
+    let function = u32(material.alpha_test.x);
+    var passes = true;
+    if (function == 26u) {
+        passes = false;
+    } else if (function == 27u) {
+        passes = a < r;
+    } else if (function == 28u) {
+        passes = a == r;
+    } else if (function == 29u) {
+        passes = a <= r;
+    } else if (function == 30u) {
+        passes = a > r;
+    } else if (function == 31u) {
+        passes = a != r;
+    } else if (function == 32u) {
+        passes = a >= r;
+    }
+    return !passes;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let variant = u32(material.variant.x);
     let prop = variant == 4u || variant == 5u || variant == 6u;
     if (variant == 3u) {
+        if (alpha_test_discards(1.0)) {
+            discard;
+        }
         return vec4<f32>(0.0, 0.0, 0.0, 1.0); // Black.psh
     }
     let p = in.world_position.xyz;
@@ -196,6 +231,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         vertex += saturate(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb * select(0.0, 1.0, material.sun_direction.w > 0.0);
         var lit = (lm.rgb + material.ambient.rgb + lm.a * vertex) * decal.rgb;
         lit = mix(lit, material.tint.rgb, material.tint.a);
+        if (alpha_test_discards(material.misc.x)) {
+            discard;
+        }
         return vec4<f32>(fogged(lit, to_eye), material.misc.x);
     }
 
@@ -287,5 +325,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Static1 writes the opacity multiplier as its alpha; the variants the texture's alpha by it.
     let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
+    if (alpha_test_discards(out_alpha)) {
+        discard;
+    }
     return vec4<f32>(colour, out_alpha);
 }
