@@ -172,8 +172,53 @@ fn counted(count: &mut f32, key_frame: bool, dt: f32) -> bool {
     false
 }
 
+/// Whether saves go in Paragon's JSON format, which they do unless `PARAGON_SAVE_FORMAT=das`. The `.das` writer
+/// ([`savewrite::save_own`](crate::save::savewrite::save_own): the original's format with its `.das.met`, in Paragon's own
+/// saves folder) is off until a `.das` save, reloaded in Paragon, loses nothing against the JSON writer.
+pub(crate) fn json_format() -> bool {
+    !std::env::var("PARAGON_SAVE_FORMAT").is_ok_and(|f| f.eq_ignore_ascii_case("das"))
+}
+
 /// States 2 to 10: the game written (`SaveGame::Write`), its sidecar and its picture.
 fn write(world: &mut World, run: &Run) {
+    if json_format() {
+        write_json(world, run);
+    } else {
+        write_das(world, run);
+    }
+}
+
+/// A save of the original's format in Paragon's own folder, with the picture the screens show beside it (`screen.dds` in
+/// the slot's folder, where the engine's is: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0).
+fn write_das(world: &mut World, run: &Run) {
+    let what = &run.what;
+    match crate::save::savewrite::save_own(world, &what.file, what.name.trim(), what.kind == 1) {
+        Ok(made) => {
+            #[cfg(feature = "gui")]
+            {
+                let picture = if what.kind == 0 {
+                    world.resource::<crate::ui::saves::PendingShot>().0.clone()
+                } else {
+                    run.picture.lock().unwrap().take()
+                };
+                crate::ui::saves::write_picture_to(&made.folder.join("screen.dds"), picture);
+            }
+            #[cfg(not(feature = "gui"))]
+            let _ = &run.picture;
+            info!(
+                "save: {} ({:?}, kind {}) to {}",
+                what.file,
+                what.name,
+                what.kind,
+                made.das.display()
+            );
+        }
+        Err(e) => error!("save: {}: {e}", what.file),
+    }
+}
+
+/// A save of Paragon's older JSON format.
+fn write_json(world: &mut World, run: &Run) {
     let what = &run.what;
     let written = match what.kind {
         // An autosave is not gated by the proxy's +0x5C (GM_DEAD's).

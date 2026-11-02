@@ -1975,9 +1975,38 @@ pub fn characters_dirs() -> Vec<std::path::PathBuf> {
 }
 
 /// The `.das` of a saved game named `<character>/<slot>` (`Hero/Slot_4`, `Hero/AutoSave_1`) in the profile.
+///
+/// A name with `own:` before it (`own:Hero/Slot_4`) is one of Paragon's own saves, in [`own_characters_dir`]; any other is
+/// the profile's.
 pub fn find_save(name: &str) -> Option<std::path::PathBuf> {
+    let (own, name) = match name.strip_prefix("own:") {
+        Some(rest) => (true, rest),
+        None => (false, name),
+    };
     let (character, slot) = name.split_once(['/', '\\'])?;
-    characters_dirs()
-        .into_iter()
+    let dirs = if own {
+        vec![own_characters_dir()]
+    } else {
+        characters_dirs()
+    };
+    dirs.into_iter()
         .find_map(|dir| slot_file(&slot_folder(&dir, character, slot)))
+}
+
+/// The folder Paragon keeps its own saves in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.
+pub fn own_saves_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("PARAGON_SAVES") {
+        return dir.into();
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
+        .join("Paragon")
+        .join("saves")
+}
+
+/// Where Paragon's own saves of the original's format are kept, laid out as a profile's characters are
+/// (`<character>/Saves/<Slot_n | AutoSave_n | QuickSave_1>/<name>.das`): `Characters` in [`own_saves_dir`]. Never the
+/// profile's, which Paragon writes only where a test or the player asks.
+pub fn own_characters_dir() -> std::path::PathBuf {
+    own_saves_dir().join("Characters")
 }

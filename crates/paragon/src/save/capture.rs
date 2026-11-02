@@ -26,13 +26,7 @@ use std::path::{Path, PathBuf};
 
 /// The folder Paragon keeps its saves in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.
 pub fn saves_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("PARAGON_SAVES") {
-        return dir.into();
-    }
-    std::env::var_os("LOCALAPPDATA")
-        .map_or_else(std::env::temp_dir, PathBuf::from)
-        .join("Paragon")
-        .join("saves")
+    daolib_sys::save::own_saves_dir()
 }
 
 /// A save's file by its name (`paragon:<name>` on a load names one here): the name's letters, digits, `-` and
@@ -798,9 +792,20 @@ pub fn write(save: &Save, path: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let json = serde_json::to_vec(save).map_err(|e| e.to_string())?;
+    // Read back before it is let near the file, flushed, then renamed over: a failed or interrupted write leaves the old.
+    serde_json::from_slice::<Save>(&json).map_err(|e| format!("the written save does not read back: {e}"))?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        f.write_all(&json)
+            .and_then(|()| f.sync_all())
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", path.display())
+    })
 }
 
 /// Reads a save written by [`write`].
@@ -820,7 +825,7 @@ pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std
 
 /// The running game as a save, whatever the mode: an autosave is not gated by the proxy's +0x5C, which GM_DEAD turns off
 /// (DAOLib dev/script_commands/players.md "The slot and the gates").
-fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
+pub fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
     let script = world.resource::<crate::scripting::ScriptWorld>();
     let base = world.get_resource::<savegame::LoadedGame>().map(|l| l.save.clone());
     let triggers = world.get_resource::<crate::world::interact::Triggers>();
@@ -908,7 +913,22 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
             .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
             .unwrap_or_default()
     };
-    let name = autosave_name(&character, autosave_slot(&character, save_file));
+    // The slot's file by its stem, in the format saves are written in now (saving.rs).
+    let file = |stem: &str| {
+        if crate::save::saving::json_format() {
+            save_file(stem)
+        } else {
+            crate::save::savewrite::slot_folder_of(stem)
+                .and_then(|slot| {
+                    daolib_sys::save::find_save(&format!(
+                        "own:{}/{slot}",
+                        crate::save::savewrite::hero_folder(&character)
+                    ))
+                })
+                .unwrap_or_default()
+        }
+    };
+    let name = autosave_name(&character, autosave_slot(&character, file));
     if world.get_resource::<crate::save::saving::Saving>().is_some() {
         crate::save::saving::ask(
             world,

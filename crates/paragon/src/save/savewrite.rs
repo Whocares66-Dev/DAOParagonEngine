@@ -118,11 +118,22 @@ pub struct Made {
     pub written: daolib_sys::save::Written,
 }
 
-/// Writes `save` as a saved game of the original into a new slot folder. With a `base` (`<character>/<slot>`) it is laid
-/// over that save's file and metadata, into the same character's saves; with none, over core's blank save and blank
-/// metadata (`savegame::Blank`, `SaveMeta::Blank`), into the saves of `meta.character` under the first characters folder
-/// (PARAGON_DOCUMENTS, else the profile). `slot` names the folder (a new name, never one that exists), else the next
-/// `Slot_<n>`; `name` is the save's own name that the load screen shows; `meta` is what the load list shows of it.
+/// Where a write goes, when not into the profile of its base.
+#[derive(Default)]
+pub struct Target<'a> {
+    /// The characters folder to write into, `<character>/Saves/<slot>` under it (Paragon's own,
+    /// `daolib_sys::save::own_characters_dir`); none: the base's profile, else the first characters folder.
+    pub characters: Option<&'a Path>,
+    /// A slot that exists is written over (only with `characters`: a save over its own slot, an autosave over the oldest).
+    pub replace: bool,
+}
+
+/// Writes `save` as a saved game of the original into a slot folder. With a `base` (`<character>/<slot>`, as
+/// `daolib_sys::save::find_save` names one) it is laid over that save's file and metadata, so that what the model does not
+/// hold rides along; with none, over core's blank save and blank metadata (`savegame::Blank`, `SaveMeta::Blank`). The
+/// folder is `<character>/Saves/<slot>` under the target's characters folder, else under the base's, else under the first
+/// of the profile's. `slot` names it (a new name unless the target replaces), else the next `Slot_<n>`; `name` is the
+/// save's own name that the load screen shows; `meta` is what the load list shows of it.
 pub fn write_slot(
     mut save: Save,
     base: Option<&str>,
@@ -130,10 +141,18 @@ pub fn write_slot(
     name: &str,
     deactivating: &dyn Fn(u32) -> bool,
     mut meta: Meta,
+    target: &Target,
 ) -> Result<Made, String> {
-    let (saves, base_das, character) = match base {
-        Some(base) => {
-            let das = find_save(base).ok_or_else(|| format!("no save {base} in the profile"))?;
+    let base_das = match base {
+        Some(base) => Some(find_save(base).ok_or_else(|| format!("no save {base} to lay over"))?),
+        None => None,
+    };
+    let (saves, character) = match (target.characters, &base_das) {
+        (Some(root), _) => {
+            let character = remove_invalid_characters(&meta.character, "Hero");
+            (root.join(&character).join("Saves"), character)
+        }
+        (None, Some(das)) => {
             let saves = das
                 .parent()
                 .and_then(|f| f.parent())
@@ -144,15 +163,15 @@ pub fn write_slot(
                 .and_then(|c| c.file_name())
                 .map(|c| c.to_string_lossy().into_owned())
                 .ok_or("the base save has no character")?;
-            (saves, Some(das), character)
+            (saves, character)
         }
-        None => {
+        (None, None) => {
             let characters = daolib_sys::save::characters_dirs()
                 .into_iter()
                 .next()
                 .ok_or("no characters folder to save into")?;
             let character = remove_invalid_characters(&meta.character, "Hero");
-            (characters.join(&character).join("Saves"), None, character)
+            (characters.join(&character).join("Saves"), character)
         }
     };
     let slot = match slot {
@@ -163,7 +182,8 @@ pub fn write_slot(
         return Err(format!("{slot:?} is not a slot name: letters, digits, - and _"));
     }
     let folder = saves.join(&slot);
-    if folder.exists() {
+    let replace = target.replace && target.characters.is_some();
+    if folder.exists() && !replace {
         return Err(format!("the slot {slot} exists: a write goes only to a new one"));
     }
     let base_folder = base_das.as_ref().and_then(|d| d.parent());
@@ -174,8 +194,8 @@ pub fn write_slot(
     with_areas(&mut save);
     quirks(&mut save, deactivating);
     let written = save.write_original(&original).map_err(|e| e.to_string())?;
-    // The metadata: the base's through core's SaveMeta::Write with the time played, the hero's level and the save's name
-    // set (the area name is the base's; the class, race and story ride along), or the blank's with all of it set.
+    // The metadata: the base's through core's SaveMeta::Write with this one's fields set (the base's area name where this
+    // has none; the story and the file's other fields ride along), or the blank's with all of it set.
     let met_path = match base_folder {
         Some(base_folder) => std::fs::read_dir(base_folder)
             .map_err(|e| e.to_string())?
@@ -192,38 +212,68 @@ pub fn write_slot(
     let met = match &met_path {
         Some(path) => {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut base_meta = Meta::parse(&bytes).map_err(|e| e.to_string())?;
-            base_meta.seconds_played = meta.seconds_played;
-            base_meta.name = meta.name.clone();
-            base_meta.level = meta.level;
-            base_meta.write(Some(&bytes)).map_err(|e| e.to_string())?
+            if meta.area.is_empty() {
+                meta.area = Meta::parse(&bytes).map_err(|e| e.to_string())?.area;
+            }
+            meta.write(Some(&bytes)).map_err(|e| e.to_string())?
         }
         None => meta.write(None).map_err(|e| e.to_string())?,
     };
-    // The folder is made new (create_dir fails if it appeared meanwhile), then the files.
+    // Read back before anything is touched: the bytes core wrote must be a save core reads, with the hero, the pool and
+    // the areas that were given, and the metadata one it reads.
+    verify(&save, &written.bytes, &met)?;
+    // The slot is built beside the old one, in `<slot>.new`, and swapped in by renames, so that a failed or interrupted
+    // write leaves the slot as it was (a replaced one is set aside as `<slot>.old` until the new one is in place). Only a
+    // slot asked for is ever touched, and a replaced one only inside the target's own characters folder.
     std::fs::create_dir_all(&saves).map_err(|e| format!("{}: {e}", saves.display()))?;
-    std::fs::create_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    // The base's file name, else the save's name with what a file name cannot hold dropped.
-    let file: std::ffi::OsString = match &base_das {
-        Some(das) => das.file_name().ok_or("the base save has no file name")?.to_owned(),
-        None => format!("{}.das", remove_invalid_characters(name, "savegame")).into(),
+    let staging = saves.join(format!("{slot}.new"));
+    let old = saves.join(format!("{slot}.old"));
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+    // The save's name with what a file name cannot hold dropped (`SaveGame::Write` 0x00646377), `savegame` for an
+    // autosave or a quicksave, which have none; a save laid over a base of the profile's keeps the base's file name.
+    let file: std::ffi::OsString = match (&base_das, target.characters) {
+        (Some(das), None) => das.file_name().ok_or("the base save has no file name")?.to_owned(),
+        _ => format!("{}.das", remove_invalid_characters(name, "savegame")).into(),
     };
-    let das = folder.join(&file);
-    std::fs::write(&das, &written.bytes).map_err(|e| format!("{}: {e}", das.display()))?;
-    let to = folder.join(format!("{}.met", file.to_string_lossy()));
-    std::fs::write(&to, met).map_err(|e| format!("{}: {e}", to.display()))?;
-    // The picture of the slot and the character's: the base's, which the load screen shows.
-    if let Some(base_folder) = base_folder {
-        for e in std::fs::read_dir(base_folder)
-            .map_err(|e| e.to_string())?
-            .filter_map(|e| e.ok())
-        {
-            let file = e.file_name().to_string_lossy().to_ascii_lowercase();
-            if file == "screen.dds" || file.ends_with(".jpg") {
-                let _ = std::fs::copy(e.path(), folder.join(e.file_name()));
+    let staged = (|| -> Result<(), String> {
+        write_synced(&staging.join(&file), &written.bytes)?;
+        write_synced(&staging.join(format!("{}.met", file.to_string_lossy())), &met)?;
+        // The picture of the slot and the character's, from a base of the profile's, which the load screen shows (a save
+        // of Paragon's own writes its own).
+        if let (Some(base_folder), None) = (base_folder, target.characters) {
+            for e in std::fs::read_dir(base_folder)
+                .map_err(|e| e.to_string())?
+                .filter_map(|e| e.ok())
+            {
+                let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                if name == "screen.dds" || name.ends_with(".jpg") {
+                    let _ = std::fs::copy(e.path(), staging.join(e.file_name()));
+                }
             }
         }
+        Ok(())
+    })();
+    if let Err(e) = staged {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
     }
+    let _ = std::fs::remove_dir_all(&old);
+    if folder.exists()
+        && let Err(e) = std::fs::rename(&folder, &old)
+    {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("{}: {e}", folder.display()));
+    }
+    if let Err(e) = std::fs::rename(&staging, &folder) {
+        if old.exists() {
+            let _ = std::fs::rename(&old, &folder);
+        }
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("{}: {e}", folder.display()));
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    let das = folder.join(&file);
     Ok(Made {
         character,
         slot,
@@ -232,6 +282,59 @@ pub fn write_slot(
         bytes: written.bytes.len(),
         written,
     })
+}
+
+/// A file written and flushed to the disk.
+fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    f.write_all(bytes)
+        .and_then(|()| f.sync_all())
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// What a written save must be before it is let near the disk: bytes core's reader reads back as a save with the same
+/// hero template, the same pool and every area given, and metadata it reads.
+fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
+    let back = Save::parse(bytes).map_err(|e| format!("the written save does not read back: {e}"))?;
+    if !back.hero.template.eq_ignore_ascii_case(&expected.hero.template) {
+        return Err("the written save's hero is not the one given".into());
+    }
+    if back.party.pool.len() != expected.party.pool.len() {
+        return Err("the written save's pool is not the one given".into());
+    }
+    for a in &expected.areas {
+        if !back.area_tags.iter().any(|t| t.eq_ignore_ascii_case(&a.tag)) {
+            return Err(format!("the written save lacks the area {}", a.tag));
+        }
+    }
+    Meta::parse(met).map_err(|e| format!("the written metadata does not read back: {e}"))?;
+    Ok(())
+}
+
+/// The engine's folder name for a character: `Hero` where nothing of the name is left (`SaveGame::MakeNewHeroFolderName`
+/// 0x00645B15; [`remove_invalid_characters`]).
+pub fn hero_folder(name: &str) -> String {
+    remove_invalid_characters(name, "Hero")
+}
+
+/// The slot folder of an own save by its file stem (the stems saving.rs and the save screen name them by): `slot_<n>` is
+/// `Slot_<n>`, `autosave_<character>_<n>` is `AutoSave_<n>` and `quicksave_<character>_<n>` is `QuickSave_<n>`, the
+/// engine's folders (`SaveGame::SlotFolder`, DAOLib dev/SAVES.md).
+pub fn slot_folder_of(file: &str) -> Option<String> {
+    if let Some(n) = file.strip_prefix("slot_").and_then(|n| n.parse::<u32>().ok()) {
+        return Some(format!("Slot_{n}"));
+    }
+    for (prefix, folder) in [("autosave_", "AutoSave_"), ("quicksave_", "QuickSave_")] {
+        if let Some(n) = file
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.rsplit_once('_'))
+            .and_then(|(_, n)| n.parse::<u32>().ok())
+        {
+            return Some(format!("{folder}{n}"));
+        }
+    }
+    None
 }
 
 /// `ECString::RemoveInvalidCharacters` (0x004C3CF0) with the engine's two
@@ -296,7 +399,50 @@ pub fn save_original(
     let meta = meta_of(world);
     let script = &world.resource::<crate::scripting::ScriptWorld>().0;
     let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
-    write_slot(save, base.as_deref(), slot, name, &deactivating, meta)
+    write_slot(
+        save,
+        base.as_deref(),
+        slot,
+        name,
+        &deactivating,
+        meta,
+        &Target::default(),
+    )
+}
+
+/// The game a save is laid over: the one it was loaded from where that is a save of the original's format (the profile's, or
+/// one of Paragon's own written so), so that what the model does not hold rides along from it; else none, and the blank.
+fn loaded_base(world: &World) -> Option<String> {
+    world
+        .get_resource::<crate::save::savegame::LoadedGame>()
+        .map(|l| l.name.clone())
+        .filter(|n| !n.starts_with("paragon:") && !n.ends_with(".json"))
+        .filter(|n| find_save(n).is_some())
+}
+
+/// The running game saved as Paragon's own save of the original's format, into [`daolib_sys::save::own_characters_dir`]:
+/// the engine's slot folder for the stem `file` ([`slot_folder_of`]: `Slot_<n>`, `AutoSave_<n>`, `QuickSave_<n>`), written
+/// over if it is there, with its `.das.met`. Laid over the `.das` the game was loaded from if it was one of that format;
+/// else over core's blank. `any`: whatever the mode (an autosave: `capture_any`).
+pub fn save_own(world: &mut World, file: &str, name: &str, any: bool) -> Result<Made, String> {
+    let slot = slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name"))?;
+    let (save, _) = if any {
+        crate::save::capture::capture_any(world)?
+    } else {
+        crate::save::capture::capture_game(world)?
+    };
+    let base = loaded_base(world);
+    let meta = meta_of(world);
+    let script = &world.resource::<crate::scripting::ScriptWorld>().0;
+    let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
+    let root = daolib_sys::save::own_characters_dir();
+    let target = Target {
+        characters: Some(&root),
+        replace: true,
+    };
+    let made = write_slot(save, base.as_deref(), Some(&slot), name, &deactivating, meta, &target)?;
+    crate::save::capture::remember_played(&format!("own:{}/{}", made.character, made.slot));
+    Ok(made)
 }
 
 #[cfg(test)]
@@ -394,6 +540,71 @@ mod tests {
         assert_eq!(back.hero.name.as_deref(), Some("Lyna"));
         assert_eq!(back.party.id, 3);
         assert_eq!(back.area_tags, vec!["bhn100ar_castle_cousland".to_owned()]);
+    }
+
+    fn hero_save() -> Save {
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        save.hero = SavedCreature {
+            id: 4,
+            template: "default_player".into(),
+            tag: "player".into(),
+            active: true,
+            ..Default::default()
+        };
+        save
+    }
+
+    /// A slot is built beside the old one and swapped in: a second write to it is refused and leaves the first as it was,
+    /// a replacing one swaps it, and no staging folder is left either way.
+    #[test]
+    fn a_slot_is_swapped_in_and_one_that_exists_is_not_touched() {
+        let dir = std::env::temp_dir().join(format!("paragon-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let meta = || Meta {
+            character: "Test Hero".into(),
+            ..Default::default()
+        };
+        let write = |name: &str, replace: bool| {
+            write_slot(
+                hero_save(),
+                None,
+                Some("Slot_1"),
+                name,
+                &|_| false,
+                meta(),
+                &Target {
+                    characters: Some(&dir),
+                    replace,
+                },
+            )
+        };
+        let first = write("First", false).expect("written");
+        assert_eq!(first.character, "TestHero");
+        let before = std::fs::read(&first.das).unwrap();
+        assert!(write("Second", false).is_err());
+        assert_eq!(
+            std::fs::read(&first.das).unwrap(),
+            before,
+            "a refused write leaves the slot"
+        );
+        let second = write("Second", true).expect("replaced");
+        assert!(second.das.ends_with("Second.das") && second.das.is_file());
+        assert!(!first.das.exists(), "the old file went with the old slot");
+        let saves = dir.join("TestHero").join("Saves");
+        let left: Vec<String> = std::fs::read_dir(&saves)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left, vec!["Slot_1".to_owned()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

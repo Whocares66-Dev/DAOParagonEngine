@@ -157,12 +157,19 @@ pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
     out
 }
 
-/// A character's saves of the original game, in the player's profile: the four kinds' folders the proxy lists (0x006D1160
-/// → 0x006D0A50 for kinds 0 to 3), each with a kind of 10 more than the engine's.
+/// A character's saves of the original's format: those of the player's profile, which can be loaded and never written, and
+/// Paragon's own, in its saves folder (savewrite.rs), which are written and deleted as the JSON ones are. The four kinds'
+/// folders the proxy lists (0x006D1160 → 0x006D0A50 for kinds 0 to 3); a profile's have a kind of 10 more than the engine's,
+/// an own save the engine's, and a load name with `own:` before it.
 fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec<SaveEntry> {
     let dates = crate::ui::datetime::Dates::of(install, talks);
     let mut out = Vec::new();
-    for characters in daolib_sys::save::characters_dirs() {
+    let own_root = daolib_sys::save::own_characters_dir();
+    let roots = daolib_sys::save::characters_dirs()
+        .into_iter()
+        .map(|c| (c, false))
+        .chain([(own_root, true)]);
+    for (characters, own) in roots {
         let Ok(dir) = std::fs::read_dir(characters.join(hero).join("Saves")) else {
             continue;
         };
@@ -190,7 +197,15 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
             };
             let modified = std::fs::metadata(&met).and_then(|m| m.modified()).map_or(0, unix_of);
             let picture = folder.path().join("screen.dds");
-            let label = list_name(talks, kind - 10, number, &meta.name, &meta.area, &name);
+            let kind = if own { kind - 10 } else { kind };
+            let label = list_name(
+                talks,
+                if own { kind } else { kind - 10 },
+                number,
+                &meta.name,
+                &meta.area,
+                &name,
+            );
             out.push(SaveEntry {
                 name: label,
                 slot: number,
@@ -206,9 +221,13 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
                 } else {
                     String::new()
                 },
-                load: format!("{hero}/{name}"),
+                load: if own {
+                    format!("own:{hero}/{name}")
+                } else {
+                    format!("{hero}/{name}")
+                },
                 hero: hero.to_owned(),
-                own: false,
+                own,
                 at: modified,
             });
         }
@@ -223,7 +242,8 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
 /// folders in their listing's order.
 fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
     let mut names: Vec<String> = Vec::new();
-    for characters in daolib_sys::save::characters_dirs() {
+    let own_root = daolib_sys::save::own_characters_dir();
+    for characters in daolib_sys::save::characters_dirs().into_iter().chain([own_root]) {
         if let Ok(dir) = std::fs::read_dir(characters) {
             for d in dir.filter_map(Result::ok).filter(|d| d.path().is_dir()) {
                 names.push(d.file_name().to_string_lossy().into_owned());
@@ -233,7 +253,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
     names.extend(
         own_saves(install, talks)
             .into_iter()
-            .map(|e| e.hero)
+            .map(|e| crate::save::savewrite::hero_folder(&e.hero))
             .filter(|h| !h.is_empty()),
     );
     names.sort_by_key(|n| n.to_lowercase());
@@ -264,10 +284,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
                             ..Default::default()
                         });
                     }
-                    let (folder, slot) = e.load.split_once('/')?;
-                    let dir = daolib_sys::save::characters_dirs()
-                        .into_iter()
-                        .find_map(|c| daolib_sys::save::slot_file(&daolib_sys::save::slot_folder(&c, folder, slot)))?;
+                    let dir = daolib_sys::save::find_save(&e.load)?;
                     let met = PathBuf::from(format!("{}.met", dir.display()));
                     daolib_sys::save::Meta::parse(&std::fs::read(met).ok()?).ok()
                 })
@@ -303,20 +320,29 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
 /// A character's saves, own and original, newest first (`all`: of every kind, as the load screens list them; the save
 /// screen lists the manual saves alone, kind 0, 0x006D1160, and of those the own ones, the only ones it can write over).
 fn saves_of(install: &daolib_sys::Index, hero: &str, all: bool, talks: &Talks) -> Vec<SaveEntry> {
+    let hero = crate::save::savewrite::hero_folder(hero);
     let mut out: Vec<SaveEntry> = own_saves(install, talks)
         .into_iter()
-        .filter(|e| e.hero.is_empty() || e.hero.eq_ignore_ascii_case(hero))
+        .filter(|e| e.hero.is_empty() || crate::save::savewrite::hero_folder(&e.hero).eq_ignore_ascii_case(&hero))
         .filter(|e| all || e.kind == 0)
         .collect();
-    if all {
-        out.extend(original_saves(install, hero, talks));
-        out.sort_by_key(|e| std::cmp::Reverse(e.at));
-    }
+    // Paragon's own saves of the original's format are written over like the JSON ones; the profile's only listed.
+    out.extend(
+        original_saves(install, &hero, talks)
+            .into_iter()
+            .filter(|e| if e.own { all || e.kind == 0 } else { all }),
+    );
+    out.sort_by_key(|e| std::cmp::Reverse(e.at));
     out
 }
 
 /// The name of the creature being played, as the world holds it.
 fn hero_name(world: &ScriptWorld) -> String {
+    crate::save::savewrite::hero_folder(&hero_raw_name(world))
+}
+
+/// The creature's name as typed, which a save's sidecar keeps and the engine's folder name is made from.
+fn hero_raw_name(world: &ScriptWorld) -> String {
     let w = &world.0;
     w.get(w.hero())
         .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
@@ -379,6 +405,8 @@ pub struct SaveJob {
     save: Option<(i32, String)>,
     /// An own save's stem.
     delete: Option<String>,
+    /// An own save of the original's format, by its load name (`own:<hero>/<slot>`).
+    delete_das: Option<String>,
 }
 
 /// `SaveLoad.SelectHero <index>`: the hero list's entry becomes the chosen character. The engine
@@ -482,9 +510,12 @@ pub fn message(
                 .files
                 .iter()
                 .find(|e| e.own && e.slot == slot && e.kind == kind && slot > 0)
-                .and_then(|e| e.load.strip_prefix("paragon:").map(str::to_owned));
-            if let Some(stem) = own {
-                job.delete = Some(stem);
+                .map(|e| e.load.clone());
+            if let Some(load) = own {
+                match load.strip_prefix("paragon:") {
+                    Some(stem) => job.delete = Some(stem.to_owned()),
+                    None => job.delete_das = Some(load),
+                }
             } else {
                 warn!("save screen: the original game's saves are not deleted (slot {slot} kind {kind})");
             }
@@ -584,6 +615,10 @@ pub fn run_jobs(world: &mut World) {
         }
         refresh_world(world);
     }
+    if let Some(load) = job.delete_das {
+        delete_own_slot(&load);
+        refresh_world(world);
+    }
     if let Some((slot, text)) = job.save {
         // A save with no name of its own lists as its area (`list_name`). The handler's own refusals (saving off in GM_DEAD)
         // are made as it is written.
@@ -609,6 +644,20 @@ pub fn run_jobs(world: &mut World) {
     }
 }
 
+/// An own save of the original's format deleted: its slot's folder, with its `.das.met` and picture, and only ever one inside
+/// Paragon's own characters folder.
+fn delete_own_slot(load: &str) {
+    let Some(folder) = daolib_sys::save::find_save(load).and_then(|das| das.parent().map(std::path::Path::to_path_buf))
+    else {
+        return;
+    };
+    if folder.starts_with(daolib_sys::save::own_characters_dir())
+        && let Err(e) = std::fs::remove_dir_all(&folder)
+    {
+        warn!("save screen: {}: {e}", folder.display());
+    }
+}
+
 /// An own save's sidecar written, for the save named `name` (the file's stem as `capture::save_file` makes it): what the
 /// load list shows of it, as the engine's `.das.met` holds it (0x00648110: the character 16807, the save's name 16808, the
 /// area 16800, the time played, the level and the class; the race 16805 by `GetRacialType`, the gender 16804 by the
@@ -625,7 +674,7 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
         .unwrap_or_default();
     let meta = OwnMeta {
         name: save_name,
-        hero: hero_name(script),
+        hero: hero_raw_name(script),
         area,
         seconds: w.play_time() as i32,
         saved_at: unix_of(std::time::SystemTime::now()),
@@ -655,10 +704,14 @@ pub fn shot_into(world: &mut World, into: std::sync::Arc<std::sync::Mutex<Option
 /// right after `SaveGame::Write`, DAOLib dev/SAVES.md "A quicksave"): the old one removed, the new one written where there
 /// is one.
 pub fn write_picture(name: &str, picture: Option<Vec<u8>>) {
-    let path = picture_path(&file_stem(name));
-    let _ = std::fs::remove_file(&path);
+    write_picture_to(&picture_path(&file_stem(name)), picture);
+}
+
+/// A save's picture put at `path`: the old one removed, the new one written where there is one.
+pub fn write_picture_to(path: &std::path::Path, picture: Option<Vec<u8>>) {
+    let _ = std::fs::remove_file(path);
     if let Some(dds) = picture {
-        let _ = std::fs::write(&path, dds);
+        let _ = std::fs::write(path, dds);
     }
 }
 

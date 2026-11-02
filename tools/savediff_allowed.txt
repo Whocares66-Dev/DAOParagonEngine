@@ -1,0 +1,11 @@
+# What the original game itself changes when it loads a save and saves at once, twice (two saves of one file compared):
+# the allowed differences between two writes of one state. Anything else is a fault or a listed gap.
+/SavegameAreaList[*]/SavegameAreaCreatures[*]/Orientation[*]  # a creature moving at the save: the clock between the two
+/SavegameAreaList[*]/SavegameAreaCreatures[*]/Position[*]  # the same
+/SavegameAreaList[*]/SavegameAreaCreatures[*]/SavegameCurrentActionQueue/SavegameCurrentCommand/SavegameCommandID  # the command counter, not a state
+/SavegameAreaList[*]/SavegameAreaCreatures[*]/SavegameCurrentActionQueue/SavegameSubactionList[*]/SavegameSubactionData/SavegameDataarrayVector[*][*]  # a move's target as it moves
+/SavegameAreaList[*]/SavegameAreaCreatures[*]/SavegameCurrentActionQueue/SavegameSubactionList[*]/SavegameSubactionTimeIndex  # the clock
+/SavegameGameState/SavegameWorldTimer/SavegameWorldTimerTime  # the clock (a few ms)
+/SavegamePartyList/SavegamePartyPoolMembers[*]/SavegameCurrentActionQueue/SavegameCurrentCommand/SavegameCommandID  # the command counter
+/SavegamePartyList/SavegamePartyPoolMembers[*]/SavegameCurrentActionQueue/SavegameSubactionList[*]/SavegameSubactionTimeIndex  # the clock
+/SavegamePlayerchar/SavegamePlayerCharChar/SavegameCommandList[*]/SavegameCommandID  # the command counter

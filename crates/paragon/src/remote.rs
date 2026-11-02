@@ -283,6 +283,37 @@ fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         crate::save::saving::quicksave(world);
         return Ok(json!({ "asked": "quick", "busy": world.resource::<crate::save::saving::Saving>().busy() }));
     }
+    // `kind` "manual" (`slot`, default 1, and `name`) or "auto": as the save screen and DoAutoSave ask, in the loading mode.
+    if let Some(kind @ ("manual" | "auto")) = param(&params, "kind").and_then(Value::as_str) {
+        let name = param(&params, "name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let (kind_number, file) = if kind == "manual" {
+            let slot = param(&params, "slot").and_then(Value::as_i64).unwrap_or(1);
+            (0, format!("slot_{slot}"))
+        } else {
+            let character = {
+                let w = &world.resource::<ScriptWorld>().0;
+                w.get(w.hero())
+                    .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
+                    .unwrap_or_default()
+            };
+            let slot = param(&params, "slot").and_then(Value::as_u64).unwrap_or(1) as u32;
+            (1, crate::save::capture::autosave_name(&character, slot))
+        };
+        crate::save::saving::ask(
+            world,
+            crate::save::saving::SaveAsk {
+                kind: kind_number,
+                file: file.clone(),
+                name,
+            },
+        );
+        return Ok(
+            json!({ "asked": kind, "file": file, "busy": world.resource::<crate::save::saving::Saving>().busy() }),
+        );
+    }
     let name = param(&params, "name")
         .and_then(Value::as_str)
         .ok_or_else(|| bad("save wants a name"))?
