@@ -129,12 +129,21 @@ impl Functions<'_> {
                 if worn {
                     self.appearance_changed(owner);
                 }
-            } else if let Some(i) = self.item_mut(item) {
-                match command {
-                    296 => i.droppable = v != 0,
-                    375 => i.irremovable = v != 0,
-                    377 => i.indestructible = v != 0,
-                    _ => i.damaged = v != 0,
+            } else {
+                // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8, must be -1).
+                let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+                let worn = self
+                    .world
+                    .get(owner)
+                    .is_some_and(|o| o.equipped.values().any(|i| *i == item));
+                if let Some(i) = self.item_mut(item) {
+                    match command {
+                        296 => i.droppable = v != 0,
+                        375 => i.irremovable = v != 0,
+                        377 => i.indestructible = v != 0,
+                        _ if worn => {}
+                        _ => i.damaged = v != 0,
+                    }
                 }
             }
             return Ok(());

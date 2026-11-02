@@ -244,36 +244,68 @@ impl Functions<'_> {
     /// case-sensitive wstring compare), MaterialType (+0x4FC), the ability (+0x660), the trade state (+0x5C0), +0x5E0
     /// (damaged), +0x640 (indestructible), +0x630 (irremovable) and the property lists (+0x680, +0x69C: the same size,
     /// each id in the other with the same power). The template resref and the base item are not compared (the tag stands
-    /// for them). [I] The two sizes within the maximum: the merge branch of `Backpack::Add` 0x00762240 when the sum
-    /// would pass it was not read.
+    /// for them).
     pub(crate) fn stack_for(&self, to: u32, item: u32) -> Option<u32> {
-        if !self.stacks(item) {
-            return None;
+        self.world
+            .backpack(to)
+            .iter()
+            .copied()
+            .find(|&e| self.can_stack(e, item))
+    }
+
+    /// `CCItem::CanStack` (0x00755CB0): whether the stack `onto` takes `item` ([`Self::stack_for`] says on what).
+    fn can_stack(&self, onto: u32, item: u32) -> bool {
+        if onto == item || !self.stacks(item) || !self.stacks(onto) {
+            return false;
         }
-        let (Some(a), Some(ao)) = (self.item(item), self.world.get(item)) else {
-            return None;
+        let (Some(a), Some(ao), Some(b), Some(bo)) = (
+            self.item(item),
+            self.world.get(item),
+            self.item(onto),
+            self.world.get(onto),
+        ) else {
+            return false;
         };
-        let most = self.max_stack(item);
-        self.world.backpack(to).iter().copied().find(|&e| {
-            e != item
-                && self.stacks(e)
-                && match (self.item(e), self.world.get(e)) {
-                    (Some(b), Some(bo)) => {
-                        let trade = |o: &crate::world::Object| o.state.get(crate::store::TRADE).copied().unwrap_or(0);
-                        bo.tag == ao.tag
-                            && b.material == a.material
-                            && b.ability == a.ability
-                            && trade(bo) == trade(ao)
-                            && b.damaged == a.damaged
-                            && b.indestructible == a.indestructible
-                            && b.irremovable == a.irremovable
-                            && same_properties(&b.props, &a.props)
-                            && a.stack < most
-                            && b.stack + a.stack <= most
-                    }
-                    _ => false,
-                }
-        })
+        let trade = |o: &crate::world::Object| o.state.get(crate::store::TRADE).copied().unwrap_or(0);
+        bo.tag == ao.tag
+            && b.material == a.material
+            && b.ability == a.ability
+            && trade(bo) == trade(ao)
+            && b.damaged == a.damaged
+            && b.indestructible == a.indestructible
+            && b.irremovable == a.irremovable
+            && same_properties(&b.props, &a.props)
+            && a.stack < self.max_stack(item)
+    }
+
+    /// The merge of `ItemLocation::Add` (0x00762240), each stack of `to`'s backpack in turn through `MergeStack`
+    /// (0x00755D10): an infinite stack takes the item whole and stays as it was; one the sum fits takes it whole; any other
+    /// is filled to its maximum and the walk goes on with what is left on the item. Answers whether the item is used up;
+    /// if not it is placed with what is left.
+    pub(crate) fn merge_onto_stacks(&mut self, to: u32, item: u32) -> bool {
+        for onto in self.world.backpack(to).to_vec() {
+            if !self.can_stack(onto, item) {
+                continue;
+            }
+            let (Some(there), Some(arriving)) = (self.item(onto), self.item(item)) else {
+                continue;
+            };
+            if there.props.infinite {
+                return true;
+            }
+            let most = self.max_stack(onto);
+            let sum = there.stack + arriving.stack;
+            if let Some(i) = self.item_mut(onto) {
+                i.stack = sum.min(most);
+            }
+            if sum <= most {
+                return true;
+            }
+            if let Some(i) = self.item_mut(item) {
+                i.stack = sum - most;
+            }
+        }
+        false
     }
 
     /// `Backpack::CanAdd` (0x007CA890), under the `Inventory`'s (0x0073F600): a plot item or copper is let
@@ -350,15 +382,14 @@ impl Functions<'_> {
     /// copper into a pool member's Inventory is added whole to the party's purse and the item deleted, with no
     /// INVENTORY_ADDED (the branch 0x00740A01-0x00740A56 makes no call to 0x00763390, ItemPossessor::OnItemAdded, which
     /// raises it; DAOLib dev/ITEMS.md,
-    /// "Copper made by it"; the absence of the raise is [I]); an item that merges onto a stack is gone the same way
-    /// with the event raised; a recipe into a creature's Inventory is learnt and deleted (`learn_recipe`); else it is
+    /// "Copper made by it"; the absence of the raise is [I]); an item merging whole onto stacks is gone the same way
+    /// with the event raised (what does not fit is placed); a recipe into a creature's Inventory is learnt and deleted (`learn_recipe`); else it is
     /// placed, the event raised. Answers whether an item was placed or merged (true), false when it was consumed as
     /// money or a recipe.
     pub(crate) fn add_item(&mut self, item: u32, to: u32, now: bool) -> bool {
         if self.learn_recipe(item, to) {
             return false;
         }
-        let merge = self.stack_for(to, item);
         let stack = self.item(item).map_or(0, |i| i.stack);
         let copper = self.item(item).is_some_and(|i| i.base_item == COPPER);
         let purse = self
@@ -374,15 +405,10 @@ impl Functions<'_> {
             self.world.destroy(item);
             return false;
         }
-        let consumed = if let Some(onto) = merge {
-            if let Some(i) = self.item_mut(onto) {
-                i.stack += stack;
-            }
-            true
-        } else {
+        let consumed = self.merge_onto_stacks(to, item);
+        if !consumed {
             self.put_in(to, item);
-            false
-        };
+        }
         self.raise_inventory(EVENT_INVENTORY_ADDED, to, item, now);
         // Into the party's inventory (a pool member's, which is the party's): `CCParty`'s OnItemAdded (0x006313A0, its
         // possessor's slot 7; DAOLib dev/ITEMS.md) raises the "Items received" alert after INVENTORY_ADDED unless the
@@ -672,6 +698,40 @@ mod tests {
         let copper = s.give(chest, "gen_im_copper", 30);
         s.with(|f| acquire_item(f, follower, copper));
         assert_eq!(s.world.get(s.world.party()).unwrap().state["money"], 30);
+    }
+
+    #[test]
+    fn a_stack_fills_to_its_maximum_and_the_rest_goes_on() {
+        let mut s = scene();
+        let hero = s.hero;
+        let first = s.give(hero, "arrows", 1);
+        let most = s.with(|f| f.max_stack(first)).0;
+        s.world.get_mut(first).unwrap().item.as_mut().unwrap().stack = most - 2;
+        let second = s.give(hero, "arrows", most - 1);
+        let holder = s.world.add(ObjectType::Placeable, "h", "h", s.world.module(), [0.0; 3]);
+        let arriving = s.give(holder, "arrows", 5);
+        // Two go on the first, one on the second, and two are left to be placed.
+        assert!(!s.with(|f| f.merge_onto_stacks(hero, arriving)).0);
+        let stack = |s: &Scene, i: u32| s.world.get(i).unwrap().item.as_ref().unwrap().stack;
+        assert_eq!(
+            (stack(&s, first), stack(&s, second), stack(&s, arriving)),
+            (most, most, 2)
+        );
+        // What fits is used up.
+        let holder = s.world.add(ObjectType::Placeable, "h", "h", s.world.module(), [0.0; 3]);
+        let fits = s.give(holder, "arrows", 1);
+        s.world.get_mut(first).unwrap().item.as_mut().unwrap().stack = most - 1;
+        assert!(s.with(|f| f.merge_onto_stacks(hero, fits)).0);
+        assert_eq!(stack(&s, first), most);
+        // An infinite stack takes all and stays as it was.
+        let holder = s.world.add(ObjectType::Placeable, "h", "h", s.world.module(), [0.0; 3]);
+        let endless = s.give(holder, "arrows", 3);
+        let mut infinite = s.world.get(first).unwrap().item.clone().unwrap();
+        infinite.stack = most - 1;
+        infinite.props.infinite = true;
+        s.world.get_mut(first).unwrap().item = Some(infinite);
+        assert!(s.with(|f| f.merge_onto_stacks(hero, endless)).0);
+        assert_eq!(stack(&s, first), most - 1);
     }
 
     #[test]

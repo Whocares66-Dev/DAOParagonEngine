@@ -776,11 +776,7 @@ impl Functions<'_> {
         };
         let mut kept = Vec::new();
         for item in items {
-            if let Some(onto) = self.stack_for(party, item) {
-                let stack = self.item(item).map_or(0, |i| i.stack);
-                if let Some(i) = self.item_mut(onto) {
-                    i.stack += stack;
-                }
+            if self.merge_onto_stacks(party, item) {
                 self.world.destroy(item);
                 continue;
             }

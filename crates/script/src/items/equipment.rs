@@ -316,7 +316,7 @@ impl Functions<'_> {
     }
 
     /// The hands' weapons as the exe reads them for a choice by weapon (the active set's main and
-    /// off hand, `0x007F4EA0`, set -1, the active one: the lookup `0x00797AA0` replaces a set not
+    /// off hand, `0x007F4EA0`, set -1, the active one: the lookup `0x00797C00` replaces a set not
     /// below the count by the active): each as its bitm_base `Type` and
     /// whether its `EquippableSlots` is 1, the main hand's bit alone (`0x00A664C0`); none for an
     /// empty hand.

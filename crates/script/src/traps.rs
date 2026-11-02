@@ -1,10 +1,10 @@
-//! Traps and placeable collisions (paragon-agent-2's reconciled spec, triggers\reconciled.md): the two events a placeable
+//! Traps and placeable collisions: the two events a placeable
 //! raises of its own, EVENT_TYPE_TRAP_TRIGGERED (16) by a use and EVENT_TYPE_PLACEABLE_COLLISION (77) by a creature
 //! walking into its trigger boxes.
 //!
 //! Not here: the physics sender of event 16 (`CCPlaceable::RaiseTrapTriggeredEvent` 0x0074F900, the creature
 //! controller's trigger shape (mask 0x10) entering a placeable's box (mask 0x04)). Its masks' meaning is not clear
-//! (reconciled.md, "Sender 1"), so nothing raises it; it would sit beside [`PlaceableCollisions`] as a second enter
+//! (`CCPlaceable::RaiseTrapTriggeredEvent` 0x0074F900), so nothing raises it; it would sit beside [`PlaceableCollisions`] as a second enter
 //! test with the roles turned, and queue the same event (type 0x10, creator the placeable, object 0 the creature,
 //! no ints).
 
@@ -57,7 +57,7 @@ pub fn trap_on_use(world: &mut World, target: u32, user: u32) -> bool {
 /// (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0 -> `CCPlaceable::RaisePlaceableCollisionEvent` 0x0074DAA0). The host
 /// measures the overlaps; this keeps the engine's rule for them.
 ///
-/// The engine's rule (reconciled.md): PhysX reports a trigger on enter, leave and stay and OnTrigger acts on the
+/// The engine's rule: PhysX reports a trigger on enter, leave and stay and OnTrigger acts on the
 /// enter alone, so a creature standing in a box raises the event once until it leaves and enters again. Only the
 /// controlled creature counts, and only while its movement controller's state is not 0 (walking, running, stopping,
 /// turning in place: creature +0xB20 = controller +0xF0). The placeable is tested for nothing but the repeat byte

@@ -91,8 +91,8 @@ fn engine_share(rows: &Rows, o: &Object, link: i32) -> f32 {
         5 => a(4),                    // spellpower
         6 => a(6) * 5.0,              // health
         7 => a(3) * 5.0,              // mana or stamina
-        // The resistances: three attributes each less 10, summed and halved, not floored (the
-        // signs not checked in the exe).
+        // The resistances: three attributes each less 10, summed and halved, not floored (0x0079D0B1-0x0079D0D4,
+        // 0x0079D1A1-0x0079D1C2).
         8 => (less_ten(4) + less_ten(3) + less_ten(5)) * 0.5,
         9 => (less_ten(1) + less_ten(6) + less_ten(2)) * 0.5,
         _ => 0.0,
