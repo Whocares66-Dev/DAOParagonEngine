@@ -120,6 +120,13 @@ pub struct Subaction {
     /// The data's flags array (saved as 0x4103; the shim's `bools`): flag 0 is the handlers' "set up done" (DAOLib
     /// dev/SAVES.md :98).
     pub flags: Vec<bool>,
+    /// The rest of the data's arrays as a save holds them, kept as read and written back as they are (an animation's four
+    /// floats, a move's vectors): the host's own sub-actions have none, the engine's handlers' use of them is not read.
+    pub floats: Vec<f32>,
+    pub objects: Vec<u32>,
+    pub strings: Vec<String>,
+    pub vectors: Vec<[f32; 3]>,
+    pub quaternions: Vec<[f32; 4]>,
 }
 
 /// The sub-action types the host resumes (`CSSubActionHandler`'s numbers: DAOLib dev/script_commands/commands.md):

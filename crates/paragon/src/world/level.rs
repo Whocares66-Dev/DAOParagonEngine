@@ -5982,30 +5982,18 @@ pub fn spawn_area(
             module,
             [0.0; 3],
         );
+        let mut declared = paragon_script::Locals::default();
         if let Some(a) = world.0.get_mut(id) {
             a.script = area.script.clone();
             // The area file's whole VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) before the save's over it.
-            for (name, value) in &area.variables.ints {
-                a.locals.ints.insert(name.clone(), *value as i32);
-            }
-            for (name, value) in &area.variables.floats {
-                a.locals.floats.insert(name.clone(), *value);
-            }
-            for (name, kind, value) in &area.variables.texts {
-                if *kind == 12 {
-                    a.locals.resources.insert(name.clone(), value.clone());
-                } else {
-                    a.locals.strings.insert(name.clone(), value.clone());
-                }
-            }
-            if let Some(n) = area.area_id {
-                a.locals.ints.insert("AREA_ID".into(), n);
-            }
+            a.locals = area.declared_locals();
+            declared = a.locals.clone();
             // What the save tree kept of the area object: its variables and effects, over the file's.
             if let Some((vars, effects)) = &area.saved_state {
                 crate::save::savegame::apply_area_state(a, vars, effects, now);
             }
         }
+        world.0.declared_vars.insert(id, declared);
         id
     };
     shown_area.0 = Some(area_object);

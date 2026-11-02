@@ -193,7 +193,7 @@ pub fn saved_from_command(c: &CommandData) -> SavedCommand {
     }
 }
 
-fn subaction_from_saved(s: &SavedSubaction) -> Subaction {
+pub(crate) fn subaction_from_saved(s: &SavedSubaction) -> Subaction {
     Subaction {
         kind: s.kind,
         flag: s.flag,
@@ -204,6 +204,11 @@ fn subaction_from_saved(s: &SavedSubaction) -> Subaction {
         delay_ms: s.delay_ms,
         ints: s.data.ints.clone(),
         flags: s.data.bools.iter().map(|b| *b != 0).collect(),
+        floats: s.data.floats.clone(),
+        objects: s.data.objects.clone(),
+        strings: s.data.strings.clone(),
+        vectors: s.data.vectors.clone(),
+        quaternions: s.data.quaternions.clone(),
     }
 }
 
@@ -280,7 +285,11 @@ fn subaction_to_saved(s: &Subaction) -> SavedSubaction {
         data: DataArrays {
             ints: s.ints.clone(),
             bools: s.flags.iter().map(|b| i32::from(*b)).collect(),
-            ..DataArrays::default()
+            floats: s.floats.clone(),
+            objects: s.objects.clone(),
+            strings: s.strings.clone(),
+            vectors: s.vectors.clone(),
+            quaternions: s.quaternions.clone(),
         },
     }
 }

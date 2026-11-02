@@ -27,6 +27,9 @@ const APPROVAL: i32 = 100;
 /// and the follow's state (follow.rs).
 #[derive(Clone, Debug)]
 pub struct PartyData {
+    /// The approval records a load found no creature for (a follower of an area not entered yet): kept as saved and written
+    /// again while still none has one (`restore_approval`, `approval_records`).
+    pub approval_unplaced: Vec<(i32, (i32, i32, Option<u32>))>,
     /// #34: the selection (party +0x184), in the order selected; the controlled creature is its
     /// first (the observer 0x00637220), and `IsControlled` answers for any in it. Empty means
     /// nobody is controlled (the engine's -1), not the hero: the hero enters it by the new game's
@@ -58,6 +61,7 @@ pub struct PartyData {
 impl Default for PartyData {
     fn default() -> Self {
         Self {
+            approval_unplaced: Vec::new(),
             selection: Vec::new(),
             leader: OBJECT_INVALID,
             non_party: Vec::new(),
@@ -634,7 +638,7 @@ fn queue_approval_notice(world: &mut World, follower: u32, amount: i32) {
 /// object id and its Approval), those of the creatures SetFollowerApprovalEnabled made one for, by id, each with its
 /// Desc (SavegamePartyApprovalDesc 16297, the string reference SetFollowerApprovalDescription gave; none until then).
 pub fn approval_records(world: &World) -> Vec<(i32, i32, Option<u32>)> {
-    let mut found: Vec<(i32, i32, Option<u32>)> = world
+    let found: Vec<(i32, i32, Option<u32>)> = world
         .ids()
         .into_iter()
         .filter(|&o| {
@@ -651,8 +655,35 @@ pub fn approval_records(world: &World) -> Vec<(i32, i32, Option<u32>)> {
             )
         })
         .collect();
-    found.sort_unstable();
-    found
+    // In the order the records were made (a file's own order on a load), then by id.
+    let seq = |id: i32| {
+        world
+            .get(id as u32)
+            .and_then(|c| c.state.get("approval_seq").copied())
+            .unwrap_or(i32::MAX)
+    };
+    // Those a load had no creature for stand in their places, unless a creature has taken one since.
+    let mut placed: Vec<(i32, (i32, i32, Option<u32>))> = found.iter().map(|r| (seq(r.0), *r)).collect();
+    placed.sort_unstable();
+    let unplaced = world
+        .party_state
+        .approval_unplaced
+        .iter()
+        .filter(|(_, r)| !found.iter().any(|f| f.0 == r.0));
+    placed.extend(unplaced.copied());
+    placed.sort_by_key(|(seq, r)| (*seq, r.0));
+    placed.into_iter().map(|(_, r)| r).collect()
+}
+
+/// The next place in the approval list: one past the highest a record holds.
+fn next_approval_seq(world: &World) -> i32 {
+    world
+        .ids()
+        .into_iter()
+        .filter_map(|o| world.get(o)?.state.get("approval_seq").copied())
+        .chain(world.party_state.approval_unplaced.iter().map(|(s, _)| *s))
+        .max()
+        .map_or(0, |m| m + 1)
 }
 
 /// A load's approvals (the PRTY step 16275 of dev/SAVES.md, after the pool is placed): each record is made for its follower
@@ -662,10 +693,14 @@ pub fn restore_approval(world: &mut World, records: &[(i32, i32, Option<u32>)]) 
     for &(id, level, desc) in records {
         let o = id as u32;
         if !is_creature(world, o) {
+            let seq = next_approval_seq(world);
+            world.party_state.approval_unplaced.push((seq, (id, level, desc)));
             continue;
         }
+        let seq = next_approval_seq(world);
         if let Some(c) = world.get_mut(o) {
             c.state.insert("approval_enabled", 1);
+            c.state.insert("approval_seq", seq);
             c.state.insert("approval", level);
             match desc {
                 Some(d) => c.state.insert("approval_description", d as i32),
@@ -1030,7 +1065,9 @@ impl Functions<'_> {
                 let enabled = m.pop_int()? != 0;
                 let had = self.state(o, "approval_enabled", 0) != 0;
                 if enabled != had {
+                    let seq = next_approval_seq(self.world);
                     self.set_state(o, "approval_enabled", enabled.into());
+                    self.set_state(o, "approval_seq", seq);
                     self.set_state(o, "approval", 0);
                     if let Some(c) = self.world.get_mut(o) {
                         c.state.remove("approval_description");
@@ -1335,10 +1372,14 @@ mod tests {
         restore_approval(&mut fresh, &saved);
         let hero2 = fresh.hero();
         assert_eq!(call(&mut fresh, hero2, 622, &[O(f2)]), [I(-40)]);
-        // The record exists again, so the approval moves; the one with no creature is dropped.
+        // The record exists again, so the approval moves; the one with no creature yet is kept as saved, to be written again
+        // (a follower of an area not entered).
         call(&mut fresh, hero2, 324, &[O(f2), I(10), I(0)]);
         assert_eq!(call(&mut fresh, hero2, 622, &[O(f2)]), [I(-30)]);
-        assert_eq!(approval_records(&fresh), [(f2 as i32, -30, Some(1234))]);
+        assert_eq!(
+            approval_records(&fresh),
+            [(f2 as i32, -30, Some(1234)), (g as i32, 0, None)]
+        );
     }
 
     /// The gift screen's give is an EVENT_TYPE_GIFT_ITEM to the follower with the item as its object 0.

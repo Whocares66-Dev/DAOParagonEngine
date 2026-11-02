@@ -13,13 +13,13 @@
 
 #![cfg_attr(not(feature = "remote"), allow(dead_code))]
 
-use crate::save::savecommand::Live;
+use crate::save::savecommand::{self, Live};
 use crate::save::savegame;
 use bevy::prelude::*;
 use daolib_sys::save::{
-    DataArrays, Quickslot, Save, SavedAppearance, SavedArea, SavedCampaign, SavedCreature, SavedEffect, SavedEvent,
-    SavedItem, SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedScriptEvent, SavedStore, SavedTrigger,
-    SavedWaypoint, Stat, Var, VarValue,
+    DataArrays, Quickslot, Save, SavedAppearance, SavedArea, SavedCampaign, SavedCommand, SavedCreature, SavedEffect,
+    SavedEvent, SavedItem, SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedScriptEvent, SavedStore,
+    SavedSubaction, SavedTrigger, SavedWaypoint, Stat, Var, VarValue,
 };
 use paragon_script::{EffectData, Locals, Object, ObjectType, World};
 use std::path::{Path, PathBuf};
@@ -88,6 +88,16 @@ fn vars_of(l: &Locals) -> Vec<Var> {
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// An object's variables without those still at the value it was made with (`World::declared_vars`).
+fn vars_declared_out(world: &World, id: u32, locals: &Locals) -> Vec<Var> {
+    let mut vars = vars_of(locals);
+    if let Some(declared) = world.declared_vars.get(&id) {
+        let declared = vars_of(declared);
+        vars.retain(|v| !declared.contains(v));
+    }
+    vars
 }
 
 fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
@@ -208,7 +218,12 @@ fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
             Stat {
                 property: p,
                 base: o.properties.get(&(p, 2)).copied().unwrap_or(0.0),
-                modifier: o.properties.get(&(p, 4)).copied().unwrap_or(0.0),
+                modifier: paragon_script::saved_modifier(
+                    world,
+                    o.id,
+                    p,
+                    o.properties.get(&(p, 4)).copied().unwrap_or(0.0),
+                ),
                 current: o.properties.get(&(p, 3)).copied(),
                 regen: regeneration.map(|r| r.0),
                 combat_regen: regeneration.map(|r| r.1),
@@ -258,6 +273,10 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
             .filter_map(|((s, slot), item)| item_of(world, *item, [*slot as f32, *s as f32, 0.0])),
     );
     let pooled = paragon_script::party_pool(world).contains(&id) || id == world.hero();
+    let (plot, plain): (Vec<u32>, Vec<u32>) = o
+        .inventory
+        .iter()
+        .partition(|id| world.get(**id).and_then(|o| o.item.as_ref()).is_some_and(|i| i.plot));
     let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
     let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
     abilities.sort_unstable();
@@ -354,12 +373,9 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         equipment_set: set,
         equipment,
         // A pool member's backpack is the party's: kept once, with the party.
-        backpack: if pooled {
-            Vec::new()
-        } else {
-            items_of(world, &o.inventory)
-        },
-        plot_items: Vec::new(),
+        backpack: if pooled { Vec::new() } else { items_of(world, &plain) },
+        // A plot item of a creature (a key it carries) is in its plot list, as the party's are.
+        plot_items: if pooled { Vec::new() } else { items_of(world, &plot) },
         money: 0,
         effects: effects_of(&o.effects, world.now),
         vars: vars_of(&o.locals),
@@ -399,7 +415,7 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
         max_health: state("max_health").unwrap_or(0) as f32,
         event_script: o.script.clone(),
         items: items_of(world, &o.inventory),
-        max_items: 0,
+        max_items: world.max_slots(id),
         treasure_group: state("treasure_category").unwrap_or(0),
         rank: state("rank").unwrap_or(0),
         team: state("team").unwrap_or(-1),
@@ -460,12 +476,15 @@ pub(crate) fn travelling(world: &World) -> Vec<u32> {
 /// (`SetGroupHostility`), each with the groups it is hostile to. The matrix is over all groups, not the first nine: the
 /// Wilds' darkspawn (group 18) were not hostile to the party after a load (#186).
 fn groups_of(world: &World) -> Vec<(i32, Vec<i32>)> {
-    let mut ids: Vec<i32> = (0..=8).collect();
+    let mut ids: Vec<i32> = vec![0, 1, 2];
     ids.extend(world.groups_set());
     ids.sort_unstable();
     ids.dedup();
+    // A row holds the lower groups a group is hostile to, as an original's does (group 1: [0], 2: [1], 15: [0, 2, 9]); the
+    // load takes a pair from either row (`world_from_save`), so a Paragon save of the earlier symmetric rows reads as well.
+    // Which groups have a row is inferred from saves (group 0 and the higher group of each pair a script set), not read.
     ids.iter()
-        .map(|&a| (a, ids.iter().copied().filter(|b| world.hostile(a, *b)).collect()))
+        .map(|&a| (a, (0..a).filter(|b| world.hostile(a, *b)).collect()))
         .collect()
 }
 
@@ -481,7 +500,7 @@ pub(crate) fn area_of(
     let mut out = SavedArea {
         tag: a.tag.clone(),
         id: area,
-        vars: vars_of(&a.locals),
+        vars: vars_declared_out(world, area, &a.locals),
         effects: effects_of(&a.effects, world.now),
         // What the party has explored (SavegameAreaMap), as the fog keeps it.
         explored: world
@@ -584,7 +603,13 @@ pub fn capture(
         id: world.module(),
         resource: base.map(|b| b.campaign.resource.clone()).unwrap_or_default(),
         creature_time_before_decay: decay_total(world, base),
-        vars: module.map(|m| vars_of(&m.locals)).unwrap_or_default(),
+        vars: module
+            .map(|m| {
+                // A declared variable still at its declared value is not saved: an original's save has none of those
+                // (the load puts the declared ones back first, `world_of_campaign`). Inferred from a save, not read.
+                vars_declared_out(world, world.module(), &m.locals)
+            })
+            .unwrap_or_default(),
         entry_area: here,
         entry_area_list: base.map(|b| b.campaign.entry_area_list.clone()).unwrap_or_default(),
         // The controlled character's place, not the hero's: an original save (Brecilian Forest, the
@@ -716,7 +741,11 @@ pub fn capture(
         plots: world
             .plots_stored()
             .into_iter()
-            .filter(|(_, words)| *words != [0; 4])
+            // A plot the base lists stays listed with its flags cleared: left out, the write would keep the base's old words.
+            .filter(|(guid, words)| {
+                *words != [0; 4]
+                    || base.is_some_and(|b| b.party.plots.iter().any(|p| p.guid.eq_ignore_ascii_case(guid)))
+            })
             .map(|(guid, words)| SavedPlot { guid, words })
             .collect(),
         unread_codex: world.journal.unread_codex.clone(),
@@ -746,7 +775,191 @@ pub fn capture(
     save.world_timer = world.world_timer();
     save.next_effect_id = paragon_script::effect_counter(world);
     save.events = events_of(world);
+    if let Some(base) = base {
+        keep_stored_poses(&mut save, base, tree);
+    }
     Ok(save)
+}
+
+/// An object that has not moved keeps the pose the file stored. The script world holds a facing in degrees and a position
+/// as `f32`, from which the quaternion and the vector are made again, a few units in the last place off the file's: within
+/// [`POSE_EPSILON`] the stored bits are written back, so a save with no play gives back what it read (#373).
+const POSE_EPSILON: f32 = 1e-4;
+
+fn keep_pose(position: &mut [f32; 3], orientation: &mut [f32; 4], before: ([f32; 3], [f32; 4])) {
+    let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < POSE_EPSILON);
+    if near(position, &before.0) {
+        *position = before.0;
+    }
+    // The world holds a facing about z and the file a whole quaternion (an object laid on a slope, a tilted placeable): the
+    // facing the same, the file's quaternion stays with its tilt.
+    let turned = (savegame::facing_of(*orientation) - savegame::facing_of(before.1) + 540.0).rem_euclid(360.0) - 180.0;
+    if near(orientation, &before.1) || turned.abs() < 1e-3 {
+        *orientation = before.1;
+    }
+}
+
+/// The vectors of a command's data (a move's target, a turn's direction) are made again from the script world's place and
+/// facing, a unit in the last place off the file's: within [`POSE_EPSILON`] the stored ones stay.
+fn keep_vectors(data: &mut DataArrays, before: &DataArrays) {
+    let near = |a: &[f32; 3], b: &[f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < POSE_EPSILON);
+    if data.vectors.len() == before.vectors.len() && data.vectors.iter().zip(&before.vectors).all(|(a, b)| near(a, b)) {
+        data.vectors.clone_from(&before.vectors);
+    }
+}
+
+/// A creature's, placeable's or trigger's commands: the vectors of those that are the file's still.
+fn keep_commands(
+    (current, queue, subs): (
+        &mut Option<SavedCommand>,
+        &mut [SavedCommand],
+        &mut Option<Vec<SavedSubaction>>,
+    ),
+    (b_current, b_queue, b_subs): (&Option<SavedCommand>, &[SavedCommand], &Option<Vec<SavedSubaction>>),
+) {
+    // A command the world still holds as the file's restores to is written as the file has it: the data arrays of a command
+    // are re-made in one shape per kind (`saved_from_command`), which a file's of another shape (a play-animation of 6 ints,
+    // a floats array of 4) does not have. It is the file's when both translate to the same command.
+    let same = |c: &SavedCommand, b: &SavedCommand| {
+        *c == savecommand::saved_from_command(&savecommand::command_from_saved(b, 0, 0.0))
+    };
+    if let (Some(c), Some(b)) = (current, b_current)
+        && c.kind == b.kind
+    {
+        keep_vectors(&mut c.data, &b.data);
+        if same(c, b) {
+            *c = b.clone();
+        }
+    }
+    for (c, b) in queue.iter_mut().zip(b_queue) {
+        if c.kind == b.kind {
+            keep_vectors(&mut c.data, &b.data);
+            if same(c, b) {
+                *c = b.clone();
+            }
+        }
+    }
+    if let (Some(c), Some(b)) = (subs, b_subs) {
+        for (c, b) in c.iter_mut().zip(b) {
+            if c.kind == b.kind {
+                keep_vectors(&mut c.data, &b.data);
+                if savecommand::subaction_from_saved(c) == savecommand::subaction_from_saved(b) {
+                    *c = b.clone();
+                }
+            }
+        }
+    }
+}
+
+fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
+    // An event due at the same moment, to the millisecond or so of the clocks' rounding, keeps the file's day and time.
+    // An event already due when the file was saved is restored as due now (`restore_events` clamps), so it is written at the
+    // clock of the capture and not at its own moment: the file's moment stays while it is still overdue.
+    let moment = |e: &SavedEvent| i64::from(e.day) * paragon_script::DAY_MS + i64::from(e.time);
+    let clock = |t: (i32, i32)| i64::from(t.0) * paragon_script::DAY_MS + i64::from(t.1);
+    let (was, now) = (clock(base.world_timer), clock(save.world_timer));
+    // The script's own target is the entry's where the file had none, and the caller the script's creator (`restore_events`):
+    // an event that is the file's still is written as the file has it, with its none and its caller.
+    let script = |e: &SavedEvent| {
+        e.script.clone().map(|mut s| {
+            if s.target == u32::MAX {
+                s.target = e.target;
+            }
+            s
+        })
+    };
+    for e in &mut save.events {
+        let due = |b: &SavedEvent| {
+            (moment(b) - moment(e)).abs() <= 5 || (moment(b) <= was && moment(e) <= now + 5 && moment(e) >= moment(b))
+        };
+        if let Some(b) = base
+            .events
+            .iter()
+            .find(|b| (b.id, b.target) == (e.id, e.target) && script(b) == script(e) && due(b))
+        {
+            *e = b.clone();
+        }
+    }
+    keep_pose(
+        &mut save.hero.position,
+        &mut save.hero.orientation,
+        (base.hero.position, base.hero.orientation),
+    );
+    keep_commands(
+        (
+            &mut save.hero.current_command,
+            &mut save.hero.commands,
+            &mut save.hero.current_subactions,
+        ),
+        (
+            &base.hero.current_command,
+            &base.hero.commands,
+            &base.hero.current_subactions,
+        ),
+    );
+    for c in &mut save.party.pool {
+        if let Some(b) = base.party.pool.iter().find(|b| b.id == c.id) {
+            keep_pose(&mut c.position, &mut c.orientation, (b.position, b.orientation));
+            keep_commands(
+                (&mut c.current_command, &mut c.commands, &mut c.current_subactions),
+                (&b.current_command, &b.commands, &b.current_subactions),
+            );
+        }
+    }
+    let entry = &mut save.campaign;
+    let before = &base.campaign;
+    if entry.entry_area.eq_ignore_ascii_case(&before.entry_area) {
+        let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < POSE_EPSILON);
+        if near(&entry.entry_position, &before.entry_position) {
+            entry.entry_position = before.entry_position;
+        }
+        if near(&entry.entry_orientation, &before.entry_orientation) {
+            entry.entry_orientation = before.entry_orientation;
+        }
+    }
+    for a in &mut save.areas {
+        let Some(b) = tree.area(&a.tag) else {
+            continue;
+        };
+        for c in &mut a.creatures {
+            if let Some(b) = b.creatures.iter().find(|b| b.id == c.id) {
+                keep_pose(&mut c.position, &mut c.orientation, (b.position, b.orientation));
+                keep_commands(
+                    (&mut c.current_command, &mut c.commands, &mut c.current_subactions),
+                    (&b.current_command, &b.commands, &b.current_subactions),
+                );
+            }
+        }
+        for p in &mut a.placeables {
+            if let Some(b) = b.placeables.iter().find(|b| b.id == p.id) {
+                keep_pose(&mut p.position, &mut p.orientation, (b.position, b.orientation));
+                keep_commands(
+                    (&mut p.current_command, &mut p.commands, &mut p.current_subactions),
+                    (&b.current_command, &b.commands, &b.current_subactions),
+                );
+            }
+        }
+        for t in &mut a.triggers {
+            if let Some(b) = b.triggers.iter().find(|b| b.id == t.id) {
+                keep_pose(&mut t.position, &mut t.orientation, (b.position, b.orientation));
+            }
+        }
+        for s in &mut a.stores {
+            if let Some(b) = b.stores.iter().find(|b| b.id == s.id)
+                && s.position
+                    .iter()
+                    .zip(&b.position)
+                    .all(|(x, y)| (x - y).abs() < POSE_EPSILON)
+            {
+                s.position = b.position;
+            }
+        }
+        for w in &mut a.waypoints {
+            if let Some(b) = b.waypoints.iter().find(|b| b.id == w.id) {
+                keep_pose(&mut w.position, &mut w.orientation, (b.position, b.orientation));
+            }
+        }
+    }
 }
 
 /// The events waiting in the world's queue as the save keeps them (`AIMaster::Save`, 0x0064A9D0): each a script event
@@ -1671,7 +1884,7 @@ mod tests {
         let groups = groups_of(&world);
         let hostile_to = |a: i32| groups.iter().find(|(g, _)| *g == a).map(|(_, h)| h.clone()).unwrap();
         assert_eq!(hostile_to(18), vec![0, 4]);
-        assert!(hostile_to(0).contains(&18) && hostile_to(4).contains(&18));
+        assert!(!hostile_to(0).contains(&18) && groups.iter().all(|(g, _)| *g != 4));
     }
 
     /// A bag whose corpse has decayed keeps the corpse's appearance (+0x668, LootableCreatureAppearanceType) through a save:

@@ -83,6 +83,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             // list scripts' runner compares it without case (0x006FBC58 → 0x004C0350).
             world.module_name = "single player".into();
             let module = world.module();
+            let mut declared = paragon_script::Locals::default();
             if let Some(m) = world.get_mut(module) {
                 m.script = campaign.script.clone();
                 for (name, kind, value) in campaign.variables {
@@ -99,7 +100,9 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
                         _ => {}
                     }
                 }
+                declared = m.locals.clone();
             }
+            world.declared_vars.insert(module, declared);
             // The area lists GetObjectByTag is bounded by (World::by_tag): each area's list, the
             // tree's top-level group (pre01al_kings_camp: pre100ar_kings_camp alone;
             // pre04al_kings_camp_night: the night camp and charge_betrayal_ostagar).

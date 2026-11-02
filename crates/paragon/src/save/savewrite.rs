@@ -68,7 +68,7 @@ pub fn quirks(save: &mut Save, deactivating: &dyn Fn(u32) -> bool) {
 
 /// The save's areas held whole, so that the quirks reach them: the areas the model reads from the base file are
 /// taken in, each once.
-fn with_areas(save: &mut Save) {
+pub(crate) fn with_areas(save: &mut Save) {
     let held: Vec<String> = save.areas.iter().map(|a| a.tag.clone()).collect();
     for tag in save.area_tags.clone() {
         if !held.iter().any(|h| h.eq_ignore_ascii_case(&tag))

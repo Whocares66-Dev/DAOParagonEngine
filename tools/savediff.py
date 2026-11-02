@@ -60,7 +60,10 @@ def diff(a, b, path, out):
         out.append((path, short(a), short(b)))
 
 
-KEYS = ["ObjectID", "ScriptVarTableName", "SavegameJournalResRef", "SavegameWorldDBIDgroup"]
+KEYS = [
+    "ObjectID", "ScriptVarTableName", "SavegameJournalResRef", "SavegameWorldDBIDgroup", "SavegamePlotGuid",
+    "SavegameWorldmapMapTag", "SavegameWorldmapMapPinTag", "SavegameStatPropertyIndex", "SavegameGroupID",
+]
 
 
 def list_key(a, b):

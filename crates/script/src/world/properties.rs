@@ -463,8 +463,15 @@ impl Functions<'_> {
                 self.update_property(creature, p, CURRENT, v);
             }
         }
+        // Conditional where the row gives nothing with no weapon condition (the passive_of rule above).
+        let conditional = !given.is_empty() && self.passive_of(ability, NO_CONDITION).is_empty();
         if let Some(o) = self.world.get_mut(creature) {
             o.creature.passives.insert(ability, given);
+            if conditional {
+                o.creature.conditional_passives.insert(ability);
+            } else {
+                o.creature.conditional_passives.remove(&ability);
+            }
         }
     }
 
@@ -473,7 +480,10 @@ impl Functions<'_> {
         let given = self
             .world
             .get_mut(creature)
-            .and_then(|o| o.creature.passives.remove(&ability))
+            .and_then(|o| {
+                o.creature.conditional_passives.remove(&ability);
+                o.creature.passives.remove(&ability)
+            })
             .unwrap_or_default();
         for (p, v) in given {
             self.update_property(creature, p, MODIFIER, -v);
@@ -583,6 +593,22 @@ pub fn restore_passives(f: &mut Functions<'_>, creature: u32) {
         o.creature.passives = given;
         o.creature.passive_condition = Some(NO_CONDITION);
     }
+}
+
+/// A property's modifier as the engine's save writes it: with the conditional passives off (it takes every passive off for the
+/// creature's condition and puts them on for 0xFF before writing the properties, `0x0071BA40` from `0x006B256D`), the
+/// unconditional ones on. `modifier` is the live one.
+pub fn saved_modifier(world: &World, creature: u32, property: i32, modifier: f32) -> f32 {
+    let Some(o) = world.get(creature) else {
+        return modifier;
+    };
+    o.creature
+        .conditional_passives
+        .iter()
+        .filter_map(|a| o.creature.passives.get(a))
+        .flatten()
+        .filter(|(p, _)| *p == property)
+        .fold(modifier, |m, (_, v)| m - v)
 }
 
 /// The weapon condition of no hands that count (`0x0071A0C0`'s 0xFF).

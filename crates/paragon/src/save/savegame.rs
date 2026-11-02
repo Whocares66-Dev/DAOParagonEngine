@@ -818,6 +818,10 @@ pub fn world_from_save(
                 world.set_hostile(*a, *b, hostile_a.contains(b) || hostile_b.contains(a));
             }
         }
+        // A row names groups that have none of their own (28: [0, 22, 27], 27 listing nothing): those pairs too.
+        for b in hostile_a.iter().filter(|b| !groups.iter().any(|(g, _)| g == *b)) {
+            world.set_hostile(*a, *b, true);
+        }
     }
     let hero = world.hero();
     let party = world.party();

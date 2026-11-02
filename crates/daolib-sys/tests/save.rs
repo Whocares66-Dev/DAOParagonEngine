@@ -659,3 +659,61 @@ fn blank_metadata_takes_every_field_it_is_given() {
     let again = Meta::parse(&out).expect("reads");
     assert_eq!(again, meta);
 }
+
+/// Every `.das` under the folder PARAGON_TEST_SAVES names (a scratch copy of saves, from any number of characters, in
+/// any area) read and written back with nothing changed: core's round trip (`Read`, then `Write` over the same bytes)
+/// is byte for byte the file, and a `.das.met` beside it likewise. Skipped where the variable is not set.
+#[test]
+fn every_save_in_a_folder_is_written_back_byte_for_byte() {
+    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
+        return;
+    };
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                files(&p, out);
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("das")) {
+                out.push(p);
+            }
+        }
+    }
+    let mut saves = Vec::new();
+    files(std::path::Path::new(&root), &mut saves);
+    saves.sort();
+    let mut bad = Vec::new();
+    for path in &saves {
+        let original = std::fs::read(path).expect("read");
+        let written = Save::parse(&original).and_then(|s| s.write_original(&original));
+        match written {
+            Ok(w) if w.bytes == original => {}
+            Ok(w) => bad.push(format!(
+                "{}: {} bytes against {}, differ at {:x?} (offset, written, original)",
+                path.display(),
+                w.bytes.len(),
+                original.len(),
+                w.bytes
+                    .iter()
+                    .zip(&original)
+                    .enumerate()
+                    .filter(|(_, (a, b))| a != b)
+                    .take(8)
+                    .map(|(i, (a, b))| (i, *a, *b))
+                    .collect::<Vec<_>>()
+            )),
+            Err(e) => bad.push(format!("{}: {e}", path.display())),
+        }
+        let met = path.with_extension("das.met");
+        if let Ok(meta) = std::fs::read(&met) {
+            let model = Meta::parse(&meta).expect("meta");
+            let back = model.write(Some(&meta));
+            match back {
+                Ok(b) if b == meta => {}
+                Ok(b) => bad.push(format!("{}: {} bytes against {}", met.display(), b.len(), meta.len())),
+                Err(e) => bad.push(format!("{}: {e}", met.display())),
+            }
+        }
+    }
+    eprintln!("{} saves", saves.len());
+    assert!(bad.is_empty(), "not written back as read:\n{}", bad.join("\n"));
+}

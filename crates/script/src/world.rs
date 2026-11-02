@@ -365,6 +365,10 @@ pub struct World {
     pub(crate) plot_depth: u32,
     /// Groups set hostile to one another, either way round.
     hostile: HashMap<(i32, i32), bool>,
+    /// The variables an object was made with, by id (the module's, from its campaign file; an area's, from its `.are`),
+    /// before any script ran: a save leaves out the one still at its declared value (an original's keeps none of the
+    /// declared ones that are untouched).
+    pub declared_vars: HashMap<u32, Locals>,
     /// What the interface, the options and the game's meta functions keep (interface.rs): the
     /// game mode, the world map, map pins, level-up flags, achievements, ...
     pub interface: crate::interface::Interface,
@@ -510,6 +514,7 @@ impl Default for World {
             cutscene: None,
             cutscene_replacements: Vec::new(),
             hostile: HashMap::new(),
+            declared_vars: HashMap::new(),
             interface: Default::default(),
             melee: Default::default(),
             path_blockers: HashMap::new(),
@@ -970,10 +975,11 @@ impl World {
                 .unwrap_or(key == (0, 1) || key == (1, 2))
     }
 
-    /// The groups a script has set hostile to one another or not, in order (the pairs `SetGroupHostility` kept), for a
-    /// save to write: the engine's matrix is over every group, not the first nine (issue #186: the Wilds' darkspawn, group 18).
+    /// The groups a script has set hostile to one another or not (`SetGroupHostility`), each the higher of its pair, in
+    /// order, for a save to write: an original's keeps a row for a group with the lower groups it is hostile to (issue
+    /// #186: the Wilds' darkspawn, group 18; #373: a file lists 0, 1, 2 and the higher member of each pair set).
     pub fn groups_set(&self) -> Vec<i32> {
-        let mut groups: Vec<i32> = self.hostile.keys().flat_map(|(a, b)| [*a, *b]).collect();
+        let mut groups: Vec<i32> = self.hostile.keys().map(|(_, b)| *b).collect();
         groups.sort_unstable();
         groups.dedup();
         groups

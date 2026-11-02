@@ -164,6 +164,9 @@ pub struct CreatureData {
     /// The passives applied to its property modifiers, by ability, what each added
     /// (properties.rs, `sync_passives`).
     pub passives: BTreeMap<i32, Vec<(i32, f32)>>,
+    /// Of those, the abilities whose passive is applied only for a weapon condition (a conditional row of passive_abilities,
+    /// which gives nothing for 0xFF): a save writes the modifiers without them (properties.rs, `saved_modifier`).
+    pub conditional_passives: std::collections::BTreeSet<i32>,
     /// The weapon condition its conditional passives were last applied for (the stats' +0x1B8:
     /// 1 one weapon, 2 weapon and shield, 4 two-handed, 8 dual melee, 16 ranged or staff, 0xFF
     /// none; properties.rs, `passive_condition`); `None` before the first equip or unequip stands

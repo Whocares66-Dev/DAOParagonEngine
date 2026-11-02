@@ -79,6 +79,9 @@ struct WriteCtx
     std::unordered_map<uint32_t, const sv::Item *> items;
     std::unordered_set<uint32_t> used;
     uint32_t lastId = 0;
+    // The highest id handed out by Claim: the pool's counter is raised to it and no further, since a file's own
+    // counter can sit below the highest id in use (three of sixteen real saves) and an unchanged write keeps it.
+    uint32_t claimedMax = 0;
     int32_t lastEffect = 0;
     uint32_t created = 0, removed = 0, renumbered = 0;
     std::vector<std::string> notes;
@@ -164,12 +167,14 @@ struct WriteCtx
         {
             used.insert(want);
             lastId = std::max(lastId, want);
+            claimedMax = std::max(claimedMax, want);
             return want;
         }
         do
             ++lastId;
         while (used.contains(lastId));
         used.insert(lastId);
+        claimedMax = std::max(claimedMax, lastId);
         ++renumbered;
         return lastId;
     }
@@ -715,6 +720,9 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
         // after the first), where the model has none. [I]
         if (!look.heraldryVariation && c.kind != sv::Creature::Kind::Area)
             look.heraldryVariation = std::vector<std::uint8_t>{0, 0, 0, 0, 0, 0, 255};
+        // An area creature's, seven 0xFF (18 of 18 that have any, in one real save). [I]
+        else if (!look.heraldryVariation)
+            look.heraldryVariation = std::vector<std::uint8_t>(7, 255);
         if (!c.appearance)
             c.appearance = std::move(look);
         // What a creature the engine made holds that the model keeps no value of: the engine's fresh struct (every
@@ -722,6 +730,12 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
         // them. [I] from one real save's hero.
         if (!c.bodybagId)
             c.bodybagId = 0xFFFFFFFFu;
+        // A creature of an area holds its own backpack: 96 slots unless a script changed it (every one of a real save has 96).
+        if (c.kind == sv::Creature::Kind::Area && !c.maxItems)
+            c.maxItems = 96;
+        // And may change its equipment (2214 of 2214 in a real save).
+        if (c.kind == sv::Creature::Kind::Area && !c.canChangeEquipment)
+            c.canChangeEquipment = static_cast<uint8_t>(1);
         if (c.kind != sv::Creature::Kind::Area)
         {
             Put(c.maxItems, -1, true);
@@ -865,6 +879,8 @@ void PutPlaceable(WriteCtx &ctx, sv::Placeable &p, const dl_sv_placeable &v, boo
     }
     if (v.lootable_object >= 0)
         Put(p.lootableObjectId, static_cast<uint32_t>(v.lootable_object), true);
+    else if (make)
+        Put(p.lootableObjectId, 0xFFFFFFFFu, true); // none, as 3337 of the 3345 placeables of a real save have it
     if (v.lootable_appearance >= 0)
         Put(p.lootableCreatureAppearanceType, static_cast<uint16_t>(v.lootable_appearance), true);
     SyncItems(ctx, p.items, Span(v.items, v.item_count), false);
@@ -901,6 +917,15 @@ void PutWaypoint(WriteCtx &ctx, sv::Waypoint &w, const dl_sv_waypoint &v, bool m
     Put(w.position, V3(v.position), make);
     PutTurn(w.orientation, v.orientation, make);
     Put(w.active, v.active, make);
+    // The note: its flag, and the rest as the engine's writer gives them (every waypoint of a real save has all four).
+    // Without a note the rest is not read by the engine and a file's leftovers stay as they are.
+    Put(w.mapNote, static_cast<std::uint8_t>(v.has_map_note ? 1 : 0), make);
+    if (v.has_map_note || make)
+    {
+        Put(w.mapNoteEnabled, v.map_note_enabled, make);
+        Put(w.mapNoteType, static_cast<std::uint32_t>(v.map_note_type), make);
+        Put(w.mapNoteTextStrref, v.map_note_text, make);
+    }
 }
 
 // A list of one kind of object: the views', each the file's of that id (in any area) with the views' fields laid
@@ -1021,7 +1046,9 @@ void PutArea(WriteCtx &ctx, sv::Area &a, const dl_sv_area &v)
         Assign(a.roomsViewed, v.rooms_viewed, v.room_viewed_count);
     SyncEffects(a.effects, Span(v.effects, v.effect_count), ctx);
     SyncVars(a.variables, Span(v.vars, v.var_count), true);
-    if (v.explored_size && v.explored_size == a.map.bits.size())
+    // An area the file has keeps its grid's size (the load takes bytes of exactly W * H / 8 + 1 and ignores others); a new
+    // one takes the model's, which is made at that size from the same rectangle.
+    if (v.explored_size && (a.map.bits.empty() || v.explored_size == a.map.bits.size()))
         Assign(a.map.bits, v.explored, v.explored_size);
 }
 
@@ -1114,22 +1141,44 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
         at->updated = static_cast<int8_t>(p.updated);
     }
     c.plotActions.enabled = v.plot_actions_enabled;
+    c.plotActions.currentSet = static_cast<std::uint16_t>(v.plot_actions_set);
     if (v.world_map && *v.world_map)
         c.worldMap.primaryMap = Wide(v.world_map);
     if (v.world_map_secondary)
         c.worldMap.secondaryMap = Wide(v.world_map_secondary);
     c.worldMap.guiStatus = static_cast<uint32_t>(v.world_map_gui);
+    // A map or a pin the file lacks is made only for a file with no maps (a blank's): an original's lists every one it has.
+    const bool fresh_maps = c.worldMap.maps.empty();
     for (const auto &p : Span(v.pins, v.pin_count))
     {
         const std::wstring map = Wide(p.map), tag = Wide(p.tag);
-        for (auto &m : c.worldMap.maps)
-            if (SameText(m.tag, map))
-                for (auto &pin : m.pins)
-                    if (SameText(pin.tag, tag))
-                    {
-                        pin.state = static_cast<int8_t>(p.state);
-                        pin.activatedPreviously = p.activated != 0 ? 1 : 0;
-                    }
+        // A map or a pin the file lacks (a blank's has none) is made with its tag; the engine takes a saved one by its tag
+        // among the world maps it made from the .map resources (SAVES.md; the lookup by tag is read, the ids are not).
+        auto map_at = std::find_if(c.worldMap.maps.begin(), c.worldMap.maps.end(),
+                                   [&](const auto &m) { return SameText(m.tag, map); });
+        if (map_at == c.worldMap.maps.end())
+        {
+            if (!fresh_maps)
+                continue;
+            sv::WorldMapMap made;
+            made.tag = map;
+            c.worldMap.maps.push_back(std::move(made));
+            map_at = c.worldMap.maps.end() - 1;
+        }
+        auto &m = *map_at;
+        auto pin_at = std::find_if(m.pins.begin(), m.pins.end(), [&](const auto &x) { return SameText(x.tag, tag); });
+        if (pin_at == m.pins.end())
+        {
+            if (!fresh_maps)
+                continue;
+            sv::WorldMapPin made;
+            made.tag = tag;
+            made.lastState = static_cast<int8_t>(p.state);
+            m.pins.push_back(std::move(made));
+            pin_at = m.pins.end() - 1;
+        }
+        pin_at->state = static_cast<int8_t>(p.state);
+        pin_at->activatedPreviously = p.activated != 0 ? 1 : 0;
     }
     // Each map's player pin and route, by its tag (MapObject's saver 0x007C61B0 writes them from the map's +0x16C, +0xFC and
     // +0x118).
@@ -1142,6 +1191,13 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
                 out.emplace_back(p.x, p.y);
             return out;
         };
+        if (fresh_maps &&
+            std::none_of(c.worldMap.maps.begin(), c.worldMap.maps.end(), [&](const auto &m) { return SameText(m.tag, tag); }))
+        {
+            sv::WorldMapMap made;
+            made.tag = tag;
+            c.worldMap.maps.push_back(std::move(made));
+        }
         for (auto &m : c.worldMap.maps)
             if (SameText(m.tag, tag))
             {
@@ -1201,7 +1257,10 @@ void PutParty(WriteCtx &ctx, sv::Party &p, const dl_sv_party &v)
         {
             p.plots.push_back({});
             at = p.plots.end() - 1;
+            // A GUID is written as the engine writes one, in capitals.
             at->guid = guid;
+            for (auto &c : at->guid)
+                c = static_cast<wchar_t>(std::towupper(c));
         }
         at->flags = {e.words[0], e.words[1], e.words[2], e.words[3]};
     }
@@ -1270,6 +1329,11 @@ void PutEvents(WriteCtx &ctx, sv::GameState &state, std::span<const dl_sv_event>
         else
             out.push_back(std::move(made));
     }
+    // The engine's own events, which Paragon's world has no counterpart of (a load restores only script events), stay as the
+    // file has them. [I]
+    for (std::size_t i = 0; i < state.eventQueue.size(); ++i)
+        if (!taken[i] && !state.eventQueue[i].script)
+            out.push_back(state.eventQueue[i]);
     ctx.notes.push_back("event queue: " + std::to_string(out.size()) + " written (" +
                         std::to_string(state.eventQueue.size()) + " in the original)");
     state.eventQueue = std::move(out);
@@ -1336,6 +1400,8 @@ extern "C"
                     sv::Area made;
                     made.tag = tag;
                     made.id = ctx.Claim(view.id);
+                    // Every area of a real save holds 1 (124 of 124); the engine's source (area +0x23C) is not read.
+                    made.minCreatureImportance = 1;
                     save.areas.push_back(std::move(made));
                     at = save.areas.end() - 1;
                 }
@@ -1349,7 +1415,7 @@ extern "C"
             save.state.effectStartingId = std::max(save.state.effectStartingId, ctx.lastEffect);
             for (auto &pool : save.idPools)
                 if (pool.group == 0)
-                    pool.lastId = std::max(pool.lastId, ctx.lastId);
+                    pool.lastId = std::max(pool.lastId, ctx.claimedMax);
             auto written = sv::Write(bytes, save);
             if (!written)
             {

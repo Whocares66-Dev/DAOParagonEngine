@@ -172,6 +172,29 @@ impl From<&daolib_sys::AreaObject> for Placed {
 }
 
 impl Area {
+    /// The area object's variables as the area is made with them, before a save's are laid over: the `.are`'s whole
+    /// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) and AREA_ID.
+    pub fn declared_locals(&self) -> paragon_script::Locals {
+        let mut l = paragon_script::Locals::default();
+        for (name, value) in &self.variables.ints {
+            l.ints.insert(name.clone(), *value as i32);
+        }
+        for (name, value) in &self.variables.floats {
+            l.floats.insert(name.clone(), *value);
+        }
+        for (name, kind, value) in &self.variables.texts {
+            if *kind == 12 {
+                l.resources.insert(name.clone(), value.clone());
+            } else {
+                l.strings.insert(name.clone(), value.clone());
+            }
+        }
+        if let Some(n) = self.area_id {
+            l.ints.insert("AREA_ID".into(), n);
+        }
+        l
+    }
+
     /// The area named (`.are`, no extension), if the install has it.
     pub fn read(install: &Index, name: &str) -> Result<Self, String> {
         let _phase = daolib_sys::profile::phase("Area::read");
