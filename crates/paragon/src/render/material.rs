@@ -1016,6 +1016,9 @@ pub struct DaoCharacterParams {
     /// (Face.mat's LOD2 and LOD3, variant 4): lit by the vertex's normal, no normal map. y 1 where a cloth (variant 9)
     /// has a heraldry map (bound in the noise slot).
     pub family: Vec4,
+    /// The pass state's alpha test (`state::AlphaTest::uniform`): x the function's code, y the reference over 255, z 1
+    /// where tested.
+    pub alpha_test: Vec4,
 }
 
 impl Default for DaoCharacterParams {
@@ -1062,6 +1065,7 @@ impl Default for DaoCharacterParams {
             facial_hair: [Vec4::ZERO; 2],
             age_normal: [Vec4::ZERO; 3],
             family: Vec4::ZERO,
+            alpha_test: Vec4::ZERO,
         }
     }
 }
@@ -1081,7 +1085,7 @@ impl DaoCharacterParams {
 /// Character.mat's ArmourSkinTint and NoTint semantics: Char1.vsh with Ch1ArmTnt.psh or
 /// Ch1NoTnt.psh (`shaders/dao_character.wesl`), on a skinned mesh, in the game's gamma space.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(DaoCharacterKey)]
+#[bind_group_data(Draw)]
 pub struct DaoCharacter {
     #[uniform(0)]
     pub params: DaoCharacterParams,
@@ -1133,8 +1137,18 @@ pub struct DaoCharacter {
     #[texture(25)]
     #[sampler(26)]
     pub brow_stubble_normal: Handle<Image>,
-    pub alpha_mode: AlphaMode,
+    /// Its pass's render state (`render::state::draw`): the blend, the faces culled, the depth settings, the alpha test
+    /// ([`DaoCharacterParams::alpha_test`]).
+    pub state: Draw,
+    /// Its draw group's bias ([`order_bias`]), plus a hair card's pass (`Loader::hair_passes`): the transparent phase's
+    /// sort key.
+    pub order: f32,
+    /// Drawn in the transparent phase though the state does not blend, behind the opaque ones: HairAlphaPass2.sta draws
+    /// where the depth equals what the first pass wrote, so it must follow that pass.
+    pub after_opaque: bool,
 }
+
+draw_state!(DaoCharacter);
 
 /// A face's own maps, as [`DaoCharacter`] binds them: the emotions' two masks and normal map, the age's normal map,
 /// the brows' and stubble's cover and normal map.
@@ -1167,45 +1181,25 @@ impl Material for DaoCharacter {
     }
 
     fn alpha_mode(&self) -> AlphaMode {
-        self.alpha_mode
+        if self.after_opaque {
+            AlphaMode::Blend
+        } else {
+            self.state.alpha_mode()
+        }
     }
 
-    /// A blended part writes depth as it blends (Character_alpha.sta: DS_ZWRITEENABLE with
-    /// DS_ALPHABLENDENABLE), so a robe's folds hide one another as they do opaque; so do the lashes
-    /// (EyelashPnch.sta), which are not culled (DS_CULLMODE CULL_NONE).
+    fn depth_bias(&self) -> f32 {
+        self.order
+    }
+
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
         _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         key: bevy::pbr::MaterialPipelineKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        use bevy::pbr::MeshPipelineKey;
-        if key.mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS) == MeshPipelineKey::BLEND_ALPHA
-            && let Some(depth) = descriptor.depth_stencil.as_mut()
-        {
-            depth.depth_write_enabled = Some(true);
-        }
-        if key.bind_group_data.two_sided {
-            descriptor.primitive.cull_mode = None;
-        }
+        crate::render::state::apply(descriptor, &key.bind_group_data);
         Ok(())
-    }
-}
-
-/// What [`DaoCharacter`]'s pipeline is keyed by: whether its part is drawn from both sides (the lashes).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(C)]
-pub struct DaoCharacterKey {
-    two_sided: bool,
-}
-
-impl From<&DaoCharacter> for DaoCharacterKey {
-    fn from(material: &DaoCharacter) -> Self {
-        Self {
-            two_sided: material.params.variant.x == f32::from(EYELASH_VARIANT)
-                || material.params.variant.x == f32::from(CLOTH_VARIANT)
-                || material.params.variant.x == f32::from(HAIR_VARIANT),
-        }
     }
 }
 
@@ -1253,8 +1247,9 @@ pub fn character_emissive(pixel_shader: &str) -> bool {
     pixel_shader.starts_with("ch1em") || pixel_shader.starts_with("ch2em") || pixel_shader == "weapon1.psh"
 }
 
-/// Whether a character pixel shader blends by the decal's alpha (a Ch1Alph or Ch2Alph one).
-pub fn character_blends(pixel_shader: &str) -> bool {
+/// Whether a character pixel shader writes the decal's alpha times the opacity (a Ch1Alph or Ch2Alph one), where the
+/// others write the opacity alone; whether it is blended is its state's.
+pub fn writes_decal_alpha(pixel_shader: &str) -> bool {
     pixel_shader.starts_with("ch1alph") || pixel_shader.starts_with("ch2alph")
 }
 

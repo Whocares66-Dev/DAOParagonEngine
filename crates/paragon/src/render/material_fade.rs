@@ -102,12 +102,12 @@ impl FadeAssets<'_> {
                 }
             }
             (Vanilla::Character(h), Vanilla::Character(o)) => {
-                let Some((opacity, mode)) = self.characters.get(o).map(|m| (m.params.misc.x, m.alpha_mode)) else {
+                let Some((opacity, state)) = self.characters.get(o).map(|m| (m.params.misc.x, m.state)) else {
                     return;
                 };
                 if let Some(mut m) = self.characters.get_mut(h) {
                     m.params.misc.x = opacity * alpha;
-                    m.alpha_mode = if alpha < 1.0 { AlphaMode::Blend } else { mode };
+                    m.state = if alpha < 1.0 { state.faded(mode) } else { state };
                 }
             }
             _ => {}

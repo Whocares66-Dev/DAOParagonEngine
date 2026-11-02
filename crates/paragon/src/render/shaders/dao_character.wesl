@@ -79,7 +79,7 @@ struct DaoCharacter {
     light_position_reach: array<vec4<f32>, 4>, // in Bevy's space
     light_color: array<vec4<f32>, 4>,
     // x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its family's way; y 1 where cut out below
-    // half the texture's alpha (a hair card: 0 its solid core, 1 its blended edges); z 1 where blended (Ch1Alph); w 1
+    // half the texture's alpha; z 1 where the alpha written is the decal's times the opacity (Ch1Alph); w 1
     // where the emissive mask is added
     variant: vec4<f32>,
     irradiance: array<vec4<f32>, 12>, // g_mLightParams: red's rows, green's, blue's
@@ -104,6 +104,7 @@ struct DaoCharacter {
     facial_hair: array<vec4<f32>, 2>,   // g_vFacialHairWeights (variant 4)
     age_normal: array<vec4<f32>, 3>,    // mml_fAgeBlendWeight[3] to [5] (variant 4)
     family: vec4<f32>,                  // x 1 for Ch2: the vertex's normal, no normal map
+    alpha_test: vec4<f32>,              // the pass state's alpha test: x the function (26 to 33), y the reference, z 1 if tested
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
@@ -394,14 +395,42 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     return vec4<f32>(remote(colour, geometric, v), material.misc.x);
 }
 
+// The pass state's alpha test (the render state's, after the shader's own texkill): the alpha as 8 bits against the
+// reference, by the engine's comparison codes (26 never to 33 always).
+fn alpha_test_discards(alpha: f32) -> bool {
+    if (material.alpha_test.z == 0.0) {
+        return false;
+    }
+    let a = u32(round(saturate(alpha) * 255.0));
+    let r = u32(round(material.alpha_test.y * 255.0));
+    let function = u32(material.alpha_test.x);
+    var passes = true;
+    if (function == 26u) {
+        passes = false;
+    } else if (function == 27u) {
+        passes = a < r;
+    } else if (function == 28u) {
+        passes = a == r;
+    } else if (function == 29u) {
+        passes = a <= r;
+    } else if (function == 30u) {
+        passes = a > r;
+    } else if (function == 31u) {
+        passes = a != r;
+    } else if (function == 32u) {
+        passes = a >= r;
+    }
+    return !passes;
+}
+
 // Eye.mat's Eyelash semantic (variant 7): Eye0.vsh with Eyelash0.psh (eyelash0.psh.asm, read 2026-10-23): the diffuse
 // read a mip and a half sharper (`texldb` at -2.5) times the probe's ambient alone, no light, no highlight, no fog; the
 // alpha the diffuse's times mml_fOpacityMultiplier. EyelashPnch.sta blends it (source alpha, one less it), keeps what is
-// over 20 of 255 (DS_ALPHAREF 20, CMP_GREATER), writes depth and culls nothing.
+// over 20 of 255 (DS_ALPHAREF 20, CMP_GREATER: the alpha test), writes depth and culls nothing.
 fn eyelash(in: VertexOutput) -> vec4<f32> {
     let decal = textureSampleBias(decal_texture, decal_sampler, in.uv, -2.5);
     let alpha = decal.a * material.misc.x;
-    if (alpha * 255.0 <= 20.0) {
+    if (alpha_test_discards(alpha)) {
         discard;
     }
     let geometric = normalize(in.world_normal);
@@ -461,13 +490,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return eyelash(in);
     }
     if (material.variant.x > 2.5 && material.variant.x < 3.5) {
-        // HairAlpha.mat's Default semantic draws a card in four passes. Passes 1 and 2 (`variant.y` 0, the alpha-mask
-        // phase) are its solid core: Hair0_Pass1.psh writes the depth where the cover passes HairAlphaPass1.sta's test
-        // (DS_ALPHAREF 255, CMP_GREATEREQUAL: the cover as written in eight bits, all of it), and Hair0.psh the colour
-        // there (HairAlphaPass2.sta: CMP_EQUAL, no blending). Passes 3 and 4 (`variant.y` 1, a second draw of the mesh in
-        // the transparent phase) blend the rest over it by the cover (source alpha, one less it).
+        // HairAlpha.mat's Default semantic draws a card in four passes, each under its own state, each a draw of the
+        // mesh: pass 1 (Hair0_Pass1.psh) writes only depth where the cover passes HairAlphaPass1.sta's test (DS_ALPHAREF
+        // 255, CMP_GREATEREQUAL: the cover as written in eight bits, all of it), pass 2 the colour where the depth is
+        // equal to that (CMP_EQUAL), and passes 3 and 4 blend the rest by the cover (source alpha, one less it), the
+        // back faces and then the front. The tests are the states', here and in the pipeline.
         let cover = textureSample(decal_texture, decal_sampler, in.uv).b * material.misc.x;
-        if (material.variant.y < 0.5 && cover * 255.0 < 254.5) {
+        if (alpha_test_discards(cover)) {
             discard;
         }
         return hair(in);
@@ -631,11 +660,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
         colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
     }
-    // Ch1Alph's alpha: the decal's times the opacity, blended; the state's alpha test drops
-    // what is wholly clear.
+    // Ch1Alph's alpha: the decal's times the opacity; the state (Character_alpha.sta) blends it and tests it, GREATEREQUAL 8.
     if (material.variant.z > 0.5) {
         let alpha = decal.a * material.misc.x;
-        if (alpha <= 0.0) { discard; }
+        if (alpha_test_discards(alpha)) { discard; }
         return vec4<f32>(colour, alpha);
     }
     return vec4<f32>(colour, material.misc.x);

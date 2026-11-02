@@ -295,6 +295,9 @@ struct MaterialObject {
     distortion_pass: bool,
     /// Its pass's render state (`render::state::draw`): the pipeline settings and the alpha test.
     draw: crate::render::state::Draw,
+    /// For a hair card (HairAlpha.mat's Default semantic, whose first pass is Hair0_Pass1.psh), the states of its passes 2
+    /// to 4 (HairAlphaPass2.sta, HairAlphaPass3.sta, HairAlphaPass4.sta): the card is drawn once under each.
+    later_passes: Vec<crate::render::state::Draw>,
     /// Whether the engine draws it: its definition has a semantic and a valid technique for it
     /// (`SelectTechnique`, DAOLib #298). One with none draws nothing.
     drawn: bool,
@@ -313,10 +316,11 @@ impl MaterialObject {
         self.parameters.get(slot).and_then(|name| defaults.named(name))
     }
 
-    /// Whether the character shader draws it blended by the diffuse's alpha: a Ch1Alph or Ch2Alph pixel shader, or
-    /// Cloth1.psh under DAMshNorm2S.sta (Cloth.mat's Blend semantic; its Default's DAMshOpqe2S.sta is opaque).
-    fn character_blends(&self) -> bool {
-        crate::render::material::character_blends(&self.pixel_shader)
+    /// Whether the character shader writes the diffuse's alpha times the opacity: a Ch1Alph or Ch2Alph pixel shader, or
+    /// Cloth1.psh under DAMshNorm2S.sta (Cloth.mat's Blend semantic; its Default's DAMshOpqe2S.sta is opaque). Whether it
+    /// is blended is the state's (`draw`).
+    fn writes_decal_alpha(&self) -> bool {
+        crate::render::material::writes_decal_alpha(&self.pixel_shader)
             || (self.pixel_shader == "cloth1.psh" && self.state.starts_with("damshnorm"))
     }
 
@@ -1098,6 +1102,14 @@ impl Loader<'_> {
                     &mao.parameters(),
                 );
                 let draw = self.pass_state(&state);
+                let later_passes = if pixel_shader == "hair0_pass1.psh" {
+                    (1..4)
+                        .map_while(|at| self.definitions.pass_at(&mao.material(), &semantic, at).ok())
+                        .map(|p| self.pass_state(&p.state.to_ascii_lowercase()))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 Some(Arc::new(MaterialObject {
                     definition,
                     material: mao.material(),
@@ -1107,6 +1119,7 @@ impl Loader<'_> {
                     state,
                     distortion_pass,
                     draw,
+                    later_passes,
                     // A definition with no technique that is valid draws nothing: INFERRED (#169), MATERIALS.md marks
                     // the engine's treatment of an invalid semantic [I] (the exe may give a wholly invalid material
                     // Default_Miss01, 0x004F49B0, if the material's vtable +0x1C answers its validity: not
@@ -1128,6 +1141,13 @@ impl Loader<'_> {
         };
         self.cache.objects.insert(key.to_owned(), object.clone());
         object
+    }
+
+    /// The states of a hair card's passes 2 to 4 (`MaterialObject::later_passes`); none for another material.
+    fn later_passes(&mut self, name: &str) -> Vec<crate::render::state::Draw> {
+        let lower = name.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        self.object(&key).map_or_else(Vec::new, |o| o.later_passes.clone())
     }
 
     /// Whether a material object is drawn by Char2.vsh or Hair2.vsh, which skin by two bones (`two_bone`; hair2.vsh.asm
@@ -1568,11 +1588,9 @@ impl Loader<'_> {
             age_normal: face.age_normal,
             brow_stubble: face.brow_stubble,
             brow_stubble_normal: face.brow_stubble_normal,
-            alpha_mode: if object.character_blends() {
-                AlphaMode::Blend
-            } else {
-                AlphaMode::Opaque
-            },
+            state: object.draw,
+            order: self.order(object),
+            after_opaque: false,
         })
     }
 
@@ -1651,7 +1669,9 @@ impl Loader<'_> {
             age_normal: face.age_normal,
             brow_stubble: face.brow_stubble,
             brow_stubble_normal: face.brow_stubble_normal,
-            alpha_mode: if lashes { AlphaMode::Blend } else { AlphaMode::Opaque },
+            state: object.draw,
+            order: self.order(object),
+            after_opaque: false,
         })
     }
 
@@ -1724,7 +1744,8 @@ impl Loader<'_> {
         params.variant.w = f32::from(u8::from(crate::render::material::character_emissive(
             &object.pixel_shader,
         )));
-        params.variant.z = if object.character_blends() { 1.0 } else { 0.0 };
+        params.variant.z = if object.writes_decal_alpha() { 1.0 } else { 0.0 };
+        params.alpha_test = crate::render::state::AlphaTest::uniform(object.draw.alpha_test);
         params.family.x = f32::from(u8::from(crate::render::material::character_ch2(&object.pixel_shader)));
         if let Some((direction, colour)) = self.look.sun_char {
             params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
@@ -1985,7 +2006,9 @@ impl Loader<'_> {
             age_normal: maps.age_normal,
             brow_stubble: maps.brow_stubble,
             brow_stubble_normal: maps.brow_stubble_normal,
-            alpha_mode,
+            state: object.draw,
+            order: self.order(&object),
+            after_opaque: false,
         });
         Some((stand_in(self.standard, alpha_mode), character))
     }
@@ -2471,22 +2494,34 @@ impl Loader<'_> {
         handle
     }
 
-    /// For a hair card's material (Hair0.psh, drawn as HairAlpha.mat's passes 1 and 2: its solid core), the material of
-    /// its passes 3 and 4 (HairAlphaPass3.sta and HairAlphaPass4.sta): the same shader and values, blended by the cover
-    /// (source alpha, one less it) with the depth tested and written, both faces. INFERRED (#169): the two passes drawn as
-    /// one, where the game draws the back faces (pass 3, CULL_CCW, depth not written) before the front ones (pass 4,
-    /// CULL_CW, depth written); the order between two blended edges differs where they overlap.
-    fn hair_edges(
+    /// For a hair card's material (Hair0.psh, drawn first as HairAlpha.mat's pass 1, the depth of its solid core), the
+    /// materials of its passes 2 to 4, each the same shader and values under its own state (HairAlphaPass2.sta: colour
+    /// where the depth is equal, no write; Pass3: the back faces blended, no write; Pass4: the front faces blended, depth
+    /// written), drawn in that order: pass 2 after the opaque phase (`after_opaque`), and the sort key one metre a pass.
+    /// A child entity draws each (the caller).
+    fn hair_passes(
         &mut self,
         core: &Handle<crate::render::material::DaoCharacter>,
-    ) -> Option<Handle<crate::render::material::DaoCharacter>> {
-        let mut edges = self.characters.get(core)?.clone();
-        if edges.params.variant.x != f32::from(crate::render::material::HAIR_VARIANT) {
-            return None;
+        later: &[crate::render::state::Draw],
+    ) -> Vec<Handle<crate::render::material::DaoCharacter>> {
+        let Some(first) = self.characters.get(core).cloned() else {
+            return Vec::new();
+        };
+        if first.params.variant.x != f32::from(crate::render::material::HAIR_VARIANT) {
+            return Vec::new();
         }
-        edges.params.variant.y = 1.0;
-        edges.alpha_mode = AlphaMode::Blend;
-        Some(self.characters.add(edges))
+        later
+            .iter()
+            .enumerate()
+            .map(|(at, state)| {
+                let mut pass = first.clone();
+                pass.state = *state;
+                pass.params.alpha_test = crate::render::state::AlphaTest::uniform(state.alpha_test);
+                pass.order = first.order + (at + 1) as f32;
+                pass.after_opaque = at == 0;
+                self.characters.add(pass)
+            })
+            .collect()
     }
 
     /// A material that draws nothing, for a family left out (the clouds).
@@ -4140,11 +4175,14 @@ fn spawn_model_tree(
             }
             _ => None,
         };
-        // HairAlpha.mat's hair cards: passes 3 and 4, which blend a card's edges over the solid core passes 1 and 2 drew,
-        // are a second draw of the mesh (`hair_edges`), a child of the first in its place.
+        // HairAlpha.mat's hair cards: passes 2 to 4 are further draws of the mesh (`hair_passes`), a child of the first
+        // in its place each.
         let edges = match &materials.vanilla {
-            Vanilla::Character(h) => loader.hair_edges(h),
-            _ => None,
+            Vanilla::Character(h) => {
+                let later = loader.later_passes(&mesh.material);
+                loader.hair_passes(h, &later)
+            }
+            _ => Vec::new(),
         };
         let cut_away = node.mesh.as_ref().is_some_and(|m| m.cut_away);
         let mut entity = commands.entity(entities[i]);
@@ -4155,24 +4193,28 @@ fn spawn_model_tree(
         if let Some(face_head) = face_head {
             entity.insert(face_head);
         }
-        let edges = edges.map(|edges| {
-            let nothing = loader.nothing_material();
-            let mut over = commands.spawn((
-                Name::new(format!("{} edges", node.name)),
-                Transform::default(),
-                Visibility::default(),
-                ChildOf(entities[i]),
-                Mesh3d(handle),
-                PathMaterials {
-                    vanilla: Vanilla::Character(edges),
-                    enhanced: nothing,
-                },
-            ));
-            if cut_away {
-                over.insert(crate::camera::cutoff::CutAway);
-            }
-            over.id()
-        });
+        let edges: Vec<Entity> = edges
+            .into_iter()
+            .enumerate()
+            .map(|(at, pass)| {
+                let nothing = loader.nothing_material();
+                let mut over = commands.spawn((
+                    Name::new(format!("{} pass {}", node.name, at + 2)),
+                    Transform::default(),
+                    Visibility::default(),
+                    ChildOf(entities[i]),
+                    Mesh3d(handle.clone()),
+                    PathMaterials {
+                        vanilla: Vanilla::Character(pass),
+                        enhanced: nothing,
+                    },
+                ));
+                if cut_away {
+                    over.insert(crate::camera::cutoff::CutAway);
+                }
+                over.id()
+            })
+            .collect();
         if mesh.bones_used.is_empty() {
             continue;
         }

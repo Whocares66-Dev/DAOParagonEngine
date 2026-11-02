@@ -83,7 +83,8 @@ pub(crate) fn fade_part(
         && let Some(mut m) = characters.get_mut(handle)
     {
         m.params.misc.x = alpha;
-        m.alpha_mode = AlphaMode::Blend;
+        // AnimBase::ApplyModelOpacity (0x00A61280): the model's opacity blends the pass over its own state.
+        m.state = m.state.faded(crate::render::state::FadeMode::Model);
     }
     if let Some(mut m) = standard.get_mut(&materials.enhanced) {
         m.base_color.set_alpha(alpha);
