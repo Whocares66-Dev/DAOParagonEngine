@@ -26,16 +26,19 @@ use crate::ui::gui::SharedTree;
 use crate::ui::tree::Screen;
 use bevy::prelude::*;
 
-/// The store OpenStore asked for, opened once nothing else is up and no conversation or cutscene runs; the store let go
-/// when its screen is closed.
-pub(crate) fn open(
-    tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<Talks>,
-    mut up: Local<bool>,
-) {
+/// The store screen's close (`Store::HandleMessage_CloseStoreMessage` 0x007EC8B0, sent by `GUIStore::Close` 0x00729820): the
+/// trade states cleared and what was sold or bought added again to merge; the store let go.
+pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
+    if let Some(store) = cx.world.0.interface.store.take() {
+        crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
+            paragon_script::store::close(f, store)
+        });
+    }
+    info!("gui: store closed");
+}
+
+/// The store OpenStore asked for, opened once nothing else is up and no conversation or cutscene runs.
+pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up: Local<bool>) {
     let mut t = tree.0.lock().unwrap();
     if t.front_end != 2 {
         return;
@@ -44,16 +47,9 @@ pub(crate) fn open(
         *up = true;
         return;
     }
+    // Just closed: the scene's close hook (`close`) lets the store go with the next frame, and it is not opened again meanwhile.
     if *up {
         *up = false;
-        // The close (`Store::HandleMessage_CloseStoreMessage` 0x007EC8B0): the trade states cleared and what was sold or
-        // bought added again to merge.
-        if let Some(store) = world.0.interface.store.take() {
-            crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-                paragon_script::store::close(f, store)
-            });
-        }
-        info!("gui: store closed");
         return;
     }
     let Some(store) = world.0.interface.store else { return };
@@ -64,10 +60,7 @@ pub(crate) fn open(
     if t.game_mode.is_dialog_or_cutscene() || t.popup {
         return;
     }
-    t.screen = Screen::Store;
-    t.pushed.clear();
-    t.closing = false;
-    t.finished = false;
+    t.show_screen(Screen::Store);
     t.category = 0;
     world.0.interface.open_container = None;
     info!("gui: store {store} opened");

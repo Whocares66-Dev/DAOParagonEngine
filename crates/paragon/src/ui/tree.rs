@@ -116,128 +116,27 @@ impl Screen {
 
     /// The scene's name as `ToggleFullScreenGUI` is given it.
     pub fn name(self) -> &'static str {
-        match self {
-            Self::None => "",
-            Self::Inventory => "Inventory",
-            Self::CharacterRecord => "CharacterRecord",
-            Self::LevelUp => "LevelUp",
-            Self::MainMenu => "MainMenu",
-            Self::SaveLoad => "SaveLoad",
-            Self::Journal => "Journal",
-            Self::Map => "Map",
-            Self::WorldMap => "WorldMap",
-            Self::Options => "Options",
-            Self::Store => "Store",
-            Self::PartyPicker => "PartyPicker",
-            Self::Chanters => "Chanters",
-            Self::Tactics => "Tactics",
-            Self::Crafting => "Crafting",
-            Self::Credits => "Credits",
-            Self::Skills => "Skills",
-            Self::SpellsTalents => "SpellsTalents",
-            Self::ItemExamine => "ItemExamine",
-            Self::ItemUpgrade => "ItemUpgrade",
-            Self::FadeMap => "FadeMap",
-        }
+        crate::ui::scenes::def(self).name
     }
 
-    /// The scene's name as `ToggleFullScreenGUI` is given it.
+    /// The screen a name is given for.
     pub fn named(name: &str) -> Option<Self> {
-        Some(match name.trim() {
-            "Inventory" => Self::Inventory,
-            "CharacterRecord" => Self::CharacterRecord,
-            "LevelUp" => Self::LevelUp,
-            "MainMenu" => Self::MainMenu,
-            "SaveLoad" => Self::SaveLoad,
-            "Journal" => Self::Journal,
-            "Map" => Self::Map,
-            "WorldMap" => Self::WorldMap,
-            // (The class is the name `FinishScene` is called on; a hide by the key is given it.)
-            "Options" | "OptionsMenu" => Self::Options,
-            "Store" => Self::Store,
-            "PartyPicker" => Self::PartyPicker,
-            "Chanters" => Self::Chanters,
-            "Tactics" => Self::Tactics,
-            "Crafting" => Self::Crafting,
-            "Credits" => Self::Credits,
-            "Skills" => Self::Skills,
-            "SpellsTalents" => Self::SpellsTalents,
-            "ItemExamine" => Self::ItemExamine,
-            "ItemUpgrade" => Self::ItemUpgrade,
-            "FadeMap" => Self::FadeMap,
-            _ => return None,
-        })
+        crate::ui::scenes::named(name)
     }
 
     /// The movie that is the screen's scene (GUI.md's table of scenes).
     pub fn movie(self) -> &'static str {
-        match self {
-            Self::None => "",
-            Self::Inventory => "inventory",
-            Self::CharacterRecord => "characterrecord",
-            Self::LevelUp => "levelup",
-            Self::MainMenu => "mainmenu",
-            Self::SaveLoad => "saveload",
-            Self::Journal => "journal",
-            Self::Map => "map",
-            Self::WorldMap => "worldmap",
-            Self::Options => "optionsmenu",
-            Self::Store => "store",
-            Self::PartyPicker => "partypicker",
-            Self::Chanters => "chanters",
-            Self::Tactics => "tactics",
-            Self::Crafting => "crafting",
-            Self::Credits => "credits",
-            // GUISkills' and GUISpellsTalents' show (0x0072FBB0, 0x0072FF10) give the scene the file `abilities` there.
-            Self::Skills | Self::SpellsTalents => "abilities",
-            Self::ItemExamine => "itemexamine",
-            Self::ItemUpgrade => "itemupgrade",
-            Self::FadeMap => "fademap",
-        }
+        crate::ui::scenes::def(self).movie
     }
 
     /// The scene class the movie registers (`GUISystem.InitMovie(<class>)`), whose `FinishScene` the engine calls on a hide.
     pub fn class(self) -> &'static str {
-        match self {
-            Self::None => "",
-            Self::Inventory => "Inventory",
-            Self::CharacterRecord => "CharacterRecord",
-            Self::LevelUp => "LevelUp",
-            Self::MainMenu => "MainMenu",
-            Self::SaveLoad => "SaveLoad",
-            Self::Journal => "Journal",
-            Self::Map => "Map",
-            Self::WorldMap => "WorldMap",
-            Self::Options => "OptionsMenu",
-            Self::Store => "Store",
-            Self::PartyPicker => "PartyPicker",
-            Self::Chanters => "Chanters",
-            Self::Tactics => "Tactics",
-            Self::Crafting => "Crafting",
-            Self::Credits => "Credits",
-            Self::Skills | Self::SpellsTalents => "AbilityScene",
-            Self::ItemExamine => "ItemExamine",
-            Self::ItemUpgrade => "ItemUpgrade",
-            Self::FadeMap => "FadeMap",
-        }
+        crate::ui::scenes::def(self).class
     }
 
     /// Whether the scene is shown with the book (GUI.md: scene bit 8): the world behind it blurred, the book drawn under it.
     pub fn book(self) -> bool {
-        matches!(
-            self,
-            Self::Inventory
-                | Self::CharacterRecord
-                | Self::LevelUp
-                | Self::Journal
-                | Self::Map
-                | Self::WorldMap
-                | Self::Store
-                | Self::Tactics
-                | Self::Crafting
-                | Self::Skills
-                | Self::SpellsTalents
-        )
+        crate::ui::scenes::def(self).book
     }
 }
 
@@ -935,24 +834,22 @@ impl Tree {
     pub fn full_screen_panel(&self) -> bool {
         std::iter::once(self.screen)
             .chain(self.pushed.iter().copied())
-            .any(|s| {
-                matches!(
-                    s,
-                    Screen::CharacterRecord
-                        | Screen::LevelUp
-                        | Screen::Inventory
-                        | Screen::Journal
-                        | Screen::SpellsTalents
-                        | Screen::Skills
-                        | Screen::Map
-                        | Screen::WorldMap
-                        | Screen::Chanters
-                        | Screen::Tactics
-                        | Screen::Store
-                        | Screen::Crafting
-                )
-            })
+            .any(|s| crate::ui::scenes::def(s).panel)
             || self.container.is_some()
+    }
+
+    /// A full-screen screen shown: every screen up before it is closed, and nothing is closing (`ShowOnlyFullScreen`
+    /// 0x00611740). The screens' own hooks run as the change is seen (`scenes::hooks`).
+    pub fn show_screen(&mut self, screen: Screen) {
+        self.screen = screen;
+        self.pushed.clear();
+        self.closing = false;
+        self.finished = false;
+    }
+
+    /// Every full-screen screen closed.
+    pub fn hide_all(&mut self) {
+        self.show_screen(Screen::None);
     }
 
     /// `HandleMessage_DialogBoxClosedMessage` (0x0060FB50), which every dialog result sends: the box's +0x1FA cleared, and

@@ -17,9 +17,6 @@
 
 use crate::ui::tree::{Screen, Tree};
 
-/// script.ldf's id of the scene (0x3A), as `EVENT_TYPE_GUI_OPENED` is given it.
-pub const SCENE: i32 = 58;
-
 /// `GUIItemExamine.ShowItemExamine <token> <right side> <check requirements>`: the three attributes written, the scene
 /// pushed over the one up (0x00720010).
 pub fn show(tree: &mut Tree, args: &str) {

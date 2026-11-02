@@ -1188,7 +1188,7 @@ fn bark_lines(
 
 /// `GUI.UpdateFloatyLayerStageSize <width> <height>`, the movie's own message (FloatyLayer.as `StartScene`, its layout's
 /// update): the stage the layer's places are scaled to (`HandleMessage_UpdateFloatyLayerStageSizeMessage` 0x00606840).
-pub(crate) fn stage_size_now(tree: &mut crate::ui::tree::Tree, message: &str) {
+pub(crate) fn stage_size(tree: &mut crate::ui::tree::Tree, message: &str) {
     let mut p = message.split_whitespace();
     if p.next() != Some("GUI.UpdateFloatyLayerStageSize") {
         return;
@@ -1404,9 +1404,9 @@ mod tests {
     #[test]
     fn the_movie_tells_its_stage() {
         let mut tree = crate::ui::tree::Tree::default();
-        stage_size_now(&mut tree, "GUI.UpdateFloatyLayerStageSize 1920 1080");
+        stage_size(&mut tree, "GUI.UpdateFloatyLayerStageSize 1920 1080");
         assert_eq!(tree.floaty_stage, Some((1920.0, 1080.0)));
-        stage_size_now(&mut tree, "GUI.Other 1 2");
+        stage_size(&mut tree, "GUI.Other 1 2");
         assert_eq!(tree.floaty_stage, Some((1920.0, 1080.0)));
     }
 }

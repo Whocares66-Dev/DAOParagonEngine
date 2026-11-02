@@ -12,8 +12,8 @@
 //! - The engine (DAOLib dev/GUI.md, "The Chanter's board" and the table of scenes): ShowChantersGUI (0x00662F40) builds the
 //!   board and opens the full-screen GUI, which is GameModeGUI's (the game paused, the GUI context's Escape hiding it);
 //!   AcceptChantersQuestMessage sets the entry's Accepted at once, before the plot flag, so the movie's read after its send
-//!   sees it: here the screen's copy of the entry is marked as the message is sent (the hook's `accepted_now`), and the
-//!   world's rule runs with the frame's messages.
+//!   sees it: here the hook answers the message as it is sent (gui.rs `dispatch`) and the screen's copy of the board is
+//!   made again from the world in the same call.
 //!
 //! - Showing the scene raises EVENT_TYPE_GUI_OPENED with GUI_CHANTERS (22) (gui.rs's scene_events): module_core's
 //!   TUT_CHANTERS_BOARD tutorial.
@@ -53,17 +53,11 @@ pub fn count(board: Option<&ChanterBoard>, path: &str) -> Option<usize> {
     (path == ENTRIES).then(|| board.map_or(0, |b| b.entries.len()))
 }
 
-/// The movie's Accept, as it is sent: the screen's entry is accepted at once, as the engine's handler sets Accepted before
-/// anything else, so the movie's own read right after its send sees it. (The plot flag is the world's, set with the frame's
-/// messages.) An index past the entries is left, as the handler refuses it.
-pub fn accepted_now(tree: &mut crate::ui::tree::Tree, message: &str) {
-    if let Some(index) = message
-        .strip_prefix("Journal.AcceptChantersQuest ")
-        .and_then(|n| n.trim().parse::<usize>().ok())
-        && let Some(entry) = tree.chanters.as_mut().and_then(|b| b.entries.get_mut(index))
-    {
-        entry.accepted = true;
-    }
+/// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not played).
+pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
+    cx.tree.0.lock().unwrap().chanters = None;
+    cx.world.0.chanter_board = None;
+    info!("gui: chanter's board closed");
 }
 
 /// ShowChantersGUI's board, opened once nothing else is up and no conversation or cutscene runs; the screen's copy kept as
@@ -79,11 +73,9 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
         t.chanters.clone_from(&world.0.chanter_board);
         return;
     }
+    // Just closed: the scene's close hook (`close`) lets the board go, and it is not opened again meanwhile.
     if *up {
         *up = false;
-        t.chanters = None;
-        world.0.chanter_board = None;
-        info!("gui: chanter's board closed");
         return;
     }
     let Some(board) = world.0.chanter_board.as_ref() else {
@@ -102,10 +94,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut up
             .collect::<Vec<_>>()
     );
     t.chanters = Some(board.clone());
-    t.screen = Screen::Chanters;
-    t.pushed.clear();
-    t.closing = false;
-    t.finished = false;
+    t.show_screen(Screen::Chanters);
     world.0.interface.open_container = None;
 }
 
@@ -179,12 +168,13 @@ mod tests {
         assert_eq!(count(Some(&board), ENTRIES), Some(2));
         assert_eq!(count(None, ENTRIES), Some(0));
         assert_eq!(count(Some(&board), "Journal.PlotList"), None);
-        let mut tree = crate::ui::tree::Tree {
+        let tree = crate::ui::tree::Tree {
             chanters: Some(board),
             ..Default::default()
         };
-        accepted_now(&mut tree, "Journal.AcceptChantersQuest 0");
-        accepted_now(&mut tree, "Journal.AcceptChantersQuest 7");
-        assert!(tree.chanters.as_ref().unwrap().entries[0].accepted);
+        assert_eq!(
+            tree.get("Journal.ChanterBoard.ChanterEntries.1.Accepted").as_deref(),
+            Some("1")
+        );
     }
 }

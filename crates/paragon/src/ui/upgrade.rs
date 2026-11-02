@@ -20,17 +20,14 @@
 //!   0x7AF8B426, read at 0x007547D6 in 0x007546F0, which registers both names at 0x00754F80 and 0x00754FE7).
 //! - Showing the scene raises EVENT_TYPE_GUI_OPENED with its id, 37 (gui.rs's scene_events).
 //!
-//! The messages run inside the movie's send in the game; here the world's change runs with the frame's messages, so the
-//! screen's copy is changed as the message is sent ([`changed_now`]) for the movie's lists right after it, and rebuilt
-//! from the world once the change is done.
+//! The messages run inside the movie's send in the game, and so here (gui.rs `dispatch`): the world's change is made, and the
+//! screen's copy is changed with it ([`view_changed`]) for the movie's lists right after, and rebuilt from the world once a
+//! frame.
 
 use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::ui::tree::{ItemView, Screen, Tree};
 use bevy::prelude::*;
-
-/// The scene's id (script.ldf's GUI_* numbering is the scene's).
-pub const SCENE: i32 = 0x25;
 
 /// What the screen reads beyond the members: the party's backpack in its own order (`Party.Backpack`), and the items of
 /// the members' other weapon sets with their owners (`GUIItemUpgrade.InactiveWeaponSet*`).
@@ -152,9 +149,9 @@ pub fn count(tree: &Tree, path: &str) -> Option<usize> {
     }
 }
 
-/// The movie's AttachRuneToItem and DetachRuneFromItem as they are sent: the screen's copy changed at once (the rune moved
-/// between the backpack and the slot), as the engine's handlers have changed the item before the movie lists again.
-pub fn changed_now(tree: &mut Tree, message: &str) {
+/// The world's attach or detach done: the screen's copy of the item and the backpack changed with it (the rune moved between the
+/// backpack and the slot), as the movie lists again at once and the copy is made from the world once a frame.
+pub fn view_changed(tree: &mut Tree, message: &str) {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     if !tree.up(Screen::ItemUpgrade) {
@@ -208,10 +205,7 @@ pub(crate) fn open(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
     }
     world.0.interface.item_upgrade_asked = false;
     // SetFullScreenGUIMessage closes the full-screen GUI up before (GUI.md, "Short answers" 4).
-    t.screen = Screen::ItemUpgrade;
-    t.pushed.clear();
-    t.closing = false;
-    t.finished = false;
+    t.show_screen(Screen::ItemUpgrade);
     world.0.interface.open_container = None;
     info!("gui: item upgrade opened");
 }
@@ -259,6 +253,9 @@ pub(crate) fn message(
         "gui: {name} {args} on {item}: {}",
         if done { "done" } else { "refused" }
     );
+    if done {
+        view_changed(&mut tree.0.lock().unwrap(), message);
+    }
     true
 }
 
@@ -307,13 +304,13 @@ mod tests {
         assert_eq!(tree.get("Party.Backpack.0.RuneSlotMask"), Some("3".into()));
         assert_eq!(tree.count("Party.Backpack"), 1);
         assert_eq!(tree.count("Party.Members.0.Equipment"), 1);
-        changed_now(&mut tree, "Party.Members.0.Equipment.0.AttachRuneToItem 20 0");
+        view_changed(&mut tree, "Party.Members.0.Equipment.0.AttachRuneToItem 20 0");
         assert_eq!(tree.count("Party.Backpack"), 0);
         assert_eq!(tree.get("Party.Members.0.Equipment.0.RuneSlots.0"), Some("20".into()));
-        changed_now(&mut tree, "Party.Members.0.Equipment.0.DetachRuneFromItem 1");
+        view_changed(&mut tree, "Party.Members.0.Equipment.0.DetachRuneFromItem 1");
         assert_eq!(tree.count("Party.Backpack"), 1);
         // A filled slot takes no other.
-        changed_now(&mut tree, "Party.Members.0.Equipment.0.AttachRuneToItem 21 0");
+        view_changed(&mut tree, "Party.Members.0.Equipment.0.AttachRuneToItem 21 0");
         assert_eq!(tree.get("Party.Members.0.Equipment.0.RuneSlots.0"), Some("20".into()));
         assert_eq!(tree.count("Party.Backpack"), 1);
     }

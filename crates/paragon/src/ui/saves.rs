@@ -381,12 +381,13 @@ pub struct SaveJob {
     delete: Option<String>,
 }
 
-/// `SaveLoad.SelectHero <index>` as it is sent: the hero list's entry becomes the chosen character at once. The engine
-/// delivers a movie's `SendMessage` synchronously (0x0051B5E0 → `Messages::Send` 0x004D20C0; DAOLib dev/GUI.md), and
+/// `SaveLoad.SelectHero <index>`: the hero list's entry becomes the chosen character. The engine
+/// delivers a movie's `SendMessage` synchronously (0x0051B5E0 → `Messages::Send` 0x004D20C0; DAOLib dev/GUI.md), as Paragon's
+/// hooks do now (`gui::dispatch`), and
 /// saveload's `ConfirmHero` plays the Load scene straight after its send, whose `PlayerName_mc` reads
 /// `SaveLoad.CurrentHero` as it is made (SaveLoad.as); taken with the frame's messages, the name read was the last hero's
 /// (#328). The list's refresh stays with the frame's messages. An index past the list is left.
-pub fn hero_selected_now(tree: &mut crate::ui::tree::Tree, message: &str) {
+pub fn hero_selected(tree: &mut crate::ui::tree::Tree, message: &str) {
     if let Some(h) = message
         .strip_prefix("SaveLoad.SelectHero ")
         .and_then(|n| n.trim().parse::<usize>().ok())
@@ -418,7 +419,7 @@ pub fn message(
         // The Saving scene's frame 12 (savescreen.gfx): the proxy's wait starts again (0x006CB370; saving.rs).
         "SaveLoad.SaveKeyFrame" => tree.0.lock().unwrap().saving_key_frame = true,
         "SaveLoad.SelectHero" => {
-            hero_selected_now(&mut tree.0.lock().unwrap(), message);
+            hero_selected(&mut tree.0.lock().unwrap(), message);
             refresh(tree, world, install, talks, false);
         }
         // `<slot> <kind>`: the save the entry stands for.
@@ -683,34 +684,19 @@ pub fn into_game(world: &mut World) {
 /// The save and load screen's close (GUISaveLoad::Close 0x0072DFB0): SaveLoadProxy::SetMode(0), which sets the mode to 0
 /// and the four selections to -1 and empties the save list (0x006CF4E3-0x006CF541). Paragon keeps no selection of its
 /// own (the movie does), so the mode and the list.
-pub(crate) fn closed(tree: Res<crate::ui::gui::SharedTree>, mut was: Local<bool>) {
-    let mut t = tree.0.lock().unwrap();
-    let up = t.up(Screen::SaveLoad);
-    if *was && !up {
-        t.saves.mode = 0;
-        t.saves.files.clear();
-    }
-    *was = up;
+pub(crate) fn save_load_close(cx: &mut crate::ui::gui::Cx) {
+    let mut t = cx.tree.0.lock().unwrap();
+    t.saves.mode = 0;
+    t.saves.files.clear();
 }
 
 /// The inventory's close (GUIInventory::Close 0x007317B9-0x0073189E; #351's gui-28, reconciled): each active member whose
 /// main hand is empty and whose off hand holds anything but a shield gets it moved to the main hand. The loot panel is
 /// the same scene, so its close does it too.
-pub(crate) fn inventory_closed(
-    tree: Res<crate::ui::gui::SharedTree>,
-    mut world: ResMut<crate::scripting::ScriptWorld>,
-    install: Res<crate::world::level::Install>,
-    mut cache: ResMut<crate::scripting::ScriptCache>,
-    talks: Res<crate::conversation::dialogue::Talks>,
-    mut was: Local<bool>,
-) {
-    let up = tree.0.lock().unwrap().up(Screen::Inventory);
-    if *was && !up {
-        crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-            paragon_script::move_lone_off_hands(f)
-        });
-    }
-    *was = up;
+pub(crate) fn inventory_close(cx: &mut crate::ui::gui::Cx) {
+    crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
+        paragon_script::move_lone_off_hands(f)
+    });
 }
 
 fn close_screens(world: &mut World) {
@@ -718,10 +704,7 @@ fn close_screens(world: &mut World) {
         return;
     };
     let mut t = tree.0.lock().unwrap();
-    t.pushed.clear();
-    t.screen = Screen::None;
-    t.closing = false;
-    t.finished = false;
+    t.hide_all();
     t.dialog_box_closed();
     t.saves.mode = 0;
     t.container = None;
@@ -812,11 +795,11 @@ mod tests {
                 ..Default::default()
             });
         }
-        hero_selected_now(&mut tree, "SaveLoad.SelectHero 1");
+        hero_selected(&mut tree, "SaveLoad.SelectHero 1");
         assert_eq!(tree.saves.hero, "Leliana");
-        hero_selected_now(&mut tree, "SaveLoad.SelectHero 5");
+        hero_selected(&mut tree, "SaveLoad.SelectHero 5");
         assert_eq!(tree.saves.hero, "Leliana");
-        hero_selected_now(&mut tree, "SaveLoad.LoadGame 1 0");
+        hero_selected(&mut tree, "SaveLoad.LoadGame 1 0");
         assert_eq!(tree.saves.hero, "Leliana");
     }
 

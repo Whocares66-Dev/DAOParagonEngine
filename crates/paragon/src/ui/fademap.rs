@@ -28,8 +28,6 @@ use crate::ui::gui::SharedTree;
 use crate::ui::tree::{PinView, Screen, Tree};
 use bevy::prelude::*;
 
-/// The scene's id.
-pub const SCENE: i32 = 0x1F;
 /// The map the engine's `WorldMap.FadeMap` is (its file `fade_map.map`).
 const FADE_MAP: &str = "fade_map";
 
@@ -95,10 +93,7 @@ pub(crate) fn open(
         && !t.popup
     {
         world.0.interface.fade_map_asked = false;
-        t.screen = Screen::FadeMap;
-        t.pushed.clear();
-        t.closing = false;
-        t.finished = false;
+        t.show_screen(Screen::FadeMap);
         world.0.interface.open_container = None;
         info!("gui: fade map opened");
     } else if t.screen == Screen::FadeMap {

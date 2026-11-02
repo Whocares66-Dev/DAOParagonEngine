@@ -27,14 +27,6 @@ use crate::ui::tree::{Screen, Tree};
 /// FindAbilityChains' mode for the book (`SharedLibrary.Ability.DISPLAYMODE_SPELLBOOK`).
 pub const SPELLBOOK: i32 = 4;
 
-/// The scene's id (script.ldf's `GUI_*`), as `EVENT_TYPE_GUI_OPENED` is given it.
-pub fn scene_id(screen: Screen) -> i32 {
-    match screen {
-        Screen::Skills => 13,
-        _ => 10,
-    }
-}
-
 /// The list the screen shows: 3 skills; for the spells' scene 2 spells for a creature whose class uses mana, else 1
 /// talents (GUISpellsTalents' show, 0x0072FF10).
 pub fn kind(tree: &Tree) -> Option<i32> {

@@ -272,6 +272,7 @@ impl Plugin for GuiPlugin {
             .add_systems(
                 Update,
                 (
+                    crate::ui::scenes::hooks,
                     crate::ui::approval::refresh,
                     crate::ui::tutorials::refresh,
                     crate::ui::tactics::sync,
@@ -300,7 +301,6 @@ impl Plugin for GuiPlugin {
                     crate::ui::map::script_open,
                     crate::ui::map::travel,
                     crate::ui::options_menu::apply,
-                    crate::ui::options_menu::show_and_close,
                     crate::ui::credits::pregame,
                     crate::ui::credits::show,
                 )
@@ -326,11 +326,7 @@ impl Plugin for GuiPlugin {
                     crate::ui::party::open,
                     crate::ui::party::keys,
                     crate::ui::party::hold,
-                    (
-                        crate::ui::death::tell,
-                        crate::ui::saves::closed,
-                        crate::ui::saves::inventory_closed,
-                    ),
+                    (crate::ui::death::tell,),
                     actions,
                     appearance_head,
                     portrait_talk,
@@ -769,28 +765,7 @@ fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
     if tree.front_end != 2 {
         return Vec::new();
     }
-    let id = |s: Screen| match s {
-        Screen::None => -1,
-        Screen::CharacterRecord => 0,
-        Screen::Inventory => 8,
-        Screen::Journal => 9,
-        Screen::Map => 15,
-        Screen::WorldMap => 16,
-        Screen::Options => 17,
-        Screen::MainMenu => 20,
-        Screen::SaveLoad => 21,
-        Screen::Chanters => 22,
-        Screen::Tactics => 23,
-        Screen::Crafting => 38,
-        Screen::Credits => crate::ui::credits::CREDITS_SCENE,
-        Screen::PartyPicker => 27,
-        Screen::Store => 32,
-        Screen::LevelUp => 46,
-        Screen::Skills | Screen::SpellsTalents => crate::ui::abilities::scene_id(s),
-        Screen::ItemExamine => crate::ui::examine::SCENE,
-        Screen::ItemUpgrade => crate::ui::upgrade::SCENE,
-        Screen::FadeMap => crate::ui::fademap::SCENE,
-    };
+    let id = |s: Screen| crate::ui::scenes::def(s).id;
     let mut up: Vec<(i32, bool)> = std::iter::once(tree.screen)
         .chain(tree.pushed.iter().copied())
         .map(|s| (id(s), false))
@@ -2087,13 +2062,6 @@ impl Host for Hook {
                 ) {
                     return None;
                 }
-                // The screen's copy of what the handler changes in the world, edited as it is sent: the movie reads the copy on its next
-                // line, and the copy is made again from the world once a frame (until the movies read the world itself).
-                crate::ui::chanters::accepted_now(&mut self.tree.lock().unwrap(), args);
-                crate::ui::crafting::crafted_now(&mut self.tree.lock().unwrap(), args);
-                crate::ui::upgrade::changed_now(&mut self.tree.lock().unwrap(), args);
-                crate::ui::saves::hero_selected_now(&mut self.tree.lock().unwrap(), args);
-                crate::ui::floaty::stage_size_now(&mut self.tree.lock().unwrap(), args);
                 // Answered as it is sent, as the engine's `Messages::Send` is: the movie reads the result on its next line.
                 let tree = SharedTree(self.tree.clone());
                 let handled = self.lend.with(|lent| {
@@ -2293,30 +2261,7 @@ fn unescape(text: &str) -> String {
 
 /// The screen a movie is the scene of (none for a HUD movie).
 fn screen_of(movie: &str) -> Screen {
-    [
-        Screen::Inventory,
-        Screen::CharacterRecord,
-        Screen::LevelUp,
-        Screen::MainMenu,
-        Screen::SaveLoad,
-        Screen::Journal,
-        Screen::Map,
-        Screen::WorldMap,
-        Screen::Options,
-        Screen::Store,
-        Screen::PartyPicker,
-        Screen::Chanters,
-        Screen::Tactics,
-        Screen::Crafting,
-        Screen::Credits,
-        Screen::Skills,
-        Screen::ItemExamine,
-        Screen::ItemUpgrade,
-        Screen::FadeMap,
-    ]
-    .into_iter()
-    .find(|s| s.movie() == movie)
-    .unwrap_or(Screen::None)
+    crate::ui::scenes::of_movie(movie)
 }
 
 fn names_have(names: &[String], wanted: &str) -> bool {
@@ -2791,19 +2736,7 @@ fn drive(
         }
         // The inventory's pages blend (multiply) with the book they are read in, which the game draws under them as another
         // scene: here the book's movie is loaded into the inventory's own, under everything, so the blend finds it.
-        if matches!(
-            movie.name.as_str(),
-            "inventory"
-                | "characterrecord"
-                | "levelup"
-                | "journal"
-                | "map"
-                | "worldmap"
-                | "store"
-                | "crafting"
-                | "abilities"
-                | "tactics"
-        ) {
+        if screen_of(&movie.name).book() {
             if movie.book.is_none() {
                 movie.book = Some(movie.elapsed);
                 gui.invoke(
@@ -3128,7 +3061,7 @@ fn scripted(movies: &mut Movies) {
 /// What character creation has been given so far, by the movie's messages, until its end makes the hero (the engine's
 /// GUICharGen sends each to the module as the CHARGEN_* events; make_character is what those events come to).
 #[derive(Resource, Default)]
-struct CharGenState {
+pub(crate) struct CharGenState {
     gender: i32,
     race: i32,
     class: i32,
@@ -3570,10 +3503,7 @@ fn screen_message(
                     }
                 }
                 Some(screen) => {
-                    tree.screen = screen;
-                    tree.pushed.clear();
-                    tree.closing = false;
-                    tree.finished = false;
+                    tree.show_screen(screen);
                     world.0.interface.open_container = None;
                     // The skills' and the spells' list is there before the movie's first read of it.
                     let selected = tree.members.get(tree.selected).map(|m| m.id);
@@ -4276,10 +4206,7 @@ pub(crate) fn pop_full_screens(t: &mut Tree) {
         .filter(|s| *s != Screen::None && Some(*s) != told)
         .collect();
     t.finishing.extend(popped);
-    t.pushed.clear();
-    t.screen = Screen::None;
-    t.closing = false;
-    t.finished = false;
+    t.hide_all();
     t.store = None;
     t.chanters = None;
     t.crafting = None;
@@ -4394,10 +4321,7 @@ fn front_end(
             // 56 on the module, 0x007FCF60); else scene 0x2E on it. (`auto` below, the lock let go first.)
             Some((creature, 1)) if !world.0.interface.auto_level_up.get(&creature).is_some_and(|a| *a != 0) => {
                 t.levelup = creature;
-                t.screen = Screen::LevelUp;
-                t.pushed.clear();
-                t.closing = false;
-                t.finished = false;
+                t.show_screen(Screen::LevelUp);
                 world.0.interface.open_container = None;
             }
             Some((_, 1)) => {}
@@ -4427,14 +4351,14 @@ pub fn send(world: &mut World, text: &str) {
 
 /// What the handlers of a message reach: the interface's data, the script world and its scripts, the talk table, and the two
 /// pieces of state the save screens and character creation keep.
-struct Cx<'a> {
-    tree: &'a SharedTree,
-    world: &'a mut ScriptWorld,
-    install: &'a daolib_sys::Index,
-    cache: &'a mut crate::scripting::ScriptCache,
-    talks: &'a Talks,
-    job: &'a mut crate::ui::saves::SaveJob,
-    chargen: &'a mut CharGenState,
+pub(crate) struct Cx<'a> {
+    pub(crate) tree: &'a SharedTree,
+    pub(crate) world: &'a mut ScriptWorld,
+    pub(crate) install: &'a daolib_sys::Index,
+    pub(crate) cache: &'a mut crate::scripting::ScriptCache,
+    pub(crate) talks: &'a Talks,
+    pub(crate) job: &'a mut crate::ui::saves::SaveJob,
+    pub(crate) chargen: &'a mut CharGenState,
 }
 
 /// A message a movie sent (`<path>.<name> <arguments>`) answered by the handler that has it, True where one did. Run as the movie
@@ -4471,6 +4395,11 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         || crate::ui::saves::message(message, tree, world, install, talks, job)
         || screen_message(message, tree, world, install, cache, talks)
     {
+        return true;
+    }
+    // `GUI.UpdateFloatyLayerStageSize <width> <height>`, the floaty movie's own message (0x00606840).
+    if message.starts_with("GUI.UpdateFloatyLayerStageSize ") {
+        crate::ui::floaty::stage_size(&mut tree.0.lock().unwrap(), message);
         return true;
     }
     if chargen_message(message, chargen, tree, world, install, cache, talks) {

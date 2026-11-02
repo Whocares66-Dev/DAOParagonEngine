@@ -29,20 +29,18 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
     }
 }
 
-/// The screen's show and close (`GUIOptions::OnShow` 0x0072EBE0, `Close` 0x0072EC00): a show takes the live values as the backup,
-/// and every close puts it back, however the screen went: its own Cancel and OK (the OK has committed, so it changes nothing),
-/// a hide, a Tab to another screen, a mode's pop. The values are read each frame (`apply`), so the revert takes effect with the
-/// next. (The exe re-applies the controls, audio and video groups at the close; Paragon acts on the volumes and the
-/// difficulty only.)
-pub fn show_and_close(tree: Res<SharedTree>, mut was_up: Local<bool>) {
-    let mut t = tree.0.lock().unwrap();
-    let up = t.up(crate::ui::tree::Screen::Options);
-    if up && !*was_up {
-        t.options.backup();
-    } else if !up && *was_up {
-        t.options.revert();
-    }
-    *was_up = up;
+/// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values taken as the backup that a close puts back.
+pub(crate) fn show(cx: &mut crate::ui::gui::Cx) {
+    cx.tree.0.lock().unwrap().options.backup();
+}
+
+/// Every close (`Close` 0x0072EC00), however the screen went (its own Cancel and OK, where OK has committed and so changes nothing,
+/// a hide, a Tab to another screen, a mode's pop): the backup put back. The values are read each frame (`apply`), so the revert
+/// takes effect with the next. (The exe re-applies the controls, audio and video groups at the close; Paragon acts on the volumes
+/// and the difficulty only.)
+pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
+    let changed = cx.tree.0.lock().unwrap().options.revert();
+    info!("gui: options closed, {changed} changed values put back");
 }
 
 /// Reads the options at the start and hands what Paragon acts on to the game: the difficulty, the sound volumes.

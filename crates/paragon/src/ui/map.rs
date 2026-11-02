@@ -832,10 +832,7 @@ pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Lo
     }
     *leg = Leg::Sent;
     let mut t = tree.0.lock().unwrap();
-    t.pushed.clear();
-    t.screen = Screen::None;
-    t.closing = false;
-    t.finished = false;
+    t.hide_all();
 }
 
 /// A script's open of the world map (`OpenPrimaryWorldMap`, command 757) shows the screen, as `CloseWorldMap` (387) hides it.
@@ -853,9 +850,7 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
         }
         *last = true;
         if !t.up(Screen::WorldMap) {
-            t.screen = Screen::WorldMap;
-            t.pushed.clear();
-            t.finished = false;
+            t.show_screen(Screen::WorldMap);
             info!("gui: world map opened (OpenPrimaryWorldMap)");
         }
     } else {

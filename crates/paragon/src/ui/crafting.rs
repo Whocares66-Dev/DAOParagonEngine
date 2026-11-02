@@ -13,8 +13,8 @@
 //!   at once reads the recipe's HaveAllIngredients again; Close sends `GUI.HideFullScreenGUI`.
 //! - The engine (0x0060B300, 0x007276E0, 0x007262D0, 0x00726430: paragon-script's crafting.rs says each): the recipes are
 //!   built when the scene is shown and counted again after each craft. The craft's handler runs inside the movie's send in
-//!   the game; here the world's craft runs with the frame's messages, so the screen's copy is counted down as the message is
-//!   sent ([`crafted_now`]) for the movie's read right after it, and rebuilt from the world once the craft is done.
+//!   the game, and so here (gui.rs `dispatch`): the world's craft is made and the screen's recipes are counted again from
+//!   the world in the same call, before the movie's read.
 //! - Showing the scene raises EVENT_TYPE_GUI_OPENED with GUI_CRAFTING (38) (gui.rs's scene_events).
 //! - Eluvian's `craft` tool (DAOEluvianMCP src/core/Craft.cpp) drives the same tree in the running game: what was seen
 //!   there (each recipe's Name with "?" before it, the Create's message) agrees.
@@ -113,34 +113,6 @@ pub fn count(view: Option<&CraftingView>, path: &str) -> Option<usize> {
         .strip_suffix(".Ingredients")?;
     let n: usize = n.parse().ok()?;
     Some(view.and_then(|v| v.recipes.get(n)).map_or(0, |r| r.ingredients.len()))
-}
-
-/// The movie's Create, as it is sent: the screen's copy of the recipe has its ingredients counted down at once, as the
-/// engine's handler has crafted and counted again before the movie reads HaveAllIngredients after its send. (The world's
-/// craft runs with the frame's messages, and the screen is rebuilt from it then.) A recipe the copy cannot make is left.
-pub fn crafted_now(tree: &mut crate::ui::tree::Tree, message: &str) {
-    let Some(id) = message
-        .strip_prefix("GUICrafting.CraftItem ")
-        .and_then(|a| a.split_whitespace().next())
-        .and_then(|n| n.parse::<i32>().ok())
-    else {
-        return;
-    };
-    let Some(view) = tree.crafting.as_mut() else { return };
-    let Some(used) = view.recipes.iter().find(|r| r.id == id && r.have_all()).map(|r| {
-        r.ingredients
-            .iter()
-            .map(|i| (i.tag.clone(), i.need))
-            .collect::<Vec<_>>()
-    }) else {
-        return;
-    };
-    // Every recipe that shares an ingredient sees it go, as the counts are the backpack's.
-    for i in view.recipes.iter_mut().flat_map(|r| r.ingredients.iter_mut()) {
-        if let Some((_, n)) = used.iter().find(|(t, _)| t.eq_ignore_ascii_case(&i.tag)) {
-            i.have = (i.have - n).max(0);
-        }
-    }
 }
 
 /// A template's name, icon (its Icon, else bitm_base's DefaultIcon), description and AbilityID, as 0x007532E0 reads them.
@@ -272,10 +244,7 @@ pub(crate) fn open(
     );
     t.written.remove("GUICrafting.Skill");
     t.crafting = Some(view);
-    t.screen = Screen::Crafting;
-    t.pushed.clear();
-    t.closing = false;
-    t.finished = false;
+    t.show_screen(Screen::Crafting);
     world.0.interface.open_container = None;
 }
 
@@ -356,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn the_movie_reads_the_recipes_and_a_create_is_counted_at_once() {
+    fn the_movie_reads_the_recipes() {
         let v = view();
         assert_eq!(get(&v, &["Skill"]).as_deref(), Some("100061"));
         assert_eq!(get(&v, &["Recipes", "0", "Name"]).as_deref(), Some("?Mabari Crunch"));
@@ -371,24 +340,5 @@ mod tests {
         assert_eq!(count(Some(&v), "GUICrafting.Recipes.1.Ingredients"), Some(2));
         assert_eq!(count(None, RECIPES), Some(0));
         assert_eq!(count(Some(&v), "Journal.PlotList"), None);
-        let mut tree = crate::ui::tree::Tree {
-            crafting: Some(v),
-            ..Default::default()
-        };
-        crafted_now(&mut tree, "GUICrafting.CraftItem 2 130");
-        assert_eq!(
-            tree.crafting.as_ref().unwrap().recipes[0].ingredients[0].have,
-            2,
-            "2 lacks a flask"
-        );
-        crafted_now(&mut tree, "GUICrafting.CraftItem 1 130");
-        crafted_now(&mut tree, "GUICrafting.CraftItem 1 130");
-        let v = tree.crafting.as_ref().unwrap();
-        assert_eq!(v.recipes[0].ingredients[0].have, 0);
-        assert_eq!(
-            v.recipes[1].ingredients[0].have, 0,
-            "the elfroot is the backpack's, shared"
-        );
-        assert!(!v.recipes[0].have_all());
     }
 }

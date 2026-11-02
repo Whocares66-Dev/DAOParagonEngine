@@ -1,0 +1,314 @@
+//! The full-screen scenes, one table (#366): each screen's id, name, movie, class, book bit, whether it keeps the HUD up, and the
+//! engine's hooks for its show and its close.
+//!
+//! What was taken from where:
+//! - The table is the scene list the engine builds in `DragonAgeGUISystem`'s constructor (0x00613B40; DAOLib dev/GUI.md, the
+//!   61-scene list): a scene's id (script.ldf's `GUI_*`), the movie file it plays, the class `FinishScene` is called on, the
+//!   book-frame bit (scene bit 8, the world blurred behind it) and its place among the twelve panels
+//!   `IsFullScreenPanelShown` (0x00606DB0) names, which keep the HUD up.
+//! - A scene's show and close are the engine's `OnShow` and `Close`, called by `GUISystem::ShowScene` and `CloseScreen` whichever
+//!   way the scene came or went: its own button, a hide by message, a Tab to another screen, a mode's leave popping the stack.
+//!   Here each is a hook in the table, run once by [`hooks`] as the screen comes up or goes (closes first, as the engine closes the
+//!   screens up before it shows the next, `ShowOnlyFullScreen` 0x00611740), where each was a system watching for the change.
+//!   - Options: the show copies the live options into the backup and every close puts the backup back (`GUIOptions::OnShow`
+//!     0x0072EBE0, `Close` 0x0072EC00).
+//!   - The save and load screen: the close sets `SaveLoadProxy::SetMode(0)` (0x0072DFB0).
+//!   - The inventory: the close moves a lone off-hand item to the main hand (0x00731855-0x00731881).
+//!   - The journal: the close empties its notices and keeps the selection (0x00707CB0).
+//!   - The store: the close is `CloseStoreMessage` (0x00729820, 0x007EC8B0).
+//!   - The chanter's board: the close lets the board go.
+//!
+//! Inferred (#169): that the credits, the party picker, the tactics, the fade map, the item upgrade and the other scenes have no
+//! hook here because none was read; that the hook runs a frame after the change at the earliest, where the engine runs it in the
+//! call that shows or closes.
+
+use crate::ui::gui::{Cx, SharedTree};
+use crate::ui::tree::Screen;
+use bevy::prelude::*;
+
+/// What the engine does as a scene comes up or goes.
+pub(crate) type Hook = fn(&mut Cx);
+
+/// A full-screen scene.
+pub(crate) struct SceneDef {
+    pub screen: Screen,
+    /// script.ldf's `GUI_*` id.
+    pub id: i32,
+    /// The name `ToggleFullScreenGUI` and `SetFullScreenGUI` are given.
+    pub name: &'static str,
+    /// Another name the movies give it.
+    pub alias: Option<&'static str>,
+    /// The movie file, without `.gfx`.
+    pub movie: &'static str,
+    /// The scene class the movie registers, whose `FinishScene` the engine calls on a hide.
+    pub class: &'static str,
+    /// The book-frame bit (scene bit 8).
+    pub book: bool,
+    /// One of the twelve `IsFullScreenPanelShown` names, which keep the HUD up.
+    pub panel: bool,
+    pub on_show: Option<Hook>,
+    pub on_close: Option<Hook>,
+}
+
+const fn scene(
+    screen: Screen,
+    id: i32,
+    name: &'static str,
+    movie: &'static str,
+    class: &'static str,
+    book: bool,
+    panel: bool,
+) -> SceneDef {
+    SceneDef {
+        screen,
+        id,
+        name,
+        alias: None,
+        movie,
+        class,
+        book,
+        panel,
+        on_show: None,
+        on_close: None,
+    }
+}
+
+/// Every screen, [`Screen::None`] first.
+pub(crate) static SCENES: [SceneDef; 21] = [
+    scene(Screen::None, -1, "", "", "", false, false),
+    SceneDef {
+        on_close: Some(crate::ui::saves::inventory_close),
+        ..scene(Screen::Inventory, 8, "Inventory", "inventory", "Inventory", true, true)
+    },
+    scene(
+        Screen::CharacterRecord,
+        0,
+        "CharacterRecord",
+        "characterrecord",
+        "CharacterRecord",
+        true,
+        true,
+    ),
+    scene(Screen::LevelUp, 46, "LevelUp", "levelup", "LevelUp", true, true),
+    scene(Screen::MainMenu, 20, "MainMenu", "mainmenu", "MainMenu", false, false),
+    SceneDef {
+        on_close: Some(crate::ui::saves::save_load_close),
+        ..scene(Screen::SaveLoad, 21, "SaveLoad", "saveload", "SaveLoad", false, false)
+    },
+    SceneDef {
+        on_close: Some(crate::ui::journal::close),
+        ..scene(Screen::Journal, 9, "Journal", "journal", "Journal", true, true)
+    },
+    scene(Screen::Map, 15, "Map", "map", "Map", true, true),
+    scene(Screen::WorldMap, 16, "WorldMap", "worldmap", "WorldMap", true, true),
+    SceneDef {
+        alias: Some("OptionsMenu"),
+        on_show: Some(crate::ui::options_menu::show),
+        on_close: Some(crate::ui::options_menu::close),
+        ..scene(
+            Screen::Options,
+            17,
+            "Options",
+            "optionsmenu",
+            "OptionsMenu",
+            false,
+            false,
+        )
+    },
+    SceneDef {
+        on_close: Some(crate::ui::store::close),
+        ..scene(Screen::Store, 32, "Store", "store", "Store", true, true)
+    },
+    scene(
+        Screen::PartyPicker,
+        27,
+        "PartyPicker",
+        "partypicker",
+        "PartyPicker",
+        false,
+        false,
+    ),
+    SceneDef {
+        on_close: Some(crate::ui::chanters::close),
+        ..scene(Screen::Chanters, 22, "Chanters", "chanters", "Chanters", false, true)
+    },
+    scene(Screen::Tactics, 23, "Tactics", "tactics", "Tactics", true, true),
+    scene(Screen::Crafting, 38, "Crafting", "crafting", "Crafting", true, true),
+    scene(Screen::Credits, 62, "Credits", "credits", "Credits", false, false),
+    // GUISkills' and GUISpellsTalents' show (0x0072FBB0, 0x0072FF10) give the scene the file `abilities` there.
+    scene(Screen::Skills, 13, "Skills", "abilities", "AbilityScene", true, true),
+    scene(
+        Screen::SpellsTalents,
+        10,
+        "SpellsTalents",
+        "abilities",
+        "AbilityScene",
+        true,
+        true,
+    ),
+    scene(
+        Screen::ItemExamine,
+        58,
+        "ItemExamine",
+        "itemexamine",
+        "ItemExamine",
+        false,
+        false,
+    ),
+    scene(
+        Screen::ItemUpgrade,
+        0x25,
+        "ItemUpgrade",
+        "itemupgrade",
+        "ItemUpgrade",
+        false,
+        false,
+    ),
+    scene(Screen::FadeMap, 0x1F, "FadeMap", "fademap", "FadeMap", false, false),
+];
+
+/// The row of a screen.
+pub(crate) fn def(screen: Screen) -> &'static SceneDef {
+    SCENES.iter().find(|d| d.screen == screen).unwrap_or(&SCENES[0])
+}
+
+/// The screen a name is given for (`ToggleFullScreenGUI Inventory`, or `OptionsMenu` as its class names it).
+pub(crate) fn named(name: &str) -> Option<Screen> {
+    let name = name.trim();
+    SCENES
+        .iter()
+        .skip(1)
+        .find(|d| d.name == name || d.alias == Some(name))
+        .map(|d| d.screen)
+}
+
+/// The screen a movie is the scene of (the first of two that share one, `abilities`); none for a HUD movie.
+pub(crate) fn of_movie(movie: &str) -> Screen {
+    SCENES
+        .iter()
+        .skip(1)
+        .find(|d| d.movie == movie)
+        .map_or(Screen::None, |d| d.screen)
+}
+
+/// The rows of the screens that went and that came between `was` and `now`, which becomes `was`.
+fn edges(was: &mut [bool], now: &[bool]) -> (Vec<usize>, Vec<usize>) {
+    let (mut gone, mut came) = (Vec::new(), Vec::new());
+    for (i, (w, n)) in was.iter_mut().zip(now).enumerate() {
+        if *w && !n {
+            gone.push(i);
+        } else if !*w && *n {
+            came.push(i);
+        }
+        *w = *n;
+    }
+    (gone, came)
+}
+
+/// The scene hooks, run as a screen comes up or goes: the closes first (the engine closes the full-screen screens up before it
+/// shows the next), then the shows. A screen is up as the base or pushed over it ([`crate::ui::tree::Tree::up`]).
+pub(crate) fn hooks(
+    tree: Res<SharedTree>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Res<crate::conversation::dialogue::Talks>,
+    mut job: ResMut<crate::ui::saves::SaveJob>,
+    mut chargen: ResMut<crate::ui::gui::CharGenState>,
+    mut was: Local<[bool; SCENES.len()]>,
+) {
+    let now: Vec<bool> = {
+        let t = tree.0.lock().unwrap();
+        SCENES
+            .iter()
+            .map(|d| d.screen != Screen::None && t.up(d.screen))
+            .collect()
+    };
+    let (gone, came) = edges(&mut *was, &now);
+    for i in &gone {
+        info!("gui: scene {} closed", SCENES[*i].name);
+    }
+    for i in &came {
+        info!("gui: scene {} shown", SCENES[*i].name);
+    }
+    let closed: Vec<Hook> = gone.into_iter().filter_map(|i| SCENES[i].on_close).collect();
+    let shown: Vec<Hook> = came.into_iter().filter_map(|i| SCENES[i].on_show).collect();
+    if closed.is_empty() && shown.is_empty() {
+        return;
+    }
+    let mut cx = Cx {
+        tree: &tree,
+        world: &mut world,
+        install: &install.0,
+        cache: &mut cache,
+        talks: &talks,
+        job: &mut job,
+        chargen: &mut chargen,
+    };
+    for hook in closed.into_iter().chain(shown) {
+        hook(&mut cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_screen_has_one_row_and_names_find_it_back() {
+        for (i, d) in SCENES.iter().enumerate() {
+            assert_eq!(
+                SCENES.iter().filter(|o| o.screen == d.screen).count(),
+                1,
+                "{:?}",
+                d.screen
+            );
+            assert_eq!(def(d.screen).id, d.id);
+            if i > 0 {
+                assert_eq!(named(d.name), Some(d.screen));
+            }
+        }
+        assert_eq!(named("OptionsMenu"), Some(Screen::Options));
+        assert_eq!(named("NoSuch"), None);
+    }
+
+    #[test]
+    fn a_screen_that_goes_is_told_before_the_one_that_comes() {
+        let row = |screen| SCENES.iter().position(|d| d.screen == screen).unwrap();
+        let mut was = vec![false; SCENES.len()];
+        let mut now = was.clone();
+        now[row(Screen::Options)] = true;
+        assert_eq!(edges(&mut was, &now), (vec![], vec![row(Screen::Options)]));
+        // Nothing changed: nothing told.
+        assert_eq!(edges(&mut was, &now), (vec![], vec![]));
+        // A Tab from the options to the Escape menu: the one that went, and the one that came.
+        now[row(Screen::Options)] = false;
+        now[row(Screen::MainMenu)] = true;
+        assert_eq!(
+            edges(&mut was, &now),
+            (vec![row(Screen::Options)], vec![row(Screen::MainMenu)])
+        );
+        // The options carry the hooks of the revert, the inventory's the off-hand move.
+        assert!(def(Screen::Options).on_show.is_some() && def(Screen::Options).on_close.is_some());
+        assert!(def(Screen::Inventory).on_close.is_some() && def(Screen::Inventory).on_show.is_none());
+    }
+
+    #[test]
+    fn a_movie_names_its_scene_and_the_two_that_share_abilities_give_the_first() {
+        assert_eq!(of_movie("optionsmenu"), Screen::Options);
+        assert_eq!(of_movie("abilities"), Screen::Skills);
+        assert_eq!(of_movie("quickbar"), Screen::None);
+        assert_eq!(def(Screen::SpellsTalents).movie, "abilities");
+    }
+
+    #[test]
+    fn the_twelve_panels_and_the_book_scenes_are_as_the_engine_lists_them() {
+        let panels: Vec<Screen> = SCENES.iter().filter(|d| d.panel).map(|d| d.screen).collect();
+        assert_eq!(panels.len(), 12);
+        assert!(SCENES.iter().filter(|d| d.book).all(|d| d.panel));
+        assert!(!def(Screen::Options).panel && !def(Screen::MainMenu).panel);
+        // The ids the scripts name them by.
+        assert_eq!(def(Screen::Inventory).id, 8);
+        assert_eq!(def(Screen::SpellsTalents).id, 10);
+    }
+}

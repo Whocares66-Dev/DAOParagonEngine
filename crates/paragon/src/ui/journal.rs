@@ -174,7 +174,6 @@ pub(crate) fn on_show(tree: &SharedTree, world: &ScriptWorld, install: &daolib_s
 pub struct Watch {
     next: f32,
     /// The screen was up at the last look: its going is the scene's close.
-    was_up: bool,
     /// Codex entries unlocked when the game was first looked at: the player has had those; later ones are new.
     known: Option<HashSet<String>>,
 }
@@ -251,6 +250,11 @@ fn codex_types(install: &daolib_sys::Index, talks: &Talks) -> Vec<(i32, String)>
         .collect()
 }
 
+/// The journal's close (0x00707CB0): the codex, quest and content id notices cleared and the selection kept.
+pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
+    cx.tree.0.lock().unwrap().journal_scene.close();
+}
+
 /// While the journal is up its view is kept (and the codex's unlocked set watched twice a second all the time, to know which
 /// entries are new).
 pub fn journal_view(
@@ -262,15 +266,7 @@ pub fn journal_view(
     mut watch: Local<Watch>,
     mut types: Local<Option<Vec<(i32, String)>>>,
 ) {
-    let up = {
-        let mut t = tree.0.lock().unwrap();
-        let up = t.up(Screen::Journal);
-        if watch.was_up && !up {
-            t.journal_scene.close();
-        }
-        up
-    };
-    watch.was_up = up;
+    let up = tree.0.lock().unwrap().up(Screen::Journal);
     if !up && watch.known.is_some() && time.elapsed_secs() < watch.next {
         return;
     }

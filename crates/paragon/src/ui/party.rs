@@ -128,10 +128,7 @@ pub(crate) fn open(
     );
     world.0.set_game_mode(GameMode::PartyPicker, false);
     let mut t = tree.0.lock().unwrap();
-    t.screen = Screen::PartyPicker;
-    t.pushed.clear();
-    t.closing = false;
-    t.finished = false;
+    t.show_screen(Screen::PartyPicker);
     t.picker = Some(PickerView {
         chosen,
         locked,

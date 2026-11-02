@@ -54,6 +54,8 @@ pub(crate) mod requirements;
 #[cfg(feature = "gui")]
 pub(crate) mod saves;
 #[cfg(feature = "gui")]
+pub(crate) mod scenes;
+#[cfg(feature = "gui")]
 pub(crate) mod stage;
 #[cfg(feature = "gui")]
 pub(crate) mod store;

@@ -402,8 +402,15 @@ impl Options {
     }
 
     /// Cancel: the kept values are put back.
-    pub fn revert(&mut self) {
+    pub fn revert(&mut self) -> usize {
+        let changed = self
+            .values
+            .iter()
+            .filter(|(k, v)| self.kept.get(*k) != Some(*v))
+            .count()
+            + self.kept.keys().filter(|k| !self.values.contains_key(*k)).count();
         self.values = self.kept.clone();
+        changed
     }
 
     /// Restore Defaults of a tab: its options take the start values.
