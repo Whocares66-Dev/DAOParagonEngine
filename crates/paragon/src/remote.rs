@@ -600,7 +600,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         ("attack" | "ability" | "deathblow", _) if by_id.is_some() => by_id,
         ("attack" | "deathblow", Some(t)) => Some(object_of(world, t)?),
         ("attack", None) => return Err(bad("attack wants a target (a tag)")),
-        ("ability" | "talk" | "use", Some(t)) => Some(object_of(world, t)?),
+        ("ability" | "talk" | "use" | "interact", Some(t)) => Some(object_of(world, t)?),
         _ => None,
     };
     let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
@@ -687,6 +687,25 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             kind: paragon_script::USE_OBJECT,
             ints: vec![num("action").unwrap_or(0.0) as i32],
             objects: vec![target.ok_or_else(|| bad("use wants a target (a tag or #id)"))?],
+            ..CommandData::default()
+        },
+        // InteractWithObject's command on this creature (the initiator): `animation` the interaction's row, `loops`, pose 1 with
+        // its exit, and `player` to skip the reposition.
+        "interact" => CommandData {
+            kind: paragon_script::INTERACT,
+            ints: vec![
+                num("animation").unwrap_or(0.0) as i32,
+                1,
+                num("loops").unwrap_or(0.0) as i32,
+            ],
+            objects: target.into_iter().collect(),
+            flags: vec![
+                false,
+                param(&params, "player").and_then(Value::as_bool).unwrap_or(false),
+                true,
+                false,
+                true,
+            ],
             ..CommandData::default()
         },
         "turn" => CommandData {

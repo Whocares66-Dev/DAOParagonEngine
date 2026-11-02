@@ -290,6 +290,7 @@ pub(crate) fn carry_out(
                 continue;
             } else if !performer.moving && performer.searching.is_none() {
                 interact::after_walk(&mut world, object.0, &mut performer, &mut walker, at.translation);
+                continue;
             }
         }
         // A move or a timed command the scripts cleared (ClearAllCommands) stops where it is: its
@@ -605,6 +606,10 @@ pub(crate) fn carry_out(
             if walker.held.is_none() {
                 let pause = performer.pause;
                 transitions.play(&mut player, pause, MOVE_BLEND).repeat();
+            }
+            // Its command goes on, not to begin again: `interact::after_walk` takes it from here at the next step.
+            if performer.interact.is_some() {
+                continue;
             }
         }
         if let Some(until) = performer.until {
