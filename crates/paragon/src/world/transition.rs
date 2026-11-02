@@ -151,10 +151,7 @@ fn change_area(world: &mut World) {
     // (0x006B5F76); it ends with the area's last load event (savegame::end_loading). A kind-7 request (DoAreaTransition,
     // 0x00600B90; DAOLib dev/LOAD_EVENTS.md "A request's kind").
     world.resource_mut::<ScriptWorld>().0.begin_loading(7);
-    if let Some(saved) = world
-        .resource::<crate::save::savegame::SaveTree>()
-        .area_for_entry(&area.tag)
-    {
+    if let Some(saved) = world.resource::<crate::save::savegame::SaveTree>().area(&area.tag) {
         crate::save::savegame::overlay_area(&mut area, &saved);
         info!("area {} built from the save tree", area.tag);
     }

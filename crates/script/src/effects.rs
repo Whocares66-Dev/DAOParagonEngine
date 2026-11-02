@@ -201,6 +201,20 @@ pub(crate) struct Running {
     last_id: i32,
 }
 
+/// The effect counter a save keeps (`SavegameEffectStartingID` 16626, in the game's state: the id the next effect made takes).
+pub fn effect_counter(world: &World) -> i32 {
+    match world.effect_events.last_id.wrapping_add(1) {
+        -1 | 0 => 1,
+        n => n,
+    }
+}
+
+/// The effect counter put back from a save (DAOLib dev/SAVES.md, load step 5: 1 when the save has none): the next effect
+/// made takes `next`, so it does not number from 1 beside the restored effects under their saved ids.
+pub fn restore_effect_counter(world: &mut World, next: i32) {
+    world.effect_events.last_id = next.max(1).wrapping_sub(1);
+}
+
 /// Whether the removals by filter take an effect (the exe's 0x007A0C90 with its added test,
 /// effect_access.md): not one already invalid (being removed), and never an equipped item's (4),
 /// an innate (5) or a death (6) effect.

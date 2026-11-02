@@ -445,6 +445,10 @@ void PutStats(std::vector<sv::Stat> &stats, std::span<const dl_sv_stat> views)
         Put(at->modifier, v.modifier, false);
         if (v.has_current)
             Put(at->current, v.current, false);
+        if (v.has_regen)
+            Put(at->regen, v.regen, true);
+        if (v.has_combat_regen)
+            Put(at->combatRegen, v.combat_regen, true);
     }
 }
 
@@ -552,6 +556,10 @@ void BuildStats(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v)
                     st.current = view.has_current ? view.current : view.base;
                 if (st.kind == sv::Stat::Kind::Depletable && view.base == 0 && !seeded)
                     bare = true;
+                if (view.has_regen)
+                    st.regen = view.regen;
+                if (view.has_combat_regen)
+                    st.combatRegen = view.combat_regen;
                 to.push_back(std::move(st));
                 continue;
             }
@@ -562,10 +570,15 @@ void BuildStats(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v)
                 Put(at->modifier, view.modifier, false);
             if (view.has_current)
                 Put(at->current, view.current, false);
+            if (view.has_regen)
+                Put(at->regen, view.regen, true);
+            if (view.has_combat_regen)
+                Put(at->combatRegen, view.combat_regen, true);
         }
     };
     lay(s.stats, Span(v.stats, v.stat_count));
     lay(s.heroicStats, Span(v.heroic_stats, v.heroic_stat_count));
+    lay(s.heroicPartyStats, Span(v.heroic_party_stats, v.heroic_party_stat_count));
     if (bare)
     {
         ctx.notes.push_back("stats of " + Utf8(templ) +
@@ -678,6 +691,7 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
         auto &s = *c.stats;
         PutStats(s.stats, Span(v.stats, v.stat_count));
         PutStats(s.heroicStats, Span(v.heroic_stats, v.heroic_stat_count));
+        PutStats(s.heroicPartyStats, Span(v.heroic_party_stats, v.heroic_party_stat_count));
         // The abilities Paragon holds as one set: those the file has stay where they are, the others join the talents.
         std::unordered_set<uint32_t> known(s.spells.begin(), s.spells.end());
         known.insert(s.talents.begin(), s.talents.end());
@@ -754,6 +768,10 @@ void PutPlaceable(WriteCtx &ctx, sv::Placeable &p, const dl_sv_placeable &v, boo
         Put(p.rank, v.rank, true);
         Put(p.pickLock, v.pick_lock, true);
         Put(p.trapDetected, v.trap_detected, true);
+        if (v.has_detect_check)
+            Put(p.detectCheck, v.detect_check, true);
+        if (v.has_disarm_check)
+            Put(p.disarmCheck, v.disarm_check, true);
         Put(p.isBodybag, v.body_bag, true);
     }
     if (v.lootable_object >= 0)
@@ -1098,6 +1116,10 @@ void PutParty(WriteCtx &ctx, sv::Party &p, const dl_sv_party &v)
         }
         at->flags = {e.words[0], e.words[1], e.words[2], e.words[3]};
     }
+    // The journal's unread codex entries are the world's: as given.
+    p.unreadCodex.clear();
+    for (const auto *g : Span(v.unread_codex, v.unread_codex_count))
+        p.unreadCodex.push_back(Wide(g));
     std::unordered_set<uint32_t> seen(p.seenLines.begin(), p.seenLines.end());
     for (const auto line : Span(v.seen_lines, v.seen_line_count))
         if (seen.insert(line).second)

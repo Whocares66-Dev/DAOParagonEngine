@@ -138,6 +138,10 @@ pub struct Journal {
     pub marked: String,
     /// Codex entries opened by the player since they were unlocked (`MarkCodexAsRead`): their plots' resrefs.
     pub codex_read: std::collections::HashSet<String>,
+    /// The journal's unread codex entries as a save keeps them (the plot manager's PLMR 0x4089, SavegameJournalUnreadCodexList
+    /// 16521; `PlotManager::WriteToSave` 0x0075CE00): the strings as the save had them, written back as they were (inferred: what
+    /// the strings name, and the unlock that adds one, are not read; the journal screen goes by `codex_read`).
+    pub unread_codex: Vec<String>,
 }
 
 /// One of the game's objects.
@@ -706,7 +710,12 @@ impl World {
             }
         }
         let p = &mut self.party_state;
-        for id in p.selection.iter_mut().chain(p.non_party.iter_mut()) {
+        for id in p
+            .selection
+            .iter_mut()
+            .chain(p.non_party.iter_mut())
+            .chain(p.joined.iter_mut())
+        {
             if *id == old {
                 *id = new;
             }

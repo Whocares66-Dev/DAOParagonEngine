@@ -19,6 +19,11 @@ pub(crate) const TOTAL: i32 = 1;
 pub(crate) const BASE: i32 = 2;
 pub(crate) const CURRENT: i32 = 3;
 pub(crate) const MODIFIER: i32 = 4;
+/// A depletable's own regeneration properties, out of combat and in it, which a save restores (SavegameStatRegen 16304,
+/// +0x64; SavegameStatComRegen 16303, +0x6C; DAOLib dev/PROPERTIES.md): kept beside the value kinds, the id as a float.
+/// Without one the row's NonCombatEffect and CombatEffect stand, as a new property takes them.
+const REGEN: i32 = 5;
+const REGEN_COMBAT: i32 = 6;
 
 /// properties.gda's number among the m2da tables.
 const TABLE: i32 = 98;
@@ -119,6 +124,34 @@ pub fn restore_property(world: &mut World, o: u32, property: i32, base: f32, mod
     }
 }
 
+/// A depletable's regeneration properties a save kept (16304, 16303), set as they were: the load stores them without
+/// clamping, as the property classes' ReadFromSave (vftable slot 18) does.
+pub fn restore_regeneration(world: &mut World, o: u32, property: i32, regen: Option<i32>, combat_regen: Option<i32>) {
+    let Some(x) = world.get_mut(o) else { return };
+    if let Some(r) = regen {
+        x.properties.insert((property, REGEN), r as f32);
+    }
+    if let Some(r) = combat_regen {
+        x.properties.insert((property, REGEN_COMBAT), r as f32);
+    }
+}
+
+/// A depletable's regeneration properties as a save writes them, out of combat and in it (`regen`, `combat_regen`): its
+/// own where a load set them, else the row's; none for a property that is not a depletable or has no row.
+pub fn regeneration_of(world: &World, o: &Object, property: i32) -> Option<(i32, i32)> {
+    let row = world.property_rows.as_ref()?.get(&property)?;
+    if row.kind != Kind::Depletable {
+        return None;
+    }
+    Some(regeneration(o, property, row))
+}
+
+/// A depletable's regeneration properties: its own, or its row's.
+fn regeneration(o: &Object, property: i32, row: &Row) -> (i32, i32) {
+    let own = |k, fallback| o.properties.get(&(property, k)).map_or(fallback, |&v| v as i32);
+    (own(REGEN, row.regen), own(REGEN_COMBAT, row.regen_combat))
+}
+
 /// A creature saved dead (a death effect on it, and no stats kept, as a creature never active has none): its health
 /// current is 0 whatever the property's minimum, which is what its death effect's apply did (issue #20).
 pub fn restore_dead(world: &mut World, o: u32) {
@@ -163,6 +196,35 @@ pub(crate) fn party_get(rows: &Rows, shared: &HashMap<(i32, i32), f32>, property
         CURRENT => -1.0,
         _ => base.clamp(r.min, r.max),
     }
+}
+
+/// The party-wide set as a save keeps it (the hero's record, SavegameHeroicPartyStatList 16352): each base by index, the id
+/// less 2000, in index order.
+pub fn party_properties_saved(world: &World) -> Vec<(i32, f32)> {
+    let mut found: Vec<(i32, f32)> = world
+        .party_properties
+        .iter()
+        .filter(|((_, kind), _)| *kind == BASE)
+        .map(|((property, _), base)| (property - PARTY_FIRST, *base))
+        .collect();
+    found.sort_by_key(|(index, _)| *index);
+    found
+}
+
+/// A saved party-wide property put back (the load reads the list for the player character only, after SetFollowerState has
+/// built the set from table 270, and skips an index past the array: LoadFromStruct, DAOLib dev/PROPERTIES.md): its base as
+/// read, not clamped. An index the table has no row for, where the rows are known, is past the array.
+pub fn restore_party_property(world: &mut World, index: i32, base: f32) {
+    let property = PARTY_FIRST + index;
+    if index < 0
+        || world
+            .property_rows
+            .as_ref()
+            .is_some_and(|rows| !rows.contains_key(&property))
+    {
+        return;
+    }
+    world.party_properties.insert((property, BASE), base);
 }
 
 /// `SetCreatureProperty` on a party-wide property: TOTAL and BASE set the base; a simple property keeps no modifier or current.
@@ -583,7 +645,8 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
         while o.creature.regenerate_ms >= every {
             o.creature.regenerate_ms -= every;
             for (p, r) in &depletables {
-                let by = if in_combat { r.regen_combat } else { r.regen };
+                let (regen, regen_combat) = regeneration(o, *p, r);
+                let by = if in_combat { regen_combat } else { regen };
                 // A depletable's step (0x0079CAD0) skips while its "don't regenerate" flag (+0x74)
                 // is set: Health's, by SetPlot on a creature (creature.rs).
                 let held = *p == crate::combat::HEALTH

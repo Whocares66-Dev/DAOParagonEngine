@@ -680,19 +680,10 @@ pub(crate) fn carry_out(
         let Some(mut command) = world.0.start_next(object.0).cloned() else {
             continue;
         };
-        let mut resume_elapsed = 0.0;
+        let mut resumed_animation = None;
         if let Some(subs) = resumed {
             match resume_of(&command, &subs) {
-                Resume::Complete => {
-                    // No sub-action left: the first step ends the command with success (StepCommands).
-                    world.0.complete(object.0, SUCCESSFUL);
-                    trace_lines.push(format!(
-                        "{now:.2} s: object {} resumes a command with no sub-action left",
-                        object.0
-                    ));
-                    continue;
-                }
-                Resume::Wait(seconds) | Resume::Hold(seconds) => {
+                Resume::Timed(seconds) => {
                     performer.until = Some(now + seconds);
                     trace_lines.push(format!(
                         "{now:.2} s: object {} resumes its wait, {seconds:.2} s left",
@@ -700,7 +691,7 @@ pub(crate) fn carry_out(
                     ));
                     continue;
                 }
-                Resume::Animation(elapsed) => resume_elapsed = elapsed,
+                Resume::Animation { animation, phase, left } => resumed_animation = Some((animation, phase, left)),
                 Resume::Waypoint(index) => {
                     if let Some(first) = command.ints.get_mut(1) {
                         *first = index;
@@ -1267,6 +1258,18 @@ pub(crate) fn carry_out(
         // A PlayAnimation, stepped as the exe's sub-action runs it (step_animation); it may end
         // on its first step.
         if command.kind == PLAY_ANIMATION {
+            // Resumed (flag 0 set): at the animation and the phase the record names, for what is left of its step; the exe's
+            // handler makes no play call then (0x007A4390), the clip is shown again from its start so the creature is not
+            // left standing (inferred).
+            if let Some((animation, phase, left)) = resumed_animation {
+                performer.animation = Some(PlayingAnimation::resumed(&command, animation, phase));
+                if let Some(&(node, _)) = performer.clips.get(&animation) {
+                    transitions.play(&mut player, node, BLEND).repeat();
+                }
+                performer.until = Some(now + left);
+                performer.step = Some((now, left));
+                continue;
+            }
             performer.animation = Some(PlayingAnimation::new(&command));
             let mut body = Body {
                 performer: &mut performer,
@@ -1284,10 +1287,6 @@ pub(crate) fn carry_out(
                 &mut trace_lines,
                 trace,
             );
-            // Resumed: the clip plays again from its start, the step's time what was left of it.
-            if let Some(until) = performer.until.filter(|_| resume_elapsed > 0.0) {
-                performer.until = Some((until - resume_elapsed).max(now));
-            }
             continue;
         }
         // A deathblow is `deathblow`'s, from the next frame.
@@ -1439,19 +1438,17 @@ pub(super) fn use_placeable(
     info!("use {}", world.get(target).map_or("?", |o| o.tag.as_str()));
 }
 
-/// What a command put back by a load does at its first step.
+/// What a command put back by a load does at its first step. (A saved list that is empty ends the command with success
+/// before the host sees it: `World::restore_commands`.)
 #[derive(Debug, PartialEq)]
 enum Resume {
-    /// Its saved sub-action list is empty: it ends with success.
-    Complete,
-    /// A wait with so many seconds left.
-    Wait(f32),
-    /// An animation with so many seconds already played.
-    Animation(f32),
-    /// A swing or a conjure saved after its first step (flag 0 set): its set-up is skipped and only the time left counts
-    /// down. No clip is restarted and the impact event is lost, as the exe's (DAOLib dev/SAVES.md :98); the creature
-    /// stands in its pause for that time, the command then ending with success.
-    Hold(f32),
+    /// A wait with so many seconds left, or a swing or a conjure saved after its first step (flag 0 set): its set-up is
+    /// skipped and only the time left counts down. No clip is restarted and the impact event is lost, as the exe's (DAOLib
+    /// dev/SAVES.md :98); the creature stands in its pause for that time, the command then ending with success.
+    Timed(f32),
+    /// An animation set up (flag 0): the animation now playing (the record's int 0), its phase (int 3: 0 a one-shot, 1 a
+    /// loop, 2 the play-next tail) and the seconds left of the step (Length - TimeIndex), 0x007A4390.
+    Animation { animation: i32, phase: u8, left: f32 },
     /// A move through points (52): the waypoint index it was at; the route is made again from where the creature stands.
     Waypoint(i32),
     /// The handler's first step as for a new command: the moves 4, 14 and 15 and the turn (the route made again from
@@ -1460,15 +1457,12 @@ enum Resume {
     Begin,
 }
 
-/// How a command with these saved sub-actions resumes. The waits' and animations' own time (sub-actions 36 and 37: the
-/// duration and the elapsed milliseconds) is kept; the others are the nearest behaviour, a fresh begin, which is said.
+/// How a command with these saved sub-actions resumes. The waits' and animations' own time and phase are kept; the
+/// others are the nearest behaviour, a fresh begin, which is said.
 fn resume_of(command: &CommandData, subs: &[paragon_script::Subaction]) -> Resume {
     use paragon_script::{
         SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS, SUBACTION_SWING, SUBACTION_WAIT,
     };
-    if subs.is_empty() {
-        return Resume::Complete;
-    }
     let find = |kind: u32| subs.iter().find(|s| s.kind == kind);
     match command.kind {
         WAIT => find(SUBACTION_WAIT).map_or(Resume::Begin, |s| {
@@ -1479,7 +1473,7 @@ fn resume_of(command: &CommandData, subs: &[paragon_script::Subaction]) -> Resum
             } else {
                 (s.ints.first().copied().unwrap_or(0), 0)
             };
-            Resume::Wait((total - elapsed).max(0) as f32 / 1000.0)
+            Resume::Timed((total - elapsed).max(0) as f32 / 1000.0)
         }),
         // Flag 0 is the set-up's: set, the handler only counts Length - TimeIndex down (a timed one, else nothing left).
         ATTACK | USE_ABILITY => subs
@@ -1489,7 +1483,7 @@ fn resume_of(command: &CommandData, subs: &[paragon_script::Subaction]) -> Resum
             })
             .map_or(Resume::Begin, |s| {
                 let left = if s.length_ms > 0 { s.length_ms - s.elapsed_ms } else { 0 };
-                Resume::Hold(left.max(0) as f32 / 1000.0)
+                Resume::Timed(left.max(0) as f32 / 1000.0)
             }),
         MOVE_TO_POINTS => find(SUBACTION_MOVE_POINTS)
             .and_then(|s| s.ints.get(5).copied())
@@ -1498,9 +1492,87 @@ fn resume_of(command: &CommandData, subs: &[paragon_script::Subaction]) -> Resum
         PLAY_ANIMATION => find(SUBACTION_ANIMATION)
             .filter(|s| s.flags.first().copied().unwrap_or(false))
             .map_or(Resume::Begin, |s| {
-                Resume::Animation(s.elapsed_ms.max(0) as f32 / 1000.0)
+                let left = if s.length_ms > 0 { s.length_ms - s.elapsed_ms } else { 0 };
+                Resume::Animation {
+                    animation: s.ints.first().copied().unwrap_or(0),
+                    phase: s.ints.get(3).copied().unwrap_or(0).clamp(0, 2) as u8,
+                    left: left.max(0) as f32 / 1000.0,
+                }
             }),
         _ => Resume::Begin,
+    }
+}
+
+/// The sub-actions of the command under way that a save keeps (`SubAction::Write` 0x00743C70: type, flag, interruptible
+/// byte, TimeIndex, LastTimeIndex, Length, StartTime, data; DAOLib dev/SAVES.md :158) for the two the host can say, read
+/// back by `resume_of`: the wait (36), whose Length is the whole wait and TimeIndex what has gone (0x007A20C0), and the
+/// animation (37) with its flag 0 set once its set-up is done, the animation now playing in int 0 and the phase in int 3
+/// (0x007A4390), the command's other ints and flags (flag 4 the play-next) as its constructor made them. Any other
+/// command is none: a save of it begins it again. Inferred: the animation's Length and TimeIndex are the step's own (the
+/// exe accumulates them over its phases, so a left of Length - TimeIndex is the same), and the interruptible byte is 0.
+pub(crate) fn live_subactions(
+    command: &CommandData,
+    until: Option<f32>,
+    animating: Option<(&PlayingAnimation, (f32, f32))>,
+    now: f32,
+) -> Option<Vec<paragon_script::Subaction>> {
+    use paragon_script::{SUBACTION_ANIMATION, SUBACTION_WAIT, Subaction};
+    let ms = |seconds: f32| (seconds * 1000.0).round() as i32;
+    match command.kind {
+        WAIT => {
+            let total = ms(command.floats.first().copied().unwrap_or(0.0)).max(0);
+            let left = ms((until? - now).max(0.0)).min(total);
+            Some(vec![Subaction {
+                kind: SUBACTION_WAIT,
+                elapsed_ms: total - left,
+                last_ms: total - left,
+                length_ms: total,
+                ints: vec![total],
+                ..Subaction::default()
+            }])
+        }
+        PLAY_ANIMATION => {
+            let (playing, (began, seconds)) = animating?;
+            let length = ms(seconds).max(0);
+            let elapsed = ms((now - began).max(0.0)).min(length);
+            let data = crate::save::savecommand::saved_from_command(command).data;
+            let mut ints = data.ints;
+            ints.resize(ints.len().max(4), 0);
+            ints[0] = playing.animation;
+            ints[3] = i32::from(playing.phase().unwrap_or(0));
+            let mut flags: Vec<bool> = data.bools.iter().map(|b| *b != 0).collect();
+            flags.resize(flags.len().max(1), false);
+            flags[0] = true;
+            Some(vec![Subaction {
+                kind: SUBACTION_ANIMATION,
+                elapsed_ms: elapsed,
+                last_ms: elapsed,
+                length_ms: length,
+                ints,
+                flags,
+                ..Subaction::default()
+            }])
+        }
+        _ => None,
+    }
+}
+
+/// The running game's commands' sub-actions for a save, derived from the performers when it is taken (no per-frame copy:
+/// `live_subactions`): what `capture` asks of an object and its command under way.
+pub(crate) fn live_of(
+    world: &bevy::ecs::world::World,
+) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_script::Subaction>> {
+    let now = world.get_resource::<ScriptWorld>().map_or(0.0, creature_clock);
+    let mut held = std::collections::HashMap::new();
+    for entity in world.iter_entities() {
+        if let (Some(object), Some(performer)) = (entity.get::<ScriptObject>(), entity.get::<Performer>()) {
+            let animating = performer.animation.clone().zip(performer.step);
+            held.insert(object.0, (performer.until, animating));
+        }
+    }
+    move |object, command| {
+        let (until, animating) = held.get(&object)?;
+        live_subactions(command, *until, animating.as_ref().map(|(p, s)| (p, *s)), now)
     }
 }
 
@@ -1540,18 +1612,61 @@ mod resume_tests {
         }
     }
 
+    /// What a save keeps of a wait and an animation under way is what `resume_of` reads back (SubAction::Write 0x00743C70).
+    #[test]
+    fn a_wait_and_an_animation_under_way_are_kept_for_a_save() {
+        let wait = CommandData {
+            kind: WAIT,
+            floats: vec![2.0],
+            ..CommandData::default()
+        };
+        // 2 s from t = 10 s, now 10.5: 500 ms gone.
+        let subs = live_subactions(&wait, Some(12.0), None, 10.5).expect("a wait is kept");
+        assert_eq!(
+            (subs[0].kind, subs[0].length_ms, subs[0].elapsed_ms),
+            (SUBACTION_WAIT, 2000, 500)
+        );
+        assert_eq!(resume_of(&wait, &subs), Resume::Timed(1.5));
+        // A wait with no end set (not yet begun) is none: it begins again.
+        assert_eq!(live_subactions(&wait, None, None, 1.0), None);
+        let play = CommandData {
+            kind: PLAY_ANIMATION,
+            ints: vec![5, 1, 0, 1],
+            ..CommandData::default()
+        };
+        // The tail (phase 2) of animation 9, its step began at 11 s and lasts 2 s, now 12.25 s: the record keeps the
+        // animation now playing (int 0) and the phase (int 3), flag 0 set and the play-next flag (4) as it was.
+        let playing = PlayingAnimation::resumed(&play, 9, 2);
+        let subs =
+            live_subactions(&play, Some(13.0), Some((&playing, (11.0, 2.0))), 12.25).expect("an animation is kept");
+        assert_eq!(
+            (subs[0].kind, subs[0].length_ms, subs[0].elapsed_ms),
+            (SUBACTION_ANIMATION, 2000, 1250)
+        );
+        assert_eq!((subs[0].ints[0], subs[0].ints[3]), (9, 2));
+        assert!(subs[0].flags[0]);
+        assert_eq!(
+            resume_of(&play, &subs),
+            Resume::Animation {
+                animation: 9,
+                phase: 2,
+                left: 0.75
+            }
+        );
+        assert_eq!(live_subactions(&of(ATTACK), None, None, 0.0), None);
+    }
+
     /// A command put back by a load resumes from its saved sub-actions (DAOLib dev/SAVES.md :92): an empty list ends it
-    /// with success, a wait and an animation keep their elapsed time, the rest begins again.
+    /// with success (the queue's), a wait and an animation keep their time left, the rest begins again.
     #[test]
     fn a_resumed_command_goes_on_from_its_sub_actions() {
-        assert_eq!(resume_of(&of(WAIT), &[]), Resume::Complete);
         assert_eq!(
             resume_of(&of(WAIT), &[sub(SUBACTION_WAIT, 400, 1000)]),
-            Resume::Wait(0.6)
+            Resume::Timed(0.6)
         );
         assert_eq!(
             resume_of(&of(WAIT), &[sub(SUBACTION_WAIT, 2000, 1000)]),
-            Resume::Wait(0.0)
+            Resume::Timed(0.0)
         );
         let untimed = Subaction {
             ints: vec![1500],
@@ -1559,12 +1674,22 @@ mod resume_tests {
         };
         assert_eq!(
             resume_of(&of(WAIT), &[untimed]),
-            Resume::Wait(1.5),
+            Resume::Timed(1.5),
             "the duration from the data where none is kept, none of it spent (the runner counts only a timed one)"
         );
         assert_eq!(
-            resume_of(&of(PLAY_ANIMATION), &[flagged(sub(SUBACTION_ANIMATION, 1250, 3000))]),
-            Resume::Animation(1.25)
+            resume_of(
+                &of(PLAY_ANIMATION),
+                &[Subaction {
+                    ints: vec![7, 0, 0, 1],
+                    ..flagged(sub(SUBACTION_ANIMATION, 1250, 3000))
+                }]
+            ),
+            Resume::Animation {
+                animation: 7,
+                phase: 1,
+                left: 1.75
+            }
         );
         assert_eq!(
             resume_of(&of(PLAY_ANIMATION), &[sub(SUBACTION_ANIMATION, 1250, 3000)]),
@@ -1584,11 +1709,11 @@ mod resume_tests {
     fn a_swing_or_conjure_waits_out_its_time_with_no_impact() {
         assert_eq!(
             resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, 300, 1000))]),
-            Resume::Hold(0.7)
+            Resume::Timed(0.7)
         );
         assert_eq!(
             resume_of(&of(USE_ABILITY), &[flagged(sub(SUBACTION_CONJURE, 2500, 2000))]),
-            Resume::Hold(0.0)
+            Resume::Timed(0.0)
         );
         assert_eq!(
             resume_of(&of(ATTACK), &[sub(SUBACTION_SWING, 0, 0)]),
@@ -1601,7 +1726,7 @@ mod resume_tests {
                 &of(ATTACK),
                 &[sub(SUBACTION_PENDING, 0, 0), flagged(sub(SUBACTION_SWING, 100, 400))]
             ),
-            Resume::Hold(0.3)
+            Resume::Timed(0.3)
         );
         for one_tick in [50, 8, 2, 48] {
             assert_eq!(resume_of(&of(USE_ABILITY), &[sub(one_tick, 0, 0)]), Resume::Begin);

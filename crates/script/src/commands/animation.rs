@@ -57,6 +57,22 @@ impl PlayingAnimation {
         }
     }
 
+    /// The animation of a command put back by a load with its set-up done (flag 0 of its sub-action, 0x007A4390): the
+    /// animation now playing (the record's int 0) and its phase (int 3), the loops and the play-next from the command.
+    pub fn resumed(c: &CommandData, animation: i32, phase: u8) -> Self {
+        Self {
+            animation,
+            phase: Some(phase),
+            ..Self::new(c)
+        }
+    }
+
+    /// The phase it is in (the sub-action's int 3): 0 a one-shot, 1 a loop, 2 the play-next tail; none before the first
+    /// step.
+    pub fn phase(&self) -> Option<u8> {
+        self.phase
+    }
+
     /// One step, at the command's start and each time the last one's time is up; `length` the
     /// seconds of the creature's clip of an animation (0 for one it lacks).
     pub fn step(&mut self, data: &dyn crate::world::game::Data, length: &dyn Fn(i32) -> f32) -> AnimationStep {

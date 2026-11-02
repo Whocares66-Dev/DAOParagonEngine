@@ -82,7 +82,7 @@ pub use effects::death::{SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, finish_de
 pub use effects::projectiles::Projectile;
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData, EngineArguments, TYPE_VISUAL_EFFECT,
-    apply_visual_effect, expire_effects, remove_visual_effects,
+    apply_visual_effect, effect_counter, expire_effects, remove_visual_effects, restore_effect_counter,
 };
 pub use interface::chains::{ChainEntry, ability_chains};
 pub use interface::gui::{GUI_OPENED, gui_closed, gui_opened};
@@ -144,6 +144,7 @@ pub use world::placement::{Controller, Placed, SafeProbe};
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};
 pub use world::properties::{
-    health_of, property, property_kind, regenerate, restore_dead, restore_passives, restore_property,
+    health_of, party_properties_saved, property, property_kind, regenerate, regeneration_of, restore_dead,
+    restore_party_property, restore_passives, restore_property, restore_regeneration,
 };
 pub use world::{CHAR_TYPE, ConversationGlobals, DAY_MS, Journal, JournalEntry, Locals, Object, ObjectType, World};

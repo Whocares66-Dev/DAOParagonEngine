@@ -1385,6 +1385,8 @@ extern "C"
         float modifier;
         int32_t has_current;
         float current;
+        int32_t has_regen, regen;             // SavegameStatRegen (16304, +0x64): a depletable's regeneration property out of combat
+        int32_t has_combat_regen, combat_regen; // SavegameStatComRegen (16303, +0x6C): in combat
     } dl_sv_stat;
 
     typedef struct dl_sv_quickslot
@@ -1437,6 +1439,8 @@ extern "C"
         uint32_t stat_count;
         const dl_sv_stat *heroic_stats;
         uint32_t heroic_stat_count;
+        const dl_sv_stat *heroic_party_stats; // SavegameHeroicPartyStatList (16352): the party-wide set, in the hero's record only
+        uint32_t heroic_party_stat_count;
         const dl_sv_quickslot *quickslots; // the five quick bars' slots, each with its bar
         uint32_t quickslot_count;
         uint8_t has_quickbar;      // a CPS1: the party's per-member data, with the quick bars
@@ -1498,6 +1502,8 @@ extern "C"
         uint32_t item_count;
         int32_t max_items, treasure_group, rank, team, pick_lock;
         uint8_t trap_detected;
+        int32_t has_detect_check, detect_check; // SavegameObjectDCDetectCheck (16260, +0x644); has: the record keeps it
+        int32_t has_disarm_check, disarm_check; // SavegameObjectDCDisarmCheck (16261, +0x648)
         int32_t has_name_strref;
         uint32_t name_strref;
         uint8_t body_bag;
@@ -1718,6 +1724,8 @@ extern "C"
         uint32_t plot_count;
         const uint32_t *seen_lines;
         uint32_t seen_line_count;
+        const char *const *unread_codex; // SavegameJournalUnreadCodexList (16521) of the plot manager's PLMR
+        uint32_t unread_codex_count;
     } dl_sv_party;
 
     typedef struct dl_sv_event

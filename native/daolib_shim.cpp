@@ -7608,6 +7608,10 @@ void Stats(Arena &a, const std::vector<sv::Stat> &stats, const dl_sv_stat *&at, 
         one.modifier = s.modifier.value_or(0.0f);
         one.has_current = s.current.has_value();
         one.current = s.current.value_or(0.0f);
+        one.has_regen = s.regen.has_value();
+        one.regen = s.regen.value_or(0);
+        one.has_combat_regen = s.combatRegen.has_value();
+        one.combat_regen = s.combatRegen.value_or(0);
         out.push_back(one);
     }
     a.Set(at, count, std::move(out));
@@ -7663,6 +7667,7 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
         a.Set(o.modal_abilities, o.modal_ability_count, std::vector<std::int32_t>(s.modalAbilities));
         Stats(a, s.stats, o.stats, o.stat_count);
         Stats(a, s.heroicStats, o.heroic_stats, o.heroic_stat_count);
+        Stats(a, s.heroicPartyStats, o.heroic_party_stats, o.heroic_party_stat_count);
         std::vector<dl_sv_quickslot> slots;
         for (std::size_t bar = 0; bar < s.quickslots.size(); ++bar)
             for (const auto &q : s.quickslots[bar])
@@ -7751,6 +7756,10 @@ dl_sv_placeable Placeable(Arena &a, const sv::Placeable &p)
     o.team = p.teamId.value_or(-1);
     o.pick_lock = p.pickLock.value_or(0);
     o.trap_detected = p.trapDetected.value_or(0);
+    o.has_detect_check = p.detectCheck.has_value();
+    o.detect_check = p.detectCheck.value_or(0);
+    o.has_disarm_check = p.disarmCheck.has_value();
+    o.disarm_check = p.disarmCheck.value_or(0);
     o.has_name_strref = p.nameStrref && *p.nameStrref != sv::kNoStrref;
     o.name_strref = o.has_name_strref ? *p.nameStrref : 0;
     o.body_bag = p.isBodybag.value_or(0);
@@ -7971,6 +7980,7 @@ dl_sv_party PartyView(Arena &a, const sv::Party &p)
         plots.push_back({a.Str(e.guid), {e.flags[0], e.flags[1], e.flags[2], e.flags[3]}});
     a.Set(o.plots, o.plot_count, std::move(plots));
     a.Set(o.seen_lines, o.seen_line_count, std::vector<std::uint32_t>(p.seenLines));
+    a.Set(o.unread_codex, o.unread_codex_count, p.unreadCodex);
     return o;
 }
 

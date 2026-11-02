@@ -13,6 +13,7 @@
 
 #![cfg_attr(not(feature = "remote"), allow(dead_code))]
 
+use crate::save::savecommand::Live;
 use crate::save::savegame;
 use bevy::prelude::*;
 use daolib_sys::save::{
@@ -201,17 +202,23 @@ fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
     ids.iter().filter_map(|id| item_of(world, *id, [0.0; 3])).collect()
 }
 
-fn stats_of(o: &Object) -> Vec<Stat> {
+fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
     let mut properties: Vec<i32> = o.properties.keys().map(|(p, _)| *p).collect();
     properties.sort_unstable();
     properties.dedup();
     properties
         .into_iter()
-        .map(|p| Stat {
-            property: p,
-            base: o.properties.get(&(p, 2)).copied().unwrap_or(0.0),
-            modifier: o.properties.get(&(p, 4)).copied().unwrap_or(0.0),
-            current: o.properties.get(&(p, 3)).copied(),
+        .map(|p| {
+            // A depletable's regeneration properties (16304, 16303), its own or its row's.
+            let regeneration = paragon_script::regeneration_of(world, o, p);
+            Stat {
+                property: p,
+                base: o.properties.get(&(p, 2)).copied().unwrap_or(0.0),
+                modifier: o.properties.get(&(p, 4)).copied().unwrap_or(0.0),
+                current: o.properties.get(&(p, 3)).copied(),
+                regen: regeneration.map(|r| r.0),
+                combat_regen: regeneration.map(|r| r.1),
+            }
         })
         .collect()
 }
@@ -242,7 +249,7 @@ pub(crate) fn quickslots_of(world: &World, id: u32) -> Vec<Quickslot> {
         .collect()
 }
 
-fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
+fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<SavedCreature> {
     let o = world.get(id)?;
     let state = |k: &str| o.state.get(k).copied();
     let set = state("weapon_set").unwrap_or(0);
@@ -257,7 +264,7 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
             .filter_map(|((s, slot), item)| item_of(world, *item, [*slot as f32, *s as f32, 0.0])),
     );
     let pooled = paragon_script::party_pool(world).contains(&id) || id == world.hero();
-    let (commands, current_command) = crate::save::savecommand::commands_of(world, id);
+    let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
     let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
     abilities.sort_unstable();
     // In the order switched on, as the exe keeps and saves them.
@@ -303,7 +310,7 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         talents: abilities,
         skills: Vec::new(),
         modal_abilities: modal,
-        stats: stats_of(o),
+        stats: stats_of(world, o),
         heroic_stats: o
             .heroic
             .iter()
@@ -312,8 +319,24 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
                 base: *base,
                 modifier: *modifier,
                 current: None,
+                regen: None,
+                combat_regen: None,
             })
             .collect(),
+        // The party-wide properties (ids 2000 and up) are one shared set, written into the hero's record alone and left empty
+        // in every other (SavegameHeroicPartyStatList 16352; DAOLib dev/PROPERTIES.md).
+        heroic_party_stats: if hero {
+            paragon_script::party_properties_saved(world)
+                .into_iter()
+                .map(|(index, base)| Stat {
+                    property: index,
+                    base,
+                    ..Stat::default()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        },
         quickslots: quickslots_of(world, id),
         has_quickbar: world.interface.quickbars.contains_key(&id),
         current_quickbar: world.interface.quickbars.get(&id).map_or(0, |b| b.current),
@@ -356,16 +379,16 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         class_ranks: Vec::new(),
         commands,
         current_command,
-        current_subactions: world.finished(id).then(Vec::new),
+        current_subactions,
         tactics: crate::save::savecommand::tactics_of(world, id),
         // Not laid over the file's (save_write.inc): the hero's portrait camera rides along as the save had it.
         portrait: None,
     })
 }
 
-fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
+fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlaceable {
     let state = |k: &str| o.state.get(k).copied();
-    let (commands, current_command) = crate::save::savecommand::commands_of(world, id);
+    let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
     SavedPlaceable {
         plot_giver: state("plot_giver").unwrap_or(0) != 0,
         id,
@@ -390,6 +413,10 @@ fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
         // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
         // script's value (SetTrapDetected's) being any nonzero (inferred: the byte's values are not read).
         trap_detected: state("trap_detected").unwrap_or(0) != 0,
+        // SavegameObjectDCDetectCheck / DCDisarmCheck (16260, 16261: +0x644, +0x648; DAOLib dev/SAVE_WRITER.md), written
+        // where the placeable has them, as `CCPlaceable::SaveToStruct` does where the template has them.
+        detect_check: state("trap_detection_difficulty"),
+        disarm_check: state("trap_disarm_difficulty"),
         name_strref: None,
         // IsBodyBag (+0x600) and LootableObjectId (+0x664) of a bag: the corpse it holds the loot of.
         body_bag: state("body_bag_of").is_some(),
@@ -401,7 +428,7 @@ fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
         vars: vars_of(&o.locals),
         commands,
         current_command,
-        current_subactions: world.finished(id).then(Vec::new),
+        current_subactions,
     }
 }
 
@@ -449,7 +476,12 @@ fn groups_of(world: &World) -> Vec<(i32, Vec<i32>)> {
 }
 
 /// The area object's saved struct: what the script world holds in it.
-pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f32>) -> Option<SavedArea> {
+pub(crate) fn area_of(
+    world: &World,
+    area: u32,
+    outlines: &dyn Fn(u32) -> Vec<f32>,
+    live: Live<'_>,
+) -> Option<SavedArea> {
     let a = world.get(area)?;
     let travelling = travelling(world);
     let mut out = SavedArea {
@@ -473,14 +505,15 @@ pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f3
             continue;
         };
         match o.kind {
-            ObjectType::Creature => out.creatures.extend(creature_of(world, id, false)),
-            ObjectType::Placeable => out.placeables.push(placeable_of(world, id, o)),
+            ObjectType::Creature => out.creatures.extend(creature_of(world, id, false, live)),
+            ObjectType::Placeable => out.placeables.push(placeable_of(world, id, o, live)),
             ObjectType::Trigger => {
-                let (commands, current_command) = crate::save::savecommand::commands_of(world, id);
+                let (commands, current_command, current_subactions) =
+                    crate::save::savecommand::commands_of(world, id, live);
                 out.triggers.push(SavedTrigger {
                     commands,
                     current_command,
-                    current_subactions: world.finished(id).then(Vec::new),
+                    current_subactions,
                     id,
                     kind: "TRGR".into(),
                     template: o.resref.clone(),
@@ -517,6 +550,7 @@ pub fn capture(
     base: Option<&Save>,
     tree: &savegame::SaveTree,
     trigger_outline: &dyn Fn(u32) -> Vec<f32>,
+    live: Live<'_>,
 ) -> Result<Save, String> {
     let hero = world.hero();
     let h = world.get(hero).ok_or("no hero")?;
@@ -531,7 +565,7 @@ pub fn capture(
         .collect();
     area_objects.sort_unstable();
     for id in area_objects {
-        if let Some(mut a) = area_of(world, id, trigger_outline) {
+        if let Some(mut a) = area_of(world, id, trigger_outline, live) {
             if let Some(before) = tree.area(&a.tag) {
                 a.rooms_viewed = before.rooms_viewed;
             }
@@ -652,11 +686,21 @@ pub fn capture(
     let approvals = paragon_script::approval_records(world);
     let party = SavedParty {
         id: party_id,
-        pool: paragon_script::party_pool(world)
-            .into_iter()
-            .filter(|m| *m != hero)
-            .filter_map(|m| creature_of(world, m, false))
-            .collect(),
+        // In the active list's order first (the order the members joined in), then the rest of the pool by id: a load joins them
+        // in this order.
+        pool: {
+            let mut order = paragon_script::party_members(world);
+            let rest: Vec<u32> = paragon_script::party_pool(world)
+                .into_iter()
+                .filter(|m| !order.contains(m))
+                .collect();
+            order.extend(rest);
+            order
+        }
+        .into_iter()
+        .filter(|m| *m != hero)
+        .filter_map(|m| creature_of(world, m, false, live))
+        .collect(),
         backpack: items_of(world, &backpack),
         plot_items: items_of(world, &plot_items),
         money: world
@@ -681,13 +725,14 @@ pub fn capture(
             .filter(|(_, words)| *words != [0; 4])
             .map(|(guid, words)| SavedPlot { guid, words })
             .collect(),
+        unread_codex: world.journal.unread_codex.clone(),
         seen_lines: {
             let mut l: Vec<u32> = world.lines_spoken.iter().copied().collect();
             l.sort_unstable();
             l
         },
     };
-    let mut hero_saved = creature_of(world, hero, true).ok_or("no hero")?;
+    let mut hero_saved = creature_of(world, hero, true, live).ok_or("no hero")?;
     // The hero is in the party unless a script made it a follower of another state (the Fade).
     if hero_saved.follower_state == 0 {
         hero_saved.follower_state = 1;
@@ -705,6 +750,7 @@ pub fn capture(
         next,
     );
     save.world_timer = world.world_timer();
+    save.next_effect_id = paragon_script::effect_counter(world);
     save.events = events_of(world);
     Ok(save)
 }
@@ -785,7 +831,8 @@ fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::syn
             .unwrap_or_default()
     };
     let tree = world.get_resource::<savegame::SaveTree>().cloned().unwrap_or_default();
-    let save = capture(&script.0, base.as_deref(), &tree, &outline)?;
+    let live = crate::scripting::commands::live_of(world);
+    let save = capture(&script.0, base.as_deref(), &tree, &outline, &live)?;
     Ok((save, base))
 }
 
@@ -976,9 +1023,13 @@ mod tests {
         let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
         let (selected, leader) = (known(save.party.selected), known(save.party.leader));
         paragon_script::restore_selected(&mut world, selected, leader);
-        let again = capture(&world, Some(&save), &savegame::SaveTree::of(save.clone()), &|_| {
-            Vec::new()
-        })
+        let again = capture(
+            &world,
+            Some(&save),
+            &savegame::SaveTree::of(save.clone()),
+            &|_| Vec::new(),
+            &|_, _| None,
+        )
         .expect("capture");
         assert_eq!(again.hero.id, save.hero.id);
         assert_eq!(again.hero.equipment.len(), save.hero.equipment.len());
@@ -1084,11 +1135,12 @@ mod tests {
             script: Some("gen00pt_test".into()),
         });
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
         assert_eq!(first.world_timer, (450_280, 5_620_030));
         assert_eq!(first.seconds_played, 4_251);
-        assert_eq!(first.hero.commands.len(), 2, "the queue behind the move");
-        assert!(first.hero.current_command.is_some());
+        // The move under way has no sub-actions to keep: it is saved at the queue's front (it begins again on a load).
+        assert_eq!(first.hero.commands.len(), 3, "the move in front of the queue behind it");
+        assert!(first.hero.current_command.is_none());
         assert_eq!(first.hero.tactics.as_ref(), Some(&tactics));
         assert_eq!(first.events.len(), 1);
         assert_eq!((first.events[0].day, first.events[0].time), (450_280, 5_623_530));
@@ -1117,7 +1169,7 @@ mod tests {
         crate::save::savecommand::restore_tactics(&mut again, hero2, read.hero.tactics.as_ref().unwrap());
         savegame::restore_events(&mut again, &read);
         again.now = 905.0;
-        let second = capture(&again, None, &tree, &|_| Vec::new()).expect("capture");
+        let second = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
         assert_eq!(
             second.world_timer,
             (450_280, 5_625_030),
@@ -1150,7 +1202,7 @@ mod tests {
         paragon_script::restore_follower_state(&mut world, id, 1);
         paragon_script::restore_approval(&mut world, &[(id as i32, 37, Some(555))]);
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
         assert_eq!(first.party.approval, vec![(id as i32, 37)]);
         assert_eq!(first.party.approval_desc, vec![(id as i32, 555)]);
         let path = std::env::temp_dir().join("paragon-capture-approval.json");
@@ -1177,6 +1229,31 @@ mod tests {
         );
     }
 
+    /// A follower's locked flag, sub-state and follow flag come back from its record, after the follower state's restore has
+    /// cleared them.
+    #[test]
+    fn a_followers_locked_substate_and_follow_flags_come_back() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut world, area);
+        let id = world.add(ObjectType::Creature, "sten", "sten", area, [1.0, 2.0, 0.0]);
+        paragon_script::restore_follower_state(&mut world, id, 1);
+        let saved = SavedCreature {
+            follower_state: 1,
+            follower_locked: true,
+            follower_substate: 3,
+            follower_follow: false,
+            ..Default::default()
+        };
+        {
+            let mut f = paragon_script::Functions::new(&mut world);
+            savegame::apply_creature(&mut f, id, &saved);
+        }
+        let again = creature_of(&world, id, false, &|_, _| None).expect("captured");
+        assert!(again.follower_locked && !again.follower_follow);
+        assert_eq!(again.follower_substate, 3);
+    }
+
     /// The follower states (ACTIVE 1, AVAILABLE 2, LOCKEDACTIVE 7) and a creature's active modes go into a save of
     /// Paragon's own and come back as they were: save, JSON, load, save.
     #[test]
@@ -1193,7 +1270,7 @@ mod tests {
             }
         }
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
         let of = |s: &Save, tag: &str| s.party.pool.iter().find(|m| m.tag == tag).cloned().expect(tag);
         for (tag, state) in states {
             assert_eq!(of(&first, tag).follower_state, state, "{tag}");
@@ -1222,7 +1299,7 @@ mod tests {
                 .modal
                 .extend(m.modal_abilities.iter().copied());
         }
-        let second = capture(&again, None, &tree, &|_| Vec::new()).expect("capture");
+        let second = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
         for (tag, state) in states {
             assert_eq!(of(&second, tag).follower_state, state, "{tag} again");
             assert_eq!(
@@ -1254,7 +1331,7 @@ mod tests {
         };
         item(true, 2);
         item(false, 0);
-        let saved = creature_of(&world, c, false).expect("creature");
+        let saved = creature_of(&world, c, false, &|_, _| None).expect("creature");
         assert_eq!(saved.equipment.len(), 1);
         assert_eq!(saved.equipment[0].position[0], 0.0);
     }
@@ -1291,7 +1368,7 @@ mod tests {
             paragon_script::restore_item(&mut f, store, &item, paragon_script::Holding::Pack);
         }
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
         let placed = first.areas.iter().find(|a| a.tag == "tst100ar").expect("the area");
         assert_eq!(placed.stores.len(), 1);
         let s = &placed.stores[0];
@@ -1323,7 +1400,7 @@ mod tests {
         let d = again.get(store2).unwrap().store.clone().unwrap();
         assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (150, 50, 400, 900));
         assert_eq!(d.will_not_buy, [5, 7], "the template's row once, the save's added");
-        let second = capture(&again, None, &tree, &|_| Vec::new()).expect("capture");
+        let second = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
         let s2 = &second.areas.iter().find(|a| a.tag == "tst100ar").unwrap().stores[0];
         assert_eq!(s2.items, s.items, "the stock under the same ids");
         assert_eq!(
@@ -1362,7 +1439,7 @@ mod tests {
             });
         }
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
         let placed = first.areas.iter().find(|a| a.tag == "tst100ar").expect("the area");
         assert_eq!(placed.aoe_objects.len(), 1);
         let s = &placed.aoe_objects[0];
@@ -1409,7 +1486,7 @@ mod tests {
         );
         assert!((a.radius - 1.5f32.hypot(1.5) / 2.0).abs() < 1e-6);
         assert!(!a.heartbeat_pending && a.effect == -1);
-        let second = capture(&again, None, &tree, &|_| Vec::new()).expect("capture");
+        let second = capture(&again, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
         let s2 = &second.areas.iter().find(|a| a.tag == "tst100ar").unwrap().aoe_objects[0];
         // The facing through a quaternion and back: the same to a rounding.
         let unturned = daolib_sys::save::SavedAoe {
@@ -1458,7 +1535,7 @@ mod tests {
         };
         world.get_mut(id).unwrap().effects.push(visual.clone());
         let tree = savegame::SaveTree::default();
-        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
         let saved = first.areas.iter().find(|a| a.tag == "tst100ar").unwrap().stores[0].items[0].clone();
         assert_eq!(saved.effects.len(), 1);
         assert_eq!((saved.effects[0].id, saved.effects[0].kind), (900, 4));
@@ -1537,9 +1614,9 @@ mod tests {
         world.set_hostile(18, 0, true);
         world.set_hostile(18, 4, true);
 
-        let creature = creature_of(&world, corpse, false).unwrap();
+        let creature = creature_of(&world, corpse, false, &|_, _| None).unwrap();
         assert_eq!((creature.body_bag_id, creature.time_since_death), (Some(bag), 45_000));
-        let placeable = placeable_of(&world, bag, world.get(bag).unwrap());
+        let placeable = placeable_of(&world, bag, world.get(bag).unwrap(), &|_, _| None);
         assert!(placeable.body_bag);
         assert_eq!(placeable.lootable_object, Some(corpse));
 
@@ -1591,7 +1668,7 @@ mod tests {
             [1.0, 2.0, 0.0],
         );
         world.get_mut(bag).unwrap().state.insert("corpse_appearance", 3);
-        let placeable = placeable_of(&world, bag, world.get(bag).unwrap());
+        let placeable = placeable_of(&world, bag, world.get(bag).unwrap(), &|_, _| None);
         assert_eq!(placeable.lootable_appearance, Some(3));
 
         let mut fresh = World::default();
@@ -1617,9 +1694,9 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
         let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
-        assert!(!placeable_of(&world, chest, world.get(chest).unwrap()).trap_detected);
+        assert!(!placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None).trap_detected);
         world.get_mut(chest).unwrap().state.insert("trap_detected", 1);
-        let placeable = placeable_of(&world, chest, world.get(chest).unwrap());
+        let placeable = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
         assert!(placeable.trap_detected);
 
         let mut fresh = World::default();
@@ -1637,7 +1714,9 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
         let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
-        const KEPT: [(&str, i32); 4] = [
+        const KEPT: [(&str, i32); 6] = [
+            ("trap_detection_difficulty", 30),
+            ("trap_disarm_difficulty", 35),
             ("max_health", 40),
             ("rank", 2),
             ("treasure_category", 7),
@@ -1646,7 +1725,7 @@ mod tests {
         let state = &mut world.get_mut(chest).unwrap().state;
         state.extend(KEPT);
         state.insert("health", 10);
-        let placeable = placeable_of(&world, chest, world.get(chest).unwrap());
+        let placeable = placeable_of(&world, chest, world.get(chest).unwrap(), &|_, _| None);
 
         let mut fresh = World::default();
         let area = fresh.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);

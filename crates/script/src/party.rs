@@ -37,6 +37,9 @@ pub struct PartyData {
     pub leader: u32,
     /// `AddNonPartyFollower`'s, in order.
     pub non_party: Vec<u32>,
+    /// The active party's order (+0x234), the order its members joined in: the active list keeps it, not the creatures'
+    /// ids. The hero, ACTIVE until a state is set, is first where it is not here.
+    pub joined: Vec<u32>,
     /// #34: the party's HoldPositions (+0xA4, ToggleHoldPartyMessage 0x0062F1F0): the follow and
     /// its jumps stop while it is set, and the conversation's end places no one.
     pub hold: bool,
@@ -58,6 +61,7 @@ impl Default for PartyData {
             selection: Vec::new(),
             leader: OBJECT_INVALID,
             non_party: Vec::new(),
+            joined: Vec::new(),
             hold: false,
             run: true,
             follow: Default::default(),
@@ -119,9 +123,27 @@ pub(crate) fn in_party(world: &World, o: u32) -> bool {
     matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE)
 }
 
-/// The party, the hero first where it is active in it, then its followers by id.
+/// The party in the order its members joined (the active list at +0x234 appends a creature as it joins): the hero first
+/// where it has not joined by a state, a creature whose join was not seen (none in a fresh world) after them by id.
 pub fn members(world: &World) -> Vec<u32> {
-    with_states(world, &[ACTIVE, LOCKED_ACTIVE])
+    let mut found = with_states(world, &[ACTIVE, LOCKED_ACTIVE]);
+    let (hero, joined) = (world.hero(), &world.party_state.joined);
+    found.sort_by_key(|o| match joined.iter().position(|j| j == o) {
+        Some(at) => (1, at),
+        None if *o == hero => (0, 0),
+        None => (2, 0),
+    });
+    found
+}
+
+/// The active list's order kept as a creature's state changes: appended where it joins the active party, taken out where
+/// it leaves it (0x00637560 adds, 0x006377E0 removes).
+fn note_joined(world: &mut World, o: u32) {
+    let joined = &mut world.party_state.joined;
+    joined.retain(|j| *j != o);
+    if in_party(world, o) {
+        world.party_state.joined.push(o);
+    }
 }
 
 /// The party pool, the hero first: every follower with a state, UNAVAILABLE (3) and SUSPENDED (5)
@@ -576,6 +598,8 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
         c.state.insert("follower_state", state);
     }
     renew_follower_entry(world, o);
+    // In the order the save lists its pool (inferred: the saved order of the list at +0x244 is taken for the joins').
+    note_joined(world, o);
 }
 
 /// The notice AdjustFollowerApproval(bNotify) queues on the party (party+0x330, type 8, 0x006298F0; Party.md): the raw
@@ -752,6 +776,9 @@ impl Functions<'_> {
         }
         if was_member && !in_party(self.world, o) {
             left_active_party(self.world, o, was_controlled);
+        }
+        if was_member != in_party(self.world, o) {
+            note_joined(self.world, o);
         }
         // The party's tracking is worked out again by the add to the active party (0x006377AD, in 0x00637560) and by
         // the removal (0x00637990, in 0x006377E0): the two of 0x00631F30's six callers that are here (perception.rs).
@@ -1142,7 +1169,30 @@ mod tests {
         call(&mut w, hero, 706, &[O(hero), I(0)]);
         assert_eq!(pool(&w), [hero, f]);
         call(&mut w, hero, 706, &[O(hero), I(ACTIVE)]);
-        assert_eq!(members(&w), [hero, f]);
+        // It joins again at the end of the active list (0x00637560 appends).
+        assert_eq!(members(&w), [f, hero]);
+    }
+
+    /// The active party keeps the order its members joined in, not their ids (+0x234).
+    #[test]
+    fn the_active_party_keeps_its_join_order() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let first = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+        let second = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(second), I(ACTIVE)]);
+        call(&mut w, hero, 706, &[O(first), I(ACTIVE)]);
+        assert_eq!(members(&w), [hero, second, first]);
+        // Leaving and coming back goes to the end; a load joins in the saved order.
+        call(&mut w, hero, 706, &[O(second), I(2)]);
+        call(&mut w, hero, 706, &[O(second), I(ACTIVE)]);
+        assert_eq!(members(&w), [hero, first, second]);
+        let mut loaded = World::default();
+        let a = loaded.add(ObjectType::Creature, "a", "", loaded.module(), [0.0; 3]);
+        let b = loaded.add(ObjectType::Creature, "b", "", loaded.module(), [0.0; 3]);
+        restore_follower_state(&mut loaded, b, ACTIVE);
+        restore_follower_state(&mut loaded, a, ACTIVE);
+        assert_eq!(members(&loaded), [loaded.hero(), b, a]);
     }
 
     #[test]

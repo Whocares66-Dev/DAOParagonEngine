@@ -1711,3 +1711,21 @@ fn effects_flags_take_the_appearances_base_and_not_the_spawned_dead_mark() {
     assert_eq!((e.kind, e.marks.get(4).copied()), (TYPE_SIMULATE_DEATH, Some(1)));
     assert_eq!(effects_flags(&world, None, faker), 0);
 }
+
+/// The effect counter a save keeps is the id the next effect takes; a load puts it back, so new effects number on from the
+/// restored ones (SavegameEffectStartingID 16626).
+#[test]
+fn the_effect_counter_is_kept_across_a_save() {
+    let mut world = World::default();
+    assert_eq!(effect_counter(&world), 1);
+    let first = Functions::new(&mut world).new_effect(1014, 77).id;
+    let second = Functions::new(&mut world).new_effect(1014, 77).id;
+    assert_eq!((first, second), (1, 2));
+    assert_eq!(effect_counter(&world), 3);
+    let mut loaded = World::default();
+    restore_effect_counter(&mut loaded, 3);
+    assert_eq!(Functions::new(&mut loaded).new_effect(1014, 77).id, 3);
+    // A save with no counter (0) numbers from 1.
+    restore_effect_counter(&mut loaded, 0);
+    assert_eq!(Functions::new(&mut loaded).new_effect(1014, 77).id, 1);
+}

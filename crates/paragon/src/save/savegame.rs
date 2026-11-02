@@ -47,7 +47,10 @@ impl SaveTree {
         }
     }
 
-    /// The struct the tree holds for an area, as last written.
+    /// The struct the tree holds for an area, as last written, and the one to build it from when the party enters it. An area
+    /// left in this game was written with both command lists empty, as the engine's kept, unsaved area has them (DAOLib
+    /// dev/SAVES.md, SAVE_WRITER.md section A rows 14 and 15; `leave_area`), so its creatures do not resume commands from the
+    /// time the party left; the commands are restored only on a saved game's load (the common object read, 0x00698ED0).
     pub fn area(&self, tag: &str) -> Option<SavedArea> {
         let key = tag.to_ascii_lowercase();
         self.written
@@ -56,28 +59,17 @@ impl SaveTree {
             .or_else(|| self.base.as_ref().and_then(|b| b.area(tag)))
     }
 
-    /// The struct to build an area from when the party enters it. An area of the save loaded comes whole; one left in
-    /// this game comes back without its commands, which the engine restores only on a saved game's load (the common
-    /// object read, 0x00698ED0: DAOLib dev/SAVES.md).
-    pub fn area_for_entry(&self, tag: &str) -> Option<SavedArea> {
-        let key = tag.to_ascii_lowercase();
-        if let Some(mut area) = self.written.get(&key).cloned() {
-            for c in &mut area.creatures {
-                (c.commands, c.current_command, c.current_subactions) = (Vec::new(), None, None);
-            }
-            for p in &mut area.placeables {
-                (p.commands, p.current_command, p.current_subactions) = (Vec::new(), None, None);
-            }
-            for t in &mut area.triggers {
-                (t.commands, t.current_command, t.current_subactions) = (Vec::new(), None, None);
-            }
-            return Some(area);
-        }
-        self.base.as_ref().and_then(|b| b.area(tag))
-    }
-
     /// An area's struct written (an area left).
-    pub fn write(&mut self, area: SavedArea) {
+    pub fn write(&mut self, mut area: SavedArea) {
+        for c in &mut area.creatures {
+            (c.commands, c.current_command, c.current_subactions) = (Vec::new(), None, None);
+        }
+        for p in &mut area.placeables {
+            (p.commands, p.current_command, p.current_subactions) = (Vec::new(), None, None);
+        }
+        for t in &mut area.triggers {
+            (t.commands, t.current_command, t.current_subactions) = (Vec::new(), None, None);
+        }
         self.written.insert(area.tag.to_ascii_lowercase(), area);
     }
 
@@ -302,6 +294,73 @@ fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
 /// (the engine's restore of a saved object sends none: the events queued meanwhile are dropped).
 /// A pool member's backpack is the party's, restored with the party.
 pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
+    // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
+    // restored below or listed with its reason.
+    let SavedCreature {
+        plot_giver: _,
+        active: _,
+        position: _,
+        orientation: _,
+        event_script: _,
+        name: _,
+        immortal: _,
+        plot: _,
+        group: _,
+        team: _,
+        race: _,
+        rank: _,
+        time_since_death: _,
+        body_bag_id: _,
+        stealth: _,
+        items_scaled: _,
+        interactive: _,
+        trackable: _,
+        follower_substate: _,
+        follower_locked: _,
+        follower_follow: _,
+        roam_radius: _,
+        roam_center: _,
+        has_stats: _,
+        spells: _,
+        talents: _,
+        skills: _,
+        modal_abilities: _,
+        stats: _,
+        heroic_stats: _,
+        heroic_party_stats: _,
+        appearance: _,
+        equipment_set: _,
+        equipment: _,
+        backpack: _,
+        plot_items: _,
+        effects: _,
+        vars: _,
+        sound_set: _,
+        commands: _,
+        current_command: _,
+        current_subactions: _,
+        tactics: _,
+        id: _,               // the caller keys the object
+        template: _,         // the caller makes the object from it
+        tag: _,              // the caller names the object
+        follower_state: _,   // restored by the caller before this, as SetFollowerState's (0x006BEAA1)
+        name_strref: _,      // not restored: the name is the template's unless the save has a text
+        importance: _,       // not restored: no reader of it yet
+        no_perm_death: _,    // not restored: no reader of it yet
+        can_level_up: _,     // not restored: derived from the points (CanLevelUp 0x006ACBC0)
+        controllable: _,     // not restored: no reader of it yet
+        non_party: _,        // the caller (adopt_party) lists it
+        pool_name: _,        // not restored: the party picker's
+        money: _,            // the party's purse, restored with the party
+        class_ranks: _,      // not restored: no reader of it yet
+        morph: _,            // the hero's head, embedded by the caller
+        portrait: _,         // the hero's portrait camera, read by the portrait screen
+        quickslots: _,       // restored with the quick bars (restore_quickbars), once the backpack is back
+        has_quickbar: _,     // restored with the quick bars
+        current_quickbar: _, // restored with the quick bars
+        quickbar_locked: _,  // restored with the quick bars
+        auto_level_up: _,    // not restored: no reader of it yet
+    } = c;
     let queued = f.world.queue_len();
     let now = f.world.now;
     if let Some(o) = f.world.get_mut(id) {
@@ -319,6 +378,15 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             ("can_be_tracked", c.trackable.into()),
             ("stealth", c.stealth),
             ("weapon_set", c.equipment_set),
+        ] {
+            o.state.insert(key, value);
+        }
+        // The follower's locked flag, sub-state and follow flag (SavegameFollowerLocked, -SubState, -Follow), put back after
+        // `restore_follower_state` has cleared them (its renewed entry): scripts read them (commands 146 and 400).
+        for (key, value) in [
+            ("follower_locked", i32::from(c.follower_locked)),
+            ("follower_substate", c.follower_substate),
+            ("follow_party_leader", i32::from(c.follower_follow)),
         ] {
             o.state.insert(key, value);
         }
@@ -381,9 +449,18 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             .map(|s| (s.property, s.base, s.modifier))
             .collect();
     }
+    // The party-wide properties: read for the player character only (the hero), after its follower state has built the set,
+    // an index past the table's array skipped (DAOLib dev/PROPERTIES.md, dev/SAVES.md).
+    if id == f.world.hero() {
+        for s in &c.heroic_party_stats {
+            paragon_script::restore_party_property(f.world, s.property, s.base);
+        }
+    }
     // A creature whose save has no stats keeps its template's (core's `stats` none: the template's Combatant flag).
     for s in c.stats.iter().filter(|_| c.has_stats) {
         paragon_script::restore_property(f.world, id, s.property, s.base, s.modifier, s.current);
+        // Its regeneration properties (16304, 16303), stored as read, without a check.
+        paragon_script::restore_regeneration(f.world, id, s.property, s.regen, s.combat_regen);
     }
     // The saved modifiers hold the unconditional passives and not the conditional ones; the equipment's on-equips
     // below put those on for the hands (`restore_passives`, #303).
@@ -429,6 +506,42 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
 /// A placeable's saved state: its state (open, closed, ...), whether it can be used, its health,
 /// what it holds, its variables and effects.
 pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
+    // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
+    // restored below or listed with its reason.
+    let SavedPlaceable {
+        plot_giver: _,
+        active: _,
+        position: _,
+        orientation: _,
+        state: _,
+        useable: _,
+        immortal: _,
+        plot: _,
+        health: _,
+        max_health: _,
+        event_script: _,
+        items: _,
+        treasure_group: _,
+        rank: _,
+        team: _,
+        pick_lock: _,
+        trap_detected: _,
+        detect_check: _,
+        disarm_check: _,
+        body_bag: _,
+        lootable_object: _,
+        lootable_appearance: _,
+        effects: _,
+        vars: _,
+        commands: _,
+        current_command: _,
+        current_subactions: _,
+        id: _,          // the caller keys the object
+        template: _,    // the caller makes the object from it
+        tag: _,         // the caller names the object
+        max_items: _,   // not restored: the template's slot count stands (MaxItems stays 0 in a save of Paragon's)
+        name_strref: _, // not restored: the name is the template's
+    } = p;
     let queued = f.world.queue_len();
     let now = f.world.now;
     if let Some(o) = f.world.get_mut(id) {
@@ -447,7 +560,13 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.state.insert("health", p.health as i32);
         // The rest `CCPlaceable::LoadFromStruct` (0x0074FE30) reads: MaxHealth (+0x670), Rank (+0x6BC), TreasureCategory (+0x6C0)
         // and PickLock (+0x5E0), a lock changed since the template's staying so. The trap's detection and disarm difficulties
-        // (+0x644, +0x648) stay the template's: the save's record here does not carry them.
+        // (+0x644, +0x648; 16260, 16261) too, where the record has them: else the template's stay.
+        if let Some(d) = p.detect_check {
+            o.state.insert("trap_detection_difficulty", d);
+        }
+        if let Some(d) = p.disarm_check {
+            o.state.insert("trap_disarm_difficulty", d);
+        }
         o.state.insert("max_health", p.max_health as i32);
         o.state.insert("rank", p.rank);
         o.state.insert("treasure_category", p.treasure_group);
@@ -487,6 +606,23 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
 /// lists without a test, so each round trip doubles them (a vanilla fault: DAOLib dev/SAVES.md); a base item already
 /// listed is not listed again here, which buys and refuses the same. An item's trade state is not saved: 0 after a load.
 pub fn apply_store(f: &mut Functions<'_>, id: u32, s: &SavedStore) {
+    // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
+    // restored below or listed with its reason.
+    let SavedStore {
+        event_script: _,
+        markup: _,
+        markdown: _,
+        gold: _,
+        max_buy_price: _,
+        will_not_buy: _,
+        will_only_buy: _,
+        items: _,
+        id: _,        // the caller keys the object
+        template: _,  // the caller makes the object from it
+        tag: _,       // the caller names the object
+        position: _,  // the store object is placed by its area
+        max_items: _, // not restored: the template's slot count stands
+    } = s;
     let queued = f.world.queue_len();
     if let Some(o) = f.world.get_mut(id) {
         if !s.event_script.is_empty() {
@@ -575,6 +711,8 @@ pub fn world_from_save(
     world.rekey(hero, save.hero.id);
     world.rekey(party, save.party.id);
     world.number_from(save.last_object_id + 1);
+    // The effect counter (SavegameEffectStartingID 16626, load step 5), so new effects number on from the restored ones.
+    paragon_script::restore_effect_counter(&mut world, save.next_effect_id);
     // The module's variables.
     let module = world.module();
     if let Some(m) = world.get_mut(module) {
@@ -621,6 +759,8 @@ pub fn world_from_save(
             .filter(filed)
             .map(entry)
             .collect(),
+        // The plot manager's unread codex list (PLMR 0x4089).
+        unread_codex: save.party.unread_codex.clone(),
         ..Default::default()
     };
     // The journal's PlotGroups (Journal+0xA0) also take each group of the save's GROU list (field 0x408D, name 0x408E;
@@ -1227,7 +1367,7 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
             .get(area)
             .filter(|a| a.kind == ObjectType::Area)
             .map(|a| a.tag.clone())?;
-        let mut saved = crate::save::capture::area_of(w, area, &outline)?;
+        let mut saved = crate::save::capture::area_of(w, area, &outline, &|_, _| None)?;
         // The rooms seen: the area shown keeps them (rooms.rs), else the tree's.
         let before = tree.area(&tag).map(|b| b.rooms_viewed).unwrap_or_default();
         saved.rooms_viewed = crate::world::rooms::viewed_now(before);
@@ -1246,6 +1386,7 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
                             ObjectType::Creature
                                 | ObjectType::Placeable
                                 | ObjectType::Trigger
+                                | ObjectType::Store
                                 | ObjectType::Waypoint
                                 | ObjectType::AreaOfEffect
                         )
@@ -1570,6 +1711,34 @@ mod tests {
         assert!(world.get_resource::<SaveTree>().is_some());
     }
 
+    /// An area's store is let go when the area is left: it is saved once and made again from that one on each return, not
+    /// kept beside it (stores doubled with each visit).
+    #[test]
+    fn a_store_does_not_double_when_an_area_is_left_again() {
+        let mut bevy_world = bevy::ecs::world::World::new();
+        bevy_world.init_resource::<crate::scripting::ScriptWorld>();
+        bevy_world.init_resource::<SaveTree>();
+        let area_id;
+        {
+            let w = &mut bevy_world.resource_mut::<crate::scripting::ScriptWorld>().0;
+            let area = w.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+            area_id = area;
+            let hero = w.hero();
+            w.get_mut(hero).unwrap().area = area;
+            w.add(ObjectType::Store, "store_tst", "store_tst", area, [4.0, 5.0, 0.0]);
+        }
+        assert_eq!(leave_area(&mut bevy_world).as_deref(), Some("tst_area"));
+        let tree = bevy_world.resource::<SaveTree>();
+        assert_eq!(tree.area("tst_area").expect("written").stores.len(), 1);
+        let w = &bevy_world.resource::<crate::scripting::ScriptWorld>().0;
+        assert!(
+            w.ids()
+                .into_iter()
+                .all(|id| w.get(id).is_none_or(|o| o.kind != ObjectType::Store)),
+            "the store is let go with its area {area_id}"
+        );
+    }
+
     /// The corpse decay's total time is the save's (command 702's value, 16499), the default where the save has none.
     #[test]
     fn the_saved_decay_total_is_restored() {
@@ -1590,8 +1759,8 @@ mod tests {
         assert_eq!(world.decay.total_ms, 90_000.0);
     }
 
-    /// An area left in this game comes back without its commands (the engine restores them only on a saved game's load);
-    /// the tree keeps them whole for the next save.
+    /// An area left in this game is written without its commands, as the engine's kept area has none (SAVES.md); a store of it
+    /// is let go with the rest, or it would be made again beside the saved one on each return.
     #[test]
     fn an_area_left_returns_without_its_commands() {
         let command = daolib_sys::save::SavedCommand {
@@ -1608,10 +1777,46 @@ mod tests {
             }],
             ..Default::default()
         });
-        let entered = tree.area_for_entry("tst100ar").expect("written");
+        let entered = tree.area("tst100ar").expect("written");
         assert!(entered.creatures[0].commands.is_empty() && entered.creatures[0].current_command.is_none());
-        assert_eq!(tree.area("tst100ar").expect("kept").creatures[0].commands.len(), 1);
-        assert!(tree.area_for_entry("other").is_none());
+        assert!(tree.area("other").is_none());
+    }
+
+    /// The party-wide properties are the hero's record alone (SavegameHeroicPartyStatList 16352): Lyna/Slot_10's property 2001
+    /// (index 1) reads 1589 from any creature in the game; read from the save and written back. Skipped without the save.
+    #[test]
+    fn the_party_wide_properties_come_from_the_heroes_record() {
+        let Some(path) = daolib_sys::save::find_save("Lyna/Slot_10") else {
+            return;
+        };
+        let save = daolib_sys::save::Save::open(&path).expect("save");
+        let saved = save
+            .hero
+            .heroic_party_stats
+            .iter()
+            .find(|s| s.property == 1)
+            .expect("index 1 (2001) in the hero's record");
+        assert_eq!(saved.base, 1589.0);
+        assert!(
+            save.party.pool.iter().all(|m| m.heroic_party_stats.is_empty()),
+            "no other record holds it"
+        );
+        let mut world = World::default();
+        for s in &save.hero.heroic_party_stats {
+            paragon_script::restore_party_property(&mut world, s.property, s.base);
+        }
+        assert!(paragon_script::party_properties_saved(&world).contains(&(1, 1589.0)));
+        // Written back by capture for the hero only.
+        let again = crate::save::capture::capture(&world, None, &SaveTree::default(), &|_| Vec::new(), &|_, _| None)
+            .expect("capture");
+        assert!(
+            again
+                .hero
+                .heroic_party_stats
+                .iter()
+                .any(|s| s.property == 1 && s.base == 1589.0)
+        );
+        assert!(again.party.pool.iter().all(|m| m.heroic_party_stats.is_empty()));
     }
 
     /// #303: a dual-wielding hero restored from a save takes Dual-Weapon Finesse's attack and defense +5 back from its

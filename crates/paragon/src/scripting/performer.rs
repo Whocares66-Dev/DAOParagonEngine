@@ -36,6 +36,9 @@ pub struct Performer {
     /// Its PlayAnimation under way, stepped each time `until` is reached (paragon_script's
     /// PlayingAnimation).
     pub(super) animation: Option<PlayingAnimation>,
+    /// When its animation's step in hand began and how many seconds it lasts (`step_animation`), for the sub-action a save
+    /// keeps of it (`commands::live_subactions`).
+    pub(super) step: Option<(f32, f32)>,
     /// Whether what it is doing is a move along its walker's path, done when the path is.
     pub(super) moving: bool,
     /// Its attack command under way (S5, `Attacking::carry_out`).
@@ -1080,6 +1083,7 @@ impl Performer {
             walk: None,
             until: None,
             animation: None,
+            step: None,
             moving: false,
             attack: None,
             using: None,
@@ -1708,6 +1712,7 @@ pub(super) fn step_animation(
                 body.transitions.play(body.player, node, BLEND).repeat();
             }
             body.performer.until = Some(now + seconds);
+            body.performer.step = Some((now, seconds));
             body.performer.animation = Some(playing);
             false
         }

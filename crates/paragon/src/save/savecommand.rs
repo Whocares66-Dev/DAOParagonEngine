@@ -224,14 +224,59 @@ pub fn restore_commands(
     );
 }
 
-/// An object's commands as a save keeps them: its queue, and the command under way.
-pub fn commands_of(world: &World, object: u32) -> (Vec<SavedCommand>, Option<SavedCommand>) {
-    world.get(object).map_or((Vec::new(), None), |o| {
-        (
-            o.commands.iter().map(saved_from_command).collect(),
-            o.current.as_ref().map(saved_from_command),
-        )
-    })
+/// The sub-actions of an object's command under way, as the host can say them now (`scripting::commands::live_of`).
+pub type Live<'a> = &'a dyn Fn(u32, &CommandData) -> Option<Vec<Subaction>>;
+
+/// An object's commands as a save keeps them: its queue, the command under way and that command's sub-actions
+/// (`SubAction::Write` 0x00743C70). The sub-actions are an empty list for a command all done (it ends with success on a
+/// load), those the host gives for a wait or an animation (`live`), or a load's not yet taken up (`Object::resumed`). A
+/// command under way with none of these is put at the front of the queue and none is under way: it begins again on a
+/// load, and a `.das` is not told that a command with an empty sub-action list is done.
+pub fn commands_of(
+    world: &World,
+    object: u32,
+    live: Live<'_>,
+) -> (Vec<SavedCommand>, Option<SavedCommand>, Option<Vec<SavedSubaction>>) {
+    let Some(o) = world.get(object) else {
+        return (Vec::new(), None, None);
+    };
+    let mut queue: Vec<SavedCommand> = o.commands.iter().map(saved_from_command).collect();
+    let Some(current) = o.current.as_ref() else {
+        return (queue, None, None);
+    };
+    let subs = if world.finished(object) {
+        Some(Vec::new())
+    } else {
+        live(object, current).or_else(|| o.resumed.clone())
+    };
+    match subs {
+        Some(list) => (
+            queue,
+            Some(saved_from_command(current)),
+            Some(list.iter().map(subaction_to_saved).collect()),
+        ),
+        None => {
+            queue.insert(0, saved_from_command(current));
+            (queue, None, None)
+        }
+    }
+}
+
+fn subaction_to_saved(s: &Subaction) -> SavedSubaction {
+    SavedSubaction {
+        kind: s.kind,
+        flag: s.flag,
+        interruptable: s.interruptable,
+        elapsed_ms: s.elapsed_ms,
+        last_ms: s.last_ms,
+        length_ms: s.length_ms,
+        delay_ms: s.delay_ms,
+        data: DataArrays {
+            ints: s.ints.clone(),
+            bools: s.flags.iter().map(|b| i32::from(*b)).collect(),
+            ..DataArrays::default()
+        },
+    }
 }
 
 fn tactic_from_saved(e: &SavedTacticEntry) -> Tactic {
@@ -531,7 +576,7 @@ mod tests {
         let ids: Vec<u64> = o.commands.iter().map(|c| c.id).collect();
         assert!(ids.iter().all(|i| *i != 0) && ids[0] != ids[1] && ids[1] != ids[2]);
         // And back out: the queue is written, the current command is not (none under way yet).
-        let (queued, current) = commands_of(&world, hero);
+        let (queued, current, _) = commands_of(&world, hero, &|_, _| None);
         assert_eq!(queued.len(), 3);
         assert!(current.is_none());
         assert_eq!(queued[0].data.ints, [500]);
@@ -580,6 +625,87 @@ mod tests {
         );
         restore_tactics(&mut world, stranger, &saved);
         assert_eq!(tactics_of(&world, stranger), None);
+    }
+
+    /// A command under way in the game's own save keeps the sub-actions the host gives for it, and a load puts them back for
+    /// the host: a wait goes on from where it was, not from its start (#360).
+    #[test]
+    fn a_wait_under_way_is_saved_with_its_sub_actions() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.add_command(
+            hero,
+            CommandData {
+                kind: WAIT,
+                floats: vec![3.0],
+                ..CommandData::default()
+            },
+        );
+        world.start_next(hero);
+        let live = |_: u32, _: &CommandData| {
+            Some(vec![Subaction {
+                kind: paragon_script::SUBACTION_WAIT,
+                elapsed_ms: 1000,
+                length_ms: 3000,
+                ints: vec![3000],
+                ..Subaction::default()
+            }])
+        };
+        let (queue, current, subs) = commands_of(&world, hero, &live);
+        assert!(queue.is_empty());
+        let saved = subs.expect("given");
+        assert_eq!(
+            (saved[0].kind, saved[0].elapsed_ms, saved[0].length_ms),
+            (36, 1000, 3000)
+        );
+        let mut fresh = World::default();
+        let hero = fresh.hero();
+        restore_commands(&mut fresh, hero, current.as_ref(), &[], Some(&saved));
+        let resumed = fresh.get(hero).unwrap().resumed.clone().expect("its sub-actions");
+        assert_eq!(
+            (resumed[0].kind, resumed[0].elapsed_ms, resumed[0].length_ms),
+            (36, 1000, 3000)
+        );
+    }
+
+    /// A command under way that the host has no sub-actions for (an attack, a move) goes into the queue's front with none
+    /// under way: the empty list a `.das` writer would make of "none" means a finished command, which ends it on a load.
+    #[test]
+    fn an_unresumable_command_under_way_is_saved_at_the_queues_front() {
+        let mut world = World::default();
+        let hero = world.hero();
+        for kind in [ATTACK, WAIT] {
+            world.add_command(
+                hero,
+                CommandData {
+                    kind,
+                    ..CommandData::default()
+                },
+            );
+        }
+        world.start_next(hero);
+        let (queue, current, subs) = commands_of(&world, hero, &|_, _| None);
+        assert!(current.is_none() && subs.is_none());
+        assert_eq!(
+            queue.iter().map(|c| i32::from(c.kind)).collect::<Vec<_>>(),
+            vec![ATTACK, WAIT]
+        );
+        // One a load put back and the host has not taken up is written back as it came.
+        let mut fresh = World::default();
+        let hero = fresh.hero();
+        let command = SavedCommand {
+            kind: WAIT as u8,
+            ..SavedCommand::default()
+        };
+        let sub = SavedSubaction {
+            kind: 36,
+            length_ms: 500,
+            ..SavedSubaction::default()
+        };
+        restore_commands(&mut fresh, hero, Some(&command), &[], Some(&[sub]));
+        let (_, current, subs) = commands_of(&fresh, hero, &|_, _| None);
+        assert_eq!(current.map(|c| c.kind), Some(WAIT as u8));
+        assert_eq!(subs.map(|l| l[0].length_ms), Some(500));
     }
 
     /// A save of the original keeps the command under way with its sub-actions: it goes back as the current command, not

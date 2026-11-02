@@ -170,6 +170,10 @@ fn stats(a: &mut Arena, stats: &[Stat]) -> (*const sys::dl_sv_stat, u32) {
             modifier: s.modifier,
             has_current: i32::from(s.current.is_some()),
             current: s.current.unwrap_or(0.0),
+            has_regen: i32::from(s.regen.is_some()),
+            regen: s.regen.unwrap_or(0),
+            has_combat_regen: i32::from(s.combat_regen.is_some()),
+            combat_regen: s.combat_regen.unwrap_or(0),
         })
         .collect();
     a.v(list)
@@ -310,6 +314,7 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
     (o.modal_abilities, o.modal_ability_count) = a.v(c.modal_abilities.clone());
     (o.stats, o.stat_count) = stats(a, &c.stats);
     (o.heroic_stats, o.heroic_stat_count) = stats(a, &c.heroic_stats);
+    (o.heroic_party_stats, o.heroic_party_stat_count) = stats(a, &c.heroic_party_stats);
     // The quick bars as the writer 0x0062B1E0 puts them (DAOLib dev/GUI.md, "The quickbar"): each slot with its bar and
     // its number (always written for Paragon's own; a slot read without one stays without, DAOLib #248);
     // native/save_write.inc lays them on the CPS1.
@@ -374,6 +379,10 @@ fn placeable(a: &mut Arena, p: &SavedPlaceable) -> sys::dl_sv_placeable {
     o.team = p.team;
     o.pick_lock = p.pick_lock;
     o.trap_detected = u8::from(p.trap_detected);
+    o.has_detect_check = i32::from(p.detect_check.is_some());
+    o.detect_check = p.detect_check.unwrap_or(0);
+    o.has_disarm_check = i32::from(p.disarm_check.is_some());
+    o.disarm_check = p.disarm_check.unwrap_or(0);
     o.body_bag = u8::from(p.body_bag);
     o.lootable_object = p.lootable_object.map_or(-1, |c| c as i32);
     o.lootable_appearance = p.lootable_appearance.map_or(-1, i32::from);
@@ -619,6 +628,7 @@ fn party(a: &mut Arena, p: &super::SavedParty) -> sys::dl_sv_party {
         .collect();
     (o.plots, o.plot_count) = a.v(list);
     (o.seen_lines, o.seen_line_count) = a.v(p.seen_lines.clone());
+    (o.unread_codex, o.unread_codex_count) = a.strs(&p.unread_codex);
     o
 }
 

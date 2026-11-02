@@ -155,6 +155,10 @@ mod sys {
         pub modifier: f32,
         pub has_current: i32,
         pub current: f32,
+        pub has_regen: i32,
+        pub regen: i32,
+        pub has_combat_regen: i32,
+        pub combat_regen: i32,
     }
 
     #[repr(C)]
@@ -216,6 +220,8 @@ mod sys {
         pub stat_count: u32,
         pub heroic_stats: *const dl_sv_stat,
         pub heroic_stat_count: u32,
+        pub heroic_party_stats: *const dl_sv_stat,
+        pub heroic_party_stat_count: u32,
         pub quickslots: *const dl_sv_quickslot,
         pub quickslot_count: u32,
         pub has_quickbar: u8,
@@ -286,6 +292,10 @@ mod sys {
         pub team: i32,
         pub pick_lock: i32,
         pub trap_detected: u8,
+        pub has_detect_check: i32,
+        pub detect_check: i32,
+        pub has_disarm_check: i32,
+        pub disarm_check: i32,
         pub has_name_strref: i32,
         pub name_strref: u32,
         pub body_bag: u8,
@@ -519,6 +529,8 @@ mod sys {
         pub plot_count: u32,
         pub seen_lines: *const u32,
         pub seen_line_count: u32,
+        pub unread_codex: *const *const c_char,
+        pub unread_codex_count: u32,
     }
 
     #[repr(C)]
@@ -793,6 +805,11 @@ pub struct Stat {
     pub modifier: f32,
     /// A depletable's current value (health, mana, stamina).
     pub current: Option<f32>,
+    /// A depletable's regeneration properties out of combat and in it (SavegameStatRegen 16304, SavegameStatComRegen 16303).
+    #[serde(default)]
+    pub regen: Option<i32>,
+    #[serde(default)]
+    pub combat_regen: Option<i32>,
 }
 
 /// A quickbar slot (`CQS1`): its ability, the item it is used from (by tag and template, empty for none), its slot
@@ -890,6 +907,10 @@ pub struct SavedCreature {
     pub modal_abilities: Vec<i32>,
     pub stats: Vec<Stat>,
     pub heroic_stats: Vec<Stat>,
+    /// SavegameHeroicPartyStatList (16352): the party-wide properties (ids 2000 and up), one shared set kept in the hero's
+    /// record alone; `Stat::property` is the id less 2000.
+    #[serde(default)]
+    pub heroic_party_stats: Vec<Stat>,
     pub quickslots: Vec<Quickslot>,
     /// Whether it has the quick bars (a `CPS1`: the party's per-member data), the bar shown (SavegameCurentQbar) and the
     /// bar's lock (SavegameLockQbar).
@@ -981,6 +1002,12 @@ pub struct SavedPlaceable {
     pub team: i32,
     pub pick_lock: i32,
     pub trap_detected: bool,
+    /// SavegameObjectDCDetectCheck (16260, +0x644) and DCDisarmCheck (16261, +0x648): the trap's difficulties, kept where the
+    /// record has them.
+    #[serde(default)]
+    pub detect_check: Option<i32>,
+    #[serde(default)]
+    pub disarm_check: Option<i32>,
     pub name_strref: Option<u32>,
     pub body_bag: bool,
     /// SavegamePlaceableLootableObject (16602, +0x664): a body bag's creature.
@@ -1172,6 +1199,10 @@ pub struct SavedParty {
     pub auto_level_default: bool,
     pub plots: Vec<SavedPlot>,
     pub seen_lines: Vec<u32>,
+    /// The journal's unread codex entries (SavegameJournalUnreadCodexList 16521, PLMR field 0x4089), as the plot manager
+    /// writes them (0x0075CE00): wide strings, kept as the save has them.
+    #[serde(default)]
+    pub unread_codex: Vec<String>,
 }
 
 /// A journal entry (`QEST`).
@@ -1414,6 +1445,8 @@ fn stats(s: &[sys::dl_sv_stat]) -> Vec<Stat> {
             base: s.base,
             modifier: s.modifier,
             current: (s.has_current != 0).then_some(s.current),
+            regen: (s.has_regen != 0).then_some(s.regen),
+            combat_regen: (s.has_combat_regen != 0).then_some(s.combat_regen),
         })
         .collect()
 }
@@ -1462,6 +1495,7 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
         modal_abilities: list(c.modal_abilities, c.modal_ability_count).to_vec(),
         stats: stats(list(c.stats, c.stat_count)),
         heroic_stats: stats(list(c.heroic_stats, c.heroic_stat_count)),
+        heroic_party_stats: stats(list(c.heroic_party_stats, c.heroic_party_stat_count)),
         quickslots: list(c.quickslots, c.quickslot_count)
             .iter()
             .map(|q| Quickslot {
@@ -1545,6 +1579,8 @@ fn placeable(p: &sys::dl_sv_placeable) -> SavedPlaceable {
         team: p.team,
         pick_lock: p.pick_lock,
         trap_detected: p.trap_detected != 0,
+        detect_check: (p.has_detect_check != 0).then_some(p.detect_check),
+        disarm_check: (p.has_disarm_check != 0).then_some(p.disarm_check),
         name_strref: (p.has_name_strref != 0).then_some(p.name_strref),
         body_bag: p.body_bag != 0,
         lootable_object: u32::try_from(p.lootable_object).ok(),
@@ -1728,6 +1764,7 @@ fn party(p: &sys::dl_sv_party) -> SavedParty {
             })
             .collect(),
         seen_lines: list(p.seen_lines, p.seen_line_count).to_vec(),
+        unread_codex: strings(p.unread_codex, p.unread_codex_count),
     }
 }
 
