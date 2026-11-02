@@ -1,5 +1,5 @@
 //! A creature's body shapes: its parts' physics shapes under the Creatures mask, bound to the nodes of its figure. The
-//! camera's near fade tests the sphere about the camera against them (camera/fade.rs), and the cursor's ray meets their
+//! camera's near fade tests the sphere about the camera against them (camera/near_fade.rs), and the cursor's ray meets their
 //! capsules (input/controls.rs).
 
 use bevy::math::Affine3A;

@@ -461,7 +461,7 @@ impl PickScene<'_, '_> {
     }
 
     /// The pick's flag B (0x0070EAA0, DAOLib dev/GUI.md "The cursor's pick"): true when the GameModeController's +0x60,
-    /// the CameraControllerExplore, is null or its slot 0x38 (0x0076F6E0, the cutoff's test, camera_fade.rs) answers
+    /// the CameraControllerExplore, is null or its slot 0x38 (0x0076F6E0, the cutoff's test, camera/cutoff.rs) answers
     /// true, the camera more than the cutoff height above the orbit's focus. No explore camera here is a null
     /// controller.
     fn flag_b(&self) -> bool {

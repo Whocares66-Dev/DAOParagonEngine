@@ -1,5 +1,5 @@
-//! The player's hands: the keyboard and mouse as the engine reads them (#352, DAOLib dev/INPUT.md), the explore camera
-//! and its fades, the mouse in the world, the cursor and aiming an ability.
+//! The player's hands: the keyboard and mouse as the engine reads them (#352, DAOLib dev/INPUT.md), the mouse in
+//! the world, the cursor and aiming an ability.
 //!
 //! The engine's input is read whole and built here as one plugin ([`InputPlugin`]), each frame in `PreUpdate` after
 //! Bevy's own input:
