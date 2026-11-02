@@ -1170,6 +1170,7 @@ pub mod ffi {
         pub room: i32,
         pub normal: [f32; 3],
         pub sound: i32,
+        pub edge_angle: f32,
     }
 
     #[repr(C)]

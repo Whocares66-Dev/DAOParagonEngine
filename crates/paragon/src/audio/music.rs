@@ -86,6 +86,8 @@ pub struct Music {
     state_change: Option<(f32, i32)>,
     regions: Vec<Region>,
     inside: HashSet<usize>,
+    /// The regions whose inside byte (+0x520) is set: entered, and not left outside a load.
+    flagged: HashSet<usize>,
     fading: Vec<VoiceId>,
     stinger: Option<VoiceId>,
     /// A track asked for (by name, and whether it hands back to main), taken by `follow_state`.
@@ -135,6 +137,7 @@ fn area_theme(shown: Res<crate::world::level::AreaToShow>, mut music: ResMut<Mus
     music.state = 0;
     music.state_change = None;
     music.inside.clear();
+    music.flagged.clear();
     music.regions = area
         .triggers
         .iter()
@@ -184,7 +187,7 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
                     }
                     r.music.enter_state = *state;
                     info!("music: region {i} ({tag}) enters at state {state}");
-                    if music.inside.contains(&i) {
+                    if music.flagged.contains(&i) {
                         music.state_change = Some((r.music.enter_delay_ms as f32 / 1000.0, *state));
                     }
                 }
@@ -207,7 +210,7 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
     }
 }
 
-fn inside(p: Vec2, outline: &[Vec2]) -> bool {
+pub(crate) fn inside(p: Vec2, outline: &[Vec2]) -> bool {
     let mut odd = false;
     let n = outline.len();
     for i in 0..n {
@@ -221,9 +224,15 @@ fn inside(p: Vec2, outline: &[Vec2]) -> bool {
 
 /// The controlled creature's crossing of the music regions: entering sets the state to the
 /// region's EnterState after its delay, leaving to its ExitState (section 5).
+///
+/// A leave while the game is loading (mode 9) is not applied, and the region stays held (`CCTriggerAudioMusicVolume`'s
+/// slot +0x1E8, 0x00799A80: the exit state is set, and the inside byte +0x520 cleared, only when the mode is not
+/// `GameModeLoading`). The leave is not asked again, so the exit state is lost and the byte stays set (`flagged`), which
+/// is what `SetMusicVolumeStateByTag` tests to apply a state at once.
 fn regions(
     mut music: ResMut<Music>,
     listener: Res<Listener>,
+    world: Res<ScriptWorld>,
     player: Query<&GlobalTransform, With<crate::movement::follow::Controlled>>,
 ) {
     if music.regions.is_empty() || !listener.placed {
@@ -241,7 +250,9 @@ fn regions(
         .map(|(i, _)| i)
         .collect();
     let before = music.inside.clone();
+    let loading = world.0.interface.game_mode == GameMode::Loading;
     for &i in now.difference(&before) {
+        music.flagged.insert(i);
         let m = music.regions[i].music;
         info!(
             "music: entered region {i}: state {} after {} ms",
@@ -250,6 +261,10 @@ fn regions(
         music.state_change = Some((m.enter_delay_ms as f32 / 1000.0, m.enter_state));
     }
     for &i in before.difference(&now) {
+        if loading {
+            continue;
+        }
+        music.flagged.remove(&i);
         let m = music.regions[i].music;
         info!(
             "music: left region {i}: state {} after {} ms",
@@ -309,7 +324,13 @@ fn pending_track(time: Res<Time>, mut music: ResMut<Music>) {
 }
 
 /// A `music_state` waiting out its delay.
-fn state_change(time: Res<Time>, mut music: ResMut<Music>) {
+///
+/// The delay counts down unless the mode is loading (MusicController::Update 0x005BB630: "unless the mode is 9"), so a
+/// value asked for during a load waits for its end.
+fn state_change(time: Res<Time>, world: Res<ScriptWorld>, mut music: ResMut<Music>) {
+    if world.0.interface.game_mode == GameMode::Loading {
+        return;
+    }
     let Some((mut left, value)) = music.state_change.take() else {
         return;
     };

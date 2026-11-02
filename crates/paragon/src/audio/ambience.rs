@@ -15,10 +15,10 @@
 //!
 //! Each object keeps the reverb preset of its place ([`reverb_preset_at`]), as the engine's does (0x007C2122, object
 //! +0x460). Nothing sounds it yet: the reverb itself is FMOD's, its channel groups and DSP, with the area's three presets
-//! at +0x414 on groups 1 to 3 (SetReverbPresets 0x005C37F0; DAOLib dev/AUDIO.md).
+//! at +0x414 on groups 1 to 3 (SetReverbPresets 0x005C37F0; DAOLib dev/AUDIO.md). A voice whose object is `Occludable` is
+//! tested against the geometry (occlusion.rs).
 //!
-//! Not done: occlusion (the engine's own rays through the geometry), cones, the reverb's sound, priorities (the engine
-//! never gives them to FMOD).
+//! Not done: cones, the reverb's sound, priorities (the engine never gives them to FMOD).
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, Repeat, parts, rand};
@@ -177,7 +177,8 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
     for o in ambience.objects.drain(..) {
         for r in o.runs {
             if let Some(v) = r.voice {
-                mixer.fade_out(v, 0.5);
+                // The area's teardown stops an object and deletes its instance at once, which cuts the fade (INFERRED, #169).
+                mixer.stop(v);
             }
         }
     }
@@ -241,14 +242,9 @@ fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Am
         let near = o.sound.active && d < o.range();
         if !near {
             if o.playing() {
-                let out = if o.sound.fade_out_ms > 0 {
-                    o.sound.fade_out_ms as f32 / 1000.0
-                } else {
-                    event.event().fade_out_ms as f32 / 1000.0
-                };
                 for r in o.runs.drain(..) {
                     if let Some(v) = r.voice {
-                        mixer.fade_out(v, out.max(0.1));
+                        mixer.stop_event(v);
                     }
                 }
                 playing -= 1;
@@ -308,6 +304,7 @@ fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Am
             let mut gain = r.part.gain;
             let mut pitch = r.part.pitch;
             let mut fade_in = event.event().fade_in_ms as f32 / 1000.0;
+            let mut fade_out = event.event().fade_out_ms as f32 / 1000.0;
             if mult > 0.0 {
                 if o.sound.volume <= 0.0 {
                     let f = 10f32.powf(o.sound.volume / 20.0);
@@ -315,10 +312,12 @@ fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Am
                 }
                 pitch += o.sound.pitch;
                 fade_in = o.sound.fade_in_ms as f32 / 1000.0;
+                fade_out = o.sound.fade_out_ms as f32 / 1000.0;
             }
             let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
             spec.pitch = pitch;
             spec.category = event.event().category.to_ascii_lowercase();
+            spec.fade_out = fade_out.max(crate::audio::mixer::MIN_FADE_OUT);
             spec.looping = r.part.repeat == Repeat::Loop;
             spec.fade_in = fade_in;
             spec.spatial = Some(Spatial {
@@ -326,6 +325,7 @@ fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Am
                 min,
                 max,
                 envelope: r.part.distance_envelope().cloned(),
+                occludable: o.sound.occludable,
             });
             r.voice = Some(mixer.play(spec));
             r.next_at = None;

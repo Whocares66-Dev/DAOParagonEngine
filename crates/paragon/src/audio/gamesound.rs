@@ -35,6 +35,7 @@ impl Plugin for GameSoundPlugin {
             crate::audio::ducking::DuckingPlugin,
             AmbiencePlugin,
             crate::audio::creature_sound::CreatureSoundPlugin,
+            crate::audio::occlusion::OcclusionPlugin,
         ))
         .init_resource::<CutsceneVoices>()
         .add_systems(
@@ -149,7 +150,7 @@ fn interface_sounds(
 fn stop_started(mixer: &mut Mixer, started: &Started, event: &str) {
     for (path, v) in &started.0 {
         if path.eq_ignore_ascii_case(event) {
-            mixer.fade_out(*v, 0.1);
+            mixer.stop_event(*v);
         }
     }
 }
@@ -266,7 +267,7 @@ fn cutscene_sounds(
     if cutscenes.playing.is_none() {
         kept.0.retain(|&(v, looping)| {
             if looping {
-                mixer.fade_out(v, 0.5);
+                mixer.stop_event(v);
             }
             !looping
         });
@@ -302,7 +303,7 @@ fn cutscene_sounds(
             }
             crate::conversation::cutscene::CutsceneSound::StopAll => {
                 for (v, _) in kept.0.drain(..) {
-                    mixer.fade_out(v, 0.1);
+                    mixer.stop_event(v);
                 }
             }
         }
@@ -346,12 +347,14 @@ fn script_requests(
                     let mut spec = VoiceSpec::new(format!("script {event} [{file}]"), wave.clone(), part.gain);
                     spec.pitch = part.pitch;
                     spec.category = e.event().category.to_ascii_lowercase();
+                    spec.fade_out = (e.event().fade_out_ms as f32 / 1000.0).max(crate::audio::mixer::MIN_FADE_OUT);
                     spec.looping = part.repeat == Repeat::Loop;
                     spec.spatial = Some(Spatial {
                         at: Vec3::from_array(position),
                         min: e.event().min_distance,
                         max,
                         envelope: part.distance_envelope().cloned(),
+                        occludable: crate::audio::occlusion::occludable_category(&spec.category),
                     });
                     let id = mixer.play(spec);
                     started.0.push((event.clone(), id));
@@ -392,7 +395,7 @@ fn script_requests(
                     .iter()
                     .filter(|s| matches!(s.0, crate::audio::VoiceSlot::Bark(_)))
                     .count();
-                if live >= 5 {
+                if live + mixer.ambient_vo >= crate::audio::mixer::AMBIENT_VO_LIMIT {
                     continue;
                 }
                 let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(2);

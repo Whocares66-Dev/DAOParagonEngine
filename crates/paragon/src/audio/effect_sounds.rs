@@ -45,7 +45,7 @@ pub(crate) fn effect_sounds(
         *seen = effect.phase;
         // Every change stops the duration's instance first (0x007EA220).
         for v in voice.drain(..) {
-            mixer.fade_out(v, 0.1);
+            mixer.stop_event(v);
         }
         // None in the Loading mode (0x007EA26F), none for a phase whose clip the tree lacks (SetPhase 0x007EAB50: an
         // effect with no clips at all keeps a duration only here).
@@ -82,7 +82,7 @@ pub(crate) fn effect_sounds(
         .collect();
     for e in gone {
         for v in sounds.seen.remove(&e).map(|(_, v)| v).unwrap_or_default() {
-            mixer.fade_out(v, 0.1);
+            mixer.stop_event(v);
         }
     }
 }

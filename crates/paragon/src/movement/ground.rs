@@ -56,6 +56,8 @@ pub const CURSOR_MASK: u32 = 0x2607 | SELECTION;
 pub const SELECTION: u32 = 0x2_0000;
 /// The most hits the cursor's ray keeps (CastCursorRay's 0x20).
 const CURSOR_HITS: usize = 32;
+/// The most shapes a sound's ray keeps (the engine's vector is unbounded; a ray through a level meets few).
+const SOUND_RAY_HITS: usize = 64;
 /// How far the cursor's ray reaches (the engine's is unbounded).
 const CURSOR_REACH: f32 = 1000.0;
 /// The groups mask SetCollisionBlocking (0x0074D350) writes over a door's shapes while its state does not block:
@@ -543,6 +545,25 @@ impl Ground {
             }
         }
         out
+    }
+
+    /// What a sound's ray meets (`SoundOcclusionCache::Query` 0x00A2C700: `World::CollectRayHits` 0x00648BD0 under mask
+    /// 0x1024): every shape between the two points, nearest first, each with the script object its placeable belongs to
+    /// (none for the level's). INFERRED (#169): single-sided faces, as [`Ground::cursor_hits`]'s ray (the same scene query).
+    pub fn sound_ray(&self, from: [f32; 3], to: [f32; 3]) -> Vec<(daolib_sys::Hit, Option<u32>)> {
+        let Ok(c) = self.0.collision.read() else {
+            return Vec::new();
+        };
+        let owners = self.0.owners.lock().ok();
+        c.cast_all_front(from, to, 0x1024, SOUND_RAY_HITS)
+            .into_iter()
+            .map(|hit| {
+                let owner = hit
+                    .prop
+                    .and_then(|p| owners.as_ref().and_then(|o| o.get(&p).map(|(owner, _)| *owner)));
+                (hit, owner)
+            })
+            .collect()
     }
 
     /// WalkLine (0x00685920), RequestPath's last fallback (0x0073EEFF; DAOLib dev/PATHFINDING.md section 1): the segment

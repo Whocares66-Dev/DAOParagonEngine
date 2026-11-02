@@ -19,6 +19,9 @@ pub struct Hit {
     /// The surface's sound (a `sound_geometry_mat_types` row): the fourth word of the level's actor record met, which the
     /// engine reads at 0x0081C4F0 for a ray's hit (DAOLib dev/COLLISION.md's actor record); 0 for no record and placeables.
     pub sound: i32,
+    /// The ray report's edge angle in degrees (`RaycastReportAll::onHit` 0x00828400, record +0x30): how closely the ray passes
+    /// a sphere's, box's (at most 45) or capsule's edge, seen from its start; 0 for any other shape.
+    pub edge_angle: f32,
 }
 
 impl From<ffi::dl_collision_hit> for Hit {
@@ -31,6 +34,7 @@ impl From<ffi::dl_collision_hit> for Hit {
             room: (h.room != -1).then_some(h.room),
             normal: h.normal,
             sound: h.sound,
+            edge_angle: h.edge_angle,
         }
     }
 }

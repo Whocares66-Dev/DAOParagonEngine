@@ -616,13 +616,110 @@ bool CapsuleMeets(const dl_collision &c, const core::Capsule &capsule, std::uint
     return false;
 }
 
+// The edge angle the engine's ray report writes for a ray that asks for it (Physics::RaycastReportAll::onHit 0x00828400,
+// record +0x30, which SoundOcclusionCache::Query 0x00A2C700 divides by 45): in degrees, for a sphere, a box (capped at 45)
+// and a capsule; 0 for any other shape. DAOLib dev/AUDIO.md, "Occlusion".
+using Vec3 = std::array<float, 3>;
+Vec3 Minus(const Vec3 &a, const Vec3 &b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+Vec3 Plus(const Vec3 &a, const Vec3 &b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+Vec3 Times(const Vec3 &a, float k) { return {a[0] * k, a[1] * k, a[2] * k}; }
+float Dot(const Vec3 &a, const Vec3 &b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+// Vector4::Normalized 0x00451A30: a zero vector stays zero (inferred).
+Vec3 Unit(const Vec3 &a)
+{
+    const float n = std::sqrt(Dot(a, a));
+    return n > 0 ? Times(a, 1.0F / n) : a;
+}
+// Vector::AngleBetweenUnitDegrees: the arc cosine of the dot product, in degrees (inferred from its name).
+float AngleBetweenUnitDegrees(const Vec3 &a, const Vec3 &b)
+{
+    return std::acos(std::clamp(Dot(a, b), -1.0F, 1.0F)) * (180.0F / 3.14159265358979F);
+}
+
+// Geometry::AngleToSphereEdgeDegrees 0x008220D0: the point of the ray (start to end) nearest the centre, the sphere's
+// surface point on the line from the centre through it, and the angle at the start between the ray and that point.
+float AngleToSphereEdgeDegrees(const Vec3 &start, const Vec3 &end, const Vec3 &centre, float radius)
+{
+    const Vec3 d = Minus(end, start);
+    const float u = Dot(Minus(centre, start), d) / Dot(d, d);
+    const Vec3 onRay = Plus(start, Times(d, u));
+    const Vec3 out = Unit(Minus(onRay, centre));
+    const Vec3 edge = Plus(centre, Times(out, radius));
+    return AngleBetweenUnitDegrees(Unit(Minus(edge, start)), Unit(d));
+}
+
+float EdgeAngleDegrees(const Solid &s, const Vec3 &start, const Vec3 &end, const Vec3 &hit)
+{
+    const auto &r = s.pose.rotation;
+    const Vec3 centre{s.pose.translation[0], s.pose.translation[1], s.pose.translation[2]};
+    // The pose's columns (DAO stores rows): the shape's local axes in the level.
+    const Vec3 axes[3] = {{r[0], r[3], r[6]}, {r[1], r[4], r[7]}, {r[2], r[5], r[8]}};
+    switch (s.kind)
+    {
+    case core::collision::Kind::Sphere:
+        return AngleToSphereEdgeDegrees(start, end, centre, s.radius);
+    case core::collision::Kind::Capsule: {
+        // The ray's point nearest the centre, put on the axis (local y) and clamped to the cylinder's length (slot 0xAC,
+        // inferred to be its height); the sphere test against that point with the radius (slot 0xA4).
+        const Vec3 d = Minus(end, start);
+        const float u = Dot(Minus(centre, start), d) / Dot(d, d);
+        const Vec3 onRay = Plus(start, Times(d, u));
+        const float t = std::clamp(Dot(axes[1], Minus(onRay, centre)), -s.height, s.height);
+        return AngleToSphereEdgeDegrees(start, end, Plus(centre, Times(axes[1], t)), s.radius);
+    }
+    case core::collision::Kind::Box: {
+        const Vec3 d = Minus(end, start);
+        const float u = Dot(Minus(centre, start), d) / Dot(d, d);
+        const Vec3 line = Plus(start, Times(d, u));
+        const Vec3 side = Unit(Minus(centre, line));
+        Vec3 corner[8];
+        float key[8];
+        for (int i = 0; i < 8; ++i)
+        {
+            Vec3 p = centre;
+            for (int k = 0; k < 3; ++k)
+                p = Plus(p, Times(axes[k], ((i >> k) & 1 ? -1.0F : 1.0F) * s.dimensions[k]));
+            corner[i] = p;
+            // The corner's reach along the (unnormalised) ray, signed by its side of the ray's line.
+            key[i] = Dot(side, Minus(p, line)) >= 0 ? Dot(d, Minus(p, start)) : -Dot(d, Minus(p, start));
+        }
+        float high = 0, low = 0;
+        int high_at = 0, low_at = 0;
+        for (int i = 0; i < 8; ++i)
+        {
+            if (key[i] > high)
+                high = key[i], high_at = i;
+            if (key[i] < low)
+                low = key[i], low_at = i;
+        }
+        // The exe takes the corner of the highest key when that is no more than the lowest's magnitude, else the lowest
+        // (0x00828400, as the decompile reads it: the smaller magnitude of the two).
+        const int pick = high <= -low ? high_at : low_at;
+        float angle = 45.0F;
+        const Vec3 toHit = Unit(Minus(hit, start));
+        for (int k = 0; k < 3; ++k)
+        {
+            const Vec3 e = Minus(corner[pick ^ (1 << k)], corner[pick]);
+            const float t = Dot(Minus(hit, corner[pick]), e) / Dot(e, e);
+            if (t < 0.0F || t > 1.0F)
+                continue;
+            const Vec3 q = Plus(corner[pick], Times(e, t));
+            angle = std::min(angle, AngleBetweenUnitDegrees(Unit(Minus(q, start)), toHit));
+        }
+        return angle;
+    }
+    default:
+        return 0.0F;
+    }
+}
+
 bool NearestHit(const dl_collision &c, const core::Point &from, const core::Point &dir, std::uint32_t mask, float least,
                 float most, dl_collision_hit &hit, bool *back = nullptr)
 {
     bool found = false;
     float best = most;
     auto keep = [&](const std::optional<paragon::physics::RayHit> &h, std::uint32_t bits, std::int32_t room,
-                    std::int32_t sound, std::int32_t prop) {
+                    std::int32_t sound, std::int32_t prop, const Solid *solid = nullptr) {
         if (!h || h->distance > best)
             return;
         best = h->distance;
@@ -633,6 +730,11 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
         hit.prop = prop;
         std::copy(h->point.begin(), h->point.end(), hit.point);
         std::copy(h->normal.begin(), h->normal.end(), hit.normal);
+        hit.edge_angle = 0;
+        if (solid)
+            hit.edge_angle = EdgeAngleDegrees(*solid, {from[0], from[1], from[2]},
+                                              {from[0] + dir[0] * most, from[1] + dir[1] * most, from[2] + dir[2] * most},
+                                              {h->point[0], h->point[1], h->point[2]});
         if (back)
             *back = h->back;
         found = true;
@@ -649,7 +751,7 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
             if (core::collision::Meets(bits(shape.bits0), mask))
                 keep(paragon::physics::Ray(from, dir, least, best, shape.kind, shape.dimensions, shape.radius,
                                            shape.height, shape.pose),
-                     bits(shape.bits0), shape.room, shape.sound, prop);
+                     bits(shape.bits0), shape.room, shape.sound, prop, &shape);
         }
     };
     cast(c.level, c.solids, *c.solidIndex, -1, 0);

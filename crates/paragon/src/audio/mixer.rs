@@ -8,8 +8,8 @@
 //! left and right gains), smoothing them over 15 ms, so a fade or a pan never clicks and rodio's
 //! spatial sink (which attenuates by inverse square, not by FMOD's rolloff or a project's envelope
 //! over distance) is not used. A mixer crate (kira) would add buses and effects; what the game
-//! needs of them (ducking is ducking.rs's, reverb is not here yet), and the voice's gain is
-//! the one place they will go.
+//! needs of them (ducking is ducking.rs's), and the voice's gain is the
+//! one place they will go.
 //!
 //! The state of every voice is in [`Mixer`], not in components, so a voice's owner (the music, an
 //! ambient sound) asks it by the id `play` gave: whether it still sounds, where it is. A voice's
@@ -20,6 +20,7 @@
 //! controlled creature and the camera, 0.17 of the way to the camera (sound_settings row 17).
 
 use crate::audio::audio_device::AddDeviceAudio;
+use crate::audio::occlusion::OcclusionState;
 use crate::audio::soundbank::{PcmData, SoundBank, Wave};
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
@@ -172,6 +173,9 @@ pub struct Spatial {
     /// The event's own curve of volume over distance (x the distance over `max`); FMOD's
     /// rolloff (1 within `min`, `min` over the distance beyond) where it has none.
     pub envelope: Option<FevEnvelope>,
+    /// Whether the occlusion test applies (the instance's +0xBD: a sound object's `Occludable`; set for every event but
+    /// the conversation and narration voices, which `Load` 0x005BAB98 clears).
+    pub occludable: bool,
 }
 
 /// What to play.
@@ -197,6 +201,9 @@ pub struct VoiceSpec {
     pub music: bool,
     /// The FMOD category of its event, lower case (`music`, `ambient`, `footsteps`), whose duck it takes.
     pub category: String,
+    /// The event's fade-out in seconds, which stopping it runs (`Event::stop(e, false)`); at least 34 ms (`Load`
+    /// 0x005BAB36 raises every event's to it, `sound_settings` row 5).
+    pub fade_out: f32,
 }
 
 impl VoiceSpec {
@@ -214,6 +221,7 @@ impl VoiceSpec {
             sync: None,
             music: false,
             category: String::new(),
+            fade_out: MIN_FADE_OUT,
         }
     }
 }
@@ -246,6 +254,7 @@ enum State {
 
 struct Entry {
     spec: VoiceSpec,
+    occlusion: OcclusionState,
     state: State,
     /// A fade asked for while it loaded.
     stop_after: Option<f32>,
@@ -261,7 +270,18 @@ pub struct Mixer {
     pub off: bool,
     /// The ducks on the categories now (ducking.rs), by lower-case name: the gain a category's voices are given.
     pub ducks: std::collections::HashMap<String, f32>,
+    /// The voices of the ambient VO categories counted at the end of the last frame (the manager's +0x58, recounted by
+    /// 0x005BD880 each frame), which the start of another is judged against ([`Mixer::refuses_ambient_vo`]).
+    pub ambient_vo: usize,
 }
+
+/// The least fade-out of any event (`sound_settings` row 5, "force minimum fadeout", hard-coded as 34 ms in `Load`).
+pub const MIN_FADE_OUT: f32 = 0.034;
+
+/// The categories whose voices `sound_settings` row 1 limits (the manager's recount; lower case).
+const AMBIENT_VO: [&str; 3] = ["voambient", "voambient_ss", "crambient_ss"];
+/// `sound_settings` row 1, "Max ambient Soundset VO playback" (its `Value`, 5; the manager's +0x34).
+pub const AMBIENT_VO_LIMIT: usize = 5;
 
 impl Mixer {
     pub fn new(bank: Arc<SoundBank>) -> Self {
@@ -272,6 +292,26 @@ impl Mixer {
             voices: BTreeMap::new(),
             off,
             ducks: Default::default(),
+            ambient_vo: 0,
+        }
+    }
+
+    /// Whether the event is refused at its start: a voice event (its path holds `/VO/`, `CContent_FMOD` slot +0xAC
+    /// 0x005C32D0) of the ambient VO categories while `others` (barks outside the mixer) and the voices counted last frame
+    /// have reached row 1's limit (the resolver, 0x005BA66C..0x005BA691; silently). The slot's global flag [0x00C32510]
+    /// is FMOD being up. INFERRED (#169): the count is of those categories alone, as the recount is said to be.
+    pub fn refuses_ambient_vo(&self, path: &str, category: &str, others: usize) -> bool {
+        path.contains("/VO/")
+            && AMBIENT_VO.iter().any(|c| c.eq_ignore_ascii_case(category))
+            && self.ambient_vo + others >= AMBIENT_VO_LIMIT
+    }
+
+    /// Every sounding spatial voice with its occlusion (occlusion.rs).
+    pub fn each_spatial(&mut self, mut f: impl FnMut(&Spatial, &mut OcclusionState)) {
+        for e in self.voices.values_mut() {
+            if let (State::Live(_), Some(s)) = (&e.state, &e.spec.spatial) {
+                f(s, &mut e.occlusion);
+            }
         }
     }
 
@@ -289,6 +329,7 @@ impl Mixer {
             id,
             Entry {
                 spec,
+                occlusion: OcclusionState::default(),
                 state: State::Loading(task),
                 stop_after: None,
             },
@@ -311,6 +352,14 @@ impl Mixer {
                 l.stopping = true;
             }
             State::Loading(_) => e.stop_after = Some(secs),
+        }
+    }
+
+    /// Stops the voice as the game stops an event: by its own fade-out (`Event::stop(e, false)`).
+    pub fn stop_event(&mut self, id: VoiceId) {
+        let fade = self.voices.get(&id).map(|e| e.spec.fade_out);
+        if let Some(fade) = fade {
+            self.fade_out(id, fade);
         }
     }
 
@@ -390,9 +439,13 @@ impl Plugin for MixerPlugin {
         app.add_device_audio::<Clip>()
             .init_resource::<Listener>()
             .insert_resource(Volumes::from_options(&crate::ui::options::Options::load()))
-            .add_systems(PostUpdate, (place_listener, drive).chain());
+            .add_systems(PostUpdate, (place_listener, drive.in_set(DriveSet)).chain());
     }
 }
+
+/// The system that sets every voice's gain for the frame, which the occlusion's pass runs before.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DriveSet;
 
 /// The categories the options' voice volume sets (ApplyVolumeOptions 0x005BC2F0; the table at 0x00BF9820 and the two named
 /// after it), in lower case as a voice's is. Any other that is not the music takes the effects' (the function names footsteps,
@@ -489,7 +542,7 @@ fn place_listener(
 
 /// Polls the loads, starts what has loaded, and sets every voice's gain for the frame.
 fn drive(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     listener: Res<Listener>,
     volumes: Res<Volumes>,
     mut mixer: ResMut<Mixer>,
@@ -598,8 +651,10 @@ fn drive(
         let (mut left, mut right) = (spec.gain * live.fade * category, spec.gain * live.fade * category);
         if let Some(s) = &spec.spatial {
             let (l, r, _) = spatial_gains(&listener, s);
-            left *= l;
-            right *= r;
+            // FMOD's dry gain under a direct occlusion (INFERRED, occlusion.rs).
+            let open = 1.0 - entry.occlusion.applied();
+            left *= l * open;
+            right *= r * open;
         }
         live.controls.set(left, right);
         let length = live.seconds - (live.start / 2f32.powf(spec.pitch)).min(live.seconds) + live.lead;
@@ -612,6 +667,12 @@ fn drive(
     for id in ended {
         mixer.voices.remove(&id);
     }
+    // The manager's recount of the ambient VO voices (0x005BD880), for the next frame's starts.
+    mixer.ambient_vo = mixer
+        .voices
+        .values()
+        .filter(|e| AMBIENT_VO.contains(&e.spec.category.as_str()))
+        .count();
 }
 
 #[cfg(test)]
@@ -688,6 +749,7 @@ mod tests {
             min: 1.0,
             max: 20.0,
             envelope: None,
+            occludable: true,
         };
         let (nl, nr, _) = spatial_gains(&l, &at(2.0));
         let (fl, fr, _) = spatial_gains(&l, &at(10.0));

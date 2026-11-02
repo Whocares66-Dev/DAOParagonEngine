@@ -224,6 +224,14 @@ pub fn start_event(
         debug!("sound: no event {path}");
         return Vec::new();
     };
+    // Ambient VO beyond sound_settings row 1's limit is not started (the resolver, 0x005BA66C).
+    if mixer.refuses_ambient_vo(path, &event.event().category, 0) {
+        debug!(
+            "sound: {what} {path} refused, {} ambient voices playing",
+            mixer.ambient_vo
+        );
+        return Vec::new();
+    }
     // FMOD_MODE: 0x10 is 3-D (else the event is heard as it is); 0x04000000 rolls it off along the
     // event's own curve out to its farthest distance, any other kind (log, linear) by the usual law
     // from the nearest, which fades but does not end (DAOLib dev/AUDIO.md, "VO is 3-D at its speaker").
@@ -252,12 +260,14 @@ pub fn start_event(
         let mut spec = VoiceSpec::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
         spec.category = event.event().category.to_ascii_lowercase();
+        spec.fade_out = (event.event().fade_out_ms as f32 / 1000.0).max(crate::audio::mixer::MIN_FADE_OUT);
         spec.looping = keep && part.repeat == crate::audio::soundbank::Repeat::Loop;
         spec.spatial = attenuated.then(|| Spatial {
             at,
             min: event.event().min_distance.max(1.0),
             max,
             envelope: part.distance_envelope().cloned(),
+            occludable: crate::audio::occlusion::occludable_category(&spec.category),
         });
         started.push(mixer.play(spec));
     }
@@ -610,7 +620,7 @@ fn projectile_sounds(
                 let at = found.map(|i| flights.0[i].to);
                 if let Some(i) = found {
                     for v in flights.0.remove(i).voices {
-                        mixer.fade_out(v, 0.05);
+                        mixer.stop_event(v);
                     }
                 }
                 if !hit {
@@ -639,7 +649,7 @@ fn projectile_sounds(
         let t = now - f.started;
         if t > f.seconds + FLIGHT_GRACE {
             for &v in &f.voices {
-                mixer.fade_out(v, 0.05);
+                mixer.stop_event(v);
             }
             return false;
         }

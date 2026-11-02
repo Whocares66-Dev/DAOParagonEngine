@@ -2025,6 +2025,9 @@ extern "C"
         int32_t room;   // the room id of the level's actor met (its record's EnvRoomID), -1 for none and placeables
         float normal[3]; // the unit normal of the triangle met, on its upper side
         int32_t sound;   // the level's actor met: its record's fourth word, a sound_geometry_mat_types row; 0 otherwise
+        // The ray report's edge angle in degrees (RaycastReportAll::onHit 0x00828400, record +0x30): for a sphere, box (at most 45)
+        // or capsule, how close the ray passes to the shape's edge seen from its start; 0 for a mesh.
+        float edge_angle;
     } dl_collision_hit;
 
     // -- A model's physics shapes (core's collision::ShapesOf over its .phy): what an effect's emitters are born on
