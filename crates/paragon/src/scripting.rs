@@ -123,7 +123,41 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
         }
         Err(e) => warn!("{}: {e}", file.display()),
     }
+    seed_achievements(&mut world, install);
     world
+}
+
+/// The Achievements table (m2da_base 268): `ID` is the row, `AchievementID` the name the profile keeps.
+const TABLE_ACHIEVEMENTS: i32 = 268;
+
+/// The achievements unlocked at the start, from the player's profile (`Settings\Profile.dap`, core's profile::Read, DAOLib #310
+/// and dev/SAVES.md "Achievements and the profile"), the one place the sets are filled from it: the names, which
+/// `HasAchievement` (gui.rs) and the by-name commands answer from, and the ids of the Achievements table whose
+/// `AchievementID` is among them, which `GetHasAchievementByID` (603, 0x00651CF0: a byte of the profile's record, false for
+/// anything it lacks) answers from. No profile leaves both empty, as the engine's is. Read only; a name unlocked in play
+/// stays in the world's sets and never reaches the file. Which account the engine asks for (`LoadProfile` 0x00481D30) was
+/// not read [I]: the one `lastUsed` names, else the first, as 0x00480440 falls back.
+fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
+    let Some(profile) = daolib_sys::Profile::read_player() else {
+        return;
+    };
+    let ui = &mut world.interface;
+    ui.achievement_names.extend(profile.unlocked.iter().cloned());
+    for id in install.worksheet_rows(TABLE_ACHIEVEMENTS).unwrap_or_default() {
+        let name = install.worksheet_cell(TABLE_ACHIEVEMENTS, id, "AchievementID").ok();
+        if name
+            .as_ref()
+            .and_then(daolib_sys::Cell::text)
+            .is_some_and(|n| !n.is_empty() && profile.unlocked.iter().any(|u| u == n))
+        {
+            ui.achievements.insert(id);
+        }
+    }
+    info!(
+        "profile: {} achievements unlocked ({} by id)",
+        ui.achievement_names.len(),
+        ui.achievements.len()
+    );
 }
 
 /// The graphics detail option into the script world (`GetGraphicsDetailLevel`, 0x00654CE0): the player's DragonAge.ini

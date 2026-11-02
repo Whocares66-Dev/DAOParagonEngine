@@ -13,6 +13,7 @@ mod geometry;
 pub use geometry::Geometry;
 mod video;
 pub use video::{Decoded, Video, VideoInfo};
+pub mod player_profile;
 pub mod profile;
 pub mod save;
 pub use collision::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit};
@@ -25,6 +26,7 @@ mod face;
 pub use face::{Face, FaceActor, FaceBone, FaceSet};
 mod gad;
 pub use gad::Gad;
+pub use player_profile::{Profile, ProfileAchievement};
 mod frame_effect;
 pub use frame_effect::{
     BindSubject, Event as FrameEffectEvent, Filter as FrameEffectFilter, FrameEffectFile,
@@ -156,6 +158,7 @@ pub mod ffi {
     pub type Grid = Opaque;
     pub type Clip = Opaque;
     pub type Gad = Opaque;
+    pub type Profile = Opaque;
     pub type Ffx = Opaque;
     pub type FaceSet = Opaque;
     pub type FaceActor = Opaque;
@@ -643,6 +646,20 @@ pub mod ffi {
 
         pub fn dl_gad_parse(data: *const u8, len: usize) -> *mut Gad;
         pub fn dl_gad_free(gad: *mut Gad);
+        pub fn dl_profile_parse(data: *const u8, len: usize) -> *mut Profile;
+        pub fn dl_profile_free(profile: *mut Profile);
+        pub fn dl_profile_has_account(profile: *const Profile) -> i32;
+        pub fn dl_profile_unlocked_count(profile: *const Profile) -> usize;
+        pub fn dl_profile_unlocked(profile: *const Profile, index: usize) -> *const c_char;
+        pub fn dl_profile_achievement_count(profile: *const Profile) -> usize;
+        pub fn dl_profile_achievement(
+            profile: *const Profile,
+            index: usize,
+            id: *mut i32,
+            is_new: *mut i32,
+            online: *mut i32,
+            count: *mut i32,
+        ) -> i32;
         pub fn dl_gad_length(gad: *const Gad) -> f32;
         pub fn dl_gad_has_gob_anim(gad: *const Gad) -> i32;
         pub fn dl_gad_travel(gad: *const Gad, xyz: *mut f32);

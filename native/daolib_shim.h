@@ -59,6 +59,7 @@ extern "C"
     typedef struct dl_grid dl_grid;
     typedef struct dl_clip dl_clip;
     typedef struct dl_gad dl_gad;
+    typedef struct dl_profile dl_profile;
     typedef struct dl_gff3 dl_gff3;
     typedef struct dl_area dl_area;
     typedef struct dl_character dl_character;
@@ -470,6 +471,21 @@ extern "C"
     // The gob at a time (seconds): 1 with its translation (x, y, z) or rotation (x, y, z, w), 0 where it has no keys.
     int dl_gad_position_at(const dl_gad *gad, float time, float *xyz);
     int dl_gad_orientation_at(const dl_gad *gad, float time, float *xyzw);
+
+    // -- The game's profile (Settings\Profile.dap, core's profile::Read, DAOLib #310, dev/SAVES.md "Achievements and the
+    // profile"): the account in use (the one `lastUsed` names, else the first: 0x00480440) and its achievements. Read only.
+
+    dl_profile *dl_profile_parse(const uint8_t *data, size_t len);
+    void dl_profile_free(dl_profile *profile);
+    // 1 with an account in the file, 0 without one (the lists below are then empty).
+    int dl_profile_has_account(const dl_profile *profile);
+    // The names the account's local achievement data holds with a count over 0 (the Achievements table's AchievementID).
+    size_t dl_profile_unlocked_count(const dl_profile *profile);
+    const char *dl_profile_unlocked(const dl_profile *profile, size_t index); // "" past the end
+    // The account's ACHV records: the ID column of the Achievements table, New, Online and Count.
+    size_t dl_profile_achievement_count(const dl_profile *profile);
+    int dl_profile_achievement(const dl_profile *profile, size_t index, int32_t *id, int *is_new, int *online,
+                               int32_t *count);
 
     // -- A face (FaceFX, core's facefx::, DAOLib #206): a line's animation set (.fxe) and an actor (.fxa: the
     // bones the face moves and the face graph). The engine plays a line's animation on the actor's bones.

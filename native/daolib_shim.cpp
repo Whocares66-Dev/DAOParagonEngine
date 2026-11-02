@@ -53,6 +53,7 @@
 #include "dao/core/Model.h"
 #include "dao/core/SubmissionProgram.h"
 #include "dao/core/Plot.h"
+#include "dao/core/Profile.h"
 #include "dao/core/Savegame.h"
 #include "dao/core/SaveMeta.h"
 #include "dao/core/Stage.h"
@@ -816,6 +817,12 @@ struct dl_gad
 {
     core::gad::Gad gad;
     core::gad::Summary summary;
+};
+
+struct dl_profile
+{
+    core::profile::Profile profile;
+    std::vector<std::string> unlocked; // the current account's, as UTF-8
 };
 
 struct dl_ffx
@@ -2994,6 +3001,67 @@ extern "C"
     void dl_gad_free(dl_gad *gad)
     {
         delete gad;
+    }
+
+    // -- The game's profile
+
+    dl_profile *dl_profile_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_profile * {
+            auto bytes = Copied(data, len);
+            auto read = core::profile::Read(bytes);
+            if (!read)
+            {
+                Fail("not a profile (PSAV)");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_profile>();
+            out->profile = std::move(*read);
+            if (const auto *account = out->profile.Current())
+                for (const auto &name : account->unlocked)
+                    out->unlocked.push_back(Utf8(name));
+            return out.release();
+        });
+    }
+
+    void dl_profile_free(dl_profile *profile)
+    {
+        delete profile;
+    }
+
+    int dl_profile_has_account(const dl_profile *profile)
+    {
+        return profile->profile.Current() != nullptr;
+    }
+
+    size_t dl_profile_unlocked_count(const dl_profile *profile)
+    {
+        return profile->unlocked.size();
+    }
+
+    const char *dl_profile_unlocked(const dl_profile *profile, size_t index)
+    {
+        return index < profile->unlocked.size() ? profile->unlocked[index].c_str() : "";
+    }
+
+    size_t dl_profile_achievement_count(const dl_profile *profile)
+    {
+        const auto *account = profile->profile.Current();
+        return account ? account->achievements.size() : 0;
+    }
+
+    int dl_profile_achievement(const dl_profile *profile, size_t index, int32_t *id, int *is_new, int *online,
+                               int32_t *count)
+    {
+        const auto *account = profile->profile.Current();
+        if (!account || index >= account->achievements.size())
+            return 0;
+        const auto &a = account->achievements[index];
+        *id = a.index;
+        *is_new = a.isNew;
+        *online = a.online;
+        *count = a.count;
+        return 1;
     }
 
     dl_ffx *dl_ffx_read(const char *text, size_t len, int cinematics_allowed)

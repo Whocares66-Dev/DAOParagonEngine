@@ -4657,8 +4657,8 @@ pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
 /// table (3, `cla_`) whose BaseClass is the creature's class (property 27, 0x0071B010), whose StartingAbility1 the
 /// creature lacks (0x0071BEC0) and whose Achievement is unlocked (0x0047A610, the OnlineFeatures list's +0x10C, filled
 /// from the profile and by `UnlockAchievement`; Paragon's is the script world's `achievement_names`). A base class's
-/// Achievement is empty, so it never counts. Not read: the profile's own unlocks (Profile.dap's LocalAchievementData), so
-/// a vanilla profile's earlier unlocks are not known here.
+/// Achievement is empty, so it never counts. The set is seeded from the
+/// player's profile at the world's start (scripting.rs `seed_achievements`).
 fn specialisation_open(w: &paragon_script::World, data: &crate::scripting::install_data::InstallData, id: u32) -> bool {
     use paragon_script::Data;
     const TABLE_CLASSES: i32 = 3;
