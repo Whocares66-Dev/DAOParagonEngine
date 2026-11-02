@@ -422,4 +422,32 @@ mod tests {
         assert_eq!(set.next, [Next::looping(pause, Some(1))]);
         assert!(!set.follow(650, pause, transition, loops, |_| None));
     }
+
+    /// The blend's curve (0x00A5F9C0 with `WeightTween::SetLinear` 0x00815130): the old clip's weight goes 1 to 0 and the new
+    /// node's, which starts at the 0 its entry has (`WeightTween::WeightTween` 0x008150f0; `PlayNode` leaves the weight), goes
+    /// 0 to 1, both linear over 1 / blend, so at blend 2.5 (0.4 s) they cross at 0.2 s and the new one has all of it at 0.4 s.
+    #[test]
+    fn a_blend_is_linear_both_ways_over_its_time() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, a, Duration::ZERO).repeat();
+        advance_weights(&mut set, &mut player, 0.0);
+        set.play(&mut player, b, Duration::from_millis(400)).repeat();
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            advance_weights(&mut set, &mut player, 0.1);
+            seen.push((
+                player.animation(a).unwrap().weight(),
+                player.animation(b).unwrap().weight(),
+            ));
+        }
+        for (i, (old, new)) in seen.iter().enumerate() {
+            let t = 0.25 * (i + 1) as f32;
+            assert!(
+                (old - (1.0 - t)).abs() < 1e-4 && (new - t).abs() < 1e-4,
+                "{i}: {old} {new}"
+            );
+        }
+        assert_eq!(seen[3].1, 1.0);
+    }
 }

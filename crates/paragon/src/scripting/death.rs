@@ -15,6 +15,7 @@ use super::abilities::Casting;
 use super::install_data::InstallData;
 use super::performer::{BLEND, Performer, TRANSITION_BLEND, load_row, row_loops, row_transition};
 use super::{ScriptObject, ScriptWorld, creature_clock};
+use crate::creature::anim::{StepRows, animation_step_length};
 use crate::creature::clipset::{ClipSet, Next};
 use bevy::prelude::*;
 
@@ -163,7 +164,34 @@ pub(super) fn die(
                     Some(c) => (row, Some(c)),
                     None => (DIE, clip_of(DIE)),
                 };
-                if let Some((node, seconds)) = clip {
+                // The death's time: AnimationStepLength of the row (0x006957A0, the sub-action's timer at 0x007AB1D4), its
+                // chain of lengths to the first loop. The clip events 0x1F and 0x20 (a sync death's) are not read here
+                // (inferred, #169): no killer's rows added.
+                let mut lengths = std::collections::HashMap::new();
+                let mut at = shown;
+                for _ in 0..6 {
+                    if let Some((_, seconds)) = clip_of(at) {
+                        lengths.insert(at, (seconds * 1000.0) as i32);
+                    }
+                    at = row_transition(&data, at);
+                    if at <= 0 {
+                        break;
+                    }
+                }
+                let step_seconds = animation_step_length(
+                    &StepRows {
+                        length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
+                        has_node: &|r| lengths.contains_key(&r),
+                        loops: &|r| row_loops(&data, r),
+                        transition_to: &|r| row_transition(&data, r),
+                        event_ms: &|_, _| None,
+                        killer: None,
+                    },
+                    shown,
+                ) as f32
+                    / 1000.0;
+                if let Some((node, _)) = clip {
+                    let seconds = step_seconds;
                     transitions.play_row(&mut player, shown, node, if sync { TRANSITION_BLEND } else { BLEND });
                     // The death's clip on to its TransitionTo and the first loop, the dead loop (3) where there is none.
                     // Not Done's own: a death row is State 1, which 0x00696C50 sends to FadeOutFinishedAnimation (0x006AA8F0,
