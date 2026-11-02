@@ -401,7 +401,7 @@ impl Default for Listener {
 
 /// A point of Bevy's space in the game's (the level's root is turned -90 degrees about X).
 pub fn to_game(p: Vec3) -> Vec3 {
-    Vec3::new(p.x, -p.z, p.y)
+    crate::coords::to_game(p)
 }
 
 /// The left and right gains of a voice heard from `at`, and its distance.

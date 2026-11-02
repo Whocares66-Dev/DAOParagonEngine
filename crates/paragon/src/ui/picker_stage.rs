@@ -27,7 +27,6 @@
 //!
 //! Inferred: the pan's sign (left is minus the camera's right) and its curve (linear; the engine's "curve 3" was not read).
 
-use crate::render::render_path::PathCamera;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelRoot};
@@ -55,8 +54,6 @@ pub(crate) struct PickerClone(pub u32);
 pub(crate) struct PickerStage {
     /// The stage's clones are made.
     made: bool,
-    /// The camera and field of view found, given back at the leave.
-    saved: Option<(Transform, f32)>,
     /// The hero's clone: position and facing (the game's frame).
     hero: Option<(Vec3, Vec3)>,
     /// The pan: along the camera's right, now and wanted; seconds since it began.
@@ -74,13 +71,7 @@ impl Plugin for PickerStagePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PickerStage>()
             .add_systems(Update, (clones, reveal, animate, poses, lighting).chain())
-            .add_systems(
-                PostUpdate,
-                camera
-                    .after(crate::camera::explore::place)
-                    .after(crate::conversation::line_camera::dialogue_view)
-                    .before(TransformSystems::Propagate),
-            );
+            .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write));
     }
 }
 
@@ -644,35 +635,21 @@ fn lighting(
     }
 }
 
-/// The camera over the stage while the picker is up, given back at its leave.
+/// The camera over the stage while the picker is up (its pose; the rig gives back what it found at the leave, camera/rig.rs).
 fn camera(
     time: Res<Time<Real>>,
     mut stage: ResMut<PickerStage>,
     tree: Res<SharedTree>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<PathCamera>>,
+    rig: Res<crate::camera::CameraRig>,
+    mut pose: ResMut<crate::camera::CameraPose>,
 ) {
-    let up = tree.0.lock().unwrap().picker.is_some();
-    if !up {
-        if let Some((at, fov)) = stage.saved.take() {
-            for (mut camera, mut projection) in &mut cameras {
-                *camera = at;
-                if let Projection::Perspective(p) = projection.as_mut() {
-                    p.fov = fov;
-                }
-            }
-        }
+    if *rig != crate::camera::CameraRig::Picker {
         return;
     }
     let Some((p, f)) = stage.hero.filter(|_| stage.made) else {
         return;
     };
-    if stage.saved.is_none()
-        && let Some((camera, projection)) = cameras.iter().next()
-        && let Projection::Perspective(persp) = projection
-    {
-        stage.saved = Some((*camera, persp.fov));
-    }
     // PanCameraLeft and PanCameraRight, the movie's messages, queued by gui_party.rs.
     let pans: Vec<f32> = std::mem::take(&mut tree.0.lock().unwrap().picker.as_mut().unwrap().pans);
     for by in pans {
@@ -694,11 +671,8 @@ fn camera(
     let right = Vec3::new(look.y, -look.x, 0.0).normalize_or_zero();
     let eye = eye + right * stage.pan + OFFSET;
     let target = target + right * stage.pan + OFFSET;
-    let bevy = |v: Vec3| Vec3::new(v.x, v.z, -v.y);
-    for (mut at, mut projection) in &mut cameras {
-        *at = Transform::from_translation(bevy(eye)).looking_at(bevy(target), Vec3::Y);
-        if let Projection::Perspective(p) = projection.as_mut() {
-            p.fov = FOV.to_radians();
-        }
-    }
+    pose.set(
+        Transform::from_translation(crate::coords::to_bevy(eye)).looking_at(crate::coords::to_bevy(target), Vec3::Y),
+        FOV.to_radians(),
+    );
 }

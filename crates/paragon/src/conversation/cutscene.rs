@@ -181,9 +181,7 @@ impl Plugin for CutscenePlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    drive_camera
-                        .after(crate::camera::explore::place)
-                        .before(TransformSystems::Propagate),
+                    drive_camera.in_set(crate::camera::CameraSystems::Write),
                     drive_frame_effects,
                 ),
             );
@@ -259,7 +257,7 @@ pub struct Playing {
     henchman: Option<usize>,
     /// The camera as of t: where, turned how (the game's frame), and its field of view in degrees
     /// as the cut gives it.
-    camera: Option<(Vec3, Quat, f32)>,
+    pub(crate) camera: Option<(Vec3, Quat, f32)>,
     /// The AFBE actions live at t, their parameters sampled (0x007D4500): every one its own instance of its effect.
     frame_effects: Vec<crate::render::frame::CutEffect>,
     /// The line whose subtitle shows (a string reference).
@@ -2725,39 +2723,31 @@ fn show_subtitle(
 /// The cut's camera on the scene's: the game's frame turned to Bevy's (a camera looking along its
 /// +y with +z up, Bevy's along -z with +y up), unsmoothed; its field of view the cut's over the
 /// screen's aspect, as the vertical one. The camera and field of view it found are given back at
-/// once after (0x00692450, DAOLib dev/CAMERA.md).
+/// once after (0x00692450, DAOLib dev/CAMERA.md; the camera rig keeps what it found, camera/rig.rs). It writes the
+/// camera's pose when the cut's rig holds the camera.
 fn drive_camera(
     cutscenes: Res<Cutscenes>,
     windows: Query<&Window, With<PrimaryWindow>>,
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
-    mut before: Local<Option<(Transform, f32)>>,
+    rig: Res<crate::camera::CameraRig>,
+    mut pose: ResMut<crate::camera::CameraPose>,
 ) {
     let Some((eye, turn, fov)) = cutscenes.playing.as_ref().and_then(|p| p.camera) else {
-        if let Some((at, fov)) = before.take() {
-            for (mut camera, mut projection) in &mut cameras {
-                *camera = at;
-                if let Projection::Perspective(p) = projection.as_mut() {
-                    p.fov = fov;
-                }
-            }
-        }
         return;
     };
+    if *rig != crate::camera::CameraRig::Cut {
+        return;
+    }
     let aspect = windows
         .single()
         .map(|w| w.width() / w.height().max(1.0))
         .unwrap_or(16.0 / 9.0);
-    let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);
-    let forward = bevy(turn * Vec3::Y);
-    let up = bevy(turn * Vec3::Z);
-    for (mut camera, mut projection) in &mut cameras {
-        if let Projection::Perspective(p) = projection.as_mut() {
-            before.get_or_insert((*camera, p.fov));
-            p.fov = (fov / pillarbox.aspect(aspect)).to_radians();
-        }
-        *camera = Transform::from_translation(bevy(eye)).looking_to(forward, up);
-    }
+    let forward = crate::coords::to_bevy(turn * Vec3::Y);
+    let up = crate::coords::to_bevy(turn * Vec3::Z);
+    pose.set(
+        Transform::from_translation(crate::coords::to_bevy(eye)).looking_to(forward, up),
+        (fov / pillarbox.aspect(aspect)).to_radians(),
+    );
 }
 
 /// The frame effects a cut or a conversation runs: a cut's AFBE actions while it plays, a line cut included; the dialogue's

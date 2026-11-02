@@ -116,7 +116,9 @@ pub fn camera_latch(latch: &mut bool, turning: bool, past: bool, moving: bool) -
 /// KeyBindings.ini can. The latch (0x00763CD0, +0x3E) is set while the act button is down without 25 and the mouse's x
 /// (input 11) has moved this frame, or while A or D is down; once neither holds, it is cleared, and past 90 degrees the
 /// creature turns if it stands with no command. While it is moving (+0xB20 not 0) the latch stays, to ask again.
-/// Inferred (#169): the run's start and stop clips.
+/// Inferred (#169): the run's start and stop clips, and the drive itself: `ApplySteering` ends in `CCCreature::SteerDrive`
+/// to sub-action 16 (0x007A8C20), which is not read; the one-metre waypoint ahead every frame, which stops dead at a cell
+/// that cannot be walked, stands in for it, and is where the keys' and the mouse's feel at walls may differ from vanilla's.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn drive_leader(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -143,7 +145,7 @@ pub(crate) fn drive_leader(
     // The camera's yaw as the steering last took it (+0x30).
     mut steering_yaw: Local<f32>,
 ) {
-    if !game.on || dialogue.is_playing() {
+    if !game.is_on() || dialogue.is_playing() {
         return;
     }
     let (Some(grid), Ok((at, mut walker, object))) = (grid, walkers.single_mut()) else {
@@ -151,11 +153,14 @@ pub(crate) fn drive_leader(
     };
     let free_look = inputs.down(NumberedInput::FreeLookMode);
     if !free_look {
-        *steering_yaw = game.yaw;
+        *steering_yaw = game.yaw();
     }
-    let forward = -Vec2::new(steering_yaw.cos(), steering_yaw.sin());
-    let right = Vec2::new(forward.y, -forward.x);
-    let look = mouse.pressed(buttons.act);
+    let (forward, right) = (
+        crate::camera::flat_forward(*steering_yaw),
+        crate::camera::flat_right(*steering_yaw),
+    );
+    // The act button is the camera's CameraControlMode (input 14), which the explore and combat modes' groups allow alone.
+    let look = world.0.interface.game_mode.is_explore_or_combat() && mouse.pressed(buttons.act);
     let down = |input| inputs.down(input);
     let driving = [
         down(NumberedInput::MoveCharacterForward) || down(NumberedInput::LookAndRunForward),
@@ -173,7 +178,7 @@ pub(crate) fn drive_leader(
     let way = right * direction.x + forward * direction.y;
     // The camera's way and the player's turning of it (0x00763CD0): when that ends with the leader standing, past 90 degrees
     // from the camera's way, the leader turns to it.
-    let camera = to_angle(-Vec2::new(game.yaw.cos(), game.yaw.sin()));
+    let camera = to_angle(crate::camera::flat_forward(game.yaw()));
     let turning = (look && !free_look && motion.delta.x.round() != 0.0)
         || down(NumberedInput::MoveCameraLeft)
         || down(NumberedInput::MoveCameraRight);

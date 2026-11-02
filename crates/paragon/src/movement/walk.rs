@@ -187,7 +187,7 @@ pub struct Route {
 }
 
 fn bevy_space(p: Vec3) -> Vec3 {
-    Vec3::new(p.x, p.z, -p.y)
+    crate::coords::to_bevy(p)
 }
 
 pub fn read_grid(
@@ -315,7 +315,7 @@ pub(crate) fn ground_along(grid: &WalkGrid, ray: Ray3d) -> Option<(Vec2, f32)> {
     for i in 0..4000 {
         let along = i as f32 * step;
         let p = ray.origin + *ray.direction * along;
-        let game = Vec3::new(p.x, -p.z, p.y);
+        let game = crate::coords::to_game(p);
         let (row, column) = grid.cell_of(game.truncate());
         let above = game.z > grid.height(row, column);
         if previous_above && !above && grid.walkable(row, column) {

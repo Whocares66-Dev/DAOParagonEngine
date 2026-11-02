@@ -425,7 +425,7 @@ impl PickPoint<'_, '_> {
                 let grid = self.grid.as_ref()?;
                 let (_, along) = crate::movement::walk::ground_along(&grid.0, ray)?;
                 let p = ray.origin + *ray.direction * along;
-                Some(Vec3::new(p.x, -p.z, p.y))
+                Some(crate::coords::to_game(p))
             }
             UnderCursor::Nothing => None,
         }

@@ -12,9 +12,10 @@ use super::orbit::{MICKEY, ORBIT_RATE_MAX, PITCH_MAX, PITCH_MIN, TILT_KEY_RATE, 
 use super::tactical::{PAN_SPEED, View, Watched, edge_pan, ground_under, party_height, tactical_step};
 use super::zoom::{ZOOM_KEY_RATE, ZOOM_STEP, ease_zoom, pending_zoom, view_switch};
 use super::{
-    CLOSE_FROM, CLOSE_RADIUS, FAR_RADIUS, FOV_CLOSE, FOV_TACTICAL, GameCamera, RESET_PITCH, TACTICAL_HEIGHT,
-    TACTICAL_PITCH, axis, bone_under,
+    CLOSE_RADIUS, CameraPose, CameraReset, CameraTarget, FAR_RADIUS, FOV_CLOSE, FOV_TACTICAL, GameCamera, RESET_PITCH,
+    TACTICAL_HEIGHT, TACTICAL_PITCH, axis, bone_under, flat_forward, flat_right, orbit_direction,
 };
+use crate::coords::to_bevy;
 use crate::input::{KeyMessage, NumberedInput};
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::AccumulatedMouseMotion;
@@ -35,29 +36,45 @@ pub(super) fn controls(
     inputs: Res<crate::input::Inputs>,
     mut zooms: MessageReader<crate::input::KeyMessage>,
     orbit: Res<crate::input::controls::Orbit>,
-    buttons: Res<crate::input::controls::MouseButtons>,
-    mouse_options: Res<crate::input::controls::MouseOptions>,
+    (buttons, mouse_options): (
+        Res<crate::input::controls::MouseButtons>,
+        Res<crate::input::controls::MouseOptions>,
+    ),
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    pointer: crate::input::controls::Pointer,
+    (windows, pointer): (Query<&Window, With<PrimaryWindow>>, crate::input::controls::Pointer),
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     motion: Res<AccumulatedMouseMotion>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    world: Res<crate::scripting::ScriptWorld>,
     mut game: ResMut<GameCamera>,
-    mut free: Query<&mut FreeCameraState>,
+    (mut free, mut targets): (Query<&mut FreeCameraState>, MessageWriter<CameraTarget>),
+    mut talking: Local<bool>,
 ) {
-    if keys.just_pressed(KeyCode::KeyF) {
-        game.on = !game.on;
-        game.behind_of = None;
+    // F between the game's camera and the free one is the level viewer's: a debug switch, so a name typed in a field does not
+    // take it.
+    if debug_camera() && keys.just_pressed(KeyCode::KeyF) {
+        let on = !game.is_on();
+        game.set_on(on);
+        if on {
+            targets.write(CameraTarget::Entered);
+        }
     }
     for mut state in &mut free {
         if state.enabled == game.on {
             state.enabled = !game.on;
         }
     }
+    // After a conversation the zoom is snapped to the setting (CAMERA.md "After a conversation", `GameModeDialog::Leave`).
+    if std::mem::replace(&mut *talking, dialogue.is_playing()) && !*talking {
+        game.zoom = game.setting;
+        game.zoom_speed = 0.0;
+    }
+    // The camera's mouse inputs are allowed by the explore and combat modes' groups alone (CameraControlMode 14 and
+    // CameraPanMode 16, input/tables.rs; the buttons themselves are read raw, for the swap of the buttons).
+    let mode_allows = world.0.interface.game_mode.is_explore_or_combat();
     // The orbit: the act button held and latched (controls.rs); the window's cursor is hidden and held only for it
     // (ReadInput calls PlatformWin32's slot 13 in the act button's branch alone, 0x007EDFFB).
-    let look = mouse.pressed(buttons.act);
+    let look = mode_allows && mouse.pressed(buttons.act);
     let held = orbit.latched && look && game.on;
     hold_cursor(&mut game, held, &mut cursor);
     if !game.on {
@@ -65,9 +82,9 @@ pub(super) fn controls(
     }
     let dt = time.delta_secs().max(1e-4);
     // The explore update's order (0x007714B0): the view's switch (0x0076FBF0), then the base update's input and zoom.
-    let (zoom, goal, flag) = (game.zoom, game.zoom_goal, game.tactical_view);
+    let (zoom, goal, flag) = (game.zoom, game.setting, game.tactical_view);
     let (goal, flag, keep) = view_switch(zoom, goal, flag);
-    game.zoom_goal = goal;
+    game.setting = goal;
     game.tactical_view = flag;
     if keep && game.pitch_kept.is_none() {
         game.pitch_kept = Some(game.pitch);
@@ -95,16 +112,16 @@ pub(super) fn controls(
     );
     let notches = wheel + keys_zoom * mouse_options.zoom_sensitivity * dt * ZOOM_KEY_RATE;
     if let Some(pending) = game.zoom_pending {
-        let (setting, still) = pending_zoom(game.zoom_goal, pending, dt);
-        game.zoom_goal = setting;
+        let (setting, still) = pending_zoom(game.setting, pending, dt);
+        game.setting = setting;
         game.zoom_pending = still;
     } else if notches != 0.0 && !dialogue.is_playing() {
         let step = mouse_options.zoom_sensitivity * ZOOM_STEP;
-        game.zoom_goal = (game.zoom_goal + notches * step).clamp(-1.0, 1.0);
+        game.setting = (game.setting + notches * step).clamp(-1.0, 1.0);
     }
     let was = game.zoom;
     let (mut zoom, mut speed) = (game.zoom, game.zoom_speed);
-    ease_zoom(&mut zoom, &mut speed, game.zoom_goal, dt);
+    ease_zoom(&mut zoom, &mut speed, game.setting, dt);
     game.zoom = zoom;
     game.zoom_speed = speed;
     game.update_pitch(was);
@@ -141,7 +158,7 @@ pub(super) fn controls(
         rate_y -= TILT_KEY_RATE;
     }
     // The tilt is the close view's only.
-    if game.scene() < CLOSE_FROM {
+    if game.tactical() {
         rate_y = 0.0;
     }
     // The base update hands both on negated (0x007EEB70: the scene camera's +0x44 = -yaw, +0x48 = -tilt).
@@ -153,7 +170,7 @@ pub(super) fn controls(
     let tilted = lag(&mut speed, -rate_y, dt);
     game.pitch_speed = speed;
     game.pitch = (game.pitch + tilted).clamp(PITCH_MIN.to_radians(), PITCH_MAX.to_radians());
-    game.panning = false;
+    game.pan_wanted = None;
     // The tactical view's pan (`CameraControllerExplore::TacticalStep` 0x00771060 → `PlayerPan` 0x007703F0): only with the
     // setting all the way out (+0x48 <= +0x64), and never with the act button held. ReadInput's pan (0x007EDC60): the arrows (x -1 left, 1 right; y 1 up, -1 down); with none, the
     // screen's edge within ScreenEdgePanningPixels (DebugOptions, 1, 0x006F9140) where `ScreenEdgePanning` is on and the
@@ -161,12 +178,11 @@ pub(super) fn controls(
     // 20 m/s (0x00C0E020), the diagonal not normalised. With neither, the middle button held grabs the ground: the point
     // of the plane through the focus under the pixel it was pressed at follows the pointer (`PlayerPan`'s unprojections
     // onto that plane, its anchor +0xE0 and offset +0xF0).
-    if game.zoom_goal > -1.0 {
+    if game.setting > -1.0 {
         game.grab = None;
         return;
     }
-    let forward = -Vec2::new(game.yaw.cos(), game.yaw.sin());
-    let right = Vec2::new(forward.y, -forward.x);
+    let (forward, right) = (flat_forward(game.yaw), flat_right(game.yaw));
     let mut way = Vec2::new(
         axis(
             &inputs,
@@ -179,9 +195,10 @@ pub(super) fn controls(
             NumberedInput::ControlCameraDown,
         ),
     );
-    let middle = mouse.pressed(MouseButton::Middle);
+    let middle = mode_allows && mouse.pressed(MouseButton::Middle);
     let at = pointer.position();
     if way == Vec2::ZERO
+        && mode_allows
         && mouse_options.edge_panning
         && !middle
         && let (Some(at), Ok(window)) = (at, windows.single())
@@ -192,10 +209,12 @@ pub(super) fn controls(
         game.grab = None;
         return;
     }
-    game.panning = way != Vec2::ZERO || middle;
+    if way != Vec2::ZERO || middle {
+        game.pan_wanted = Some(game.pan);
+    }
     if way != Vec2::ZERO {
         game.grab = None;
-        game.pan += (right * way.x + forward * way.y) * PAN_SPEED * dt;
+        game.pan_wanted = Some(game.pan + (right * way.x + forward * way.y) * PAN_SPEED * dt);
         return;
     }
     if !(middle && orbit.latched) {
@@ -214,11 +233,18 @@ pub(super) fn controls(
         ground_under(camera, eye, anchor, focus.z),
         ground_under(camera, eye, at, focus.z),
     ) {
-        game.pan = from + (a - b);
+        game.pan_wanted = Some(from + (a - b));
     }
 }
 
-/// The camera about its pivot over the walked creature, from its own transform this frame.
+/// F switches the game's camera and the free one only where `PARAGON_DEBUG_CAMERA` is set.
+fn debug_camera() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("PARAGON_DEBUG_CAMERA").is_some())
+}
+
+/// The camera about its pivot over the walked creature, from its own transform this frame: the pose it works out goes to
+/// [`CameraPose`], which the active rig shows or covers.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn place(
     time: Res<Time<Real>>,
@@ -239,13 +265,20 @@ pub(crate) fn place(
             Without<crate::render::render_path::PathCamera>,
         ),
     >,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
+    mut pose: ResMut<CameraPose>,
     windows: Query<&Window, With<PrimaryWindow>>,
     children: Query<&Children>,
     bones: Query<(&Name, &GlobalTransform)>,
+    mut targets: MessageReader<CameraTarget>,
+    mut resets: MessageWriter<CameraReset>,
+    mut waiting: Local<Vec<CameraTarget>>,
     mut follows: Local<HashMap<i32, bool>>,
+    mut heights: Local<HashMap<(i32, i32), f32>>,
 ) {
+    // What happened to the target waits for a creature to be followed; with the game's camera off, it does not matter.
+    waiting.extend(targets.read().copied());
     if !game.on {
+        waiting.clear();
         return;
     }
     let Ok((walker, at, object, tree, performer)) = walkers.single() else {
@@ -253,30 +286,6 @@ pub(crate) fn place(
     };
     let feet = at.translation.z;
     let live = at.translation;
-    // #34: control switched (0x00637220's FocusCameraOnObject, SetTarget; `OnTargetChanged` 0x007709B0), the view not
-    // reset behind the new creature. In the tactical view the pan becomes the focus less the new creature's place, so
-    // the view stays where it was; in the close view, within 15 m the pivot eases from the old creature over
-    // max(0.3, 0.6 (1 - d / 15)) s (`BeginFocusEase` 0x007707D0), beyond it cuts.
-    if let Some(from) = game.switched_from.take() {
-        game.behind_of = Some(walker);
-        if game.tactical()
-            && let Some(focus) = game.focus
-        {
-            game.pan = (focus - at.translation).truncate();
-            game.pan_kept = game.pan;
-            game.easing = None;
-        } else {
-            // With an ease running it starts from the eased place (+0x160), not the old creature (0x007707D0).
-            let from = game.eased_at.filter(|_| game.easing.is_some()).unwrap_or(from);
-            let d = from.distance(at.translation);
-            game.easing = (d < 15.0).then(|| (from, 0.0, (0.6 * (1.0 - d / 15.0)).max(0.3)));
-        }
-    }
-    if game.snap > 0 {
-        game.snap -= 1;
-        game.easing = None;
-        game.clear_pan();
-    }
     // Its height (0x007EEA70): CCCreature::GetHeight 0x006A1A30 asked whether it is on the follow list (the controller's
     // list +0x34, SetObjectFollowed 0x007EED00). Off it, its appearance's; on it, or with no appearance, its `head` bone's
     // height over its model, 1.75 with none. The list is a creature under an effect whose row has CameraFollow (ApplyEffect
@@ -297,33 +306,61 @@ pub(crate) fn place(
             })
         });
     let tall = match o.filter(|o| o.appearance > 0) {
-        Some(o) if !followed => crate::world::level::appearance_height(
-            &install.0,
-            tree.map_or(o.appearance, |t| t.appearance),
-            tree.map_or(0, |t| t.gender),
-        ),
+        Some(o) if !followed => {
+            let (appearance, gender) = tree.map_or((o.appearance, 0), |t| (t.appearance, t.gender));
+            *heights
+                .entry((appearance, gender))
+                .or_insert_with(|| crate::world::level::appearance_height(&install.0, appearance, gender))
+        }
         _ => bone_under(walker, "head", &children, &bones).map_or(1.75, |head| head.z - feet),
     };
-    // Reset behind the creature when it is new (an area entered): the yaw behind its facing, the
-    // pitch lerp(45, 85, s), no pan; the zoom kept.
-    if game.behind_of != Some(walker) {
-        let facing = at.rotation.to_euler(EulerRot::ZYX).0;
-        let forward = Vec2::new(-facing.sin(), facing.cos());
-        game.yaw = (-forward.y).atan2(-forward.x);
-        let s = game.scene();
-        game.pitch = (TACTICAL_PITCH + (RESET_PITCH - TACTICAL_PITCH) * s).to_radians();
-        game.clear_pan();
-        game.target_was = None;
-        game.focus = None;
-        game.height = tall;
-        game.behind_of = Some(walker);
-        // The pull-in cleared (0x006C2350).
-        game.pull = 0.0;
-        game.release = 0.0;
-        game.placed = None;
-        game.reset = true;
-        // The explore reset passes a step of 65505 s to the party's height (0x00770FF0, 0x00B07ECC): it snaps.
-        game.party_z = None;
+    for target in waiting.drain(..) {
+        match target {
+            // #34: control switched (0x00637220's FocusCameraOnObject, SetTarget; `OnTargetChanged` 0x007709B0), the view not
+            // reset behind the new creature. In the tactical view the pan becomes the focus less the new creature's place, so
+            // the view stays where it was; in the close view, within 15 m the pivot eases from the old creature over
+            // max(0.3, 0.6 (1 - d / 15)) s (`BeginFocusEase` 0x007707D0), beyond it cuts.
+            CameraTarget::Switched { from } => {
+                if game.tactical()
+                    && let Some(focus) = game.focus
+                {
+                    game.pan = (focus - live).truncate();
+                    game.easing = None;
+                } else {
+                    // With an ease running it starts from the eased place (+0x160), not the old creature (0x007707D0).
+                    let from = game.eased_at.filter(|_| game.easing.is_some()).unwrap_or(from);
+                    let d = from.distance(live);
+                    game.easing = (d < 15.0).then(|| (from, 0.0, (0.6 * (1.0 - d / 15.0)).max(0.3)));
+                }
+            }
+            // `SnapToTarget` (0x0076FCE0): the focus at the creature at once, the pan zeroed (0x0076EC00).
+            CameraTarget::Snap => {
+                game.easing = None;
+                game.clear_pan();
+            }
+            // Reset behind the creature when it is new (an area entered): the yaw behind its facing, the pitch
+            // lerp(45, 85, s), no pan; the zoom kept.
+            CameraTarget::Entered => {
+                let facing = at.rotation.to_euler(EulerRot::ZYX).0;
+                let forward = Vec2::new(-facing.sin(), facing.cos());
+                game.yaw = (-forward.y).atan2(-forward.x);
+                let s = game.scene();
+                game.pitch = (TACTICAL_PITCH + (RESET_PITCH - TACTICAL_PITCH) * s).to_radians();
+                game.clear_pan();
+                game.target_was = None;
+                game.focus = None;
+                game.height = tall;
+                // The ease of a switch of control before it is let go too.
+                game.easing = None;
+                // The pull-in cleared (0x006C2350).
+                game.pull = 0.0;
+                game.release = 0.0;
+                game.placed = None;
+                // The explore reset passes a step of 65505 s to the party's height (0x00770FF0, 0x00B07ECC): it snaps.
+                game.party_z = None;
+                resets.write(CameraReset);
+            }
+        }
     }
     let dt = time.delta_secs();
     let d = tall - game.height;
@@ -341,17 +378,16 @@ pub(crate) fn place(
     let party = paragon_script::members_in_order(&world.0);
     let selected = paragon_script::selection(&world.0);
     let controlled = paragon_script::controlled(&world.0);
-    let members: Vec<Vec3> = party
+    // The party in order, each with whether it is selected (party +0x234, +0x184).
+    let members: Vec<(Vec3, bool)> = party
         .iter()
-        .filter_map(|&m| world.0.get(m))
-        .map(|o| Vec3::from(o.position))
+        .filter_map(|&m| Some((Vec3::from(world.0.get(m)?.position), selected.contains(&m))))
         .collect();
-    let watched = Watched {
-        members: party
-            .iter()
-            .filter_map(|&m| Some((Vec3::from(world.0.get(m)?.position), selected.contains(&m))))
-            .collect(),
-        hostile_targets: party
+    // The hostile targets are only the tactical view's (`TacticalStep` returns before them otherwise).
+    let hostile_targets = if game.setting > -1.0 {
+        Vec::new()
+    } else {
+        party
             .iter()
             .filter_map(|&m| world.0.get(m)?.creature.attack_target)
             .collect::<bevy::platform::collections::HashSet<_>>()
@@ -359,10 +395,14 @@ pub(crate) fn place(
             .filter(|&t| paragon_script::hostile_to(&world.0, controlled, t))
             .filter_map(|t| world.0.get(t).filter(|o| o.active))
             .map(|o| Vec3::from(o.position))
-            .collect(),
+            .collect()
+    };
+    let watched = Watched {
+        members,
+        hostile_targets,
     };
     // The party's height (0x00770030, each frame): toward the highest member's less the margin, never under the mean.
-    if let Some(goal) = party_height(&members) {
+    if let Some(goal) = party_height(&watched.members) {
         let z = game.party_z.unwrap_or(goal);
         let gap = goal - z;
         game.party_z = Some(z + gap.signum() * (gap.abs() / PARTY_EASE * dt).min(gap.abs()));
@@ -380,32 +420,17 @@ pub(crate) fn place(
         focus_z,
     };
     tactical_step(&mut game, &view, &watched, dt);
-    // `StepFocusEase` (0x00771250's call, `VectorEase::Update` 0x0076F7F0): from where the ease began to the creature as it
-    // stands, by `SineEaseVector` (0x0076EE60); while it runs that is the focus, with no pan or party's height.
-    let eased = game.easing.map(|(from, done, length)| {
-        let done = done + dt;
-        let s = (done / length).min(1.0);
-        let curve = (1.0 + (std::f32::consts::PI * s - std::f32::consts::FRAC_PI_2).sin()) * 0.5;
-        game.easing = (s < 1.0).then_some((from, done, length));
-        from.lerp(live, curve)
-    });
-    game.eased_at = eased;
-    let focus = eased
-        .filter(|_| game.easing.is_some())
+    // While the focus's ease runs that is the focus, with no pan or party's height.
+    let focus = game
+        .step_ease(live, dt)
         .unwrap_or((live.truncate() + game.pan).extend(focus_z));
     game.focus = Some(focus);
     game.target_was = Some(live.truncate());
     let pivot = focus + Vec3::Z * height;
-    let raw = pivot + radius * Vec3::new(pitch.sin() * game.yaw.cos(), pitch.sin() * game.yaw.sin(), pitch.cos());
+    let raw = pivot + radius * orbit_direction(game.yaw, pitch);
     let eye = game.pull_in(ground.as_deref(), raw, pivot, dt);
-    // Bevy's (x, y, z) is the game's (x, z, -y).
-    let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);
-    for (mut camera, mut projection) in &mut cameras {
-        *camera = Transform::from_translation(bevy(eye)).looking_at(bevy(pivot), Vec3::Y);
-        if let Projection::Perspective(p) = projection.as_mut()
-            && (p.fov - fov).abs() > 1e-4
-        {
-            p.fov = fov;
-        }
-    }
+    pose.set_explore(
+        Transform::from_translation(to_bevy(eye)).looking_at(to_bevy(pivot), Vec3::Y),
+        fov,
+    );
 }

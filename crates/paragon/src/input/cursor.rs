@@ -280,7 +280,7 @@ fn choose(
     // Explore and combat choose the cursor by what is under it (0x0070F600, `GameModeCombat` inheriting it).
     let name = if !w.interface.game_mode.is_explore_or_combat() {
         STANDARD.to_owned()
-    } else if mouse.pressed(MouseButton::Middle) && camera.as_ref().is_some_and(|c| c.on && c.tactical()) {
+    } else if mouse.pressed(MouseButton::Middle) && camera.as_ref().is_some_and(|c| c.is_on() && c.tactical()) {
         if camera.as_ref().is_some_and(|c| c.grabbing()) {
             "panning".to_owned()
         } else {

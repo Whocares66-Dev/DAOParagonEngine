@@ -159,7 +159,8 @@ impl RoofFade {
 pub(super) fn fade_roofs(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    mut game: ResMut<crate::camera::GameCamera>,
+    game: Res<crate::camera::GameCamera>,
+    mut resets: MessageReader<crate::camera::CameraReset>,
     cutoff: Res<Cutoff>,
     scene: Scene,
     mut fade: ResMut<RoofFade>,
@@ -168,7 +169,7 @@ pub(super) fn fade_roofs(
     added: Query<(), Added<CutAway>>,
     mut assets: FadeAssets,
 ) {
-    let reset = std::mem::take(&mut game.reset);
+    let reset = resets.read().count() > 0;
     match game.eye_and_focus() {
         Some((eye, focus)) => {
             // 0x0076F5A0: the fade started as the test's answer changes, at once on a reset.

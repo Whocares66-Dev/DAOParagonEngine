@@ -33,6 +33,7 @@
 //!   cursor over a portrait (gui.rs), where the act button's press is the interface's. The pick runs each frame
 //!   (`update_cursor`, [`UnderCursor`]), as the mode's update calls it.
 
+use crate::camera::projection::Segment;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
@@ -204,12 +205,15 @@ pub fn update_cursor(
         else {
             break 'pick UnderCursor::Nothing;
         };
-        let Ok(ray) = camera.viewport_to_world(eye, cursor) else {
+        let Some(cast) = crate::camera::projection::cursor_segment(camera, eye, cursor, scene.aspect.0) else {
+            break 'pick UnderCursor::Nothing;
+        };
+        let Some(ray) = cast.ray() else {
             break 'pick UnderCursor::Nothing;
         };
         let controlled = paragon_script::controlled(w);
         if let Some(collision) = scene.ground.as_deref() {
-            break 'pick match cursor_pick(w, &install.0, ray, controlled, collision, &scene, &creatures) {
+            break 'pick match cursor_pick(w, &install.0, cast, controlled, collision, &scene, &creatures) {
                 Picked::Object(target) => UnderCursor::Object(target),
                 // INFERRED (#169): CanMoveTo (0x0070C840) taken as the record's walkable byte alone, not read.
                 Picked::Ground { walkable, at } => UnderCursor::Ground {
@@ -224,7 +228,7 @@ pub fn update_cursor(
         // not beyond the ground. INFERRED (#169): the engine's ray meets the shapes (0x0070EAA0), which such a level has
         // none of; the boxes stand in.
         let ground_at = scene.ground_at(ray);
-        if let Some(target) = creature_under_ray(w, &install.0, ray, controlled, &scene, &creatures) {
+        if let Some(target) = creature_under_ray(w, &install.0, cast, controlled, &scene, &creatures) {
             break 'pick UnderCursor::Object(target);
         }
         let (children, boxes) = &meshes;
@@ -281,9 +285,12 @@ fn act_button(
     if mouse.just_pressed(buttons.act) {
         orbit.held = true;
     }
-    let look = mouse.pressed(buttons.act);
-    let pan = mouse.pressed(MouseButton::Middle);
-    let both = mouse.pressed(MouseButton::Left) && mouse.pressed(MouseButton::Right);
+    // The camera's buttons (CameraControlMode 14, CameraPanMode 16, LookAndRunForward 6) are allowed by the explore and
+    // combat modes' groups alone (input/tables.rs): in a conversation or over a screen they latch nothing.
+    let camera_mode = world.0.interface.game_mode.is_explore_or_combat();
+    let look = camera_mode && mouse.pressed(buttons.act);
+    let pan = camera_mode && mouse.pressed(MouseButton::Middle);
+    let both = camera_mode && mouse.pressed(MouseButton::Left) && mouse.pressed(MouseButton::Right);
     let was_latched = orbit.latched;
     if !look && !pan {
         orbit.latched = false;
@@ -303,7 +310,7 @@ fn act_button(
         }
     }
     if !mouse.just_released(buttons.act) {
-        if !look {
+        if !mouse.pressed(buttons.act) {
             orbit.held = false;
         }
         return;
@@ -372,9 +379,14 @@ fn pick_system(
     world: Res<ScriptWorld>,
 ) -> Result<(&'static str, Option<u32>, bool, Vec<String>), String> {
     let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active).ok_or("no camera")?;
-    let ray = match from {
-        PickFrom::Cursor(cursor) => camera.viewport_to_world(eye, cursor).map_err(|e| e.to_string())?,
-        PickFrom::Ray(ray) => ray,
+    let cast = match from {
+        PickFrom::Cursor(cursor) => crate::camera::projection::cursor_segment(camera, eye, cursor, scene.aspect.0)
+            .ok_or("the cursor is off the camera's viewport")?,
+        // A ray from the eye: the cast goes from the near plane to the far one along it.
+        PickFrom::Ray(ray) => Segment {
+            from: ray.origin + *ray.direction * crate::camera::projection::AREA_NEAR,
+            to: ray.origin + *ray.direction * crate::camera::projection::AREA_FAR,
+        },
     };
     let w = &world.0;
     let collision = scene.ground.as_deref().ok_or("the level has no collision scene")?;
@@ -382,7 +394,7 @@ fn pick_system(
     let picked = cursor_pick_traced(
         w,
         &install.0,
-        ray,
+        cast,
         paragon_script::controlled(w),
         collision,
         &scene,
@@ -405,6 +417,7 @@ pub struct PickScene<'w, 's> {
     rooms: Res<'w, crate::world::rooms::RoomVisibility>,
     cutoff: Option<Res<'w, crate::camera::cutoff::Cutoff>>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
+    pub(crate) aspect: Res<'w, crate::camera::projection::PixelAspect>,
     figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
     shapes: Query<'w, 's, &'static crate::creature::body_shapes::BodyShapes>,
     globals: Query<'w, 's, &'static GlobalTransform>,
@@ -479,17 +492,18 @@ impl PickScene<'_, '_> {
 pub fn creature_under_ray(
     w: &paragon_script::World,
     install: &daolib_sys::Index,
-    ray: Ray3d,
+    cast: Segment,
     except: u32,
     scene: &PickScene,
     creatures: &Creatures,
 ) -> Option<u32> {
+    let ray = cast.ray()?;
     let is_creature = |id: u32| {
         w.get(id)
             .is_some_and(|o| o.kind == paragon_script::ObjectType::Creature)
     };
     match scene.ground.as_deref() {
-        Some(ground) => match cursor_pick(w, install, ray, except, ground, scene, creatures) {
+        Some(ground) => match cursor_pick(w, install, cast, except, ground, scene, creatures) {
             Picked::Object(id) if is_creature(id) => Some(id),
             _ => None,
         },
@@ -499,7 +513,7 @@ pub fn creature_under_ray(
             |e| scene.body_capsules(e),
             ray,
             except,
-            scene.ground_at(ray),
+            scene.ground_at(ray).filter(|t| *t <= cast.length()),
             creatures.iter(),
         ),
     }
@@ -520,10 +534,6 @@ fn body_size(install: &daolib_sys::Index, c: &paragon_script::Object) -> (f32, f
     let height = number(if female { "Height_F" } else { "Height" }).unwrap_or(1.8);
     (radius, height)
 }
-
-/// The game's near plane, 0.15 m (Eluvian's `camera` projection), along the ray: where the cursor's ray begins. The
-/// distance along the pixel's own ray is a little more off the view's axis, which is not allowed for.
-const CURSOR_NEAR: f32 = 0.15;
 
 /// A creature's selection capsule (`CCCreature`'s "CoarseSelectionActor", made by 0x006A1730 and re-posed by 0x006A6FF0;
 /// DAOLib dev/GUI.md, "Creatures in the cursor's mask"): a kinematic capsule of radius PerSpace `ps` and cylinder
@@ -597,13 +607,13 @@ fn creature_hit<'a>(
 fn cursor_pick(
     w: &paragon_script::World,
     install: &daolib_sys::Index,
-    ray: Ray3d,
+    cast: Segment,
     controlled: u32,
     collision: &crate::movement::ground::Ground,
     scene: &PickScene,
     creatures: &Creatures,
 ) -> Picked {
-    cursor_pick_traced(w, install, ray, controlled, collision, scene, creatures, None)
+    cursor_pick_traced(w, install, cast, controlled, collision, scene, creatures, None)
 }
 
 /// [`cursor_pick`], each hit it walks (distance, kind, groups, owner) also written to `trace` when given: the remote
@@ -612,7 +622,7 @@ fn cursor_pick(
 fn cursor_pick_traced(
     w: &paragon_script::World,
     install: &daolib_sys::Index,
-    ray: Ray3d,
+    cast: Segment,
     controlled: u32,
     collision: &crate::movement::ground::Ground,
     scene: &PickScene,
@@ -620,10 +630,14 @@ fn cursor_pick_traced(
     trace: Option<&mut Vec<String>>,
 ) -> Picked {
     let game = |v: Vec3| [v.x, -v.z, v.y];
-    // The ray starts at the camera's near point (CastCursorRay's slot 0x44 unprojects the pixel to a near and a far
-    // point, and the cast goes from the near one): nothing nearer the camera than its near plane is met.
-    let ray = Ray3d::new(ray.origin + *ray.direction * CURSOR_NEAR, ray.direction);
-    let raw = collision.cursor_hits(game(ray.origin), game(*ray.direction));
+    // The cast is a segment from the camera's near point to its far one (CastCursorRay's slot 0x44 unprojects the pixel to
+    // both, `UnprojectScreenPoint` 0x00A262D0): nothing nearer the camera than its near plane or beyond the far one is met.
+    let Some(ray) = cast.ray() else {
+        return Picked::Nothing;
+    };
+    let reach = cast.length();
+    let mut raw = collision.cursor_hits(game(ray.origin), game(*ray.direction));
+    raw.retain(|(h, _)| h.distance <= reach);
     if let Some(trace) = trace {
         let tag = |id: u32| w.get(id).map_or_else(|| id.to_string(), |o| o.tag.clone());
         trace.extend(raw.iter().map(|(h, owner)| {
@@ -673,6 +687,7 @@ fn cursor_pick_traced(
             creatures.iter(),
         )
         .into_iter()
+        .filter(|(_, t)| *t <= reach)
         .map(|(id, t)| (t, Met::Object(id))),
     );
     hits.sort_by(|a, b| a.0.total_cmp(&b.0));

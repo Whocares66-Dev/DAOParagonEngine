@@ -318,12 +318,12 @@ fn change_area(world: &mut World) {
             paragon_script::update_all_ai_levels(&mut script.0);
         }
     }
-    // The camera behind and above where the party arrives (Bevy's (x, y, z) is the game's
-    // (x, z, -y)), looking the way the waypoint faces.
+    // The camera behind and above where the party arrives, looking the way the waypoint faces: the free camera's, which the
+    // camera rig (camera/rig.rs) leaves alone; the explore camera's pose covers it from the next frame.
     {
         let (at, turn) = start;
         let facing = turn * Vec3::Y;
-        let target = Vec3::new(at.x, at.z + 1.2, -at.y);
+        let target = crate::coords::to_bevy(at + Vec3::Z * 1.2);
         let behind = Vec3::new(-facing.x, 0.0, facing.y).normalize_or(Vec3::Z) * 5.0;
         let eye = target + behind + Vec3::Y * 2.0;
         let mut cameras = world

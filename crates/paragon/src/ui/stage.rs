@@ -25,7 +25,6 @@
 //! that a waypoint's +0x130 is its turn applied to +y (#169; checked against the picture: vanilla's figure faces the camera
 //! at first, and `Paperdoll.RotatePaperdollCamera -60` turns it 60 degrees to face the screen's right).
 
-use crate::render::render_path::PathCamera;
 use crate::scripting::ScriptWorld;
 use crate::scripting::performer::Performer;
 use crate::ui::gui::SharedTree;
@@ -149,7 +148,7 @@ impl Plugin for StagePlugin {
                 Update,
                 (end_intro, keep_figure, turn_figure, twitch_figure, tell_tree).chain(),
             )
-            .add_systems(PostUpdate, camera.before(TransformSystems::Propagate));
+            .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write));
     }
 }
 
@@ -339,7 +338,8 @@ fn camera(
     figures: Query<Entity, With<Paperdoll>>,
     children: Query<&Children>,
     named: Query<(&Name, &GlobalTransform)>,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<PathCamera>>,
+    rig: Res<crate::camera::CameraRig>,
+    mut pose: ResMut<crate::camera::CameraPose>,
 ) {
     if !open(&tree) {
         return;
@@ -395,12 +395,12 @@ fn camera(
         (Some(_), None) => wanted,
     };
     stage.placed = Some(now);
-    let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);
-    for (mut at, mut projection) in &mut cameras {
-        *at = Transform::from_translation(bevy(now)).looking_to(bevy(forward), Vec3::Y);
-        if let Projection::Perspective(p) = projection.as_mut() {
-            p.fov = FOV.to_radians();
-        }
+    if *rig == crate::camera::CameraRig::Creation {
+        pose.set(
+            Transform::from_translation(crate::coords::to_bevy(now))
+                .looking_to(crate::coords::to_bevy(forward), Vec3::Y),
+            FOV.to_radians(),
+        );
     }
 }
 

@@ -8,7 +8,7 @@
 //! (`update_pitch`), the pivot's height to 1.8 m, the field of view from 60 to 42.5 degrees. Tactical is 45 degrees fixed;
 //! close in the pitch is the player's, from 30 to 150 degrees, and coming back in it is lerp(45, 85, s).
 
-use super::{CLOSE_FROM, GameCamera, MANAGER_STEP, RESET_PITCH, SUBSTEP, TACTICAL_PITCH};
+use super::{CLOSE_FROM, CLOSE_VIEW_ZOOM, GameCamera, MANAGER_STEP, RESET_PITCH, SUBSTEP, TACTICAL_PITCH};
 use bevy::prelude::*;
 
 /// The wheel's step a notch over MouseZoomSensitivity (0x00C0E008), and the zoom keys' notches a second over it
@@ -25,12 +25,12 @@ impl GameCamera {
     /// `was` is the eased zoom as the controller saw it, before this frame's ease: the view flag and so the lock are from it,
     /// while the orbit blends after the ease, so the frame that crosses into the close view still blends, to 75 at s = 0.75.
     pub(super) fn update_pitch(&mut self, was: f32) {
-        if was >= 0.5 {
+        if was >= CLOSE_VIEW_ZOOM {
             return;
         }
         match self.pitch_kept.filter(|_| was > -1.0) {
             Some(kept) => {
-                let t = ((0.5 - was) / 1.5).clamp(0.0, 1.0);
+                let t = ((CLOSE_VIEW_ZOOM - was) / (CLOSE_VIEW_ZOOM + 1.0)).clamp(0.0, 1.0);
                 self.pitch = kept + (TACTICAL_PITCH.to_radians() - kept) * t;
             }
             None => {
@@ -59,12 +59,12 @@ pub(super) fn script_zoom(mut world: ResMut<crate::scripting::ScriptWorld>, mut 
 /// The flag is `zc < 0.5` (0x0076FC92). So a setting below 0.5 does nothing until the eased zoom has followed it down, and
 /// a notch back up before then keeps the close view.
 pub(super) fn view_switch(zc: f32, setting: f32, flag: bool) -> (f32, bool, bool) {
-    if zc >= 0.5 {
+    if zc >= CLOSE_VIEW_ZOOM {
         (setting, false, false)
-    } else if setting < 0.5 && !flag {
+    } else if setting < CLOSE_VIEW_ZOOM && !flag {
         (-1.0, true, true)
     } else if setting > -1.0 && flag {
-        (setting.max(0.5), true, false)
+        (setting.max(CLOSE_VIEW_ZOOM), true, false)
     } else {
         (setting, true, false)
     }

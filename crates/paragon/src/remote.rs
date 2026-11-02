@@ -118,11 +118,11 @@ fn float3(v: Option<&Value>) -> Option<[f32; 3]> {
 
 /// Bevy's place for a game's (x, y, z), and back.
 fn bevy_space(p: [f32; 3]) -> Vec3 {
-    Vec3::new(p[0], p[2], -p[1])
+    crate::coords::to_bevy(Vec3::from(p))
 }
 
 fn game_space(v: Vec3) -> [f32; 3] {
-    [v.x, -v.z, v.y]
+    crate::coords::to_game(v).to_array()
 }
 
 /// The object of a tag, in the world.
@@ -481,22 +481,16 @@ fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // With yaw, pitch (degrees) or zoom (the controller's setting, -1 tactical to 1 close, as Eluvian's camera zoom), the game's camera is set and
     // drives the camera; with a position and target, the camera is placed and the game's let go.
     if ["yaw", "pitch", "zoom"].iter().any(|k| param(&params, k).is_some()) {
-        let mut game = world.resource_mut::<crate::camera::GameCamera>();
-        game.on = true;
-        if let Some(yaw) = param(&params, "yaw").and_then(Value::as_f64) {
-            game.yaw = (yaw as f32).to_radians();
-        }
-        if let Some(pitch) = param(&params, "pitch").and_then(Value::as_f64) {
-            game.pitch = (pitch as f32).to_radians();
-        }
-        if let Some(zoom) = param(&params, "zoom").and_then(Value::as_f64) {
-            game.zoom = (zoom as f32).clamp(-1.0, 1.0);
-            game.zoom_goal = game.zoom;
-        }
+        let degrees = |k: &str| param(&params, k).and_then(Value::as_f64).map(|v| v as f32);
+        world.resource_mut::<crate::camera::GameCamera>().set_view(
+            degrees("yaw").map(f32::to_radians),
+            degrees("pitch").map(f32::to_radians),
+            degrees("zoom"),
+        );
         return Ok(json!({ "game": true }));
     }
     if param(&params, "position").is_some() {
-        world.resource_mut::<crate::camera::GameCamera>().on = false;
+        world.resource_mut::<crate::camera::GameCamera>().set_on(false);
     }
     let mut cameras = world.query_filtered::<
         (&mut Transform, &mut Projection, Option<&mut FreeCameraState>),

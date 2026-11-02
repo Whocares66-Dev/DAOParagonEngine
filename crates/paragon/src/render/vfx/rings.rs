@@ -64,7 +64,7 @@ pub(crate) fn selection_rings(
     // The mode's slot 0x40: combat, or explore with the camera in the tactical view (0x0070B540).
     let shown = match w.interface.game_mode {
         GameMode::Combat => true,
-        GameMode::Explore => camera.is_some_and(|c| c.on && c.tactical()),
+        GameMode::Explore => camera.is_some_and(|c| c.is_on() && c.tactical()),
         _ => false,
     };
     let members = paragon_script::party_members(w);

@@ -1,0 +1,224 @@
+//! Who drives the game's camera, resolved once a frame, and the one place the camera's transform and field of view are
+//! written.
+//!
+//! The camera of the area (`PathCamera`) is shown from one of six rigs ([`CameraRig`]); the rig is resolved by
+//! [`resolve_rig`] from the screens and the scene, in the order below, and each rig's system writes a pose
+//! ([`CameraPose`]) only when it is the active rig. [`apply_pose`] then gives the pose to the camera's `Transform` and
+//! `Projection`, before the transforms are propagated. Nothing else writes the camera while a rig other than
+//! [`CameraRig::Free`] holds it: the free camera is Bevy's `FreeCamera`, the level viewer's, and the one-off placings of
+//! the remote control and of an area entered (world/transition.rs) are for it alone.
+//!
+//! The order of the rigs, the first that holds:
+//! 1. `Creation`: character creation's screen is open (ui/stage.rs).
+//! 2. `Picker`: the party picker is up (ui/picker_stage.rs).
+//! 3. `Cut`: a cutscene plays with a camera of its own (conversation/cutscene.rs).
+//! 4. `Line`: a conversation's line with no cut is shot from the speaker's eyes (conversation/line_camera.rs).
+//! 5. `Explore`: the game's explore camera is on (explore.rs), which always works out its pose, so a rig whose shot is not
+//!    ready (a picker before its figures are made, a line whose speaker is not drawn) shows it.
+//! 6. `Free`.
+//!
+//! A cut's camera and the picker's are given back when they end, as the game gives back the camera and the field of view
+//! it found (`GameModeCutscene::Leave` 0x00692450, DAOLib dev/CAMERA.md): the pose they found is kept as they take it and
+//! put back when the rig that follows is the free camera (the explore camera's own pose is worked out again each frame).
+
+use super::GameCamera;
+use bevy::prelude::*;
+
+/// The rig that holds the camera this frame.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CameraRig {
+    /// Bevy's `FreeCamera`, the level viewer's.
+    #[default]
+    Free,
+    /// The game's explore camera, about the controlled creature (explore.rs).
+    Explore,
+    /// A conversation's line with no cut (line_camera.rs).
+    Line,
+    /// A cutscene's camera (cutscene.rs).
+    Cut,
+    /// The party picker's stage (picker_stage.rs).
+    Picker,
+    /// Character creation's stage (stage.rs).
+    Creation,
+}
+
+impl CameraRig {
+    /// A rig that takes the camera from the explore one and gives it back, which the pose found is kept for.
+    fn borrows(self) -> bool {
+        matches!(self, Self::Cut | Self::Picker)
+    }
+}
+
+/// A camera's place and field of view (vertical, radians), in Bevy's space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    pub at: Transform,
+    pub fov: f32,
+}
+
+/// The pose of the frame: the explore camera's, always worked out, and the active rig's over it.
+#[derive(Resource, Default)]
+pub struct CameraPose {
+    explore: Option<Pose>,
+    over: Option<Pose>,
+}
+
+impl CameraPose {
+    /// The explore camera's pose (explore.rs `place`).
+    pub fn set_explore(&mut self, at: Transform, fov: f32) {
+        self.explore = Some(Pose { at, fov });
+    }
+
+    /// The pose of the rig that holds the camera, which the explore camera's is under. Written only by the active rig's
+    /// system (`CameraRig` is the test).
+    pub fn set(&mut self, at: Transform, fov: f32) {
+        self.over = Some(Pose { at, fov });
+    }
+
+    /// What the camera shows this frame.
+    fn shown(&self) -> Option<Pose> {
+        self.over.or(self.explore)
+    }
+}
+
+/// The rig for this frame, from the game's camera and the screens (see the module for the order).
+pub(super) fn resolve_rig(
+    game: Res<GameCamera>,
+    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
+    world: Res<crate::scripting::ScriptWorld>,
+    #[cfg(feature = "gui")] tree: Option<Res<crate::ui::gui::SharedTree>>,
+    mut rig: ResMut<CameraRig>,
+) {
+    #[cfg(feature = "gui")]
+    let (creation, picker) = tree.map_or((false, false), |tree| {
+        let tree = tree.0.lock().unwrap();
+        (tree.front_end == 1, tree.picker.is_some())
+    });
+    #[cfg(not(feature = "gui"))]
+    let (creation, picker) = (false, false);
+    let cut = cutscenes.playing.as_ref().is_some_and(|p| p.camera.is_some());
+    let line = cutscenes.playing.is_none() && dialogue.speaker(&world).is_some();
+    let wanted = if creation {
+        CameraRig::Creation
+    } else if picker {
+        CameraRig::Picker
+    } else if cut {
+        CameraRig::Cut
+    } else if line {
+        CameraRig::Line
+    } else if game.is_on() {
+        CameraRig::Explore
+    } else {
+        CameraRig::Free
+    };
+    if *rig != wanted {
+        *rig = wanted;
+    }
+}
+
+/// Gives the frame's pose to the camera, and clears it. A rig that took the camera from the free one gives it back as the
+/// free one returns.
+pub(super) fn apply_pose(
+    rig: Res<CameraRig>,
+    mut pose: ResMut<CameraPose>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
+    mut before: Local<(CameraRig, Option<Pose>)>,
+) {
+    let shown = std::mem::take(&mut *pose).shown();
+    let (was, saved) = &mut *before;
+    if *was != *rig {
+        if rig.borrows() && !was.borrows() {
+            *saved = cameras.iter().next().and_then(|(at, projection)| match projection {
+                Projection::Perspective(p) => Some(Pose { at: *at, fov: p.fov }),
+                _ => None,
+            });
+        } else if !rig.borrows() {
+            let found = saved.take();
+            if *rig == CameraRig::Free {
+                for (mut at, mut projection) in &mut cameras {
+                    if let Some(found) = found {
+                        *at = found.at;
+                        if let Projection::Perspective(p) = projection.as_mut() {
+                            p.fov = found.fov;
+                        }
+                    }
+                }
+            }
+        }
+        *was = *rig;
+    }
+    if *rig == CameraRig::Free {
+        return;
+    }
+    let Some(shown) = shown else { return };
+    for (mut at, mut projection) in &mut cameras {
+        *at = shown.at;
+        if let Projection::Perspective(p) = projection.as_mut()
+            && (p.fov - shown.fov).abs() > 1e-6
+        {
+            p.fov = shown.fov;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.init_resource::<CameraRig>()
+            .init_resource::<CameraPose>()
+            .add_systems(Update, apply_pose);
+        app.world_mut().spawn((
+            crate::render::render_path::PathCamera,
+            Transform::from_xyz(1.0, 2.0, 3.0),
+            Projection::Perspective(PerspectiveProjection { fov: 1.0, ..default() }),
+        ));
+        app
+    }
+
+    fn camera(app: &mut App) -> (Vec3, f32) {
+        let mut q = app
+            .world_mut()
+            .query_filtered::<(&Transform, &Projection), With<crate::render::render_path::PathCamera>>();
+        let (at, projection) = q.single(app.world()).unwrap();
+        let Projection::Perspective(p) = projection else {
+            panic!()
+        };
+        (at.translation, p.fov)
+    }
+
+    #[test]
+    fn the_free_camera_is_left_alone_and_a_borrowed_pose_is_given_back() {
+        let mut app = app();
+        let there = Transform::from_xyz(9.0, 9.0, 9.0);
+        // Free: a pose is dropped.
+        app.world_mut().resource_mut::<CameraPose>().set(there, 0.5);
+        app.update();
+        assert_eq!(camera(&mut app), (Vec3::new(1.0, 2.0, 3.0), 1.0));
+        // A cut takes it, and the free camera has it back as the cut ends.
+        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Cut;
+        app.world_mut().resource_mut::<CameraPose>().set(there, 0.5);
+        app.update();
+        assert_eq!(camera(&mut app), (Vec3::new(9.0, 9.0, 9.0), 0.5));
+        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Free;
+        app.update();
+        assert_eq!(camera(&mut app), (Vec3::new(1.0, 2.0, 3.0), 1.0));
+    }
+
+    #[test]
+    fn a_rig_without_its_shot_shows_the_explore_camera() {
+        let mut app = app();
+        *app.world_mut().resource_mut::<CameraRig>() = CameraRig::Picker;
+        app.world_mut()
+            .resource_mut::<CameraPose>()
+            .set_explore(Transform::from_xyz(4.0, 4.0, 4.0), 0.8);
+        app.update();
+        assert_eq!(camera(&mut app), (Vec3::new(4.0, 4.0, 4.0), 0.8));
+        // The pose is the frame's: with none worked out, the camera stays.
+        app.update();
+        assert_eq!(camera(&mut app), (Vec3::new(4.0, 4.0, 4.0), 0.8));
+    }
+}

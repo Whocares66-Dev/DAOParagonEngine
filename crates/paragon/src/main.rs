@@ -10,6 +10,7 @@
 mod audio;
 mod camera;
 mod conversation;
+mod coords;
 mod creature;
 mod input;
 mod movement;
@@ -412,7 +413,7 @@ fn main() -> AppExit {
             held: true,
             ..default()
         });
-        app.world_mut().resource_mut::<camera::GameCamera>().on = true;
+        app.world_mut().resource_mut::<camera::GameCamera>().set_on(true);
         // The start-up movies ([Movies] 0 to 9 of DragonAge.ini unless DisableIntroMovies), before the menu.
         ui::video::startup_movies(app.world_mut());
     }
@@ -557,8 +558,8 @@ fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
                 .and_then(|s| s.parse::<f32>().ok())
                 .unwrap_or(60.0)
                 .to_radians(),
-            near: 0.15,
-            far: 4000.0,
+            near: camera::projection::AREA_NEAR,
+            far: camera::projection::AREA_FAR,
             ..default()
         }),
         Transform::from_translation(eye).looking_at(target, Vec3::Y),

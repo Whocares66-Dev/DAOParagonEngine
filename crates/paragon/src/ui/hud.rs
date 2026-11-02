@@ -100,7 +100,7 @@ impl Plugin for HudPlugin {
                 (
                     drop_stale_selection.before(pick).before(quickbar_keys),
                     pick.before(crate::movement::walk::click_route),
-                    double_click.after(pick),
+                    double_click.after(pick).after(crate::movement::follow::mark_controlled),
                     quickbar_keys,
                     update,
                 ),
@@ -270,11 +270,14 @@ pub fn pick(
     let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
         return;
     };
-    let Some(ray) = pointer.position().and_then(|c| camera.viewport_to_world(eye, c).ok()) else {
+    let Some(cast) = pointer
+        .position()
+        .and_then(|c| crate::camera::projection::cursor_segment(camera, eye, c, scene.aspect.0))
+    else {
         return;
     };
     let hero = paragon_script::controlled(&world.0);
-    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, ray, hero, &scene, &creatures);
+    let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, hero, &scene, &creatures);
     if let Some(object) = hit {
         // A party member is selected (Party::Select, Shift adding); any other creature is marked.
         let add = inputs.down(crate::input::NumberedInput::SelectionModifier);
@@ -316,7 +319,7 @@ fn double_click(
     buttons: Res<crate::input::controls::MouseButtons>,
     time: Res<Time<Real>>,
     world: Res<ScriptWorld>,
-    mut game: ResMut<crate::camera::GameCamera>,
+    mut targets: MessageWriter<crate::camera::CameraTarget>,
     mut last: Local<(f64, u32)>,
     aiming: Res<crate::input::aim::AbilityTargeting>,
 ) {
@@ -330,7 +333,7 @@ fn double_click(
         && before != controlled
         && paragon_script::members_in_order(&world.0).contains(&controlled)
     {
-        game.snap();
+        targets.write(crate::camera::CameraTarget::Snap);
         *last = (f64::NEG_INFINITY, controlled);
     }
 }

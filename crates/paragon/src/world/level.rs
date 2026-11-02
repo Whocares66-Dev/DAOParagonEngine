@@ -2742,7 +2742,7 @@ fn quat(q: [f32; 4]) -> Quat {
 
 /// The game's level space (Z up) in Bevy's (Y up): (x, y, z) is (x, z, -y).
 fn bevy_space(p: Vec3) -> Vec3 {
-    Vec3::new(p.x, p.z, -p.y)
+    crate::coords::to_bevy(p)
 }
 
 /// The lamps the engine gives an object whose bounds are a sphere: those that reach it, best scored

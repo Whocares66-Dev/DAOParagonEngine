@@ -7,7 +7,8 @@
 //! `PullToParty` 0x0076FDD0; #336). Leaving the tactical view eases the focus back to the creature
 //! (`EaseFocusBackToTarget` 0x0076F470).
 
-use super::GameCamera;
+use super::{GameCamera, flat_forward, flat_right, orbit_direction};
+use crate::coords::to_bevy;
 use bevy::prelude::*;
 
 /// How far under the party's highest member its height may be (0.25 x 20 m x cos 45: 0x00C0E00C, 0x00C0E014,
@@ -82,16 +83,9 @@ impl View {
     /// drawn, with the point moved instead: the same picture.
     fn camera(&self, focus: Vec2) -> Mat4 {
         let pivot = focus.extend(self.focus_z) + Vec3::Z * self.height;
-        let eye = pivot
-            + self.radius
-                * Vec3::new(
-                    self.pitch.sin() * self.yaw.cos(),
-                    self.pitch.sin() * self.yaw.sin(),
-                    self.pitch.cos(),
-                );
-        let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);
-        Transform::from_translation(bevy(eye))
-            .looking_at(bevy(pivot), Vec3::Y)
+        let eye = pivot + self.radius * orbit_direction(self.yaw, self.pitch);
+        Transform::from_translation(to_bevy(eye))
+            .looking_at(to_bevy(pivot), Vec3::Y)
             .to_matrix()
             .inverse()
     }
@@ -119,7 +113,7 @@ impl View {
     /// the client less the margins, pixels (`Rect::ContainsPointWithMargin` 0x0070A9B0: from the margin, up to short of
     /// the size less it).
     fn on_screen(&self, view: &Mat4, p: Vec3, margin: Vec2) -> bool {
-        let v = view.transform_point3(Vec3::new(p.x, p.z, -p.y));
+        let v = view.transform_point3(to_bevy(p));
         if v.z >= 0.0 {
             return false;
         }
@@ -149,8 +143,7 @@ impl View {
             .iter()
             .any(|t| self.on_screen(&view, *t, hostile))
         {
-            let forward = -Vec2::new(self.yaw.cos(), self.yaw.sin());
-            let right = Vec2::new(forward.y, -forward.x);
+            let (forward, right) = (flat_forward(self.yaw), flat_right(self.yaw));
             let quarter = margins(SELECTED_MARGIN);
             let margin = Vec2::new(
                 if moved.dot(right).abs() > 0.0 { quarter.x } else { 0.0 },
@@ -188,13 +181,14 @@ impl View {
 /// pans freely, so that slot's query is not yet the one Paragon has (#336).
 pub(super) fn tactical_step(game: &mut GameCamera, view: &View, watched: &Watched, dt: f32) {
     let at = view.at.truncate();
-    let wanted = game.pan;
-    game.pan = game.pan_kept;
+    // What the player asked of the pan this frame, and the pan as the last step kept it (what the asking moved from).
+    let wanted = game.pan_wanted.take();
+    let kept = game.pan;
     if game.easing.is_some() {
         return;
     }
     let last = game.focus.map_or(at + game.pan, Vec3::truncate);
-    if game.zoom_goal > -1.0 {
+    if game.setting > -1.0 {
         if game.pan.length_squared() > 0.0 {
             let d = game.pan.length();
             if d <= BACK_FAR
@@ -230,8 +224,8 @@ pub(super) fn tactical_step(game: &mut GameCamera, view: &View, watched: &Watche
     }
     if visible {
         let moved = game.target_was.map_or(Vec2::ZERO, |was| was - at);
-        if game.panning {
-            let trial = game.pan + (wanted - game.pan_kept) + moved;
+        if let Some(wanted) = wanted {
+            let trial = game.pan + (wanted - kept) + moved;
             if view.party_in_view(last, Some(at + trial), &watched.members) {
                 game.pan = trial;
                 if let Some(grab) = &mut game.grab {
@@ -250,17 +244,16 @@ pub(super) fn tactical_step(game: &mut GameCamera, view: &View, watched: &Watche
             }
         }
     }
-    game.pan_kept = game.pan;
 }
 
 /// The party's height the tactical view looks at (0x00770030): max(the highest member's z less [`PARTY_MARGIN`], the
 /// members' mean z); none without members.
-pub(super) fn party_height(members: &[Vec3]) -> Option<f32> {
+pub(super) fn party_height(members: &[(Vec3, bool)]) -> Option<f32> {
     if members.is_empty() {
         return None;
     }
-    let top = members.iter().map(|m| m.z).fold(f32::MIN, f32::max);
-    let mean = members.iter().map(|m| m.z).sum::<f32>() / members.len() as f32;
+    let top = members.iter().map(|m| m.0.z).fold(f32::MIN, f32::max);
+    let mean = members.iter().map(|m| m.0.z).sum::<f32>() / members.len() as f32;
     Some((top - PARTY_MARGIN).max(mean))
 }
 
@@ -273,11 +266,11 @@ mod tests {
     /// under the members' mean; no members, none.
     #[test]
     fn the_party_height_is_the_highest_less_the_margin_never_under_the_mean() {
-        let ground = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+        let ground = [(Vec3::new(0.0, 0.0, 0.0), true), (Vec3::new(2.0, 0.0, 0.0), false)];
         assert_eq!(party_height(&ground), Some(0.0));
-        let ledge = [Vec3::ZERO, Vec3::new(2.0, 0.0, 10.0)];
+        let ledge = [(Vec3::ZERO, true), (Vec3::new(2.0, 0.0, 10.0), false)];
         assert!((party_height(&ledge).unwrap() - (10.0 - 3.5355)).abs() < 1e-3);
-        let step = [Vec3::ZERO, Vec3::new(2.0, 0.0, 2.0)];
+        let step = [(Vec3::ZERO, true), (Vec3::new(2.0, 0.0, 2.0), false)];
         assert_eq!(party_height(&step), Some(1.0));
         assert_eq!(party_height(&[]), None);
     }
@@ -298,7 +291,7 @@ mod tests {
     fn tactical_camera() -> GameCamera {
         GameCamera {
             zoom: -1.0,
-            zoom_goal: -1.0,
+            setting: -1.0,
             ..GameCamera::default()
         }
     }
@@ -317,7 +310,6 @@ mod tests {
         };
         let mut game = tactical_camera();
         game.pan = Vec2::new(0.0, 60.0);
-        game.pan_kept = game.pan;
         let mut last = game.pan.length();
         for _ in 0..30 {
             game.focus = Some(game.pan.extend(0.0));
@@ -328,8 +320,7 @@ mod tests {
         // A pan that would leave every member off the screen is not kept.
         let mut game = tactical_camera();
         game.focus = Some(Vec3::ZERO);
-        game.pan = Vec2::new(0.0, 80.0);
-        game.panning = true;
+        game.pan_wanted = Some(Vec2::new(0.0, 80.0));
         tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
         assert_eq!(game.pan, Vec2::ZERO);
     }
@@ -347,7 +338,6 @@ mod tests {
         };
         let mut game = tactical_camera();
         game.pan = Vec2::new(0.0, 3.0);
-        game.pan_kept = game.pan;
         game.target_was = Some(was);
         game.focus = Some((was + game.pan).extend(0.0));
         tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
@@ -391,7 +381,6 @@ mod tests {
         };
         let mut game = tactical_camera();
         game.pan = Vec2::new(0.0, -39.0);
-        game.pan_kept = game.pan;
         game.target_was = Some(was);
         game.focus = Some(Vec3::ZERO);
         tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
@@ -404,9 +393,8 @@ mod tests {
         let view = tactical_view(Vec3::ZERO);
         let watched = Watched::default();
         let mut game = tactical_camera();
-        game.zoom_goal = 0.5;
+        game.setting = 0.5;
         game.pan = Vec2::new(30.0, 0.0);
-        game.pan_kept = game.pan;
         game.focus = Some(Vec3::new(30.0, 0.0, 0.0));
         tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
         assert_eq!(game.pan, Vec2::ZERO);
@@ -415,7 +403,6 @@ mod tests {
         assert!((length - 0.3).abs() < 1e-5);
         game.easing = None;
         game.pan = Vec2::new(70.0, 0.0);
-        game.pan_kept = game.pan;
         tactical_step(&mut game, &view, &watched, 1.0 / 30.0);
         assert_eq!(game.pan, Vec2::ZERO);
         assert!(game.easing.is_none());

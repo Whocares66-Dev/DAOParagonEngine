@@ -85,10 +85,10 @@ fn party_keys(mut messages: MessageReader<KeyMessage>, mut world: ResMut<ScriptW
 #[derive(Component)]
 pub struct Controlled;
 
-fn mark_controlled(
+pub(crate) fn mark_controlled(
     mut commands: Commands,
     world: Res<ScriptWorld>,
-    mut game: ResMut<crate::camera::GameCamera>,
+    mut targets: MessageWriter<crate::camera::CameraTarget>,
     creatures: Query<(Entity, &ScriptObject, &InheritedVisibility), With<Walker>>,
     players: Query<Entity, With<Player>>,
     marked: Query<(Entity, &Transform), With<Controlled>>,
@@ -123,10 +123,12 @@ fn mark_controlled(
     }
     if marked.get(entity).is_err() {
         commands.entity(entity).insert(Controlled);
-        // A switch of control, not an area entered: the camera moves to it from where it was.
-        if let Some(from) = was {
-            game.focus_from(from);
-        }
+        // A switch of control, the camera moves to it from where it was; none before it, an area entered or a game made,
+        // the view is reset behind it.
+        targets.write(match was {
+            Some(from) => crate::camera::CameraTarget::Switched { from },
+            None => crate::camera::CameraTarget::Entered,
+        });
     }
 }
 
@@ -185,7 +187,7 @@ mod tests {
     fn the_mark_goes_to_the_drawing_seen() {
         let mut app = App::new();
         app.init_resource::<ScriptWorld>()
-            .insert_resource(crate::camera::GameCamera::default())
+            .add_message::<crate::camera::CameraTarget>()
             .add_systems(Update, mark_controlled);
         let hero = app.world().resource::<ScriptWorld>().0.hero();
         let stale = app

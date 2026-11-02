@@ -22,7 +22,7 @@
 //! orbit's place to the pivot (the orientation +0x90 tested), and the trees' capsules (0x1000) not in
 //! Paragon's scene.
 
-use super::{CLOSE_FROM, GameCamera, MANAGER_STEP};
+use super::{GameCamera, MANAGER_STEP};
 use bevy::prelude::*;
 
 /// The pull-in capsule's radius (0x3E800000; 0.1 m tall, ground.rs), its mask (level geometry,
@@ -46,7 +46,7 @@ impl GameCamera {
         dt: f32,
     ) -> Vec3 {
         let dt = dt.min(MANAGER_STEP);
-        let close = self.scene() >= CLOSE_FROM;
+        let close = !self.tactical();
         let band = !close && self.scene() > 0.0;
         let dir = (pivot - raw).normalize_or(Vec3::X);
         if close

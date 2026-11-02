@@ -1,7 +1,8 @@
 //! A conversation's line without a cut, as the dialogue camera shows it: the close-up of the speaker (the shot's sums,
-//! [`dialogue_shot`], and the speaker's eyes), snapped every frame, the other party hidden meanwhile. It writes the
-//! camera after the explore camera has placed it (camera.rs's `PostUpdate` chain).
+//! [`dialogue_shot`], and the speaker's eyes), snapped every frame, the other party hidden meanwhile. It writes the camera's
+//! pose (camera/rig.rs) when the line's rig holds the camera.
 
+use crate::coords::to_bevy;
 use bevy::prelude::*;
 
 /// Where a creature's eyes are from its place (CCCreature::EyesLocal 0x006A1BF0, turned by its facing at 0x0068D4B0): the
@@ -58,7 +59,8 @@ pub(crate) fn dialogue_view(
     >,
     children: Query<&Children>,
     bones: Query<(&Name, &GlobalTransform)>,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
+    rig: Res<crate::camera::CameraRig>,
+    mut pose: ResMut<crate::camera::CameraPose>,
     windows: Query<&Window>,
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
     mut hidden: Local<Option<Entity>>,
@@ -111,13 +113,11 @@ pub(crate) fn dialogue_view(
         .next()
         .map_or(16.0 / 9.0, |w| w.width() / w.height().max(1.0));
     let fov = (40.0 / pillarbox.aspect(aspect)).to_radians();
-    // Bevy's (x, y, z) is the game's (x, z, -y).
-    let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);
-    for (mut camera, mut projection) in &mut cameras {
-        *camera = Transform::from_translation(bevy(from)).looking_to(bevy(look), Vec3::Y);
-        if let Projection::Perspective(p) = projection.as_mut() {
-            p.fov = fov;
-        }
+    if *rig == crate::camera::CameraRig::Line {
+        pose.set(
+            Transform::from_translation(to_bevy(from)).looking_to(to_bevy(look), Vec3::Y),
+            fov,
+        );
     }
 }
 
