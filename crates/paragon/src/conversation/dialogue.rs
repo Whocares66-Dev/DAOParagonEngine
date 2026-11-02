@@ -278,6 +278,11 @@ impl Dialogue {
         Some(speaker_of(world, playing.owner, l))
     }
 
+    /// The conversation's owner (dialog +0x170, the conversation's +0x28).
+    pub fn owner(&self) -> Option<u32> {
+        self.0.as_ref().map(|p| p.owner)
+    }
+
     /// Whether the line shown offers one reply alone, an empty continue (which the engine takes by
     /// itself once the line's cut has finished, 0x0068DED1).
     pub fn lone_continue(&self, talks: &Talks) -> bool {

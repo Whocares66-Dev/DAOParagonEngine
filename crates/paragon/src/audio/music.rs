@@ -46,6 +46,9 @@ pub enum MusicCommand {
         return_to_main: bool,
         delay: f32,
     },
+    /// A cut's skip with no marker left (SeekToNextSkipMarker 0x007CF2E0, 0x005B73F0): a track that hands back to `main`
+    /// when it ends (+0x15C) does so now, SetTrack(`main`, 0, force 1), the force clearing its flag; any other plays on.
+    ReturnToMain,
 }
 
 struct Region {
@@ -193,6 +196,12 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
             } => {
                 info!("music: track {name} asked, after {delay} s");
                 music.pending = Some((name.clone(), *delay, *return_to_main));
+            }
+            MusicCommand::ReturnToMain => {
+                if music.playing.as_ref().is_some_and(|p| p.return_to_main) {
+                    info!("music: back to main");
+                    music.set_track("main", false);
+                }
             }
         }
     }

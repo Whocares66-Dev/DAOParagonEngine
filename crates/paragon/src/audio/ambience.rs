@@ -13,8 +13,12 @@
 //! are heard from the listener's own place while it is inside the region and from the nearest
 //! point of its outline otherwise (the pannable object's tick, 0x007C2EE0).
 //!
-//! Not done: occlusion (the engine's own rays through the geometry), cones, the area's and the
-//! regions' reverb presets, priorities (the engine never gives them to FMOD).
+//! Each object keeps the reverb preset of its place ([`reverb_preset_at`]), as the engine's does (0x007C2122, object
+//! +0x460). Nothing sounds it yet: the reverb itself is FMOD's, its channel groups and DSP, with the area's three presets
+//! at +0x414 on groups 1 to 3 (SetReverbPresets 0x005C37F0; DAOLib dev/AUDIO.md).
+//!
+//! Not done: occlusion (the engine's own rays through the geometry), cones, the reverb's sound, priorities (the engine
+//! never gives them to FMOD).
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, Repeat, parts, rand};
@@ -37,6 +41,8 @@ struct Object {
     event: Option<EventRef>,
     /// A sounds region's outline.
     region: Option<Vec<Vec2>>,
+    /// The reverb preset of its place.
+    reverb: String,
     runs: Vec<Run>,
 }
 
@@ -94,6 +100,32 @@ fn inside(p: Vec2, outline: &[Vec2]) -> bool {
         }
     }
     odd
+}
+
+/// The reverb preset of a point (CCArea::GetReverbPresetAtPoint 0x0067DCB0): of the triggers that hold one (their cast,
+/// slot 0x1D4: CCTriggerAudioReverb, kind 3, and CCTriggerAudioVolume, kind 4) whose shape holds the point, the one whose
+/// bounding box has the smallest area, the first of equals and only below 9999999; else the area's own.
+pub fn reverb_preset_at<'a>(
+    own: &'a str,
+    triggers: impl IntoIterator<Item = (i32, &'a [Vec2], &'a str)>,
+    point: Vec2,
+) -> &'a str {
+    let mut smallest = 9_999_999.0_f32;
+    let mut preset = own;
+    for (kind, outline, reverb) in triggers {
+        if !matches!(kind, 3 | 4) || !inside(point, outline) {
+            continue;
+        }
+        let (min, max) = outline
+            .iter()
+            .fold((Vec2::MAX, Vec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+        let size = (max.x - min.x) * (max.y - min.y);
+        if size < smallest {
+            smallest = size;
+            preset = reverb;
+        }
+    }
+    preset
 }
 
 /// An area's sound objects and what they play.
@@ -157,10 +189,19 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
         if event.is_none() && !sound.event.is_empty() {
             warn!("ambience: no event {}", sound.event);
         }
+        let reverb = reverb_preset_at(
+            &area.reverb_preset,
+            area.triggers
+                .iter()
+                .map(|t| (t.kind, t.outline.as_slice(), t.reverb.as_str())),
+            Vec2::new(sound.at[0], sound.at[1]),
+        )
+        .to_owned();
         objects.push(Object {
             sound: sound.clone(),
             event,
             region,
+            reverb,
             runs: Vec::new(),
         });
     };
@@ -173,12 +214,13 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
         }
     }
     info!(
-        "ambience: area {} (reverb {:?}) has {} sound objects ({} in its sounds regions, in {} reverb regions), {} with an event",
+        "ambience: area {} (reverb {:?}) has {} sound objects ({} in its sounds regions, in {} reverb regions, {} under another preset), {} with an event",
         area.tag,
         area.reverb_preset,
         objects.len(),
         objects.iter().filter(|o| o.region.is_some()).count(),
         area.triggers.iter().filter(|t| !t.reverb.is_empty()).count(),
+        objects.iter().filter(|o| o.reverb != area.reverb_preset).count(),
         objects.iter().filter(|o| o.event.is_some()).count()
     );
     ambience.objects = objects;
@@ -288,5 +330,35 @@ fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Am
             r.voice = Some(mixer.play(spec));
             r.next_at = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(at: f32, half: f32) -> Vec<Vec2> {
+        vec![
+            Vec2::new(at - half, -half),
+            Vec2::new(at + half, -half),
+            Vec2::new(at + half, half),
+            Vec2::new(at - half, half),
+        ]
+    }
+
+    #[test]
+    fn a_point_takes_the_smallest_reverb_region_that_holds_it_else_the_areas() {
+        let (big, small, music) = (square(0.0, 10.0), square(0.0, 2.0), square(0.0, 1.0));
+        let triggers = || {
+            [
+                (3, big.as_slice(), "hall"),
+                (4, small.as_slice(), "closet"),
+                // A music region has no preset to give, however small.
+                (5, music.as_slice(), "music"),
+            ]
+        };
+        assert_eq!(reverb_preset_at("own", triggers(), Vec2::ZERO), "closet");
+        assert_eq!(reverb_preset_at("own", triggers(), Vec2::new(5.0, 0.0)), "hall");
+        assert_eq!(reverb_preset_at("own", triggers(), Vec2::new(50.0, 0.0)), "own");
     }
 }

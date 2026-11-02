@@ -136,6 +136,9 @@ pub(super) struct Blow {
     command: u64,
     /// When the attacker's clip ends.
     until: f32,
+    /// At a positional row (table 102's 19 to 23, the large creature's spots): the camera follows the attacker's head
+    /// while it lasts (0x00746440 with the placement above 0, flag 1 of the command; 0x007473CA at its end).
+    followed: bool,
 }
 
 /// The movement tree's transition clips (movement.anb's Transition node; lib-agent-2, animmove and
@@ -656,6 +659,7 @@ pub(super) fn deathblow(
             p.blow = Some(Blow {
                 command,
                 until: now + cast_len,
+                followed: paragon_script::positional_row(row),
             });
             c.4.path.clear();
             c.4.next = 0;
@@ -1052,6 +1056,11 @@ impl Performer {
         }
     }
 
+    /// Whether a deathblow of it puts it on the camera's follow list (`Blow::followed`).
+    pub fn camera_follows(&self) -> bool {
+        self.blow.as_ref().is_some_and(|b| b.followed)
+    }
+
     /// A figure drawn again (the hero's shape changed, `level::redraw_hero`): the new figure's clips, cycles, stances and
     /// their events taken, everything the creature is doing kept (its commands' state, its pose, its draw), which
     /// names animations by row. The clips playing on the old graph (the flinch, the upper body's, a stop handing back to the pause) are dropped with it.
@@ -1160,8 +1169,8 @@ pub(crate) const MOVE_BLEND: Duration = Duration::from_millis(250);
 
 /// The LodManager's band pass (0x006184E0, tick 0x00619060; DAOLib dev/PARTY.md:529 on), every 1/3 s of game time
 /// (0x00B03C10): each creature's 3-D distance from the camera's point to its model, where it is drawn (another area or no model counts
-/// 1000; 0x006170F0), the point the area's layout keeps (`[area +0x658]+0x550`, 0x006170B0): a cutscene's camera
-/// (0x0068D787, DAOLib dev/CUTSCENES.md), and in play the explore camera's focus, not its eye (seen in play,
+/// 1000; 0x006170F0), the point the area's layout keeps (`[area +0x658]+0x550`, 0x006170B0): in a cut the player's LOD position, not
+/// a camera's (0x007D3A10, `Playing::lod_position`; the player has set the layout's +0x580, 0x007E3DFE, so nothing else writes it), and in play the explore camera's focus, not its eye (seen in play,
 /// 2026-10-23, Eluvian's frame capture in the camp: in the tactical view Bodahn, 2 m from the hero and 19 m from the
 /// eye, kept his level 0 models, and Shale, 13 m from the panned focus and 6 m from the hero, had his level 2 head;
 /// the writer in explore is not read [I]), the band of it (`paragon_script::band_of`: 10 and 29 m, a cutscene 19 and 39), stored on the
@@ -1180,20 +1189,33 @@ pub(super) fn lod_bands(
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     game_camera: Option<Res<crate::input::camera::GameCamera>>,
+    cut: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     cameras: Query<&Transform, With<crate::render::render_path::PathCamera>>,
     figures: Query<(&ScriptObject, Option<&crate::world::level::ClipTree>, &Transform)>,
     mut since: Local<f32>,
     mut sizes: Local<HashMap<(i32, i32), f32>>,
+    mut cut_seen: Local<Option<String>>,
 ) {
     *since += time.delta_secs();
-    if *since < paragon_script::BAND_PERIOD {
+    // A cut's start runs the pass at once from its own LOD origin, as it binds (0x007D3A10 at 0x007E3EE4, then
+    // LodManager::Update with 1000 s), so its first frame isn't drawn at the bands the explore camera left.
+    let cut_now = cut.as_ref().and_then(|c| c.playing.as_ref()).map(|p| p.name.as_str());
+    let began = cut_now.is_some() && cut_now != cut_seen.as_deref();
+    if cut_now != cut_seen.as_deref() {
+        *cut_seen = cut_now.map(str::to_owned);
+    }
+    if *since < paragon_script::BAND_PERIOD && !began {
         return;
     }
     *since = 0.0;
     let Ok(camera) = cameras.single() else { return };
     let cutscene = world.0.interface.game_mode == GameMode::Cutscene;
-    let eye = match game_camera.as_ref().and_then(|c| c.eye_and_focus()) {
-        Some((_, focus)) if !cutscene => focus,
+    let eye = match (
+        cut.as_ref().and_then(|c| c.playing.as_ref()),
+        game_camera.as_ref().and_then(|c| c.eye_and_focus()),
+    ) {
+        (Some(playing), _) => playing.lod_position(),
+        (None, Some((_, focus))) if !cutscene => focus,
         _ => crate::audio::mixer::to_game(camera.translation),
     };
     let explore = world.0.interface.game_mode == GameMode::Explore;

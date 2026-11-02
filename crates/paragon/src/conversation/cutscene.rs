@@ -56,6 +56,11 @@
 //!   camera's turn and field of view. The .stg is core's stage::StageOf, read when a line's cut
 //!   names one (CutsceneStageResRef); without it FinalPos and FinalOri stand for a place.
 //!
+//! - While it lasts the area is suspended (world/rooms.rs, render/vfx.rs: 0x0067C980), its LOD origin is the cut's own
+//!   ([`Playing::lod_position`]), and a follower's animations are cut down by table 289 (0x007E33C0). Its mode's Enter also
+//!   clears type-2 effects' visuals in the area (0x007F2FF0): nothing to do here, for no type-2 effect exists (effects.gda
+//!   has no row 2, script.ldf no constant).
+//!
 //! Not yet: a stage camera's LookingFrom and LookingAt targets; frame-buffer effects (19:
 //! da_dof, da_colorfade), shakes (20), head tracking, links to another actor, visibility (32), drawn
 //! weapons (41), sounds, faces; effects' models (fxm_, fxa_: #28); the clips' events.
@@ -81,6 +86,8 @@ const DEFAULT_FPS: u32 = 30;
 const LINE_EARLY: f32 = 0.3;
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
 const DEFAULT_FOV: f32 = 40.0;
+/// An actor's height with no appearance (0x00B0F44C), and what the lift counts from.
+const DEFAULT_HEIGHT: f32 = 1.75;
 /// The action types played here.
 const ANIMATION: u8 = 4;
 const ACTIVE_CAMERA: u8 = 11;
@@ -103,6 +110,30 @@ const FRAME_BUFFER_EFFECT: u8 = 19;
 const HEADTRACKING: u8 = 28;
 /// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE, sent to the module for each creature bound.
 const ENTERS_DIALOGUE: i32 = 86;
+/// ActionAutoAdjustHeight (constructor 0x007DD0D0, update 0x007D1280): each update while live its actor's place goes up by
+/// the party leader's height less 1.75, read once at the cut's start, from wherever it stands then. So over a track, which
+/// sets the place afresh each step, it is that lift once; with no track under it, it climbs each update, as the engine's does.
+const AUTO_ADJUST_HEIGHT: u8 = 43;
+/// An animation action the follower animation hack took off its actor's list (0x004A62E0 at 0x007E3592), kept in its place
+/// so the others' indices stand: of no type played here.
+const STRIPPED: u8 = u8::MAX;
+/// The fields of a cut core's reader doesn't keep (DAOLib dev/gff4_fields.csv): read here until it does.
+const LOD_CURVES: u32 = 5011;
+const LOD_ORIGIN: u32 = 5014;
+const LOD_TURN: u32 = 5015;
+const ACTORS: u32 = 5200;
+const ACTOR_POSE_HUMANOID: u32 = 5213;
+const CURVE_BASE: u32 = 5350;
+const CURVE_VERTICES: u32 = 5351;
+const CURVE_TRANSITIONS: u32 = 5352;
+const VERTEX_TIME: u32 = 5370;
+const VERTEX_VALUE: u32 = 5371;
+const TRANSITION_TYPE: u32 = 5380;
+const TRANSITION_CONTROL_1: u32 = 5381;
+const TRANSITION_CONTROL_2: u32 = 5382;
+/// A .dlg's lines, and the cut a line holds (core's ConversationFile).
+const LINE_LIST: u32 = 12002;
+const LINE_CUT: u32 = 12211;
 
 pub struct CutscenePlugin;
 
@@ -225,6 +256,167 @@ pub struct Playing {
     voice_ended: Option<u32>,
     /// The sound actions (ACSP) started since the host took them: the event's path and its actor's place (the game's).
     sound_requests: Vec<(String, Option<Vec3>)>,
+    /// What core's reader doesn't keep of the file.
+    extras: CutExtras,
+    /// The party leader's height less 1.75 (slot 0x1B0 with 0, read at 0x007DD14B), for AutoAdjustHeight; 0 with no leader.
+    auto_lift: Option<f32>,
+}
+
+/// What a cut's file holds that core's reader doesn't keep.
+#[derive(Default)]
+struct CutExtras {
+    /// CutsceneLodCurves (three, or none to speak of), CutsceneLodOriginPos and CutsceneLodOriginOri.
+    lod_curves: Vec<daolib_sys::CutsceneCurve>,
+    lod_origin: Vec3,
+    lod_turn: Quat,
+    /// Each actor's CutsceneActorPoseHumanoid.
+    pose_humanoid: Vec<bool>,
+}
+
+impl CutExtras {
+    /// The cut in a file: a .cut's root, or a line's `ConversationLineCut` in a .dlg.
+    fn read(bytes: &[u8], line: Option<u32>) -> Self {
+        let Ok(file) = daolib_sys::Gff4::parse(bytes) else {
+            return Self::default();
+        };
+        let root = file.root().and_then(|root| match line {
+            Some(at) => root.list(LINE_LIST).get(at as usize)?.child(LINE_CUT),
+            None => Some(root),
+        });
+        root.map_or_else(Self::default, |root| Self::of(&root))
+    }
+
+    fn of(root: &daolib_sys::Gff4Node<'_>) -> Self {
+        let curve = |c: &daolib_sys::Gff4Node<'_>| {
+            let pair = |v: Option<daolib_sys::Gff4Node<'_>>| {
+                v.map_or([0.0; 2], |v| {
+                    [
+                        v.float(VERTEX_TIME).unwrap_or(0.0),
+                        v.float(VERTEX_VALUE).unwrap_or(0.0),
+                    ]
+                })
+            };
+            let transitions = c.list(CURVE_TRANSITIONS);
+            daolib_sys::CutsceneCurve {
+                base: c.float(CURVE_BASE).unwrap_or(0.0),
+                vertices: c
+                    .list(CURVE_VERTICES)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| {
+                        let after = transitions.get(i);
+                        daolib_sys::CurveVertex {
+                            time: v.float(VERTEX_TIME).unwrap_or(0.0),
+                            value: v.float(VERTEX_VALUE).unwrap_or(0.0),
+                            transition: after.and_then(|t| t.int(TRANSITION_TYPE)).map_or(0, |t| t as u8),
+                            control1: pair(after.and_then(|t| t.child(TRANSITION_CONTROL_1))),
+                            control2: pair(after.and_then(|t| t.child(TRANSITION_CONTROL_2))),
+                        }
+                    })
+                    .collect(),
+            }
+        };
+        let origin = root.floats(LOD_ORIGIN);
+        let turn = root.floats(LOD_TURN);
+        Self {
+            lod_curves: root.list(LOD_CURVES).iter().map(curve).collect(),
+            lod_origin: match origin[..] {
+                [x, y, z, ..] => Vec3::new(x, y, z),
+                _ => Vec3::ZERO,
+            },
+            lod_turn: match turn[..] {
+                [x, y, z, w, ..] => quat([x, y, z, w]),
+                _ => Quat::IDENTITY,
+            },
+            pose_humanoid: root
+                .list(ACTORS)
+                .iter()
+                .map(|a| a.int(ACTOR_POSE_HUMANOID).is_some_and(|h| h != 0))
+                .collect(),
+        }
+    }
+}
+
+/// The follower animation hack's entry for a tag (table 289 follower_ani_hack_tags, its AllowedList's table, filled once at
+/// first use into the map 0x00C38E10: FindFollowerAniHackEntry 0x007E2210). Names ending in `*` are prefixes, the rest
+/// get `.ani`; each lower-cased.
+#[derive(Clone, Debug, Default)]
+struct AniHack {
+    allowed: Vec<String>,
+    prefixes: Vec<String>,
+    idle: String,
+}
+
+impl AniHack {
+    /// Whether an animation action of this clip file stays (0x007E34B0-0x007E35A3): the exact name, as StringList::Contains
+    /// compares, else a prefix in any case.
+    fn keeps(&self, clip: &str) -> bool {
+        self.allowed.iter().any(|a| a == clip)
+            || self
+                .prefixes
+                .iter()
+                .any(|p| clip.get(..p.len()).is_some_and(|c| c.eq_ignore_ascii_case(p)))
+    }
+
+    fn add(&mut self, animation: &str) {
+        let lower = animation.to_ascii_lowercase();
+        match lower.strip_suffix('*') {
+            Some(prefix) => self.prefixes.push(prefix.to_owned()),
+            None => self.allowed.push(lower + ".ani"),
+        }
+    }
+}
+
+/// The map 0x00C38E10, by the tag in lower case.
+fn ani_hacks(install: &daolib_sys::Index) -> HashMap<String, AniHack> {
+    const TABLE: i32 = 289;
+    let cell = |row: i32, column: &str| {
+        install
+            .worksheet_cell(TABLE, row, column)
+            .ok()
+            .and_then(|c| c.text().map(str::to_owned))
+    };
+    let mut hacks: HashMap<String, AniHack> = HashMap::default();
+    for row in install.worksheet_rows(TABLE).unwrap_or_default() {
+        let (Some(tag), Some(list), Some(idle)) =
+            (cell(row, "Tag"), cell(row, "AllowedList"), cell(row, "IdleAnimation"))
+        else {
+            continue;
+        };
+        let entry = hacks.entry(tag.to_ascii_lowercase()).or_default();
+        entry.idle = idle;
+        let file = format!("{list}.gda");
+        for id in install.table_rows(&file).unwrap_or_default() {
+            if let Some(animation) = install
+                .table_cell(&file, id, "Animation")
+                .ok()
+                .and_then(|c| c.text().map(str::to_owned))
+                .filter(|a| !a.is_empty())
+            {
+                entry.add(&animation);
+            }
+        }
+    }
+    hacks
+}
+
+/// Whether the hack has an actor at all with no entry for it (ApplyFollowerAniHack 0x007E33C0): it has a pose (+0x450),
+/// CutsceneActorPoseHumanoid (+0x451) and an appearance (+0x3E0) whose PlayHumanoidAnimations is clear. Its animations all go.
+fn strips_with_no_entry(has_pose: bool, pose_humanoid: bool, plays_humanoid: Option<bool>) -> bool {
+    has_pose && pose_humanoid && plays_humanoid == Some(false)
+}
+
+/// An animation's row by its AnimName, for the hack's idle: the clip of the creature's own trees (the actor's tree name
+/// +0x45C is emptied, 0x007E3618; inferred that an empty one means those).
+fn idle_clip(install: &daolib_sys::Index, tree: &crate::world::level::ClipTree, idle: &str) -> Option<String> {
+    const ANIMATIONS: i32 = 0;
+    let row = install.worksheet_rows(ANIMATIONS).ok()?.into_iter().find(|&row| {
+        install
+            .worksheet_cell(ANIMATIONS, row, "AnimName")
+            .ok()
+            .is_some_and(|c| c.text().is_some_and(|n| n.eq_ignore_ascii_case(idle)))
+    })?;
+    install.anim_clip(tree.appearance, tree.gender, row)
 }
 
 /// An actor as played: what draws it, and its place as of t.
@@ -246,6 +438,9 @@ struct Acted {
     roll: f32,
     /// Its field of view as a camera (degrees), from its CameraFOV.
     fov: Option<f32>,
+    /// Its height (GetHeight 0x007CE5E0 of GetAppearanceRecord 0x007CE5A0): its creature's or its own figure's appearance's,
+    /// once it is prepared; [`DEFAULT_HEIGHT`] with none.
+    height: Option<f32>,
     /// Its animations' clips by action, and its pose clip, each with its length and whether it
     /// is an overlay (additive, or of an overlay tree: mh_o.eyelids), which the pose's share leaves
     /// out.
@@ -386,7 +581,27 @@ impl Playing {
             voice_heard: false,
             voice_ended: None,
             sound_requests: Vec::new(),
+            extras: CutExtras::default(),
+            auto_lift: None,
         }
+    }
+
+    /// The objects it has bound (the player's records +0xF0).
+    pub fn bound_objects(&self) -> Vec<u32> {
+        self.actors.iter().filter_map(|a| a.object).collect()
+    }
+
+    /// The player's LOD position as of the time shown (SampleLodPosition 0x007D2CF0, written by 0x007D3A10 to the layout's
+    /// origin, +0x550; +0x570 has it a second on, for the streaming Paragon doesn't do): its three curves turned by the
+    /// origin's orientation, plus the origin, on the stage; the stage's place where it hasn't three.
+    pub fn lod_position(&self) -> Vec3 {
+        let (s, q) = self.stage;
+        let lod = &self.extras;
+        let [x, y, z] = &lod.lod_curves[..] else {
+            return s;
+        };
+        let c = Vec3::new(x.value_at(self.t), y.value_at(self.t), z.value_at(self.t));
+        s + q * (lod.lod_origin + lod.lod_turn * c)
     }
 
     /// The movies, spoken lines and sounds whose start the time shown has reached, once each. Movies and lines in a
@@ -570,6 +785,8 @@ impl Playing {
         let mut line_from = f32::NEG_INFINITY;
         let mut dof = None;
         let mut dof_from = f32::NEG_INFINITY;
+        let heights: Vec<f32> = self.actors.iter().map(|a| a.height.unwrap_or(DEFAULT_HEIGHT)).collect();
+        let auto_lift = self.auto_lift.unwrap_or(0.0);
         for (actor, acted) in self.cut.actors.iter().zip(&mut self.actors) {
             for x in &actor.actions {
                 if x.start - NEAR > t {
@@ -643,8 +860,14 @@ impl Playing {
                             .and_then(|(f, t)| f.camera(t));
                         if let Some(camera) = found {
                             let ground = crate::movement::ground::current();
-                            let lift =
-                                camera_lift(camera, self.stage, self.stage_file.as_ref(), &self.cut, ground.as_ref());
+                            let lift = camera_lift(
+                                camera,
+                                self.stage,
+                                self.stage_file.as_ref(),
+                                &self.cut,
+                                &heights,
+                                ground.as_ref(),
+                            );
                             acted.position = Some(s + q * Vec3::from_array(camera.position) + Vec3::Z * lift);
                             acted.orientation = Some(q * quat(camera.orientation));
                             acted.fov = Some(camera.fov);
@@ -681,6 +904,15 @@ impl Playing {
                     }
                     _ => {}
                 }
+            }
+            // AutoAdjustHeight runs after the tracks (see its constant); an actor not yet placed is left be.
+            let lifts = actor
+                .actions
+                .iter()
+                .filter(|x| x.kind_type == AUTO_ADJUST_HEIGHT && live(x, t))
+                .count();
+            if let Some(p) = acted.position.as_mut() {
+                p.z += auto_lift * lifts as f32;
             }
         }
         self.subtitle = line;
@@ -807,19 +1039,18 @@ fn camera_tag(x: &CutsceneAction, file: &daolib_sys::Stage, cut: &Cutscene, henc
 /// LookingAtType 1 or 3 (0x007DE060), the mean over the primary and each secondary tag that names
 /// one of the cut's actors of the ground under that tag's stage place less the place's own height
 /// (0x007DC890: the place put by the stage, snapped to the walk mesh, 0 off it), and with type 1
-/// the actor's height less 1.75 besides. The engine works it out once, at the action's first
-/// run, from the stage alone, so it is the same each time it is worked out here. The actor's
-/// height is taken as the 1.75 default (where the engine reads another isn't known: 0x007CE5A0's
-/// +0x64), so type 1 lifts as type 3 does; the secondary is split at spaces, backslashes and
-/// colons (0x00AF0CA4's first characters, the rest unread). Types 0 and 2 lift nothing here.
+/// the actor's height (`heights`, by actor: GetHeight 0x007CE5E0) less 1.75 besides (0x007DE0BE). The engine works it out
+/// once, at the action's first run, from the stage alone, so it is the same each time it is worked out here; the
+/// secondary is split at spaces, backslashes and colons (0x00AF0CA4's first characters, the rest unread). Types 0 and 2
+/// lift nothing here.
 fn camera_lift(
     camera: &daolib_sys::StageCamera,
     (s, q): (Vec3, Quat),
     file: Option<&daolib_sys::Stage>,
     cut: &Cutscene,
+    heights: &[f32],
     ground: Option<&crate::movement::ground::Ground>,
 ) -> f32 {
-    const DEFAULT_HEIGHT: f32 = 1.75;
     if !matches!(camera.looking_at_type, 1 | 3) {
         return 0.0;
     }
@@ -828,13 +1059,13 @@ fn camera_lift(
         .filter(|t| !t.is_empty());
     let (mut sum, mut count) = (0.0, 0u32);
     for tag in tags {
-        let acting = cut
+        let Some(acting) = cut
             .actors
             .iter()
-            .any(|a| a.name.eq_ignore_ascii_case(tag) || a.mapping_tag.eq_ignore_ascii_case(tag));
-        if !acting {
+            .position(|a| a.name.eq_ignore_ascii_case(tag) || a.mapping_tag.eq_ignore_ascii_case(tag))
+        else {
             continue;
-        }
+        };
         let delta = file
             .and_then(|f| f.place(tag))
             .zip(ground)
@@ -842,7 +1073,7 @@ fn camera_lift(
                 let at = s + q * Vec3::from_array(place.position);
                 ground.height(at.to_array()) - at.z
             });
-        let height = DEFAULT_HEIGHT;
+        let height = heights.get(acting).copied().unwrap_or(DEFAULT_HEIGHT);
         sum += delta
             + if camera.looking_at_type == 1 {
                 height - DEFAULT_HEIGHT
@@ -1142,7 +1373,11 @@ fn load(
             &cut.end_script
         }
     );
-    let mut playing = Playing::new(stem, cut, (Vec3::ZERO, Quat::IDENTITY), None);
+    let mut playing = Playing::new(stem.clone(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+    playing.extras = install
+        .0
+        .read(&format!("{stem}.cut"))
+        .map_or_else(|_| CutExtras::default(), |b| CutExtras::read(&b, None));
     bind(&mut commands, &mut playing, &mut world, &replacements, &creatures);
     cutscenes.playing = Some(playing);
 }
@@ -1247,6 +1482,18 @@ fn follow_dialogue(
                 );
                 let mut playing = Playing::new(name, cut, stage, key);
                 playing.at_speaker = line.stage_at_speaker;
+                playing.extras = if line.cutscene_in_line {
+                    install
+                        .0
+                        .read(&format!("{file}.dlg"))
+                        .map_or_else(|_| CutExtras::default(), |b| CutExtras::read(&b, Some(at)))
+                } else {
+                    let stem = line.cutscene_name.strip_suffix(".cut").unwrap_or(&line.cutscene_name);
+                    install
+                        .0
+                        .read(&format!("{stem}.cut"))
+                        .map_or_else(|_| CutExtras::default(), |b| CutExtras::read(&b, None))
+                };
                 if !playing.cut.stage.is_empty() {
                     let file = playing.cut.stage.to_ascii_lowercase();
                     let file = file.strip_suffix(".stg").unwrap_or(&file);
@@ -1300,6 +1547,9 @@ fn prepare(
     mut commands: Commands,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
+    world: Res<ScriptWorld>,
+    mut hacks: Local<Option<HashMap<String, AniHack>>>,
+    figures: Query<(&ScriptObject, &crate::world::level::ClipTree)>,
     mut actors: Query<(
         Option<&AnimationGraphHandle>,
         Option<&crate::world::level::ClipRest>,
@@ -1309,12 +1559,20 @@ fn prepare(
         Option<&Figure>,
         Has<Transform>,
         Has<crate::creature::figure::CutPrepared>,
+        Option<&crate::world::level::ClipTree>,
     )>,
 ) {
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
     };
-    let tree = playing.cut.blend_tree.clone();
+    let tree_name = playing.cut.blend_tree.clone();
+    // AutoAdjustHeight's constructor reads the leader's height, once for the cut.
+    if playing.auto_lift.is_none() {
+        let leader = paragon_script::leader(&world.0);
+        playing.auto_lift = Some(figures.iter().find(|(o, _)| o.0 == leader).map_or(0.0, |(_, t)| {
+            crate::world::level::appearance_height(&install.0, t.appearance, t.gender) - DEFAULT_HEIGHT
+        }));
+    }
     for (i, acted) in playing.actors.iter_mut().enumerate() {
         if acted.prepared {
             // Its clips are nodes of the graph they were added to (`CutPrepared`, which goes with that graph when the figure is
@@ -1333,7 +1591,7 @@ fn prepare(
             acted.prepared = true;
             continue;
         };
-        let Ok((graph, rest, player, transitions, walker, figure, placed, _)) = actors.get_mut(entity) else {
+        let Ok((graph, rest, player, transitions, walker, figure, placed, _, tree)) = actors.get_mut(entity) else {
             continue;
         };
         // A figure is ready once level.rs has drawn it (its transform and clips put on together).
@@ -1341,6 +1599,37 @@ fn prepare(
             continue;
         }
         acted.prepared = true;
+        // Its height, and the follower animation hack, at the end of its Bind (0x007E3CED).
+        acted.height = tree.map(|t| crate::world::level::appearance_height(&install.0, t.appearance, t.gender));
+        let hacks = hacks.get_or_insert_with(|| ani_hacks(&install.0));
+        let entry = acted
+            .object
+            .and_then(|o| world.0.get(o))
+            .and_then(|o| hacks.get(&o.tag.to_ascii_lowercase()));
+        let plays_humanoid = tree.map(|t| {
+            install
+                .0
+                .worksheet_cell(2, t.appearance, "PlayHumanoidAnimations")
+                .ok()
+                .and_then(|c| c.number())
+                .is_some_and(|p| p != 0.0)
+        });
+        let stripping = entry.is_some()
+            || strips_with_no_entry(
+                playing.cut.actors[i].pose.is_some(),
+                playing.extras.pose_humanoid.get(i).copied().unwrap_or(false),
+                plays_humanoid,
+            );
+        if stripping {
+            for x in &mut playing.cut.actors[i].actions {
+                if x.kind_type == ANIMATION {
+                    let clip = install.0.tree_node_clip(&tree_name, &x.animation).unwrap_or_default();
+                    if !entry.is_some_and(|e| e.keeps(&clip)) {
+                        x.kind_type = STRIPPED;
+                    }
+                }
+            }
+        }
         if let Some(mut walker) = walker {
             walker.path.clear();
             walker.next = 0;
@@ -1396,19 +1685,25 @@ fn prepare(
                 debug!("cutscene {}: actor {i}'s action {n} names no animation", playing.name);
                 continue;
             }
-            match install.0.tree_node_clip(&tree, &x.animation) {
+            match install.0.tree_node_clip(&tree_name, &x.animation) {
                 Some(file) => {
                     if let Some(node) = node_of(file, &mut graph) {
                         acted.clips.insert(n, node);
                     }
                 }
-                None => warn!("cutscene {}: {tree} has no {}", playing.name, x.animation),
+                None => warn!("cutscene {}: {tree_name} has no {}", playing.name, x.animation),
             }
         }
-        if let Some(pose) = actor.pose {
-            match install.0.tree_node_clip(&tree, &format!("pose_{pose}")) {
+        if stripping {
+            // Its pose gives way to the entry's IdleAnimation, `pause` with none (0x007E360C-0x007E3647).
+            let idle = entry.map_or("pause", |e| e.idle.as_str());
+            acted.pose = tree
+                .and_then(|t| idle_clip(&install.0, t, idle))
+                .and_then(|file| node_of(file, &mut graph));
+        } else if let Some(pose) = actor.pose {
+            match install.0.tree_node_clip(&tree_name, &format!("pose_{pose}")) {
                 Some(file) => acted.pose = node_of(file, &mut graph),
-                None => debug!("cutscene {}: {tree} has no pose_{pose}", playing.name),
+                None => debug!("cutscene {}: {tree_name} has no pose_{pose}", playing.name),
             }
         }
         player.stop_all();
@@ -1432,6 +1727,7 @@ fn skip(
     mut input: ResMut<crate::conversation::dialogue::DialogueInput>,
     mut cutscenes: ResMut<Cutscenes>,
     mut sounds: MessageWriter<CutsceneSound>,
+    mut music: MessageWriter<crate::audio::music::MusicCommand>,
     mut movies: ResMut<crate::ui::video::Movies>,
 ) {
     let asked = std::mem::take(&mut cutscenes.skip);
@@ -1458,7 +1754,12 @@ fn skip(
     }
     if playing.seek_marker() {
         info!("cutscene {} skipped to {:.2} s", playing.name, playing.t);
-    } else if line {
+        return;
+    }
+    // No marker left: the music hands back to `main` (SeekToNextSkipMarker 0x007CF2E0), from either skip (0x0068DCA8,
+    // 0x00691E23).
+    music.write(crate::audio::music::MusicCommand::ReturnToMain);
+    if line {
         playing.replies_offered = true;
     } else {
         playing.ended = true;
@@ -2018,7 +2319,7 @@ mod tests {
             looking_at_type: kind,
         };
         let under = |x: f32| ground.height([648.0 + x, 278.0, 0.0]);
-        let lift = |kind, second| camera_lift(&camera(kind, second), stage, Some(&file), &cut, Some(&ground));
+        let lift = |kind, second| camera_lift(&camera(kind, second), stage, Some(&file), &cut, &[], Some(&ground));
         assert!(
             under(0.0).abs() > 0.1 && (under(4.0) - under(0.0)).abs() > 0.01,
             "uneven ground off the stage's z"
@@ -2071,6 +2372,84 @@ mod tests {
             vertices: vec![vertex(0.0, 0.0, 9), vertex(1.0, 1.0, 1)],
         };
         assert_eq!(odd.value_at(0.5), -1.0);
+    }
+
+    #[test]
+    fn auto_adjust_height_lifts_a_track_once_and_climbs_without_one() {
+        let curve = |base: f32| daolib_sys::CutsceneCurve {
+            base,
+            vertices: Vec::new(),
+        };
+        let action = |kind_type: u8, curves: Vec<daolib_sys::CutsceneCurve>| CutsceneAction {
+            kind_type,
+            stop: 100.0,
+            curves,
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: 100.0,
+            actors: vec![
+                CutsceneActor {
+                    actions: vec![
+                        action(POSITION, vec![curve(0.0), curve(0.0), curve(2.0)]),
+                        action(AUTO_ADJUST_HEIGHT, vec![]),
+                    ],
+                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                    ..Default::default()
+                },
+                CutsceneActor {
+                    actions: vec![action(AUTO_ADJUST_HEIGHT, vec![])],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.auto_lift = Some(-0.15);
+        playing.actors[1].position = Some(Vec3::Z);
+        for _ in 0..2 {
+            playing.pose_all();
+        }
+        assert!((playing.actors[0].position.unwrap().z - 1.85).abs() < 1e-5);
+        assert!((playing.actors[1].position.unwrap().z - 0.7).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_lod_position_is_the_curves_through_the_origin_on_the_stage_or_the_stage_alone() {
+        let cut = Cutscene {
+            run_time: 10.0,
+            ..Default::default()
+        };
+        let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::from_rotation_z(90f32.to_radians()));
+        let mut playing = Playing::new("t".into(), cut, stage, None);
+        assert_eq!(playing.lod_position(), stage.0);
+        let base = |base: f32| daolib_sys::CutsceneCurve {
+            base,
+            vertices: Vec::new(),
+        };
+        playing.extras.lod_curves = vec![base(1.0), base(0.0), base(0.0)];
+        playing.extras.lod_origin = Vec3::new(0.0, 2.0, 0.0);
+        playing.extras.lod_turn = Quat::from_rotation_z(90f32.to_radians());
+        // The curve's (1, 0, 0) turned to (0, 1, 0), plus the origin: (0, 3, 0), on the stage: (-3, 0, 0) from it.
+        assert!((playing.lod_position() - Vec3::new(7.0, 0.0, 0.0)).length() < 1e-5);
+    }
+
+    #[test]
+    fn the_hack_keeps_exact_clips_and_prefixes_and_strips_a_humanoid_pose_from_a_creature_that_plays_none() {
+        let mut hack = AniHack::default();
+        hack.add("cs*");
+        hack.add("MH.dg_tk_up");
+        assert!(hack.keeps("mh.dg_tk_up.ani"));
+        // The exact list compares as it is, and a prefix in any case.
+        assert!(!hack.keeps("MH.dg_tk_up.ani"));
+        assert!(hack.keeps("CS_shale.awaken.ani"));
+        assert!(!hack.keeps("mh.po_body_01.ani"));
+        assert!(!hack.keeps("c"));
+        assert!(strips_with_no_entry(true, true, Some(false)));
+        assert!(!strips_with_no_entry(true, true, Some(true)));
+        assert!(!strips_with_no_entry(true, true, None));
+        assert!(!strips_with_no_entry(false, true, Some(false)));
+        assert!(!strips_with_no_entry(true, false, Some(false)));
     }
 
     #[test]

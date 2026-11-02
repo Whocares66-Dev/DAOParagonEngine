@@ -69,6 +69,7 @@
 use crate::input::{KeyMessage, NumberedInput};
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
@@ -699,72 +700,119 @@ fn drive_leader(
     walker.next = 1;
 }
 
+/// The first bone of a name under a creature, in any case.
+fn bone_under(
+    creature: Entity,
+    name: &str,
+    children: &Query<&Children>,
+    bones: &Query<(&Name, &GlobalTransform)>,
+) -> Option<Vec3> {
+    children.iter_descendants(creature).find_map(|e| {
+        let (n, at) = bones.get(e).ok()?;
+        n.as_str()
+            .eq_ignore_ascii_case(name)
+            .then(|| crate::audio::mixer::to_game(at.translation()))
+    })
+}
+
+/// Where a creature's eyes are from its place (CCCreature::EyesLocal 0x006A1BF0, turned by its facing at 0x0068D4B0): the
+/// midpoint of the bones `eye_Left` and `eye_Right`, else `LeftEye` and `RightEye`, else `Head`, else 1.75 m up.
+fn eyes_from(
+    creature: Entity,
+    feet: Vec3,
+    children: &Query<&Children>,
+    bones: &Query<(&Name, &GlobalTransform)>,
+) -> Vec3 {
+    let bone = |name: &str| bone_under(creature, name, children, bones);
+    let pair = |a: &str, b: &str| Some((bone(a)? + bone(b)?) * 0.5);
+    pair("eye_Left", "eye_Right")
+        .or_else(|| pair("LeftEye", "RightEye"))
+        .or_else(|| bone("Head"))
+        .map_or(Vec3::Z * 1.75, |eyes| eyes - feet)
+}
+
+/// A line's shot (0x0068D4B0's sums): the camera's place and its look, the game's, of a speaker at `at` whose eyes are `off`
+/// from there, with the partner at `partner`. From the eyes, 0.9 m toward the partner's feet on the flat (a creature),
+/// 90% of the way there (anything else), swung 15 degrees; looking back at the eyes 6 cm low and 2 degrees off centre.
+fn dialogue_shot(at: Vec3, off: Vec3, partner: Vec3, creature: bool) -> (Vec3, Vec3) {
+    let d = (partner - at - off).truncate();
+    let v = if creature {
+        d.try_normalize().unwrap_or(Vec2::Y) * 0.9
+    } else {
+        d * 0.9
+    };
+    let swung = Vec2::from_angle(15f32.to_radians()).rotate(v);
+    let aim = Vec2::from_angle(2f32.to_radians()).rotate(swung);
+    (at + off + swung.extend(0.0), -aim.extend(0.06))
+}
+
 /// A conversation's line without a cut, as the dialogue camera shows it (0x0068D4B0: lib-agent-2,
-/// 2026-10-18): a close-up of the speaker, snapped every frame (a new speaker a hard cut), from 0.9
-/// m off its eyes toward the controlled creature at eye height, swung 15 degrees off that line,
-/// looking back at its eyes 6 cm low and 2 degrees off centre, its vertical field of view 40
-/// degrees over the aspect; the controlled creature hidden (alpha 0) meanwhile. A placeable speaker's
-/// eyes are 1 m up and the camera 90% of the way to the controlled creature. Inferred: a creature's
-/// eyes at its appearance's Height, and the swing and the offset turned the same way.
+/// 2026-10-18; DAOLib dev/CUTSCENES.md): a close-up of the speaker, snapped every frame (a new speaker a hard cut),
+/// [`dialogue_shot`], its vertical field of view 40 degrees over the aspect; the other party hidden (alpha 0, 0x0068E0C2)
+/// meanwhile. That party is the controlled creature, or the hero when the controlled creature owns the conversation
+/// (GetCameraPartner 0x0068D270, GetHeroCreature 0x0068CFA0). A placeable speaker's eyes are 1 m up (not a creature: the
+/// cast, slot 4). The bones are last frame's: this runs ahead of the frame's propagation.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn dialogue_view(
-    install: Res<crate::world::level::Install>,
     world: Res<crate::scripting::ScriptWorld>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
-    objects: Query<(&crate::scripting::ScriptObject, &Transform), Without<crate::render::render_path::PathCamera>>,
-    mut controlled: Query<
-        (Entity, &Transform, &mut Visibility),
-        (
-            With<crate::movement::follow::Controlled>,
-            Without<crate::render::render_path::PathCamera>,
-        ),
+    objects: Query<
+        (Entity, &crate::scripting::ScriptObject, &Transform),
+        Without<crate::render::render_path::PathCamera>,
     >,
+    mut seen: Query<&mut Visibility>,
+    children: Query<&Children>,
+    bones: Query<(&Name, &GlobalTransform)>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
     windows: Query<&Window>,
     mut hidden: Local<Option<Entity>>,
 ) {
+    let place = |id: u32| {
+        objects
+            .iter()
+            .find(|(_, o, _)| o.0 == id)
+            .map(|(e, _, t)| (e, t.translation))
+    };
     let speaking = (cutscenes.playing.is_none())
         .then(|| dialogue.speaker(&world))
         .flatten()
-        .and_then(|id| Some((id, objects.iter().find(|(o, _)| o.0 == id)?.1.translation)));
-    let Some((speaker, at)) = speaking else {
-        if let Some(entity) = hidden.take()
-            && let Ok((_, _, mut seen)) = controlled.get_mut(entity)
-        {
-            *seen = Visibility::Inherited;
+        .and_then(|id| Some((id, place(id)?)));
+    let controlled = paragon_script::controlled(&world.0);
+    let partner_id = if dialogue.owner() == Some(controlled) {
+        world.0.hero()
+    } else {
+        controlled
+    };
+    let shot = speaking.zip(place(partner_id));
+    // The party goes back as a line with a cut gives it 1.0 (0x0068DE58), or as the partner changes.
+    if let Some(entity) = *hidden
+        && shot.is_none_or(|(_, (partner, _))| partner != entity)
+    {
+        if let Ok(mut visibility) = seen.get_mut(entity) {
+            *visibility = Visibility::Inherited;
         }
-        return;
-    };
-    let Ok((entity, toward, mut seen)) = controlled.single_mut() else {
-        return;
-    };
-    let toward = toward.translation;
-    if *hidden != Some(entity) {
-        *seen = Visibility::Hidden;
-        *hidden = Some(entity);
+        *hidden = None;
     }
-    let o = world.0.get(speaker);
-    let placeable = o.is_some_and(|o| o.kind == paragon_script::ObjectType::Placeable);
-    let eyes = if placeable {
-        1.0
-    } else {
-        o.filter(|o| o.appearance > 0)
-            .and_then(|o| install.0.table_number("apr_base.gda", o.appearance, "Height").ok())
-            .map_or(1.75, |h| h as f32)
+    let Some(((speaker, (speaker_entity, at)), (partner, toward))) = shot else {
+        return;
     };
-    let eye = at + Vec3::Z * eyes;
-    let flat = (toward - at).truncate();
-    let way = if flat.length_squared() > 1e-6 {
-        flat.normalize()
+    if *hidden != Some(partner) {
+        if let Ok(mut visibility) = seen.get_mut(partner) {
+            *visibility = Visibility::Hidden;
+        }
+        *hidden = Some(partner);
+    }
+    let creature = world
+        .0
+        .get(speaker)
+        .is_some_and(|o| o.kind == paragon_script::ObjectType::Creature);
+    let off = if creature {
+        eyes_from(speaker_entity, at, &children, &bones)
     } else {
-        Vec2::Y
+        Vec3::Z
     };
-    let off = if placeable { 0.9 * flat.length() } else { 0.9 };
-    let swing = Vec2::from_angle(15f32.to_radians()).rotate(way);
-    let from = eye + (swing * off).extend(0.0);
-    let look = (eye - Vec3::Z * 0.06) - from;
-    let look = Quat::from_rotation_z(2f32.to_radians()) * look;
+    let (from, look) = dialogue_shot(at, off, toward, creature);
     let aspect = windows
         .iter()
         .next()
@@ -911,7 +959,13 @@ pub(crate) fn place(
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut game: ResMut<GameCamera>,
     walkers: Query<
-        (Entity, &Transform, Option<&crate::scripting::ScriptObject>),
+        (
+            Entity,
+            &Transform,
+            Option<&crate::scripting::ScriptObject>,
+            Option<&crate::world::level::ClipTree>,
+            Option<&crate::scripting::performer::Performer>,
+        ),
         (
             With<crate::movement::follow::Controlled>,
             Without<crate::render::render_path::PathCamera>,
@@ -919,13 +973,17 @@ pub(crate) fn place(
     >,
     mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render::render_path::PathCamera>>,
     windows: Query<&Window, With<PrimaryWindow>>,
+    children: Query<&Children>,
+    bones: Query<(&Name, &GlobalTransform)>,
+    mut follows: Local<HashMap<i32, bool>>,
 ) {
     if !game.on {
         return;
     }
-    let Ok((walker, at, object)) = walkers.single() else {
+    let Ok((walker, at, object, tree, performer)) = walkers.single() else {
         return;
     };
+    let feet = at.translation.z;
     // #34: control switched (0x00637220's FocusCameraOnObject, SetTarget; `OnTargetChanged` 0x007709B0), the view not
     // reset behind the new creature. In the tactical view the pan becomes the focus less the new creature's place, so
     // the view stays where it was; in the close view, within 15 m the pivot eases from the old creature over
@@ -957,12 +1015,33 @@ pub(crate) fn place(
         game.easing = (s < 1.0).then_some((from, done, length));
     }
     let at = &at;
-    // Its height: its appearance's (apr_base Height), eased.
-    let tall = object
-        .and_then(|o| world.0.get(o.0))
-        .filter(|o| o.appearance > 0)
-        .and_then(|o| install.0.table_number("apr_base.gda", o.appearance, "Height").ok())
-        .map_or(1.75, |h| h as f32);
+    // Its height (0x007EEA70): CCCreature::GetHeight 0x006A1A30 asked whether it is on the follow list (the controller's
+    // list +0x34, SetObjectFollowed 0x007EED00). Off it, its appearance's; on it, or with no appearance, its `head` bone's
+    // height over its model, 1.75 with none. The list is a creature under an effect whose row has CameraFollow (ApplyEffect
+    // 0x007A0ED7, removal 0x007A0947; GRABBED alone in effects.gda) or giving a deathblow at a positional row (0x00746440,
+    // 0x007473CA), found here from those, which last as long as its entries do.
+    let o = object.and_then(|o| world.0.get(o.0));
+    let followed = performer.is_some_and(crate::scripting::performer::Performer::camera_follows)
+        || o.is_some_and(|o| {
+            o.effects.iter().any(|e| {
+                *follows.entry(e.kind).or_insert_with(|| {
+                    install
+                        .0
+                        .worksheet_cell(136, e.kind, "CameraFollow")
+                        .ok()
+                        .and_then(|c| c.number())
+                        .is_some_and(|f| f != 0.0)
+                })
+            })
+        });
+    let tall = match o.filter(|o| o.appearance > 0) {
+        Some(o) if !followed => crate::world::level::appearance_height(
+            &install.0,
+            tree.map_or(o.appearance, |t| t.appearance),
+            tree.map_or(0, |t| t.gender),
+        ),
+        _ => bone_under(walker, "head", &children, &bones).map_or(1.75, |head| head.z - feet),
+    };
     // Reset behind the creature when it is new (an area entered): the yaw behind its facing, the
     // pitch lerp(45, 85, s), no pan; the zoom kept.
     if game.behind_of != Some(walker) {
@@ -1045,6 +1124,19 @@ pub(crate) fn place(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_line_is_shot_from_the_speakers_eyes_toward_the_partners_feet() {
+        let eyes = Vec3::new(0.0, 0.0, 1.7);
+        let (from, look) = super::dialogue_shot(Vec3::ZERO, eyes, Vec3::new(5.0, 0.0, 0.0), true);
+        let turned = 15f32.to_radians();
+        assert!((from - Vec3::new(0.9 * turned.cos(), 0.9 * turned.sin(), 1.7)).length() < 1e-5);
+        let aim = 17f32.to_radians();
+        assert!((look - Vec3::new(-0.9 * aim.cos(), -0.9 * aim.sin(), -0.06)).length() < 1e-5);
+        // A placeable's: 90% of the way, unnormalised, and its 1 m up.
+        let (from, _) = super::dialogue_shot(Vec3::ZERO, Vec3::Z, Vec3::new(10.0, 0.0, 0.0), false);
+        assert!((from - Vec3::new(9.0 * turned.cos(), 9.0 * turned.sin(), 1.0)).length() < 1e-5);
+    }
+
     use super::*;
 
     /// The tactical view's party height (0x00770030): a member high above takes it up to its height less 3.54 m, never

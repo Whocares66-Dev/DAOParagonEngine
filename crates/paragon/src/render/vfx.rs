@@ -2506,10 +2506,22 @@ fn simulate_emitters(
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
     cutoff: Res<crate::input::camera_fade::SceneCutoff>,
+    cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
+    world: Res<ScriptWorld>,
+    objects: Query<&ScriptObject>,
 ) {
     let (Ok(root), Ok(camera)) = (roots.single(), cameras.single()) else {
         return;
     };
+    // The party's effects stop their births in a cut, but for the cut's own actors (SuspendForCutscene 0x0067C980: slot
+    // 0x134 with 0 and +0x23D = 0 for party members, 1 for the rest; then 1 for each of the cut's bound objects,
+    // 0x007E3FD9-0x007E4037), and go on when it is let go (ResumeAfterCutscene 0x0067CAD0): the emit bit, tested before
+    // the spawn count (0x005530DC; DAOLib EFFECTS.md, "The emit bit"). What is alive goes on ageing.
+    let silent = cutscenes
+        .playing
+        .as_ref()
+        .map(|p| silenced_in_cut(paragon_script::party_members(&world.0), &p.bound_objects()))
+        .unwrap_or_default();
     let real_step = real.delta_secs();
     let to_level = root.affine().inverse();
     let eye_affine = to_level * camera.affine();
@@ -2523,6 +2535,11 @@ fn simulate_emitters(
         let effect = &mut *effect;
         let step = effect.step;
         let asset = effect.asset.clone();
+        let holder = effect
+            .key
+            .map(|(holder, _)| holder)
+            .or_else(|| objects.get(effect.owner).ok().map(|o| o.0));
+        let emit = !holder.is_some_and(|h| silent.contains(&h));
         // The bound shapes where the owner's nodes are now (the sampler reads PhysX's world getters).
         let world_shapes: Vec<WorldShape> = effect
             .shapes
@@ -2602,6 +2619,7 @@ fn simulate_emitters(
                         frame,
                         frame,
                         target,
+                        true,
                         &mut random,
                     );
                 }
@@ -2616,6 +2634,7 @@ fn simulate_emitters(
                 previous_frame,
                 frame,
                 target,
+                emit,
                 &mut random,
             );
             sim.previous = Some((now, frame));
@@ -2655,6 +2674,11 @@ fn simulate_emitters(
             }
         }
     }
+}
+
+/// The party members whose effects a cut stops: those it has not bound.
+fn silenced_in_cut(party: impl IntoIterator<Item = u32>, bound: &[u32]) -> Vec<u32> {
+    party.into_iter().filter(|m| !bound.contains(m)).collect()
 }
 
 /// The age map at a share of life (0x005607C0): linear between keys, flat beyond the ends.
@@ -2703,6 +2727,7 @@ fn step_emitter(
     previous_frame: Affine3A,
     frame: Affine3A,
     target: Option<Vec3>,
+    emit: bool,
     random: &mut Lcg,
 ) {
     if h <= 0.0 {
@@ -2818,6 +2843,10 @@ fn step_emitter(
         }
     }
 
+    // The emit bit (0x005530DC-0x005530EF): clear, neither the spawn count nor the spawns, so a burst stays armed.
+    if !emit {
+        return;
+    }
     // The spawn count (0x0053EC80).
     let from = Vec3::from(previous.translation);
     let to = Vec3::from(now.translation);
@@ -3443,7 +3472,7 @@ mod tests {
             mesh: Handle::default(),
         };
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, &mut Lcg::default());
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 1);
         assert!((sim.particles[0].age - 0.3).abs() < 1e-6);
     }
@@ -3494,6 +3523,7 @@ mod tests {
             a,
             a,
             Some(Vec3::ZERO),
+            true,
             &mut Lcg::default(),
         );
         let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
@@ -3625,7 +3655,7 @@ mod tests {
         let a = Affine3A::IDENTITY;
         let mut born = Vec::new();
         for _ in 0..10 {
-            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, &mut random);
+            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, &mut random);
             born.push(sim.particles.len());
         }
         assert_eq!(born, [0, 1, 1, 2, 2, 3, 3, 4, 4, 5]);
@@ -3655,8 +3685,8 @@ mod tests {
         };
         let mut random = Lcg::default();
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, &mut random);
-        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, &mut random);
+        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, true, &mut random);
+        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, true, &mut random);
         assert_eq!(sim.particles.len(), 3);
         assert!(!sim.armed);
     }
@@ -3686,14 +3716,43 @@ mod tests {
         };
         let mut random = Lcg::default();
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, &mut random);
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, &mut random);
         for _ in 0..10 {
-            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, &mut random);
+            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, &mut random);
         }
         let p = sim.particles[0];
         // One second fallen: 0.5 * 9.8 * 1^2.
         assert!((p.position.z + 4.9).abs() < 1e-3, "{}", p.position.z);
         assert_eq!(p.velocity, Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_cut_silences_the_party_but_its_own_actors_and_a_silent_emitter_keeps_its_burst() {
+        assert_eq!(silenced_in_cut([1, 2, 3], &[2, 9]), vec![1, 3]);
+        let emitter = Emitter {
+            kind: 1,
+            life: 1.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim {
+            item: 0,
+            live: Live::of(&emitter),
+            particles: Vec::new(),
+            carry: 0.0,
+            armed: true,
+            previous: None,
+            ribbon: None,
+            fade: 1.0,
+            shapes: Vec::new(),
+            shares: Vec::new(),
+            mesh_entity: Entity::PLACEHOLDER,
+            mesh: Handle::default(),
+        };
+        let a = Affine3A::IDENTITY;
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, false, &mut Lcg::default());
+        assert!(sim.armed);
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, &mut Lcg::default());
+        assert!(!sim.armed);
     }
 }
 

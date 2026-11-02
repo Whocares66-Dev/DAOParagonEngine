@@ -4096,6 +4096,17 @@ pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
     ((2.0 * radius).powi(2) + height.powi(2)).sqrt()
 }
 
+/// A creature's height as its appearance object keeps it (CAppearance +0x64, set by 0x007484E0 from 0x00748A40): its
+/// merged apr_ row's Height, Height_F for a woman (see [`appearance_size`]), 1.8 where the row has none.
+pub fn appearance_height(install: &Index, appearance: i32, gender: i32) -> f32 {
+    let column = if gender == 2 { "Height_F" } else { "Height" };
+    install
+        .worksheet_cell(2, appearance, column)
+        .ok()
+        .and_then(|c| c.number())
+        .map_or(1.8, |h| h as f32)
+}
+
 /// What a creature was drawn with.
 struct Creature {
     /// Its figure's entity (`figure::FigureOf`): what holds entities of its parts is a component of it.

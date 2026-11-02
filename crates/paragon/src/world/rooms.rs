@@ -20,6 +20,11 @@
 //!   dao_character.wesl, already ported). A never-seen room is not drawn at all (Show(false)).
 //! - **Creatures and placeables** in a never-seen room are not drawn (the observed result; how the exe does it is not
 //!   read). Their scripts and AI run on.
+//! - **A cut suspends the area** (CCArea::SuspendForCutscene 0x0067C980, from the cut player's step to state 2,
+//!   0x007E3F76, a script's cut and a line's alike: Start 0x007CD0D0 from 0x00692B63 and 0x0068E5A0): every room in view
+//!   at once (slots 0x58(1, 1), 0x7C(1), 0x5C(0)), the area's update, which runs RoomsSeen, stopped (+0x3FC cleared) and
+//!   +0x608 set, so the teardown's resume (0x0067CAD0, from 0x007E1784) works the rooms out again, fading as ever. The
+//!   seen list is not touched: RoomsSeen alone adds to it. Inferred: SetSeen's second argument is its "at once".
 //! - **Outdoors** (EnvAreaChunkIsChunk): every cell is in view, nothing is hidden or dimmed (what Eluvian shows;
 //!   the cause is not found, lib-agent-2's note section 4).
 //!
@@ -272,6 +277,19 @@ pub(crate) fn pair_blocked(doors: &[Door], a: i32, b: i32) -> bool {
     between.peek().is_some() && between.all(|d| d.blocks)
 }
 
+/// SuspendForCutscene's rooms (0x0067C980): each in view with no darkness, nothing hidden, +0x608 set.
+fn suspend(vis: &mut RoomVisibility) {
+    let rooms: Vec<i32> = vis.sees.keys().copied().collect();
+    for room in rooms {
+        vis.state.insert(room, IN_VIEW);
+        vis.dark.insert(room, 0.0);
+    }
+    vis.dirty = true;
+    vis.first = false;
+    vis.engaged = true;
+    vis.hidden.clear();
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_rooms(
     time: Res<Time>,
@@ -280,6 +298,7 @@ fn update_rooms(
     script: Res<ScriptWorld>,
     install: Option<Res<Install>>,
     objects: Query<&ScriptObject>,
+    cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     mut vis: ResMut<RoomVisibility>,
     mut kinds: Local<HashMap<(i32, i32), Option<bool>>>,
 ) {
@@ -316,6 +335,11 @@ fn update_rooms(
     if ground.chunked() || vis.sees.is_empty() {
         vis.engaged = false;
         vis.hidden.clear();
+        return;
+    }
+    // A cut suspends the area (the module's head says how): nothing here runs until it is let go.
+    if cutscenes.is_some_and(|c| c.playing.is_some()) {
+        suspend(&mut vis);
         return;
     }
     // The party's rooms in its order, each once; a dead member contributes nothing.
@@ -582,6 +606,27 @@ fn standard_copy(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cut_shows_every_room_at_once_and_leaves_the_seen_list_for_the_resume() {
+        let mut vis = super::RoomVisibility::default();
+        vis.sees.insert(1, vec![]);
+        vis.sees.insert(2, vec![]);
+        vis.seen_list = vec![1];
+        vis.state.insert(1, super::SEEN_BEFORE);
+        vis.state.insert(2, super::NEVER_SEEN);
+        vis.dark.insert(1, 0.7);
+        vis.dark.insert(2, 1.0);
+        vis.hidden.insert(9);
+        super::suspend(&mut vis);
+        for room in [1, 2] {
+            assert_eq!(vis.state_of(room), Some(super::IN_VIEW));
+            assert_eq!(vis.dark_of(room), 0.0);
+        }
+        assert!(vis.hidden.is_empty());
+        assert_eq!(vis.seen_list, vec![1]);
+        assert!(vis.dirty);
+    }
+
     use super::*;
 
     fn graph(sees: &[(i32, &[i32])], connects: &[(i32, &[i32])]) -> (HashMap<i32, Vec<i32>>, HashMap<i32, Vec<i32>>) {

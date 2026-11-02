@@ -8,7 +8,7 @@
 //! left and right gains), smoothing them over 15 ms, so a fade or a pan never clicks and rodio's
 //! spatial sink (which attenuates by inverse square, not by FMOD's rolloff or a project's envelope
 //! over distance) is not used. A mixer crate (kira) would add buses and effects; what the game
-//! needs of them (categories' volumes, ducking, reverb) is not here yet, and the voice's gain is
+//! needs of them (ducking is ducking.rs's, reverb is not here yet), and the voice's gain is
 //! the one place they will go.
 //!
 //! The state of every voice is in [`Mixer`], not in components, so a voice's owner (the music, an
@@ -394,8 +394,33 @@ impl Plugin for MixerPlugin {
     }
 }
 
-/// The options' volumes (`AudioOptions`): each category's gain, 0 where its sounds are disabled. A stand-in curve: the option's
-/// 0 to 10 over 10, the engine's mapping to FMOD's categories not being read.
+/// The categories the options' voice volume sets (ApplyVolumeOptions 0x005BC2F0; the table at 0x00BF9820 and the two named
+/// after it), in lower case as a voice's is. Any other that is not the music takes the effects' (the function names footsteps,
+/// movement, gui, combat, vfx, placeables, ambient, vfxambient, unducked, cutscene, amb_oneshots, dog_main; the children
+/// of those aren't read through the shim, so anything else is taken as one: inferred).
+const VOICE_CATEGORIES: [&str; 6] = [
+    "voconversation",
+    "voambient",
+    "voambient_ss",
+    "vonarration",
+    "crambient_ss",
+    "hespith_duck",
+];
+
+/// A slider's gain (0x005B61B0, 0x005B6110): above 9.99 0 dB, below 0.01 -60 dB, else (10 - x) x -3 dB; 10^(dB/20), which at
+/// or below 0.001 (-60 dB) is silence.
+fn slider_gain(x: f32) -> f32 {
+    let db = if x > 9.99 {
+        0.0
+    } else if x < 0.01 {
+        -60.0
+    } else {
+        (10.0 - x) * -3.0
+    };
+    if db <= -60.0 { 0.0 } else { 10f32.powf(db / 20.0) }
+}
+
+/// The options' volumes (`AudioOptions`): each category's gain, -60 dB (silence) where its sounds are disabled.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct Volumes {
     pub effects: f32,
@@ -419,13 +444,24 @@ impl Volumes {
             if o.number(disabled) != 0.0 || o.number("AudioOptions.SoundDisabled") != 0.0 {
                 0.0
             } else {
-                (o.number(volume) / 10.0).clamp(0.0, 1.0)
+                slider_gain(o.number(volume))
             }
         };
         Self {
             effects: gain("AudioOptions.SFXDisabled", "AudioOptions.SoundFXVolume"),
             music: gain("AudioOptions.MusicDisabled", "AudioOptions.MusicVolume"),
             dialog: gain("AudioOptions.DialogDisabled", "AudioOptions.DialogVolume"),
+        }
+    }
+
+    /// The gain of a voice of a category: the music's its own, a spoken one's the dialogue's, the rest the effects'.
+    fn of(&self, music: bool, category: &str) -> f32 {
+        if music {
+            self.music
+        } else if VOICE_CATEGORIES.contains(&category) {
+            self.dialog
+        } else {
+            self.effects
         }
     }
 }
@@ -558,8 +594,7 @@ fn drive(
             (live.fade - live.rate * dt).max(live.target)
         };
         let spec = &entry.spec;
-        let category = if spec.music { volumes.music } else { volumes.effects }
-            * ducks.get(&spec.category).copied().unwrap_or(1.0);
+        let category = volumes.of(spec.music, &spec.category) * ducks.get(&spec.category).copied().unwrap_or(1.0);
         let (mut left, mut right) = (spec.gain * live.fade * category, spec.gain * live.fade * category);
         if let Some(s) = &spec.spatial {
             let (l, r, _) = spatial_gains(&listener, s);
@@ -582,6 +617,29 @@ fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slider_is_three_decibels_a_step_silent_at_its_foot() {
+        assert_eq!(slider_gain(10.0), 1.0);
+        assert_eq!(slider_gain(9.995), 1.0);
+        assert!((slider_gain(5.0) - 10f32.powf(-0.75)).abs() < 1e-6);
+        assert_eq!(slider_gain(0.0), 0.0);
+        assert!((slider_gain(1.0) - 10f32.powf(-27.0 / 20.0)).abs() < 1e-6);
+        assert!(slider_gain(0.01) > 0.0);
+    }
+
+    #[test]
+    fn a_voice_takes_the_volume_of_its_category() {
+        let v = Volumes {
+            effects: 0.1,
+            music: 0.2,
+            dialog: 0.3,
+        };
+        assert_eq!(v.of(true, "music"), 0.2);
+        assert_eq!(v.of(false, "voambient"), 0.3);
+        assert_eq!(v.of(false, "hespith_duck"), 0.3);
+        assert_eq!(v.of(false, "footsteps"), 0.1);
+    }
 
     fn clip(samples: Vec<i16>, channels: u16, start: usize, lead: usize, looping: bool) -> Clip {
         let controls = Arc::new(Controls::default());

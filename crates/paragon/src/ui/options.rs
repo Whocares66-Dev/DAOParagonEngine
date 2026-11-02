@@ -479,6 +479,8 @@ mod tests {
         o.set("AudioOptions.MusicVolume", "5");
         o.set("AudioOptions.SFXDisabled", "1");
         let v = Volumes::from_options(&o);
-        assert_eq!((v.music, v.effects, v.dialog), (0.5, 0.0, 1.0));
+        // 5 is -15 dB (0x005B61B0).
+        assert!((v.music - 10f32.powf(-0.75)).abs() < 1e-6);
+        assert_eq!((v.effects, v.dialog), (0.0, 1.0));
     }
 }
