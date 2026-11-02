@@ -26,6 +26,8 @@ pub struct Member {
     pub class_name: String,
     /// The race (`Stats.Race`) and the hero's background, the ranks of the record's icons.
     pub race: i32,
+    /// Its gender, as `GetGender` answers it (`CCCreature::GetGender` 0x006A3650: the appearance record's byte +0x50; 2 female).
+    pub gender: i32,
     /// Whether the creature is in combat (`InCombat`), and its auto level-up switch (`Stats.AutoLevelUp`).
     pub in_combat: bool,
     pub auto_level: bool,
@@ -303,6 +305,8 @@ pub struct ItemView {
     pub rune_mask: i32,
     /// Its rune slots (item +0x4BC, `RuneSlots`), each the rune in it or none.
     pub runes: Vec<Option<ItemView>>,
+    /// Its item properties (item +0x680, rows of itemprps).
+    pub properties: Vec<i32>,
 }
 
 /// An ability listed for the level-up screen: its place in the list and what the screen reads of its abi_base row.
@@ -556,6 +560,17 @@ impl Invoke {
     }
 }
 
+/// `GUIBookback` (scene 0x3B; both false from the constructor 0x007178B0).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BookBack {
+    /// `ShowContents` (+0xC0): 0 on a fresh show (0x007169D0), on the close (0x00717090) and when the book is hidden
+    /// (`SetShowBookBack` 0x0060B1A0), 1 only on `ShowBookContents` (0x00716A40), which the book's own frame 2 sends. The pages
+    /// wait on it (`BookContents.SetupShowContents`).
+    pub show_contents: bool,
+    /// `ShowBlack` (+0xD0): 1 while the world map is the loading screen (0x006C60D5), 0 on the world map's close (0x0072EF61).
+    pub show_black: bool,
+}
+
 #[derive(Default)]
 pub struct Tree {
     /// The save and load screens' data.
@@ -716,9 +731,15 @@ pub struct Tree {
     /// The engine's tutorial control as the popup layer reads it (gui_tutorials.rs).
     pub tutorials: crate::ui::tutorials::View,
     pub alerts: crate::ui::approval::Alerts,
-    /// The quest the journal is to open at (`GUIJournal.NotificationQuest`, `NotificationQuestIsCompleted`), as `GUI.GoToQuest`
-    /// primed it (gui.rs).
-    pub journal_notice: (String, bool),
+    /// `GUIJournal`: what the journal is to open at and what it last had selected (journal.rs).
+    pub journal_scene: crate::ui::journal::Scene,
+    /// `GUIBookback`'s two switches ([`BookBack`]).
+    pub bookback: BookBack,
+    /// Achievements unlocked, by name (`HasAchievement`; the script world's, gui.rs).
+    pub achievements: HashSet<String>,
+    /// `MeetsItemPropertyCondition`'s answers (0x006ACF60) by creature, item and property, while a screen is up
+    /// (requirements.rs: a script's, which the movie's synchronous question cannot run).
+    pub item_conditions: HashMap<(u32, u32, i32), bool>,
     /// The creature whose tactics the interface has written since the world was last read (gui_tactics.rs).
     pub tactics_written: Option<u32>,
     /// The party's pool (the hero first, then every follower with a state) and their names.
@@ -1084,22 +1105,7 @@ impl Tree {
                     _ => None,
                 }
             }
-            // The quest a notification's click points at (`GoToQuest`'s 0x00707DB0 sets GUIJournal +0xC0 and +0x110).
-            "GUIJournal" if rest == ["NotificationQuest"] => Some(self.journal_notice.0.clone()),
-            "GUIJournal" if rest == ["NotificationQuestIsCompleted"] => {
-                Some(u8::from(self.journal_notice.1).to_string())
-            }
-            "GUIJournal" => Some(
-                match rest {
-                    // What the player last selected (the movie writes it), and what is to be pointed at: nothing.
-                    ["LastSelectedQuest" | "LastSelectedQuestGroup" | "LastSelectedCompletedQuest"] => "",
-                    ["LastSelectedCompletedQuestGroup" | "LastSelectedCodex" | "NotificationContentID"] => "",
-                    ["LastSelectedCodexGroup" | "NotificationQuestIsCompleted" | "NotificationOpenPRCTab"] => "0",
-                    [n] if n.starts_with("Notification") => "",
-                    _ => return None,
-                }
-                .to_owned(),
-            ),
+            "GUIJournal" => self.journal_scene.get(rest),
             "ContentManager" => match rest {
                 ["DlcEnabled"] | ["DirtyOfferCount"] | ["DirtyProgressCount"] => Some("0".into()),
                 _ => None,
@@ -1228,15 +1234,17 @@ impl Tree {
             // The item split's stack (`GUIPopupLayer.ItemStack` is the item's id, which the store's Popups.ShowItemSplitDialog
             // writes): its cost, trade state and icon, for the sale's value.
             "GUIPopupLayer" => match rest {
-                ["ItemStack", field @ ..] => {
+                ["ItemStack", field @ ..] if !field.is_empty() => {
                     let id = self.written.get("GUIPopupLayer.ItemStack")?.parse().ok()?;
                     self.item(id)?.field(field)
                 }
+                // Not yet written: as ResetPopup (0x00708C70) leaves it (popup.rs).
+                [name] => crate::ui::popup::unset(name),
                 _ => None,
             },
             "GUIBookback" => match rest {
-                ["ShowBlack"] => Some("0".into()),
-                ["ShowContents"] => Some(u8::from(self.book_up()).to_string()),
+                ["ShowBlack"] => Some(u8::from(self.bookback.show_black).to_string()),
+                ["ShowContents"] => Some(u8::from(self.bookback.show_contents).to_string()),
                 _ => None,
             },
             "Container" => {
@@ -1974,6 +1982,25 @@ mod tests {
             t.get("GUI.SelectedChar.Stats.QuickSlots.0.ItemIcon").as_deref(),
             Some("ab_fire")
         );
+    }
+
+    /// The book's switches answer as they are set, and the layer's unwritten attributes as ResetPopup leaves them (0x00708C70).
+    #[test]
+    fn the_scenes_answer_their_attributes() {
+        let mut t = tree();
+        assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("0"));
+        t.bookback.show_contents = true;
+        assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("1"));
+        assert_eq!(t.get("GUIBookback.ShowBlack").as_deref(), Some("0"));
+        assert_eq!(t.get("GUIBookback.NoSuch"), None);
+        assert_eq!(t.get("GUIPopupLayer.CheckboxText").as_deref(), Some(""));
+        assert_eq!(t.get("GUIPopupLayer.ItemStack").as_deref(), Some("4294967295"));
+        t.written
+            .insert("GUIPopupLayer.CheckboxText".into(), "Don't ask again".into());
+        assert_eq!(t.get("GUIPopupLayer.CheckboxText").as_deref(), Some("Don't ask again"));
+        assert_eq!(t.get("GUIPopupLayer.NoSuch"), None);
+        assert_eq!(t.get("GUIJournal.LastSelectedCodexGroup").as_deref(), Some("0"));
+        assert_eq!(t.get("GUIJournal.NoSuch"), None);
     }
 
     #[test]

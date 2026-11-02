@@ -15,6 +15,8 @@ pub(crate) mod crafting;
 #[cfg(feature = "gui")]
 pub(crate) mod credits;
 #[cfg(feature = "gui")]
+pub(crate) mod datetime;
+#[cfg(feature = "gui")]
 pub(crate) mod death;
 #[cfg(feature = "gui")]
 pub(crate) mod examine;
@@ -45,6 +47,8 @@ pub(crate) mod picker_stage;
 pub(crate) mod popup;
 #[cfg(feature = "gui")]
 pub(crate) mod portrait;
+#[cfg(feature = "gui")]
+pub(crate) mod requirements;
 #[cfg(feature = "gui")]
 pub(crate) mod saves;
 #[cfg(feature = "gui")]

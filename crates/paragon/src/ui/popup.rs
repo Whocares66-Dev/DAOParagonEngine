@@ -18,8 +18,14 @@
 //!   run here with `event_now`.
 //! - A script's box holds nothing (the world goes on under it); the game holds one asked for in a conversation until the
 //!   conversation ends, and shows no second over one that is up (Gui.cpp, seen in play).
+//! - A box whose text does not resolve is not shown (`ShowPopup` 0x00606BD0). It fills the layer at once (`SetPopupData` 0x00709280:
+//!   `ResetPopup` 0x00708C70 first, so nothing of an earlier box stays), and sets `Filter` (+0x130) to 1 whatever the box
+//!   (0x00606C2B).
+//! - The other kinds, the movies': `Popups.as` itself writes the checkbox's text and controlled attribute, the picker's lists and
+//!   default and the item split's amount, maximum and stack with `SetValue`, and `PopupLayer.as` reads them back; the tree keeps
+//!   what is written, and [`unset`] answers what is not as the reset leaves it.
 //!
-//! Inferred: that the input's filter is the name filter (the dog's name is the one input box the scripts ask for).
+//! Inferred: that a string id with no text is what fails the text's test (0x004D1E90 answers its +0x25 byte).
 
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
@@ -44,16 +50,20 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
             .and_then(|id| talks.string(id))
             .unwrap_or_default()
     };
-    // Each button of the row that has a label, numbered by its column (1 to 4).
+    if text(p.message).is_empty() {
+        info!("gui: popup {} has no text: not shown", p.message);
+        return;
+    }
+    // The row's labels up to the first without text (0x00709280 stops counting there), numbered by their column (1 to 4).
     let buttons: Vec<(i32, String)> = (1..=4)
-        .filter_map(|i| {
+        .map_while(|i| {
             let label = install
                 .0
                 .worksheet_cell(POPUPS, p.kind, &format!("Button{i}"))
                 .ok()
                 .and_then(|c| c.number())
                 .filter(|n| *n > 0.0)?;
-            Some((i, text(label as i32)))
+            Some((i, text(label as i32))).filter(|(_, label)| !label.is_empty())
         })
         .collect();
     let owner = if p.owner == paragon_script::OBJECT_INVALID {
@@ -62,6 +72,7 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
         i64::from(p.owner)
     };
     let w = &mut t.written;
+    reset(w);
     let mut set = |path: &str, value: String| {
         w.insert(format!("GUIPopupLayer.{path}"), value);
     };
@@ -75,9 +86,7 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
             String::new()
         },
     );
-    set("Filter", u8::from(p.input).to_string());
-    set("Checkbox", "0".into());
-    set("PickerList", String::new());
+    set("Filter", "1".into());
     set("NumButtons", buttons.len().to_string());
     for (i, (column, label)) in buttons.iter().enumerate() {
         set(&format!("Label{i}"), label.clone());
@@ -93,6 +102,50 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
         "PopupLayer",
         "ShowDialogBoxFromGame",
     ));
+}
+
+/// The attributes `ResetPopup` (0x00708C70) sets, each with the value it gives.
+const ATTRIBUTES: [(&str, &str); 23] = [
+    ("DialogBoxText", ""),
+    ("NumButtons", "0"),
+    ("InputBox", "0"),
+    ("InputText", ""),
+    ("Filter", "0"),
+    ("Checkbox", "0"),
+    ("CheckboxText", ""),
+    ("CheckboxControlledAttribute", ""),
+    ("PickerList", ""),
+    ("PickerDescriptions", ""),
+    ("PickerDefault", "0"),
+    ("PickerResult", "0"),
+    ("Label0", ""),
+    ("Callback0", ""),
+    ("Label1", ""),
+    ("Callback1", ""),
+    ("Label2", ""),
+    ("Callback2", ""),
+    ("Label3", ""),
+    ("Callback3", ""),
+    ("ItemSplitAmount", "0"),
+    ("ItemSplitMax", "0"),
+    // The id's -1, as an unsigned attribute reads it (`Attribute<unsigned int, ObjectIDMemberLookup>`, its text and GetNumber).
+    ("ItemStack", "4294967295"),
+];
+
+/// `ResetPopup` (0x00708C70): every attribute back to its first value.
+fn reset(written: &mut std::collections::HashMap<String, String>) {
+    for (name, value) in ATTRIBUTES {
+        written.insert(format!("GUIPopupLayer.{name}"), value.to_owned());
+    }
+}
+
+/// What an attribute of the layer answers before anything writes it (the constructor 0x00709C30: strings empty, numbers 0, the
+/// stack's id -1); none for a name it does not have.
+pub(crate) fn unset(name: &str) -> Option<String> {
+    ATTRIBUTES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, value)| (*value).to_owned())
 }
 
 /// A script box's button: the box is down and the module told at once (EVENT_TYPE_POPUP_RESULT, run on the module as the
@@ -129,4 +182,25 @@ pub(crate) fn message(
         warn!("gui: popup result: {err}");
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reset leaves nothing of an earlier box (0x00708C70), and the unwritten answers as it does.
+    #[test]
+    fn the_reset_clears_every_part_of_an_earlier_box() {
+        let mut written = std::collections::HashMap::new();
+        written.insert("GUIPopupLayer.CheckboxText".to_owned(), "Don't ask again".to_owned());
+        written.insert("GUIPopupLayer.Checkbox".to_owned(), "1".to_owned());
+        written.insert("GUIPopupLayer.ItemStack".to_owned(), "77".to_owned());
+        reset(&mut written);
+        assert_eq!(written["GUIPopupLayer.CheckboxText"], "");
+        assert_eq!(written["GUIPopupLayer.Checkbox"], "0");
+        assert_eq!(written["GUIPopupLayer.ItemStack"], "4294967295");
+        assert_eq!(unset("PickerDefault").as_deref(), Some("0"));
+        assert_eq!(unset("CheckboxControlledAttribute").as_deref(), Some(""));
+        assert_eq!(unset("NoSuch"), None);
+    }
 }

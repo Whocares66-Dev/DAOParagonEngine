@@ -429,35 +429,19 @@ impl Functions<'_> {
     /// at hand there is no row, so FALSE.
     pub(crate) fn ability_available(&mut self, o: u32, ability: i32) -> bool {
         let Some(d) = self.data else { return false };
-        let column = |c: &str| d.m2da_int(1, c, ability, "");
-        let Some(kind) = column("AbilityType") else {
-            return false;
-        };
         let level = self.property(o, 15, TOTAL).unwrap_or(0.0);
-        if level < column("PrereqLevel").unwrap_or(0) as f32 {
-            return false;
+        let mut totals = std::collections::HashMap::new();
+        if let Some(attribute) = d.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
+            totals.insert(attribute, self.property(o, attribute, TOTAL).unwrap_or(0.0));
         }
-        let has = |w: &World, id: i32| w.get(o).is_some_and(|c| c.abilities.contains(&id));
-        let needs = column("PrereqAbility").unwrap_or(0);
-        if needs != 0 && !has(self.world, needs) {
-            return false;
-        }
-        let attribute = column("PrereqAttribute").unwrap_or(0);
-        if attribute != 0
-            && self.property(o, attribute, TOTAL).unwrap_or(0.0) < column("PrereqAttValue").unwrap_or(0) as f32
-        {
-            return false;
-        }
-        if kind == 1 {
-            let gui = column("GUIType").unwrap_or(0);
-            if d.m2da_int(111, "CombatTraining", gui, "").unwrap_or(0) != 0 {
-                let rank = (0..4).find(|i| has(self.world, 100_103 - i)).map_or(0, |i| 4 - i);
-                if ability_depth(d, ability) > rank {
-                    return false;
-                }
-            }
-        }
-        true
+        let world = &*self.world;
+        ability_open(
+            d,
+            level,
+            |id| world.get(o).is_some_and(|c| c.abilities.contains(&id)),
+            |p| totals.get(&p).copied().unwrap_or(0.0),
+            ability,
+        )
     }
 
     /// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility`
@@ -467,6 +451,42 @@ impl Functions<'_> {
         let rows = self.property_rows();
         conditions_refusal(self.world, self.data, &rows, o, ability, asked).is_none()
     }
+}
+
+/// `IsAbilityAvailable`'s tests (0x0071BEF0, [`Functions::ability_available`]) over a creature's level, what it has and its
+/// properties' totals: the interface's question too (HasAbilityPreRequisites 0x00715E10), which has them from the data tree.
+pub fn ability_open(
+    d: &dyn crate::world::game::Data,
+    level: f32,
+    has: impl Fn(i32) -> bool,
+    total: impl Fn(i32) -> f32,
+    ability: i32,
+) -> bool {
+    let column = |c: &str| d.m2da_int(1, c, ability, "");
+    let Some(kind) = column("AbilityType") else {
+        return false;
+    };
+    if level < column("PrereqLevel").unwrap_or(0) as f32 {
+        return false;
+    }
+    let needs = column("PrereqAbility").unwrap_or(0);
+    if needs != 0 && !has(needs) {
+        return false;
+    }
+    let attribute = column("PrereqAttribute").unwrap_or(0);
+    if attribute != 0 && total(attribute) < column("PrereqAttValue").unwrap_or(0) as f32 {
+        return false;
+    }
+    if kind == 1 {
+        let gui = column("GUIType").unwrap_or(0);
+        if d.m2da_int(111, "CombatTraining", gui, "").unwrap_or(0) != 0 {
+            let rank = (0..4).find(|i| has(100_103 - i)).map_or(0, |i| 4 - i);
+            if ability_depth(d, ability) > rank {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// The ability tree's depth of an ability, the record's +0x1F8 (0x0062DB40, called by 0x0062E050 with depth 1 for a root): 1 for

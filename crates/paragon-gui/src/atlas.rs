@@ -6,12 +6,12 @@ use daolib_sys::Index;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Where a picture is: which atlas, and its rectangle in it as fractions (left, top, width, height).
+/// Where a picture is: which atlas, and its rectangle in it as fractions (left, top, width, height; `OffsetAndScale`, which
+/// the reader 0x00526E80 keeps with the sheet's index; it never reads `OriginalImageSize`).
 #[derive(Clone, Debug)]
 struct Entry {
     atlas: String,
     rect: [f32; 4],
-    size: [u32; 2],
 }
 
 /// Every picture of the install's atlases, cut out on demand.
@@ -42,12 +42,9 @@ fn numbers<const N: usize, T: std::str::FromStr + Copy + Default>(text: &str) ->
 
 impl Atlases {
     pub fn new(index: Arc<Index>) -> Self {
-        let mut names: Vec<String> = index
-            .names()
-            .filter(|n| n.starts_with("atl_") && n.ends_with("_dat.xml"))
-            .collect();
-        // A picture in both a DXT5 and a DXT1 atlas is taken from the DXT5 (it has alpha).
-        names.sort_by_key(|n| (!n.contains("dxt5"), n.clone()));
+        let names = load_order(index.names());
+        // The name exactly as the sheet writes it, and the first definition of a name stays (the insert 0x00526830 returns the
+        // existing node on an equal key, 0x00526DAC).
         let mut entries = HashMap::new();
         for name in names {
             let Ok(bytes) = index.read(&name) else { continue };
@@ -57,20 +54,15 @@ impl Atlases {
                 if tag.starts_with("AtlasTexture ") {
                     atlas = attr(tag, "Name").unwrap_or_default().to_ascii_lowercase();
                 } else if tag.starts_with("SourceTexture ") {
-                    let (Some(n), Some(r), Some(s)) = (
-                        attr(tag, "Name"),
-                        attr(tag, "OffsetAndScale"),
-                        attr(tag, "OriginalImageSize"),
-                    ) else {
+                    let (Some(n), Some(r)) = (attr(tag, "Name"), attr(tag, "OffsetAndScale")) else {
                         continue;
                     };
-                    let (Some(rect), Some(size)) = (numbers::<4, f32>(r), numbers::<2, u32>(s)) else {
+                    let Some(rect) = numbers::<4, f32>(r) else {
                         continue;
                     };
-                    entries.entry(n.to_ascii_lowercase()).or_insert(Entry {
+                    entries.entry(n.to_owned()).or_insert(Entry {
                         atlas: atlas.clone(),
                         rect,
-                        size,
                     });
                 }
             }
@@ -137,7 +129,8 @@ impl Atlases {
             let path = path.split('?').next().unwrap_or(path).replace('/', "\\");
             return std::fs::read(&path).ok().and_then(|b| decode_dds(&b));
         }
-        let name = name.split('?').next().unwrap_or(name).to_ascii_lowercase();
+        let exact = name.split('?').next().unwrap_or(name);
+        let name = exact.to_ascii_lowercase();
         // A registered picture is found first, by the name up to its first dot (the engine's texture cache's rule).
         if let Some(registered) = &self.registered {
             let bare = name.split('.').next().unwrap_or(&name);
@@ -145,12 +138,13 @@ impl Atlases {
                 return Some(picture.clone());
             }
         }
-        let name = if name.contains('.') {
-            name
+        let (exact, name) = if name.contains('.') {
+            (exact.to_owned(), name)
         } else {
-            format!("{name}.dds")
+            (format!("{exact}.dds"), format!("{name}.dds"))
         };
-        self.image(&name)
+        // The atlases by the name as the movie gives it; the files, which the install finds without case.
+        self.image(&exact)
             .or_else(|| self.index.read(&name).ok().and_then(|b| decode_dds(&b)))
             // The area map's mask (`mapmask`, which the movie erases the picture's border with) is in no archive the game has
             // here: left out, nothing is erased (the engine's missing-texture picture would erase it all).
@@ -164,9 +158,9 @@ impl Atlases {
             .or_else(|| self.index.read("default_missing.dds").ok().and_then(|b| decode_dds(&b)))
     }
 
-    /// A picture by the file name a movie gives it.
+    /// A picture by the file name a movie gives it, its case exact (the table's key is the sheet's text).
     pub fn image(&mut self, name: &str) -> Option<Image> {
-        let entry = self.entries.get(&name.to_ascii_lowercase())?.clone();
+        let entry = self.entries.get(name)?.clone();
         if !self.decoded.contains_key(&entry.atlas) {
             let image = self.index.read(&entry.atlas).ok().and_then(|b| decode_dds(&b));
             self.decoded.insert(entry.atlas.clone(), image);
@@ -174,7 +168,8 @@ impl Atlases {
         let atlas = self.decoded.get(&entry.atlas)?.as_ref()?;
         let x0 = (entry.rect[0] * atlas.width as f32).round() as u32;
         let y0 = (entry.rect[1] * atlas.height as f32).round() as u32;
-        let (w, h) = (entry.size[0], entry.size[1]);
+        let w = (entry.rect[2] * atlas.width as f32).round() as u32;
+        let h = (entry.rect[3] * atlas.height as f32).round() as u32;
         let mut rgba = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h {
             let row = ((y0 + y).min(atlas.height - 1) * atlas.width + x0) as usize * 4;
@@ -188,6 +183,24 @@ impl Atlases {
             rgba,
         })
     }
+}
+
+/// The sheets in the order they load (`ScaleformManager::LoadAtlases` 0x00515A70): among every `.xml`, a name holding `atl_shared_`
+/// goes to the front of the atlases, one holding `atl_` to their end, one holding `ats_` to its own list, and that list loads
+/// first.
+fn load_order(names: impl Iterator<Item = String>) -> Vec<String> {
+    let (mut ats, mut atl) = (Vec::new(), Vec::new());
+    for name in names.filter(|n| n.ends_with(".xml")) {
+        if name.contains("atl_shared_") {
+            atl.insert(0, name);
+        } else if name.contains("atl_") {
+            atl.push(name);
+        } else if name.contains("ats_") {
+            ats.push(name);
+        }
+    }
+    ats.extend(atl);
+    ats
 }
 
 fn rgb565(c: u16) -> [u8; 3] {
@@ -306,4 +319,35 @@ pub fn decode_dds(d: &[u8]) -> Option<Image> {
         height: h,
         rgba,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 0x00515A70: `ats_` first, the shared sheets next with the later listed first, then the rest as listed; a name holding the
+    /// prefix anywhere counts, and only `.xml` files.
+    #[test]
+    fn the_sheets_load_in_the_engines_order() {
+        let names = [
+            "atl_map_dxt5_00_dat.xml",
+            "atl_shared_a_dat.xml",
+            "other.xml",
+            "atl_shared_b_dat.xml",
+            "x_ats_one.xml",
+            "atl_hud_dxt1_00_dat.xml",
+            "atl_map_dxt5_00.dds",
+        ]
+        .map(str::to_owned);
+        assert_eq!(
+            load_order(names.into_iter()),
+            [
+                "x_ats_one.xml",
+                "atl_shared_b_dat.xml",
+                "atl_shared_a_dat.xml",
+                "atl_map_dxt5_00_dat.xml",
+                "atl_hud_dxt1_00_dat.xml",
+            ]
+        );
+    }
 }

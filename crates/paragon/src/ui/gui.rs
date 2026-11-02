@@ -226,6 +226,7 @@ impl Plugin for GuiPlugin {
                 (
                     crate::ui::saves::menu_shot,
                     crate::ui::journal::journal_view,
+                    crate::ui::requirements::conditions,
                     crate::ui::map::map_view,
                     crate::ui::map::script_open,
                     crate::ui::map::travel,
@@ -265,7 +266,7 @@ impl Plugin for GuiPlugin {
                     portrait_talk,
                     screens,
                     scene_events,
-                    book_blur,
+                    (book_scene, book_blur).chain(),
                     screen_pause,
                     saving_scene,
                     quit_asked,
@@ -746,6 +747,8 @@ struct Movie {
     /// The book under the inventory's pages: when it was asked for, and whether it has begun.
     book: Option<f32>,
     book_begun: bool,
+    /// What the book's black backing was last set to (`GUIBookback.ShowBlack`).
+    book_black: Option<bool>,
     /// The paperdoll's frame art has been hidden (see `PAPERDOLL_ART`).
     art_hidden: bool,
     /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui_paperdoll.rs).
@@ -841,6 +844,7 @@ fn spawn_nodes(
             line_done: false,
             book: None,
             book_begun: false,
+            book_black: None,
             art_hidden: false,
             picture_bound: false,
             outro_played: false,
@@ -1005,6 +1009,9 @@ fn refresh_tree(
             items: vec![item(10, "Shaper's Amulet", "ico_amulet"), item(11, "Belt", "ico_belt")],
             can_add: true,
         });
+    }
+    if tree.achievements != w.interface.achievement_names {
+        tree.achievements.clone_from(&w.interface.achievement_names);
     }
     tree.backpack = (w.backpack(w.party()).len(), paragon_script::BACKPACK_MAX);
     tree.backpack_items = if std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some() {
@@ -1199,6 +1206,7 @@ fn refresh_tree(
             action: shown(o.current.as_ref()),
             pending: shown(o.commands.front()),
             race: o.state.get("race").copied().unwrap_or(0),
+            gender: o.state.get("gender").copied().unwrap_or(1),
             in_combat: false,
             auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
             can_level_up,
@@ -1439,6 +1447,7 @@ fn item_view(
         slots: base("EquippableSlots").and_then(|c| c.number()).map_or(0, |n| n as i32),
         panel: base("StorePanel").and_then(|c| c.number()).map_or(0, |n| n as i32),
         material: data.material,
+        properties: data.props.properties.clone(),
         ability: data.ability,
         irremovable: data.irremovable,
         icon,
@@ -1656,42 +1665,40 @@ impl Host for Hook {
                 let factor = if mat > 0 { number(159, mat, &label) } else { None };
                 Some(ExternalValue::Number(value * factor.filter(|f| *f > 0.0).unwrap_or(1.0)).into())
             }
-            // "<creature> <item>": whether it may use the item (its requirements met).
-            // A specialization's achievement and prerequisites (the level-up's class icons): both taken as met (the achievements
-            // are not kept, and the prerequisite rule is not read apart from `IsAbilityAvailable`).
-            "HasAchievement" | "HasAbilityPreRequisites" => Some(ExternalValue::Bool(true).into()),
+            // A specialization's achievement (HasAchievement 0x007163D0 → `OnlineFeatures::HasAchievementByName` 0x0047A610:
+            // the name exact, its record's +0x10C; a name not listed is false). Paragon's list is the script world's; the
+            // profile's own unlocks are not read (see `specialisation_open`).
+            "HasAchievement" => {
+                let has = self.tree.lock().unwrap().achievements.contains(args);
+                Some(ExternalValue::Bool(has).into())
+            }
+            // "<creature> <ability>" (HasAbilityPreRequisites 0x00715E10): `CCCreatureStats::IsAbilityAvailable` (0x0071BEF0), the
+            // script crate's rule; no such creature, no answer.
+            "HasAbilityPreRequisites" => {
+                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+                let (&creature, ability) = (n.first()?, n.get(1).copied().unwrap_or(0) as i32);
+                let tree = self.tree.lock().unwrap();
+                let m = tree
+                    .members
+                    .iter()
+                    .chain(tree.chargen_creature.iter())
+                    .find(|m| i64::from(m.id) == creature)?;
+                let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
+                let total = |p: i32| m.attributes.get(&p).map_or(0.0, |a| a.1);
+                let open = paragon_script::ability_open(&data, total(15), |a| m.abilities.contains(&a), total, ability);
+                Some(ExternalValue::Bool(open).into())
+            }
+            // "<creature> <item>" (CreatureCanUseItem 0x00715180 → `CCCreature::ForScript_CanUseItem` 0x006AE8B0): stands in for
+            // the rule, which is paragon-agent-2's and which the script crate's CanUseItem (812) does not have yet. `inferred`.
             "CreatureCanUseItem" => Some(ExternalValue::Bool(true).into()),
-            // "<item> <creature>": `<met>;<text>;` for each requirement: bitm_base's ReqProp1 and ReqProp2 against the
-            // creature's property (inferred: the engine's list is not read; the text is "<property name> <value>").
+            // "<item> <creature>" (0x00715440): requirements.rs. An item that is not there answers the empty string.
             "GetItemRequirements" => {
                 let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
                 let item = *n.first()? as u32;
                 let creature = n.get(1).copied().unwrap_or(-1);
                 let tree = self.tree.lock().unwrap();
-                let base = tree.item(item)?.base_item;
-                let member = tree.members.iter().find(|m| i64::from(m.id) == creature);
-                let mut out = String::new();
-                for (p, v) in [("ReqProp1", "ReqProp1Val"), ("ReqProp2", "ReqProp2Val")] {
-                    let cell = |c: &str| self.install.worksheet_cell(6, base, c).ok().and_then(|c| c.number());
-                    let (Some(prop), Some(value)) = (cell(p), cell(v)) else {
-                        continue;
-                    };
-                    if prop <= 0.0 {
-                        continue;
-                    }
-                    let name = self
-                        .install
-                        .worksheet_cell(98, prop as i32, "NameStrID")
-                        .ok()
-                        .and_then(|c| c.number())
-                        .and_then(|r| self.talks.string(r as u32))
-                        .unwrap_or_default();
-                    let have = member
-                        .and_then(|m| m.attributes.get(&(prop as i32)))
-                        .map_or(0.0, |a| a.1);
-                    out += &format!("{};{} {};", u8::from(f64::from(have) >= value), name, value as i32);
-                }
-                Some(ExternalValue::String(out).into())
+                let answer = crate::ui::requirements::answer(&tree, &self.install, &self.talks, item, creature);
+                Some(ExternalValue::String(answer.unwrap_or_default()).into())
             }
             // "<ability>": whether abi_base has the row (the crafting screen hides its runes' tab without Awakening's
             // RUNECRAFTING, 410000). Inferred: the engine's handler is not read; a row of the merged table is taken as
@@ -1792,6 +1799,9 @@ impl Host for Hook {
                             .lock()
                             .unwrap()
                             .push(format!("Party.HoldPositions {value}"));
+                    } else if let Some(name) = path.strip_prefix("GUIJournal.") {
+                        // The scene's own attributes; a name it has not is the engine's missing path, which takes nothing.
+                        tree.journal_scene.set(name, value);
                     } else if !crate::ui::approval::set(&mut tree.alerts, path, value) {
                         tree.written.insert(path.to_owned(), value.to_owned());
                     }
@@ -1899,7 +1909,31 @@ impl Host for Hook {
                 let tree = self.tree.lock().unwrap();
                 ExternalValue::Bool(tree.members.iter().any(|m| i64::from(m.id) == id && m.can_level_up))
             }
-            "GetGender" => ExternalValue::Number(1.0),
+            // (GuiExternal::GetGender 0x007140C0): the creature's byte, 0 for no creature; any argument count but none.
+            "GetGender" => {
+                let id = match args.first() {
+                    Some(ExternalValue::Number(n)) => n.round() as i64,
+                    _ => return ExternalValue::Undefined,
+                };
+                let tree = self.tree.lock().unwrap();
+                let gender = tree
+                    .members
+                    .iter()
+                    .chain(tree.chargen_creature.iter())
+                    .find(|m| i64::from(m.id) == id)
+                    .map_or(0, |m| m.gender);
+                ExternalValue::Number(f64::from(gender))
+            }
+            // (GuiExternal::IgnoreItemRequirements 0x00713F00): one numeric argument and an item, else no answer.
+            "IgnoreItemRequirements" => {
+                let [ExternalValue::Number(id)] = args else {
+                    return ExternalValue::Undefined;
+                };
+                let tree = self.tree.lock().unwrap();
+                tree.item(id.round() as u32).map_or(ExternalValue::Undefined, |item| {
+                    ExternalValue::Bool(crate::ui::requirements::ignores(item))
+                })
+            }
             // The module's name (GuiExternal::GetCurrentModuleName, registered by GuiCommands 0x005228E0): module +0x230 as a
             // string, null with no module. Character creation's first page shows its backgrounds box only in the campaign's
             // module (CharGen.as MakeNewCharacter: `== "single player"`, DAConstants.DAO_MODULE_NAME).
@@ -2238,6 +2272,7 @@ fn drive(
                 // Made again with the screen: the book under it too.
                 movie.book = None;
                 movie.book_begun = false;
+                movie.book_black = None;
                 movie.art_hidden = false;
                 movie.picture_bound = false;
                 movie.outro_played = false;
@@ -2418,7 +2453,7 @@ fn drive(
         // The data the movie observes, delivered as the engine delivers it.
         tree.0.lock().unwrap().resolution = size;
         // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
-        gui.pump_tokens(&mut |path| tree.0.lock().unwrap().observed(path));
+        gui.pump_tokens(time.delta_secs(), &mut |path| tree.0.lock().unwrap().observed(path));
         // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
         // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.
         if movie.name == "worldmap" && tree.0.lock().unwrap().map_leg != crate::ui::map::Leg::None {
@@ -2458,13 +2493,19 @@ fn drive(
                 // Its own root, so what it does to `_root` (a jump to its intro) is to itself.
                 gui.set_variable("_root.daoBook._lockroot", ExternalValue::Bool(true));
                 gui.invoke("_root.daoBook", "StartSceneFromGame", &[]);
-                // `GUIBookback.ShowBlack` is 0: the black backing is hidden (its observer is made by an init function that
-                // runs as the clip is made, which a movie loaded in has been before it is started).
-                gui.set_variable("_root.daoBook.Background_mc._visible", ExternalValue::Bool(false));
                 // The book movie's own `GUISystem.InitMovie` made its class the scene class of the classes the two movies
                 // share: this movie's is put back, as its page turns (`SceneManager.PlayScene`) need it.
                 let class = screen_of(&movie.name).class();
                 gui.invoke("_global", "daoSceneClass", &[ExternalValue::String(class.into())]);
+            }
+            // `GUIBookback.ShowBlack` shows or hides the black backing (BookBack.as's observer, made by an init function that
+            // runs as the clip is made, which a movie loaded in has been before it is started, so it is answered here).
+            if movie.book_begun {
+                let black = tree.0.lock().unwrap().bookback.show_black;
+                if movie.book_black != Some(black) {
+                    movie.book_black = Some(black);
+                    gui.set_variable("_root.daoBook.Background_mc._visible", ExternalValue::Bool(black));
+                }
             }
         }
         // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
@@ -3166,6 +3207,10 @@ fn screen_message(
                     if let Some(creature) = selected {
                         abilities_chains(shared, world, install, cache, talks, creature);
                     }
+                    // The journal's show fills its groups (0x00708280) before the movie reads them.
+                    if screen == Screen::Journal {
+                        crate::ui::journal::on_show(shared, world, install, talks);
+                    }
                 }
                 None => debug!("gui: no screen {args} yet"),
             }
@@ -3398,8 +3443,8 @@ fn screen_message(
         // A banner played to its end (UberNotificationArea's `ClearHeadAlert`): CCParty's HideUberAlertMessage (0x0062F240).
         "Party.HideUberAlert" => crate::ui::approval::hide_uber(&mut tree.0.lock().unwrap().alerts, &world.0),
         // A quest alert's click (Alert.as `OnButtonAction`): `GoToQuest <resref> <completed>` (GoToQuestMessage, handler
-        // 0x00606860): the Journal's NotificationQuest and NotificationQuestIsCompleted set (0x00707DB0; its codex, PRC tab
-        // and content id cleared, which Paragon answers as empty already), then `SetFullScreenGUIMessage("Journal")`
+        // 0x00606860): the Journal's NotificationQuest and NotificationQuestIsCompleted set (0x00707DB0), then
+        // `SetFullScreenGUIMessage("Journal")`
         // (0x00605DB0, sent at 0x006068A7). The completed flag comes as the movie read `.QuestCompleted`, "0" or "1" here
         // (the engine's message takes a byte from a Boolean, gui-09: Paragon's tree answers the member as a number).
         "GoToQuest" => {
@@ -3409,7 +3454,19 @@ fn screen_message(
                 .next()
                 .is_some_and(|c| c == "true" || c.parse::<f64>().is_ok_and(|v| v != 0.0));
             info!("gui: go to quest {quest} (completed {completed})");
-            tree.0.lock().unwrap().journal_notice = (quest, completed);
+            tree.0.lock().unwrap().journal_scene.go_to_quest(quest, completed);
+            return screen_message("SetFullScreenGUI Journal", tree, world, install, cache, talks);
+        }
+        // `GoToCodex <entry>` (handler 0x00606910): 0x00707E30 points the journal at it, then the Journal full screen.
+        "GoToCodex" => {
+            let entry = args.split_whitespace().next().unwrap_or_default().to_owned();
+            tree.0.lock().unwrap().journal_scene.go_to_codex(entry);
+            return screen_message("SetFullScreenGUI Journal", tree, world, install, cache, talks);
+        }
+        // `GoToJournalPRCTab [<content>]` (handler 0x006069C0): 0x00707EA0 opens on the content tab, then the Journal.
+        "GoToJournalPRCTab" => {
+            let content = args.split_whitespace().next().unwrap_or_default().to_owned();
+            tree.0.lock().unwrap().journal_scene.go_to_prc_tab(content);
             return screen_message("SetFullScreenGUI Journal", tree, world, install, cache, talks);
         }
         // The tutorial box's Next or Close (popuplayer's `Tutorials.ConsumeTutorial`, 0 the head, else all).
@@ -3704,6 +3761,37 @@ fn saving_scene(world: &mut World) {
     t.saving_outro = saving.outro;
 }
 
+/// The book's show and hide on `GUIBookback`'s switches: going up or going away it starts with its contents hidden (OnShow
+/// 0x007169D0, `SetShowBookBack(false)` 0x0060B1CD, Close 0x00717090), until its frame 2 asks for them ([`book_message`]). The
+/// world map serving as the loading screen (`GameModeLoading::UseWorldMapAsScreen` 0x006C60D5) turns the black backing on, its
+/// close (0x0072EF61) off.
+fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was_map: Local<bool>) {
+    let mut t = tree.0.lock().unwrap();
+    let up = t.book_up();
+    if up != *was_up {
+        *was_up = up;
+        t.bookback.show_contents = false;
+    }
+    let map = t.up(Screen::WorldMap);
+    if t.loading_map && t.loading_up && map {
+        t.bookback.show_black = true;
+    }
+    if *was_map && !map {
+        t.bookback.show_black = false;
+    }
+    *was_map = map;
+}
+
+/// `GUIBookback.ShowBookContents` (0x00716A40), which bookback.gfx's frame 2 and its observer send: the pages may show. True where
+/// it was the message.
+fn book_message(message: &str, tree: &SharedTree) -> bool {
+    if message.trim() != "GUIBookback.ShowBookContents" {
+        return false;
+    }
+    tree.0.lock().unwrap().bookback.show_contents = true;
+    true
+}
+
 /// Exit Game (the Escape menu's): the application quits.
 fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>) {
     if tree.0.lock().unwrap().quit {
@@ -3914,6 +4002,9 @@ fn actions(
             continue;
         }
         if crate::ui::death::message(&message, &mut world) {
+            continue;
+        }
+        if book_message(&message, &tree) {
             continue;
         }
         if crate::ui::journal::message(&message, &mut world, &tree) {

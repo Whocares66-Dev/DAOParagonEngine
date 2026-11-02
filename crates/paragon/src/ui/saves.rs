@@ -103,34 +103,13 @@ pub fn picture_path(stem: &str) -> PathBuf {
 }
 
 /// A duration as the screens show a time played.
-fn hms(seconds: i64) -> String {
-    format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
-}
-
-/// A moment as the screens show when a save was made (`6:36 PM, 5/10/2026`), in the local time.
-fn when(unix: u64) -> String {
-    use chrono::{Datelike, Local, TimeZone, Timelike};
-    let Some(t) = Local.timestamp_opt(unix as i64, 0).single() else {
-        return String::new();
-    };
-    let (pm, hour) = t.hour12();
-    format!(
-        "{}:{:02} {}, {}/{}/{}",
-        hour,
-        t.minute(),
-        if pm { "PM" } else { "AM" },
-        t.day(),
-        t.month(),
-        t.year()
-    )
-}
-
 fn unix_of(time: std::time::SystemTime) -> u64 {
     time.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// The own saves, newest first.
-pub fn own_saves(talks: &Talks) -> Vec<SaveEntry> {
+pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
+    let dates = crate::ui::datetime::Dates::of(install, talks);
     let Ok(dir) = std::fs::read_dir(crate::save::capture::saves_dir()) else {
         return Vec::new();
     };
@@ -158,8 +137,8 @@ pub fn own_saves(talks: &Talks) -> Vec<SaveEntry> {
             slot,
             kind,
             area: meta.area,
-            time_played: hms(i64::from(meta.seconds)),
-            last_played: when(meta.saved_at),
+            time_played: dates.elapsed(i64::from(meta.seconds)),
+            last_played: dates.date_and_time(meta.saved_at),
             story: String::new(),
             class_id: meta.class_id,
             level: meta.level,
@@ -180,7 +159,8 @@ pub fn own_saves(talks: &Talks) -> Vec<SaveEntry> {
 
 /// A character's saves of the original game, in the player's profile: the four kinds' folders the proxy lists (0x006D1160
 /// → 0x006D0A50 for kinds 0 to 3), each with a kind of 10 more than the engine's.
-fn original_saves(hero: &str, talks: &Talks) -> Vec<SaveEntry> {
+fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec<SaveEntry> {
+    let dates = crate::ui::datetime::Dates::of(install, talks);
     let mut out = Vec::new();
     for characters in daolib_sys::save::characters_dirs() {
         let Ok(dir) = std::fs::read_dir(characters.join(hero).join("Saves")) else {
@@ -216,8 +196,8 @@ fn original_saves(hero: &str, talks: &Talks) -> Vec<SaveEntry> {
                 slot: number,
                 kind,
                 area: meta.area,
-                time_played: hms(i64::from(meta.seconds_played)),
-                last_played: when(modified),
+                time_played: dates.elapsed(i64::from(meta.seconds_played)),
+                last_played: dates.date_and_time(modified),
                 story: String::new(),
                 class_id: meta.class,
                 level: meta.level,
@@ -250,13 +230,18 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
             }
         }
     }
-    names.extend(own_saves(talks).into_iter().map(|e| e.hero).filter(|h| !h.is_empty()));
+    names.extend(
+        own_saves(install, talks)
+            .into_iter()
+            .map(|e| e.hero)
+            .filter(|h| !h.is_empty()),
+    );
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     let mut heroes: Vec<(u64, HeroEntry)> = names
         .into_iter()
         .map(|name| {
-            let newest = saves_of(&name, true, talks).into_iter().next();
+            let newest = saves_of(install, &name, true, talks).into_iter().next();
             let at = newest.as_ref().map_or(0, |e| e.at);
             let row_name = |table: i32, row: i32| -> String {
                 ["Name", "NameStrRef", "NameStrID"]
@@ -317,14 +302,14 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
 
 /// A character's saves, own and original, newest first (`all`: of every kind, as the load screens list them; the save
 /// screen lists the manual saves alone, kind 0, 0x006D1160, and of those the own ones, the only ones it can write over).
-fn saves_of(hero: &str, all: bool, talks: &Talks) -> Vec<SaveEntry> {
-    let mut out: Vec<SaveEntry> = own_saves(talks)
+fn saves_of(install: &daolib_sys::Index, hero: &str, all: bool, talks: &Talks) -> Vec<SaveEntry> {
+    let mut out: Vec<SaveEntry> = own_saves(install, talks)
         .into_iter()
         .filter(|e| e.hero.is_empty() || e.hero.eq_ignore_ascii_case(hero))
         .filter(|e| all || e.kind == 0)
         .collect();
     if all {
-        out.extend(original_saves(hero, talks));
+        out.extend(original_saves(install, hero, talks));
         out.sort_by_key(|e| std::cmp::Reverse(e.at));
     }
     out
@@ -360,7 +345,7 @@ pub fn refresh(
     }
     let hero = t.saves.hero.clone();
     let mode = t.saves.mode;
-    let mut files = saves_of(&hero, mode != 1, talks);
+    let mut files = saves_of(install, &hero, mode != 1, talks);
     if mode == 1 {
         let used: Vec<i32> = files.iter().map(|e| e.slot).collect();
         let next = (1..=500).find(|n| !used.contains(n)).unwrap_or(0);
@@ -377,7 +362,7 @@ pub fn refresh(
                 name: "New Save".into(),
                 slot: -1,
                 class_id,
-                time_played: hms(world.0.play_time() as i64),
+                time_played: crate::ui::datetime::Dates::of(install, talks).elapsed(world.0.play_time() as i64),
                 hero: hero.clone(),
                 own: true,
                 ..Default::default()
@@ -459,7 +444,7 @@ pub fn message(
         // character, which Paragon lists beside its own (kind 12).
         "LoadGameMessage" if n == [-1, 2] => {
             let hero = hero_name(world);
-            let load = saves_of(&hero, true, talks)
+            let load = saves_of(install, &hero, true, talks)
                 .into_iter()
                 .filter(|e| e.slot == 1 && matches!(e.kind, 2 | 12))
                 .min_by_key(|e| e.kind)
@@ -518,7 +503,10 @@ pub fn message(
             } else {
                 heroes.first().cloned()
             };
-            let saves = hero.as_deref().map(|h| saves_of(h, true, talks)).unwrap_or_default();
+            let saves = hero
+                .as_deref()
+                .map(|h| saves_of(install, h, true, talks))
+                .unwrap_or_default();
             match saves.first() {
                 Some(newest) => {
                     let load = last_played()

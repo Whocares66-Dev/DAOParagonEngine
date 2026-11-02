@@ -95,20 +95,54 @@ pub type Files = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
 
 impl Observers {
     /// A new observer, or an old one's token changed (it keeps its place).
-    fn add(&mut self, id: i64, path: String) {
-        match self.list.iter_mut().find(|(i, _, _)| *i == id) {
-            Some(entry) => *entry = (id, path, None),
-            None => self.list.push((id, path, None)),
+    fn add(&mut self, id: i64, path: String, delay: f32) {
+        let observer = Observer {
+            id,
+            path,
+            last: None,
+            delay,
+            waited: 0.0,
+        };
+        match self.list.iter_mut().find(|o| o.id == id) {
+            Some(entry) => *entry = observer,
+            None => self.list.push(observer),
         }
     }
 }
 
-/// What the token observers keep (`TokenManager.AddTokenObserverBatchData`): id, the token's path, the value last sent.
+/// A token observer (`SmartData::TokenStringObserver`): its id, its path, the value last sent, its delay and the time it has
+/// waited.
+struct Observer {
+    id: i64,
+    path: String,
+    last: Option<String>,
+    delay: f32,
+    waited: f32,
+}
+
+impl Observer {
+    /// The tick of an observer with a change waiting (`TokenStringObserver::Update` 0x005C7CF0, read in Ghidra): no delay, told at
+    /// once; else the time adds to +0x40 until it reaches the delay (+0x3C), when it goes back to 0 and the observer is told. The
+    /// first answer (RegisterObserver's refresh) never waits.
+    fn due(&mut self, dt: f32) -> bool {
+        if self.delay <= 0.0 || self.last.is_none() {
+            return true;
+        }
+        self.waited += dt;
+        if self.delay > self.waited {
+            return false;
+        }
+        self.waited = 0.0;
+        true
+    }
+}
+
+/// What the token observers keep (`TokenManager.AddTokenObserverBatchData`).
 #[derive(Default)]
 struct Observers {
     /// In the order they were registered: a later one is told later in a batch (the quickbar's expansion is told after its
     /// screen width, and so ends as the game leaves it).
-    list: Vec<(i64, String, Option<String>)>,
+    list: Vec<Observer>,
     /// The ids of observers added by `ExternalInterface.call("AddTokenObserver")`, which the engine counts up from here.
     next_legacy: i64,
 }
@@ -155,6 +189,14 @@ impl FsCommandProvider for Fs {
     }
 }
 
+/// A batch triple's delay: a number, else (the movie's undefined `a_fUpdateDelay`) none.
+fn delay_of(value: &Value) -> f32 {
+    match value {
+        Value::Number(n) if n.is_finite() => *n as f32,
+        _ => 0.0,
+    }
+}
+
 /// An empty or blank string, marked with a leading character 1 (the bridge takes it off): Ruffle hands a movie of SWF 8 or
 /// below the string "null" for it, which is Flash Player's, not the engine's.
 fn marked(value: Value) -> Value {
@@ -186,7 +228,7 @@ impl ExternalInterfaceProvider for External {
             let mut observers = self.0.observers.borrow_mut();
             observers.next_legacy += 1;
             let id = 0x4000_0000 + observers.next_legacy;
-            observers.add(id, path.clone());
+            observers.add(id, path.clone(), 0.0);
             self.0.traces.borrow_mut().push(format!("observe {id} {path}"));
             return Value::Number(id as f64);
         }
@@ -627,8 +669,9 @@ impl Gui {
     /// `AddTokenObserverBatchData` ([id, token, delay] triples, emptied), then every observer whose value has changed
     /// is delivered in `BatchTokenReplacementCallbackIDs` and `BatchTokenReplacementValues`, and
     /// `TokenManager.PerformBatchTokenReplacements()` is invoked. `value` is the data tree: a path's text, none for a
-    /// path that is not there (the movie then gets an empty string). Returns how many values were delivered.
-    pub fn pump_tokens(&mut self, value: &mut dyn FnMut(&str) -> Option<String>) -> usize {
+    /// path that is not there (the movie then gets an empty string). `dt` is the frame's seconds, which an observer with a
+    /// delay waits out. Returns how many values were delivered.
+    pub fn pump_tokens(&mut self, dt: f32, value: &mut dyn FnMut(&str) -> Option<String>) -> usize {
         let numbers = |v: Value| match v {
             Value::List(items) => items,
             _ => Vec::new(),
@@ -654,16 +697,16 @@ impl Gui {
                             None
                         }
                     }) {
-                        observers.list.retain(|(i, _, _)| *i != id);
+                        observers.list.retain(|o| o.id != id);
                     }
                     for triple in added.chunks(3) {
-                        if let [Value::Number(id), Value::String(path), _] = triple {
+                        if let [Value::Number(id), Value::String(path), delay] = triple {
                             self.shared.traces.borrow_mut().push(format!("observe {id} {path}"));
-                            observers.add(*id as i64, path.clone());
+                            observers.add(*id as i64, path.clone(), delay_of(delay));
                         }
                     }
                 }
-                for (id, path, last) in &mut observers.list {
+                for observer in &mut observers.list {
                     // Told once as it is (a path that is not there as an empty string: the portraits of members that
                     // are not there hide on it), and again when it changes.
                     // A token that is there and blank is the engine's empty string (its string attributes are made empty, as
@@ -671,14 +714,15 @@ impl Gui {
                     // marked, and the bridge's daoSet takes the mark off the batch's values. ("null" showed as a blank key,
                     // as the party picker's tooltip name, #147, kept the tutorial box faded, #162, and was a cutscene's
                     // subtitle in the letterbox, #170.)
-                    let now = match value(path) {
+                    let now = match value(&observer.path) {
                         Some(text) if text.trim().is_empty() => format!("{}{text}", char::from(1)),
                         Some(text) => text,
                         None => String::new(),
                     };
-                    if last.as_ref() != Some(&now) {
-                        *last = Some(now.clone());
-                        ids.push(Value::Number(*id as f64));
+                    // (The frame's time counts once, in its first round.)
+                    if observer.last.as_ref() != Some(&now) && observer.due(if _round == 0 { dt } else { 0.0 }) {
+                        observer.last = Some(now.clone());
+                        ids.push(Value::Number(observer.id as f64));
                         values.push(Value::String(now));
                     }
                 }
@@ -698,8 +742,8 @@ impl Gui {
             self.set_variable("TokenManager.AddTokenObserverBatchData", Value::List(Vec::new()));
             let mut observers = self.shared.observers.borrow_mut();
             for triple in more.chunks(3) {
-                if let [Value::Number(id), Value::String(path), _] = triple {
-                    observers.add(*id as i64, path.clone());
+                if let [Value::Number(id), Value::String(path), delay] = triple {
+                    observers.add(*id as i64, path.clone(), delay_of(delay));
                 }
             }
         }
@@ -743,5 +787,33 @@ fn quality() -> ruffle_render::quality::StageQuality {
         Ok("8x8") => StageQuality::High8x8,
         Ok("high") => StageQuality::High,
         _ => StageQuality::High16x16,
+    }
+}
+
+#[cfg(test)]
+mod observer_tests {
+    use super::*;
+
+    fn observer(delay: f32, last: Option<&str>) -> Observer {
+        Observer {
+            id: 1,
+            path: "A.B".into(),
+            last: last.map(str::to_owned),
+            delay,
+            waited: 0.0,
+        }
+    }
+
+    /// `TokenStringObserver::Update` (0x005C7CF0): no delay, at once; a delay waits its time out, told at the frame that reaches it,
+    /// and starts again from nothing; the first answer never waits.
+    #[test]
+    fn a_delayed_observer_waits_its_time_out() {
+        assert!(observer(0.0, Some("x")).due(0.0));
+        assert!(observer(1.0, None).due(0.0));
+        let mut o = observer(1.0, Some("x"));
+        assert!(!o.due(0.6));
+        assert!(o.due(0.6));
+        assert_eq!(o.waited, 0.0);
+        assert!(!o.due(0.6));
     }
 }

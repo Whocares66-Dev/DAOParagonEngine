@@ -51,7 +51,6 @@ pub use combat::attack::{
     ranged_projectile_crust, ranged_range, ranged_run, ranged_spaces, reach, sight_cut, swing_timing,
 };
 pub use combat::decay::{CorpseDecay, Decays, decay_corpses};
-pub use combat::hostile_to;
 pub use combat::melee_ring::{
     RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
     refresh_bodies as refresh_melee_bodies, sweep as sweep_melee_rings, within_band,
@@ -64,6 +63,7 @@ pub use combat::threat::decay_threat;
 pub use combat::{
     REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
 };
+pub use combat::{ability_open, hostile_to};
 pub use commands::animation::{AnimationStep, PlayingAnimation};
 pub use commands::queue::{queue_command_back, queue_command_front, queue_player_command};
 pub use commands::{
