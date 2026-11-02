@@ -70,6 +70,14 @@ const RAY2_LIFT: f32 = 100.0;
 const REACH: f32 = 100_000.0;
 /// The mask of the creature's capsule controller's moves.
 const WALK_MASK: u32 = controller::MOVE_MASK;
+
+/// What a physics particle lands on: the mask a splat's own probes take (0x20: SpawnSplat 0x005405E0). `inferred` for the
+/// particle's actor: its shape has +0xD0 = 0x40 and +0xD4 = 6 or 1 (both inferred, render-42's reading of 0x00551908),
+/// and what group 0x40 means, whether drops hit creatures, is not read.
+const PARTICLE_MASK: u32 = 0x20;
+
+/// How far a splat's ray goes down: unbounded as read; this is the level's depth at most.
+const SPLAT_RAY: f32 = 1000.0;
 const STEP_OFFSET: f32 = 0.5;
 const FALL: f32 = 9.81;
 /// The controller's slope limit, 60 degrees (0x008E6020, read as a cosine; lib-agent-2): a capsule
@@ -395,6 +403,37 @@ impl Ground {
             }
         }
         found
+    }
+
+    /// A physics particle's sphere swept from `from` to `to` through the scene: its centre at the touch and the surface's
+    /// normal there, up where the ray finds no triangle. This scene answers queries and simulates nothing, so the
+    /// particle's actor (CreatePhysicsActor 0x00554080) is this sweep each step.
+    pub fn particle_sweep(&self, from: [f32; 3], to: [f32; 3], radius: f32) -> Option<([f32; 3], [f32; 3])> {
+        let collision = self.0.collision.read().ok()?;
+        let centre = collision.sweep_capsule(from, to, radius, 0.0, PARTICLE_MASK)?;
+        let along = Vec3::from_array(to) - Vec3::from_array(from);
+        let beyond = Vec3::from_array(centre) + along.normalize_or(Vec3::NEG_Z) * (radius * 2.0);
+        let normal = collision
+            .cast(centre, beyond.to_array(), PARTICLE_MASK)
+            .map_or([0.0, 0.0, 1.0], |hit| hit.normal);
+        Some((centre, normal))
+    }
+
+    /// Whether a physics particle's sphere touches something where it is: born on the ground, it lands at once.
+    pub fn particle_touches(&self, at: [f32; 3], radius: f32) -> bool {
+        self.0
+            .collision
+            .read()
+            .is_ok_and(|c| c.overlaps_capsule(at, radius, 0.0, 0.0, PARTICLE_MASK))
+    }
+
+    /// A splat's probe of the ground under a point (SpawnSplat 0x005405E0): the segment from z + 2.0 to z - 1.75 under mask
+    /// 0x20, else a ray from z + 3.0 straight down. The height met.
+    pub fn splat_ground(&self, at: [f32; 3]) -> Option<f32> {
+        let [x, y, z] = at;
+        self.first_cast([x, y, z + 2.0], [x, y, z - 1.75], PARTICLE_MASK)
+            .or_else(|| self.first_cast([x, y, z + 3.0], [x, y, z - SPLAT_RAY], PARTICLE_MASK))
+            .map(|hit| hit.point[2])
     }
 
     /// IsLocationSafe's ray (0x0067CFA0 with flag 0, mask 0x02011134) against the level's shapes and the placeables': the

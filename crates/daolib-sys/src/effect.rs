@@ -161,6 +161,20 @@ pub struct Emitter {
     pub use_variation_tint: bool,
     /// What its particles are born on (the first "emat" of type 1 or 4), if anything.
     pub attachment: Option<Attachment>,
+    /// MMHEmitterIsPhysicsEmitter: built by the physics maker (0x00560E10), with its contact's numbers.
+    pub is_physics_emitter: bool,
+    pub bounciness: f32,
+    pub friction: f32,
+    /// A mesh particle's UpAxis and RollAxis.
+    pub mesh_up_axis: [f32; 3],
+    pub mesh_roll_axis: [f32; 3],
+    /// SpawnDirectionTracksTarget: a birth aims at the emitter's target.
+    pub spawn_direction_tracks_target: bool,
+    /// MMHNodeEmitCanParticlesSplat, and its splat's width (0 with no splat).
+    pub can_particles_splat: bool,
+    pub splat_width: f32,
+    /// Its splat ("spla"), where it has one.
+    pub splat: Option<Splat>,
     /// Its material object: a .mao of that name (the library, a .mal, only lists its names).
     pub material: String,
     pub material_library: String,
@@ -168,6 +182,26 @@ pub struct Emitter {
     pub mesh_particle_model: String,
     pub user_param_name: String,
     pub target_name: String,
+}
+
+/// Where a physics particle lands: an emitter's splat (core's effect::Splat).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Splat {
+    pub material: String,
+    pub width: f32,
+    pub height: f32,
+    pub samples_width: u32,
+    pub samples_height: u32,
+    pub orientation_range: f32,
+    pub life: f32,
+    pub flipbook_type: u32,
+    pub flipbook_frames_per_second: f32,
+    pub flipbook_rows: u32,
+    pub flipbook_columns: u32,
+    pub flipbook_random_start_frame: bool,
+    pub hold_last_frame: bool,
+    pub colour_multiplier: [f32; 4],
+    pub age_map: Vec<AgeKey>,
 }
 
 /// A point light ("nplt").
@@ -311,6 +345,40 @@ fn emitter_of(raw: *const ffi::Effect, i: u32) -> Emitter {
         unsafe { ffi::dl_effect_emitter_age_map(raw, i, keys.as_mut_ptr()) };
     }
     let words = |which: u32| text(unsafe { ffi::dl_effect_emitter_text(raw, i, which) });
+    let splat = {
+        let mut s = ffi::dl_splat::default();
+        (unsafe { ffi::dl_effect_emitter_splat(raw, i, &mut s) } != 0).then(|| {
+            let mut keys = vec![ffi::dl_age_key::default(); s.age_key_count as usize];
+            if !keys.is_empty() {
+                unsafe { ffi::dl_effect_emitter_splat_age_map(raw, i, keys.as_mut_ptr()) };
+            }
+            Splat {
+                material: words(5),
+                width: s.width,
+                height: s.height,
+                samples_width: s.samples_width,
+                samples_height: s.samples_height,
+                orientation_range: s.orientation_range,
+                life: s.life,
+                flipbook_type: s.flipbook_type,
+                flipbook_frames_per_second: s.flipbook_frames_per_second,
+                flipbook_rows: s.flipbook_rows,
+                flipbook_columns: s.flipbook_columns,
+                flipbook_random_start_frame: s.flipbook_random_start_frame != 0,
+                hold_last_frame: s.hold_last_frame != 0,
+                colour_multiplier: s.colour_multiplier,
+                age_map: keys
+                    .into_iter()
+                    .map(|k| AgeKey {
+                        life_elapsed: k.life_elapsed,
+                        scale_x: k.scale_x,
+                        scale_y: k.scale_y,
+                        colour: k.colour,
+                    })
+                    .collect(),
+            }
+        })
+    };
     let (mut points, mut indices, mut index_count) = (std::ptr::null(), std::ptr::null(), 0u32);
     let point_count = unsafe { ffi::dl_effect_volume_mesh(raw, i, &mut points, &mut indices, &mut index_count) };
     let points: Vec<[f32; 3]> = if point_count == 0 || points.is_null() {
@@ -393,6 +461,15 @@ fn emitter_of(raw: *const ffi::Effect, i: u32) -> Emitter {
             surface: e.attach_surface != 0,
             use_normal: e.attach_use_normal != 0,
         }),
+        is_physics_emitter: e.is_physics_emitter != 0,
+        bounciness: e.bounciness,
+        friction: e.friction,
+        mesh_up_axis: e.mesh_up_axis,
+        mesh_roll_axis: e.mesh_roll_axis,
+        spawn_direction_tracks_target: e.spawn_direction_tracks_target != 0,
+        can_particles_splat: e.can_particles_splat != 0,
+        splat_width: e.splat_width,
+        splat,
         material: words(0),
         material_library: words(1),
         mesh_particle_model: words(2),

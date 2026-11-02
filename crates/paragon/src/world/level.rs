@@ -2443,12 +2443,14 @@ pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, Stri
     let _phase = daolib_sys::profile::phase("read_image (Bevy dds decode)");
     let bytes = install.read(file).map_err(|e| e.to_string())?;
     // A plain 16 bits a pixel (A4R4G4B4: the creatures' tint masks, the hair cards'
-    // packed texture) through core's decoder: Bevy's DDS reading of it gives the
-    // channels in another order, which turned the hair's cover (its blue) to nothing.
-    let plain_16 = bytes.len() > 92
-        && u32::from_le_bytes([bytes[88], bytes[89], bytes[90], bytes[91]]) == 16
-        && u32::from_le_bytes([bytes[84], bytes[85], bytes[86], bytes[87]]) == 0;
-    if plain_16 && let Ok(picture) = daolib_sys::Picture::decode(&bytes, false) {
+    // packed texture; 10,606 of the install's) through core's decoder: Bevy's DDS reading of
+    // it gives the channels in another order, which turned the hair's cover (its blue) to
+    // nothing. So too a plain 24 (R8G8B8, 48 of them: default_gray50, water_bump_h), which wgpu
+    // has no format for; the game widens it to 4 bytes (the table at 0x00B2B3E0).
+    let plain_bits = (bytes.len() > 92).then(|| u32::from_le_bytes([bytes[88], bytes[89], bytes[90], bytes[91]]));
+    let plain =
+        matches!(plain_bits, Some(16 | 24)) && u32::from_le_bytes([bytes[84], bytes[85], bytes[86], bytes[87]]) == 0;
+    if plain && let Ok(picture) = daolib_sys::Picture::decode(&bytes, false) {
         use bevy::render::render_resource::TextureFormat;
         let format = if srgb {
             TextureFormat::Rgba8UnormSrgb

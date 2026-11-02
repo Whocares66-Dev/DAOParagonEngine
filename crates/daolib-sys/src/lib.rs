@@ -34,7 +34,7 @@ pub use frame_effect::{
 mod effect;
 pub use effect::{
     AgeKey, Attachment, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, RemoteMaterial,
-    SpawnVolume, clip_events,
+    SpawnVolume, Splat, clip_events,
 };
 mod physics;
 pub use physics::{PhysicsShape, ShapeKind, physics_shapes};
@@ -1275,6 +1275,33 @@ pub mod ffi {
         pub attach_type: i32,
         pub attach_surface: i32,
         pub attach_use_normal: i32,
+        pub is_physics_emitter: i32,
+        pub bounciness: f32,
+        pub friction: f32,
+        pub mesh_up_axis: [f32; 3],
+        pub mesh_roll_axis: [f32; 3],
+        pub spawn_direction_tracks_target: i32,
+        pub can_particles_splat: i32,
+        pub splat_width: f32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_splat {
+        pub width: f32,
+        pub height: f32,
+        pub samples_width: u32,
+        pub samples_height: u32,
+        pub orientation_range: f32,
+        pub life: f32,
+        pub flipbook_type: u32,
+        pub flipbook_frames_per_second: f32,
+        pub flipbook_rows: u32,
+        pub flipbook_columns: u32,
+        pub flipbook_random_start_frame: i32,
+        pub hold_last_frame: i32,
+        pub colour_multiplier: [f32; 4],
+        pub age_key_count: u32,
     }
 
     #[repr(C)]
@@ -1318,6 +1345,8 @@ pub mod ffi {
         pub fn dl_effect_export_parameter(effect: *const Effect, item: u32, at: u32) -> u32;
         pub fn dl_effect_emitter(effect: *const Effect, item: u32, out: *mut dl_emitter) -> i32;
         pub fn dl_effect_emitter_text(effect: *const Effect, item: u32, which: u32) -> *const c_char;
+        pub fn dl_effect_emitter_splat(effect: *const Effect, item: u32, out: *mut dl_splat) -> i32;
+        pub fn dl_effect_emitter_splat_age_map(effect: *const Effect, item: u32, out: *mut dl_age_key) -> i32;
         pub fn dl_effect_emitter_age_map(effect: *const Effect, item: u32, out: *mut dl_age_key) -> i32;
         pub fn dl_effect_light_of(effect: *const Effect, item: u32, out: *mut dl_effect_light) -> i32;
         pub fn dl_effect_volume_mesh(

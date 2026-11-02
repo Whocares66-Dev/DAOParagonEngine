@@ -9,10 +9,12 @@
 //!   creature's crust is creature_core's on spawn (apr_base's Crust_Effect), the Fade's wisps'
 //!   3006 among them.
 //! - **The phase machine** (`CCVisualEffect`): cast, impact, duration (looping), cessation, done,
-//!   past any phase the tree lacks. A stop (the effect gone from its holder) plays the cessation,
-//!   or ends the effect at once where there is none; done, the effect is destroyed.
+//!   past any phase the tree lacks. A stop (the effect gone from its holder) leaves an impact-only
+//!   tree to play out; any other fades its duration into its cessation, or ends at once where
+//!   there is none; done, the effect is destroyed.
 //! - **The clips** drive the nodes' transforms and the emitters' and lights' live values by their
-//!   exports, keys found linearly at the time quantised to a 16-bit share of the clip's length;
+//!   exports, keys found linearly at the time quantised to a 16-bit share of the clip's length,
+//!   as the weighted mean of the clips playing, a channel no clip keys back at its rest;
 //!   their events (id 16) arm the burst emitters they name.
 //! - **Attachment**: a crust row's hooks ("crst") follow the owner's hooks of the same id
 //!   (`NodeAttachDependency`); anything else hangs at the owner's root.
@@ -20,9 +22,9 @@
 //!   does: in world space (the level's, Z up), each frame one step, a quad a particle, built on
 //!   the CPU and drawn with VFX.mat's family (material.rs's [`DaoVfx`]).
 //!
-//! Not yet: mesh particles (20 emitters; read in DAOLib bf55a81), the row's sounds, an effect's size
-//! models (ModelName1 to 3), and the soft (_DBA depth) family. Ribbons, the emitters' targets, the
-//! spawn volumes, the effects' lights, the presimulation and the distortion family are in (below).
+//! Not yet: the soft (_DBA depth) family. Ribbons, mesh particles, physics particles and their splats (the blood pools,
+//! grease), the emitters' targets, the spawn volumes, the effects' lights, the presimulation and the distortion family
+//! are in (below).
 
 use crate::render::material::{
     ATTRIBUTE_VFX_FRAME, DaoDistortion, DaoDistortionParams, DaoVfx, DaoVfxMesh, DaoVfxMeshParams, DaoVfxParams,
@@ -33,7 +35,7 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
-use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
+use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::math::Affine3A;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
@@ -68,7 +70,8 @@ impl Plugin for VfxPlugin {
                     .after(TransformSystems::Propagate)
                     .after(crate::input::camera_fade::CameraFadeSystems),
             )
-            .init_resource::<EffectSounds>();
+            .init_resource::<EffectSounds>()
+            .init_resource::<QuadBudget>();
     }
 }
 
@@ -180,12 +183,28 @@ const ALPHA_FADE: f32 = 0.75;
 /// The phases in the machine's order, each with its animation's row in the animation tables
 /// (the table at 0x00B23D94: vfxcast 500, vfximpact 502, vfxduration 501, vfxcessation 503).
 const PHASES: [i32; 4] = [500, 502, 501, 503];
+const IMPACT: usize = 1;
 const DURATION: usize = 2;
 const CESSATION: usize = 3;
 const DONE: usize = 4;
 
+/// The blend rate a phase's clip fades in at and the duration's fades out at (the float 3.0 at 0x00AE7130: 0x007E995C,
+/// 0x007E99DF): a weight moves by it per second (0x00815130, 0x008151F0; so a whole fade is about a third of a second,
+/// inferred from DAOLib ANIMATION.md's rate-to-time reading).
+const BLEND_RATE: f32 = 3.0;
+
 /// The longest step the engine takes (0x008107F0: min(now - last, 0.1 s)).
 const MOST_STEP: f32 = 0.1;
+
+/// An object's frame delta (`AnimationManager::Update` 0x0080E280, `GetFrameDelta` 0x00810340): the real delta clamped to the
+/// most, then scaled; the game clock's is 0 while paused, the real one's goes on. The object's own double +0x2E8 is
+/// taken as 1 (nothing here sets it).
+pub(crate) fn object_delta(game: &Time<Virtual>, real: &Time<Real>, real_clock: bool) -> f32 {
+    if !real_clock && game.is_paused() {
+        return 0.0;
+    }
+    real.delta_secs().min(MOST_STEP) * game.relative_speed()
+}
 
 /// A presimulation's step (0x00AF8A3C).
 const PRESIMULATE_STEP: f32 = 0.0666;
@@ -222,11 +241,14 @@ mod tag {
     pub const SCALE_Y_MULTIPLIER: u32 = 30;
     pub const LIGHT_COLOUR: u32 = 24;
     pub const LIGHT_RADIUS: u32 = 25;
+    /// The node's own scale (node +0x110; GetExportValue 0x0055DBE0, DAOLib SCENE.md section 9).
+    pub const SCALE: u32 = 27;
     pub const ROTATIONAL_ACCELERATION: u32 = 31;
     pub const WORLD_AXIS_ACCELERATION: u32 = 32;
     pub const REMOTE_TINT: u32 = 33;
     pub const REMOTE_FALLOFF: u32 = 34;
     pub const REMOTE_ALPHA: u32 = 35;
+    pub const SPLAT_COLOUR_MULTIPLIER: u32 = 37;
 }
 
 /// MSVC's `rand` (`s = s * 0x343FD + 0x269EC3; r = (s >> 16) & 0x7FFF`), which every emitter
@@ -270,6 +292,9 @@ impl Lcg {
 /// A phase's clip: its length, the channels bound to what they drive, its events' emitters.
 struct PhaseClip {
     length: f32,
+    /// As the file gives it: `GetStopMode` (0x007E9AD0) and FitDurationToVisual (0x0079FA70) count a clip of no length
+    /// as none.
+    seconds: f32,
     channels: Vec<Channel>,
     /// (seconds, the item of the emitter an event 16 names).
     events: Vec<(f32, usize)>,
@@ -279,6 +304,31 @@ struct Channel {
     item: usize,
     parameter: u32,
     keys: Vec<(f32, [f32; 4])>,
+}
+
+impl PhaseClip {
+    /// Time quantised to a 16-bit share of the clip's length, as its keys are.
+    fn quantised(&self, time: f32) -> f32 {
+        (time / self.length * 65535.0).floor() / 65535.0 * self.length
+    }
+
+    /// Its value for what a channel drives, where it keys that.
+    fn value(&self, item: usize, parameter: u32, time: f32) -> Option<[f32; 4]> {
+        self.channels
+            .iter()
+            .find(|c| c.item == item && c.parameter == parameter)
+            .map(|c| c.sample(time))
+    }
+}
+
+/// One step of the tree's weighted mean of a channel (0x00810E30: (acc W + v w) / (W + w); a rotation's by the running slerp,
+/// 0x00811130).
+fn blend_value(parameter: u32, acc: [f32; 4], v: [f32; 4], total: f32, w: f32) -> [f32; 4] {
+    let s = w / (total + w);
+    if matches!(parameter, tag::ROTATION | tag::GOB_ROTATION) {
+        return Quat::from_array(acc).slerp(Quat::from_array(v), s).to_array();
+    }
+    std::array::from_fn(|i| acc[i] + (v[i] - acc[i]) * s)
 }
 
 impl Channel {
@@ -307,12 +357,16 @@ impl Channel {
 /// An effect read once: its row, its model's parts, its phases' clips, each emitter's material.
 pub struct EffectAsset {
     row: EffectRow,
+    /// vfx_base's Priority (`CCVisualEffect::GetRowPriority` 0x007E9CA0, its column hash 0x76E5BBCB; 0 when missing).
+    priority: i32,
     /// Its row's Tint, on its nodes with UseVariationTint (0x00546700).
     tint: Option<Vec4>,
     effect: Effect,
     phases: [Option<PhaseClip>; 4],
     /// By item: an emitter's material, where its family is drawn.
     materials: Vec<Option<VfxMaterial>>,
+    /// By item: its splat's material, for a physics emitter with a splat of some width (the batch's maker, 0x0056110C).
+    splat_materials: Vec<Option<Handle<DaoVfx>>>,
     /// Its model's mesh nodes (`mshh`) whose material's family is drawn ([`EffectLibrary::effect_meshes`]).
     meshes: Vec<EffectMesh>,
 }
@@ -329,6 +383,63 @@ struct EffectMesh {
 enum VfxMaterial {
     Sprite(Handle<DaoVfx>),
     Distortion(Handle<DaoDistortion>),
+    /// A mesh emitter's: its model's chunks, drawn with the emitter's material ([`EffectLibrary::mesh_particle`]).
+    Mesh(Vec<Handle<Mesh>>, Handle<DaoVfxMesh>),
+}
+
+/// A particle pool's numbers (`ParticleVertexPool`, constructed at 0x0054FF1B and 0x0054FF59): the 32-byte vertices' quads
+/// and the 68-byte's.
+const POOL_QUADS: [u32; 2] = [0x3FFF, 5000];
+
+/// The most quads one emitter asks of a pool (+0x40; a shared index buffer's 256).
+const MOST_QUADS_A_DRAW: u32 = 0x100;
+
+/// The particle pools' budget, each frame (`ParticleVertexPool` 0x00562500, 0x00562560, 0x00562570).
+#[derive(Resource)]
+struct QuadBudget {
+    /// This frame's share, from what the last frame asked.
+    percentage: [u32; 2],
+    requested: [u32; 2],
+    used: [u32; 2],
+}
+
+impl Default for QuadBudget {
+    fn default() -> Self {
+        Self {
+            percentage: [100; 2],
+            requested: [0; 2],
+            used: [0; 2],
+        }
+    }
+}
+
+impl QuadBudget {
+    /// `Allocate`: an emitter's quads as granted, every ask counted, none past the pool's end or over the most a draw.
+    fn allocate(&mut self, pool: usize, quads: u32) -> Option<u32> {
+        if quads > MOST_QUADS_A_DRAW {
+            return None;
+        }
+        self.requested[pool] += quads;
+        let granted = (quads * self.percentage[pool] / 100).max(1);
+        if self.used[pool] + granted > POOL_QUADS[pool] {
+            return None;
+        }
+        self.used[pool] += granted;
+        Some(granted)
+    }
+
+    /// `Unlock` and `Reset`: the next frame's share, a frame late, and the counts begun again.
+    fn next_frame(&mut self) {
+        for (pool, &capacity) in POOL_QUADS.iter().enumerate() {
+            self.percentage[pool] = if self.requested[pool] > capacity {
+                capacity * 100 / self.requested[pool]
+            } else {
+                100
+            };
+            self.requested[pool] = 0;
+            self.used[pool] = 0;
+        }
+    }
 }
 
 /// Every effect and VFX material read, by row and by material object.
@@ -475,6 +586,24 @@ impl EffectLibrary {
                 self.material(install, definitions, assets, look, emitter, tint)
             })
             .collect();
+        let splat_materials = effect
+            .items
+            .iter()
+            .map(|item| {
+                let emitter = item.emitter.as_ref().filter(|e| e.is_physics_emitter)?;
+                let splat = emitter.splat.as_ref().filter(|s| s.width > 0.0)?;
+                // A contact sheet's from the splat's flipbook, where it has one (0x00561157).
+                let sheet = if splat.flipbook_type != 0 {
+                    (splat.flipbook_columns, splat.flipbook_rows)
+                } else {
+                    (1, 1)
+                };
+                match self.material_object(install, definitions, assets, look, &splat.material, sheet, None)? {
+                    VfxMaterial::Sprite(handle) => Some(handle),
+                    _ => None,
+                }
+            })
+            .collect();
         // A row's model only: a model played by its name (a room's placed model, whose meshes the level draws, or a
         // projectile's) keeps its emitters alone.
         let meshes = if id != 0 {
@@ -489,12 +618,20 @@ impl EffectLibrary {
             meshes.len(),
             phases.iter().map(Option::is_some).collect::<Vec<_>>()
         );
+        let priority = i32::try_from(id)
+            .ok()
+            .filter(|&id| id != 0)
+            .and_then(|id| install.worksheet_cell(VISUAL_EFFECTS, id, "Priority").ok())
+            .and_then(|c| c.number())
+            .unwrap_or(0.0) as i32;
         Ok(EffectAsset {
             row,
+            priority,
             tint,
             effect,
             phases,
             materials,
+            splat_materials,
             meshes,
         })
     }
@@ -512,7 +649,7 @@ impl EffectLibrary {
         tint: Option<Vec4>,
     ) -> Option<VfxMaterial> {
         if !emitter.mesh_particle_model.is_empty() {
-            return None;
+            return self.mesh_particle(install, definitions, assets, look, emitter);
         }
         self.material_object(
             install,
@@ -538,7 +675,7 @@ impl EffectLibrary {
     ) -> Option<Handle<DaoVfx>> {
         match self.material_object(install, definitions, assets, look, object, (1, 1), None)? {
             VfxMaterial::Sprite(handle) => Some(handle),
-            VfxMaterial::Distortion(_) => None,
+            VfxMaterial::Distortion(_) | VfxMaterial::Mesh(..) => None,
         }
     }
 
@@ -682,6 +819,35 @@ impl EffectLibrary {
         let made = made.map_err(|e| warn!("{e}")).ok();
         self.materials.insert(key, made.clone());
         made
+    }
+
+    /// A mesh emitter's look (0x00592C60 asks for "ChunkyParticle_" + its model; 0x00583420 lays the emitter's material
+    /// over the model's own): every chunk of the model's mesh. None for a model not read (fxp_spirit_spawn_p's stray "0").
+    fn mesh_particle(
+        &mut self,
+        install: &daolib_sys::Index,
+        definitions: &daolib_sys::Materials,
+        assets: &mut VfxAssets,
+        look: &AreaLook,
+        emitter: &Emitter,
+    ) -> Option<VfxMaterial> {
+        let model = emitter.mesh_particle_model.trim().to_ascii_lowercase();
+        let bytes = install.read(&format!("{model}.mmh")).ok()?;
+        let parsed = daolib_sys::Model::parse(&bytes).ok()?;
+        let mut file = parsed.mesh_file().trim().to_ascii_lowercase();
+        if !file.ends_with(".msh") {
+            file.push_str(".msh");
+        }
+        let mesh = install.read(&file).and_then(|b| daolib_sys::Mesh::parse(&b)).ok()?;
+        let chunks: Vec<Handle<Mesh>> = (0..mesh.chunk_count())
+            .filter_map(|c| crate::world::level::build_chunk(&mesh, c, false))
+            .map(|(built, _, _)| assets.meshes.add(built))
+            .collect();
+        if chunks.is_empty() {
+            return None;
+        }
+        let material = self.mesh_material(install, definitions, assets, look, &emitter.material)?;
+        Some(VfxMaterial::Mesh(chunks, material))
     }
 
     /// The mesh nodes (`mshh`) of an effect's model, as any model's are read (its `.mmh`'s nodes and the chunks of its
@@ -897,25 +1063,16 @@ impl EffectLibrary {
         if let Some(found) = self.images.get(&file) {
             return found.clone();
         }
-        let made = install
-            .read(&file)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| {
-                Image::from_buffer(
-                    &bytes,
-                    ImageType::Extension("dds"),
-                    CompressedImageFormats::BC,
-                    false,
-                    // A volume's frames loop through its depth, as the sampler's wrap loops them.
-                    ImageSampler::Descriptor(ImageSamplerDescriptor {
-                        address_mode_u: ImageAddressMode::Repeat,
-                        address_mode_v: ImageAddressMode::Repeat,
-                        address_mode_w: ImageAddressMode::Repeat,
-                        ..ImageSamplerDescriptor::linear()
-                    }),
-                    RenderAssetUsages::RENDER_WORLD,
-                )
-                .map_err(|e| e.to_string())
+        // As stored, for the game's shaders. A volume's frames loop through its depth, as the sampler's wrap loops them.
+        let made = crate::world::level::read_image(install, &file, false)
+            .map(|mut image| {
+                image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                    address_mode_u: ImageAddressMode::Repeat,
+                    address_mode_v: ImageAddressMode::Repeat,
+                    address_mode_w: ImageAddressMode::Repeat,
+                    ..ImageSamplerDescriptor::linear()
+                });
+                image
             })
             .map(|image| images.add(image))
             .map_err(|e| warn!("{file}: {e}"))
@@ -955,6 +1112,22 @@ fn phase_clip(install: &daolib_sys::Index, effect: &Effect, file: &str) -> Resul
                 .find(|e| e.name.eq_ignore_ascii_case(&name))
                 .map(|e| (i, e.parameter))
         });
+        // The splat's colour multiplier is keyed by the pools' clips with no export of tag 37 in their models; the blueprint's
+        // alpha (+0x26C) is 0 there (`FillSplats` 0x00540090 multiplies by it), so the channel is taken as bound by its
+        // name, by which 0x0055D770 knows it: inferred.
+        let bound = bound.or_else(|| {
+            channel
+                .what
+                .eq_ignore_ascii_case("splatcolormultiplier")
+                .then(|| {
+                    effect
+                        .items
+                        .iter()
+                        .position(|i| i.emitter.is_some() && i.name.eq_ignore_ascii_case(&channel.node))
+                })
+                .flatten()
+                .map(|i| (i, tag::SPLAT_COLOUR_MULTIPLIER))
+        });
         if let Some((item, parameter)) = bound
             && !channel.keys.is_empty()
         {
@@ -983,6 +1156,7 @@ fn phase_clip(install: &daolib_sys::Index, effect: &Effect, file: &str) -> Resul
         .collect();
     Ok(PhaseClip {
         length: clip.length.max(1e-3),
+        seconds: clip.length,
         channels,
         events,
     })
@@ -1011,13 +1185,27 @@ struct Live {
     scale_x: f32,
     scale_y: f32,
     world_acceleration: Vec3,
+    /// The splat's colour multiplier (+0x260; that clip tag 37 drives it is inferred).
+    splat_colour: Vec4,
     /// TargetAttraction and TargetRadius (live +0x390, +0x394; clip tags 22 and 23).
     attraction: f32,
     radius: f32,
 }
 
 impl Live {
+    /// The maker's copy (0x00560A0E): the physics maker (0x00560E10) copies no acceleration or rotational acceleration
+    /// and forces the movement spread to 0 (0x00560F33-0x00560F39).
     fn of(e: &Emitter) -> Self {
+        let mut live = Self::blueprint(e);
+        if e.is_physics_emitter {
+            live.acceleration = 0.0;
+            live.spin_acceleration = 0.0;
+            live.movement_spread = Vec2::ZERO;
+        }
+        live
+    }
+
+    fn blueprint(e: &Emitter) -> Self {
         Self {
             birth_rate: e.birth_rate,
             birth_rate_range: e.birth_rate_range,
@@ -1039,8 +1227,45 @@ impl Live {
             scale_x: e.age_map_scale_x_multiplier,
             scale_y: e.age_map_scale_y_multiplier,
             world_acceleration: Vec3::from_array(e.world_axis_acceleration),
+            splat_colour: e
+                .splat
+                .as_ref()
+                .map_or(Vec4::ONE, |s| Vec4::from_array(s.colour_multiplier)),
             attraction: e.target_attraction,
             radius: e.target_radius,
+        }
+    }
+
+    /// What `set` writes, as a key gives it: a channel's rest for the clips that do not key it.
+    fn value(&self, parameter: u32) -> [f32; 4] {
+        let radians = 180.0 / std::f32::consts::PI;
+        let one = |x: f32| [x, 0.0, 0.0, 0.0];
+        match parameter {
+            tag::LIFE => one(self.life),
+            tag::LIFE_RANGE => one(self.life_range),
+            tag::BIRTH_RATE => one(self.birth_rate),
+            tag::BIRTH_RATE_RANGE => one(self.birth_rate_range),
+            tag::INITIAL_SPEED => one(self.speed),
+            tag::INITIAL_SPEED_RANGE => one(self.speed_range),
+            tag::ACCELERATION => one(self.acceleration),
+            tag::GRAVITY => one(self.gravity),
+            tag::ROTATION_SPEED => one(self.spin),
+            tag::ROTATION_SPEED_RANGE => one(self.spin_range),
+            tag::SPAWN_SPREAD_X => one(self.spawn_spread.x * radians),
+            tag::SPAWN_SPREAD_Y => one(self.spawn_spread.y * radians),
+            tag::MOVEMENT_SPREAD_X => one(self.movement_spread.x * radians),
+            tag::MOVEMENT_SPREAD_Y => one(self.movement_spread.y * radians),
+            tag::MOVEMENT_DELAY => one(self.movement_delay),
+            tag::SCALE_RANGE => one(self.scale_range),
+            tag::COLOUR_MULTIPLIER => self.colour.to_array(),
+            tag::SPLAT_COLOUR_MULTIPLIER => self.splat_colour.to_array(),
+            tag::SCALE_X_MULTIPLIER => one(self.scale_x),
+            tag::SCALE_Y_MULTIPLIER => one(self.scale_y),
+            tag::ROTATIONAL_ACCELERATION => one(self.spin_acceleration),
+            tag::WORLD_AXIS_ACCELERATION => self.world_acceleration.extend(0.0).to_array(),
+            tag::TARGET_ATTRACTION => one(self.attraction),
+            tag::TARGET_RADIUS => one(self.radius),
+            _ => [0.0; 4],
         }
     }
 
@@ -1064,6 +1289,7 @@ impl Live {
             tag::MOVEMENT_DELAY => self.movement_delay = v[0],
             tag::SCALE_RANGE => self.scale_range = v[0],
             tag::COLOUR_MULTIPLIER => self.colour = Vec4::from_array(v),
+            tag::SPLAT_COLOUR_MULTIPLIER => self.splat_colour = Vec4::from_array(v),
             tag::SCALE_X_MULTIPLIER => self.scale_x = v[0],
             tag::SCALE_Y_MULTIPLIER => self.scale_y = v[0],
             tag::ROTATIONAL_ACCELERATION => self.spin_acceleration = v[0],
@@ -1080,6 +1306,9 @@ impl Live {
 struct Particle {
     position: Vec3,
     velocity: Vec3,
+    /// A physics particle's body velocity: the exe reads only the body's position back (0x00554220), so `velocity`
+    /// keeps its birth value, which the facing modes read.
+    body: Vec3,
     age: f32,
     /// 1 / its life; -1 for one that never ages out.
     inv_life: f32,
@@ -1109,6 +1338,8 @@ struct LightSim {
 struct EmitterSim {
     item: usize,
     live: Live,
+    /// Its live values at rest: what a channel falls back to with no clip keying it.
+    rest: Live,
     particles: Vec<Particle>,
     /// The spawn count's carry (0x0053EC80).
     carry: f32,
@@ -1124,6 +1355,11 @@ struct EmitterSim {
     /// not yet whole (0x005420F0's per-record accumulator).
     shapes: Vec<WorldShape>,
     shares: Vec<f32>,
+    /// A mesh emitter's particles as drawn, one entity each with a material of its own for its colour.
+    chunky: Vec<(Entity, Handle<DaoVfxMesh>)>,
+    /// Its splats, at most [`MOST_SPLATS`], and the entity drawing them.
+    splats: Vec<SplatRecord>,
+    splat_mesh: Option<(Entity, Handle<Mesh>)>,
     /// The entity drawing its quads, under the level's root.
     mesh_entity: Entity,
     mesh: Handle<Mesh>,
@@ -1135,6 +1371,22 @@ pub struct VisualEffect {
     asset: Arc<EffectAsset>,
     phase: usize,
     time: f32,
+    /// Its phase's clip's weight, from 0 at the blend rate (0x007E9950).
+    weight: f32,
+    /// The duration's clip fading out under the cessation's (0x007E99D0).
+    leaving: Option<Leaving>,
+    /// The channels (item, tag) of every clip it has played: a clip's tracks are bound the first frame its weight is
+    /// above 0 (0x00814340, 0x0054D380), and from then on the channel is evaluated each frame (0x00544270), to its rest
+    /// where no active clip keys it (0x00544410). That the binding outlives the clip is inferred.
+    bound: Vec<(usize, u32)>,
+    /// An instant effect's time left (FitDurationToVisual 0x0079FA70: made temporary), then stopped.
+    stop_after: Option<f32>,
+    /// Taken off its holder (the visual's handle cleared, 0x007A0150): no longer a candidate for the top effect, though an
+    /// impact-only one plays on.
+    removed: bool,
+    /// Whether `remote_materials` has seen it attached, and removed.
+    remote_attached: bool,
+    remote_removed: bool,
     /// The holder and the effect's id on it in the script world; None for an instant effect.
     key: Option<(u32, i32)>,
     /// Held while its owner lasts (a model effect): past its last phase it keeps a duration.
@@ -1165,6 +1417,12 @@ pub struct VisualEffect {
     /// FresnelFalloff and Alpha are bound live to the remote material's own fields: lib-agent-2's reading, 0x0055D9A0,
     /// 0x00542A50).
     remote: Option<daolib_sys::RemoteMaterial>,
+}
+
+/// The duration's clip fading out as the cessation's fades in.
+struct Leaving {
+    time: f32,
+    weight: f32,
 }
 
 /// The place of a visual effect held by an area, applied at a location (Engine_ApplyEffectAtLocation), or of an
@@ -1277,6 +1535,7 @@ fn start_effects(
     mut playing: Query<(Entity, &mut VisualEffect)>,
     models: Query<(Entity, &ModelEffect), Added<ModelEffect>>,
     room_models: Query<(Entity, &RoomEffect), Added<RoomEffect>>,
+    mut made: Local<HashMap<(u32, i32), Option<Entity>>>,
 ) {
     let Ok(level_root) = roots.single() else { return };
     // The room's effect models (the candles' and statue bowls' fires): played from their placement, for as long as
@@ -1312,6 +1571,7 @@ fn start_effects(
                 && let Some((_, value)) = room.params.iter().find(|(n, _)| n.eq_ignore_ascii_case(name))
             {
                 sim.live.colour *= Vec4::from_array(*value);
+                sim.rest.colour *= Vec4::from_array(*value);
             }
         }
         effect.held = true;
@@ -1392,7 +1652,13 @@ fn start_effects(
             }
         }
     }
-    let mut have: std::collections::HashSet<(u32, i32)> = std::collections::HashSet::new();
+    let now = world.0.now;
+    // A visual is made once for its effect (+0x74 kept, 0x007A00A0), so one that has played out is not made again; made
+    // again only once its object has come back or its figure is another.
+    made.retain(|key, owner| {
+        wanted.iter().any(|w| (w.0, w.1) == *key) && owner.is_none_or(|o| drawn.get(&key.0) == Some(&o))
+    });
+    let mut have: std::collections::HashSet<(u32, i32)> = made.keys().copied().collect();
     for (entity, mut effect) in &mut playing {
         let Some(key) = effect.key else { continue };
         have.insert(key);
@@ -1401,6 +1667,7 @@ fn start_effects(
             if world.0.get(key.0).is_some_and(|o| !o.active) {
                 end(&mut commands, entity, &effect);
             } else if !effect.stopping {
+                effect.removed = true;
                 stop(&mut commands, entity, &mut effect);
             }
         }
@@ -1524,7 +1791,24 @@ fn start_effects(
             );
         }
         effect.anchor = anchor;
-        instant_past_impact(&mut effect);
+        // FitDurationToVisual (0x0079FA70), from the effect's first age: an instant one is the host's alone, and a held
+        // visual effect's duration the script world's, written back once.
+        if id.is_none() {
+            effect.stop_after = fitted_duration(&effect.asset, 1, 0.0).map(|(_, seconds)| seconds);
+        } else if let Some(e) = world
+            .0
+            .get_mut(object)
+            .and_then(|o| o.effects.iter_mut().find(|e| Some(e.id) == id))
+            .filter(|e| e.kind == paragon_script::TYPE_VISUAL_EFFECT && !e.visual_fitted && !e.marks.contains(&5))
+        {
+            e.visual_fitted = true;
+            if let Some((kind, seconds)) = fitted_duration(&effect.asset, e.duration_type, e.duration) {
+                e.duration_type = kind;
+                e.duration = seconds;
+                e.ends = Some(now + f64::from(seconds));
+            }
+        }
+        made.insert((object, id.unwrap_or(0)), (!at_location).then_some(owner));
         debug!("vfx {row} started on {object} (at a location: {at_location})");
         commands.spawn((Name::new(format!("vfx {row} on {object}")), effect));
     }
@@ -1783,6 +2067,10 @@ fn spawn_effect(
         let hook = item
             .crust_hook
             .filter(|_| asset.row.crust)
+            // The first of its id, `inferred` (#378, #169): the exe pushes each hook onto a per-id vector without dedup
+            // (0x00563450) and Instantiate (0x005B3080) makes one copy of the subtree per hook of the id, so a humanoid's
+            // parts may give several copies; whether slot 0x34 is false for a crust node, and how each copy finds its
+            // hook, are unread. Paragon's parts each keep their own hooks, 3 to 5 of an id on a humanoid.
             .and_then(|id| owner_hooks.iter().find(|h| h.0 == id).map(|h| h.1));
         let (parent, transform) = match hook {
             Some(hook) => (hook, Transform::from_scale(Vec3::splat(scale))),
@@ -1863,11 +2151,29 @@ fn spawn_effect(
             match material {
                 VfxMaterial::Sprite(m) => drawn.insert(MeshMaterial3d(m)),
                 VfxMaterial::Distortion(m) => drawn.insert(MeshMaterial3d(m)),
+                // Its own entities draw it ([`draw_mesh_particles`]).
+                VfxMaterial::Mesh(..) => drawn.remove::<Mesh3d>(),
             };
             let mesh_entity = drawn.id();
+            let splat_mesh = asset.splat_materials.get(i).cloned().flatten().map(|material| {
+                let mesh = meshes.add(empty_mesh());
+                let entity = commands
+                    .spawn((
+                        Name::new(format!("splats {}", item.name)),
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(material),
+                        Transform::IDENTITY,
+                        Visibility::Hidden,
+                        NoFrustumCulling,
+                        ChildOf(level_root),
+                    ))
+                    .id();
+                (entity, mesh)
+            });
             Some(EmitterSim {
                 item: i,
                 live: Live::of(emitter),
+                rest: Live::of(emitter),
                 particles: Vec::new(),
                 carry: 0.0,
                 armed: false,
@@ -1876,6 +2182,9 @@ fn spawn_effect(
                 fade: 1.0,
                 shapes: Vec::new(),
                 shares: Vec::new(),
+                chunky: Vec::new(),
+                splats: Vec::new(),
+                splat_mesh,
                 mesh_entity,
                 mesh,
             })
@@ -1885,6 +2194,13 @@ fn spawn_effect(
         asset,
         phase: 0,
         time: 0.0,
+        weight: 0.0,
+        leaving: None,
+        bound: Vec::new(),
+        stop_after: None,
+        removed: false,
+        remote_attached: false,
+        remote_removed: false,
         key,
         held: false,
         stopping: false,
@@ -1910,7 +2226,9 @@ fn spawn_effect(
 #[derive(Component)]
 struct RemoteOn;
 
-/// A crust effect's remote material on the figure it is a crust of (the Spirit of Valor's ghost, 3007): the engine
+/// One remote material on a figure, whichever the crust attaches and the top effect's choice laid last (0x0079F7A0), kept
+/// through its effect's cessation until something else is laid or the effect is gone. A crust effect's remote material
+/// on the figure it is a crust of (the Spirit of Valor's ghost, 3007): the engine
 /// lays it on every material of the target that takes it, in the creature's own pass (0x00546350, 0x004F8F50; lib-agent-2's
 /// ghost-remote note, 2026-10-20), and takes it off when the effect is gone (0x00546490). Here its two vectors are
 /// set on the figure's character materials while the effect plays, and put back to none after: on each mesh, the one
@@ -1919,7 +2237,8 @@ struct RemoteOn;
 /// hero's meshes copies for its 5 s, and the reset reached only those, so the materials they got back stayed red).
 fn remote_materials(
     mut commands: Commands,
-    effects: Query<&VisualEffect>,
+    mut laid: Local<HashMap<Entity, Entity>>,
+    mut effects: Query<(Entity, &mut VisualEffect)>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<crate::render::material::DaoCharacter>>,
     paths: Query<&crate::render::render_path::PathMaterials>,
@@ -1927,17 +2246,50 @@ fn remote_materials(
     marked: Query<Entity, With<RemoteOn>>,
     mut materials: ResMut<Assets<crate::render::material::DaoCharacter>>,
 ) {
-    let mut wanted: HashMap<Entity, [Vec4; 2]> = HashMap::new();
-    for effect in &effects {
-        if effect.stopping {
+    // The holder's effects in its list's order (ids rise as they are applied).
+    let mut list: Vec<Candidate> = effects
+        .iter()
+        .map(|(entity, e)| Candidate {
+            entity,
+            owner: e.owner,
+            id: e.key.map_or(i32::MAX, |k| k.1),
+            held: e.key.is_some() && !e.removed,
+            priority: e.asset.priority,
+            lays: crust_attached(&e.asset) && e.remote.is_some(),
+        })
+        .collect();
+    list.sort_by_key(|c| c.id);
+    // An effect gone takes its material off, if it is the one laid (0x00546490); nothing is chosen then.
+    laid.retain(|_, effect| effects.contains(*effect));
+    for c in &list {
+        let Ok((_, mut e)) = effects.get_mut(c.entity) else {
             continue;
+        };
+        // The crust attach lays its material (0x0054D860's dependency, slot 7: 0x00568C90); then the apply's selection
+        // (0x007A00A0: flag set) lays another's only where its Priority is strictly above this one's.
+        if !e.remote_attached {
+            e.remote_attached = true;
+            if c.lays {
+                laid.insert(c.owner, c.entity);
+            }
+            if e.key.is_some() {
+                top_effect(&list, c.owner, c.priority, &mut laid);
+            }
         }
-        let Some(r) = effect.remote else {
+        // Its removal's selection (0x007A0150: flag clear) chooses among the others from a baseline of 0.
+        if e.removed && !e.remote_removed {
+            e.remote_removed = true;
+            top_effect(&list, c.owner, 0, &mut laid);
+        }
+    }
+    let mut wanted: HashMap<Entity, [Vec4; 2]> = HashMap::new();
+    for (&owner, &effect) in laid.iter() {
+        let Some(r) = effects.get(effect).ok().and_then(|(_, e)| e.remote) else {
             continue;
         };
         // The effect's own colour (RM.owner + 0x2D4) is taken as white, its default.
         wanted.insert(
-            effect.owner,
+            owner,
             [
                 Vec4::new(r.tint[0], r.tint[1], r.tint[2], 1.0),
                 Vec4::new(r.alpha, r.falloff, if r.invert { 1.0 } else { 0.0 }, 1.0),
@@ -1971,6 +2323,40 @@ fn remote_materials(
             set(owner, none);
             commands.entity(owner).try_remove::<RemoteOn>();
         }
+    }
+}
+
+/// An effect as the top effect's choice sees it.
+#[derive(Clone, Copy)]
+struct Candidate {
+    entity: Entity,
+    owner: Entity,
+    id: i32,
+    /// On its holder's list with its visual.
+    held: bool,
+    priority: i32,
+    /// Crust-attached with a remote material: the only kind 0x0079ECA0 and slot 79 (0x00549970) lay.
+    lays: bool,
+}
+
+/// Whether an effect's attach is a crust's (0x0079D690: the row's CrustEffect and a crust map in its model; effect +0x440).
+fn crust_attached(asset: &EffectAsset) -> bool {
+    asset.row.crust && asset.effect.items.iter().any(|i| i.crust_hook.is_some())
+}
+
+/// `SelectTopEffectVisual` (0x0079F7A0): of the holder's effects, the highest Priority strictly above `baseline`, the
+/// first of equals (`jle` 0x0079F8BD); it lays its material if it has one.
+fn top_effect(list: &[Candidate], owner: Entity, baseline: i32, laid: &mut HashMap<Entity, Entity>) {
+    let mut top: Option<&Candidate> = None;
+    let mut best = baseline;
+    for c in list.iter().filter(|c| c.owner == owner && c.held) {
+        if c.priority > best {
+            best = c.priority;
+            top = Some(c);
+        }
+    }
+    if let Some(c) = top.filter(|c| c.lays) {
+        laid.insert(owner, c.entity);
     }
 }
 
@@ -2015,28 +2401,61 @@ fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> usize {
     (from..DONE).find(|&p| phases[p].is_some()).unwrap_or(DONE)
 }
 
-/// An instant visual effect (none of its holder's keeps it, and nothing holds it) lasts no time: past its impact it
-/// does not loop its duration but goes on to its cessation, as an effect whose duration is 0 ms would; inferred (the
-/// handling of an instant duration type in the manager is not read). Ended at once where it has no cessation.
-fn instant_past_impact(effect: &mut VisualEffect) {
-    if effect.phase == DURATION && effect.key.is_none() && !effect.held {
-        effect.stopping = true;
-        effect.phase = next_phase(effect, CESSATION, true);
-    }
+/// `GetStopMode` (0x007E9AD0): 1 for a tree with an impact and no duration, a clip of no length counting as none; else 2.
+fn impact_only(asset: &EffectAsset) -> bool {
+    let seconds = |phase: usize| asset.phases[phase].as_ref().map_or(0.0, |c| c.seconds);
+    seconds(DURATION) <= 0.0 && seconds(IMPACT) > 0.0
 }
 
-/// The stop (0x0079E3E0): to the cessation, or the effect ended at once where there is none.
-fn stop(commands: &mut Commands, entity: Entity, effect: &mut VisualEffect) {
+/// What FitDurationToVisual (0x0079FA70, once the effect has started; AgeEffect 0x007A0B10) makes of an effect's duration
+/// for its visual, for a visual effect (type 4) without its flag 5 (0x0079F380): instant with a duration clip, or
+/// lasting with an impact only, it becomes temporary, for the impact and duration clips; temporary, it ends the
+/// cessation's length early, an impact-only one no later than its clips. None: unchanged.
+fn fitted_duration(asset: &EffectAsset, duration_type: i32, duration: f32) -> Option<(i32, f32)> {
+    const INSTANT: i32 = 1;
+    let only = impact_only(asset);
+    match duration_type {
+        INSTANT if only => return None,
+        INSTANT | paragon_script::DURATION_TEMPORARY => {}
+        _ if !only => return None,
+        _ => {}
+    }
+    let seconds = |phase: usize| asset.phases[phase].as_ref().map_or(0.0, |c| c.seconds.max(0.0));
+    let clips = seconds(IMPACT) + seconds(DURATION);
+    if duration_type != paragon_script::DURATION_TEMPORARY {
+        return Some((paragon_script::DURATION_TEMPORARY, clips));
+    }
+    let lasting = if only { duration.min(clips) } else { duration };
+    Some((
+        paragon_script::DURATION_TEMPORARY,
+        (lasting - seconds(CESSATION)).max(0.0),
+    ))
+}
+
+/// The stop (`VfxManager::StopEffect` 0x0079E3E0; its destroying cases, a done, unstarted or `immediate` effect, are
+/// [`end`]'s callers): nothing for an impact-only tree, which plays out, or one in its cessation; else the cast's and
+/// the impact's clips stop outright, the duration's fades, and the cessation fades in, or the effect goes where it
+/// has none. Whether it went.
+fn stop(commands: &mut Commands, entity: Entity, effect: &mut VisualEffect) -> bool {
+    if impact_only(&effect.asset) || effect.phase == CESSATION {
+        return false;
+    }
+    if effect.phase == DURATION && effect.asset.phases[DURATION].is_some() {
+        effect.leaving = Some(Leaving {
+            time: effect.time,
+            weight: effect.weight,
+        });
+    }
     effect.stopping = true;
-    let next = if effect.asset.phases[CESSATION].is_some() {
-        CESSATION
-    } else {
-        DONE
-    };
-    effect.phase = next;
     effect.time = 0.0;
-    if next == DONE {
+    effect.weight = 0.0;
+    if effect.asset.phases[CESSATION].is_some() {
+        effect.phase = CESSATION;
+        false
+    } else {
+        effect.phase = DONE;
         end(commands, entity, effect);
+        true
     }
 }
 
@@ -2048,6 +2467,13 @@ fn end(commands: &mut Commands, entity: Entity, effect: &VisualEffect) {
         .chain([&effect.root])
         .copied()
         .chain(effect.emitters.iter().map(|e| e.mesh_entity))
+        .chain(effect.emitters.iter().flat_map(|e| e.chunky.iter().map(|c| c.0)))
+        .chain(
+            effect
+                .emitters
+                .iter()
+                .filter_map(|e| e.splat_mesh.as_ref().map(|s| s.0)),
+        )
         .chain(effect.anchor)
         .chain([entity])
     {
@@ -2073,21 +2499,36 @@ fn advance_effects(
             end(&mut commands, entity, &effect);
             continue;
         }
-        let step = if time.is_paused() {
-            if effect.asset.row.pause_animate {
-                real.delta_secs().min(MOST_STEP)
-            } else {
-                0.0
-            }
-        } else {
-            time.delta_secs().min(MOST_STEP)
-        };
+        // The real clock's for a PauseAnimate row (object flag 0x2000, 0x007EA9CA; 0x005502D0), else the game's.
+        let step = object_delta(&time, &real, effect.asset.row.pause_animate);
         effect.step = step;
         if effect.phase >= DONE {
             end(&mut commands, entity, &effect);
             continue;
         }
         let asset = effect.asset.clone();
+        // An instant effect made temporary runs out (AgeEffect 0x007A0B9E, its end 0x007A0A90).
+        if let Some(left) = effect.stop_after.as_mut() {
+            *left -= step;
+            if *left <= 0.0 {
+                effect.stop_after = None;
+                effect.removed = true;
+                if stop(&mut commands, entity, &mut effect) {
+                    continue;
+                }
+            }
+        }
+        // A frame's weights move before its times (0x00546B90: 0x100, then 1), by the rate (0x008151F0); a clip at no
+        // weight is out of the blend (0x008149D0).
+        effect.weight = (effect.weight + BLEND_RATE * step).min(1.0);
+        let fading = effect.leaving.as_mut().map(|l| {
+            l.weight -= BLEND_RATE * step;
+            l.time += step;
+            l.weight
+        });
+        if fading.is_some_and(|w| w <= 0.0) {
+            effect.leaving = None;
+        }
         let before = effect.time;
         effect.time += step;
         let mut fired: Vec<usize> = Vec::new();
@@ -2102,10 +2543,6 @@ fn advance_effects(
                     .map(|(_, item)| *item),
             );
         }
-        // A phase whose clip has run out: its channels are left at the clip's end (its last keys: the level-up's remote
-        // alpha 0), not at the last step's sample, where the next phase has no clip of its own to drive them (#237: a held
-        // level-up flash left the hero solid red).
-        let mut ended_clip = None;
         if let Some(clip) = &asset.phases[effect.phase]
             && effect.time >= clip.length
         {
@@ -2115,11 +2552,11 @@ fn advance_effects(
                 let t = effect.time;
                 fired.extend(clip.events.iter().filter(|(at, _)| *at <= t).map(|(_, item)| *item));
             } else {
+                // The clips a phase leaves behind stop outright (0x007EAC30); its own starts at the blend rate.
                 let (phase, stopping) = (effect.phase, effect.stopping);
-                ended_clip = Some(phase);
                 effect.phase = next_phase(&effect, phase + 1, stopping);
                 effect.time = 0.0;
-                instant_past_impact(&mut effect);
+                effect.weight = (BLEND_RATE * step).min(1.0);
                 if effect.phase >= DONE && effect.held && !stopping {
                     effect.phase = DURATION;
                 }
@@ -2134,38 +2571,59 @@ fn advance_effects(
                 e.armed = true;
             }
         }
-        let (clip, t) = match (
-            &asset.phases[effect.phase],
-            ended_clip.and_then(|p| asset.phases[p].as_ref()),
-        ) {
-            // Time quantised to a 16-bit share of the clip's length, as its keys are.
-            (Some(clip), _) => (
-                clip,
-                (effect.time / clip.length * 65535.0).floor() / 65535.0 * clip.length,
-            ),
-            (None, Some(ended)) => (ended, ended.length),
-            (None, None) => continue,
-        };
-        for channel in &clip.channels {
-            let value = channel.sample(t);
-            match channel.parameter {
-                tag::ROTATION | tag::GOB_ROTATION | tag::TRANSLATION | tag::GOB_TRANSLATION => {
-                    let Some(&node) = effect.nodes.get(channel.item) else {
+        // The active clips, heaviest last as the tree's list has them: the cessation over the fading duration.
+        let mut active: Vec<(&PhaseClip, f32, f32)> = Vec::with_capacity(2);
+        if let (Some(l), Some(clip)) = (&effect.leaving, &asset.phases[DURATION]) {
+            active.push((clip, clip.quantised(l.time % clip.length), l.weight));
+        }
+        if let Some(clip) = &asset.phases[effect.phase]
+            && effect.weight > 0.0
+        {
+            active.push((clip, clip.quantised(effect.time), effect.weight));
+        }
+        for &(clip, _, _) in &active {
+            for c in &clip.channels {
+                if !effect.bound.contains(&(c.item, c.parameter)) {
+                    effect.bound.push((c.item, c.parameter));
+                }
+            }
+        }
+        // Each bound channel, the active clips' weighted mean (0x00544F30, 0x00544410), a clip that does not key it
+        // counting as the channel's rest, as nothing active does: so a phase's values do not outlast it (#237).
+        for at in 0..effect.bound.len() {
+            let (item, parameter) = effect.bound[at];
+            let rest = rest_value(&effect, item, parameter);
+            let (mut value, mut total) = (rest, 0.0);
+            for &(clip, t, w) in &active {
+                let v = clip.value(item, parameter, t).unwrap_or(rest);
+                value = if total > 0.0 {
+                    blend_value(parameter, value, v, total, w)
+                } else {
+                    v
+                };
+                total += w;
+            }
+            match parameter {
+                tag::ROTATION | tag::GOB_ROTATION | tag::TRANSLATION | tag::GOB_TRANSLATION | tag::SCALE => {
+                    let Some(&node) = effect.nodes.get(item) else {
                         continue;
                     };
-                    let rest = effect.rest[channel.item];
+                    let rest = effect.rest[item];
                     if let Ok(mut transform) = transforms.get_mut(node) {
-                        if matches!(channel.parameter, tag::ROTATION | tag::GOB_ROTATION) {
-                            transform.rotation = Quat::from_array(value).normalize();
-                        } else {
+                        match parameter {
+                            tag::ROTATION | tag::GOB_ROTATION => {
+                                transform.rotation = Quat::from_array(value).normalize();
+                            }
+                            // A key is the node's scale (+0x110).
+                            tag::SCALE => transform.scale = Vec3::new(value[0], value[1], value[2]),
                             // A translation key is an offset from the node's rest (core's Clip.h).
-                            transform.translation = rest.translation + Vec3::new(value[0], value[1], value[2]);
+                            _ => transform.translation = rest.translation + Vec3::new(value[0], value[1], value[2]),
                         }
                     }
                 }
                 tag::REMOTE_TINT | tag::REMOTE_FALLOFF | tag::REMOTE_ALPHA => {
                     if let Some(r) = effect.remote.as_mut() {
-                        match channel.parameter {
+                        match parameter {
                             tag::REMOTE_TINT => r.tint = value,
                             tag::REMOTE_FALLOFF => r.falloff = value[0],
                             _ => r.alpha = value[0],
@@ -2173,8 +2631,8 @@ fn advance_effects(
                     }
                 }
                 tag::LIGHT_COLOUR | tag::LIGHT_RADIUS => {
-                    if let Some(l) = effect.lights.iter_mut().find(|l| l.item == channel.item) {
-                        if channel.parameter == tag::LIGHT_COLOUR {
+                    if let Some(l) = effect.lights.iter_mut().find(|l| l.item == item) {
+                        if parameter == tag::LIGHT_COLOUR {
                             l.colour = Vec4::from_array(value);
                         } else {
                             l.radius = value[0];
@@ -2182,12 +2640,38 @@ fn advance_effects(
                     }
                 }
                 parameter => {
-                    if let Some(e) = effect.emitters.iter_mut().find(|e| e.item == channel.item) {
+                    if let Some(e) = effect.emitters.iter_mut().find(|e| e.item == item) {
                         e.live.set(parameter, value);
                     }
                 }
             }
         }
+    }
+}
+
+/// A channel's rest (the first word of its entry, 0x00544410): what it drives as the model gives it. A translation's
+/// is no offset.
+fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> [f32; 4] {
+    let model = &effect.asset.effect;
+    match parameter {
+        tag::ROTATION | tag::GOB_ROTATION => effect.rest[item].rotation.to_array(),
+        tag::TRANSLATION | tag::GOB_TRANSLATION => [0.0; 4],
+        tag::SCALE => effect.rest[item].scale.extend(0.0).to_array(),
+        tag::REMOTE_TINT => model.remote_material.map_or([0.0; 4], |r| r.tint),
+        tag::REMOTE_FALLOFF => [model.remote_material.map_or(1.0, |r| r.falloff), 0.0, 0.0, 0.0],
+        tag::REMOTE_ALPHA => [model.remote_material.map_or(0.0, |r| r.alpha), 0.0, 0.0, 0.0],
+        tag::LIGHT_COLOUR => model.items[item].light.as_ref().map_or([0.0; 4], |l| l.colour),
+        tag::LIGHT_RADIUS => [
+            model.items[item].light.as_ref().map_or(0.0, |l| l.radius),
+            0.0,
+            0.0,
+            0.0,
+        ],
+        parameter => effect
+            .emitters
+            .iter()
+            .find(|e| e.item == item)
+            .map_or([0.0; 4], |e| e.rest.value(parameter)),
     }
 }
 
@@ -2214,6 +2698,9 @@ const LOD_DISTANCES: [f32; 3] = [1000.0, 80.0, 30.0];
 
 /// m2da_base's Appearances, apr_base.
 const APPEARANCES: i32 = 2;
+
+/// m2da_base's Visual Effects, vfx_base.
+const VISUAL_EFFECTS: i32 = 8;
 
 /// The model of ModelName1 to 3 an owner of a size takes, and its scale (0x007EA550): the first
 /// unless size and Size1 are both above 0; then the one whose Size is nearest (a tie the smaller,
@@ -2492,17 +2979,27 @@ struct Eye {
     right: Vec3,
 }
 
+/// What an emitter's drawing writes.
+#[derive(bevy::ecs::system::SystemParam)]
+struct EmitterDraw<'w> {
+    budget: ResMut<'w, QuadBudget>,
+    mesh_materials: ResMut<'w, Assets<DaoVfxMesh>>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+}
+
 /// Each emitter's step and its quads, after the frame's transforms are propagated: particles in
 /// the level's space, the emitter's place read from its node.
 #[allow(clippy::too_many_arguments)]
 fn simulate_emitters(
+    mut commands: Commands,
     mut effects: Query<&mut VisualEffect>,
     globals: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
-    roots: Query<&GlobalTransform, With<LevelRoot>>,
+    roots: Query<(Entity, &GlobalTransform), With<LevelRoot>>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    mut draw: EmitterDraw,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
     mut visibility: Query<&mut Visibility>,
-    mut meshes: ResMut<Assets<Mesh>>,
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
     cutoff: Res<crate::input::camera_fade::SceneCutoff>,
@@ -2510,9 +3007,16 @@ fn simulate_emitters(
     world: Res<ScriptWorld>,
     objects: Query<&ScriptObject>,
 ) {
-    let (Ok(root), Ok(camera)) = (roots.single(), cameras.single()) else {
+    let (Ok((root_entity, root)), Ok(camera)) = (roots.single(), cameras.single()) else {
         return;
     };
+    let EmitterDraw {
+        budget,
+        mesh_materials,
+        meshes,
+    } = &mut draw;
+    budget.next_frame();
+    let ground = ground.as_deref();
     // The party's effects stop their births in a cut, but for the cut's own actors (SuspendForCutscene 0x0067C980: slot
     // 0x134 with 0 and +0x23D = 0 for party members, 1 for the rest; then 1 for each of the cut's bound objects,
     // 0x007E3FD9-0x007E4037), and go on when it is let go (ResumeAfterCutscene 0x0067CAD0): the emit bit, tested before
@@ -2603,12 +3107,19 @@ fn simulate_emitters(
                     .and_then(|&n| globals.get(n).ok())
                     .map_or(Vec3::ZERO, |g| Vec3::from((to_level * g.affine()).translation))
             });
-            if sim.previous.is_none() && asset.effect.presimulate_time > 0.0 && !emitter.update_only_when_visible {
+            // A mesh emitter has no visibility, emit-bit or opacity gate on its update, so it ages and spawns culled or faded
+            // (0x00583F80), and its presimulation has no minimum step.
+            let chunky = matches!(asset.materials.get(sim.item), Some(Some(VfxMaterial::Mesh(..))));
+            if sim.previous.is_none()
+                && asset.effect.presimulate_time > 0.0
+                && (chunky || !emitter.update_only_when_visible)
+            {
                 // The presimulation, as the effect is added to the scene (0x00548320): its
                 // emitters run max(1, trunc(T / 0.0666)) steps of 0.0666 s where they are,
                 // with the blueprint's values, emitting, no clip and no vertices; an emitter
                 // updated only when seen is not run (not yet seen then).
-                let steps = ((asset.effect.presimulate_time / PRESIMULATE_STEP) as u32).max(1);
+                let whole = (asset.effect.presimulate_time / PRESIMULATE_STEP) as u32;
+                let steps = if chunky { whole } else { whole.max(1) };
                 for _ in 0..steps {
                     step_emitter(
                         sim,
@@ -2620,6 +3131,8 @@ fn simulate_emitters(
                         frame,
                         target,
                         true,
+                        ground,
+                        effect.scale,
                         &mut random,
                     );
                 }
@@ -2634,7 +3147,9 @@ fn simulate_emitters(
                 previous_frame,
                 frame,
                 target,
-                emit,
+                emit || chunky,
+                ground,
+                effect.scale,
                 &mut random,
             );
             sim.previous = Some((now, frame));
@@ -2651,17 +3166,32 @@ fn simulate_emitters(
             // The cutoff's walk (0x004670C0) sets the emitter nodes' opacity (+0x4E0) to the area's cutoff for an owner with
             // Object flag bit 8; at 0 they are drawn at 0 (DAOLib dev/CAMERA.md, "The cutoff").
             let cut = if effect.cut_away { cutoff.0 } else { 1.0 };
-            let shown = sim.fade > 0.0
-                && cut > 0.0
-                && fill(
+            let opacity = effect.opacity * sim.fade * cut;
+            draw_splats(sim, emitter, &mut *meshes, &mut visibility);
+            let material = asset.materials.get(sim.item).and_then(Option::as_ref);
+            if let Some(VfxMaterial::Mesh(chunks, base)) = material {
+                draw_mesh_particles(
+                    &mut commands,
                     sim,
                     emitter,
-                    &eye,
-                    at,
-                    effect.scale,
-                    effect.opacity * sim.fade * cut,
-                    &mut meshes,
+                    chunks,
+                    base,
+                    // The emitter's opacity alone (+0x4E0; no LOD fade, 0x00583807).
+                    effect.opacity * cut,
+                    asset.tint.filter(|_| emitter.use_variation_tint),
+                    root_entity,
+                    mesh_materials,
                 );
+                continue;
+            }
+            // A material whose vertices take tangents (a vertex stream of kind 6, D3DDECLUSAGE_TANGENT: 0x00553D4D): the
+            // distortion's, DistortionVFX.vsh, the only such family of the emitters drawn.
+            let tangents = matches!(material, Some(VfxMaterial::Distortion(_)));
+            // A cleared emit bit skips the fill, so nothing of the emitter draws (0x00553C69, render's filled byte 0x0055012A).
+            let shown = emit
+                && sim.fade > 0.0
+                && cut > 0.0
+                && fill(sim, emitter, &eye, at, effect.scale, opacity, tangents, budget, meshes);
             if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
                 let want = if shown {
                     Visibility::Inherited
@@ -2673,6 +3203,242 @@ fn simulate_emitters(
                 }
             }
         }
+    }
+}
+
+/// Live splats an emitter keeps: the batch's capacity (0x00AF7EA0, read at 0x00561129); a further one is dropped (0x00562B40).
+const MOST_SPLATS: usize = 5;
+
+/// A decal a landed particle left (`SpawnSplat` 0x005405E0): a grid of the splat's samples on the ground.
+#[derive(Clone, Debug)]
+struct SplatRecord {
+    age: f32,
+    inv_life: f32,
+    frame: f32,
+    /// By row, then column: the place, and whether it is shown.
+    vertices: Vec<(Vec3, f32)>,
+}
+
+/// A splat's grid: turned about z by a draw of the birth stream times the orientation range; each point on the ground below
+/// it, lifted 0.05; shown only where it found ground and its largest step to its eight neighbours is at most 0.75 of the larger
+/// of the grid's steps, so slopes and holes drop out. No ground puts it at the particle's height, not shown.
+fn spawn_splat(
+    records: &mut Vec<SplatRecord>,
+    splat: &daolib_sys::Splat,
+    at: Vec3,
+    ground: Option<&crate::movement::ground::Ground>,
+    random: &mut Lcg,
+) {
+    let a = random.signed() * splat.orientation_range;
+    let (columns, rows) = (splat.samples_width as usize, splat.samples_height as usize);
+    if records.len() >= MOST_SPLATS || columns < 2 || rows < 2 {
+        return;
+    }
+    let (x_axis, y_axis) = (Vec3::new(a.cos(), -a.sin(), 0.0), Vec3::new(-a.sin(), -a.cos(), 0.0));
+    let (step_x, step_y) = (splat.width / (columns - 1) as f32, splat.height / (rows - 1) as f32);
+    let origin = at - x_axis * (splat.width * 0.5) - y_axis * (splat.height * 0.5);
+    let heights: Vec<(Vec3, Option<f32>)> = (0..rows)
+        .flat_map(|r| (0..columns).map(move |c| (r, c)))
+        .map(|(r, c)| {
+            let p = origin + x_axis * (c as f32 * step_x) + y_axis * (r as f32 * step_y);
+            (p, ground.and_then(|g| g.splat_ground(p.to_array())).map(|z| z + 0.05))
+        })
+        .collect();
+    let most = 0.75 * step_x.max(step_y);
+    let vertices = valid_splat_vertices(&heights, columns, rows, most, at.z);
+    records.push(SplatRecord {
+        age: 0.0,
+        inv_life: 1.0 / splat.life,
+        frame: if splat.flipbook_random_start_frame {
+            random.u()
+        } else {
+            0.0
+        },
+        vertices,
+    });
+}
+
+/// The grid's vertices from its heights: the neighbours' test, a neighbour with no ground failing it.
+fn valid_splat_vertices(
+    heights: &[(Vec3, Option<f32>)],
+    columns: usize,
+    rows: usize,
+    most: f32,
+    fallback: f32,
+) -> Vec<(Vec3, f32)> {
+    (0..rows)
+        .flat_map(|r| (0..columns).map(move |c| (r, c)))
+        .map(|(r, c)| {
+            let (p, z) = heights[r * columns + c];
+            let Some(z) = z else {
+                return (Vec3::new(p.x, p.y, fallback), 0.0);
+            };
+            let steady = (r.saturating_sub(1)..(r + 2).min(rows))
+                .flat_map(|nr| (c.saturating_sub(1)..(c + 2).min(columns)).map(move |nc| (nr, nc)))
+                .all(|(nr, nc)| {
+                    heights[nr * columns + nc]
+                        .1
+                        .is_some_and(|other| (other - z).abs() <= most)
+                });
+            (Vec3::new(p.x, p.y, z), if steady { 1.0 } else { 0.0 })
+        })
+        .collect()
+}
+
+/// `UpdateSplats` (0x005411B0): each ages; gone when below 0 or past its life; its flipbook moves on, a held one stopping on
+/// its last frame.
+fn update_splats(records: &mut Vec<SplatRecord>, splat: &daolib_sys::Splat, h: f32) {
+    records.retain_mut(|r| {
+        if r.age >= 0.0 {
+            r.age += h;
+        }
+        if r.age < 0.0 || r.age * r.inv_life >= 1.0 {
+            return false;
+        }
+        if splat.flipbook_type != 0 {
+            let cells = (splat.flipbook_rows.max(1) * splat.flipbook_columns.max(1)) as f32;
+            r.frame += splat.flipbook_frames_per_second * h / cells;
+            if splat.hold_last_frame && r.frame >= 1.0 {
+                r.frame = cells / (cells + 1.0);
+            }
+        }
+        true
+    });
+}
+
+/// An emitter's splats into their mesh (`FillSplats` 0x00540090, `SetSlotColour` 0x00562C90; the slot's vertices 0x00562760):
+/// u, v the sample's share of the grid, the frame the record's, the colour the splat's own age map by the batch's multiplier,
+/// its alpha by the vertex's validity; each square's diagonal alternating with (i xor j).
+fn draw_splats(
+    sim: &EmitterSim,
+    emitter: &Emitter,
+    meshes: &mut Assets<Mesh>,
+    visibility: &mut Query<&mut Visibility>,
+) {
+    let (Some((entity, handle)), Some(splat)) = (&sim.splat_mesh, emitter.splat.as_ref()) else {
+        return;
+    };
+    let want = if sim.splats.is_empty() {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    if let Ok(mut v) = visibility.get_mut(*entity)
+        && *v != want
+    {
+        *v = want;
+    }
+    if sim.splats.is_empty() {
+        return;
+    }
+    let Some(mut mesh) = meshes.get_mut(handle) else { return };
+    let (columns, rows) = (splat.samples_width as usize, splat.samples_height as usize);
+    let (mut positions, mut uvs, mut frames, mut colours) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut indices: Vec<u32> = Vec::new();
+    for record in &sim.splats {
+        let (colour, _, _) = age_map(&splat.age_map, record.age * record.inv_life);
+        let colour = (colour * sim.live.splat_colour).clamp(Vec4::ZERO, Vec4::ONE);
+        let base = positions.len() as u32;
+        for (at, (place, valid)) in record.vertices.iter().enumerate() {
+            positions.push(place.to_array());
+            uvs.push([
+                (at % columns) as f32 / (columns - 1) as f32,
+                (at / columns) as f32 / (rows - 1) as f32,
+            ]);
+            frames.push([record.frame, 0.0]);
+            colours.push([colour.x, colour.y, colour.z, colour.w * valid]);
+        }
+        for j in 0..rows - 1 {
+            for i in 0..columns - 1 {
+                let corner = |r: usize, c: usize| base + (r * columns + c) as u32;
+                let (a, b, c, d) = (corner(j, i), corner(j, i + 1), corner(j + 1, i), corner(j + 1, i + 1));
+                if (i ^ j) & 1 == 0 {
+                    indices.extend([a, b, d, a, d, c]);
+                } else {
+                    indices.extend([a, b, c, b, d, c]);
+                }
+            }
+        }
+    }
+    let n = positions.len();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(ATTRIBUTE_VFX_FRAME, frames);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; n]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; n]);
+    mesh.insert_indices(Indices::U32(indices));
+}
+
+/// A mesh emitter's particles (`ObjectNodeEmitterMesh<MeshParticle>`: 0x00583640, 0x00583960, no vertex fill): the model
+/// re-posed for each, at its place, the model's UpAxis turned onto its velocity, or (0, 0, 1) with none, then rolled about
+/// its RollAxis by its angle (`GetOrientation` 0x005ACA20; OrientationBehavior unused). One uniform scale, the age map's
+/// ScaleX by its multiplier and the particle's size, no owner's scale. Its colour the age map's by the multiplier, its
+/// alpha by the emitter's opacity (written to the submission's +0xD0; that it is the shader's `aur_vExternalColor` is
+/// inferred, DAOLib EFFECTS.md). A particle's roll is InitialRotation + randS * range (`InitRoll` 0x005AC9A0, read:
+/// 0x005AC9EE-0x005ACA09), as [`birth`] draws an angle; its own streams (0x00C32230, 0x00C323A4) are this one's here.
+/// The frame (ctx+0xE0) is left: no reader of it is read.
+#[allow(clippy::too_many_arguments)]
+fn draw_mesh_particles(
+    commands: &mut Commands,
+    sim: &mut EmitterSim,
+    emitter: &Emitter,
+    chunks: &[Handle<Mesh>],
+    base: &Handle<DaoVfxMesh>,
+    opacity: f32,
+    tint: Option<Vec4>,
+    root: Entity,
+    materials: &mut Assets<DaoVfxMesh>,
+) {
+    let up = Vec3::from_array(emitter.mesh_up_axis).normalize_or(Vec3::Z);
+    let live = &sim.live;
+    let shown = if opacity > 0.0 { sim.particles.len() } else { 0 };
+    while sim.chunky.len() < shown {
+        let Some(material) = materials.get(base).cloned().map(|m| materials.add(m)) else {
+            return;
+        };
+        let slot = commands
+            .spawn((
+                Name::new("mesh particle"),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+                ChildOf(root),
+            ))
+            .id();
+        for chunk in chunks {
+            commands.spawn((
+                Mesh3d(chunk.clone()),
+                MeshMaterial3d(material.clone()),
+                NoFrustumCulling,
+                Transform::IDENTITY,
+                ChildOf(slot),
+            ));
+        }
+        sim.chunky.push((slot, material));
+    }
+    for (i, (slot, material)) in sim.chunky.iter().enumerate() {
+        let Some(p) = sim.particles.get(i).filter(|_| i < shown) else {
+            commands.entity(*slot).try_insert(Visibility::Hidden);
+            continue;
+        };
+        let (colour, scale_x, _) = age_map(&emitter.age_map, life_share(p));
+        // Not saturated (0x00583807); the owner's colour only with UseVariationTint.
+        let mut colour = colour * live.colour * tint.unwrap_or(Vec4::ONE);
+        colour.w *= opacity;
+        if let Some(mut m) = materials.get_mut(material) {
+            m.params.external_colour = colour;
+        }
+        let direction = p.velocity.normalize_or(Vec3::Z);
+        let turn =
+            Quat::from_axis_angle(p.axes.0.normalize_or(Vec3::Z), p.angle) * Quat::from_rotation_arc(up, direction);
+        commands.entity(*slot).try_insert((
+            Visibility::Inherited,
+            Transform {
+                translation: p.position,
+                rotation: turn,
+                scale: Vec3::splat(scale_x * live.scale_x * p.size),
+            },
+        ));
     }
 }
 
@@ -2728,6 +3494,8 @@ fn step_emitter(
     frame: Affine3A,
     target: Option<Vec3>,
     emit: bool,
+    ground: Option<&crate::movement::ground::Ground>,
+    scale: f32,
     random: &mut Lcg,
 ) {
     if h <= 0.0 {
@@ -2751,6 +3519,7 @@ fn step_emitter(
         for p in &mut sim.particles {
             p.position = carry.transform_point3(p.position);
             p.velocity = carry.transform_vector3(p.velocity);
+            p.body = carry.transform_vector3(p.body);
         }
     }
     let x_axis = now.transform_vector3(Vec3::X).normalize_or(Vec3::X);
@@ -2762,7 +3531,56 @@ fn step_emitter(
     };
     let fps_step = emitter.flipbook_frames_per_second * h
         / (emitter.flipbook_rows.max(1) * emitter.flipbook_columns.max(1)) as f32;
-    let moving = |p: &mut Particle, random: &mut Lcg| {
+    let mut landed: Vec<Vec3> = Vec::new();
+    let mut moving = |p: &mut Particle, random: &mut Lcg| {
+        // A physics particle is a PhysX sphere of its own (CreatePhysicsActor 0x00554080, from 0x005525B0): each frame the
+        // emitter's world axis acceleration is added as an acceleration (0x00554220; the mode, and that the gravity
+        // multiplier scales the world's -9.8, are inferred), and its place taken from the pose; radius max(scale A, B)
+        // times the object's scale, once (0x00551908). Its material is the emitter's (0x00550370): at a touch the velocity's
+        // normal part is reversed by the restitution and its tangent part lessened by the friction, as a swept sphere
+        // (`Ground::particle_sweep`) takes them, which is inferred: this scene does not simulate. One that can splat
+        // (group 6, the one group that reports a contact) lands there, 0.01 off the surface (0x00554280), and goes
+        // (0x0055248A); the rest bounce until they age out.
+        // The orientation updates after it (UpdateFromPhysics, then UpdateOrientation 0x0057C7B0, from 0x005523E0): the
+        // spin and angle below run for it too.
+        if emitter.is_physics_emitter {
+            'body: {
+                let world = live.world_acceleration + Vec3::new(0.0, 0.0, -9.8 * live.gravity);
+                let v = p.body + world * h;
+                let to = p.position + v * h;
+                let (_, sa, sb) = age_map(&emitter.age_map, life_share(p));
+                let radius = (sa.abs() * live.scale_x.abs()).max(sb.abs() * live.scale_y.abs()) * p.size.abs() * scale;
+                // 0.1 at its creation (0x00554080), its fill's after.
+                let radius = if p.age <= h { 0.1 } else { radius.max(1e-3) };
+                if emitter.can_particles_splat
+                    && ground.is_some_and(|g| g.particle_touches(p.position.to_array(), radius))
+                {
+                    landed.push(p.position);
+                    p.age = -1.0;
+                    break 'body;
+                }
+                let touch = ground.and_then(|g| g.particle_sweep(p.position.to_array(), to.to_array(), radius));
+                let Some((centre, normal)) = touch else {
+                    p.position = to;
+                    p.body = v;
+                    break 'body;
+                };
+                let n = Vec3::from_array(normal);
+                let centre = Vec3::from_array(centre);
+                if emitter.can_particles_splat {
+                    landed.push(centre - n * radius + n * 0.01);
+                    p.age = -1.0;
+                    break 'body;
+                }
+                let along = v.dot(n);
+                let tangent = v - n * along;
+                p.position = centre;
+                p.body = tangent * (1.0 - emitter.friction).clamp(0.0, 1.0) - n * along * emitter.bounciness;
+            }
+            p.spin += live.spin_acceleration * h;
+            p.angle += p.spin * h * std::f32::consts::TAU;
+            return;
+        }
         // SpriteParticle::Update: acceleration along the velocity and the world axis' into dv;
         // gravity never enters the velocity.
         let t = p.age;
@@ -2843,7 +3661,15 @@ fn step_emitter(
         }
     }
 
-    // The emit bit (0x005530DC-0x005530EF): clear, neither the spawn count nor the spawns, so a burst stays armed.
+    // Those landed become splats (0x00552491, SpawnSplat 0x005405E0), and the splats age.
+    if let Some(splat) = emitter.splat.as_ref().filter(|s| s.width > 0.0) {
+        for at in landed {
+            spawn_splat(&mut sim.splats, splat, at, ground, random);
+        }
+        update_splats(&mut sim.splats, splat, h);
+    }
+    // The emit bit (0x005530DC-0x005530EF, 0x005538BD-0x00553C69): clear, neither the spawn count nor the spawns, so a
+    // burst stays armed, nor the fill: what is alive goes on ageing unseen (`simulate_emitters` hides it).
     if !emit {
         return;
     }
@@ -2932,7 +3758,14 @@ fn step_emitter(
             let along_z = now.transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
             (p, if a.use_normal { n } else { along_z })
         });
-        let p = birth(
+        // InheritVelocityInsteadOfPos: the frame's move over the step (0x0053FCB8-0x0053FD11; the post-load clears the
+        // flag with no inheritance, 0x00561EA4). That the divisor, the graphics singleton's +0x3C, is the step is inferred.
+        let inherited = if emitter.inherit_velocity_instead_of_pos && emitter.particle_inheritance != 0 {
+            (Vec3::from(frame.translation) - Vec3::from(previous_frame.translation)) / h
+        } else {
+            Vec3::ZERO
+        };
+        let mut p = birth(
             emitter,
             &live,
             from + (to - from) * along,
@@ -2941,8 +3774,15 @@ fn step_emitter(
             x_axis,
             y_axis,
             linked,
+            target.filter(|_| emitter.spawn_direction_tracks_target),
+            inherited,
             random,
         );
+        // A mesh particle's roll axis, turned by the emitter's rotation at its birth (`InitRoll` 0x005AC9A0).
+        if !emitter.mesh_particle_model.is_empty() {
+            let rotation = now.to_scale_rotation_translation().1;
+            p.axes.0 = rotation * Vec3::from_array(emitter.mesh_roll_axis);
+        }
         sim.particles.push(p);
     }
 }
@@ -3064,8 +3904,9 @@ fn sample_volume(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) 
                 min.z + (max.z - min.z) * random.u(),
             );
             let mut face = Vec3::Z;
+            // Five draws always (0x0053E7B0-0x0053E83A): the face's even within.
+            let f = random.raw() % 6;
             if !v.within {
-                let f = random.raw() % 6;
                 let axis = (f / 2) as usize;
                 let high = f % 2 == 1;
                 p[axis] = if high { max[axis] } else { min[axis] };
@@ -3114,11 +3955,39 @@ fn sample_volume(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) 
                     .get(usize::from(v.indices[tri * 3 + k]))
                     .map_or(Vec3::ZERO, |p| Vec3::from_array(*p))
             };
-            // The per-vertex normals it would weigh are never filled (vanilla's mesh volumes all
-            // leave NormalsAsDirection off): (0, 0, 1).
-            ((at(0) * r1 + at(1) * r2 + at(2) * r3) / sum, Vec3::Z)
+            // The vertex normals it weighs are the post-load's (0x00561E30, 0x00561F3B-0x0056220A: the normalised sum
+            // of the unit normals of the triangles at each vertex, (1, 0, 0) for a degenerate one; the cross's sign is
+            // inferred). Vanilla's mesh volumes all leave NormalsAsDirection off, so only a mod's take this.
+            let normal = |k: usize| vertex_normal(v, usize::from(v.indices[tri * 3 + k]));
+            let weighed = normal(0) * r1 + normal(1) * r2 + normal(2) * r3;
+            (
+                (at(0) * r1 + at(1) * r2 + at(2) * r3) / sum,
+                as_direction((weighed / sum).normalize_or(Vec3::Z)),
+            )
         }
     }
+}
+
+/// A mesh volume's vertex normal, as the blueprint's post-load fills them (0x00561E30).
+fn vertex_normal(v: &daolib_sys::SpawnVolume, vertex: usize) -> Vec3 {
+    let point = |i: u16| {
+        v.points
+            .get(usize::from(i))
+            .map_or(Vec3::ZERO, |p| Vec3::from_array(*p))
+    };
+    let sum: Vec3 = v
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|t| t.iter().any(|&i| usize::from(i) == vertex))
+        .map(|t| {
+            (point(t[1]) - point(t[0]))
+                .cross(point(t[2]) - point(t[0]))
+                .normalize_or_zero()
+        })
+        .sum();
+    sum.normalize_or(Vec3::X)
 }
 
 /// A particle's birth (0x00552AF0 and 0x0057C520 for a sprite, 0x00584A90 for a ribbon's joint,
@@ -3134,6 +4003,8 @@ fn birth(
     x_axis: Vec3,
     y_axis: Vec3,
     linked: bool,
+    aim: Option<Vec3>,
+    inherited: Vec3,
     random: &mut Lcg,
 ) -> Particle {
     let rotation = now.to_scale_rotation_translation().1;
@@ -3144,16 +4015,27 @@ fn birth(
         }
         // On an owner's shape: a point and the direction, both in the level's space.
         (None, Some((p, d))) => (p, d),
-        (None, None) => (at, rotation * Vec3::Z),
+        // The node's matrix times (0, 0, 1), not normalised (0x0053FA72-0x0053FA95; 0x004D4650 divides by w alone): a
+        // scaled model's particles fly the faster. That the matrix at +0x60 holds the scale is inferred (0x0055E9D0 makes
+        // the node's world with it).
+        (None, None) => (at, now.transform_vector3(Vec3::Z)),
     };
-    let direction = Quat::from_axis_angle(y_axis, random.signed() * live.spawn_spread.y)
-        * (Quat::from_axis_angle(x_axis, random.signed() * live.spawn_spread.x) * direction);
-    let velocity = direction * (live.speed + random.signed() * live.speed_range);
+    // SpawnDirectionTracksTarget (0x0053FAA0-0x0053FAC8), then the spreads, X first, a spread of 0 drawing nothing
+    // (0x0053FADA, 0x0053FB97).
+    let mut direction = aim.map_or(direction, |target| (target - position).normalize_or_zero());
+    if live.spawn_spread.x != 0.0 {
+        direction = Quat::from_axis_angle(x_axis, random.signed() * live.spawn_spread.x) * direction;
+    }
+    if live.spawn_spread.y != 0.0 {
+        direction = Quat::from_axis_angle(y_axis, random.signed() * live.spawn_spread.y) * direction;
+    }
+    let velocity = direction * (live.speed + random.signed() * live.speed_range) + inherited;
     if linked {
         // A joint: Life alone (no range, no guard), no initial rotation, no axes set at birth.
         return Particle {
             position,
             velocity,
+            body: velocity,
             age: 0.0,
             inv_life: 1.0 / live.life,
             size: 1.0 + random.signed() * live.scale_range,
@@ -3170,6 +4052,7 @@ fn birth(
     Particle {
         position,
         velocity,
+        body: velocity,
         age: 0.0,
         inv_life: if life > 0.0 { 1.0 / life } else { -1.0 },
         size: 1.0 + random.signed() * live.scale_range,
@@ -3218,7 +4101,10 @@ fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3) {
 
 /// A particle's place in its life, for its age map.
 fn life_share(p: &Particle) -> f32 {
-    if p.inv_life < 0.0 {
+    // `GetPercentLifeElapsed` (0x0053F380): 1 for an age below 0, 0 for one that never ages out.
+    if p.age < 0.0 {
+        1.0
+    } else if p.inv_life < 0.0 {
         0.0
     } else {
         (p.age * p.inv_life).min(1.0)
@@ -3236,6 +4122,8 @@ fn fill(
     emitter_at: Vec3,
     scale: f32,
     opacity: f32,
+    tangents: bool,
+    budget: &mut QuadBudget,
     meshes: &mut Assets<Mesh>,
 ) -> bool {
     if sim.particles.is_empty() {
@@ -3244,11 +4132,18 @@ fn fill(
     let Some(mut mesh) = meshes.get_mut(&sim.mesh) else {
         return false;
     };
-    let quads = if is_ribbon(emitter) {
+    let mut quads = if is_ribbon(emitter) {
         ribbon_quads(sim, emitter, eye, emitter_at, opacity)
     } else {
-        sprite_quads(sim, emitter, eye, scale, opacity)
+        sprite_quads(sim, emitter, eye, scale, opacity, tangents)
     };
+    // The pool's grant (0x00562570): the first so many particles; a refusal draws nothing this frame. A ribbon's are the
+    // 32-byte pool's whatever its material (0x00585234).
+    let pool = usize::from(tangents && !is_ribbon(emitter));
+    let Some(granted) = budget.allocate(pool, quads.len() as u32) else {
+        return false;
+    };
+    quads.truncate(granted as usize);
     let n = quads.len();
     let (mut positions, mut uvs, mut frames, mut colours) = (
         Vec::with_capacity(n * 4),
@@ -3266,7 +4161,7 @@ fn fill(
             frames.push([v.texcoord.z, v.texcoord.w]);
             colours.push(v.colour.to_array());
             normals.push(v.normal.to_array());
-            tangents.push(v.tangent.extend(1.0).to_array());
+            tangents.push(v.tangent.to_array());
         }
         indices.extend([base, base + 1, base + 2, base + 2, base + 3, base]);
     }
@@ -3286,8 +4181,8 @@ fn fill(
 /// edge key x multiplier x size x S squared as the file gives the key, a ribbon's full width key y x multiplier x
 /// size. elgara-agent's captures of the unmodified game agree (the Fade fire's FireTall 3.46 x 1.73 m and Glow 3.75
 /// x 2.75 m, the tower candle's glow 0.19 x 0.15 m and ribbons 0.035 to 0.025 m). The post-load's second call
-/// (0x00561E9F) halves the splat's own age map (+0x250, core's Splat::ageMap) when its width (+0x210,
-/// MMHNodeEmitSplatParamsWidth) is above 0: to be halved too when splats (the blood pools) are drawn.
+/// (0x00561E9F) halves the splat's own age map (+0x250) when its width (+0x210) is above 0; a splat's size is its width and
+/// height, its map's scales unread, so that one is left.
 fn halve_age_map_scales(effect: &mut Effect) {
     for emitter in effect.items.iter_mut().filter_map(|i| i.emitter.as_mut()) {
         for key in &mut emitter.age_map {
@@ -3307,11 +4202,21 @@ struct Corner {
     /// The quad's facing and its u's way, for the distortion's vertex (the 68-byte vertex's normal
     /// and tangent; their contents in the exe aren't read).
     normal: Vec3,
-    tangent: Vec3,
+    tangent: Vec4,
 }
 
 /// A sprite emitter's quads (0x00550860).
-fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, scale: f32, opacity: f32) -> Vec<[Corner; 4]> {
+///
+/// A material with tangents takes the 68-byte fill (0x00550D80): no object's scale, TEXCOORD0.w 1.0 (0x00550EEE), and each
+/// vertex the particle's raw axes: TANGENT axis A (+0x40), BINORMAL axis B (+0x50), NORMAL the facing (+0x60).
+fn sprite_quads(
+    sim: &EmitterSim,
+    emitter: &Emitter,
+    eye: &Eye,
+    scale: f32,
+    opacity: f32,
+    tangents: bool,
+) -> Vec<[Corner; 4]> {
     let live = &sim.live;
     sim.particles
         .iter()
@@ -3320,19 +4225,24 @@ fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, scale: f32, opac
             let mut colour = colour * live.colour;
             colour.w *= opacity;
             let colour = colour.clamp(Vec4::ZERO, Vec4::ONE);
-            // The object's scale twice, as read (0x00550B0A).
-            let (sa, sb) = (
-                sa * live.scale_x * p.size * scale * scale,
-                sb * live.scale_y * p.size * scale * scale,
-            );
+            // The object's scale twice, as read (0x00550B0A), for the 32-byte fill alone.
+            let object = if tangents { 1.0 } else { scale * scale };
+            let (sa, sb) = (sa * live.scale_x * p.size * object, sb * live.scale_y * p.size * object);
             let (axis_a, axis_b) = axes_of(emitter, p, eye);
             let (a, b) = (axis_a * sa, axis_b * sb);
             let pc = p.position;
-            let tangent = axis_b.normalize_or(Vec3::X);
             let normal = axis_a.cross(axis_b).normalize_or(Vec3::Z);
+            // Binormal is made in the vertex shader from the normal, the tangent and the tangent's w.
+            let sign = if axis_a.cross(normal).dot(axis_b) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            let tangent = axis_a.extend(sign);
+            let alternate = if tangents { 1.0 } else { 0.0 };
             let corner = |at: Vec3, u: f32, v: f32| Corner {
                 at,
-                texcoord: Vec4::new(u, v, p.frame, 0.0),
+                texcoord: Vec4::new(u, v, p.frame, alternate),
                 colour,
                 normal,
                 tangent,
@@ -3392,6 +4302,7 @@ fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, emitter_at: Vec3
         // Across is u, along v; the facing their cross.
         let tangent = w.normalize_or(Vec3::X);
         let normal = tangent.cross(c.velocity).normalize_or(Vec3::Z);
+        let tangent = tangent.extend(1.0);
         let corner = |at: Vec3, u: f32, v: f32, colour: Vec4| Corner {
             at,
             texcoord: Vec4::new(u, v, ribbon.frame, 1.0),
@@ -3448,6 +4359,7 @@ mod tests {
         let joint = |age: f32, inv_life: f32| Particle {
             position: Vec3::ZERO,
             velocity: Vec3::ZERO,
+            body: Vec3::ZERO,
             age,
             inv_life,
             size: 1.0,
@@ -3459,6 +4371,10 @@ mod tests {
         let mut sim = EmitterSim {
             item: 0,
             live: Live::of(&emitter),
+            rest: Live::of(&emitter),
+            chunky: Vec::new(),
+            splats: Vec::new(),
+            splat_mesh: None,
             // The middle one dies (0.6 of a 0.5 s life); the oldest, alive, goes with it.
             particles: vec![joint(0.5, 1.0), joint(0.5, 2.0), joint(0.2, 1.0)],
             carry: 0.0,
@@ -3472,7 +4388,20 @@ mod tests {
             mesh: Handle::default(),
         };
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, &mut Lcg::default());
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            None,
+            true,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
         assert_eq!(sim.particles.len(), 1);
         assert!((sim.particles[0].age - 0.3).abs() < 1e-6);
     }
@@ -3489,6 +4418,7 @@ mod tests {
         let particle = |x: f32, vx: f32| Particle {
             position: Vec3::new(x, 0.0, 0.0),
             velocity: Vec3::new(vx, 0.0, 0.0),
+            body: Vec3::new(vx, 0.0, 0.0),
             age: 0.0,
             inv_life: 0.1,
             size: 1.0,
@@ -3500,6 +4430,10 @@ mod tests {
         let mut sim = EmitterSim {
             item: 0,
             live: Live::of(&emitter),
+            rest: Live::of(&emitter),
+            chunky: Vec::new(),
+            splats: Vec::new(),
+            splat_mesh: None,
             // 2 m from the target: pulled at 2 x (1 - 2/4) = 1 m/s; 5 m off: out of reach; 0.05 m off and moving
             // at 1 m/s toward it: a hit within the step.
             particles: vec![particle(2.0, 0.0), particle(5.0, 0.0), particle(0.05, -1.0)],
@@ -3524,6 +4458,8 @@ mod tests {
             a,
             Some(Vec3::ZERO),
             true,
+            None,
+            1.0,
             &mut Lcg::default(),
         );
         let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
@@ -3640,6 +4576,10 @@ mod tests {
         let mut sim = EmitterSim {
             item: 0,
             live: Live::of(&emitter),
+            rest: Live::of(&emitter),
+            chunky: Vec::new(),
+            splats: Vec::new(),
+            splat_mesh: None,
             particles: Vec::new(),
             carry: 0.0,
             armed: false,
@@ -3655,7 +4595,7 @@ mod tests {
         let a = Affine3A::IDENTITY;
         let mut born = Vec::new();
         for _ in 0..10 {
-            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, &mut random);
+            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
             born.push(sim.particles.len());
         }
         assert_eq!(born, [0, 1, 1, 2, 2, 3, 3, 4, 4, 5]);
@@ -3672,6 +4612,10 @@ mod tests {
         let mut sim = EmitterSim {
             item: 0,
             live: Live::of(&emitter),
+            rest: Live::of(&emitter),
+            chunky: Vec::new(),
+            splats: Vec::new(),
+            splat_mesh: None,
             particles: Vec::new(),
             carry: 0.0,
             armed: true,
@@ -3685,8 +4629,8 @@ mod tests {
         };
         let mut random = Lcg::default();
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, true, &mut random);
-        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, true, &mut random);
+        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, true, None, 1.0, &mut random);
+        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, true, None, 1.0, &mut random);
         assert_eq!(sim.particles.len(), 3);
         assert!(!sim.armed);
     }
@@ -3703,6 +4647,10 @@ mod tests {
         let mut sim = EmitterSim {
             item: 0,
             live: Live::of(&emitter),
+            rest: Live::of(&emitter),
+            chunky: Vec::new(),
+            splats: Vec::new(),
+            splat_mesh: None,
             particles: Vec::new(),
             carry: 0.0,
             armed: true,
@@ -3716,9 +4664,9 @@ mod tests {
         };
         let mut random = Lcg::default();
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, &mut random);
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
         for _ in 0..10 {
-            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, &mut random);
+            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
         }
         let p = sim.particles[0];
         // One second fallen: 0.5 * 9.8 * 1^2.
@@ -3737,6 +4685,10 @@ mod tests {
         let mut sim = EmitterSim {
             item: 0,
             live: Live::of(&emitter),
+            rest: Live::of(&emitter),
+            chunky: Vec::new(),
+            splats: Vec::new(),
+            splat_mesh: None,
             particles: Vec::new(),
             carry: 0.0,
             armed: true,
@@ -3749,9 +4701,35 @@ mod tests {
             mesh: Handle::default(),
         };
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, false, &mut Lcg::default());
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            None,
+            false,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
         assert!(sim.armed);
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, &mut Lcg::default());
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            None,
+            true,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
         assert!(!sim.armed);
     }
 }
@@ -3773,12 +4751,15 @@ fn effect_sounds(
     listener: Res<crate::audio::mixer::Listener>,
     effects: Query<(Entity, &VisualEffect)>,
     globals: Query<&GlobalTransform>,
+    world: Res<ScriptWorld>,
 ) {
     if mixer.off {
         return;
     }
+    let loading = world.0.interface.game_mode == GameMode::Loading;
     for (entity, effect) in &effects {
         let (seen, voice) = sounds.seen.entry(entity).or_insert((usize::MAX, Vec::new()));
+        // The effect's position, or with x and y both 0 its model's animated one (0x007EA2C9-0x007EA2E6): the root's is both.
         let at = globals
             .get(effect.root)
             .map_or(Vec3::ZERO, |g| crate::audio::mixer::to_game(g.translation()));
@@ -3789,8 +4770,14 @@ fn effect_sounds(
             continue;
         }
         *seen = effect.phase;
+        // Every change stops the duration's instance first (0x007EA220).
         for v in voice.drain(..) {
             mixer.fade_out(v, 0.1);
+        }
+        // None in the Loading mode (0x007EA26F), none for a phase whose clip the tree lacks (SetPhase 0x007EAB50: an
+        // effect with no clips at all keeps a duration only here).
+        if loading || effect.phase >= DONE || effect.asset.phases[effect.phase].is_none() {
+            continue;
         }
         let row = &effect.asset.row;
         let (path, what) = match effect.phase {
@@ -3824,6 +4811,272 @@ fn effect_sounds(
         for v in sounds.seen.remove(&e).map(|(_, v)| v).unwrap_or_default() {
             mixer.fade_out(v, 0.1);
         }
+    }
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::*;
+
+    fn clip(seconds: f32) -> Option<PhaseClip> {
+        Some(PhaseClip {
+            length: seconds.max(1e-3),
+            seconds,
+            channels: Vec::new(),
+            events: Vec::new(),
+        })
+    }
+
+    fn asset(phases: [Option<PhaseClip>; 4]) -> EffectAsset {
+        EffectAsset {
+            row: EffectRow::default(),
+            priority: 0,
+            tint: None,
+            effect: Effect::default(),
+            phases,
+            materials: Vec::new(),
+            splat_materials: Vec::new(),
+            meshes: Vec::new(),
+        }
+    }
+
+    /// `GetStopMode`: an impact and no duration, a clip of no length counting as none.
+    #[test]
+    fn an_impact_alone_plays_out() {
+        assert!(impact_only(&asset([None, clip(1.0), None, None])));
+        assert!(impact_only(&asset([None, clip(1.0), clip(0.0), None])));
+        assert!(!impact_only(&asset([None, clip(1.0), clip(2.0), None])));
+        assert!(!impact_only(&asset([None, None, None, None])));
+    }
+
+    /// FitDurationToVisual: every branch of 0x0079FA70.
+    #[test]
+    fn a_visuals_length_fits_its_effect() {
+        const INSTANT: i32 = 1;
+        const TEMPORARY: i32 = 2;
+        const PERMANENT: i32 = 3;
+        let looping = asset([None, clip(1.0), clip(2.0), clip(0.5)]);
+        let flash = asset([None, clip(1.0), None, clip(0.5)]);
+        // Instant: temporary for its clips, unless impact-only.
+        assert_eq!(fitted_duration(&looping, INSTANT, 0.0), Some((TEMPORARY, 3.0)));
+        assert_eq!(fitted_duration(&flash, INSTANT, 0.0), None);
+        // Lasting: only an impact-only one is cut to its clips.
+        assert_eq!(fitted_duration(&looping, PERMANENT, 0.0), None);
+        assert_eq!(fitted_duration(&flash, PERMANENT, 0.0), Some((TEMPORARY, 1.0)));
+        // Temporary: the cessation's length early, no less than 0; impact-only no later than its clips.
+        assert_eq!(fitted_duration(&looping, TEMPORARY, 10.0), Some((TEMPORARY, 9.5)));
+        assert_eq!(fitted_duration(&looping, TEMPORARY, 0.2), Some((TEMPORARY, 0.0)));
+        assert_eq!(fitted_duration(&flash, TEMPORARY, 10.0), Some((TEMPORARY, 0.5)));
+    }
+
+    /// The top effect: strictly above the baseline, the first of equals; a winner with no material lays nothing.
+    #[test]
+    fn the_top_effect_is_the_first_of_the_highest() {
+        let mut world = World::new();
+        let (owner, a, b, c, d) = (
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+        );
+        let candidate = |entity, priority, lays| Candidate {
+            entity,
+            owner,
+            id: 0,
+            held: true,
+            priority,
+            lays,
+        };
+        let list = [candidate(a, 500, true), candidate(b, 500, true), candidate(c, 0, true)];
+        let mut laid = HashMap::new();
+        top_effect(&list, owner, 0, &mut laid);
+        assert_eq!(laid.get(&owner), Some(&a));
+        // Applied with its own Priority as the baseline, an equal does not replace the one laid.
+        laid.insert(owner, b);
+        top_effect(&list, owner, 500, &mut laid);
+        assert_eq!(laid.get(&owner), Some(&b));
+        // A Priority of 0 never wins from the baseline of 0.
+        let mut alone = HashMap::new();
+        top_effect(&[candidate(c, 0, true)], owner, 0, &mut alone);
+        assert!(alone.is_empty());
+        // The highest lays nothing without a material, and the one laid stays.
+        laid.insert(owner, a);
+        top_effect(
+            &[candidate(a, 100, true), candidate(d, 900, false)],
+            owner,
+            0,
+            &mut laid,
+        );
+        assert_eq!(laid.get(&owner), Some(&a));
+    }
+
+    /// The tree's weighted mean: a lone clip is itself whatever its weight; the fade moves between two.
+    #[test]
+    fn channels_blend_by_weight() {
+        let v = blend_value(tag::BIRTH_RATE, [10.0, 0.0, 0.0, 0.0], [0.0; 4], 0.75, 0.25);
+        assert!((v[0] - 7.5).abs() < 1e-5);
+    }
+
+    /// A splat's grid: a vertex over a step or with no ground drops out.
+    #[test]
+    fn a_splats_vertices_drop_out_at_a_step() {
+        let flat = |z: Option<f32>, x: f32| (Vec3::new(x, 0.0, 0.0), z);
+        let row: Vec<_> = vec![
+            flat(Some(0.0), 0.0),
+            flat(Some(0.0), 1.0),
+            flat(Some(5.0), 2.0),
+            flat(None, 3.0),
+        ];
+        let mut grid = row.clone();
+        grid.extend(row);
+        let v = valid_splat_vertices(&grid, 4, 2, 0.75, 9.0);
+        assert_eq!(v[0].1, 1.0, "flat, its neighbours within the step");
+        assert_eq!(v[1].1, 0.0, "beside the step");
+        assert_eq!(v[2].1, 0.0, "the step itself, and no ground beside it");
+        assert_eq!(
+            (v[3].0.z, v[3].1),
+            (9.0, 0.0),
+            "no ground: the particle's height, not shown"
+        );
+    }
+
+    /// At most five live, a sixth dropped; each goes at its life's end; a held flipbook stops on its last frame.
+    #[test]
+    fn a_splat_ages_and_a_sixth_is_dropped() {
+        let splat = daolib_sys::Splat {
+            width: 1.0,
+            height: 1.0,
+            samples_width: 2,
+            samples_height: 2,
+            life: 1.0,
+            flipbook_type: 1,
+            flipbook_frames_per_second: 4.0,
+            flipbook_rows: 2,
+            flipbook_columns: 2,
+            hold_last_frame: true,
+            ..Default::default()
+        };
+        let mut records = Vec::new();
+        let mut random = Lcg::default();
+        for _ in 0..6 {
+            spawn_splat(&mut records, &splat, Vec3::ZERO, None, &mut random);
+        }
+        assert_eq!(records.len(), MOST_SPLATS);
+        update_splats(&mut records, &splat, 0.5);
+        assert!((records[0].frame - 0.5).abs() < 1e-5);
+        update_splats(&mut records, &splat, 0.25);
+        assert!((records[0].frame - 0.75).abs() < 1e-5);
+        update_splats(&mut records, &splat, 0.2);
+        update_splats(&mut records, &splat, 0.1);
+        assert!(records.is_empty());
+    }
+
+    /// The budget: over the pool, the next frame's share falls, at least a quad each; a refusal past its end.
+    #[test]
+    fn the_quad_budget_thins_a_frame_late() {
+        let mut budget = QuadBudget::default();
+        assert_eq!(budget.allocate(1, 257), None);
+        for _ in 0..19 {
+            assert_eq!(budget.allocate(1, 256), Some(256));
+        }
+        assert_eq!(budget.allocate(1, 256), None, "past the 5000 quads");
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], 5000 * 100 / (256 * 20));
+        assert_eq!(budget.allocate(1, 256), Some(256 * 97 / 100));
+        assert_eq!(budget.allocate(1, 1), Some(1));
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], 100);
+    }
+
+    /// A zero spread draws nothing; the box draws its face within.
+    #[test]
+    fn a_zero_spread_keeps_the_stream() {
+        let emitter = Emitter {
+            life: 1.0,
+            ..Default::default()
+        };
+        let mut live = Live::of(&emitter);
+        let a = Affine3A::IDENTITY;
+        let mut random = Lcg::default();
+        birth(
+            &emitter,
+            &live,
+            Vec3::ZERO,
+            None,
+            a,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            &mut random,
+        );
+        let plain = random.0;
+        live.spawn_spread = Vec2::new(0.1, 0.1);
+        let mut random = Lcg::default();
+        birth(
+            &emitter,
+            &live,
+            Vec3::ZERO,
+            None,
+            a,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            &mut random,
+        );
+        let mut stepped = Lcg(plain);
+        stepped.next();
+        stepped.next();
+        assert_eq!(random.0, stepped.0);
+    }
+
+    /// With no volume the direction is the node's matrix times z, not normalised: a scaled model's flies the faster.
+    #[test]
+    fn a_scaled_node_scales_the_speed() {
+        let emitter = Emitter {
+            life: 1.0,
+            initial_speed: 2.0,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        let a = Affine3A::from_scale(Vec3::splat(3.0));
+        let mut random = Lcg::default();
+        let p = birth(
+            &emitter,
+            &live,
+            Vec3::ZERO,
+            None,
+            a,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            &mut random,
+        );
+        assert!((p.velocity.z - 6.0).abs() < 1e-5);
+    }
+
+    /// A physics emitter has no blueprint acceleration or movement spread (0x00560E10).
+    #[test]
+    fn a_physics_emitter_ignores_acceleration() {
+        let emitter = Emitter {
+            acceleration: 5.0,
+            rotational_acceleration: 5.0,
+            movement_spread_x: 30.0,
+            gravity_multiplier: 2.0,
+            is_physics_emitter: true,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        assert_eq!(live.acceleration, 0.0);
+        assert_eq!(live.spin_acceleration, 0.0);
+        assert_eq!(live.movement_spread, Vec2::ZERO);
+        assert_eq!(live.gravity, 2.0);
     }
 }
 

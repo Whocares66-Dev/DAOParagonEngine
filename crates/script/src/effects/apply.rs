@@ -219,6 +219,7 @@ impl Functions<'_> {
             .filter(|e| e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && !e.invalid)
         {
             e.visual_stopped = false;
+            e.visual_fitted = false;
             start_visual(e, holder);
             started.push((holder, e.id, e.ints.first().copied().unwrap_or(0)));
         }

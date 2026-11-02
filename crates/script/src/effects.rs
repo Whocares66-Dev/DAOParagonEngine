@@ -148,6 +148,9 @@ pub struct EffectData {
     /// 0x007A0C50 (it returns 3: kept). The host draws nothing of a stopped effect ([`Self::visual_row`] is `None`); the
     /// death effect's removal (0x007A1410) starts it again.
     pub visual_stopped: bool,
+    /// Whether its visual's length has been fitted to it (+0x50: cleared where the visual is made, 0x007A00A0, set by its
+    /// first age, 0x007A0B71). The host does the fit, having the clips (vfx.rs, FitDurationToVisual 0x0079FA70).
+    pub visual_fitted: bool,
     /// When a temporary effect ends, on the world's clock (`World::now`, seconds): set when it is
     /// applied, its duration on.
     pub ends: Option<f64>,

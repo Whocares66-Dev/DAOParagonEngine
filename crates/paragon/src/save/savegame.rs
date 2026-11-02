@@ -212,6 +212,8 @@ fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
         },
         invalid: false,
         visual_stopped: false,
+        // A saved duration is already fitted (+0x2C as the game kept it).
+        visual_fitted: true,
         ends: (e.duration_type == paragon_script::DURATION_TEMPORARY)
             .then(|| now + f64::from((e.duration - e.time_index).max(0.0))),
     }

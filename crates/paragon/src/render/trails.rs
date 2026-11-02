@@ -2,7 +2,7 @@
 //!
 //! - **The node**: a model's `wtrl` node (the arrow's `Cylinder01`, a sword's `Cylinder04`) with its material object,
 //!   `MMHWeapontrailSegmentLength` and `MMHWeapontrailDuration`, as core's model reader gives them (its Node::trail).
-//!   Its instance (the blueprint's maker 0x005B1A60) keeps the length (+0x1AC) and round(Duration x 120) entries
+//!   Its instance (the blueprint's maker 0x005B1A60) keeps the length (+0x1AC) and Duration x 120, chopped, entries
 //!   (+0x1BC), each the trail's two edge points at one time.
 //! - **The ribbon**: one strip of twice that many vertices: the edge points in a dynamic stream (+0x1B4), and in a
 //!   static one (+0x1B8) each entry's colour white and its uv (i / (entries - 1), 0) and (i / (entries - 1), 1). The
@@ -61,7 +61,8 @@ pub struct WeaponTrail {
 
 impl WeaponTrail {
     pub fn new(node: &daolib_sys::WeaponTrail, model: Entity) -> Self {
-        let count = (node.duration * RATE).round().max(0.0) as usize;
+        // Chopped (the rounding control set at 0x005B1C06, `fistp` 0x005B1C2B), in a double: 0.35 s is 41 entries.
+        let count = (f64::from(node.duration) * f64::from(RATE)) as usize;
         Self {
             material: node.material.clone(),
             length: node.segment_length,
@@ -123,7 +124,8 @@ impl WeaponTrail {
             return;
         }
         // `_ftol2` truncates; a negative count is 0.
-        let moved = ((dt * RATE) as i64).clamp(0, n as i64) as usize;
+        // No remainder is carried, so above 120 frames a second nothing moves, as read (0x005B10FC, 0x005B110B-0x005B1127).
+        let moved = ((f64::from(dt) * f64::from(RATE)) as i64).clamp(0, n as i64) as usize;
         if moved > 0 && n > moved {
             self.entries.copy_within(0..n - moved, moved);
         }
@@ -224,7 +226,8 @@ fn creatures_trails(
 #[allow(clippy::too_many_arguments)]
 fn update_trails(
     mut commands: Commands,
-    time: Res<Time>,
+    time: Res<Time<Virtual>>,
+    real: Res<Time<Real>>,
     install: Res<Install>,
     definitions: Res<MaterialDefinitions>,
     look: Res<AreaLook>,
@@ -239,7 +242,8 @@ fn update_trails(
         return;
     };
     let to_level = root_at.affine().inverse();
-    let dt = time.delta_secs();
+    // The animation manager's game clock (0x005B1082, 0x00810340; the owner's flag 0x2000 and double +0x2E8 unset).
+    let dt = crate::render::vfx::object_delta(&time, &real, false);
     for (entity, mut trail, at) in &mut trails {
         if !trail.drawn_now() {
             if let Some((ribbon, _)) = trail.drawn
@@ -363,6 +367,18 @@ mod tests {
         assert!(!t.curved, "a switch to what it is does nothing");
         t.switch(false, false);
         assert!(!t.on && t.fading && t.fade == 0.0);
+    }
+
+    #[test]
+    fn a_durations_entries_are_chopped() {
+        let node = daolib_sys::WeaponTrail {
+            material: String::new(),
+            segment_length: 1.0,
+            duration: 0.35,
+            use_variation_tint: false,
+        };
+        // 0.35 as a float is just under, so 41 where a round makes 42 (0x005B1C06).
+        assert_eq!(WeaponTrail::new(&node, Entity::PLACEHOLDER).entries.len(), 41);
     }
 
     #[test]

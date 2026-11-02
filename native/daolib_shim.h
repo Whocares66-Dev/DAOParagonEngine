@@ -1918,6 +1918,15 @@ extern "C"
         int32_t attach_type;
         int32_t attach_surface;
         int32_t attach_use_normal;
+        // MMHEmitterIsPhysicsEmitter and its contact's numbers (blueprint +0x130 bit 0, +0x2A4, +0x2A8).
+        int32_t is_physics_emitter;
+        float bounciness, friction;
+        // A mesh particle's axes (blueprint +0x2D0 and +0x2E0: UpAxis 6302, RollAxis 6303).
+        float mesh_up_axis[3], mesh_roll_axis[3];
+        // MMHNodeEmitCanParticlesSplat, and its splat's width (+0x210; 0 with no splat).
+        int32_t spawn_direction_tracks_target;
+        int32_t can_particles_splat;
+        float splat_width;
     } dl_emitter;
 
     // An age map key: the share of a particle's life, its scale x and y, its colour r, g, b, a.
@@ -1957,8 +1966,26 @@ extern "C"
     // An emitter's numbers; 0 for an item that is none.
     int dl_effect_emitter(const dl_effect *effect, uint32_t item, dl_emitter *out);
     // An emitter's text: 0 its material object (a .mao's name), 1 its material library, 2 its mesh
-    // particle's model, 3 its user parameter's name, 4 its target's name.
+    // particle's model, 3 its user parameter's name, 4 its target's name, 5 its splat's material.
     const char *dl_effect_emitter_text(const dl_effect *effect, uint32_t item, uint32_t which);
+    // An emitter's splat ("spla"): its numbers, 0 where it has none; its material through dl_effect_emitter_text 5, its
+    // age map through dl_effect_emitter_splat_age_map.
+    typedef struct dl_splat
+    {
+        float width, height;
+        uint32_t samples_width, samples_height;
+        float orientation_range;
+        float life;
+        uint32_t flipbook_type;
+        float flipbook_frames_per_second;
+        uint32_t flipbook_rows, flipbook_columns;
+        int32_t flipbook_random_start_frame;
+        int32_t hold_last_frame;
+        float colour_multiplier[4];
+        uint32_t age_key_count;
+    } dl_splat;
+    int dl_effect_emitter_splat(const dl_effect *effect, uint32_t item, dl_splat *out);
+    int dl_effect_emitter_splat_age_map(const dl_effect *effect, uint32_t item, dl_age_key *out);
     // Writes an emitter's age map keys (age_key_count), in the file's order.
     int dl_effect_emitter_age_map(const dl_effect *effect, uint32_t item, dl_age_key *out);
     int dl_effect_light_of(const dl_effect *effect, uint32_t item, dl_effect_light *out);

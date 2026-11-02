@@ -714,7 +714,7 @@ struct dl_effect
     std::vector<std::string> names, kinds;
     std::vector<std::vector<std::string>> exports; // each item's exports' names
     // Each emitter's texts (dl_effect_emitter_text), by item; empty for an item that is none.
-    std::vector<std::array<std::string, 5>> texts;
+    std::vector<std::array<std::string, 6>> texts;
 };
 
 struct dl_events
@@ -5948,6 +5948,8 @@ extern "C"
                     texts[2] = Utf8(item.emitter->meshParticleModel);
                     texts[3] = Utf8(item.emitter->userParamName);
                     texts[4] = Utf8(item.emitter->targetName);
+                    if (item.emitter->splat)
+                        texts[5] = Utf8(item.emitter->splat->material);
                 }
             }
             return out.release();
@@ -6081,6 +6083,18 @@ extern "C"
                 out->attach_use_normal = a.useNormalForVelocity ? 1 : 0;
                 break;
             }
+        out->is_physics_emitter = e.isPhysicsEmitter ? 1 : 0;
+        out->bounciness = e.bounciness;
+        out->friction = e.friction;
+        out->mesh_up_axis[0] = e.meshParticleUpAxis[0];
+        out->mesh_up_axis[1] = e.meshParticleUpAxis[1];
+        out->mesh_up_axis[2] = e.meshParticleUpAxis[2];
+        out->mesh_roll_axis[0] = e.meshParticleRollAxis[0];
+        out->mesh_roll_axis[1] = e.meshParticleRollAxis[1];
+        out->mesh_roll_axis[2] = e.meshParticleRollAxis[2];
+        out->spawn_direction_tracks_target = e.spawnDirectionTracksTarget ? 1 : 0;
+        out->can_particles_splat = e.canParticlesSplat ? 1 : 0;
+        out->splat_width = e.splat ? e.splat->width : 0.0F;
         out->volume_type = -1;
         if (e.spawnVolume)
         {
@@ -6100,9 +6114,49 @@ extern "C"
 
     const char *dl_effect_emitter_text(const dl_effect *effect, uint32_t item, uint32_t which)
     {
-        if (item >= effect->texts.size() || which >= 5)
+        if (item >= effect->texts.size() || which >= 6)
             return "";
         return effect->texts[item][which].c_str();
+    }
+
+    int dl_effect_emitter_splat(const dl_effect *effect, uint32_t item, dl_splat *out)
+    {
+        if (item >= effect->effect.items.size() || !effect->effect.items[item].emitter ||
+            !effect->effect.items[item].emitter->splat)
+            return 0;
+        const auto &s = *effect->effect.items[item].emitter->splat;
+        *out = dl_splat{};
+        out->width = s.width;
+        out->height = s.height;
+        out->samples_width = s.samplesWidth;
+        out->samples_height = s.samplesHeight;
+        out->orientation_range = s.orientationRange;
+        out->life = s.life;
+        out->flipbook_type = s.flipbookType;
+        out->flipbook_frames_per_second = s.flipbookFramesPerSecond;
+        out->flipbook_rows = s.flipbookRows;
+        out->flipbook_columns = s.flipbookColumns;
+        out->flipbook_random_start_frame = s.flipbookRandomStartFrame ? 1 : 0;
+        out->hold_last_frame = s.holdLastFrame ? 1 : 0;
+        std::memcpy(out->colour_multiplier, s.ageMapColourMultiplier.data(), sizeof(float) * 4);
+        out->age_key_count = static_cast<uint32_t>(s.ageMap.size());
+        return 1;
+    }
+
+    int dl_effect_emitter_splat_age_map(const dl_effect *effect, uint32_t item, dl_age_key *out)
+    {
+        if (item >= effect->effect.items.size() || !effect->effect.items[item].emitter ||
+            !effect->effect.items[item].emitter->splat)
+            return 0;
+        const auto &keys = effect->effect.items[item].emitter->splat->ageMap;
+        for (std::size_t i = 0; i < keys.size(); ++i)
+        {
+            out[i].life_elapsed = keys[i].lifeElapsed;
+            out[i].scale_x = keys[i].scaleX;
+            out[i].scale_y = keys[i].scaleY;
+            std::memcpy(out[i].colour, keys[i].colour.data(), sizeof(float) * 4);
+        }
+        return 1;
     }
 
     int dl_effect_emitter_age_map(const dl_effect *effect, uint32_t item, dl_age_key *out)

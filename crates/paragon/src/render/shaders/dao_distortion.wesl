@@ -14,8 +14,8 @@
 // test that the pixel sampled is itself distorted (so a nearer object isn't pulled in) can't be
 // made without the mask and is left out; the frame is sampled clamped, not mirrored.
 //
-// The particle's normal, tangent and binormal (the 68-byte vertex's) are not read in the exe; they
-// are taken as the quad's facing, its u and its v (vfx.rs).
+// The particle's normal, tangent and binormal are the 68-byte vertex's (0x005506B0): its facing (+0x60), axis A
+// (+0x40) and axis B (+0x50), the binormal made here from the first two and the tangent's w (vfx.rs).
 
 import bevy_pbr::render::mesh_functions::get_world_from_local;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -104,7 +104,7 @@ fn vertex_colour(vertex: Vertex) -> vec4<f32> {
 
 @if(!DISTORTION_GEOM)
 fn vertex_binormal(vertex: Vertex) -> vec3<f32> {
-    return cross(vertex.tangent.xyz, vertex.normal);
+    return cross(vertex.tangent.xyz, vertex.normal) * vertex.tangent.w;
 }
 
 @vertex
@@ -136,10 +136,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let nm = textureSample(distortion_texture, distortion_sampler, in.uv);
     let x = nm.a * 2.0 - 1.0;
     let y = nm.g * 2.0 - 1.0;
-    var n = vec3<f32>(x, y, sqrt(max(1.0 - x * x - y * y, 0.0)));
+    // (the z by rsq, which takes the absolute value)
+    var n = vec3<f32>(x, y, sqrt(abs(1.0 - x * x - y * y)));
     let modifier = textureSample(modifier_texture, modifier_sampler, in.uv).a;
+    // The alpha test: the pixel is written only where modifier * colour alpha * fade - 0.0001 >= 0
+    // (the state's ALPHATEST > 0 drops the rest); the quad's corners write nothing.
+    if (modifier * in.colour.a * in.normal.w - 0.0001 < 0.0) {
+        discard;
+    }
     n = n * (1.0 - 2.0 * material.params.y) * modifier * in.colour.a * in.normal.w * material.params.x * 0.1;
-    let offset = n.y * in.tangent + n.x * in.binormal + n.z * in.normal.xyz;
+    // The mask saturates: the offset is held to +-1.
+    let offset = clamp(n.y * in.tangent + n.x * in.binormal + n.z * in.normal.xyz, vec3<f32>(-1.0), vec3<f32>(1.0));
     // Distortion.psh: the frame at the pixel moved by the mask's (offset) * 0.1, its x by the
     // window's height over its width.
     let size = view.viewport.zw;

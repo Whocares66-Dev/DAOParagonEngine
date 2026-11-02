@@ -2029,7 +2029,17 @@ fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param(&params, "tag")
         .and_then(Value::as_str)
         .ok_or_else(|| bad("effect wants a tag"))?;
-    let object = object_of(world, tag)?;
+    let at = param(&params, "at").and_then(Value::as_array).map(|a| {
+        let n = |i: usize| a.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32;
+        [n(0), n(1), n(2)]
+    });
+    let mut object = object_of(world, tag)?;
+    // With `at`, on the object's area at that place, as Engine_ApplyEffectAtLocation applies it.
+    if at.is_some()
+        && let Some(o) = world.resource::<ScriptWorld>().0.get(object)
+    {
+        object = o.area;
+    }
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     if let Some(id) = param(&params, "remove").and_then(Value::as_i64) {
         if let Some(o) = script.get_mut(object) {
@@ -2052,12 +2062,25 @@ fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         (column("Flags"), column("Animation"))
     };
     let script = &mut world.resource_mut::<ScriptWorld>().0;
+    let now = script.now;
+    let row = param(&params, "row").and_then(Value::as_i64).map(|r| r as i32);
+    let seconds = param(&params, "seconds").and_then(Value::as_f64).map(|s| s as f32);
     if let Some(o) = script.get_mut(object) {
         o.effects.push(paragon_script::EffectData {
             id,
             kind,
             flags,
             animation,
+            // With `row`, a visual effect of that row: permanent, or for `seconds`.
+            ints: row.map(|r| vec![r]).unwrap_or_default(),
+            vectors: at.map(|a| vec![a]).unwrap_or_default(),
+            duration_type: if seconds.is_some() {
+                paragon_script::DURATION_TEMPORARY
+            } else {
+                0
+            },
+            duration: seconds.unwrap_or(0.0),
+            ends: seconds.map(|s| now + f64::from(s)),
             ..paragon_script::EffectData::default()
         });
     }
