@@ -4,7 +4,7 @@
 //! the bows), detached at ProjectileFire (0x007E80E0), then moved each update and turned along its velocity (0x007E9170),
 //! where scripting/attack.rs's `Shot` flies it. At the arrival (0x007E90B0) it is made a child of the object it ends on at that
 //! object's aim hook (0x007E79D0), or left where it stopped; it stays prj_base's ImpactTimeout and fades with AlphaFade
-//! (vfx.rs's `Landed`, states 3 and 4), then is deleted. Its sounds are creature_sound.rs's (`ProjectileSound`).
+//! (render/vfx/projectile.rs's `Landed`, states 3 and 4), then is deleted. Its sounds are creature_sound.rs's (`ProjectileSound`).
 
 use crate::scripting::ScriptObject;
 use crate::world::level::{DrawModel, Install, LevelRoot};
@@ -83,7 +83,7 @@ fn along(heading: Vec3) -> Quat {
 }
 
 /// What the launch starts on the model (0x007E80E0): its tree's anim 501, vfxduration, which plays its emitters and lights
-/// (vfx.rs's ModelEffect; a staff's bolt is emitters alone, an arrow has none). Its weapon trail is [`arrow_trails`]'.
+/// (render/vfx/start.rs's ModelEffect; a staff's bolt is emitters alone, an arrow has none). Its weapon trail is [`arrow_trails`]'.
 fn launched(install: &daolib_sys::Index, row: i32) -> crate::render::vfx::ModelEffect {
     let model = install
         .worksheet_cell(PROJECTILES, row, "ModelName")
@@ -112,7 +112,7 @@ fn draw_arrows(
     (children, names, hooks, globals, roots): (
         Query<&Children>,
         Query<&Name>,
-        Query<&crate::render::vfx::CrustHook>,
+        Query<&crate::creature::model_parts::CrustHook>,
         Query<&GlobalTransform>,
         Query<(Entity, &GlobalTransform), With<LevelRoot>>,
     ),

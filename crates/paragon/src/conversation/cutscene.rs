@@ -56,7 +56,7 @@
 //!   camera's turn and field of view. The .stg is core's stage::StageOf, read when a line's cut
 //!   names one (CutsceneStageResRef); without it FinalPos and FinalOri stand for a place.
 //!
-//! - While it lasts the area is suspended (world/rooms.rs, render/vfx.rs: 0x0067C980), its LOD origin is the cut's own
+//! - While it lasts the area is suspended (world/rooms.rs, render/vfx/emitter.rs: 0x0067C980), its LOD origin is the cut's own
 //!   ([`Playing::lod_position`]), and a follower's animations are cut down by table 289 (0x007E33C0). Its mode's Enter also
 //!   clears type-2 effects' visuals in the area (0x007F2FF0): nothing to do here, for no type-2 effect exists (effects.gda
 //!   has no row 2, script.ldf no constant).

@@ -15,17 +15,17 @@ pub(crate) const BODY_MASK: u32 = 0x2;
 #[derive(Component)]
 pub struct BodyShapes(pub(crate) Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>);
 
-/// The shapes of a creature's parts under mask 2, bound to its nodes as the vfx's are (vfx.rs `bind_shapes`: a later
+/// The shapes of a creature's parts under mask 2, bound to its nodes as the vfx's are (render/vfx/start.rs `bind_shapes`: a later
 /// part's shapes under a bone take the place of an earlier part's).
 pub(crate) fn body_shapes(
     install: &daolib_sys::Index,
     read: &mut HashMap<String, Arc<Vec<daolib_sys::PhysicsShape>>>,
     owner: Entity,
     children: &Query<&Children>,
-    parts: &Query<&crate::render::vfx::PhysicsPart>,
+    parts: &Query<&crate::creature::model_parts::PhysicsPart>,
     names: &Query<&Name>,
 ) -> Option<Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>> {
-    let mut found: Vec<&crate::render::vfx::PhysicsPart> = children
+    let mut found: Vec<&crate::creature::model_parts::PhysicsPart> = children
         .iter_descendants(owner)
         .filter_map(|e| parts.get(e).ok())
         .filter(|p| !p.item)

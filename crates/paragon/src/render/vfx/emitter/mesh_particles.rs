@@ -1,0 +1,81 @@
+//! A mesh emitter's particles: each is its model's chunks drawn at the particle's place with the emitter's material, its
+//! colour the age map's (`InitRoll` 0x005AC9A0; the instance maker 0x005609E0).
+
+use crate::render::material::DaoVfxMesh;
+use crate::render::vfx::emitter::fill::age_map;
+use crate::render::vfx::emitter::{EmitterSim, life_share};
+use bevy::camera::visibility::NoFrustumCulling;
+use bevy::prelude::*;
+use daolib_sys::Emitter;
+
+/// A mesh emitter's particles (`ObjectNodeEmitterMesh<MeshParticle>`: 0x00583640, 0x00583960, no vertex fill): the model
+/// re-posed for each, at its place, the model's UpAxis turned onto its velocity, or (0, 0, 1) with none, then rolled about
+/// its RollAxis by its angle (`GetOrientation` 0x005ACA20; OrientationBehavior unused). One uniform scale, the age map's
+/// ScaleX by its multiplier and the particle's size, no owner's scale. Its colour the age map's by the multiplier, its
+/// alpha by the emitter's opacity (written to the submission's +0xD0; that it is the shader's `aur_vExternalColor` is
+/// inferred, DAOLib EFFECTS.md). A particle's roll is InitialRotation + randS * range (`InitRoll` 0x005AC9A0, read:
+/// 0x005AC9EE-0x005ACA09), as [`birth`] draws an angle; its own streams (0x00C32230, 0x00C323A4) are this one's here.
+/// The frame (ctx+0xE0) is left: no reader of it is read.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_mesh_particles(
+    commands: &mut Commands,
+    sim: &mut EmitterSim,
+    emitter: &Emitter,
+    chunks: &[Handle<Mesh>],
+    base: &Handle<DaoVfxMesh>,
+    opacity: f32,
+    tint: Option<Vec4>,
+    root: Entity,
+    materials: &mut Assets<DaoVfxMesh>,
+) {
+    let up = Vec3::from_array(emitter.mesh_up_axis).normalize_or(Vec3::Z);
+    let live = &sim.live;
+    let shown = if opacity > 0.0 { sim.particles.len() } else { 0 };
+    while sim.chunky.len() < shown {
+        let Some(material) = materials.get(base).cloned().map(|m| materials.add(m)) else {
+            return;
+        };
+        let slot = commands
+            .spawn((
+                Name::new("mesh particle"),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+                ChildOf(root),
+            ))
+            .id();
+        for chunk in chunks {
+            commands.spawn((
+                Mesh3d(chunk.clone()),
+                MeshMaterial3d(material.clone()),
+                NoFrustumCulling,
+                Transform::IDENTITY,
+                ChildOf(slot),
+            ));
+        }
+        sim.chunky.push((slot, material));
+    }
+    for (i, (slot, material)) in sim.chunky.iter().enumerate() {
+        let Some(p) = sim.particles.get(i).filter(|_| i < shown) else {
+            commands.entity(*slot).try_insert(Visibility::Hidden);
+            continue;
+        };
+        let (colour, scale_x, _) = age_map(&emitter.age_map, life_share(p));
+        // Not saturated (0x00583807); the owner's colour only with UseVariationTint.
+        let mut colour = colour * live.colour * tint.unwrap_or(Vec4::ONE);
+        colour.w *= opacity;
+        if let Some(mut m) = materials.get_mut(material) {
+            m.params.external_colour = colour;
+        }
+        let direction = p.velocity.normalize_or(Vec3::Z);
+        let turn =
+            Quat::from_axis_angle(p.axes.0.normalize_or(Vec3::Z), p.angle) * Quat::from_rotation_arc(up, direction);
+        commands.entity(*slot).try_insert((
+            Visibility::Inherited,
+            Transform {
+                translation: p.position,
+                rotation: turn,
+                scale: Vec3::splat(scale_x * live.scale_x * p.size),
+            },
+        ));
+    }
+}

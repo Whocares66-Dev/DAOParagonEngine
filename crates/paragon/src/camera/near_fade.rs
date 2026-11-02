@@ -78,7 +78,7 @@ pub(super) fn fade_near(
     roots: Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
     globals: Query<&GlobalTransform>,
     children: Query<&Children>,
-    parts: Query<&crate::render::vfx::PhysicsPart>,
+    parts: Query<&crate::creature::model_parts::PhysicsPart>,
     names: Query<&Name>,
     mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
     mut assets: FadeAssets,

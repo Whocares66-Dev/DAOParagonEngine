@@ -1,0 +1,360 @@
+//! An emitter's quads (the fill, 0x00550860): each particle's colour and two scales from the age map, its axes by the
+//! emitter's facing, and the particle pools' budget (`ParticleVertexPool`) the quads are asked of.
+
+use crate::render::material::ATTRIBUTE_VFX_FRAME;
+use crate::render::vfx::emitter::{EmitterSim, Particle, is_ribbon, life_share};
+use bevy::mesh::Indices;
+use bevy::prelude::*;
+use daolib_sys::Emitter;
+
+/// A particle pool's numbers (`ParticleVertexPool`, constructed at 0x0054FF1B and 0x0054FF59): the 32-byte vertices' quads
+/// and the 68-byte's.
+const POOL_QUADS: [u32; 2] = [0x3FFF, 5000];
+
+/// The most quads one emitter asks of a pool (+0x40; a shared index buffer's 256).
+const MOST_QUADS_A_DRAW: u32 = 0x100;
+
+/// The particle pools' budget, each frame (`ParticleVertexPool` 0x00562500, 0x00562560, 0x00562570).
+#[derive(Resource)]
+pub(crate) struct QuadBudget {
+    /// This frame's share, from what the last frame asked.
+    percentage: [u32; 2],
+    requested: [u32; 2],
+    used: [u32; 2],
+}
+
+impl Default for QuadBudget {
+    fn default() -> Self {
+        Self {
+            percentage: [100; 2],
+            requested: [0; 2],
+            used: [0; 2],
+        }
+    }
+}
+
+impl QuadBudget {
+    /// `Allocate`: an emitter's quads as granted, every ask counted, none past the pool's end or over the most a draw.
+    fn allocate(&mut self, pool: usize, quads: u32) -> Option<u32> {
+        if quads > MOST_QUADS_A_DRAW {
+            return None;
+        }
+        self.requested[pool] += quads;
+        let granted = (quads * self.percentage[pool] / 100).max(1);
+        if self.used[pool] + granted > POOL_QUADS[pool] {
+            return None;
+        }
+        self.used[pool] += granted;
+        Some(granted)
+    }
+
+    /// `Unlock` and `Reset`: the next frame's share, a frame late, and the counts begun again.
+    pub(crate) fn next_frame(&mut self) {
+        for (pool, &capacity) in POOL_QUADS.iter().enumerate() {
+            self.percentage[pool] = if self.requested[pool] > capacity {
+                capacity * 100 / self.requested[pool]
+            } else {
+                100
+            };
+            self.requested[pool] = 0;
+            self.used[pool] = 0;
+        }
+    }
+}
+
+/// The camera in the level's space: its place, forward, up and right.
+pub(crate) struct Eye {
+    pub(crate) at: Vec3,
+    pub(crate) forward: Vec3,
+    pub(crate) up: Vec3,
+    pub(crate) right: Vec3,
+}
+
+/// The age map at a share of life (0x005607C0): linear between keys, flat beyond the ends.
+pub(crate) fn age_map(keys: &[daolib_sys::AgeKey], t: f32) -> (Vec4, f32, f32) {
+    let value = |k: &daolib_sys::AgeKey| (Vec4::from_array(k.colour), k.scale_x, k.scale_y);
+    let Some(first) = keys.first() else {
+        return (Vec4::ONE, 1.0, 1.0);
+    };
+    if t <= first.life_elapsed {
+        return value(first);
+    }
+    for pair in keys.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if t <= b.life_elapsed {
+            let s = ((t - a.life_elapsed) / (b.life_elapsed - a.life_elapsed).max(1e-6)).clamp(0.0, 1.0);
+            let (ca, xa, ya) = value(a);
+            let (cb, xb, yb) = value(b);
+            return (ca.lerp(cb, s), xa + (xb - xa) * s, ya + (yb - ya) * s);
+        }
+    }
+    value(&keys[keys.len() - 1])
+}
+
+/// A particle's axes A and B by the emitter's facing (`OrientationBehaviour`, 0x0057C7B0).
+fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3) {
+    match emitter.orientation_behavior {
+        // Screen-aligned: A = -up, B = right, turned about -forward by the angle.
+        0 => {
+            let turn = Quat::from_axis_angle(-eye.forward, p.angle);
+            (turn * -eye.up, turn * eye.right)
+        }
+        // Flat to the emitter's Z at its birth, or the world's: spun about that Z (a ribbon's
+        // joint has no axes set at birth, so it has no width so).
+        1 | 2 => {
+            let (a, b) = if emitter.orientation_behavior == 1 || is_ribbon(emitter) {
+                p.axes
+            } else {
+                (Vec3::X, Vec3::Y)
+            };
+            let normal = a.cross(b).normalize_or(Vec3::Z);
+            let turn = Quat::from_axis_angle(normal, p.angle);
+            (turn * a, turn * b)
+        }
+        // Along its velocity, or the world's Z: A = -D, B = normalize(-D x (P - eye)).
+        _ => {
+            let d = if emitter.orientation_behavior == 3 {
+                p.velocity.normalize_or(Vec3::Z)
+            } else {
+                Vec3::Z
+            };
+            (-d, (-d).cross(p.position - eye.at).normalize_or(Vec3::X))
+        }
+    }
+}
+
+/// An emitter's quads (the fill, 0x00550860): each particle's colour and two scales from the age
+/// map times the live multipliers and its size, its axes by the emitter's facing, corners
+/// P -/+ A -/+ B; a ribbon's by its own fill. Returns whether there is anything to draw.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fill(
+    sim: &EmitterSim,
+    emitter: &Emitter,
+    eye: &Eye,
+    emitter_at: Vec3,
+    scale: f32,
+    opacity: f32,
+    tangents: bool,
+    budget: &mut QuadBudget,
+    meshes: &mut Assets<Mesh>,
+) -> bool {
+    if sim.particles.is_empty() {
+        return false;
+    }
+    let Some(mut mesh) = meshes.get_mut(&sim.mesh) else {
+        return false;
+    };
+    let mut quads = if is_ribbon(emitter) {
+        ribbon_quads(sim, emitter, eye, emitter_at, opacity)
+    } else {
+        sprite_quads(sim, emitter, eye, scale, opacity, tangents)
+    };
+    // The pool's grant (0x00562570): the first so many particles; a refusal draws nothing this frame. A ribbon's are the
+    // 32-byte pool's whatever its material (0x00585234).
+    let pool = usize::from(tangents && !is_ribbon(emitter));
+    let Some(granted) = budget.allocate(pool, quads.len() as u32) else {
+        return false;
+    };
+    quads.truncate(granted as usize);
+    let n = quads.len();
+    let (mut positions, mut uvs, mut frames, mut colours) = (
+        Vec::with_capacity(n * 4),
+        Vec::with_capacity(n * 4),
+        Vec::with_capacity(n * 4),
+        Vec::with_capacity(n * 4),
+    );
+    let (mut normals, mut tangents) = (Vec::with_capacity(n * 4), Vec::with_capacity(n * 4));
+    let mut indices = Vec::with_capacity(n * 6);
+    for quad in quads {
+        let base = positions.len() as u32;
+        for v in quad {
+            positions.push(v.at.to_array());
+            uvs.push([v.texcoord.x, v.texcoord.y]);
+            frames.push([v.texcoord.z, v.texcoord.w]);
+            colours.push(v.colour.to_array());
+            normals.push(v.normal.to_array());
+            tangents.push(v.tangent.to_array());
+        }
+        indices.extend([base, base + 1, base + 2, base + 2, base + 3, base]);
+    }
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_attribute(ATTRIBUTE_VFX_FRAME, frames);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangents);
+    mesh.insert_indices(Indices::U32(indices));
+    true
+}
+
+/// A vertex of the engine's 32-byte particle vertex: place, TEXCOORD0 (u, v, frame, alternate),
+/// colour.
+#[derive(Clone, Copy)]
+struct Corner {
+    at: Vec3,
+    texcoord: Vec4,
+    colour: Vec4,
+    /// The quad's facing and its u's way, for the distortion's vertex (the 68-byte vertex's normal
+    /// and tangent; their contents in the exe aren't read).
+    normal: Vec3,
+    tangent: Vec4,
+}
+
+/// A sprite emitter's quads (0x00550860).
+///
+/// A material with tangents takes the 68-byte fill (0x00550D80): no object's scale, TEXCOORD0.w 1.0 (0x00550EEE), and each
+/// vertex the particle's raw axes: TANGENT axis A (+0x40), BINORMAL axis B (+0x50), NORMAL the facing (+0x60).
+fn sprite_quads(
+    sim: &EmitterSim,
+    emitter: &Emitter,
+    eye: &Eye,
+    scale: f32,
+    opacity: f32,
+    tangents: bool,
+) -> Vec<[Corner; 4]> {
+    let live = &sim.live;
+    sim.particles
+        .iter()
+        .map(|p| {
+            let (colour, sa, sb) = age_map(&emitter.age_map, life_share(p));
+            let mut colour = colour * live.colour;
+            colour.w *= opacity;
+            let colour = colour.clamp(Vec4::ZERO, Vec4::ONE);
+            // The object's scale twice, as read (0x00550B0A), for the 32-byte fill alone.
+            let object = if tangents { 1.0 } else { scale * scale };
+            let (sa, sb) = (sa * live.scale_x * p.size * object, sb * live.scale_y * p.size * object);
+            let (axis_a, axis_b) = axes_of(emitter, p, eye);
+            let (a, b) = (axis_a * sa, axis_b * sb);
+            let pc = p.position;
+            let normal = axis_a.cross(axis_b).normalize_or(Vec3::Z);
+            // Binormal is made in the vertex shader from the normal, the tangent and the tangent's w.
+            let sign = if axis_a.cross(normal).dot(axis_b) < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            let tangent = axis_a.extend(sign);
+            let alternate = if tangents { 1.0 } else { 0.0 };
+            let corner = |at: Vec3, u: f32, v: f32| Corner {
+                at,
+                texcoord: Vec4::new(u, v, p.frame, alternate),
+                colour,
+                normal,
+                tangent,
+            };
+            [
+                corner(pc - a - b, 0.0, 0.0),
+                corner(pc + a - b, 0.0, 1.0),
+                corner(pc + a + b, 1.0, 1.0),
+                corner(pc - a + b, 1.0, 0.0),
+            ]
+        })
+        .collect()
+}
+
+/// A ribbon's quads (0x005850E0): one between each pair of joints, oldest first, and one from the
+/// newest to the emitter; the half-width each joint's axis B (averaged and renormalised at a
+/// joint) times the older's age-map ScaleY; u across (1 on +W), v along, 0 to 1 over the ribbon
+/// or repeating every UvDistributionSize joints with the particles. As read, only the oldest's
+/// colour is faded by the emitter and clamped; the later ones, which the engine leaves to wrap
+/// in their bytes above 1, are clamped here (a departure: the wrap is a fault). The object's
+/// scale isn't applied.
+fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, emitter_at: Vec3, opacity: f32) -> Vec<[Corner; 4]> {
+    let live = &sim.live;
+    let count = sim.particles.len();
+    let Some(ribbon) = sim.ribbon else {
+        return Vec::new();
+    };
+    let n = i64::from(emitter.uv_distribution_size);
+    let (d, mut k) = if n == 0 {
+        (count as i64, 0)
+    } else {
+        (n, (ribbon.uv_count - (count as i64 % n) + n + 1).rem_euclid(n))
+    };
+    let sample = |p: &Particle| {
+        let (colour, _, sy) = age_map(&emitter.age_map, life_share(p));
+        (
+            (colour * live.colour).clamp(Vec4::ZERO, Vec4::ONE),
+            sy * live.scale_y * p.size,
+        )
+    };
+    let axis_b = |p: &Particle| axes_of(emitter, p, eye).1;
+    let first = &sim.particles[0];
+    let (_, mut sy) = sample(first);
+    let (raw, _, _) = age_map(&emitter.age_map, life_share(first));
+    let mut colour = raw * live.colour;
+    colour.w *= opacity;
+    colour = colour.clamp(Vec4::ZERO, Vec4::ONE);
+    let mut w = axis_b(first) * sy;
+    let mut at = first.position;
+    let mut u_prev = 0.0;
+    let mut quads = Vec::with_capacity(count);
+    for i in 0..count {
+        let c = &sim.particles[i];
+        let u0 = if n > 0 { k as f32 / d as f32 } else { u_prev };
+        let u1 = (k + 1) as f32 / d as f32;
+        u_prev = u1;
+        // Across is u, along v; the facing their cross.
+        let tangent = w.normalize_or(Vec3::X);
+        let normal = tangent.cross(c.velocity).normalize_or(Vec3::Z);
+        let tangent = tangent.extend(1.0);
+        let corner = |at: Vec3, u: f32, v: f32, colour: Vec4| Corner {
+            at,
+            texcoord: Vec4::new(u, v, ribbon.frame, 1.0),
+            colour,
+            normal,
+            tangent,
+        };
+        let v0 = corner(at + w, 1.0, u0, colour);
+        let v1 = corner(at - w, 0.0, u0, colour);
+        if let Some(next) = sim.particles.get(i + 1) {
+            w = ((axis_b(c) + axis_b(next)) / 2.0).normalize_or(Vec3::X) * sy;
+            at = next.position;
+            (colour, sy) = sample(next);
+        } else {
+            w = axis_b(c) * sy;
+            at = emitter_at;
+        }
+        quads.push([v0, v1, corner(at - w, 0.0, u1, colour), corner(at + w, 1.0, u1, colour)]);
+        k = (k + 1) % d.max(1);
+    }
+    quads
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_age_map_is_linear_and_flat_past_its_ends() {
+        let key = |t: f32, s: f32, a: f32| daolib_sys::AgeKey {
+            life_elapsed: t,
+            scale_x: s,
+            scale_y: s,
+            colour: [1.0, 1.0, 1.0, a],
+        };
+        // The wisp's glow: transparent at birth, opaque at a tenth, gone at its death.
+        let keys = [key(0.0, 0.6, 0.0), key(0.1, 0.56, 1.0), key(1.0, 0.2, 0.0)];
+        assert_eq!(age_map(&keys, 0.0).0.w, 0.0);
+        assert!((age_map(&keys, 0.05).0.w - 0.5).abs() < 1e-5);
+        assert!((age_map(&keys, 0.55).1 - 0.38).abs() < 1e-5);
+        assert_eq!(age_map(&keys, 2.0).1, 0.2);
+    }
+
+    /// The budget: over the pool, the next frame's share falls, at least a quad each; a refusal past its end.
+    #[test]
+    fn the_quad_budget_thins_a_frame_late() {
+        let mut budget = QuadBudget::default();
+        assert_eq!(budget.allocate(1, 257), None);
+        for _ in 0..19 {
+            assert_eq!(budget.allocate(1, 256), Some(256));
+        }
+        assert_eq!(budget.allocate(1, 256), None, "past the 5000 quads");
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], 5000 * 100 / (256 * 20));
+        assert_eq!(budget.allocate(1, 256), Some(256 * 97 / 100));
+        assert_eq!(budget.allocate(1, 1), Some(1));
+        budget.next_frame();
+        assert_eq!(budget.percentage[1], 100);
+    }
+}

@@ -1369,7 +1369,7 @@ pub(super) fn places_to_world(
     )>,
     (parents, hooks, named, roots): (
         Query<&ChildOf>,
-        Query<(Entity, &crate::render::vfx::CrustHook, &GlobalTransform)>,
+        Query<(Entity, &crate::creature::model_parts::CrustHook, &GlobalTransform)>,
         Query<(Entity, &NamedNode, &GlobalTransform)>,
         Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
     ),

@@ -21,6 +21,7 @@ pub(crate) mod ambience;
 pub(crate) mod audio_device;
 pub(crate) mod creature_sound;
 pub(crate) mod ducking;
+pub(crate) mod effect_sounds;
 pub(crate) mod gamesound;
 pub(crate) mod mixer;
 pub(crate) mod music;

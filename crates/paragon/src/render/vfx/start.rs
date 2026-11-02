@@ -1,0 +1,664 @@
+//! Starting the effects: the script world's visual effects on the objects drawn, a projectile's model and a room's, each
+//! made an [`VisualEffect`] with its nodes (emitters, lights, crust hooks) under its owner, and the owner's shapes the
+//! emitters are born on (`BindEmittersToPhysics` 0x0054DD80).
+
+use crate::creature::model_parts::{CrustHook, PhysicsPart};
+use crate::render::material::ATTRIBUTE_VFX_FRAME;
+use crate::render::render_path::AreaLook;
+use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
+use crate::render::vfx::emitter::{EmitterSim, Live};
+use crate::render::vfx::lights::{LightSim, enhanced_light};
+use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
+use crate::render::vfx::playing::{DURATION, VisualEffect, end, fitted_duration, next_phase, stop};
+use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::NoFrustumCulling;
+use bevy::math::Affine3A;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use std::sync::Arc;
+
+/// A shape an effect's emitters are born on: its node, its place in the node's frame and its numbers.
+pub(crate) struct BoundShape {
+    pub(crate) node: Entity,
+    pub(crate) local: Affine3A,
+    pub(crate) shape: daolib_sys::PhysicsShape,
+}
+
+/// An effect's model played on an object by its name, not a row: a projectile's look (prj_base's
+/// ModelName, the engine's projectile object with that model). Held while its object lasts: it
+/// starts at its duration (the launch plays anim 501, 0x007E80E0), which loops, and it ends with
+/// its object.
+#[derive(Component, Clone, Debug)]
+pub struct ModelEffect(pub String);
+
+/// A model placed by a room (its `.rml`'s model list), any whose hierarchy has emitters, as the engine's loop has no
+/// filter on the model's kind: the flames of a candle or a statue's bowl (`fxe_fire_cnd_p`, `fxe_fire_small_p`).
+/// `scale` is the record's.
+#[derive(Component, Clone, Debug)]
+pub struct RoomEffect {
+    pub model: String,
+    pub scale: f32,
+    /// The record's user params (EnvModelUserParamList): the emitters that name one take its value as their
+    /// colour (lib-agent-2's flames note, 0x005413E0: mml_vUserColorMultiplier).
+    pub params: Vec<(String, [f32; 4])>,
+    /// Its EnvModelCutAwayOverride is 2: the slot 0x148 call (0x00546650) set its owner's Object flag bit 8 (+0x260),
+    /// so the area's cutoff writes its emitters' opacity (+0x4E0; DAOLib dev/CAMERA.md, "Object flag 8").
+    pub cut_away: bool,
+}
+
+/// The place of a visual effect held by an area, applied at a location (Engine_ApplyEffectAtLocation), or of an
+/// area of effect's visual: the area's slot 0x3C (`CCArea::vfunction16`, its call to 0x0079F540 at 0x0067AB96) makes it
+/// with the effect's vector 0 and 1, and its slot 0x40 (`CCArea::vfunction17`) hands both to `VfxManager::Place`,
+/// whose maker (0x0079E8A0) sets the effect's position (0x007E9A10) and its orientation (slot 0x1C0). The script
+/// world keeps the orientation as a facing, turned about z as an object's is.
+#[derive(Component)]
+pub struct LocationAnchor;
+
+/// What an effect's start reads to find its owner's shapes and the weapons drawn on it.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct OwnerParts<'w, 's> {
+    parts: Query<'w, 's, &'static PhysicsPart>,
+    names: Query<'w, 's, &'static Name>,
+    weapons: crate::creature::figure::Figured<'w, 's, &'static crate::world::level::Weapons>,
+}
+
+/// The shapes the owner's emitters are born on (0x0054DD80 BindEmittersToPhysics, once at the attach): the physics
+/// shapes of the owner's parts that allow it. A humanoid's parts are merged into one object, each part's rigid body
+/// replacing its bone's (0x00571670), so a later part's shapes under a bone take the place of an earlier part's; a
+/// weapon or shield is an object of its own (`item`), with its own list.
+fn bind_shapes(
+    install: &daolib_sys::Index,
+    owner: Entity,
+    item: bool,
+    children: &Query<&Children>,
+    physics: &OwnerParts,
+) -> Vec<BoundShape> {
+    let mut parts: Vec<&PhysicsPart> = children
+        .iter_descendants(owner)
+        .filter_map(|e| physics.parts.get(e).ok())
+        .filter(|p| p.item == item)
+        .collect();
+    parts.sort_by_key(|p| p.order);
+    let mut by_node: HashMap<String, Vec<BoundShape>> = HashMap::new();
+    for part in parts {
+        let Ok(bytes) = install.read(&format!("{}.phy", part.model.to_ascii_lowercase())) else {
+            continue;
+        };
+        let shapes = daolib_sys::physics_shapes(&bytes);
+        if shapes.is_empty() {
+            continue;
+        }
+        let mut nodes: HashMap<String, Entity> = HashMap::new();
+        for e in children.iter_descendants(part.scope) {
+            if let Ok(name) = physics.names.get(e) {
+                nodes.entry(name.as_str().to_ascii_lowercase()).or_insert(e);
+            }
+        }
+        let mut own: HashMap<String, Vec<BoundShape>> = HashMap::new();
+        for shape in shapes {
+            let key = shape.node.to_ascii_lowercase();
+            let Some(&node) = nodes.get(&key) else { continue };
+            let list = own.entry(key).or_default();
+            if shape.allow_emitter_spawn && shape.kind != daolib_sys::ShapeKind::Other {
+                let q = shape.rotation;
+                let local = Affine3A::from_rotation_translation(
+                    Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize(),
+                    Vec3::from_array(shape.position),
+                );
+                list.push(BoundShape { node, local, shape });
+            }
+        }
+        by_node.extend(own);
+    }
+    by_node.into_values().flatten().collect()
+}
+
+/// Starts each visual effect the script world keeps on an object drawn, and the instant ones it
+/// handed over; stops each whose effect is gone from its holder (death takes a crust: effects.rs).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn start_effects(
+    mut commands: Commands,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    look: Res<AreaLook>,
+    mut library: ResMut<EffectLibrary>,
+    mut assets: VfxAssets,
+    objects: Query<(Entity, &ScriptObject)>,
+    children: Query<&Children>,
+    hooks: Query<&CrustHook>,
+    physics: OwnerParts,
+    roots: Query<Entity, With<LevelRoot>>,
+    mut playing: Query<(Entity, &mut VisualEffect)>,
+    models: Query<(Entity, &ModelEffect), Added<ModelEffect>>,
+    room_models: Query<(Entity, &RoomEffect), Added<RoomEffect>>,
+    mut made: Local<HashMap<(u32, i32), Option<Entity>>>,
+) {
+    let Ok(level_root) = roots.single() else { return };
+    // The room's effect models (the candles' and statue bowls' fires): played from their placement, for as long as
+    // the room lasts (lib-agent-2's dev note on the flames, 2026-10-20: 0x005CEA80 loops the .rml's records and
+    // 0x0053A510 adds each to the scene, which presimulates it).
+    for (owner, room) in &room_models {
+        let Some(asset) = library.model_effect(&install.0, &definitions.0, &mut assets, &look, &room.model) else {
+            continue;
+        };
+        if !asset.effect.items.iter().any(|i| i.emitter.is_some()) {
+            continue;
+        }
+        let mut effect = spawn_effect(
+            &mut commands,
+            &mut assets.meshes,
+            asset,
+            owner,
+            &[],
+            level_root,
+            None,
+            1.0,
+        );
+        // The placement's scale is on the owner's transform, so the nodes' places follow it; the sprites' sizes
+        // take it as the object's own (twice, as read).
+        effect.scale = room.scale;
+        effect.cut_away = room.cut_away;
+        for sim in &mut effect.emitters {
+            let name = &effect.asset.effect.items[sim.item]
+                .emitter
+                .as_ref()
+                .map(|e| e.user_param_name.clone());
+            if let Some(name) = name.as_ref().filter(|n| !n.is_empty())
+                && let Some((_, value)) = room.params.iter().find(|(n, _)| n.eq_ignore_ascii_case(name))
+            {
+                sim.live.colour *= Vec4::from_array(*value);
+                sim.rest.colour *= Vec4::from_array(*value);
+            }
+        }
+        effect.held = true;
+        if effect.asset.phases[DURATION].is_some() {
+            effect.phase = DURATION;
+        }
+        commands.spawn((Name::new(format!("vfx {} on {owner}", room.model)), effect));
+    }
+    for (owner, model) in &models {
+        let Some(asset) = library.model_effect(&install.0, &definitions.0, &mut assets, &look, &model.0) else {
+            continue;
+        };
+        let mut effect = spawn_effect(
+            &mut commands,
+            &mut assets.meshes,
+            asset,
+            owner,
+            &[],
+            level_root,
+            None,
+            1.0,
+        );
+        effect.held = true;
+        if effect.asset.phases[DURATION].is_some() {
+            effect.phase = DURATION;
+        }
+        commands.spawn((Name::new(format!("vfx {} on {owner}", model.0)), effect));
+    }
+    let mut drawn: HashMap<u32, Entity> = objects.iter().map(|(e, o)| (o.0, e)).collect();
+    // A weapon or shield its wielder has equipped is an owner of its own for the effects added to the item
+    // (AddItemVisualEffect): the drawn model, by the slot (inventory 0 and 1, the appearance's 3 and 4).
+    let mut items: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    for (entity, object) in &objects {
+        let (Some(wielded), Some(creature)) = (physics.weapons.of(entity), world.0.get(object.0)) else {
+            continue;
+        };
+        for (inventory, slot) in [(0, 3), (1, 4)] {
+            if let Some(&item) = creature.equipped.get(&inventory)
+                && let Some(w) = wielded.0.iter().find(|w| w.slot == slot)
+            {
+                drawn.insert(item, w.holder);
+                items.insert(item);
+            }
+        }
+    }
+    // (holder, effect id, row).
+    let mut wanted: Vec<(u32, i32, i64)> = Vec::new();
+    for (&object, _) in &drawn {
+        let Some(o) = world.0.get(object) else { continue };
+        // An inactive object draws none of its effects (issue #92: the Fade's inactive wisps' 3006, demons and
+        // exit's 1117 at the start). SetActive(false) (0x00698CD0) hides the object (slot +0x13C, 0x0069A950)
+        // and calls slot +0x8C, which through 0x0079EC20 takes every client effect whose owner (+0x450) or crust
+        // target (+0x454) it is off its owner at once (0x0079DF10: detached and pooled, no cessation); the
+        // hide's slot +0x108 (0x0069A950 out of explore and combat, 0x00695A90 at the fade's end) calls +0x8C
+        // again. The effect's placing (0x00697830) makes no picture unless the owner's graphics object (+0x154)
+        // is placed (0x00694FC0) or its slot +0x14 answers. The game effect itself is kept, so its picture is
+        // made again once the object is active: inferred (the activation's 0x006978F0 is not read through).
+        if !o.active {
+            continue;
+        }
+        for e in &o.effects {
+            if let Some(row) = visual_of(e) {
+                wanted.push((object, e.id, row));
+            }
+        }
+    }
+    // The effects the shown area holds, applied at a location: each drawn at its place (`LocationAnchor`).
+    let mut places: HashMap<(u32, i32), ([f32; 3], f32)> = HashMap::new();
+    let area = world
+        .0
+        .get(paragon_script::controlled(&world.0))
+        .map_or(paragon_script::OBJECT_INVALID, |o| o.area);
+    if let Some(a) = world.0.get(area) {
+        for e in &a.effects {
+            if let (Some(row), Some(&at)) = (visual_of(e), e.vectors.first()) {
+                wanted.push((area, e.id, row));
+                places.insert((area, e.id), (at, e.vectors.get(1).map_or(0.0, |v| v[0])));
+            }
+        }
+    }
+    let now = world.0.now;
+    // A visual is made once for its effect (+0x74 kept, 0x007A00A0), so one that has played out is not made again; made
+    // again only once its object has come back or its figure is another.
+    made.retain(|key, owner| {
+        wanted.iter().any(|w| (w.0, w.1) == *key) && owner.is_none_or(|o| drawn.get(&key.0) == Some(&o))
+    });
+    let mut have: std::collections::HashSet<(u32, i32)> = made.keys().copied().collect();
+    for (entity, mut effect) in &mut playing {
+        let Some(key) = effect.key else { continue };
+        have.insert(key);
+        if !wanted.iter().any(|w| (w.0, w.1) == key) {
+            // Its holder deactivated: ended at once (slot +0x8C, above), its cessation not played.
+            if world.0.get(key.0).is_some_and(|o| !o.active) {
+                end(&mut commands, entity, &effect);
+            } else if !effect.stopping {
+                effect.removed = true;
+                stop(&mut commands, entity, &mut effect);
+            }
+        }
+    }
+    let instants: Vec<(u32, i64, Option<([f32; 3], f32)>)> = world
+        .0
+        .instant_visuals
+        .drain(..)
+        .filter_map(|(target, e)| {
+            let place = e
+                .vectors
+                .first()
+                .map(|&at| (at, e.vectors.get(1).map_or(0.0, |v| v[0])));
+            Some((target, i64::from(*e.ints.first()?), place))
+        })
+        .collect();
+    // A visual effect taken off before it was drawn (a conjure's of 0 s) is started all the same, with its key: not wanted
+    // next frame, it is stopped there and plays its cessation, as the engine's effect object does (issue #137).
+    let gone: Vec<(u32, i32, i64)> = std::mem::take(&mut world.0.applied_visuals)
+        .into_iter()
+        .filter(|&(object, id, _)| {
+            world.0.get(object).is_some_and(|o| o.active)
+                && !wanted.iter().any(|w| (w.0, w.1) == (object, id))
+                && !have.contains(&(object, id))
+        })
+        .map(|(object, id, row)| (object, id, i64::from(row)))
+        .collect();
+    let starts = wanted
+        .into_iter()
+        .filter(|w| !have.contains(&(w.0, w.1)))
+        .chain(gone)
+        .map(|(object, id, row)| (object, Some(id), row, places.get(&(object, id)).copied()))
+        .chain(
+            instants
+                .into_iter()
+                .map(|(object, row, place)| (object, None, row, place)),
+        );
+    for (object, id, row, place) in starts {
+        let at_location = object == area && place.is_some();
+        if !at_location && !drawn.contains_key(&object) {
+            continue;
+        }
+        // Only a creature has a size (slot 39; every other kind's is 0).
+        let appearance = world
+            .0
+            .get(object)
+            .filter(|o| o.kind == paragon_script::ObjectType::Creature)
+            .map_or(0, |o| o.appearance);
+        let size = if appearance > 0 {
+            library.space_of(&install.0, appearance)
+        } else {
+            0.0
+        };
+        let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
+            continue;
+        };
+        // A crust row applied at a location draws nothing (DAOLib EFFECTS.md, "A crust row at a location draws
+        // nothing", #225): the area's holder (0x0067C070) makes the area the owner with a crust target of 0, the maker
+        // (0x0079E8A0) finds no owner (GetObjectById casts an area to null, CCArea's slot 6 0x004137B0), so never asks
+        // its slot 0x10C for a target; the model load (0x007EA550) fails a CrustEffect row with no target
+        // (0x007EA853) and the effect is removed at once (0x0079D9F0). The cones' visible crust is their
+        // EffectConeCasting's on the caster ([`visual_of`]).
+        if at_location && asset.row.crust {
+            continue;
+        }
+        // Any other row the area holds is made at its location, an anchor of its own under the level's root, in world
+        // space (0x0079D410: under the area's scene, the location's position and orientation; no hook).
+        let anchor = at_location.then(|| {
+            let (at, facing) = place.unwrap_or_default();
+            commands
+                .spawn((
+                    Name::new(format!("vfx {row} at a location")),
+                    LocationAnchor,
+                    Transform::from_translation(Vec3::from_array(at))
+                        .with_rotation(Quat::from_rotation_z(facing.to_radians())),
+                    Visibility::default(),
+                    ChildOf(level_root),
+                ))
+                .id()
+        });
+        let Some(owner) = anchor.or_else(|| drawn.get(&object).copied()) else {
+            continue;
+        };
+        let owner_hooks: Vec<(u8, Entity)> = children
+            .iter_descendants(owner)
+            .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e)))
+            .collect();
+        // A crust row is made only on an owner with crust hooks (0x00579EB0 returns no object for
+        // one with no crust map): on any other, nothing draws. An item without one (the kite shield) keeps its
+        // remote material (the rim), which the manager lays on the item's own object (0x0079ECA0), and no particles.
+        let is_item = items.contains(&object);
+        if asset.row.crust && owner_hooks.is_empty() && !is_item {
+            continue;
+        }
+        let crust = asset.row.crust;
+        let mut effect = spawn_effect(
+            &mut commands,
+            &mut assets.meshes,
+            asset,
+            owner,
+            &owner_hooks,
+            level_root,
+            id.map(|id| (object, id)),
+            scale,
+        );
+        if crust && owner_hooks.is_empty() {
+            for sim in effect.emitters.drain(..) {
+                commands.entity(sim.mesh_entity).despawn();
+            }
+        } else if effect
+            .asset
+            .effect
+            .items
+            .iter()
+            .any(|i| i.emitter.as_ref().is_some_and(|e| e.attachment.is_some()))
+        {
+            effect.shapes = bind_shapes(&install.0, owner, is_item, &children, &physics);
+            debug!(
+                "vfx {row} on {object}: {} shapes bound (item {is_item})",
+                effect.shapes.len()
+            );
+        }
+        effect.anchor = anchor;
+        // FitDurationToVisual (0x0079FA70), from the effect's first age: an instant one is the host's alone, and a held
+        // visual effect's duration the script world's, written back once.
+        if id.is_none() {
+            effect.stop_after = fitted_duration(&effect.asset, 1, 0.0).map(|(_, seconds)| seconds);
+        } else if let Some(e) = world
+            .0
+            .get_mut(object)
+            .and_then(|o| o.effects.iter_mut().find(|e| Some(e.id) == id))
+            .filter(|e| e.kind == paragon_script::TYPE_VISUAL_EFFECT && !e.visual_fitted && !e.marks.contains(&5))
+        {
+            e.visual_fitted = true;
+            if let Some((kind, seconds)) = fitted_duration(&effect.asset, e.duration_type, e.duration) {
+                e.duration_type = kind;
+                e.duration = seconds;
+                e.ends = Some(now + f64::from(seconds));
+            }
+        }
+        made.insert((object, id.unwrap_or(0)), (!at_location).then_some(owner));
+        debug!("vfx {row} started on {object} (at a location: {at_location})");
+        commands.spawn((Name::new(format!("vfx {row} on {object}")), effect));
+    }
+}
+
+/// The scripts' EFFECT_TYPE_AOE: an area of effect.
+const EFFECT_TYPE_AOE: i32 = 5;
+
+/// The visual effects' row an effect draws: a visual effect's own (its int 0), or an area of effect's (its int 2, where
+/// EffectAreaOfEffect is given one): the area of effect's apply (0x007A0230) has 0x0079FC10 make that row's effect
+/// through its holder's slot 0x40 at the area's place (the location's vector 0, or its object's position), keeping
+/// its handle on the effect (+0x74). That it is stopped with the area of effect's removal (0x007A0520, not read) is
+/// inferred.
+///
+/// Any other held effect that carries a visual is drawn from its engine int 2 (`EFFECT_INTEGER_VFX`;
+/// `EffectData::visual_row`): the effects manager's apply (0x007A1920 -> 0x007A0E30) sends a type with no native
+/// handler to EffectsHolder::RaiseApplyEffect (0x0079FE90), which raises its APPLY_EFFECT and then calls 0x0079FC10, which
+/// reads that int (effect +0x54, `GetInteger(2)` at 0x0079FC44) and, above 0 on an effect still valid, makes that row on
+/// the holder (its slot +0x40), keeping the handle at +0x74. So the cones' EffectConeCasting (1030, its vfx the ability's
+/// VFX_Impact0) is drawn on the caster, its crust row at the caster's hooks (#225), and a DOT's fire on its target.
+fn visual_of(e: &paragon_script::EffectData) -> Option<i64> {
+    // An innate visual stopped by its holder's death draws nothing: the diff above plays its cessation, and its
+    // restart at revival starts it fresh (death's apply 0x007A12E0 / 0x007A0C50, its removal 0x007A1410; DAOLib
+    // EFFECTS.md 06c6d5b).
+    if e.visual_stopped {
+        return None;
+    }
+    match e.kind {
+        paragon_script::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
+        EFFECT_TYPE_AOE => e.ints.get(2).filter(|&&r| r > 0).map(|&r| i64::from(r)),
+        _ => None,
+    }
+    .or_else(|| e.visual_row().map(i64::from))
+}
+
+/// An effect's nodes spawned on its owner: the whole at the owner's root (its GOB: a crust row's
+/// is attached there too, 0x00543BD0), a crust row's hooks under the owner's hooks of their ids,
+/// taking their place (`NodeAttachDependency`, 0x0079D690); and each sprite emitter's drawing
+/// under the level's root. `scale` is the model's (its size's ratio, 0x007E9C40).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_effect(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    asset: Arc<EffectAsset>,
+    owner: Entity,
+    owner_hooks: &[(u8, Entity)],
+    level_root: Entity,
+    key: Option<(u32, i32)>,
+    scale: f32,
+) -> VisualEffect {
+    let asset_remote = asset.effect.remote_material;
+    let root = commands
+        .spawn((
+            Name::new(format!("vfx {}", asset.row.label)),
+            Transform::from_scale(Vec3::splat(scale)),
+            Visibility::default(),
+            ChildOf(owner),
+        ))
+        .id();
+    let mut nodes: Vec<Entity> = Vec::with_capacity(asset.effect.items.len());
+    let mut rest = Vec::with_capacity(asset.effect.items.len());
+    for item in &asset.effect.items {
+        let own = Transform {
+            translation: Vec3::from_array(item.translation),
+            rotation: Quat::from_array(item.rotation).normalize(),
+            scale: Vec3::splat(item.scale),
+        };
+        let hook = item
+            .crust_hook
+            .filter(|_| asset.row.crust)
+            // The first of its id, `inferred` (#378, #169): the exe pushes each hook onto a per-id vector without dedup
+            // (0x00563450) and Instantiate (0x005B3080) makes one copy of the subtree per hook of the id, so a humanoid's
+            // parts may give several copies; whether slot 0x34 is false for a crust node, and how each copy finds its
+            // hook, are unread. Paragon's parts each keep their own hooks, 3 to 5 of an id on a humanoid.
+            .and_then(|id| owner_hooks.iter().find(|h| h.0 == id).map(|h| h.1));
+        let (parent, transform) = match hook {
+            Some(hook) => (hook, Transform::from_scale(Vec3::splat(scale))),
+            None => (item.parent.and_then(|p| nodes.get(p).copied()).unwrap_or(root), own),
+        };
+        rest.push(transform);
+        nodes.push(
+            commands
+                .spawn((
+                    Name::new(item.name.clone()),
+                    transform,
+                    Visibility::default(),
+                    ChildOf(parent),
+                ))
+                .id(),
+        );
+    }
+    // Its meshes, each under its node, so the clips' transforms carry it.
+    for m in &asset.meshes {
+        commands.spawn((
+            Name::new(format!("mesh {}", asset.effect.items[m.item].name)),
+            Mesh3d(m.mesh.clone()),
+            MeshMaterial3d(m.material.clone()),
+            Transform::IDENTITY,
+            ChildOf(nodes[m.item]),
+        ));
+    }
+    // Its lights; on the enhanced path the level's (domain 0 or 2) as Bevy's lights too, which
+    // light everything, so the figures' twin is left to the vanilla path alone.
+    let lights = asset
+        .effect
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            let light = item.light.as_ref()?;
+            let enhanced = (light.affect_domain != 1).then(|| {
+                commands
+                    .spawn((
+                        Name::new(format!("light {}", item.name)),
+                        enhanced_light(Vec4::from_array(light.colour), light.radius),
+                        crate::render::render_path::PathLight,
+                        Transform::IDENTITY,
+                        ChildOf(nodes[i]),
+                    ))
+                    .id()
+            });
+            Some(LightSim {
+                item: i,
+                colour: Vec4::from_array(light.colour),
+                radius: light.radius,
+                domain: light.affect_domain,
+                tint: asset.tint.filter(|_| light.use_variation_tint).unwrap_or(Vec4::ONE),
+                enhanced,
+            })
+        })
+        .collect();
+    let emitters = asset
+        .effect
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| {
+            let emitter = item.emitter.as_ref()?;
+            let material = asset.materials.get(i)?.clone()?;
+            if skipped_emitter(&item.name) {
+                return None;
+            }
+            let mesh = meshes.add(empty_mesh());
+            let mut drawn = commands.spawn((
+                Name::new(format!("particles {}", item.name)),
+                Mesh3d(mesh.clone()),
+                Transform::IDENTITY,
+                Visibility::Hidden,
+                NoFrustumCulling,
+                ChildOf(level_root),
+            ));
+            match material {
+                VfxMaterial::Sprite(m) => drawn.insert(MeshMaterial3d(m)),
+                VfxMaterial::Distortion(m) => drawn.insert(MeshMaterial3d(m)),
+                // Its own entities draw it ([`draw_mesh_particles`]).
+                VfxMaterial::Mesh(..) => drawn.remove::<Mesh3d>(),
+            };
+            let mesh_entity = drawn.id();
+            let splat_mesh = asset.splat_materials.get(i).cloned().flatten().map(|material| {
+                let mesh = meshes.add(empty_mesh());
+                let entity = commands
+                    .spawn((
+                        Name::new(format!("splats {}", item.name)),
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(material),
+                        Transform::IDENTITY,
+                        Visibility::Hidden,
+                        NoFrustumCulling,
+                        ChildOf(level_root),
+                    ))
+                    .id();
+                (entity, mesh)
+            });
+            Some(EmitterSim {
+                item: i,
+                live: Live::of(emitter),
+                rest: Live::of(emitter),
+                particles: Vec::new(),
+                carry: 0.0,
+                armed: false,
+                previous: None,
+                ribbon: None,
+                fade: 1.0,
+                shapes: Vec::new(),
+                shares: Vec::new(),
+                chunky: Vec::new(),
+                splats: Vec::new(),
+                splat_mesh,
+                mesh_entity,
+                mesh,
+            })
+        })
+        .collect();
+    let mut effect = VisualEffect {
+        asset,
+        phase: 0,
+        time: 0.0,
+        weight: 0.0,
+        leaving: None,
+        bound: Vec::new(),
+        stop_after: None,
+        removed: false,
+        remote_attached: false,
+        remote_removed: false,
+        key,
+        held: false,
+        stopping: false,
+        nodes,
+        rest,
+        root,
+        owner,
+        scale,
+        opacity: 1.0,
+        cut_away: false,
+        lights,
+        emitters,
+        step: 0.0,
+        shapes: Vec::new(),
+        anchor: None,
+        remote: asset_remote,
+    };
+    effect.phase = next_phase(&effect, 0, false);
+    effect
+}
+
+/// PARAGON_VFX_SKIP="smoke,glow" leaves the emitters of those node names out, to see which of an effect's
+/// emitters a difference from the game comes from.
+fn skipped_emitter(name: &str) -> bool {
+    static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    SKIP.get_or_init(|| {
+        std::env::var("PARAGON_VFX_SKIP")
+            .map(|v| {
+                v.split(',')
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+    .iter()
+    .any(|s| s.eq_ignore_ascii_case(name))
+}
+
+fn empty_mesh() -> Mesh {
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32; 3]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; 4])
+        .with_inserted_attribute(ATTRIBUTE_VFX_FRAME, vec![[0.0f32; 2]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[0.0f32; 4]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; 4])
+        .with_inserted_indices(Indices::U32(vec![0, 1, 2, 2, 3, 0]))
+}

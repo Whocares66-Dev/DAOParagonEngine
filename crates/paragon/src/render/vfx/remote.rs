@@ -1,0 +1,193 @@
+//! An effect's remote material on the figure it is a crust of (the Spirit of Valor's ghost, the level-up flash): the
+//! top effect of each owner by priority lays its tint, falloff and alpha on the figure's character materials, and
+//! takes them off when it is gone (0x0079F7A0, 0x00546350, 0x00546490).
+
+use crate::render::vfx::asset::EffectAsset;
+use crate::render::vfx::playing::VisualEffect;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+
+/// An owner whose character materials carry an effect's remote material (`remote_materials`).
+#[derive(Component)]
+pub(crate) struct RemoteOn;
+
+/// One remote material on a figure, whichever the crust attaches and the top effect's choice laid last (0x0079F7A0), kept
+/// through its effect's cessation until something else is laid or the effect is gone. A crust effect's remote material
+/// on the figure it is a crust of (the Spirit of Valor's ghost, 3007): the engine
+/// lays it on every material of the target that takes it, in the creature's own pass (0x00546350, 0x004F8F50; lib-agent-2's
+/// ghost-remote note, 2026-10-20), and takes it off when the effect is gone (0x00546490). Here its two vectors are
+/// set on the figure's character materials while the effect plays, and put back to none after: on each mesh, the one
+/// bound, its render path's own (which a mesh lit by an effect's light, `light_meshes`, gets back when the light goes)
+/// and, for a mesh the camera has faded, the one it had before the fade (#237: the level-up flash's light gave the
+/// hero's meshes copies for its 5 s, and the reset reached only those, so the materials they got back stayed red).
+pub(crate) fn remote_materials(
+    mut commands: Commands,
+    mut laid: Local<HashMap<Entity, Entity>>,
+    mut effects: Query<(Entity, &mut VisualEffect)>,
+    children: Query<&Children>,
+    handles: Query<&MeshMaterial3d<crate::render::material::DaoCharacter>>,
+    paths: Query<&crate::render::render_path::PathMaterials>,
+    faded: Query<&crate::render::material_fade::CameraFaded>,
+    marked: Query<Entity, With<RemoteOn>>,
+    mut materials: ResMut<Assets<crate::render::material::DaoCharacter>>,
+) {
+    // The holder's effects in its list's order (ids rise as they are applied).
+    let mut list: Vec<Candidate> = effects
+        .iter()
+        .map(|(entity, e)| Candidate {
+            entity,
+            owner: e.owner,
+            id: e.key.map_or(i32::MAX, |k| k.1),
+            held: e.key.is_some() && !e.removed,
+            priority: e.asset.priority,
+            lays: crust_attached(&e.asset) && e.remote.is_some(),
+        })
+        .collect();
+    list.sort_by_key(|c| c.id);
+    // An effect gone takes its material off, if it is the one laid (0x00546490); nothing is chosen then.
+    laid.retain(|_, effect| effects.contains(*effect));
+    for c in &list {
+        let Ok((_, mut e)) = effects.get_mut(c.entity) else {
+            continue;
+        };
+        // The crust attach lays its material (0x0054D860's dependency, slot 7: 0x00568C90); then the apply's selection
+        // (0x007A00A0: flag set) lays another's only where its Priority is strictly above this one's.
+        if !e.remote_attached {
+            e.remote_attached = true;
+            if c.lays {
+                laid.insert(c.owner, c.entity);
+            }
+            if e.key.is_some() {
+                top_effect(&list, c.owner, c.priority, &mut laid);
+            }
+        }
+        // Its removal's selection (0x007A0150: flag clear) chooses among the others from a baseline of 0.
+        if e.removed && !e.remote_removed {
+            e.remote_removed = true;
+            top_effect(&list, c.owner, 0, &mut laid);
+        }
+    }
+    let mut wanted: HashMap<Entity, [Vec4; 2]> = HashMap::new();
+    for (&owner, &effect) in laid.iter() {
+        let Some(r) = effects.get(effect).ok().and_then(|(_, e)| e.remote) else {
+            continue;
+        };
+        // The effect's own colour (RM.owner + 0x2D4) is taken as white, its default.
+        wanted.insert(
+            owner,
+            [
+                Vec4::new(r.tint[0], r.tint[1], r.tint[2], 1.0),
+                Vec4::new(r.alpha, r.falloff, if r.invert { 1.0 } else { 0.0 }, 1.0),
+            ],
+        );
+    }
+    let none = [Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)];
+    let mut set = |owner: Entity, rmp: [Vec4; 2]| {
+        for e in std::iter::once(owner).chain(children.iter_descendants(owner)) {
+            let bound = handles.get(e).ok().map(|h| &h.0);
+            let path = paths.get(e).ok().and_then(|p| match &p.vanilla {
+                crate::render::render_path::Vanilla::Character(h) => Some(h),
+                _ => None,
+            });
+            let before = faded.get(e).ok().and_then(|f| f.original_character());
+            for handle in bound.into_iter().chain(path).chain(before) {
+                if materials.get(handle).is_some_and(|m| m.params.rmp != rmp)
+                    && let Some(mut m) = materials.get_mut(handle)
+                {
+                    m.params.rmp = rmp;
+                }
+            }
+        }
+    };
+    for (&owner, &rmp) in &wanted {
+        set(owner, rmp);
+        commands.entity(owner).try_insert(RemoteOn);
+    }
+    for owner in &marked {
+        if !wanted.contains_key(&owner) {
+            set(owner, none);
+            commands.entity(owner).try_remove::<RemoteOn>();
+        }
+    }
+}
+
+/// An effect as the top effect's choice sees it.
+#[derive(Clone, Copy)]
+struct Candidate {
+    entity: Entity,
+    owner: Entity,
+    id: i32,
+    /// On its holder's list with its visual.
+    held: bool,
+    priority: i32,
+    /// Crust-attached with a remote material: the only kind 0x0079ECA0 and slot 79 (0x00549970) lay.
+    lays: bool,
+}
+
+/// Whether an effect's attach is a crust's (0x0079D690: the row's CrustEffect and a crust map in its model; effect +0x440).
+fn crust_attached(asset: &EffectAsset) -> bool {
+    asset.row.crust && asset.effect.items.iter().any(|i| i.crust_hook.is_some())
+}
+
+/// `SelectTopEffectVisual` (0x0079F7A0): of the holder's effects, the highest Priority strictly above `baseline`, the
+/// first of equals (`jle` 0x0079F8BD); it lays its material if it has one.
+fn top_effect(list: &[Candidate], owner: Entity, baseline: i32, laid: &mut HashMap<Entity, Entity>) {
+    let mut top: Option<&Candidate> = None;
+    let mut best = baseline;
+    for c in list.iter().filter(|c| c.owner == owner && c.held) {
+        if c.priority > best {
+            best = c.priority;
+            top = Some(c);
+        }
+    }
+    if let Some(c) = top.filter(|c| c.lays) {
+        laid.insert(owner, c.entity);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The top effect: strictly above the baseline, the first of equals; a winner with no material lays nothing.
+    #[test]
+    fn the_top_effect_is_the_first_of_the_highest() {
+        let mut world = World::new();
+        let (owner, a, b, c, d) = (
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+            world.spawn_empty().id(),
+        );
+        let candidate = |entity, priority, lays| Candidate {
+            entity,
+            owner,
+            id: 0,
+            held: true,
+            priority,
+            lays,
+        };
+        let list = [candidate(a, 500, true), candidate(b, 500, true), candidate(c, 0, true)];
+        let mut laid = HashMap::new();
+        top_effect(&list, owner, 0, &mut laid);
+        assert_eq!(laid.get(&owner), Some(&a));
+        // Applied with its own Priority as the baseline, an equal does not replace the one laid.
+        laid.insert(owner, b);
+        top_effect(&list, owner, 500, &mut laid);
+        assert_eq!(laid.get(&owner), Some(&b));
+        // A Priority of 0 never wins from the baseline of 0.
+        let mut alone = HashMap::new();
+        top_effect(&[candidate(c, 0, true)], owner, 0, &mut alone);
+        assert!(alone.is_empty());
+        // The highest lays nothing without a material, and the one laid stays.
+        laid.insert(owner, a);
+        top_effect(
+            &[candidate(a, 100, true), candidate(d, 900, false)],
+            owner,
+            0,
+            &mut laid,
+        );
+        assert_eq!(laid.get(&owner), Some(&a));
+    }
+}

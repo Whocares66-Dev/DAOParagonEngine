@@ -14,7 +14,7 @@ pub(crate) struct CameraFaded {
 
 impl CameraFaded {
     /// The character material the mesh had before the fade, which it gets back after: what an effect's remote
-    /// material must reach as well as the copy bound meanwhile (vfx.rs `remote_materials`).
+    /// material must reach as well as the copy bound meanwhile (render/vfx/remote.rs `remote_materials`).
     pub(crate) fn original_character(&self) -> Option<&Handle<DaoCharacter>> {
         match &self.original.vanilla {
             Vanilla::Character(h) => Some(h),

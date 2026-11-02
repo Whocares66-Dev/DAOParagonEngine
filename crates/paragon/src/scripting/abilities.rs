@@ -1332,7 +1332,7 @@ pub(super) fn use_abilities(
     >,
     (children, hooks, names, globals, roots): (
         Query<&Children>,
-        Query<&crate::render::vfx::CrustHook>,
+        Query<&crate::creature::model_parts::CrustHook>,
         Query<&Name>,
         Query<&GlobalTransform>,
         Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
@@ -1371,7 +1371,7 @@ pub(super) fn use_abilities(
             abilities.say(line);
             if drawn_as_model {
                 // It stays where it stopped and is removed as CProjectile's states 3 and 4 do
-                // (vfx.rs's Landed): prj_base's ImpactTimeout and AlphaFade.
+                // (render/vfx/projectile.rs's Landed): prj_base's ImpactTimeout and AlphaFade.
                 commands
                     .entity(entity)
                     .remove::<Projectile>()

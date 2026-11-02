@@ -1,0 +1,620 @@
+//! The emitters of the effects (`ObjectNodeEmitterSprite`, 0x00552CF0): an emitter as it runs, its particles and live
+//! values, and the system that runs them all each frame (`simulate_emitters`); below it, the steps, births and quads of
+//! the particles, and the splats and mesh particles they leave.
+
+pub(crate) mod birth;
+pub(crate) mod fill;
+pub(crate) mod mesh_particles;
+pub(crate) mod splats;
+pub(crate) mod step;
+
+use crate::render::material::DaoVfxMesh;
+use crate::render::render_path::PathCamera;
+use crate::render::vfx::asset::tag;
+use crate::render::vfx::emitter::fill::{Eye, QuadBudget, fill};
+use crate::render::vfx::emitter::mesh_particles::draw_mesh_particles;
+use crate::render::vfx::emitter::splats::{SplatRecord, draw_splats};
+use crate::render::vfx::emitter::step::step_emitter;
+use crate::render::vfx::materials::VfxMaterial;
+use crate::render::vfx::playing::{MOST_STEP, VisualEffect};
+use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::world::level::LevelRoot;
+use bevy::math::Affine3A;
+use bevy::prelude::*;
+use daolib_sys::Emitter;
+
+/// A bound shape in the level's space this frame: what PhysX's world getters give the sampler.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorldShape {
+    kind: daolib_sys::ShapeKind,
+    /// A capsule's segment ends, a sphere's or box's centre in `a`.
+    a: Vec3,
+    b: Vec3,
+    radius: f32,
+    half: Vec3,
+    volume: f32,
+}
+
+/// A presimulation's step (0x00AF8A3C).
+const PRESIMULATE_STEP: f32 = 0.0666;
+
+/// MSVC's `rand` (`s = s * 0x343FD + 0x269EC3; r = (s >> 16) & 0x7FFF`), which every emitter
+/// shares, never seeded (0x0053DF30): the distributions match the game's, not the sequence.
+#[derive(Resource)]
+pub(crate) struct Lcg(u32);
+
+impl Default for Lcg {
+    fn default() -> Self {
+        Self(1)
+    }
+}
+
+impl Lcg {
+    fn next(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
+        ((self.0 >> 16) & 0x7FFF) as f32
+    }
+
+    /// In [0, 1).
+    fn unit(&mut self) -> f32 {
+        self.next() / 32768.0
+    }
+
+    /// In [-1, 1].
+    fn signed(&mut self) -> f32 {
+        self.next() / 32767.0 * 2.0 - 1.0
+    }
+
+    /// In [0, 1], as the spawn volumes and the ribbon draw it (rand / 32767).
+    fn u(&mut self) -> f32 {
+        self.next() / 32767.0
+    }
+
+    /// The draw itself, 0 to 32767, for a choice by `%`.
+    fn raw(&mut self) -> u32 {
+        self.next() as u32
+    }
+}
+
+/// An emitter's live values: the blueprint's, as the clips' channels set them (a key replaces
+/// the value: the wisp's duration keys its model's own). Angles in radians.
+#[derive(Clone, Debug)]
+pub(crate) struct Live {
+    birth_rate: f32,
+    birth_rate_range: f32,
+    life: f32,
+    life_range: f32,
+    scale_range: f32,
+    speed: f32,
+    speed_range: f32,
+    acceleration: f32,
+    gravity: f32,
+    spin: f32,
+    spin_range: f32,
+    spin_acceleration: f32,
+    spawn_spread: Vec2,
+    movement_spread: Vec2,
+    movement_delay: f32,
+    pub(crate) colour: Vec4,
+    scale_x: f32,
+    scale_y: f32,
+    world_acceleration: Vec3,
+    /// The splat's colour multiplier (+0x260; that clip tag 37 drives it is inferred).
+    splat_colour: Vec4,
+    /// TargetAttraction and TargetRadius (live +0x390, +0x394; clip tags 22 and 23).
+    attraction: f32,
+    radius: f32,
+}
+
+impl Live {
+    /// The maker's copy (0x00560A0E): the physics maker (0x00560E10) copies no acceleration or rotational acceleration
+    /// and forces the movement spread to 0 (0x00560F33-0x00560F39).
+    pub(crate) fn of(e: &Emitter) -> Self {
+        let mut live = Self::blueprint(e);
+        if e.is_physics_emitter {
+            live.acceleration = 0.0;
+            live.spin_acceleration = 0.0;
+            live.movement_spread = Vec2::ZERO;
+        }
+        live
+    }
+
+    fn blueprint(e: &Emitter) -> Self {
+        Self {
+            birth_rate: e.birth_rate,
+            birth_rate_range: e.birth_rate_range,
+            life: e.life,
+            life_range: e.life_range,
+            scale_range: e.scale_range,
+            speed: e.initial_speed,
+            speed_range: e.initial_speed_range,
+            acceleration: e.acceleration,
+            gravity: e.gravity_multiplier,
+            spin: e.initial_rotation_speed,
+            spin_range: e.initial_rotation_speed_range,
+            spin_acceleration: e.rotational_acceleration,
+            // The spreads are degrees in the file, made radians (0x00592C60).
+            spawn_spread: Vec2::new(e.spawn_spread_x, e.spawn_spread_y) * std::f32::consts::PI / 180.0,
+            movement_spread: Vec2::new(e.movement_spread_x, e.movement_spread_y) * std::f32::consts::PI / 180.0,
+            movement_delay: e.inv_movement_spread_update_delay,
+            colour: Vec4::from_array(e.age_map_colour_multiplier),
+            scale_x: e.age_map_scale_x_multiplier,
+            scale_y: e.age_map_scale_y_multiplier,
+            world_acceleration: Vec3::from_array(e.world_axis_acceleration),
+            splat_colour: e
+                .splat
+                .as_ref()
+                .map_or(Vec4::ONE, |s| Vec4::from_array(s.colour_multiplier)),
+            attraction: e.target_attraction,
+            radius: e.target_radius,
+        }
+    }
+
+    /// What `set` writes, as a key gives it: a channel's rest for the clips that do not key it.
+    pub(crate) fn value(&self, parameter: u32) -> [f32; 4] {
+        let radians = 180.0 / std::f32::consts::PI;
+        let one = |x: f32| [x, 0.0, 0.0, 0.0];
+        match parameter {
+            tag::LIFE => one(self.life),
+            tag::LIFE_RANGE => one(self.life_range),
+            tag::BIRTH_RATE => one(self.birth_rate),
+            tag::BIRTH_RATE_RANGE => one(self.birth_rate_range),
+            tag::INITIAL_SPEED => one(self.speed),
+            tag::INITIAL_SPEED_RANGE => one(self.speed_range),
+            tag::ACCELERATION => one(self.acceleration),
+            tag::GRAVITY => one(self.gravity),
+            tag::ROTATION_SPEED => one(self.spin),
+            tag::ROTATION_SPEED_RANGE => one(self.spin_range),
+            tag::SPAWN_SPREAD_X => one(self.spawn_spread.x * radians),
+            tag::SPAWN_SPREAD_Y => one(self.spawn_spread.y * radians),
+            tag::MOVEMENT_SPREAD_X => one(self.movement_spread.x * radians),
+            tag::MOVEMENT_SPREAD_Y => one(self.movement_spread.y * radians),
+            tag::MOVEMENT_DELAY => one(self.movement_delay),
+            tag::SCALE_RANGE => one(self.scale_range),
+            tag::COLOUR_MULTIPLIER => self.colour.to_array(),
+            tag::SPLAT_COLOUR_MULTIPLIER => self.splat_colour.to_array(),
+            tag::SCALE_X_MULTIPLIER => one(self.scale_x),
+            tag::SCALE_Y_MULTIPLIER => one(self.scale_y),
+            tag::ROTATIONAL_ACCELERATION => one(self.spin_acceleration),
+            tag::WORLD_AXIS_ACCELERATION => self.world_acceleration.extend(0.0).to_array(),
+            tag::TARGET_ATTRACTION => one(self.attraction),
+            tag::TARGET_RADIUS => one(self.radius),
+            _ => [0.0; 4],
+        }
+    }
+
+    pub(crate) fn set(&mut self, parameter: u32, v: [f32; 4]) {
+        let degrees = std::f32::consts::PI / 180.0;
+        match parameter {
+            tag::LIFE => self.life = v[0],
+            tag::LIFE_RANGE => self.life_range = v[0],
+            tag::BIRTH_RATE => self.birth_rate = v[0],
+            tag::BIRTH_RATE_RANGE => self.birth_rate_range = v[0],
+            tag::INITIAL_SPEED => self.speed = v[0],
+            tag::INITIAL_SPEED_RANGE => self.speed_range = v[0],
+            tag::ACCELERATION => self.acceleration = v[0],
+            tag::GRAVITY => self.gravity = v[0],
+            tag::ROTATION_SPEED => self.spin = v[0],
+            tag::ROTATION_SPEED_RANGE => self.spin_range = v[0],
+            tag::SPAWN_SPREAD_X => self.spawn_spread.x = v[0] * degrees,
+            tag::SPAWN_SPREAD_Y => self.spawn_spread.y = v[0] * degrees,
+            tag::MOVEMENT_SPREAD_X => self.movement_spread.x = v[0] * degrees,
+            tag::MOVEMENT_SPREAD_Y => self.movement_spread.y = v[0] * degrees,
+            tag::MOVEMENT_DELAY => self.movement_delay = v[0],
+            tag::SCALE_RANGE => self.scale_range = v[0],
+            tag::COLOUR_MULTIPLIER => self.colour = Vec4::from_array(v),
+            tag::SPLAT_COLOUR_MULTIPLIER => self.splat_colour = Vec4::from_array(v),
+            tag::SCALE_X_MULTIPLIER => self.scale_x = v[0],
+            tag::SCALE_Y_MULTIPLIER => self.scale_y = v[0],
+            tag::ROTATIONAL_ACCELERATION => self.spin_acceleration = v[0],
+            tag::WORLD_AXIS_ACCELERATION => self.world_acceleration = Vec3::new(v[0], v[1], v[2]),
+            tag::TARGET_ATTRACTION => self.attraction = v[0],
+            tag::TARGET_RADIUS => self.radius = v[0],
+            _ => {}
+        }
+    }
+}
+
+/// A particle (0x80 bytes in the engine): in the level's space.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Particle {
+    position: Vec3,
+    velocity: Vec3,
+    /// A physics particle's body velocity: the exe reads only the body's position back (0x00554220), so `velocity`
+    /// keeps its birth value, which the facing modes read.
+    body: Vec3,
+    age: f32,
+    /// 1 / its life; -1 for one that never ages out.
+    inv_life: f32,
+    size: f32,
+    /// Revolutions a second.
+    spin: f32,
+    angle: f32,
+    frame: f32,
+    /// Its axes where its facing fixes them at birth (BillboardToEmitterZ).
+    axes: (Vec3, Vec3),
+}
+
+/// An emitter as it runs: its particles, its live values, its place last step and now.
+pub(crate) struct EmitterSim {
+    pub(crate) item: usize,
+    pub(crate) live: Live,
+    /// Its live values at rest: what a channel falls back to with no clip keying it.
+    pub(crate) rest: Live,
+    pub(crate) particles: Vec<Particle>,
+    /// The spawn count's carry (0x0053EC80).
+    pub(crate) carry: f32,
+    /// A burst's arming by an event (+0x410).
+    pub(crate) armed: bool,
+    /// Its world place and turn, and its inheritance frame's, the step before.
+    pub(crate) previous: Option<(Affine3A, Affine3A)>,
+    /// A ribbon's own state, made at its first step.
+    pub(crate) ribbon: Option<Ribbon>,
+    /// Its distance fade (+0x4F4), 1 at first: a second from shown to gone.
+    pub(crate) fade: f32,
+    /// The shapes its particles are born on, in the level's space this frame, and each one's carry of the births
+    /// not yet whole (0x005420F0's per-record accumulator).
+    pub(crate) shapes: Vec<WorldShape>,
+    pub(crate) shares: Vec<f32>,
+    /// A mesh emitter's particles as drawn, one entity each with a material of its own for its colour.
+    pub(crate) chunky: Vec<(Entity, Handle<DaoVfxMesh>)>,
+    /// Its splats, at most [`MOST_SPLATS`], and the entity drawing them.
+    pub(crate) splats: Vec<SplatRecord>,
+    pub(crate) splat_mesh: Option<(Entity, Handle<Mesh>)>,
+    /// The entity drawing its quads, under the level's root.
+    pub(crate) mesh_entity: Entity,
+    pub(crate) mesh: Handle<Mesh>,
+}
+
+#[cfg(test)]
+impl EmitterSim {
+    /// An emitter's sim with nothing born from it yet, as the tests begin: no particles, not armed.
+    fn bare(emitter: &Emitter) -> Self {
+        Self {
+            item: 0,
+            live: Live::of(emitter),
+            rest: Live::of(emitter),
+            chunky: Vec::new(),
+            splats: Vec::new(),
+            splat_mesh: None,
+            particles: Vec::new(),
+            carry: 0.0,
+            armed: false,
+            previous: None,
+            ribbon: None,
+            fade: 1.0,
+            shapes: Vec::new(),
+            shares: Vec::new(),
+            mesh_entity: Entity::PLACEHOLDER,
+            mesh: Handle::default(),
+        }
+    }
+}
+
+/// The distance an emitter fades out past, by its MMHNodeEmitLod, at the game's highest detail
+/// (GraphicsDetailLevel 3, 0x00458EB0): 1000, 80 and 30 m.
+const LOD_DISTANCES: [f32; 3] = [1000.0, 80.0, 30.0];
+
+/// What an emitter's drawing writes.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct EmitterDraw<'w> {
+    budget: ResMut<'w, QuadBudget>,
+    mesh_materials: ResMut<'w, Assets<DaoVfxMesh>>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+}
+
+/// Each emitter's step and its quads, after the frame's transforms are propagated: particles in
+/// the level's space, the emitter's place read from its node.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn simulate_emitters(
+    mut commands: Commands,
+    mut effects: Query<&mut VisualEffect>,
+    globals: Query<&GlobalTransform>,
+    parents: Query<&ChildOf>,
+    roots: Query<(Entity, &GlobalTransform), With<LevelRoot>>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    mut draw: EmitterDraw,
+    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    mut visibility: Query<&mut Visibility>,
+    mut random: ResMut<Lcg>,
+    real: Res<Time<Real>>,
+    cutoff: Res<crate::camera::cutoff::SceneCutoff>,
+    cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
+    world: Res<ScriptWorld>,
+    objects: Query<&ScriptObject>,
+) {
+    let (Ok((root_entity, root)), Ok(camera)) = (roots.single(), cameras.single()) else {
+        return;
+    };
+    let EmitterDraw {
+        budget,
+        mesh_materials,
+        meshes,
+    } = &mut draw;
+    budget.next_frame();
+    let ground = ground.as_deref();
+    // The party's effects stop their births in a cut, but for the cut's own actors (SuspendForCutscene 0x0067C980: slot
+    // 0x134 with 0 and +0x23D = 0 for party members, 1 for the rest; then 1 for each of the cut's bound objects,
+    // 0x007E3FD9-0x007E4037), and go on when it is let go (ResumeAfterCutscene 0x0067CAD0): the emit bit, tested before
+    // the spawn count (0x005530DC; DAOLib EFFECTS.md, "The emit bit"). What is alive goes on ageing.
+    let silent = cutscenes
+        .playing
+        .as_ref()
+        .map(|p| silenced_in_cut(paragon_script::party_members(&world.0), &p.bound_objects()))
+        .unwrap_or_default();
+    let real_step = real.delta_secs();
+    let to_level = root.affine().inverse();
+    let eye_affine = to_level * camera.affine();
+    let eye = Eye {
+        at: eye_affine.translation.into(),
+        forward: eye_affine.transform_vector3(Vec3::NEG_Z).normalize_or_zero(),
+        up: eye_affine.transform_vector3(Vec3::Y).normalize_or_zero(),
+        right: eye_affine.transform_vector3(Vec3::X).normalize_or_zero(),
+    };
+    for mut effect in &mut effects {
+        let effect = &mut *effect;
+        let step = effect.step;
+        let asset = effect.asset.clone();
+        let holder = effect
+            .key
+            .map(|(holder, _)| holder)
+            .or_else(|| objects.get(effect.owner).ok().map(|o| o.0));
+        let emit = !holder.is_some_and(|h| silent.contains(&h));
+        // The bound shapes where the owner's nodes are now (the sampler reads PhysX's world getters).
+        let world_shapes: Vec<WorldShape> = effect
+            .shapes
+            .iter()
+            .filter_map(|b| {
+                let at = to_level * globals.get(b.node).ok()?.affine() * b.local;
+                let s = &b.shape;
+                Some(match s.kind {
+                    daolib_sys::ShapeKind::Capsule => WorldShape {
+                        kind: s.kind,
+                        a: at.transform_point3(Vec3::new(0.0, -s.height * 0.5, 0.0)),
+                        b: at.transform_point3(Vec3::new(0.0, s.height * 0.5, 0.0)),
+                        radius: s.radius * at.matrix3.y_axis.length(),
+                        half: Vec3::ZERO,
+                        volume: s.volume,
+                    },
+                    _ => WorldShape {
+                        kind: s.kind,
+                        a: Vec3::from(at.translation),
+                        b: Vec3::from(at.translation),
+                        radius: s.radius * at.matrix3.y_axis.length(),
+                        half: Vec3::from_array(s.dimensions),
+                        volume: s.volume,
+                    },
+                })
+            })
+            .collect();
+        for sim in &mut effect.emitters {
+            let item = &asset.effect.items[sim.item];
+            let Some(emitter) = item.emitter.as_ref() else { continue };
+            // Type 4 is the shapes of the skeleton parent of the node the owner is attached to (0x00548A70: the owner's
+            // first ObjectAttachDependency's node's parent's physics actor; lib-agent-2's emat4 note): a creature's crust
+            // has no such attach, so nothing binds and the emitters emit at their nodes, which is every type-4 model
+            // (fire_crust, ice_imp, stealth, sylvan_fire, ashwraith, all crusts); a weapon in a gloved hand's wrist capsule
+            // is not ported. Type 1 is the owner's own shapes.
+            if emitter.attachment.is_some_and(|a| a.kind != 4) && emitter.spawn_volume.is_none() {
+                sim.shapes.clone_from(&world_shapes);
+                sim.shares.resize(sim.shapes.len(), 0.0);
+            }
+            let Some(&node) = effect.nodes.get(sim.item) else {
+                continue;
+            };
+            let Ok(global) = globals.get(node) else { continue };
+            let now = to_level * global.affine();
+            // The inheritance frame: 1 the emitter, 2 its parent, 3 the model's root.
+            let frame_entity = match emitter.particle_inheritance {
+                2 => parents.get(node).map_or(node, ChildOf::parent),
+                3 => effect.root,
+                _ => node,
+            };
+            let frame = globals.get(frame_entity).map_or(now, |g| to_level * g.affine());
+            // The emitter's target (blueprint slot 6, 0x00560370; written each update, 0x00542440): the world place of
+            // the first `emtg` node of its own effect named exactly so, else the world's origin; none without a name.
+            let target = (!emitter.target_name.is_empty()).then(|| {
+                asset
+                    .effect
+                    .items
+                    .iter()
+                    .position(|i| i.kind == "emtg" && i.name == emitter.target_name)
+                    .and_then(|i| effect.nodes.get(i))
+                    .and_then(|&n| globals.get(n).ok())
+                    .map_or(Vec3::ZERO, |g| Vec3::from((to_level * g.affine()).translation))
+            });
+            // A mesh emitter has no visibility, emit-bit or opacity gate on its update, so it ages and spawns culled or faded
+            // (0x00583F80), and its presimulation has no minimum step.
+            let chunky = matches!(asset.materials.get(sim.item), Some(Some(VfxMaterial::Mesh(..))));
+            if sim.previous.is_none()
+                && asset.effect.presimulate_time > 0.0
+                && (chunky || !emitter.update_only_when_visible)
+            {
+                // The presimulation, as the effect is added to the scene (0x00548320): its
+                // emitters run max(1, trunc(T / 0.0666)) steps of 0.0666 s where they are,
+                // with the blueprint's values, emitting, no clip and no vertices; an emitter
+                // updated only when seen is not run (not yet seen then).
+                let whole = (asset.effect.presimulate_time / PRESIMULATE_STEP) as u32;
+                let steps = if chunky { whole } else { whole.max(1) };
+                for _ in 0..steps {
+                    step_emitter(
+                        sim,
+                        emitter,
+                        PRESIMULATE_STEP,
+                        now,
+                        now,
+                        frame,
+                        frame,
+                        target,
+                        true,
+                        ground,
+                        effect.scale,
+                        &mut random,
+                    );
+                }
+            }
+            let (previous, previous_frame) = sim.previous.unwrap_or((now, frame));
+            step_emitter(
+                sim,
+                emitter,
+                step,
+                previous,
+                now,
+                previous_frame,
+                frame,
+                target,
+                emit || chunky,
+                ground,
+                effect.scale,
+                &mut random,
+            );
+            sim.previous = Some((now, frame));
+            let at = Vec3::from(now.translation);
+            // The distance fade (0x00467380): toward 1 within its LOD's distance of the eye, toward
+            // 0 past it, at most 0.1 a frame (a second whole); at 0 it is hidden.
+            let reach = LOD_DISTANCES[(emitter.lod as usize).min(2)];
+            let toward = if at.distance_squared(eye.at) < reach * reach {
+                1.0
+            } else {
+                -1.0
+            };
+            sim.fade = (sim.fade + toward * real_step.min(MOST_STEP)).clamp(0.0, 1.0);
+            // The cutoff's walk (0x004670C0) sets the emitter nodes' opacity (+0x4E0) to the area's cutoff for an owner with
+            // Object flag bit 8; at 0 they are drawn at 0 (DAOLib dev/CAMERA.md, "The cutoff").
+            let cut = if effect.cut_away { cutoff.0 } else { 1.0 };
+            let opacity = effect.opacity * sim.fade * cut;
+            draw_splats(sim, emitter, &mut *meshes, &mut visibility);
+            let material = asset.materials.get(sim.item).and_then(Option::as_ref);
+            if let Some(VfxMaterial::Mesh(chunks, base)) = material {
+                draw_mesh_particles(
+                    &mut commands,
+                    sim,
+                    emitter,
+                    chunks,
+                    base,
+                    // The emitter's opacity alone (+0x4E0; no LOD fade, 0x00583807).
+                    effect.opacity * cut,
+                    asset.tint.filter(|_| emitter.use_variation_tint),
+                    root_entity,
+                    mesh_materials,
+                );
+                continue;
+            }
+            // A material whose vertices take tangents (a vertex stream of kind 6, D3DDECLUSAGE_TANGENT: 0x00553D4D): the
+            // distortion's, DistortionVFX.vsh, the only such family of the emitters drawn.
+            let tangents = matches!(material, Some(VfxMaterial::Distortion(_)));
+            // A cleared emit bit skips the fill, so nothing of the emitter draws (0x00553C69, render's filled byte 0x0055012A).
+            let shown = emit
+                && sim.fade > 0.0
+                && cut > 0.0
+                && fill(sim, emitter, &eye, at, effect.scale, opacity, tangents, budget, meshes);
+            if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
+                let want = if shown {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                };
+                if *v != want {
+                    *v = want;
+                }
+            }
+        }
+    }
+}
+
+/// The party members whose effects a cut stops: those it has not bound.
+fn silenced_in_cut(party: impl IntoIterator<Item = u32>, bound: &[u32]) -> Vec<u32> {
+    party.into_iter().filter(|m| !bound.contains(m)).collect()
+}
+
+/// A ribbon's own state (`ObjectNodeEmitterSpriteLinked`, 0x00586090): its frame, one for the
+/// whole ribbon (+0x52C), and its UV counter (+0x528, -1 at first).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Ribbon {
+    frame: f32,
+    uv_count: i64,
+}
+
+/// Whether an emitter is a ribbon: linked, and no mesh particles (the instance maker 0x005609E0
+/// takes a mesh emitter over the link).
+pub(crate) fn is_ribbon(emitter: &Emitter) -> bool {
+    emitter.link_particles_together && emitter.mesh_particle_model.is_empty()
+}
+
+/// A particle's place in its life, for its age map.
+pub(crate) fn life_share(p: &Particle) -> f32 {
+    // `GetPercentLifeElapsed` (0x0053F380): 1 for an age below 0, 0 for one that never ages out.
+    if p.age < 0.0 {
+        1.0
+    } else if p.inv_life < 0.0 {
+        0.0
+    } else {
+        (p.age * p.inv_life).min(1.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_silences_the_party_but_its_own_actors_and_a_silent_emitter_keeps_its_burst() {
+        assert_eq!(silenced_in_cut([1, 2, 3], &[2, 9]), vec![1, 3]);
+        let emitter = Emitter {
+            kind: 1,
+            life: 1.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            None,
+            false,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        assert!(sim.armed);
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            None,
+            true,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        assert!(!sim.armed);
+    }
+
+    /// A physics emitter has no blueprint acceleration or movement spread (0x00560E10).
+    #[test]
+    fn a_physics_emitter_ignores_acceleration() {
+        let emitter = Emitter {
+            acceleration: 5.0,
+            rotational_acceleration: 5.0,
+            movement_spread_x: 30.0,
+            gravity_multiplier: 2.0,
+            is_physics_emitter: true,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        assert_eq!(live.acceleration, 0.0);
+        assert_eq!(live.spin_acceleration, 0.0);
+        assert_eq!(live.movement_spread, Vec2::ZERO);
+        assert_eq!(live.gravity, 2.0);
+    }
+}

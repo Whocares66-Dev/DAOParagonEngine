@@ -1,0 +1,422 @@
+//! A particle's birth (0x00552AF0, 0x0057C520, a ribbon's joint 0x00584A90, through 0x0053F980): where it is born, on the
+//! emitter's move, in a spawn volume or on the owner's shapes, and the direction and speed it leaves with.
+
+use crate::render::vfx::emitter::{Lcg, Live, Particle, WorldShape};
+use bevy::math::Affine3A;
+use bevy::prelude::*;
+use daolib_sys::Emitter;
+
+/// A point on or in an owner's shape and its normal, as the attachment's sampler draws it (SampleSurface
+/// 0x0081D190, SampleInside 0x0081CE60; lib-agent-2's emat2 note). The direction is any unit vector (the engine's
+/// 162-vertex table stands for a uniform one). A box is sampled axis-aligned, as the engine does; inside, a shape
+/// gives no normal.
+pub(crate) fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) -> (Vec3, Vec3) {
+    let w = {
+        let z = random.signed();
+        let phi = random.u() * std::f32::consts::TAU;
+        let r = (1.0 - z * z).max(0.0).sqrt();
+        Vec3::new(r * phi.cos(), r * phi.sin(), z)
+    };
+    match shape.kind {
+        daolib_sys::ShapeKind::Capsule => {
+            let (a, b, r) = (shape.a, shape.b, shape.radius);
+            if surface {
+                let u1 = random.u();
+                let u2 = random.u();
+                let x = a * u1 + b * (1.0 - u1) + w * (u2 * r);
+                let d = b - a;
+                if d.length_squared() <= 0.0 {
+                    return (x, (x - a).normalize_or(Vec3::X));
+                }
+                let t = ((x - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                let k = a + d * t;
+                let n = (x - k).normalize_or(Vec3::X);
+                (if (x - k).length() < r { k + n * r } else { x }, n)
+            } else {
+                let t = random.u();
+                let h = random.u() * r;
+                (a * (1.0 - t) + b * t + w * h, Vec3::ZERO)
+            }
+        }
+        daolib_sys::ShapeKind::Sphere => {
+            if surface {
+                (shape.a + w * shape.radius, w)
+            } else {
+                (shape.a + w * (random.u() * shape.radius), Vec3::ZERO)
+            }
+        }
+        daolib_sys::ShapeKind::Box => {
+            let (c, h) = (shape.a, shape.half);
+            if surface {
+                let face = random.raw() % 6;
+                let (s, t) = (random.signed(), random.signed());
+                let sign = if face.is_multiple_of(2) { -1.0 } else { 1.0 };
+                match face / 2 {
+                    0 => (c + Vec3::new(sign * h.x, h.y * s, h.z * t), Vec3::X * sign),
+                    1 => (c + Vec3::new(h.x * s, sign * h.y, h.z * t), Vec3::Y * sign),
+                    _ => (c + Vec3::new(h.x * s, h.y * t, sign * h.z), Vec3::Z * sign),
+                }
+            } else {
+                let (x, y, z) = (random.signed(), random.signed(), random.signed());
+                (c + h * Vec3::new(x, y, z), Vec3::ZERO)
+            }
+        }
+        daolib_sys::ShapeKind::Other => (shape.a, Vec3::ZERO),
+    }
+}
+
+/// A point of an emitter's spawn volume and its normal, in the emitter's space, as each shape's
+/// sampler draws them (slot 2, called from 0x00560010; lib-agent-2's reading): none of them is
+/// uniform over its volume or surface, and the formulas are kept so. u is in [0, 1], s in
+/// [-1, 1]; without NormalsAsDirection the normal is (0, 0, 1).
+fn sample_volume(v: &daolib_sys::SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
+    let as_direction = |n: Vec3| match (v.normals_as_direction, v.invert_normals) {
+        (false, _) => Vec3::Z,
+        (true, false) => n,
+        (true, true) => -n,
+    };
+    match v.kind {
+        // The sphere (0x0053E380): the radius, times u within (crowding the centre); yaw u * 360,
+        // pitch u * 180 (crowding the poles).
+        1 => {
+            let mut r = v.radius;
+            if v.within {
+                r *= random.u();
+            }
+            let a = random.u() * std::f32::consts::TAU;
+            let b = random.u() * std::f32::consts::PI;
+            let n = (Quat::from_rotation_z(a) * Quat::from_rotation_x(b) * Vec3::Z).normalize_or(Vec3::Z);
+            (n * r, as_direction(n))
+        }
+        // The cylinder's side (0x0053E540), centred on the node along its axis (unnormalized: its
+        // length scales the height).
+        2 => {
+            let axis = Vec3::from_array(v.cylinder_axis);
+            let h = (random.u() * 2.0 - 1.0) * v.cylinder_length * 0.5;
+            let mut r = v.radius;
+            if v.within {
+                r *= random.u();
+            }
+            let theta = random.u() * std::f32::consts::TAU;
+            let across = Vec3::Z.cross(axis);
+            let across = if across.length_squared() <= 1e-6 {
+                Vec3::X
+            } else {
+                across.normalize()
+            };
+            let n = (Quat::from_axis_angle(axis.normalize_or(Vec3::Z), theta) * across).normalize_or(Vec3::X);
+            (n * r + axis * h, as_direction(n))
+        }
+        // The box (0x0053E790): a point within, or on a face drawn rand % 6 (each face alike,
+        // whatever its area); within, the normal is the nearer face of a random axis.
+        3 => {
+            let (min, max) = (Vec3::from_array(v.box_min), Vec3::from_array(v.box_max));
+            let mut p = Vec3::new(
+                min.x + (max.x - min.x) * random.u(),
+                min.y + (max.y - min.y) * random.u(),
+                min.z + (max.z - min.z) * random.u(),
+            );
+            let mut face = Vec3::Z;
+            // Five draws always (0x0053E7B0-0x0053E83A): the face's even within.
+            let f = random.raw() % 6;
+            if !v.within {
+                let axis = (f / 2) as usize;
+                let high = f % 2 == 1;
+                p[axis] = if high { max[axis] } else { min[axis] };
+                face = Vec3::ZERO;
+                face[axis] = if high { 1.0 } else { -1.0 };
+            }
+            let k = random.raw();
+            let normal = if !v.normals_as_direction {
+                Vec3::Z
+            } else if !v.within {
+                // The invert is ignored on the surface, as read.
+                face
+            } else {
+                let axis = (k % 3) as usize;
+                let mut n = Vec3::ZERO;
+                n[axis] = if max[axis] - p[axis] <= p[axis] - min[axis] {
+                    1.0
+                } else {
+                    -1.0
+                };
+                if v.invert_normals { -n } else { n }
+            };
+            (p, normal)
+        }
+        // A mesh (0x0053F440), its own points: within, a point between two of them (the last never
+        // picked); on its surface, a triangle drawn rand % T, at three draws' weights.
+        _ => {
+            let points = &v.points;
+            let n = points.len();
+            if v.within && n > 1 {
+                let i = (random.raw() as usize) % (n - 1);
+                let j = (random.raw() as usize) % (n - 1);
+                let t = random.u();
+                let (a, b) = (Vec3::from_array(points[j]), Vec3::from_array(points[i]));
+                return (a * (1.0 - t) + b * t, as_direction((a - b).normalize_or(Vec3::Z)));
+            }
+            let triangles = v.indices.len() / 3;
+            if triangles == 0 {
+                return (Vec3::ZERO, Vec3::Z);
+            }
+            let tri = (random.raw() as usize) % triangles;
+            let (r1, r2, r3) = (random.u(), random.u(), random.u());
+            let sum = (r1 + r2 + r3).max(1e-6);
+            let at = |k: usize| {
+                points
+                    .get(usize::from(v.indices[tri * 3 + k]))
+                    .map_or(Vec3::ZERO, |p| Vec3::from_array(*p))
+            };
+            // The vertex normals it weighs are the post-load's (0x00561E30, 0x00561F3B-0x0056220A: the normalised sum
+            // of the unit normals of the triangles at each vertex, (1, 0, 0) for a degenerate one; the cross's sign is
+            // inferred). Vanilla's mesh volumes all leave NormalsAsDirection off, so only a mod's take this.
+            let normal = |k: usize| vertex_normal(v, usize::from(v.indices[tri * 3 + k]));
+            let weighed = normal(0) * r1 + normal(1) * r2 + normal(2) * r3;
+            (
+                (at(0) * r1 + at(1) * r2 + at(2) * r3) / sum,
+                as_direction((weighed / sum).normalize_or(Vec3::Z)),
+            )
+        }
+    }
+}
+
+/// A mesh volume's vertex normal, as the blueprint's post-load fills them (0x00561E30).
+fn vertex_normal(v: &daolib_sys::SpawnVolume, vertex: usize) -> Vec3 {
+    let point = |i: u16| {
+        v.points
+            .get(usize::from(i))
+            .map_or(Vec3::ZERO, |p| Vec3::from_array(*p))
+    };
+    let sum: Vec3 = v
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|t| t.iter().any(|&i| usize::from(i) == vertex))
+        .map(|t| {
+            (point(t[1]) - point(t[0]))
+                .cross(point(t[2]) - point(t[0]))
+                .normalize_or_zero()
+        })
+        .sum();
+    sum.normalize_or(Vec3::X)
+}
+
+/// A particle's birth (0x00552AF0 and 0x0057C520 for a sprite, 0x00584A90 for a ribbon's joint,
+/// both through 0x0053F980): at `at` on the emitter's move, or with a spawn volume at its sample
+/// in the emitter's space; its direction the emitter's +z or the volume's normal, spread.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn birth(
+    emitter: &Emitter,
+    live: &Live,
+    at: Vec3,
+    placed: Option<(Vec3, Vec3)>,
+    now: Affine3A,
+    x_axis: Vec3,
+    y_axis: Vec3,
+    linked: bool,
+    aim: Option<Vec3>,
+    inherited: Vec3,
+    random: &mut Lcg,
+) -> Particle {
+    let rotation = now.to_scale_rotation_translation().1;
+    let (position, direction) = match (&emitter.spawn_volume, placed) {
+        (Some(volume), _) => {
+            let (p, n) = sample_volume(volume, random);
+            (now.transform_point3(p), rotation * n)
+        }
+        // On an owner's shape: a point and the direction, both in the level's space.
+        (None, Some((p, d))) => (p, d),
+        // The node's matrix times (0, 0, 1), not normalised (0x0053FA72-0x0053FA95; 0x004D4650 divides by w alone): a
+        // scaled model's particles fly the faster. That the matrix at +0x60 holds the scale is inferred (0x0055E9D0 makes
+        // the node's world with it).
+        (None, None) => (at, now.transform_vector3(Vec3::Z)),
+    };
+    // SpawnDirectionTracksTarget (0x0053FAA0-0x0053FAC8), then the spreads, X first, a spread of 0 drawing nothing
+    // (0x0053FADA, 0x0053FB97).
+    let mut direction = aim.map_or(direction, |target| (target - position).normalize_or_zero());
+    if live.spawn_spread.x != 0.0 {
+        direction = Quat::from_axis_angle(x_axis, random.signed() * live.spawn_spread.x) * direction;
+    }
+    if live.spawn_spread.y != 0.0 {
+        direction = Quat::from_axis_angle(y_axis, random.signed() * live.spawn_spread.y) * direction;
+    }
+    let velocity = direction * (live.speed + random.signed() * live.speed_range) + inherited;
+    if linked {
+        // A joint: Life alone (no range, no guard), no initial rotation, no axes set at birth.
+        return Particle {
+            position,
+            velocity,
+            body: velocity,
+            age: 0.0,
+            inv_life: 1.0 / live.life,
+            size: 1.0 + random.signed() * live.scale_range,
+            spin: live.spin + random.signed() * live.spin_range,
+            angle: 0.0,
+            frame: 0.0,
+            axes: (Vec3::ZERO, Vec3::ZERO),
+        };
+    }
+    let mut life = live.life + random.signed() * live.life_range;
+    if life <= 0.0 {
+        life = live.life;
+    }
+    Particle {
+        position,
+        velocity,
+        body: velocity,
+        age: 0.0,
+        inv_life: if life > 0.0 { 1.0 / life } else { -1.0 },
+        size: 1.0 + random.signed() * live.scale_range,
+        spin: live.spin + random.signed() * live.spin_range,
+        angle: emitter.initial_rotation + random.signed() * emitter.initial_rotation_range,
+        frame: if emitter.flipbook_random_start_frame {
+            random.unit()
+        } else {
+            0.0
+        },
+        axes: (x_axis, y_axis),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_capsules_surface_points_lie_on_it() {
+        let shape = WorldShape {
+            kind: daolib_sys::ShapeKind::Capsule,
+            a: Vec3::new(0.0, 0.0, 0.0),
+            b: Vec3::new(0.0, 0.0, 1.0),
+            radius: 0.25,
+            half: Vec3::ZERO,
+            volume: 1.0,
+        };
+        let mut random = Lcg::default();
+        for _ in 0..200 {
+            let (p, n) = sample_shape(&shape, true, &mut random);
+            let k = Vec3::new(0.0, 0.0, p.z.clamp(0.0, 1.0));
+            assert!(((p - k).length() - 0.25).abs() < 1e-4, "{p:?}");
+            assert!((n.length() - 1.0).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn the_spawn_volumes_shapes() {
+        let mut random = Lcg::default();
+        let cylinder = daolib_sys::SpawnVolume {
+            kind: 2,
+            radius: 2.0,
+            cylinder_length: 4.0,
+            cylinder_axis: [0.0, 0.0, 1.0],
+            ..Default::default()
+        };
+        let boxed = daolib_sys::SpawnVolume {
+            kind: 3,
+            normals_as_direction: true,
+            box_min: [-1.0, -2.0, -3.0],
+            box_max: [1.0, 2.0, 3.0],
+            ..Default::default()
+        };
+        for _ in 0..100 {
+            // On the side: at the radius, within half the length.
+            let (p, n) = sample_volume(&cylinder, &mut random);
+            assert!(
+                (p.truncate().length() - 2.0).abs() < 1e-4 && p.z.abs() <= 2.0 + 1e-4,
+                "{p}"
+            );
+            assert_eq!(n, Vec3::Z);
+            // On a face, its normal that face's.
+            let (p, n) = sample_volume(&boxed, &mut random);
+            let face = n.abs().max_element();
+            assert_eq!(face, 1.0);
+            let axis = if n.x != 0.0 {
+                0
+            } else if n.y != 0.0 {
+                1
+            } else {
+                2
+            };
+            let bound = if n[axis] > 0.0 {
+                boxed.box_max[axis]
+            } else {
+                boxed.box_min[axis]
+            };
+            assert_eq!(p[axis], bound);
+        }
+    }
+
+    /// A zero spread draws nothing; the box draws its face within.
+    #[test]
+    fn a_zero_spread_keeps_the_stream() {
+        let emitter = Emitter {
+            life: 1.0,
+            ..Default::default()
+        };
+        let mut live = Live::of(&emitter);
+        let a = Affine3A::IDENTITY;
+        let mut random = Lcg::default();
+        birth(
+            &emitter,
+            &live,
+            Vec3::ZERO,
+            None,
+            a,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            &mut random,
+        );
+        let plain = random.0;
+        live.spawn_spread = Vec2::new(0.1, 0.1);
+        let mut random = Lcg::default();
+        birth(
+            &emitter,
+            &live,
+            Vec3::ZERO,
+            None,
+            a,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            &mut random,
+        );
+        let mut stepped = Lcg(plain);
+        stepped.next();
+        stepped.next();
+        assert_eq!(random.0, stepped.0);
+    }
+
+    /// With no volume the direction is the node's matrix times z, not normalised: a scaled model's flies the faster.
+    #[test]
+    fn a_scaled_node_scales_the_speed() {
+        let emitter = Emitter {
+            life: 1.0,
+            initial_speed: 2.0,
+            ..Default::default()
+        };
+        let live = Live::of(&emitter);
+        let a = Affine3A::from_scale(Vec3::splat(3.0));
+        let mut random = Lcg::default();
+        let p = birth(
+            &emitter,
+            &live,
+            Vec3::ZERO,
+            None,
+            a,
+            Vec3::X,
+            Vec3::Y,
+            false,
+            None,
+            Vec3::ZERO,
+            &mut random,
+        );
+        assert!((p.velocity.z - 6.0).abs() < 1e-5);
+    }
+}

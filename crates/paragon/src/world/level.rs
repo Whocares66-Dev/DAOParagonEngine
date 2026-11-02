@@ -3852,7 +3852,7 @@ fn spawn_model_tree(
         };
         let mut entity = commands.spawn((Name::new(node.name.clone()), posed, visibility, ChildOf(up)));
         if let Some(Some(hook)) = hooks.get(entities.len()) {
-            entity.insert(crate::render::vfx::CrustHook(*hook));
+            entity.insert(crate::creature::model_parts::CrustHook(*hook));
         }
         // A weapon trail node's streak (trails.rs).
         if let Some(trail) = &node.trail {
@@ -5068,7 +5068,7 @@ pub fn draw_made(
 }
 
 /// A model drawn whole under its entity once it is added, lit as an object at `at` (the game's space): an arrow's
-/// (arrows.rs, prj_base's ModelName), whose mesh an effect's model (vfx.rs's ModelEffect: its emitters and lights)
+/// (arrows.rs, prj_base's ModelName), whose mesh an effect's model (render/vfx/start.rs's ModelEffect: its emitters and lights)
 /// does not draw.
 #[derive(Component, Clone, Debug)]
 pub struct DrawModel {
@@ -5580,7 +5580,7 @@ fn spawn_creature(
     for (i, model) in models.iter().enumerate() {
         // Its physics file, for the effects whose particles are born on the creature (vfx.rs).
         commands.spawn((
-            crate::render::vfx::PhysicsPart {
+            crate::creature::model_parts::PhysicsPart {
                 model: model.clone(),
                 scope: body_node,
                 order: i as u32,
@@ -5673,7 +5673,7 @@ fn spawn_creature(
             ))
             .id();
         commands.spawn((
-            crate::render::vfx::PhysicsPart {
+            crate::creature::model_parts::PhysicsPart {
                 model: weapon.model.clone(),
                 scope: holder,
                 order: 0,

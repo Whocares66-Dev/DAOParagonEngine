@@ -1,0 +1,477 @@
+//! One step of an emitter (`Sprite<SpriteParticle>`'s update, 0x00552CF0, which the ribbon shares): its particles carried
+//! with its inheritance frame, moved, aged and killed, and the step's births. A physics emitter's particles are swept
+//! spheres here (0x00554080, 0x00554220).
+
+use crate::render::vfx::emitter::birth::{birth, sample_shape};
+use crate::render::vfx::emitter::fill::age_map;
+use crate::render::vfx::emitter::splats::{spawn_splat, update_splats};
+use crate::render::vfx::emitter::{EmitterSim, Lcg, Particle, Ribbon, is_ribbon, life_share};
+use bevy::math::Affine3A;
+use bevy::prelude::*;
+use daolib_sys::Emitter;
+
+/// A sprite emitter's most particles: its index buffer's 256 quads (0x00552AFE).
+const MOST_PARTICLES: usize = 256;
+
+/// A ribbon holds at most 255 particles: a ring of 256 whose spawn is dropped when full.
+const MOST_LINKED: usize = 255;
+
+/// One step of an emitter (`Sprite<SpriteParticle>`'s update, 0x00552CF0, which the ribbon shares):
+/// its particles carried with its inheritance frame, moved, aged and killed (0x005528E0,
+/// 0x0057BF30; a ribbon's 0x00584C20), then the step's births (0x0053EC80; 0x00552AF0, a
+/// ribbon's 0x00584A90).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn step_emitter(
+    sim: &mut EmitterSim,
+    emitter: &Emitter,
+    h: f32,
+    previous: Affine3A,
+    now: Affine3A,
+    previous_frame: Affine3A,
+    frame: Affine3A,
+    target: Option<Vec3>,
+    emit: bool,
+    ground: Option<&crate::movement::ground::Ground>,
+    scale: f32,
+    random: &mut Lcg,
+) {
+    if h <= 0.0 {
+        return;
+    }
+    let live = sim.live.clone();
+    let linked = is_ribbon(emitter);
+    if linked && sim.ribbon.is_none() {
+        sim.ribbon = Some(Ribbon {
+            frame: if emitter.flipbook_random_start_frame {
+                random.u()
+            } else {
+                0.0
+            },
+            uv_count: -1,
+        });
+    }
+    // Carried with the frame (0x00542440, 0x0053EBC0): p = R_now R_prev^-1 (p - prev) + now.
+    if emitter.particle_inheritance != 0 && !emitter.inherit_velocity_instead_of_pos {
+        let carry = frame * previous_frame.inverse();
+        for p in &mut sim.particles {
+            p.position = carry.transform_point3(p.position);
+            p.velocity = carry.transform_vector3(p.velocity);
+            p.body = carry.transform_vector3(p.body);
+        }
+    }
+    let x_axis = now.transform_vector3(Vec3::X).normalize_or(Vec3::X);
+    let y_axis = now.transform_vector3(Vec3::Y).normalize_or(Vec3::Y);
+    let acceleration = if emitter.object_space_acceleration {
+        now.transform_vector3(live.world_acceleration)
+    } else {
+        live.world_acceleration
+    };
+    let fps_step = emitter.flipbook_frames_per_second * h
+        / (emitter.flipbook_rows.max(1) * emitter.flipbook_columns.max(1)) as f32;
+    let mut landed: Vec<Vec3> = Vec::new();
+    let mut moving = |p: &mut Particle, random: &mut Lcg| {
+        // A physics particle is a PhysX sphere of its own (CreatePhysicsActor 0x00554080, from 0x005525B0): each frame the
+        // emitter's world axis acceleration is added as an acceleration (0x00554220; the mode, and that the gravity
+        // multiplier scales the world's -9.8, are inferred), and its place taken from the pose; radius max(scale A, B)
+        // times the object's scale, once (0x00551908). Its material is the emitter's (0x00550370): at a touch the velocity's
+        // normal part is reversed by the restitution and its tangent part lessened by the friction, as a swept sphere
+        // (`Ground::particle_sweep`) takes them, which is inferred: this scene does not simulate. One that can splat
+        // (group 6, the one group that reports a contact) lands there, 0.01 off the surface (0x00554280), and goes
+        // (0x0055248A); the rest bounce until they age out.
+        // The orientation updates after it (UpdateFromPhysics, then UpdateOrientation 0x0057C7B0, from 0x005523E0): the
+        // spin and angle below run for it too.
+        if emitter.is_physics_emitter {
+            'body: {
+                let world = live.world_acceleration + Vec3::new(0.0, 0.0, -9.8 * live.gravity);
+                let v = p.body + world * h;
+                let to = p.position + v * h;
+                let (_, sa, sb) = age_map(&emitter.age_map, life_share(p));
+                let radius = (sa.abs() * live.scale_x.abs()).max(sb.abs() * live.scale_y.abs()) * p.size.abs() * scale;
+                // 0.1 at its creation (0x00554080), its fill's after.
+                let radius = if p.age <= h { 0.1 } else { radius.max(1e-3) };
+                if emitter.can_particles_splat
+                    && ground.is_some_and(|g| g.particle_touches(p.position.to_array(), radius))
+                {
+                    landed.push(p.position);
+                    p.age = -1.0;
+                    break 'body;
+                }
+                let touch = ground.and_then(|g| g.particle_sweep(p.position.to_array(), to.to_array(), radius));
+                let Some((centre, normal)) = touch else {
+                    p.position = to;
+                    p.body = v;
+                    break 'body;
+                };
+                let n = Vec3::from_array(normal);
+                let centre = Vec3::from_array(centre);
+                if emitter.can_particles_splat {
+                    landed.push(centre - n * radius + n * 0.01);
+                    p.age = -1.0;
+                    break 'body;
+                }
+                let along = v.dot(n);
+                let tangent = v - n * along;
+                p.position = centre;
+                p.body = tangent * (1.0 - emitter.friction).clamp(0.0, 1.0) - n * along * emitter.bounciness;
+            }
+            p.spin += live.spin_acceleration * h;
+            p.angle += p.spin * h * std::f32::consts::TAU;
+            return;
+        }
+        // SpriteParticle::Update: acceleration along the velocity and the world axis' into dv;
+        // gravity never enters the velocity.
+        let t = p.age;
+        let dv = live.acceleration * h * p.velocity + acceleration * h;
+        let v = p.velocity + dv;
+        p.position += h * (v + 0.5 * h * dv);
+        p.position.z += -9.8 * live.gravity * 0.5 * (t * t - (t - h) * (t - h));
+        p.velocity = v;
+        // The pull toward the emitter's target (SpriteParticle::Update 0x0057BF30, after the step's motion; DAOLib
+        // dev/EFFECTS.md "An emitter's target", bf55a81): the position moved, the velocity untouched; radius -1 reaches
+        // everywhere, 0 (the file's default) nowhere, else a linear falloff to its edge; a negative attraction repels.
+        // A hit (0x0057C2D9) is the target nearer than the velocity carries the particle in a step; with
+        // KillParticleWhenTargetHit the particle is aged -1 and goes at the next pass.
+        if let Some(target) = target {
+            let d = target - p.position;
+            let distance = d.length();
+            let s = if live.radius == -1.0 {
+                live.attraction
+            } else if distance * distance < live.radius * live.radius {
+                live.attraction * (1.0 - distance / live.radius)
+            } else {
+                0.0
+            };
+            if distance > 0.0 {
+                p.position += d / distance * s * h;
+            }
+            if emitter.kill_particle_when_target_hit && distance * distance < p.velocity.length_squared() * h * h {
+                p.age = -1.0;
+            }
+        }
+        p.spin += live.spin_acceleration * h;
+        p.angle += p.spin * h * std::f32::consts::TAU;
+        // The velocity turned now and then by the movement spread (0x0057C340).
+        if live.movement_delay > 0.0 && random.unit() < live.movement_delay * h {
+            let turn = Quat::from_axis_angle(x_axis, random.signed() * live.movement_spread.x)
+                * Quat::from_axis_angle(y_axis, random.signed() * live.movement_spread.y);
+            p.velocity = turn * p.velocity;
+        }
+    };
+    let dies = |p: &Particle| p.age < 0.0 || (p.inv_life >= 0.0 && p.age * p.inv_life >= 1.0);
+    if linked {
+        // In birth order; a death takes every older particle with it (popped from the head).
+        let mut dead = None;
+        for (i, p) in sim.particles.iter_mut().enumerate() {
+            if p.age >= 0.0 {
+                p.age += h;
+            }
+            if dies(p) {
+                dead = Some(i);
+            }
+        }
+        if let Some(i) = dead {
+            sim.particles.drain(..=i);
+        }
+        for p in &mut sim.particles {
+            moving(p, random);
+        }
+        if let Some(r) = sim.ribbon.as_mut()
+            && emitter.flipbook_type != 0
+        {
+            r.frame += fps_step;
+        }
+    } else {
+        let mut i = 0;
+        while i < sim.particles.len() {
+            let p = &mut sim.particles[i];
+            if p.age >= 0.0 {
+                p.age += h;
+            }
+            if dies(p) {
+                // The last particle takes a dead one's slot (0x005529A0).
+                sim.particles.swap_remove(i);
+                continue;
+            }
+            p.frame += fps_step;
+            moving(p, random);
+            i += 1;
+        }
+    }
+
+    // Those landed become splats (0x00552491, SpawnSplat 0x005405E0), and the splats age.
+    if let Some(splat) = emitter.splat.as_ref().filter(|s| s.width > 0.0) {
+        for at in landed {
+            spawn_splat(&mut sim.splats, splat, at, ground, random);
+        }
+        update_splats(&mut sim.splats, splat, h);
+    }
+    // The emit bit (0x005530DC-0x005530EF, 0x005538BD-0x00553C69): clear, neither the spawn count nor the spawns, so a
+    // burst stays armed, nor the fill: what is alive goes on ageing unseen (`simulate_emitters` hides it).
+    if !emit {
+        return;
+    }
+    // The spawn count (0x0053EC80).
+    let from = Vec3::from(previous.translation);
+    let to = Vec3::from(now.translation);
+    let count = if emitter.kind == 1 {
+        if sim.armed {
+            sim.armed = false;
+            (live.birth_rate + random.signed() * live.birth_rate_range).max(0.0) as usize
+        } else {
+            0
+        }
+    } else if live.birth_rate <= 0.0 {
+        sim.carry = 0.0;
+        0
+    } else if emitter.birth_rate_per_meter {
+        sim.carry += (to - from).length();
+        let r = live.birth_rate + random.signed() * live.birth_rate_range;
+        if r > 0.0 {
+            let n = (sim.carry * r).floor();
+            sim.carry -= n / r;
+            n as usize
+        } else {
+            0
+        }
+    } else if live.birth_rate_range == 0.0 {
+        // The remainder is dropped once any is born, as the engine drops it.
+        sim.carry += h;
+        let n = (sim.carry * live.birth_rate).floor();
+        if n > 0.0 {
+            sim.carry = 0.0;
+        }
+        n as usize
+    } else {
+        let x = (live.birth_rate + random.signed() * live.birth_rate_range) * h;
+        if x >= 1.0 {
+            x as usize
+        } else {
+            usize::from(random.unit() <= x)
+        }
+    };
+    // Born on the owner's shapes (0x005420F0): the births, unchanged in number, split over the shapes by volume, each
+    // shape's share carried between steps. A spawn volume wins; without shapes the emitter emits where it is.
+    let attach = emitter
+        .attachment
+        .filter(|_| emitter.spawn_volume.is_none() && !sim.shapes.is_empty());
+    let sources: Vec<Option<usize>> = match attach {
+        Some(_) => {
+            let total: f32 = sim.shapes.iter().map(|s| s.volume).sum();
+            let mut sources = Vec::new();
+            for (i, shape) in sim.shapes.iter().enumerate() {
+                sim.shares[i] += count as f32 * if total > 0.0 { shape.volume / total } else { 0.0 };
+                let whole = sim.shares[i].floor();
+                sim.shares[i] -= whole;
+                sources.extend(std::iter::repeat_n(Some(i), whole as usize));
+            }
+            sources
+        }
+        None => vec![None; count],
+    };
+    let count = sources.len();
+    for (i, source) in sources.into_iter().enumerate() {
+        if linked {
+            // The UV counter moves on before the full test: a dropped spawn still counts.
+            if let Some(r) = sim.ribbon.as_mut()
+                && emitter.uv_distribution_size > 0
+            {
+                r.uv_count = (r.uv_count + 1).rem_euclid(i64::from(emitter.uv_distribution_size));
+            }
+            if sim.particles.len() >= MOST_LINKED {
+                continue;
+            }
+        } else if sim.particles.len() >= MOST_PARTICLES {
+            break;
+        }
+        // A linked emitter born by the metre lays its joints evenly along its move, the last on
+        // its place (0x00553330); any other is born at a random point of the move.
+        let along = if linked && emitter.birth_rate_per_meter {
+            (i + 1) as f32 / count as f32
+        } else {
+            random.unit()
+        };
+        let placed = source.zip(attach).map(|(at, a)| {
+            let (p, n) = sample_shape(&sim.shapes[at], a.surface, random);
+            let along_z = now.transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
+            (p, if a.use_normal { n } else { along_z })
+        });
+        // InheritVelocityInsteadOfPos: the frame's move over the step (0x0053FCB8-0x0053FD11; the post-load clears the
+        // flag with no inheritance, 0x00561EA4). That the divisor, the graphics singleton's +0x3C, is the step is inferred.
+        let inherited = if emitter.inherit_velocity_instead_of_pos && emitter.particle_inheritance != 0 {
+            (Vec3::from(frame.translation) - Vec3::from(previous_frame.translation)) / h
+        } else {
+            Vec3::ZERO
+        };
+        let mut p = birth(
+            emitter,
+            &live,
+            from + (to - from) * along,
+            placed,
+            now,
+            x_axis,
+            y_axis,
+            linked,
+            target.filter(|_| emitter.spawn_direction_tracks_target),
+            inherited,
+            random,
+        );
+        // A mesh particle's roll axis, turned by the emitter's rotation at its birth (`InitRoll` 0x005AC9A0).
+        if !emitter.mesh_particle_model.is_empty() {
+            let rotation = now.to_scale_rotation_translation().1;
+            p.axes.0 = rotation * Vec3::from_array(emitter.mesh_roll_axis);
+        }
+        sim.particles.push(p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ribbons_death_takes_every_older_joint() {
+        let emitter = Emitter {
+            link_particles_together: true,
+            life: 1.0,
+            ..Emitter::default()
+        };
+        let joint = |age: f32, inv_life: f32| Particle {
+            position: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            body: Vec3::ZERO,
+            age,
+            inv_life,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: (Vec3::ZERO, Vec3::ZERO),
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        // The middle one dies (0.6 of a 0.5 s life); the oldest, alive, goes with it.
+        sim.particles = vec![joint(0.5, 1.0), joint(0.5, 2.0), joint(0.2, 1.0)];
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            None,
+            true,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        assert_eq!(sim.particles.len(), 1);
+        assert!((sim.particles[0].age - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_target_pulls_with_a_falloff_and_a_hit_kills() {
+        let emitter = Emitter {
+            life: 10.0,
+            target_attraction: 2.0,
+            target_radius: 4.0,
+            kill_particle_when_target_hit: true,
+            ..Emitter::default()
+        };
+        let particle = |x: f32, vx: f32| Particle {
+            position: Vec3::new(x, 0.0, 0.0),
+            velocity: Vec3::new(vx, 0.0, 0.0),
+            body: Vec3::new(vx, 0.0, 0.0),
+            age: 0.0,
+            inv_life: 0.1,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: (Vec3::ZERO, Vec3::ZERO),
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        // 2 m from the target: pulled at 2 x (1 - 2/4) = 1 m/s; 5 m off: out of reach; 0.05 m off and moving
+        // at 1 m/s toward it: a hit within the step.
+        sim.particles = vec![particle(2.0, 0.0), particle(5.0, 0.0), particle(0.05, -1.0)];
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Some(Vec3::ZERO),
+            true,
+            None,
+            1.0,
+            &mut Lcg::default(),
+        );
+        let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
+        assert!((xs[0] - 1.9).abs() < 1e-4, "{xs:?}");
+        assert!((xs[1] - 5.0).abs() < 1e-4, "{xs:?}");
+        assert!(sim.particles[2].age < 0.0, "the hit one is aged -1");
+    }
+
+    #[test]
+    fn a_steady_emitter_drops_its_remainder() {
+        // 7 a second at a 0.1 s step: one every two steps (0.2 s carries 1.4, the 0.4 dropped).
+        let emitter = Emitter {
+            birth_rate: 7.0,
+            life: 1.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        let mut random = Lcg::default();
+        let a = Affine3A::IDENTITY;
+        let mut born = Vec::new();
+        for _ in 0..10 {
+            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+            born.push(sim.particles.len());
+        }
+        assert_eq!(born, [0, 1, 1, 2, 2, 3, 3, 4, 4, 5]);
+    }
+
+    #[test]
+    fn a_burst_fires_once_when_armed() {
+        let emitter = Emitter {
+            kind: 1,
+            birth_rate: 3.0,
+            life: 1.5,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        let mut random = Lcg::default();
+        let a = Affine3A::IDENTITY;
+        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, true, None, 1.0, &mut random);
+        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, true, None, 1.0, &mut random);
+        assert_eq!(sim.particles.len(), 3);
+        assert!(!sim.armed);
+    }
+
+    #[test]
+    fn gravity_moves_the_place_not_the_velocity() {
+        let emitter = Emitter {
+            kind: 1,
+            birth_rate: 1.0,
+            life: 10.0,
+            gravity_multiplier: 1.0,
+            ..Emitter::default()
+        };
+        let mut sim = EmitterSim::bare(&emitter);
+        sim.armed = true;
+        let mut random = Lcg::default();
+        let a = Affine3A::IDENTITY;
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+        for _ in 0..10 {
+            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, true, None, 1.0, &mut random);
+        }
+        let p = sim.particles[0];
+        // One second fallen: 0.5 * 9.8 * 1^2.
+        assert!((p.position.z + 4.9).abs() < 1e-3, "{}", p.position.z);
+        assert_eq!(p.velocity, Vec3::ZERO);
+    }
+}

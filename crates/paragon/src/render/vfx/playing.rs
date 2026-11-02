@@ -1,0 +1,442 @@
+//! An effect playing (`CCVisualEffect`): its phase machine (cast, impact, duration, cessation, done), the clips of the
+//! phase cross-faded onto its nodes' transforms and its emitters' and lights' live values, and its end.
+
+use crate::render::vfx::asset::{EffectAsset, PhaseClip, blend_value, tag};
+use crate::render::vfx::emitter::EmitterSim;
+use crate::render::vfx::lights::LightSim;
+use crate::render::vfx::start::BoundShape;
+use bevy::prelude::*;
+use std::sync::Arc;
+
+/// The phases in the machine's order, each with its animation's row in the animation tables
+/// (the table at 0x00B23D94: vfxcast 500, vfximpact 502, vfxduration 501, vfxcessation 503).
+pub(crate) const PHASES: [i32; 4] = [500, 502, 501, 503];
+
+const IMPACT: usize = 1;
+
+pub(crate) const DURATION: usize = 2;
+
+pub(crate) const CESSATION: usize = 3;
+
+pub(crate) const DONE: usize = 4;
+
+/// The blend rate a phase's clip fades in at and the duration's fades out at (the float 3.0 at 0x00AE7130: 0x007E995C,
+/// 0x007E99DF): a weight moves by it per second (0x00815130, 0x008151F0; so a whole fade is about a third of a second,
+/// inferred from DAOLib ANIMATION.md's rate-to-time reading).
+const BLEND_RATE: f32 = 3.0;
+
+/// The longest step the engine takes (0x008107F0: min(now - last, 0.1 s)).
+pub(crate) const MOST_STEP: f32 = 0.1;
+
+/// An object's frame delta (`AnimationManager::Update` 0x0080E280, `GetFrameDelta` 0x00810340): the real delta clamped to the
+/// most, then scaled; the game clock's is 0 while paused, the real one's goes on. The object's own double +0x2E8 is
+/// taken as 1 (nothing here sets it).
+pub(crate) fn object_delta(game: &Time<Virtual>, real: &Time<Real>, real_clock: bool) -> f32 {
+    if !real_clock && game.is_paused() {
+        return 0.0;
+    }
+    real.delta_secs().min(MOST_STEP) * game.relative_speed()
+}
+
+/// An effect playing: its asset, its phase and the time in it, the object it is on, its nodes.
+#[derive(Component)]
+pub struct VisualEffect {
+    pub(crate) asset: Arc<EffectAsset>,
+    pub(crate) phase: usize,
+    pub(crate) time: f32,
+    /// Its phase's clip's weight, from 0 at the blend rate (0x007E9950).
+    pub(crate) weight: f32,
+    /// The duration's clip fading out under the cessation's (0x007E99D0).
+    pub(crate) leaving: Option<Leaving>,
+    /// The channels (item, tag) of every clip it has played: a clip's tracks are bound the first frame its weight is
+    /// above 0 (0x00814340, 0x0054D380), and from then on the channel is evaluated each frame (0x00544270), to its rest
+    /// where no active clip keys it (0x00544410). That the binding outlives the clip is inferred.
+    pub(crate) bound: Vec<(usize, u32)>,
+    /// An instant effect's time left (FitDurationToVisual 0x0079FA70: made temporary), then stopped.
+    pub(crate) stop_after: Option<f32>,
+    /// Taken off its holder (the visual's handle cleared, 0x007A0150): no longer a candidate for the top effect, though an
+    /// impact-only one plays on.
+    pub(crate) removed: bool,
+    /// Whether `remote_materials` has seen it attached, and removed.
+    pub(crate) remote_attached: bool,
+    pub(crate) remote_removed: bool,
+    /// The holder and the effect's id on it in the script world; None for an instant effect.
+    pub(crate) key: Option<(u32, i32)>,
+    /// Held while its owner lasts (a model effect): past its last phase it keeps a duration.
+    pub(crate) held: bool,
+    pub(crate) stopping: bool,
+    /// By item.
+    pub(crate) nodes: Vec<Entity>,
+    pub(crate) rest: Vec<Transform>,
+    /// The top entity: the owner's child.
+    pub(crate) root: Entity,
+    pub(crate) emitters: Vec<EmitterSim>,
+    /// This frame's step, for the emitters.
+    pub(crate) step: f32,
+    /// The object it is on.
+    pub(crate) owner: Entity,
+    /// Its model's scale (the owner object's +0x5C the sprite fill squares).
+    pub(crate) scale: f32,
+    /// Its model's alpha (a projectile's removal fade), times every particle's.
+    pub(crate) opacity: f32,
+    /// A room model whose owner has Object flag bit 8 (`RoomEffect::cut_away`): the area's cutoff is its emitters' opacity.
+    pub(crate) cut_away: bool,
+    pub(crate) lights: Vec<LightSim>,
+    /// The owner's shapes the emitters with an attachment are born on, bound once at the effect's start.
+    pub(crate) shapes: Vec<BoundShape>,
+    /// The place an effect at a location is made at (its owner, gone with it): see [`LocationAnchor`].
+    pub(crate) anchor: Option<Entity>,
+    /// Its remote material's live values: the model's, as its clips' channels 33 to 35 write them (RemoteMaterialTintColor,
+    /// FresnelFalloff and Alpha are bound live to the remote material's own fields: lib-agent-2's reading, 0x0055D9A0,
+    /// 0x00542A50).
+    pub(crate) remote: Option<daolib_sys::RemoteMaterial>,
+}
+
+/// The duration's clip fading out as the cessation's fades in.
+pub(crate) struct Leaving {
+    time: f32,
+    weight: f32,
+}
+
+/// The first phase from `from` the tree has (0x007EAC30 advances past the ones it lacks); a
+/// stopping effect skips to its cessation. An effect whose tree has no phase at all keeps a
+/// clipless duration while it lasts (its emitters at their blueprint's values).
+pub(crate) fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> usize {
+    let phases = &effect.asset.phases;
+    if phases.iter().all(Option::is_none) {
+        return if stopping { DONE } else { DURATION };
+    }
+    let from = if stopping { from.max(CESSATION) } else { from };
+    (from..DONE).find(|&p| phases[p].is_some()).unwrap_or(DONE)
+}
+
+/// `GetStopMode` (0x007E9AD0): 1 for a tree with an impact and no duration, a clip of no length counting as none; else 2.
+fn impact_only(asset: &EffectAsset) -> bool {
+    let seconds = |phase: usize| asset.phases[phase].as_ref().map_or(0.0, |c| c.seconds);
+    seconds(DURATION) <= 0.0 && seconds(IMPACT) > 0.0
+}
+
+/// What FitDurationToVisual (0x0079FA70, once the effect has started; AgeEffect 0x007A0B10) makes of an effect's duration
+/// for its visual, for a visual effect (type 4) without its flag 5 (0x0079F380): instant with a duration clip, or
+/// lasting with an impact only, it becomes temporary, for the impact and duration clips; temporary, it ends the
+/// cessation's length early, an impact-only one no later than its clips. None: unchanged.
+pub(crate) fn fitted_duration(asset: &EffectAsset, duration_type: i32, duration: f32) -> Option<(i32, f32)> {
+    const INSTANT: i32 = 1;
+    let only = impact_only(asset);
+    match duration_type {
+        INSTANT if only => return None,
+        INSTANT | paragon_script::DURATION_TEMPORARY => {}
+        _ if !only => return None,
+        _ => {}
+    }
+    let seconds = |phase: usize| asset.phases[phase].as_ref().map_or(0.0, |c| c.seconds.max(0.0));
+    let clips = seconds(IMPACT) + seconds(DURATION);
+    if duration_type != paragon_script::DURATION_TEMPORARY {
+        return Some((paragon_script::DURATION_TEMPORARY, clips));
+    }
+    let lasting = if only { duration.min(clips) } else { duration };
+    Some((
+        paragon_script::DURATION_TEMPORARY,
+        (lasting - seconds(CESSATION)).max(0.0),
+    ))
+}
+
+/// The stop (`VfxManager::StopEffect` 0x0079E3E0; its destroying cases, a done, unstarted or `immediate` effect, are
+/// [`end`]'s callers): nothing for an impact-only tree, which plays out, or one in its cessation; else the cast's and
+/// the impact's clips stop outright, the duration's fades, and the cessation fades in, or the effect goes where it
+/// has none. Whether it went.
+pub(crate) fn stop(commands: &mut Commands, entity: Entity, effect: &mut VisualEffect) -> bool {
+    if impact_only(&effect.asset) || effect.phase == CESSATION {
+        return false;
+    }
+    if effect.phase == DURATION && effect.asset.phases[DURATION].is_some() {
+        effect.leaving = Some(Leaving {
+            time: effect.time,
+            weight: effect.weight,
+        });
+    }
+    effect.stopping = true;
+    effect.time = 0.0;
+    effect.weight = 0.0;
+    if effect.asset.phases[CESSATION].is_some() {
+        effect.phase = CESSATION;
+        false
+    } else {
+        effect.phase = DONE;
+        end(commands, entity, effect);
+        true
+    }
+}
+
+/// Destroys an effect: its nodes, those on the owner's hooks with them, and its drawing.
+pub(crate) fn end(commands: &mut Commands, entity: Entity, effect: &VisualEffect) {
+    for e in effect
+        .nodes
+        .iter()
+        .chain([&effect.root])
+        .copied()
+        .chain(effect.emitters.iter().map(|e| e.mesh_entity))
+        .chain(effect.emitters.iter().flat_map(|e| e.chunky.iter().map(|c| c.0)))
+        .chain(
+            effect
+                .emitters
+                .iter()
+                .filter_map(|e| e.splat_mesh.as_ref().map(|s| s.0)),
+        )
+        .chain(effect.anchor)
+        .chain([entity])
+    {
+        if let Ok(mut e) = commands.get_entity(e) {
+            e.try_despawn();
+        }
+    }
+}
+
+/// Moves each effect's phase on by the frame's step and puts its clip's values on its nodes and
+/// emitters; fires its clip's events. The step is the engine's (at most 0.1 s), none while the
+/// game is paused unless the row animates when paused (PauseAnimate).
+pub(crate) fn advance_effects(
+    mut commands: Commands,
+    time: Res<Time<Virtual>>,
+    real: Res<Time<Real>>,
+    mut effects: Query<(Entity, &mut VisualEffect)>,
+    mut transforms: Query<&mut Transform>,
+) {
+    for (entity, mut effect) in &mut effects {
+        // The owner gone (destroyed: 0x0079EC20 ends its effects at once).
+        if transforms.get(effect.root).is_err() {
+            end(&mut commands, entity, &effect);
+            continue;
+        }
+        // The real clock's for a PauseAnimate row (object flag 0x2000, 0x007EA9CA; 0x005502D0), else the game's.
+        let step = object_delta(&time, &real, effect.asset.row.pause_animate);
+        effect.step = step;
+        if effect.phase >= DONE {
+            end(&mut commands, entity, &effect);
+            continue;
+        }
+        let asset = effect.asset.clone();
+        // An instant effect made temporary runs out (AgeEffect 0x007A0B9E, its end 0x007A0A90).
+        if let Some(left) = effect.stop_after.as_mut() {
+            *left -= step;
+            if *left <= 0.0 {
+                effect.stop_after = None;
+                effect.removed = true;
+                if stop(&mut commands, entity, &mut effect) {
+                    continue;
+                }
+            }
+        }
+        // A frame's weights move before its times (0x00546B90: 0x100, then 1), by the rate (0x008151F0); a clip at no
+        // weight is out of the blend (0x008149D0).
+        effect.weight = (effect.weight + BLEND_RATE * step).min(1.0);
+        let fading = effect.leaving.as_mut().map(|l| {
+            l.weight -= BLEND_RATE * step;
+            l.time += step;
+            l.weight
+        });
+        if fading.is_some_and(|w| w <= 0.0) {
+            effect.leaving = None;
+        }
+        let before = effect.time;
+        effect.time += step;
+        let mut fired: Vec<usize> = Vec::new();
+        if let Some(clip) = &asset.phases[effect.phase]
+            && step > 0.0
+        {
+            // The events the step passes; one at the phase's start with its first step.
+            fired.extend(
+                clip.events
+                    .iter()
+                    .filter(|(at, _)| *at > before && *at <= effect.time || (before == 0.0 && *at == 0.0))
+                    .map(|(_, item)| *item),
+            );
+        }
+        if let Some(clip) = &asset.phases[effect.phase]
+            && effect.time >= clip.length
+        {
+            if effect.phase == DURATION && !effect.stopping {
+                // The duration loops; the events at its start fire again.
+                effect.time -= clip.length;
+                let t = effect.time;
+                fired.extend(clip.events.iter().filter(|(at, _)| *at <= t).map(|(_, item)| *item));
+            } else {
+                // The clips a phase leaves behind stop outright (0x007EAC30); its own starts at the blend rate.
+                let (phase, stopping) = (effect.phase, effect.stopping);
+                effect.phase = next_phase(&effect, phase + 1, stopping);
+                effect.time = 0.0;
+                effect.weight = (BLEND_RATE * step).min(1.0);
+                if effect.phase >= DONE && effect.held && !stopping {
+                    effect.phase = DURATION;
+                }
+                if effect.phase >= DONE {
+                    end(&mut commands, entity, &effect);
+                    continue;
+                }
+            }
+        }
+        for item in fired {
+            if let Some(e) = effect.emitters.iter_mut().find(|e| e.item == item) {
+                e.armed = true;
+            }
+        }
+        // The active clips, heaviest last as the tree's list has them: the cessation over the fading duration.
+        let mut active: Vec<(&PhaseClip, f32, f32)> = Vec::with_capacity(2);
+        if let (Some(l), Some(clip)) = (&effect.leaving, &asset.phases[DURATION]) {
+            active.push((clip, clip.quantised(l.time % clip.length), l.weight));
+        }
+        if let Some(clip) = &asset.phases[effect.phase]
+            && effect.weight > 0.0
+        {
+            active.push((clip, clip.quantised(effect.time), effect.weight));
+        }
+        for &(clip, _, _) in &active {
+            for c in &clip.channels {
+                if !effect.bound.contains(&(c.item, c.parameter)) {
+                    effect.bound.push((c.item, c.parameter));
+                }
+            }
+        }
+        // Each bound channel, the active clips' weighted mean (0x00544F30, 0x00544410), a clip that does not key it
+        // counting as the channel's rest, as nothing active does: so a phase's values do not outlast it (#237).
+        for at in 0..effect.bound.len() {
+            let (item, parameter) = effect.bound[at];
+            let rest = rest_value(&effect, item, parameter);
+            let (mut value, mut total) = (rest, 0.0);
+            for &(clip, t, w) in &active {
+                let v = clip.value(item, parameter, t).unwrap_or(rest);
+                value = if total > 0.0 {
+                    blend_value(parameter, value, v, total, w)
+                } else {
+                    v
+                };
+                total += w;
+            }
+            match parameter {
+                tag::ROTATION | tag::GOB_ROTATION | tag::TRANSLATION | tag::GOB_TRANSLATION | tag::SCALE => {
+                    let Some(&node) = effect.nodes.get(item) else {
+                        continue;
+                    };
+                    let rest = effect.rest[item];
+                    if let Ok(mut transform) = transforms.get_mut(node) {
+                        match parameter {
+                            tag::ROTATION | tag::GOB_ROTATION => {
+                                transform.rotation = Quat::from_array(value).normalize();
+                            }
+                            // A key is the node's scale (+0x110).
+                            tag::SCALE => transform.scale = Vec3::new(value[0], value[1], value[2]),
+                            // A translation key is an offset from the node's rest (core's Clip.h).
+                            _ => transform.translation = rest.translation + Vec3::new(value[0], value[1], value[2]),
+                        }
+                    }
+                }
+                tag::REMOTE_TINT | tag::REMOTE_FALLOFF | tag::REMOTE_ALPHA => {
+                    if let Some(r) = effect.remote.as_mut() {
+                        match parameter {
+                            tag::REMOTE_TINT => r.tint = value,
+                            tag::REMOTE_FALLOFF => r.falloff = value[0],
+                            _ => r.alpha = value[0],
+                        }
+                    }
+                }
+                tag::LIGHT_COLOUR | tag::LIGHT_RADIUS => {
+                    if let Some(l) = effect.lights.iter_mut().find(|l| l.item == item) {
+                        if parameter == tag::LIGHT_COLOUR {
+                            l.colour = Vec4::from_array(value);
+                        } else {
+                            l.radius = value[0];
+                        }
+                    }
+                }
+                parameter => {
+                    if let Some(e) = effect.emitters.iter_mut().find(|e| e.item == item) {
+                        e.live.set(parameter, value);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A channel's rest (the first word of its entry, 0x00544410): what it drives as the model gives it. A translation's
+/// is no offset.
+fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> [f32; 4] {
+    let model = &effect.asset.effect;
+    match parameter {
+        tag::ROTATION | tag::GOB_ROTATION => effect.rest[item].rotation.to_array(),
+        tag::TRANSLATION | tag::GOB_TRANSLATION => [0.0; 4],
+        tag::SCALE => effect.rest[item].scale.extend(0.0).to_array(),
+        tag::REMOTE_TINT => model.remote_material.map_or([0.0; 4], |r| r.tint),
+        tag::REMOTE_FALLOFF => [model.remote_material.map_or(1.0, |r| r.falloff), 0.0, 0.0, 0.0],
+        tag::REMOTE_ALPHA => [model.remote_material.map_or(0.0, |r| r.alpha), 0.0, 0.0, 0.0],
+        tag::LIGHT_COLOUR => model.items[item].light.as_ref().map_or([0.0; 4], |l| l.colour),
+        tag::LIGHT_RADIUS => [
+            model.items[item].light.as_ref().map_or(0.0, |l| l.radius),
+            0.0,
+            0.0,
+            0.0,
+        ],
+        parameter => effect
+            .emitters
+            .iter()
+            .find(|e| e.item == item)
+            .map_or([0.0; 4], |e| e.rest.value(parameter)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daolib_sys::{Effect, EffectRow};
+
+    fn clip(seconds: f32) -> Option<PhaseClip> {
+        Some(PhaseClip {
+            length: seconds.max(1e-3),
+            seconds,
+            channels: Vec::new(),
+            events: Vec::new(),
+        })
+    }
+
+    fn asset(phases: [Option<PhaseClip>; 4]) -> EffectAsset {
+        EffectAsset {
+            row: EffectRow::default(),
+            priority: 0,
+            tint: None,
+            effect: Effect::default(),
+            phases,
+            materials: Vec::new(),
+            splat_materials: Vec::new(),
+            meshes: Vec::new(),
+        }
+    }
+
+    /// `GetStopMode`: an impact and no duration, a clip of no length counting as none.
+    #[test]
+    fn an_impact_alone_plays_out() {
+        assert!(impact_only(&asset([None, clip(1.0), None, None])));
+        assert!(impact_only(&asset([None, clip(1.0), clip(0.0), None])));
+        assert!(!impact_only(&asset([None, clip(1.0), clip(2.0), None])));
+        assert!(!impact_only(&asset([None, None, None, None])));
+    }
+
+    /// FitDurationToVisual: every branch of 0x0079FA70.
+    #[test]
+    fn a_visuals_length_fits_its_effect() {
+        const INSTANT: i32 = 1;
+        const TEMPORARY: i32 = 2;
+        const PERMANENT: i32 = 3;
+        let looping = asset([None, clip(1.0), clip(2.0), clip(0.5)]);
+        let flash = asset([None, clip(1.0), None, clip(0.5)]);
+        // Instant: temporary for its clips, unless impact-only.
+        assert_eq!(fitted_duration(&looping, INSTANT, 0.0), Some((TEMPORARY, 3.0)));
+        assert_eq!(fitted_duration(&flash, INSTANT, 0.0), None);
+        // Lasting: only an impact-only one is cut to its clips.
+        assert_eq!(fitted_duration(&looping, PERMANENT, 0.0), None);
+        assert_eq!(fitted_duration(&flash, PERMANENT, 0.0), Some((TEMPORARY, 1.0)));
+        // Temporary: the cessation's length early, no less than 0; impact-only no later than its clips.
+        assert_eq!(fitted_duration(&looping, TEMPORARY, 10.0), Some((TEMPORARY, 9.5)));
+        assert_eq!(fitted_duration(&looping, TEMPORARY, 0.2), Some((TEMPORARY, 0.0)));
+        assert_eq!(fitted_duration(&flash, TEMPORARY, 10.0), Some((TEMPORARY, 0.5)));
+    }
+}

@@ -42,7 +42,7 @@
 //! degrees, the whole cone) and length `AOE_Param2`; a radius or length of 0 is taken as 10. The mark (`g_aimRing`
 //! 0x00C0679C) is a visual effect (`AimRingEffect` 0x0070AB20: 30017 "AOE Selection", 30019 "AOE No Selection" for a
 //! circle out of the controlled creature's reach, 30018 "Cone Selection") placed by `VfxManager::Place` at a model
-//! scale of the radius or length over 10 (vfx.rs `aim_ring`); a circle at the cursor object, else the pick's point, out of
+//! scale of the radius or length over 10 (render/vfx/rings.rs `aim_ring`); a circle at the cursor object, else the pick's point, out of
 //! reach when it is further (on the ground) than the ability's `PrimaryRange`, never more than 60 (0x0069F330), from
 //! the controlled creature; a cone at the controlled creature, its direction the level one from the point to the
 //! creature. None for a creature's shape, or when neither the record nor the cursor object is good.
@@ -167,7 +167,7 @@ pub struct AimArea {
     pub inside: Vec<u32>,
 }
 
-/// The aim's systems, before what draws them (vfx.rs `aim_ring`).
+/// The aim's systems, before what draws them (render/vfx/rings.rs `aim_ring`).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AimSystems;
 

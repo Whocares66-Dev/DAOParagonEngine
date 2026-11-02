@@ -1,7 +1,7 @@
 //! The interface's first pieces (issue #19), in Bevy UI on the interface's camera: the hero's
 //! health and mana or stamina bars, the controlled creature's quickbar (its current bar's slots, by
 //! NameStrRef), the creature selected (a left click on it) with its health. No ring of its own is drawn under the creature
-//! selected: the engine's rings are its own effects (vfx.rs `selection_rings`, 0x006AAC50); #347 (a red line circle off a
+//! selected: the engine's rings are its own effects (render/vfx/rings.rs `selection_rings`, 0x006AAC50); #347 (a red line circle off a
 //! clicked follower's feet was this file's stand-in).
 //!
 //! 1 to 0 use the quickbar's slots 1 to 10 as a click on the quickbar does in the game (`PerformAbilityMessage`, aim.rs:
