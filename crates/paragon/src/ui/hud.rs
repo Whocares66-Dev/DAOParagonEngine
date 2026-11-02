@@ -316,7 +316,7 @@ fn double_click(
     buttons: Res<crate::input::controls::MouseButtons>,
     time: Res<Time<Real>>,
     world: Res<ScriptWorld>,
-    mut game: ResMut<crate::input::camera::GameCamera>,
+    mut game: ResMut<crate::camera::GameCamera>,
     mut last: Local<(f64, u32)>,
     aiming: Res<crate::input::aim::AbilityTargeting>,
 ) {

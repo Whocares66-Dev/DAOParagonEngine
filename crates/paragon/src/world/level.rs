@@ -2923,7 +2923,7 @@ pub fn spawn_level(
     }
     *look = loader.look;
     commands.insert_resource(crate::render::frame::AreaFrameEffects(area_effects));
-    commands.insert_resource(crate::input::camera_fade::Cutoff::of(level_layout.as_ref()));
+    commands.insert_resource(crate::camera::fade::Cutoff::of(level_layout.as_ref()));
     let world = commands
         .spawn((
             Name::new(format!("level {}", level.0)),
@@ -3249,7 +3249,7 @@ pub fn spawn_level(
                             },
                         ));
                         if node.mesh.as_ref().is_some_and(|m| m.cut_away) {
-                            over.insert(crate::input::camera_fade::CutAway);
+                            over.insert(crate::camera::fade::CutAway);
                         }
                         entity = commands.entity(parent);
                     }
@@ -3265,7 +3265,7 @@ pub fn spawn_level(
                         _ => node.mesh.as_ref().is_some_and(|m| m.cut_away),
                     };
                     if cut_away {
-                        entity.insert(crate::input::camera_fade::CutAway);
+                        entity.insert(crate::camera::fade::CutAway);
                     }
                     // Bevy's lightmap, for the stand-ins and the enhanced path; the ported shader
                     // reads its own.
@@ -4006,7 +4006,7 @@ fn spawn_model_tree(
         let mut entity = commands.entity(entities[i]);
         entity.insert((Mesh3d(handle.clone()), materials));
         if cut_away {
-            entity.insert(crate::input::camera_fade::CutAway);
+            entity.insert(crate::camera::fade::CutAway);
         }
         if let Some(face_head) = face_head {
             entity.insert(face_head);
@@ -4025,7 +4025,7 @@ fn spawn_model_tree(
                 },
             ));
             if cut_away {
-                over.insert(crate::input::camera_fade::CutAway);
+                over.insert(crate::camera::fade::CutAway);
             }
             over.id()
         });

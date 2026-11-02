@@ -270,7 +270,7 @@ fn choose(
     mouse: Res<ButtonInput<MouseButton>>,
     inputs: Res<crate::input::Inputs>,
     orbit: Res<crate::input::controls::Orbit>,
-    camera: Option<Res<crate::input::camera::GameCamera>>,
+    camera: Option<Res<crate::camera::GameCamera>>,
     dialogs: Query<&crate::scripting::ScriptObject, With<crate::conversation::dialogue::Dialog>>,
     install: Res<crate::world::level::Install>,
     world: Res<ScriptWorld>,

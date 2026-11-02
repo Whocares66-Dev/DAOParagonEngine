@@ -120,7 +120,7 @@ impl Cutoff {
     /// The explore controller's slot 0x38 (0x0076F6E0), the test the cutoff's fade follows: whether the camera is more
     /// than the cutoff height above the orbit's focus. True with no explore camera on (the cursor's pick, controls.rs,
     /// takes a null controller as true).
-    pub fn camera_above(&self, camera: &crate::input::camera::GameCamera) -> bool {
+    pub fn camera_above(&self, camera: &crate::camera::GameCamera) -> bool {
         camera
             .eye_and_focus()
             .is_none_or(|(eye, focus)| eye.z - focus.z > self.height)
@@ -473,7 +473,7 @@ fn within(shape: &daolib_sys::PhysicsShape, at: Affine3A, point: Vec3, reach: f3
 fn fade_near(
     mut commands: Commands,
     time: Res<Time>,
-    game: Res<crate::input::camera::GameCamera>,
+    game: Res<crate::camera::GameCamera>,
     install: Res<crate::world::level::Install>,
     scene: Scene,
     mut near: ResMut<NearFade>,
@@ -565,7 +565,7 @@ fn fade_near(
 fn fade_roofs(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    mut game: ResMut<crate::input::camera::GameCamera>,
+    mut game: ResMut<crate::camera::GameCamera>,
     cutoff: Res<Cutoff>,
     scene: Scene,
     mut fade: ResMut<RoofFade>,

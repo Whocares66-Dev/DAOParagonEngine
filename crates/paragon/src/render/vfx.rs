@@ -68,7 +68,7 @@ impl Plugin for VfxPlugin {
                 PostUpdate,
                 (simulate_emitters, light_meshes, effect_sounds)
                     .after(TransformSystems::Propagate)
-                    .after(crate::input::camera_fade::CameraFadeSystems),
+                    .after(crate::camera::fade::CameraFadeSystems),
             )
             .init_resource::<EffectSounds>()
             .init_resource::<QuadBudget>();
@@ -1860,7 +1860,7 @@ fn selection_rings(
     rings: Query<&RingOf>,
     effects: Query<&VisualEffect>,
     roots: Query<Entity, With<LevelRoot>>,
-    camera: Option<Res<crate::input::camera::GameCamera>>,
+    camera: Option<Res<crate::camera::GameCamera>>,
 ) {
     let Ok(level_root) = roots.single() else { return };
     let w = &world.0;
@@ -2242,7 +2242,7 @@ fn remote_materials(
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<crate::render::material::DaoCharacter>>,
     paths: Query<&crate::render::render_path::PathMaterials>,
-    faded: Query<&crate::input::camera_fade::CameraFaded>,
+    faded: Query<&crate::camera::fade::CameraFaded>,
     marked: Query<Entity, With<RemoteOn>>,
     mut materials: ResMut<Assets<crate::render::material::DaoCharacter>>,
 ) {
@@ -3002,7 +3002,7 @@ fn simulate_emitters(
     mut visibility: Query<&mut Visibility>,
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
-    cutoff: Res<crate::input::camera_fade::SceneCutoff>,
+    cutoff: Res<crate::camera::fade::SceneCutoff>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     world: Res<ScriptWorld>,
     objects: Query<&ScriptObject>,

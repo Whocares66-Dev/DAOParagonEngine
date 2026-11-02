@@ -160,7 +160,7 @@ impl Plugin for CutscenePlugin {
                 PostUpdate,
                 (
                     drive_camera
-                        .after(crate::input::camera::place)
+                        .after(crate::camera::place)
                         .before(TransformSystems::Propagate),
                     drive_frame_effects,
                 ),

@@ -71,6 +71,8 @@
 //! UpdateFocus' sideways term (0x00771250, the camera's right x 0x00C379A0 x the close blend) is not here: nothing writes
 //! that float, which is 0 in the file and has one reader (0x007713F0).
 
+pub(crate) mod fade;
+
 use crate::input::{KeyMessage, NumberedInput};
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::AccumulatedMouseMotion;

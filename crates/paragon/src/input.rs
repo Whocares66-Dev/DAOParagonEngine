@@ -13,8 +13,6 @@
 
 pub(crate) mod aim;
 pub(crate) mod bindings;
-pub(crate) mod camera;
-pub(crate) mod camera_fade;
 pub(crate) mod contexts;
 pub(crate) mod controls;
 pub(crate) mod cursor;

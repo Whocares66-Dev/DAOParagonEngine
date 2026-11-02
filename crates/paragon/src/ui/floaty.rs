@@ -908,7 +908,7 @@ fn update(
     install: Res<Install>,
     talks: Res<Talks>,
     glow: Res<ObjectGlow>,
-    game_camera: Res<crate::input::camera::GameCamera>,
+    game_camera: Res<crate::camera::GameCamera>,
     cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     barks: Query<(Entity, &crate::conversation::dialogue::Bark, &Text)>,

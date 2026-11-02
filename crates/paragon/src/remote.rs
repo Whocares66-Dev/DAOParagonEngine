@@ -481,7 +481,7 @@ fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // With yaw, pitch (degrees) or zoom (the controller's setting, -1 tactical to 1 close, as Eluvian's camera zoom), the game's camera is set and
     // drives the camera; with a position and target, the camera is placed and the game's let go.
     if ["yaw", "pitch", "zoom"].iter().any(|k| param(&params, k).is_some()) {
-        let mut game = world.resource_mut::<crate::input::camera::GameCamera>();
+        let mut game = world.resource_mut::<crate::camera::GameCamera>();
         game.on = true;
         if let Some(yaw) = param(&params, "yaw").and_then(Value::as_f64) {
             game.yaw = (yaw as f32).to_radians();
@@ -496,7 +496,7 @@ fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         return Ok(json!({ "game": true }));
     }
     if param(&params, "position").is_some() {
-        world.resource_mut::<crate::input::camera::GameCamera>().on = false;
+        world.resource_mut::<crate::camera::GameCamera>().on = false;
     }
     let mut cameras = world.query_filtered::<
         (&mut Transform, &mut Projection, Option<&mut FreeCameraState>),

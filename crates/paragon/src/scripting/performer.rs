@@ -1191,7 +1191,7 @@ pub(super) fn lod_bands(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
-    game_camera: Option<Res<crate::input::camera::GameCamera>>,
+    game_camera: Option<Res<crate::camera::GameCamera>>,
     cut: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     cameras: Query<&Transform, With<crate::render::render_path::PathCamera>>,
     figures: Query<(&ScriptObject, Option<&crate::world::level::ClipTree>, &Transform)>,

@@ -274,7 +274,7 @@ fn act_button(
     (mut aiming, sounds, camera): (
         ResMut<crate::input::aim::AbilityTargeting>,
         Res<crate::audio::gamesound::InterfaceSounds>,
-        Option<Res<crate::input::camera::GameCamera>>,
+        Option<Res<crate::camera::GameCamera>>,
     ),
 ) {
     ground.0 = None;
@@ -403,10 +403,10 @@ pub struct PickScene<'w, 's> {
     grid: Option<Res<'w, crate::movement::walk::Grid>>,
     ground: Option<Res<'w, crate::movement::ground::Ground>>,
     rooms: Res<'w, crate::world::rooms::RoomVisibility>,
-    cutoff: Option<Res<'w, crate::input::camera_fade::Cutoff>>,
-    camera: Option<Res<'w, crate::input::camera::GameCamera>>,
+    cutoff: Option<Res<'w, crate::camera::fade::Cutoff>>,
+    camera: Option<Res<'w, crate::camera::GameCamera>>,
     figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
-    shapes: Query<'w, 's, &'static crate::input::camera_fade::BodyShapes>,
+    shapes: Query<'w, 's, &'static crate::camera::fade::BodyShapes>,
     globals: Query<'w, 's, &'static GlobalTransform>,
 }
 

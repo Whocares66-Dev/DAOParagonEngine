@@ -88,7 +88,7 @@ pub struct Controlled;
 fn mark_controlled(
     mut commands: Commands,
     world: Res<ScriptWorld>,
-    mut game: ResMut<crate::input::camera::GameCamera>,
+    mut game: ResMut<crate::camera::GameCamera>,
     creatures: Query<(Entity, &ScriptObject, &InheritedVisibility), With<Walker>>,
     players: Query<Entity, With<Player>>,
     marked: Query<(Entity, &Transform), With<Controlled>>,
@@ -185,7 +185,7 @@ mod tests {
     fn the_mark_goes_to_the_drawing_seen() {
         let mut app = App::new();
         app.init_resource::<ScriptWorld>()
-            .insert_resource(crate::input::camera::GameCamera::default())
+            .insert_resource(crate::camera::GameCamera::default())
             .add_systems(Update, mark_controlled);
         let hero = app.world().resource::<ScriptWorld>().0.hero();
         let stale = app

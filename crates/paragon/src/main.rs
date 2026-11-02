@@ -8,6 +8,7 @@
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
 mod audio;
+mod camera;
 mod conversation;
 mod creature;
 mod input;
@@ -338,7 +339,7 @@ fn main() -> AppExit {
         world::doors::DoorsPlugin,
         world::rooms::RoomsPlugin,
         (
-            input::camera::GameCameraPlugin,
+            camera::GameCameraPlugin,
             input::controls::ControlsPlugin,
             input::InputPlugin,
             input::cursor::CursorPlugin,
@@ -353,7 +354,7 @@ fn main() -> AppExit {
     .add_plugins((
         render::trails::TrailsPlugin,
         render::trees::TreesPlugin,
-        input::camera_fade::CameraFadePlugin,
+        camera::fade::CameraFadePlugin,
         render::figure_light::FigureLightPlugin,
         world::room_anim::RoomAnimationPlugin,
     ))
@@ -404,7 +405,7 @@ fn main() -> AppExit {
             held: true,
             ..default()
         });
-        app.world_mut().resource_mut::<input::camera::GameCamera>().on = true;
+        app.world_mut().resource_mut::<camera::GameCamera>().on = true;
         // The start-up movies ([Movies] 0 to 9 of DragonAge.ini unless DisableIntroMovies), before the menu.
         ui::video::startup_movies(app.world_mut());
     }

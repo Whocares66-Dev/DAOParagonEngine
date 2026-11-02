@@ -42,7 +42,7 @@ impl Plugin for TreesPlugin {
             PostUpdate,
             tree_levels
                 .after(TransformSystems::Propagate)
-                .after(crate::input::camera_fade::CameraFadeSystems)
+                .after(crate::camera::fade::CameraFadeSystems)
                 .before(VisibilitySystems::VisibilityPropagate),
         );
     }
@@ -655,7 +655,7 @@ pub struct TreeLod {
 /// or none, and gives the shader its alpha reference or fade by its MeshTag (dao_tree.wesl).
 fn tree_levels(
     cameras: Query<&GlobalTransform, With<PathCamera>>,
-    cutoff: Res<crate::input::camera_fade::SceneCutoff>,
+    cutoff: Res<crate::camera::fade::SceneCutoff>,
     mut parts: Query<(&TreeLod, &GlobalTransform, &mut Mesh3d, &mut Visibility, &mut MeshTag)>,
 ) {
     let Some(eye) = cameras.iter().next().map(GlobalTransform::translation) else {
