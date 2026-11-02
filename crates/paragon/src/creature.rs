@@ -4,6 +4,7 @@ pub(crate) mod ambient;
 pub(crate) mod anim;
 pub(crate) mod body_shapes;
 pub(crate) mod character;
+pub(crate) mod clipset;
 pub(crate) mod face;
 pub(crate) mod figure;
 pub(crate) mod lean;

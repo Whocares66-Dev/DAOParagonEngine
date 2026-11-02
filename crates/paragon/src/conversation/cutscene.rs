@@ -74,8 +74,8 @@
 //! modes 4 and 5; without that movie, bars and a text of Paragon's own stand in for it here.
 
 use crate::conversation::participants::{Participants, Released as LetGo, bind_effects, release_effects};
+use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
-use bevy::animation::transition::AnimationTransitions;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -2213,7 +2213,7 @@ fn prepare(
         Option<&AnimationGraphHandle>,
         Option<&crate::world::level::ClipRest>,
         Option<&mut AnimationPlayer>,
-        Option<&mut AnimationTransitions>,
+        Option<&mut ClipSet>,
         Option<&mut crate::world::level::Walker>,
         Option<&Figure>,
         Has<Transform>,
@@ -2367,7 +2367,7 @@ fn prepare(
         }
         player.stop_all();
         if let Some(mut transitions) = transitions {
-            *transitions = AnimationTransitions::new();
+            *transitions = ClipSet::new();
         }
         debug!(
             "cutscene {}: actor {} with {} clips",
@@ -2642,7 +2642,7 @@ fn settle(
             Entity,
             &Transform,
             Option<&mut AnimationPlayer>,
-            Option<&mut AnimationTransitions>,
+            Option<&mut ClipSet>,
             Option<&crate::scripting::performer::Performer>,
             Option<&mut crate::world::level::Walker>,
         ),

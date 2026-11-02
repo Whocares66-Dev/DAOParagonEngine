@@ -88,7 +88,7 @@ pub type Animation = (
     AnimationPlayer,
     AnimationGraphHandle,
     crate::world::level::ClipRest,
-    bevy::animation::transition::AnimationTransitions,
+    crate::creature::clipset::ClipSet,
     CutPrepared,
 );
 

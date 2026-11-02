@@ -38,7 +38,7 @@ use paragon_script::GameMode;
 use paragon_script::World;
 use performer::effects::effect_poses;
 use performer::{
-    PlayRow, additive_animations, appear_clips, deathblow, evade, fetch_clips, idle_twitch, lod_bands,
+    PlayRow, additive_animations, appear_clips, bound_to_cut, deathblow, evade, fetch_clips, idle_twitch, lod_bands,
     mark_named_nodes, move_weapons, places_to_world, play_rows, trace_clips,
 };
 use std::collections::HashSet;
@@ -294,6 +294,7 @@ impl Plugin for ScriptPlugin {
                     appear_clips,
                     play_rows,
                     deathblow,
+                    bound_to_cut,
                     die,
                     places_to_world,
                     crate::movement::creature_stamps::sync,

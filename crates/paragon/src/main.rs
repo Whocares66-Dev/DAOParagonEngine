@@ -358,6 +358,7 @@ fn main() -> AppExit {
         render::arrows::ArrowsPlugin,
     ))
     .add_plugins(render::display_gamma::DisplayGammaPlugin)
+    .add_plugins(creature::clipset::ClipSetPlugin)
     .add_plugins((
         render::trails::TrailsPlugin,
         render::trees::TreesPlugin,

@@ -17,6 +17,7 @@ use super::install_data::InstallData;
 use super::move_update::reach_asked;
 use super::performer::{BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND};
 use super::{ScriptCache, ScriptTrace, ScriptWorld, with_functions};
+use crate::creature::clipset::ClipSet;
 use bevy::prelude::*;
 use paragon_script::{CommandData, SUCCESSFUL, USE_ABILITY, World};
 use std::time::Duration;
@@ -1014,7 +1015,7 @@ impl Attacking<'_> {
 pub(super) struct Body<'a> {
     pub(super) performer: &'a mut Performer,
     pub(super) player: &'a mut AnimationPlayer,
-    pub(super) transitions: &'a mut AnimationTransitions,
+    pub(super) transitions: &'a mut ClipSet,
     pub(super) at: &'a Transform,
     pub(super) walker: &'a mut crate::world::level::Walker,
 }

@@ -2,6 +2,7 @@
 //! paralysis's, its clip's ability impacts raised as it plays, and the ExecuteEffect command's begin and end.
 
 use super::{BLEND, Performer, TABLE_ANIMATIONS, TABLE_APPEARANCE_ROWS, TRANSITION_BLEND, load_row};
+use crate::creature::clipset::ClipSet;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld, creature_clock};
 use bevy::prelude::*;
@@ -193,7 +194,7 @@ pub(in crate::scripting) fn effect_poses(
         &ScriptObject,
         &mut Performer,
         &mut AnimationPlayer,
-        &mut AnimationTransitions,
+        &mut ClipSet,
         &mut crate::world::level::Walker,
         &AnimationGraphHandle,
         &crate::world::level::ClipRest,

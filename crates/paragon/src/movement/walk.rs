@@ -4,6 +4,7 @@
 //! drawn until the next pair). Bevy's space throughout but where the grid is asked,
 //! the game's (x, y, z) being Bevy's (x, z, -y).
 
+use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::{GadTotals, RootMotion};
 use crate::movement::transition::{
     ClipMotions, Held, Kind, Motion, SetTransition, TURN_ANGLE, fast_turn, in_stop_band, start_row,
@@ -11,7 +12,6 @@ use crate::movement::transition::{
 };
 use crate::movement::walkgrid::WalkGrid;
 use crate::world::level::{ClipTree, Install, LevelName, Walker};
-use bevy::animation::transition::AnimationTransitions;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -525,7 +525,7 @@ fn enter_stop(
     at: &Transform,
     stop: Option<(TransitionClip, f32)>,
     player: Option<&mut AnimationPlayer>,
-    transitions: Option<&mut AnimationTransitions>,
+    transitions: Option<&mut ClipSet>,
 ) -> bool {
     let row = stop_row_of(walker);
     walker.stop_row = 0;
@@ -601,7 +601,7 @@ fn walk(
             &mut Transform,
             &mut Walker,
             Option<&mut AnimationPlayer>,
-            Option<&mut AnimationTransitions>,
+            Option<&mut ClipSet>,
             Option<&crate::scripting::performer::Performer>,
             Option<&crate::scripting::ScriptObject>,
             Option<&mut RootMotion>,
@@ -695,7 +695,7 @@ fn walk(
                     }
                     if let (Some(p), Some(player), Some(transitions)) =
                         (performer, player.as_deref_mut(), transitions.as_deref_mut())
-                        && transitions.get_main_animation() == Some(held.node)
+                        && transitions.main() == Some(held.node)
                     {
                         transitions
                             .play(player, p.pause, crate::scripting::performer::MOVE_BLEND)
@@ -969,22 +969,10 @@ fn walk(
             // reset on entering idle and stop (EnterIdle 0x00A6ABF0, 0x00A6AD50).
             let lean = if leaning { walker.lean.update(dt, heading) } else { 0.0 };
             let (straight, left, right) = crate::creature::lean::Lean::weights(lean);
-            // The shares the exe gives the cycles (they total 1 while leaning). Bevy's transitions force the main clip's
-            // weight to what the fades leave (advance_transitions), so the others are weighed relative to it, which
-            // blends them to their shares (the exe's own weights are absolute; review of #368, finding 2).
-            let shares = [
-                (walker.walk, (if blended { 1.0 - run_weight } else { 1.0 }) * straight),
-                (walker.run, run_weight * straight),
-                (walker.run_lean.map(|l| l.0), left * run_weight),
-                (walker.run_lean.map(|l| l.1), right * run_weight),
-            ];
-            let main = transitions.as_deref().and_then(|t| t.get_main_animation());
-            let main_share = main.and_then(|m| shares.iter().find(|(n, _)| *n == Some(m)).map(|(_, w)| *w));
-            let main_weight = main.and_then(|m| player.animation(m)).map_or(1.0, |a| a.weight());
-            let relative = |share: f32| match main_share {
-                Some(ms) => (share / ms.max(1e-4)).min(1e4) * main_weight,
-                None => share,
-            };
+            // The shares the exe gives the cycles (they total 1 while leaning). The clip set weighs the others relative to
+            // the main clip's, which the fades leave what they leave (ClipSet::set_shares; the exe's own weights are
+            // absolute; review of #368, finding 2).
+            let mut shares: Vec<(AnimationNodeIndex, f32)> = Vec::new();
             if let Some((left_node, right_node)) = walker.run_lean {
                 for (node, weight) in [(left_node, left), (right_node, right)] {
                     if walking && leaning && weight > 0.0 {
@@ -993,7 +981,7 @@ fn walk(
                         }
                         if let Some(active) = player.animation_mut(node) {
                             active.set_speed(rate);
-                            active.set_weight(relative(weight * run_weight));
+                            shares.push((node, weight * run_weight));
                         }
                     } else if player.is_playing_animation(node) {
                         player.stop(node);
@@ -1012,9 +1000,7 @@ fn walk(
                     }
                     if let Some(active) = player.animation_mut(node) {
                         active.set_speed(rate);
-                        if blended || straight < 1.0 {
-                            active.set_weight(relative(weight));
-                        }
+                        shares.push((node, weight));
                     }
                 } else if player.is_playing_animation(node) {
                     player.stop(node);
@@ -1029,6 +1015,9 @@ fn walk(
                 } else if performer.is_none() && !player.is_playing_animation(pause) {
                     player.play(pause).repeat();
                 }
+            }
+            if let Some(clips) = transitions.as_deref_mut() {
+                clips.set_shares(&shares);
             }
         }
 

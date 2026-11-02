@@ -4829,7 +4829,7 @@ impl Drawing<'_, '_, '_, '_> {
         let mut draw =
             crate::creature::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
         let mut player = AnimationPlayer::default();
-        let mut transitions = bevy::animation::transition::AnimationTransitions::new();
+        let mut transitions = crate::creature::clipset::ClipSet::new();
         let phase = draw.pause_phase();
         let start = if phase < 0.0 { lengths[0] + phase } else { phase };
         transitions
@@ -6905,14 +6905,14 @@ pub fn spawn_character(
                 // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would start a
                 // clip on it, and the figure stood in its rest pose until the next command's clip.
                 let mut player = AnimationPlayer::default();
-                let mut transitions = bevy::animation::transition::AnimationTransitions::new();
+                let mut transitions = crate::creature::clipset::ClipSet::new();
                 transitions.play(&mut player, pause, std::time::Duration::ZERO).repeat();
                 commands.entity(walker).insert((player, transitions));
             }
             None => {
                 commands
                     .entity(walker)
-                    .insert((performer, bevy::animation::transition::AnimationTransitions::new()));
+                    .insert((performer, crate::creature::clipset::ClipSet::new()));
             }
         }
         if let Some(look) = built

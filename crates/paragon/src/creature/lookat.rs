@@ -34,8 +34,8 @@
 
 use crate::conversation::cutscene::{Acting, Cutscenes};
 use crate::conversation::dialogue::Dialogue;
+use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptObject, ScriptWorld};
-use bevy::animation::transition::AnimationTransitions;
 use bevy::app::AnimationSystems;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -351,7 +351,7 @@ pub(crate) fn look_at(
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut LookAt)>,
     creatures: Query<(Option<&ScriptObject>, Has<Acting>)>,
     install: Option<Res<crate::world::level::Install>>,
-    mut performers: Query<(&mut crate::scripting::performer::Performer, &AnimationTransitions)>,
+    mut performers: Query<(&mut crate::scripting::performer::Performer, &ClipSet)>,
     controlled: Query<&ScriptObject, With<crate::movement::follow::Controlled>>,
     mut bones: Query<&mut Transform, Without<LookAt>>,
 ) {
@@ -384,7 +384,7 @@ pub(crate) fn look_at(
         let row = performers
             .get_mut(entity)
             .ok()
-            .and_then(|(mut p, t)| p.current_row(t.get_main_animation()));
+            .and_then(|(mut p, t)| p.current_row(t.main()));
         // ResumeLookAt (0x006A0040): the animation's DisableLookAt puts the look-at to neutral and off
         // (ResetToNeutralNoRestart 0x006CAB40); otherwise it goes on (CCreatureAnimController::Resume 0x006CAB00, which
         // does nothing in mode 1 or 2). Run where the engine runs it: a command's end (EndShared 0x00746900), the end of a

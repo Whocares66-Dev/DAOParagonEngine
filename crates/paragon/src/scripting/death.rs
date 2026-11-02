@@ -15,6 +15,7 @@ use super::abilities::Casting;
 use super::install_data::InstallData;
 use super::performer::{BLEND, Performer, TABLE_ANIMATIONS, TRANSITION_BLEND, load_row};
 use super::{ScriptObject, ScriptWorld, creature_clock};
+use crate::creature::clipset::{ClipSet, Next};
 use bevy::prelude::*;
 
 /// A figure's mesh while its corpse fades (`fade_corpses`): its enhanced material made its own.
@@ -94,13 +95,10 @@ pub const DEATHS: [i32; 2] = [DIE, DEAD];
 const DIE: i32 = 250;
 const DEAD: i32 = 3;
 
-/// A creature whose death is being played: whether its loop has begun, the death's clip and the loop it goes on to.
+/// A creature whose death is being played or played out. The death's clip hands to the loop it goes on to by the clip set's
+/// Done rule (`ClipSet::then`, 0x00696C50).
 #[derive(Component)]
-pub(crate) struct Dying {
-    looped: bool,
-    clip: Option<AnimationNodeIndex>,
-    then: Option<AnimationNodeIndex>,
-}
+pub(crate) struct Dying;
 
 #[allow(clippy::type_complexity)]
 pub(super) fn die(
@@ -114,9 +112,9 @@ pub(super) fn die(
         &ScriptObject,
         &mut Performer,
         &mut AnimationPlayer,
-        &mut AnimationTransitions,
+        &mut ClipSet,
         &mut crate::world::level::Walker,
-        Option<&mut Dying>,
+        Option<&Dying>,
         Option<(
             &AnimationGraphHandle,
             &crate::world::level::ClipRest,
@@ -136,15 +134,8 @@ pub(super) fn die(
                 let pause = performer.pause;
                 transitions.play(&mut player, pause, BLEND).repeat();
             }
-            // The death's clip played out: its loop held.
-            (Some(mut dying), true) => {
-                if let (false, Some(clip), Some(then)) = (dying.looped, dying.clip, dying.then)
-                    && player.animation(clip).is_none_or(|a| a.is_finished())
-                {
-                    transitions.play(&mut player, then, BLEND).repeat();
-                    dying.looped = true;
-                }
-            }
+            // The death's clip played out: the clip set's Done rule hands it to the loop.
+            (Some(_), true) => {}
             (None, true) => {
                 commands.entity(entity).remove::<Casting>();
                 performer.until = None;
@@ -175,26 +166,25 @@ pub(super) fn die(
                 };
                 let after = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", shown, "").unwrap_or(0);
                 let then = (after != 0)
-                    .then(|| clip_of(after))
-                    .flatten()
-                    .or_else(|| clip_of(DEAD))
-                    .map(|c| c.0);
+                    .then(|| (after, clip_of(after)))
+                    .and_then(|(row, c)| c.map(|c| (row, c.0)))
+                    .or_else(|| clip_of(DEAD).map(|c| (DEAD, c.0)));
                 if let Some((node, seconds)) = clip {
-                    transitions.play(&mut player, node, if sync { TRANSITION_BLEND } else { BLEND });
+                    transitions.play_row(&mut player, shown, node, if sync { TRANSITION_BLEND } else { BLEND });
+                    // Done (0x00696C50): the death's clip on to its TransitionTo, a loop held.
+                    if let Some((row, then)) = then {
+                        transitions.then(Next::looping(then, Some(row)));
+                    }
                     paragon_script::play_death(&mut world.0, object.0, seconds);
                     info!(
                         "{now:.2} s: object {} dies: animation {shown}{} ({seconds:.2} s)",
                         object.0,
                         if sync { ", a sync death" } else { "" }
                     );
-                } else if let Some(node) = then {
-                    transitions.play(&mut player, node, BLEND).repeat();
+                } else if let Some((row, node)) = then {
+                    transitions.play_row(&mut player, row, node, BLEND).repeat();
                 }
-                commands.entity(entity).insert(Dying {
-                    looped: clip.is_none(),
-                    clip: clip.map(|c| c.0),
-                    then,
-                });
+                commands.entity(entity).insert(Dying);
             }
         }
     }

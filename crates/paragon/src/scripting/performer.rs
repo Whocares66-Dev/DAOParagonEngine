@@ -9,6 +9,7 @@ use super::attack::{ATTACK_SWING, AttackState, Body, HIT_ROWS, MISS_ROWS, SwingE
 use super::install_data::InstallData;
 use super::route::Searching;
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
+use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use effects::{Pose, executing_effect};
@@ -124,10 +125,6 @@ pub struct Performer {
     pub(super) deferred: Option<CommandData>,
     /// Where a turned start's clip leaves the run cycle (its MvmtSetOffset event, in seconds), by row.
     pub offsets: HashMap<i32, f32>,
-    /// When the one-shot under way (a run's stop clip, a cast's end) hands back to the pause, and that clip: the hand-back
-    /// is the clip's own TransitionTo, so it comes whatever the creature's command or stance, unless another clip has
-    /// taken over meanwhile.
-    pub(super) stopping: Option<(f32, AnimationNodeIndex, Duration)>,
     /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
     /// (`evade`).
     pub(super) evade_for: Option<u32>,
@@ -138,9 +135,6 @@ pub struct Performer {
     pub(super) blow: Option<Blow>,
     /// The pose of an effect it stands under (`effect_poses`).
     pub(super) pose: Option<Pose>,
-    /// A one-shot row played on it outside its commands (`PlayRow`, a conversation line's gesture): when it ends, its node,
-    /// and the row its TransitionTo goes on to (`play_rows`).
-    gesture: Option<(f32, AnimationNodeIndex, i32)>,
     /// The interact command (type 37) under way: its reposition and sync animation (`interact`).
     pub(super) interact: Option<super::interact::Interacting>,
     /// The row of the animation last played (the animation controller's current animation, AnimBase +0x13C, which the
@@ -224,7 +218,7 @@ pub(super) fn sheathing(
     world: &mut paragon_script::World,
     performer: &mut Performer,
     player: &mut AnimationPlayer,
-    transitions: &mut AnimationTransitions,
+    transitions: &mut ClipSet,
     object: u32,
     command: &CommandData,
     now: f32,
@@ -264,7 +258,7 @@ pub(super) fn play_stance(
     world: &mut paragon_script::World,
     performer: &mut Performer,
     player: &mut AnimationPlayer,
-    transitions: &mut AnimationTransitions,
+    transitions: &mut ClipSet,
     object: u32,
     drawn: bool,
     fighting: bool,
@@ -582,7 +576,7 @@ pub(super) fn deathblow(
         &ScriptObject,
         &mut Performer,
         &mut AnimationPlayer,
-        &mut AnimationTransitions,
+        &mut ClipSet,
         &mut crate::world::level::Walker,
         &AnimationGraphHandle,
         &crate::world::level::ClipRest,
@@ -730,6 +724,9 @@ pub(super) fn deathblow(
             c.4.speed = 0.0;
             c.4.running = false;
             c.3.play(&mut c.2, cast_node, BLEND);
+            // The cast clip hands back to the pause when it is done (0x00696C50, at 3.0), the command ending with it.
+            let pause = c.1.pause;
+            c.3.then(Next::looping(pause, Some(PAUSE_ROW)));
             // Turned to the target from where it stands.
             c.4.facing = f32::atan2(-(to.x - from.x), to.y - from.y);
         }
@@ -747,9 +744,31 @@ pub(super) fn deathblow(
             if world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id) == Some(command) {
                 world.0.complete(object.0, SUCCESSFUL);
             }
-            let pause = performer.pause;
-            transitions.play(&mut player, pause, BLEND).repeat();
+            // The pause comes by the clip's Done, asked at its start; a clip that had not ended is handed back now.
+            if !transitions.handing_on() {
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, BLEND).repeat();
+            }
         }
+    }
+}
+
+/// What `Conversation::BindLookAt` (0x007F2460) does to a creature a cut binds besides the look-at: `HardStop` (the movement
+/// controller to idle, its tree weights zeroed and leaf clips stopped: 0x00A6BE10) and `SetCombatTrees(0)` (0x006A7F30, the
+/// combat trees off). The equip events 5 and 6 are the cut's weapons (`ActionDrawWeapon`). Not done: `StopAllSounds`
+/// (0x0069E590: `SoundEmitter::StopAllInstances` on the emitters at +0x870 and +0x8D0, which Paragon's creature voices do not
+/// map to yet) and the physics controller's destruction.
+pub(super) fn bound_to_cut(
+    mut bound: Query<(&mut Performer, &mut crate::world::level::Walker), Added<crate::conversation::cutscene::Acting>>,
+) {
+    for (mut performer, mut walker) in &mut bound {
+        performer.stance_wanted = false;
+        performer.moving = false;
+        walker.stop(true);
+        walker.stop_pending = false;
+        walker.speed = 0.0;
+        walker.running = false;
+        walker.turning = None;
     }
 }
 
@@ -767,7 +786,7 @@ pub(super) fn appear_clips(
         &ScriptObject,
         &mut Performer,
         &mut AnimationPlayer,
-        &mut AnimationTransitions,
+        &mut ClipSet,
         &AnimationGraphHandle,
         &crate::world::level::ClipRest,
         &crate::world::level::ClipTree,
@@ -819,7 +838,6 @@ const ROW_TYPE_ONE_SHOT: i32 = 4;
 #[allow(clippy::type_complexity)]
 pub(super) fn play_rows(
     install: Res<crate::world::level::Install>,
-    world: Res<ScriptWorld>,
     mut asked: MessageReader<PlayRow>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
@@ -827,7 +845,7 @@ pub(super) fn play_rows(
         &ScriptObject,
         &mut Performer,
         &mut AnimationPlayer,
-        &mut AnimationTransitions,
+        &mut ClipSet,
         &AnimationGraphHandle,
         &crate::world::level::ClipRest,
         &crate::world::level::ClipTree,
@@ -835,21 +853,10 @@ pub(super) fn play_rows(
 ) {
     use paragon_script::Data;
     let asked: Vec<PlayRow> = asked.read().copied().collect();
-    let now = creature_clock(&world);
     let data = InstallData::new(&install.0, None);
     for (object, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
-        let (row, blend) = match asked.iter().rev().find(|a| a.object == object.0) {
-            Some(a) => (a.row, None),
-            None => match performer.gesture {
-                Some((end, node, next)) if now >= end => {
-                    performer.gesture = None;
-                    if transitions.get_main_animation() != Some(node) || world.0.creature_dead(object.0) {
-                        continue;
-                    }
-                    (next, Some(TRANSITION_BLEND))
-                }
-                _ => continue,
-            },
+        let Some(row) = asked.iter().rev().find(|a| a.object == object.0).map(|a| a.row) else {
+            continue;
         };
         let (node, length) = if row == 1 {
             let length = install
@@ -873,20 +880,55 @@ pub(super) fn play_rows(
                 None => continue,
             }
         };
-        if transitions.get_main_animation() == Some(node) {
+        if transitions.main() == Some(node) {
             continue;
         }
-        let blend = blend.unwrap_or(Duration::from_secs_f32(0.2 * length));
-        let one_shot = row != 1 && data.m2da_int(TABLE_ANIMATIONS, "Type", row, "") == Some(ROW_TYPE_ONE_SHOT);
-        let playing = transitions.play(&mut player, node, blend);
+        let blend = Duration::from_secs_f32(0.2 * length);
+        let is_one_shot = |r: i32| r != 1 && data.m2da_int(TABLE_ANIMATIONS, "Type", r, "") == Some(ROW_TYPE_ONE_SHOT);
+        let one_shot = is_one_shot(row);
+        let playing = transitions.play_row(&mut player, row, node, blend);
         if one_shot {
-            let next = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(1);
-            performer.gesture = Some((now + length, node, if next > 0 { next } else { 1 }));
+            // The clip's TransitionTo when it is done (Done, 0x00696C50), and on from a one-shot of its own: a gesture
+            // back to the pause, an enter clip on to its loop (800 to 802).
+            let mut from = row;
+            for _ in 0..4 {
+                let next = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", from, "").unwrap_or(1);
+                let next = if next > 0 { next } else { 1 };
+                let found = if next == 1 {
+                    Some(performer.pause)
+                } else {
+                    load_row(
+                        &install.0,
+                        &mut graphs,
+                        &mut clip_assets,
+                        graph,
+                        rest,
+                        tree,
+                        &mut performer,
+                        next,
+                    )
+                    .map(|c| c.0)
+                };
+                let Some(node) = found else { break };
+                let again = is_one_shot(next);
+                let step = Next {
+                    node,
+                    row: Some(next),
+                    repeat: !again,
+                };
+                if from == row {
+                    transitions.then(step);
+                } else {
+                    transitions.and_then(step);
+                }
+                if !again {
+                    break;
+                }
+                from = next;
+            }
         } else {
             playing.repeat();
-            performer.gesture = None;
         }
-        performer.stopping = None;
         debug!("object {} plays row {row} ({length:.2} s)", object.0);
     }
 }
@@ -907,19 +949,14 @@ pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
 /// comes once the creature stands idle. Only a sheathed creature twitches (0x007C34C0).
 pub(super) fn idle_twitch(
     mut world: ResMut<ScriptWorld>,
-    mut creatures: Query<(
-        &ScriptObject,
-        &mut Performer,
-        &mut AnimationPlayer,
-        &mut AnimationTransitions,
-    )>,
+    mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer, &mut ClipSet)>,
 ) {
     let now = creature_clock(&world);
     let party = paragon_script::members_in_order(&world.0);
     for (object, mut performer, mut player, mut transitions) in &mut creatures {
         // The pause played as row 1 runs at its speed + (rand % 90) / 100 - 0.45 (0x0069B478), drawn when it becomes the
         // main clip.
-        let pause_main = transitions.get_main_animation() == Some(performer.pause);
+        let pause_main = transitions.main() == Some(performer.pause);
         if pause_main && !performer.pause_speed_set {
             let speed = 1.0 + (performer.random() % 90) as f32 / 100.0 - 0.45;
             if let Some(active) = player.animation_mut(performer.pause) {
@@ -927,18 +964,6 @@ pub(super) fn idle_twitch(
             }
         }
         performer.pause_speed_set = pause_main;
-        // A one-shot's end hands back to the pause (the animation set's Done, 0x00696C50, at 3.0: the game's Pause after a
-        // cast's end comes 0.8 s after Cast Direct end 290 while the caster's AI Wait runs, Eluvian's animation.played).
-        if let Some((back, clip, blend)) = performer.stopping
-            && now >= back
-        {
-            performer.stopping = None;
-            if transitions.get_main_animation() == Some(clip) && !world.0.creature_dead(object.0) {
-                let pause = performer.pause;
-                transitions.play(&mut player, pause, blend).repeat();
-            }
-            continue;
-        }
         let Some(o) = world.0.get(object.0) else { continue };
         let standing = !world.0.creature_dead(object.0)
             && o.current.is_none()
@@ -959,7 +984,8 @@ pub(super) fn idle_twitch(
             performer.twitch_next = 0.0;
             continue;
         }
-        if performer.stopping.is_some() {
+        // A one-shot is handing on (the clip set's Done, 0x00696C50).
+        if transitions.handing_on() {
             continue;
         }
         if let Some(back) = performer.twitching {
@@ -973,7 +999,7 @@ pub(super) fn idle_twitch(
         // Only in its pause: the idle update returns early unless its current base animation is row 1
         // (0x006956B0 == 1, animidle 1.2). A loop a PlayAnimation left going (COMMAND_LOOPING: Lily's
         // prayer, 652) is not the pause, and stays.
-        if transitions.get_main_animation() != Some(performer.pause) {
+        if transitions.main() != Some(performer.pause) {
             performer.twitch_next = 0.0;
             continue;
         }
@@ -1126,12 +1152,10 @@ impl Performer {
             drawing: None,
             deferred: None,
             offsets: HashMap::default(),
-            stopping: None,
             evade_for: None,
             wield: 1,
             pose: None,
             blow: None,
-            gesture: None,
             interact: None,
             last_row: None,
             last_node: None,
@@ -1183,7 +1207,6 @@ impl Performer {
         self.wield = figure.wield;
         self.flinch = None;
         self.upper = None;
-        self.stopping = None;
     }
 
     /// The next of a small generator (xorshift), for the picks the engine makes with rand().
@@ -1231,13 +1254,13 @@ impl Performer {
         &self,
         walker: &mut crate::world::level::Walker,
         player: &mut AnimationPlayer,
-        transitions: &mut AnimationTransitions,
+        transitions: &mut ClipSet,
     ) {
         if walker.motion != crate::movement::transition::Motion::Moving {
             return;
         }
         if let Some((cycle, rate)) = self.cycle(walker.running)
-            && transitions.get_main_animation() != Some(cycle)
+            && transitions.main() != Some(cycle)
             && walker.held.is_none()
         {
             transitions.play(player, cycle, MOVE_BLEND).repeat().set_speed(rate);
@@ -1390,10 +1413,10 @@ pub(super) fn trace_clips(
     time: Res<Time>,
     world: Res<ScriptWorld>,
     mut last: Local<HashMap<Entity, AnimationNodeIndex>>,
-    creatures: Query<(Entity, &ScriptObject, &Performer, &AnimationTransitions)>,
+    creatures: Query<(Entity, &ScriptObject, &Performer, &ClipSet)>,
 ) {
     for (entity, object, performer, transitions) in &creatures {
-        let Some(main) = transitions.get_main_animation() else {
+        let Some(main) = transitions.main() else {
             continue;
         };
         if last.insert(entity, main) == Some(main) {
@@ -1728,8 +1751,17 @@ pub(super) fn step_animation(
     };
     match playing.step(&data, &length) {
         AnimationStep::Run { play, seconds, blend } => {
-            if let Some(&(node, _)) = play.and_then(|a| body.performer.clips.get(&a)) {
-                body.transitions.play(body.player, node, fade(blend, play)).repeat();
+            if let (Some(row), Some(&(node, _))) = (play, play.and_then(|a| body.performer.clips.get(&a))) {
+                // A row of the tables' Type with bit 1 loops; any other is a one-shot, which holds its last pose until
+                // the step ends (an unknown Type loops, as every step's clip did).
+                use paragon_script::Data;
+                let looping = data
+                    .m2da_int(TABLE_ANIMATIONS, "Type", row, "")
+                    .is_none_or(|t| t & 1 != 0);
+                let active = body.transitions.play_row(body.player, row, node, fade(blend, play));
+                if looping {
+                    active.repeat();
+                }
             }
             body.performer.until = Some(now + seconds);
             body.performer.step = Some((now, seconds));
@@ -1749,8 +1781,19 @@ pub(super) fn step_animation(
                 }
                 _ if status == LOOPING => {}
                 _ => {
+                    // The step's clip hands on to the pause when it is done (0x00696C50, at 3.0); one that loops has no end,
+                    // and goes at once.
                     let pause = body.performer.pause;
-                    body.transitions.play(body.player, pause, BLEND).repeat();
+                    let ends = body
+                        .transitions
+                        .main()
+                        .and_then(|m| body.player.animation(m))
+                        .is_some_and(|a| a.repeat_mode() == bevy::animation::RepeatAnimation::Never);
+                    if ends {
+                        body.transitions.then(Next::looping(pause, Some(PAUSE_ROW)));
+                    } else {
+                        body.transitions.play(body.player, pause, BLEND).repeat();
+                    }
                 }
             }
             true
@@ -1916,7 +1959,7 @@ mod figure_tests {
                 Performer::new(node, HashMap::default()),
                 crate::world::level::Walker::default(),
                 AnimationPlayer::default(),
-                AnimationTransitions::new(),
+                ClipSet::new(),
                 Transform::IDENTITY,
             ))
             .id();

@@ -11,6 +11,7 @@ use super::performer::effects::executing_effect;
 use super::performer::{BLEND, MOVE_BLEND, Performer, overlay_stance, run_flag, runs, sheathing, step_animation};
 use super::route::{Searching, Then, mover_of, step_search};
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
+use crate::creature::clipset::ClipSet;
 use bevy::prelude::*;
 use paragon_script::{
     ATTACK, CommandData, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
@@ -35,7 +36,7 @@ pub(super) fn stance(
         &mut Performer,
         &mut crate::world::level::Walker,
         &mut AnimationPlayer,
-        &mut AnimationTransitions,
+        &mut ClipSet,
         Has<crate::conversation::cutscene::Acting>,
     )>,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
@@ -210,7 +211,7 @@ pub(crate) fn carry_out(
         &ScriptObject,
         &mut Performer,
         &mut AnimationPlayer,
-        &mut AnimationTransitions,
+        &mut ClipSet,
         &mut Transform,
         &mut crate::world::level::Walker,
     )>,

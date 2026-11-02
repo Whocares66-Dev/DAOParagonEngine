@@ -25,12 +25,12 @@
 //! that a waypoint's +0x130 is its turn applied to +y (#169; checked against the picture: vanilla's figure faces the camera
 //! at first, and `Paperdoll.RotatePaperdollCamera -60` turns it 60 degrees to face the screen's right).
 
+use crate::creature::clipset::ClipSet;
 use crate::scripting::ScriptWorld;
 use crate::scripting::performer::Performer;
 use crate::ui::gui::SharedTree;
 use crate::world::level::{AreaToShow, Paperdoll};
 use bevy::animation::AnimationPlayer;
-use bevy::animation::transition::AnimationTransitions;
 use bevy::prelude::*;
 use std::time::Duration;
 
@@ -283,7 +283,7 @@ fn turn_figure(
 fn twitch_figure(
     time: Res<Time>,
     mut stage: ResMut<Stage>,
-    mut figures: Query<(&Performer, &mut AnimationPlayer, &mut AnimationTransitions), With<Paperdoll>>,
+    mut figures: Query<(&Performer, &mut AnimationPlayer, &mut ClipSet), With<Paperdoll>>,
 ) {
     let Ok((performer, mut player, mut transitions)) = figures.single_mut() else {
         return;

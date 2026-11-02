@@ -30,6 +30,7 @@ use super::performer::{
     play_stance,
 };
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
+use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::prelude::*;
 use paragon_script::{ATTACK, CommandData, SUCCESSFUL, USE_ABILITY, World};
 use std::time::Duration;
@@ -363,7 +364,7 @@ struct Caster<'a> {
     walker: &'a mut crate::world::level::Walker,
     performer: Option<&'a mut Performer>,
     player: Option<&'a mut AnimationPlayer>,
-    transitions: Option<&'a mut AnimationTransitions>,
+    transitions: Option<&'a mut ClipSet>,
 }
 
 impl Caster<'_> {
@@ -423,6 +424,13 @@ impl Caster<'_> {
             o.state.insert("weapons_unsheathed", i32::from(drawn));
         }
         None
+    }
+
+    /// What the main clip hands to when it is done (`ClipSet::then`).
+    fn then(&mut self, next: Next) {
+        if let Some(clips) = self.transitions.as_deref_mut() {
+            clips.then(next);
+        }
     }
 
     fn play_with(&mut self, node: AnimationNodeIndex, repeat: bool, blend: Duration) {
@@ -587,7 +595,7 @@ impl Abilities<'_> {
     /// The host's side of the use's end, however it ended: its melee place and conjure effect let go (the command's
     /// end, 0x00746BA0), and its body handed on: to `after`, a command that has taken over and plays its own clips (an
     /// attack's walk or swing, an ExecuteEffect's pose), with only its walk dropped; else with `until` a clip still
-    /// playing (the cast's end) handing back to the pause at that time (a `Performer`'s `stopping`); else the pause now.
+    /// playing (the cast's end) handing back to the pause at that time (the clip set's Done); else the pause now.
     fn ended(
         &mut self,
         object: u32,
@@ -604,10 +612,15 @@ impl Abilities<'_> {
             return;
         }
         match (until, body.performer.as_deref_mut()) {
-            (Some((until, clip)), Some(performer)) => {
+            (Some((_, clip)), Some(performer)) => {
                 body.walker.path.clear();
                 body.walker.next = 0;
-                performer.stopping = Some((until, clip, TRANSITION_BLEND));
+                // The end clip hands back to the pause when it is done (0x00696C50), unless another clip has taken over.
+                if let Some(clips) = body.transitions.as_deref_mut()
+                    && clips.main() == Some(clip)
+                {
+                    clips.then(Next::looping(performer.pause, Some(PAUSE_ROW)));
+                }
             }
             _ => body.stand(),
         }
@@ -752,14 +765,11 @@ impl Abilities<'_> {
                     launched = self.impact(object, &state, body).or(launched);
                 }
                 state.phase = CastPhase::Cast { impacts, until, then };
-                // The cast clip done, the clip that follows it plays (the animation set's Done handler
-                // plays a finished clip's TransitionTo, 0x00696C50).
+                // The cast clip done, the clip that follows it plays: the animation set's Done (0x00696C50), asked of the
+                // clip set when the cast clip began (`cast_clip`); here only that it has begun is noted.
                 if let Some((at, row, length, false)) = then
                     && now >= at
                 {
-                    if let Some((node, _)) = body.clip(row) {
-                        body.play_with(node, false, TRANSITION_BLEND);
-                    }
                     then = Some((at, row, length, true));
                     state.phase = CastPhase::Cast { impacts, until, then };
                 }
@@ -1100,6 +1110,12 @@ impl Abilities<'_> {
             ),
             _ => (timed.unwrap_or(seconds), None),
         };
+        // The cast clip's TransitionTo, played when it is done (Done, 0x00696C50, at 3.0).
+        if then.is_some()
+            && let Some((node, _)) = end
+        {
+            body.then(Next::once(node, Some(end_row)));
+        }
         state.phase = CastPhase::Cast {
             impacts,
             until: now + command.max(hold),
@@ -1340,7 +1356,7 @@ pub(super) fn use_abilities(
         &mut crate::world::level::Walker,
         Option<&mut Performer>,
         Option<&mut AnimationPlayer>,
-        Option<&mut AnimationTransitions>,
+        Option<&mut ClipSet>,
         Option<&Casting>,
         Option<&ChildOf>,
         Option<&crate::world::level::ClipTree>,
