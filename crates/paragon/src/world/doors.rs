@@ -12,6 +12,8 @@
 //! state's change plays the transition, then the idle; a placeable drawn plays its state's idle at
 //! once. The clips move the model's nodes rigidly (a door's leaf about its hinge).
 
+use crate::render::material_fade::{CameraFaded, FadeAssets};
+use crate::render::render_path::PathMaterials;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -471,6 +473,52 @@ pub fn use_spot(
                 .flatten()
                 .or_else(|| grid.get_safe_location(at, 0.0, 1.5 + personal_space + interact, mover, false))
         }
+    }
+}
+
+/// An open door's opacity, the model's alpha 0x0074E850 gives it (GOG 1.05; DAOLib dev/PLACEABLES.md): only for a
+/// placeable whose BaseType (+0x638) is 1, 1.0 while its state blocks (`DoorBlocks`, 0x0074BCC0) and 0.6 (0x00C0CBC8)
+/// when it does not, unless the game mode is 4 or 5 (a conversation or a cutscene: 0x006403F0 hands it the mode's own
+/// test as the argument and applies it to every placeable as one begins or ends), when it is 1.0. The slot called
+/// (+0x5C of the model, +0x70) is inferred to be the model's opacity: the game's own draw of Redcliffe's open gate
+/// (state 2) is a blended Prop1 with mml_fOpacityMultiplier 0.6, and 1.0 opaque with the gate shut (Eluvian's
+/// frame_capture, 2026-10-24). Drawn as the cut-away meshes are (`FadeAssets`).
+const OPEN_DOOR_ALPHA: f32 = 0.6;
+
+#[allow(clippy::type_complexity)]
+pub(crate) fn fade_doors(
+    mut commands: Commands,
+    install: Res<crate::world::level::Install>,
+    scene: crate::camera::fade::Scene,
+    placeables: Query<(Entity, &crate::scripting::ScriptObject), With<PlaceableRest>>,
+    children: Query<&Children>,
+    mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
+    mut assets: FadeAssets,
+    mut doors: Local<HashMap<i32, bool>>,
+    mut given: Local<HashMap<Entity, f32>>,
+) {
+    let on = scene.on();
+    for (entity, object) in &placeables {
+        let Some(o) = scene.world.0.get(object.0) else { continue };
+        let door = *doors
+            .entry(o.appearance)
+            .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
+        if !door {
+            continue;
+        }
+        let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+        let blocks =
+            o.active && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
+        let alpha = if blocks || on { 1.0 } else { OPEN_DOOR_ALPHA };
+        if given.get(&entity).copied().unwrap_or(1.0) == alpha {
+            continue;
+        }
+        for part in children.iter_descendants(entity) {
+            if let Ok((mut materials, faded)) = meshes.get_mut(part) {
+                assets.set(&mut commands, part, &mut materials, faded, alpha);
+            }
+        }
+        given.insert(entity, alpha);
     }
 }
 

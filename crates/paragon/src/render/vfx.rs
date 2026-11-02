@@ -2242,7 +2242,7 @@ fn remote_materials(
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<crate::render::material::DaoCharacter>>,
     paths: Query<&crate::render::render_path::PathMaterials>,
-    faded: Query<&crate::camera::fade::CameraFaded>,
+    faded: Query<&crate::render::material_fade::CameraFaded>,
     marked: Query<Entity, With<RemoteOn>>,
     mut materials: ResMut<Assets<crate::render::material::DaoCharacter>>,
 ) {

@@ -42,16 +42,16 @@
 //! -> Object slot 0x148, 0x00546650, which also sets every mesh of it cut away; 1 clears them all): the candles,
 //! fires, torches and sun beams placed in rooms. Core's room reader does not give the field yet.
 
-use crate::render::material::{DaoCharacter, DaoStatic};
-use crate::render::render_path::{PathMaterials, Vanilla};
+use crate::creature::body_shapes::{BodyShapes, body_shapes};
+use crate::render::material_fade::{CameraFaded, FadeAssets};
+use crate::render::render_path::PathMaterials;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use std::sync::Arc;
 
-/// The near fade's sphere about the camera, its mask, its alpha and its speed a second.
+/// The near fade's sphere about the camera, its alpha and its speed a second (its mask is the bodies', body_shapes.rs).
 const NEAR_RADIUS: f32 = 0.25;
-const NEAR_MASK: u32 = 0x2;
 const NEAR_ALPHA: f32 = 0.05;
 const NEAR_SPEED: f32 = 5.0;
 /// The scene camera manager's longest step (0x00C038F4).
@@ -72,7 +72,7 @@ impl Plugin for CameraFadePlugin {
             .init_resource::<NearFade>()
             .add_systems(
                 PostUpdate,
-                (fade_near, fade_roofs, fade_doors)
+                (fade_near, fade_roofs, crate::world::doors::fade_doors)
                     .in_set(CameraFadeSystems)
                     .after(TransformSystems::Propagate),
             );
@@ -200,240 +200,18 @@ struct NearFade {
     alphas: HashMap<Entity, (f32, f32)>,
 }
 
-/// A creature's body shapes (its parts' .phy shapes under mask 2) bound to its nodes: a component of its figure
-/// (figure.rs), whose nodes they are.
-#[derive(Component)]
-pub struct BodyShapes(Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>);
-
-/// A mesh faded by the camera: the materials it had and its own copies, which the fade writes.
-#[derive(Component)]
-pub(crate) struct CameraFaded {
-    original: PathMaterials,
-    own: PathMaterials,
-}
-
-impl CameraFaded {
-    /// The character material the mesh had before the fade, which it gets back after: what an effect's remote
-    /// material must reach as well as the copy bound meanwhile (vfx.rs `remote_materials`).
-    pub(crate) fn original_character(&self) -> Option<&Handle<DaoCharacter>> {
-        match &self.original.vanilla {
-            Vanilla::Character(h) => Some(h),
-            _ => None,
-        }
-    }
-}
-
-#[derive(bevy::ecs::system::SystemParam)]
-struct FadeAssets<'w> {
-    statics: ResMut<'w, Assets<DaoStatic>>,
-    characters: ResMut<'w, Assets<DaoCharacter>>,
-    standard: ResMut<'w, Assets<StandardMaterial>>,
-}
-
-impl FadeAssets<'_> {
-    /// One mesh at `alpha`: its own copies made at the first fade, the opacity and the enhanced alpha the original's
-    /// times `alpha`, blended; at 1 its materials given back (or, where something else has since given it others,
-    /// those set back to the original's opacity and blending).
-    fn set(
-        &mut self,
-        commands: &mut Commands,
-        entity: Entity,
-        materials: &mut PathMaterials,
-        faded: Option<&CameraFaded>,
-        alpha: f32,
-    ) {
-        if alpha >= 1.0 {
-            let Some(faded) = faded else { return };
-            if same(materials, &faded.own) {
-                *materials = faded.original.clone();
-            } else {
-                self.write(materials, &faded.original, 1.0);
-            }
-            commands.entity(entity).try_remove::<CameraFaded>();
-            return;
-        }
-        let original = match faded {
-            Some(f) => f.original.clone(),
-            None => {
-                let original = materials.clone();
-                let own = PathMaterials {
-                    vanilla: match &original.vanilla {
-                        Vanilla::Static(h) => self
-                            .statics
-                            .get(h)
-                            .cloned()
-                            .map_or(original.vanilla.clone(), |m| Vanilla::Static(self.statics.add(m))),
-                        Vanilla::Character(h) => self
-                            .characters
-                            .get(h)
-                            .cloned()
-                            .map_or(original.vanilla.clone(), |m| Vanilla::Character(self.characters.add(m))),
-                        other => other.clone(),
-                    },
-                    enhanced: self
-                        .standard
-                        .get(&original.enhanced)
-                        .cloned()
-                        .map_or(original.enhanced.clone(), |m| self.standard.add(m)),
-                };
-                *materials = own.clone();
-                commands.entity(entity).try_insert(CameraFaded {
-                    original: original.clone(),
-                    own,
-                });
-                original
-            }
-        };
-        self.write(materials, &original, alpha);
-    }
-
-    /// `alpha` times the original's opacity on `materials`, blended below 1, the original's blending at 1.
-    fn write(&mut self, materials: &PathMaterials, original: &PathMaterials, alpha: f32) {
-        match (&materials.vanilla, &original.vanilla) {
-            (Vanilla::Static(h), Vanilla::Static(o)) => {
-                let Some((opacity, mode)) = self.statics.get(o).map(|m| (m.params.misc.x, m.alpha_mode)) else {
-                    return;
-                };
-                if let Some(mut m) = self.statics.get_mut(h) {
-                    m.params.misc.x = opacity * alpha;
-                    m.alpha_mode = if alpha < 1.0 { AlphaMode::Blend } else { mode };
-                }
-            }
-            (Vanilla::Character(h), Vanilla::Character(o)) => {
-                let Some((opacity, mode)) = self.characters.get(o).map(|m| (m.params.misc.x, m.alpha_mode)) else {
-                    return;
-                };
-                if let Some(mut m) = self.characters.get_mut(h) {
-                    m.params.misc.x = opacity * alpha;
-                    m.alpha_mode = if alpha < 1.0 { AlphaMode::Blend } else { mode };
-                }
-            }
-            _ => {}
-        }
-        let Some((base, mode)) = self
-            .standard
-            .get(&original.enhanced)
-            .map(|m| (m.base_color.alpha(), m.alpha_mode))
-        else {
-            return;
-        };
-        if let Some(mut m) = self.standard.get_mut(&materials.enhanced) {
-            m.base_color.set_alpha(base * alpha);
-            m.alpha_mode = if alpha < 1.0 { AlphaMode::Blend } else { mode };
-        }
-    }
-}
-
-/// Whether two meshes' materials are the same handles.
-fn same(a: &PathMaterials, b: &PathMaterials) -> bool {
-    let vanilla = match (&a.vanilla, &b.vanilla) {
-        (Vanilla::Static(x), Vanilla::Static(y)) => x == y,
-        (Vanilla::Character(x), Vanilla::Character(y)) => x == y,
-        _ => true,
-    };
-    vanilla && a.enhanced == b.enhanced
-}
-
 /// The script world and what says whether a conversation or a cutscene is on.
 #[derive(bevy::ecs::system::SystemParam)]
-struct Scene<'w> {
-    world: Res<'w, crate::scripting::ScriptWorld>,
+pub(crate) struct Scene<'w> {
+    pub(crate) world: Res<'w, crate::scripting::ScriptWorld>,
     dialogue: Res<'w, crate::conversation::dialogue::Dialogue>,
     cutscenes: Res<'w, crate::conversation::cutscene::Cutscenes>,
 }
 
 impl Scene<'_> {
     /// Whether the game is in a mode the near fade skips or the roofs show in: a conversation or a cutscene.
-    fn on(&self) -> bool {
+    pub(crate) fn on(&self) -> bool {
         self.cutscenes.playing.is_some() || self.dialogue.speaker(&self.world).is_some()
-    }
-}
-
-/// The shapes of a creature's parts under mask 2, bound to its nodes as the vfx's are (vfx.rs `bind_shapes`: a later
-/// part's shapes under a bone take the place of an earlier part's).
-fn body_shapes(
-    install: &daolib_sys::Index,
-    read: &mut HashMap<String, Arc<Vec<daolib_sys::PhysicsShape>>>,
-    owner: Entity,
-    children: &Query<&Children>,
-    parts: &Query<&crate::render::vfx::PhysicsPart>,
-    names: &Query<&Name>,
-) -> Option<Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>> {
-    let mut found: Vec<&crate::render::vfx::PhysicsPart> = children
-        .iter_descendants(owner)
-        .filter_map(|e| parts.get(e).ok())
-        .filter(|p| !p.item)
-        .collect();
-    if found.is_empty() {
-        return None;
-    }
-    found.sort_by_key(|p| p.order);
-    let mut by_node: HashMap<String, Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>> = HashMap::new();
-    for part in found {
-        let model = part.model.to_ascii_lowercase();
-        let shapes = read
-            .entry(model.clone())
-            .or_insert_with(|| {
-                Arc::new(
-                    install
-                        .read(&format!("{model}.phy"))
-                        .map(|b| daolib_sys::physics_shapes(&b))
-                        .unwrap_or_default(),
-                )
-            })
-            .clone();
-        if shapes.is_empty() {
-            continue;
-        }
-        let mut nodes: HashMap<String, Entity> = HashMap::new();
-        for e in children.iter_descendants(part.scope) {
-            if let Ok(name) = names.get(e) {
-                nodes.entry(name.as_str().to_ascii_lowercase()).or_insert(e);
-            }
-        }
-        let mut own: HashMap<String, Vec<_>> = HashMap::new();
-        for shape in shapes.iter() {
-            let key = shape.node.to_ascii_lowercase();
-            let Some(&node) = nodes.get(&key) else { continue };
-            let list = own.entry(key).or_default();
-            if shape.mask & NEAR_MASK != 0 && shape.kind != daolib_sys::ShapeKind::Other {
-                let q = shape.rotation;
-                let local = Affine3A::from_rotation_translation(
-                    Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize(),
-                    Vec3::from_array(shape.position),
-                );
-                list.push((node, local, shape.clone()));
-            }
-        }
-        by_node.extend(own);
-    }
-    Some(by_node.into_values().flatten().collect())
-}
-
-impl BodyShapes {
-    /// The creature's body capsules as the cursor's ray meets them (mask 2, following their bones: kinematic actors of
-    /// `MMHNodeCollisionObjType` 1, DAOLib dev/GUI.md "Creatures in the cursor's mask"): each a segment between its
-    /// hemispheres' centres in the world's space, with its radius. A sphere is a segment of no length; a box is not met.
-    pub fn capsules(&self, globals: &Query<&GlobalTransform>) -> Vec<(Vec3, Vec3, f32)> {
-        self.0
-            .iter()
-            .filter_map(|(node, local, shape)| {
-                let at = globals.get(*node).ok()?.affine() * *local;
-                let radius = shape.radius * at.matrix3.y_axis.length();
-                match shape.kind {
-                    daolib_sys::ShapeKind::Capsule => Some((
-                        at.transform_point3(Vec3::new(0.0, -shape.height * 0.5, 0.0)),
-                        at.transform_point3(Vec3::new(0.0, shape.height * 0.5, 0.0)),
-                        radius,
-                    )),
-                    daolib_sys::ShapeKind::Sphere => {
-                        let c = Vec3::from(at.translation);
-                        Some((c, c, radius))
-                    }
-                    _ => None,
-                }
-            })
-            .collect()
     }
 }
 
@@ -618,55 +396,10 @@ fn fade_roofs(
     }
 }
 
-/// An open door's opacity, the model's alpha 0x0074E850 gives it (GOG 1.05; DAOLib dev/PLACEABLES.md): only for a
-/// placeable whose BaseType (+0x638) is 1, 1.0 while its state blocks (`DoorBlocks`, 0x0074BCC0) and 0.6 (0x00C0CBC8)
-/// when it does not, unless the game mode is 4 or 5 (a conversation or a cutscene: 0x006403F0 hands it the mode's own
-/// test as the argument and applies it to every placeable as one begins or ends), when it is 1.0. The slot called
-/// (+0x5C of the model, +0x70) is inferred to be the model's opacity: the game's own draw of Redcliffe's open gate
-/// (state 2) is a blended Prop1 with mml_fOpacityMultiplier 0.6, and 1.0 opaque with the gate shut (Eluvian's
-/// frame_capture, 2026-10-24). Drawn as the cut-away meshes are (`FadeAssets`).
-const OPEN_DOOR_ALPHA: f32 = 0.6;
-
-#[allow(clippy::type_complexity)]
-fn fade_doors(
-    mut commands: Commands,
-    install: Res<crate::world::level::Install>,
-    scene: Scene,
-    placeables: Query<(Entity, &crate::scripting::ScriptObject), With<crate::world::doors::PlaceableRest>>,
-    children: Query<&Children>,
-    mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
-    mut assets: FadeAssets,
-    mut doors: Local<HashMap<i32, bool>>,
-    mut given: Local<HashMap<Entity, f32>>,
-) {
-    let on = scene.on();
-    for (entity, object) in &placeables {
-        let Some(o) = scene.world.0.get(object.0) else { continue };
-        let door = *doors
-            .entry(o.appearance)
-            .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
-        if !door {
-            continue;
-        }
-        let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
-        let blocks =
-            o.active && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
-        let alpha = if blocks || on { 1.0 } else { OPEN_DOOR_ALPHA };
-        if given.get(&entity).copied().unwrap_or(1.0) == alpha {
-            continue;
-        }
-        for part in children.iter_descendants(entity) {
-            if let Ok((mut materials, faded)) = meshes.get_mut(part) {
-                assets.set(&mut commands, part, &mut materials, faded, alpha);
-            }
-        }
-        given.insert(entity, alpha);
-    }
-}
-
 #[cfg(test)]
 mod geometry_tests {
     use super::*;
+    use crate::creature::body_shapes::BODY_MASK;
 
     fn shape(kind: daolib_sys::ShapeKind) -> daolib_sys::PhysicsShape {
         daolib_sys::PhysicsShape {
@@ -679,7 +412,7 @@ mod geometry_tests {
             height: 2.0,
             allow_emitter_spawn: false,
             volume: 0.0,
-            mask: NEAR_MASK,
+            mask: BODY_MASK,
         }
     }
 

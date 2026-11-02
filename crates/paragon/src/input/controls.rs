@@ -406,7 +406,7 @@ pub struct PickScene<'w, 's> {
     cutoff: Option<Res<'w, crate::camera::fade::Cutoff>>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
     figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
-    shapes: Query<'w, 's, &'static crate::camera::fade::BodyShapes>,
+    shapes: Query<'w, 's, &'static crate::creature::body_shapes::BodyShapes>,
     globals: Query<'w, 's, &'static GlobalTransform>,
 }
 
@@ -443,7 +443,7 @@ pub type Creatures<'w, 's> = Query<
 >;
 
 impl PickScene<'_, '_> {
-    /// A creature's body capsules in the world's space (camera_fade.rs `BodyShapes`), none until its figure has them.
+    /// A creature's body capsules in the world's space (creature/body_shapes.rs `BodyShapes`), none until its figure has them.
     fn body_capsules(&self, creature: Entity) -> Vec<(Vec3, Vec3, f32)> {
         self.figures
             .get(creature)
