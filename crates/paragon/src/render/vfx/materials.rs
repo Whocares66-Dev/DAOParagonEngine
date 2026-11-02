@@ -216,7 +216,7 @@ impl EffectLibrary {
         if chunks.is_empty() {
             return None;
         }
-        let material = self.mesh_material(install, definitions, assets, look, &emitter.material)?;
+        let material = self.mesh_material(install, definitions, assets, look, &emitter.material, None)?;
         Some(VfxMaterial::Mesh(chunks, material))
     }
 
@@ -231,6 +231,7 @@ impl EffectLibrary {
         look: &AreaLook,
         effect: &Effect,
         file: &str,
+        tint: Option<Vec4>,
     ) -> Vec<EffectMesh> {
         if !effect.items.iter().any(|i| i.kind == "mshh") {
             return Vec::new();
@@ -282,7 +283,10 @@ impl EffectLibrary {
             let Some((built, _, _)) = crate::world::level::build_chunk(chunks, chunk, false) else {
                 continue;
             };
-            let Some(material) = self.mesh_material(install, definitions, assets, look, &mesh.material) else {
+            // The effect's tint reaches only a mesh whose blueprint byte +0x1AA is set (UseVariationTint, slot 10 of the
+            // node's blueprint, 0x0057CF00), SetVariationTint's test (0x005467C1..0x005467CC); the byte is false by default.
+            let tint = tint.filter(|_| mesh.use_variation_tint);
+            let Some(material) = self.mesh_material(install, definitions, assets, look, &mesh.material, tint) else {
                 continue;
             };
             made.push(EffectMesh {
@@ -296,9 +300,9 @@ impl EffectLibrary {
 
     /// An effect mesh's material: its material object's pass, drawn where it is VFX.mat's Chunky family
     /// (VFXChunky0.psh) or GeneralGui.mat's reticles (Reticle.psh, ReticleTint.psh). The row's tint is not laid on
-    /// it: SetVariationTint (0x00546700) gives a mesh node (kind 1) the tint when the blueprint's byte +0x1AA (slot 10,
-    /// 0x0057CF00) is set, as an emitter's +0x2BC; core does not read that byte for a mesh node yet (its label is open:
-    /// CHARACTERS.md has +0x1AA written from MMHMeshDefaultHidden, 6346, at 0x00595108), so no mesh takes it.
+    /// it unless `tint` is given: SetVariationTint (0x00546700) writes the tint into mml_vUserColorMultiplier of a mesh
+    /// node (kind 1) whose blueprint byte +0x1AA (slot 10, 0x0057CF00) is set, as an emitter's +0x2BC; the caller gives
+    /// the tint only for a node with core's `MeshRef::use_variation_tint`.
     fn mesh_material(
         &mut self,
         install: &daolib_sys::Index,
@@ -306,9 +310,11 @@ impl EffectLibrary {
         assets: &mut VfxAssets,
         look: &AreaLook,
         object: &str,
+        tint: Option<Vec4>,
     ) -> Option<Handle<DaoVfxMesh>> {
         let object = object.to_ascii_lowercase();
-        if let Some(found) = self.mesh_materials.get(&object) {
+        let key = format!("{object}/{tint:?}");
+        if let Some(found) = self.mesh_materials.get(&key) {
             return found.clone();
         }
         let made = (|| -> Result<Handle<DaoVfxMesh>, String> {
@@ -351,9 +357,11 @@ impl EffectLibrary {
             let decal = self
                 .image(install, &mut assets.images, &texture)
                 .ok_or_else(|| format!("{object}.mao: {texture} not read"))?;
-            let user_colour = parameter("mml_vUserColorMultiplier")
-                .and_then(|v| crate::render::material::vector(&v))
-                .unwrap_or(Vec4::ONE);
+            let user_colour = tint.unwrap_or_else(|| {
+                parameter("mml_vUserColorMultiplier")
+                    .and_then(|v| crate::render::material::vector(&v))
+                    .unwrap_or(Vec4::ONE)
+            });
             let mut fog = DaoVfxParams::default();
             fog_into(&mut fog, look);
             Ok(assets.mesh_materials.add(DaoVfxMesh {
@@ -380,7 +388,7 @@ impl EffectLibrary {
             }))
         })();
         let made = made.map_err(|e| warn!("{e}")).ok();
-        self.mesh_materials.insert(object, made.clone());
+        self.mesh_materials.insert(key, made.clone());
         made
     }
 

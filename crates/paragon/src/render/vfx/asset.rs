@@ -143,7 +143,7 @@ pub(crate) struct EffectMesh {
 #[derive(Resource, Default)]
 pub struct EffectLibrary {
     pub(crate) materials: HashMap<String, Option<VfxMaterial>>,
-    /// The effect meshes' materials, by material object and tint.
+    /// The effect meshes' materials, by material object and tint ("object/tint").
     pub(crate) mesh_materials: HashMap<String, Option<Handle<DaoVfxMesh>>>,
     pub(crate) images: HashMap<String, Option<Handle<Image>>>,
     /// The model effects, by model in lower case.
@@ -304,7 +304,7 @@ impl EffectLibrary {
         // A row's model only: a model played by its name (a room's placed model, whose meshes the level draws, or a
         // projectile's) keeps its emitters alone.
         let meshes = if id != 0 {
-            self.effect_meshes(install, definitions, assets, look, &effect, &file)
+            self.effect_meshes(install, definitions, assets, look, &effect, &file, tint)
         } else {
             Vec::new()
         };

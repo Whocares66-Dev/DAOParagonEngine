@@ -87,6 +87,7 @@ pub mod ffi {
         pub trail_duration: f32,
         pub trail_use_variation_tint: i32,
         pub cut_away: i32,
+        pub use_variation_tint: i32,
     }
 
     #[repr(C)]
@@ -1789,6 +1790,8 @@ pub struct MeshRef {
     pub bones_used: Vec<i32>,
     /// MMHMeshCutAway: a mesh the area's cutoff fades and hides (a roof, an upper floor).
     pub cut_away: bool,
+    /// MMHUseVariationTint: a visual effect's tint reaches this mesh's material (`Object::SetTint`, 0x00546700).
+    pub use_variation_tint: bool,
 }
 
 impl Model {
@@ -1831,6 +1834,7 @@ impl Model {
                             unsafe { std::slice::from_raw_parts(bones, n as usize) }.to_vec()
                         },
                         cut_away: raw.cut_away != 0,
+                        use_variation_tint: raw.use_variation_tint != 0,
                     }
                 });
                 let trail = (raw.has_trail != 0).then(|| WeaponTrail {

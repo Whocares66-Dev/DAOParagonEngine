@@ -1215,3 +1215,23 @@ fn an_unset_parameter_comes_from_any_pass_of_the_definition() {
     let default = materials.pass("Default_Missing.mat", "").expect("Default_Missing.mat");
     assert_eq!(missing.pixel_shader, default.pixel_shader);
 }
+
+#[test]
+fn an_effect_meshs_variation_tint() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    // The aura's two rings take the effect's tint (MMHUseVariationTint, Object::SetTint 0x00546700); the plain model's
+    // meshes do not.
+    let flagged = |file: &str| {
+        let model = Model::parse(&index.read(file).expect("mmh")).expect("parse mmh");
+        model
+            .nodes()
+            .iter()
+            .filter(|n| n.mesh.as_ref().is_some_and(|m| m.use_variation_tint))
+            .count()
+    };
+    assert_eq!(flagged("fxa_aura_p.mmh"), 2);
+    assert_eq!(flagged("fxa_aura_c.mmh"), 2);
+    assert_eq!(flagged("fxa_met_shrd_p.mmh"), 1);
+}
