@@ -23,14 +23,19 @@
 //!   and normalised again: the shadows fall at most some 50 degrees from straight down, so a low
 //!   sun's are shorter than its light says. The map's frame: rows a = X x d normalised,
 //!   b = d x a normalised, and -d (stored at 0x00C1E830).
-//! - A map's fit (0x00453240, each frame as the map is drawn): the bounds in the sun's frame of
-//!   the figures' bounding spheres that the map's slice of the view can see or see the shadow of
-//!   (Renderer::CShadowCasterCuller, 0x00A24E80 and 0x00A24BB0: the sphere in the slice's frustum,
-//!   or swept up to 50 m along the light, 0x00C1C994, at 1.1 times its radius, 0x00AFEDB0), eased
-//!   toward from the last frame's by 0.35 of the way (0x00BF2088) when the last frame had any,
-//!   then the orthographic projection over floor(min) to ceil(max) in x and y, whole metres, and
-//!   the bounds' own depth (0x004524D0). No figure in the slice: the map is the identity's and
-//!   empty.
+//! - A map's fit (0x00453240, each frame as the map is drawn): the bounds in the sun's frame of the
+//!   spheres of the objects that the light's own camera reports for the map's slice (no sweep and no
+//!   50 m: `CShadowCasterCuller` is never made). That camera (`SetUpLightCamera` 0x00452F90) is
+//!   orthographic, half-extent the slice's centre to its first far corner (at least 80 m away: the
+//!   camera sits at the centre against the light by max(that, 80), 0x00AE7114), far twice that. Each
+//!   sphere, at its own unscaled radius, goes into the box by `AddSphere` (0x00452570): x and y
+//!   clamped to the slice's own box in the sun's frame and at least 1 m thick, the far side of z
+//!   clamped likewise, the near side allowed past it by 3 times the slice's depth (+0x6B0, set by
+//!   0x00453680 each frame); one sphere an object (`MarkObjectInPartition` 0x00454BD0). The bounds
+//!   are eased toward from the last frame's by 0.35 of the way (0x00BF2088) when the last frame had
+//!   any, then the orthographic projection over floor(min) to ceil(max) in x and y, whole metres,
+//!   and the bounds' own depth (0x004524D0). No object in the slice: the map is the identity's and
+//!   empty. Trees cast nothing, a node flagged 0x400 none (0x00454DCE).
 //! - The map is cleared to (1, 1, 1, 1) (0x00454F60), drawn by state PSSM (less-equal depth,
 //!   culling CW, no bias). The near map's cover is blurred twice (0x00454510: dao_shadow.wesl),
 //!   and only at graphics detail 2 and 3: BlurPartition (0x004518E0) runs for partition 0 alone and
@@ -38,10 +43,12 @@
 //!   never blurred (its receivers read only its depth, which the blur leaves as it is).
 //!
 //! Stand-ins: the maps are Bevy's cascades of a shadow-only sun, their matrices replaced by the
-//! engine's fit; a figure's sphere is its meshes' (each mesh's bounds, as figure_light.rs takes
-//! them; the engine asks the object for its sphere, vfunction 0x88, not read); the sweep is
-//! tested as a capsule against the slice's planes (0x00A247F0 not read); Bevy's shadow pass culls
-//! back faces, the game's front (CULL_CW). PARAGON_NO_SUN_SHADOWS leaves them out.
+//! engine's fit; which objects the light's camera reports is Umbra's (occlusion and cells included,
+//! 0x00452E90) and is here every figure whose sphere meets the camera's box (inferred); a figure's
+//! sphere is the sphere about its meshes' bounds (figure_light.rs takes them; the engine asks the
+//! object, vfunction 0x88, not read); an invisible caster (drawn into the map and not the main
+//! pass, 0x00454E75) is not done: a hidden figure casts nothing here; Bevy's shadow pass culls back
+//! faces, the game's front (CULL_CW). PARAGON_NO_SUN_SHADOWS leaves them out.
 //!
 //! The enhanced path keeps Bevy's own shadows: its sun is a cascaded directional light casting
 //! from every mesh, with the PBR materials.
@@ -65,9 +72,12 @@ const NEAR_REACH: f32 = 10.0;
 const FAR_REACH: f32 = 30.0;
 /// The most a sun's way is from straight up before it is held there (0x00BF2090), in radians.
 const STEEPEST: f32 = 0.6;
-/// How far along the light a figure's shadow is followed into a slice (0x00C1C994), and its sphere's growth there.
-const SWEEP: f32 = 50.0;
-const SWEPT_RADIUS: f32 = 1.1;
+/// The light camera's least distance from the slice's centre (0x00AE7114), in metres.
+const LIGHT_CAMERA_LEAST: f32 = 80.0;
+/// The slice's depth in the sun's frame that a caster may pass it by on the light's side (0x00453DD5).
+const NEAR_MARGIN: f32 = 3.0;
+/// The least thickness of the caster box in x and y (0x00452824), in metres.
+const LEAST_THICKNESS: f32 = 1.0;
 /// The share of the way a map's bounds move to the frame's each frame (0x00BF2088).
 const EASE: f32 = 0.35;
 
@@ -255,32 +265,66 @@ fn sun_axes(going: Vec3) -> [Vec3; 3] {
     [b, a, -d]
 }
 
-/// The inward planes (normal, offset) of a slice of the view from its eight corners, near then
-/// far, each bottom right, top right, top left, bottom left (`get_frustum_corners`).
-fn slice_planes(c: &[Vec3; 8]) -> [(Vec3, f32); 6] {
-    let centre = c.iter().copied().sum::<Vec3>() / 8.0;
-    let plane = |p: Vec3, q: Vec3, r: Vec3| {
-        let n = (q - p).cross(r - p).normalize_or_zero();
-        let n = if n.dot(centre - p) < 0.0 { -n } else { n };
-        (n, -n.dot(p))
-    };
-    [
-        plane(c[0], c[1], c[2]),
-        plane(c[4], c[5], c[6]),
-        plane(c[0], c[1], c[5]),
-        plane(c[1], c[2], c[6]),
-        plane(c[2], c[3], c[7]),
-        plane(c[3], c[0], c[4]),
-    ]
+/// A box in the sun's frame: the slice's hull, or the casters' box being built.
+#[derive(Clone, Copy)]
+struct Bounds {
+    min: Vec3,
+    max: Vec3,
 }
 
-/// Whether a figure's sphere, or the shadow it sends along the light, comes into a slice: no plane
-/// has both the sphere and its swept end wholly outside.
-fn reaches(planes: &[(Vec3, f32); 6], centre: Vec3, radius: f32, going: Vec3) -> bool {
-    let end = centre + SWEEP * going;
-    planes
-        .iter()
-        .all(|&(n, w)| n.dot(centre) + w >= -radius || n.dot(end) + w >= -SWEPT_RADIUS * radius)
+impl Bounds {
+    fn of(points: &[Vec3]) -> Self {
+        points.iter().fold(
+            Bounds {
+                min: Vec3::splat(f32::MAX),
+                max: Vec3::splat(f32::MIN),
+            },
+            |b, &p| Bounds {
+                min: b.min.min(p),
+                max: b.max.max(p),
+            },
+        )
+    }
+}
+
+/// The casters' box before any sphere (`BuildLightSpaceHull` 0x00453680: inverted extremes of 1e33).
+const EMPTY: Bounds = Bounds {
+    min: Vec3::splat(1.0e33),
+    max: Vec3::splat(-1.0e33),
+};
+
+/// `Partition::AddSphere` (0x00452570): a sphere (centre, radius, in the sun's frame) into the casters'
+/// box, x and y held in the slice's `hull`, z's light side (the sun's, +z here) allowed `margin` past
+/// it, the far side held in it, then x and y at least `LEAST_THICKNESS` thick.
+fn add_sphere(casters: &mut Bounds, hull: &Bounds, margin: f32, c: Vec3, r: f32) {
+    casters.min.x = hull.min.x.max(casters.min.x.min(c.x - r));
+    casters.max.x = hull.max.x.min(casters.max.x.max(c.x + r));
+    casters.min.y = hull.min.y.max(casters.min.y.min(c.y - r));
+    casters.max.y = hull.max.y.min(casters.max.y.max(c.y + r));
+    casters.max.z = (hull.max.z + margin).min(casters.max.z.max(c.z + r));
+    casters.min.z = hull.min.z.max(casters.min.z.min(c.z - r));
+    // How a box thinner than 1 grows is not read (0x00452824): about its middle, inferred.
+    for axis in 0..2 {
+        let thin = LEAST_THICKNESS - (casters.max[axis] - casters.min[axis]);
+        // An inverted box (the sphere outside the hull) is left as it is (inferred).
+        if thin > 0.0 && casters.max[axis] >= casters.min[axis] {
+            casters.min[axis] -= 0.5 * thin;
+            casters.max[axis] += 0.5 * thin;
+        }
+    }
+}
+
+/// Whether a sphere meets the box of the slice's light camera (`SetUpLightCamera` 0x00452F90), in the
+/// sun's frame: half-extent `len` about the slice's centre `middle` in x and y, and in z from `d`
+/// against the light to `d` along it. Stands in for Umbra's query from that camera (inferred).
+fn in_light_camera(middle: Vec3, len: f32, d: f32, c: Vec3, r: f32) -> bool {
+    let beyond = |p: f32, lo: f32, hi: f32| (lo - p).max(p - hi).max(0.0);
+    let (dx, dy, dz) = (
+        beyond(c.x, middle.x - len, middle.x + len),
+        beyond(c.y, middle.y - len, middle.y + len),
+        beyond(c.z, middle.z - d, middle.z + d),
+    );
+    dx * dx + dy * dy + dz * dz <= r * r
 }
 
 /// The cascade of a map over `fitted` in the sun's frame `axes` (the game's axes), for Bevy: its
@@ -316,7 +360,9 @@ fn fit(
     map: Res<DirectionalLightShadowMap>,
     roots: Query<&GlobalTransform, With<LevelRoot>>,
     views: Query<(&GlobalTransform, &Projection)>,
-    casters: Query<(&GlobalTransform, &Aabb, &InheritedVisibility), With<Figure>>,
+    casters: Query<(Entity, &GlobalTransform, &Aabb, &InheritedVisibility), With<Figure>>,
+    parents: Query<&ChildOf>,
+    objects: Query<(), Or<(With<DrawnAs>, With<Player>)>>,
     mut suns: Query<(&VanillaSun, &DirectionalLight, &CascadeShadowConfig, &mut Cascades)>,
     mut last: Local<HashMap<(Entity, usize), Fitted>>,
 ) {
@@ -325,13 +371,37 @@ fn fit(
     };
     let world_from_level = root.to_matrix();
     let level_from_world = root.affine().inverse();
-    let spheres: Vec<(Vec3, f32)> = casters
-        .iter()
-        .filter(|(_, _, shown)| shown.get())
-        .map(|(global, aabb, _)| {
+    // One sphere an object (MarkObjectInPartition 0x00454BD0): about its meshes' own spheres.
+    let mut parts: HashMap<Entity, Vec<(Vec3, f32)>> = HashMap::new();
+    for (mesh, global, aabb, shown) in &casters {
+        if shown.get() {
             let centre = global.transform_point(Vec3::from(aabb.center));
             let radius = Vec3::from(aabb.half_extents).length() * global.scale().max_element();
-            (level_from_world.transform_point3(centre), radius)
+            // The object is the creature or the hero above the mesh (or the mesh itself).
+            let object = if objects.contains(mesh) {
+                mesh
+            } else {
+                parents
+                    .iter_ancestors(mesh)
+                    .find(|&a| objects.contains(a))
+                    .unwrap_or(mesh)
+            };
+            parts
+                .entry(object)
+                .or_default()
+                .push((level_from_world.transform_point3(centre), radius));
+        }
+    }
+    let spheres: Vec<(Vec3, f32)> = parts
+        .values()
+        .map(|parts| {
+            let centres: Vec<Vec3> = parts.iter().map(|p| p.0).collect();
+            let boxed = Bounds::of(&centres);
+            let centre = 0.5 * (boxed.min + boxed.max);
+            (
+                centre,
+                parts.iter().map(|&(c, r)| c.distance(centre) + r).fold(0.0, f32::max),
+            )
         })
         .collect();
     for (sun, light, config, mut cascades) in &mut suns {
@@ -342,7 +412,6 @@ fn fit(
             continue;
         }
         let axes = sun_axes(sun.going);
-        let going = -axes[2];
         let view_entities: Vec<Entity> = cascades.cascades.keys().copied().collect();
         for view in view_entities {
             let Ok((eye, projection)) = views.get(view) else {
@@ -360,19 +429,29 @@ fn fit(
                 let corners = projection
                     .get_frustum_corners(-near, -far)
                     .map(|c| level_from_world.transform_point3(eye.transform_point(Vec3::from(c))));
-                let planes = slice_planes(&corners);
-                let mut min = Vec3::splat(f32::MAX);
-                let mut max = Vec3::splat(f32::MIN);
+                // The slice's hull in the sun's frame, and the light camera about its centre (0x00452F90).
+                let to_sun = |p: Vec3| Vec3::new(axes[0].dot(p), axes[1].dot(p), axes[2].dot(p));
+                let sun_corners = corners.map(to_sun);
+                let hull = Bounds::of(&sun_corners);
+                let margin = ((hull.max.z - hull.min.z) * NEAR_MARGIN).abs();
+                let forward = level_from_world.transform_vector3(Vec3::from(eye.forward()));
+                let eye_at = level_from_world.transform_point3(eye.translation());
+                let middle = to_sun(eye_at + forward * (near + 0.5 * (far - near)));
+                let len = middle.distance(sun_corners[4]);
+                let d = len.max(LIGHT_CAMERA_LEAST);
+                let mut box_ = EMPTY;
                 let mut cast = false;
                 for &(centre, radius) in &spheres {
-                    if !reaches(&planes, centre, radius, going) {
+                    let at = to_sun(centre);
+                    if !in_light_camera(middle, len, d, at, radius) {
                         continue;
                     }
-                    let at = Vec3::new(axes[0].dot(centre), axes[1].dot(centre), axes[2].dot(centre));
-                    min = min.min(at - radius);
-                    max = max.max(at + radius);
+                    add_sphere(&mut box_, &hull, margin, at, radius);
                     cast = true;
                 }
+                // A sphere wholly outside the hull in x or y leaves the box inverted: no caster (inferred).
+                cast &= box_.min.x <= box_.max.x && box_.min.y <= box_.max.y;
+                let (min, max) = (box_.min, box_.max);
                 let mut fitted = Fitted { min, max, cast };
                 if let Some(was) = last.get(&(view, index))
                     && was.cast
@@ -414,24 +493,42 @@ mod tests {
     }
 
     #[test]
-    fn a_figure_out_of_sight_casts_into_the_slice() {
-        // A slice of a camera at the origin looking along +y, 1 to 10 m; a figure 4 m beside its
-        // right edge, whose shadow the sun sends into the slice or not.
-        let corners = [
-            Vec3::new(0.5, 1.0, -0.5),
-            Vec3::new(0.5, 1.0, 0.5),
-            Vec3::new(-0.5, 1.0, 0.5),
-            Vec3::new(-0.5, 1.0, -0.5),
-            Vec3::new(5.0, 10.0, -5.0),
-            Vec3::new(5.0, 10.0, 5.0),
-            Vec3::new(-5.0, 10.0, 5.0),
-            Vec3::new(-5.0, 10.0, -5.0),
-        ];
-        let planes = slice_planes(&corners);
-        assert!(reaches(&planes, Vec3::new(0.0, 5.0, 0.0), 1.0, Vec3::NEG_Z));
-        let beside = Vec3::new(9.0, 5.0, 0.0);
-        assert!(!reaches(&planes, beside, 1.0, Vec3::NEG_Z));
-        assert!(reaches(&planes, beside, 1.0, Vec3::new(-0.5, 0.0, -0.8).normalize()));
+    fn a_sphere_is_held_in_the_slice_but_for_the_light_side_of_z() {
+        let hull = Bounds {
+            min: Vec3::new(-5.0, -5.0, 0.0),
+            max: Vec3::new(5.0, 5.0, 2.0),
+        };
+        let margin = 6.0;
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &hull, margin, Vec3::new(4.0, 0.0, 30.0), 3.0);
+        // x never leaves the hull; z's sun side passes it by 3 depths.
+        assert_eq!((box_.min.x, box_.max.x, box_.max.z), (1.0, 5.0, 8.0));
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &hull, margin, Vec3::new(1.0, 1.0, -9.0), 1.0);
+        assert_eq!(box_.min.z, 0.0, "the far side is held in the hull");
+        assert!((box_.max.x - box_.min.x - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_thin_box_grows_to_a_metre() {
+        let hull = Bounds {
+            min: Vec3::splat(-9.0),
+            max: Vec3::splat(9.0),
+        };
+        let mut box_ = EMPTY;
+        add_sphere(&mut box_, &hull, 0.0, Vec3::ZERO, 0.1);
+        assert!((box_.max.x - box_.min.x - 1.0).abs() < 1e-6);
+        assert!((box_.max.y - box_.min.y - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_light_camera_reports_what_its_box_meets() {
+        let middle = Vec3::ZERO;
+        // A slice 5 m out to its corner: the camera is 80 m off, its box 160 m deep.
+        assert!(in_light_camera(middle, 5.0, 80.0, Vec3::new(0.0, 0.0, 70.0), 1.0));
+        assert!(!in_light_camera(middle, 5.0, 80.0, Vec3::new(9.0, 0.0, 0.0), 1.0));
+        assert!(in_light_camera(middle, 5.0, 80.0, Vec3::new(6.0, 0.0, 0.0), 1.5));
+        assert!(!in_light_camera(middle, 5.0, 80.0, Vec3::new(0.0, 0.0, 90.0), 1.0));
     }
 
     #[test]
