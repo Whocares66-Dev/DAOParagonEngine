@@ -1540,7 +1540,22 @@ extern "C"
 
     const char *dl_mao_parameter_type(const dl_mao *mao, uint32_t at)
     {
-        return at < mao->mao.parameters.size() ? mao->mao.parameters[at].type.c_str() : "";
+        if (at >= mao->mao.parameters.size())
+            return "";
+        // The element the parameter was written as; the typed value (core #297) names it.
+        switch (mao->mao.parameters[at].value.index())
+        {
+        case 0:
+            return "Float";
+        case 1:
+            return "Vector4f";
+        case 2:
+            return "Vector4fArray";
+        case 3:
+            return "Matrix4x4f";
+        default:
+            return "SoundType";
+        }
     }
 
     const char *dl_mao_parameter_name(const dl_mao *mao, uint32_t at)
@@ -1548,9 +1563,39 @@ extern "C"
         return at < mao->mao.parameters.size() ? mao->mao.parameters[at].name.c_str() : "";
     }
 
+    // The value as the numbers in file order, separated by spaces.
     const char *dl_mao_parameter_value(const dl_mao *mao, uint32_t at)
     {
-        return at < mao->mao.parameters.size() ? mao->mao.parameters[at].value.c_str() : "";
+        thread_local std::string text;
+        text.clear();
+        if (at >= mao->mao.parameters.size())
+            return "";
+        auto put = [&](float v) {
+            if (!text.empty())
+                text += ' ';
+            char buf[40];
+            std::snprintf(buf, sizeof buf, "%.9g", v);
+            text += buf;
+        };
+        std::visit(
+            [&](const auto &v) {
+                using T = std::decay_t<decltype(v)>;
+                if constexpr (std::is_same_v<T, float>)
+                    put(v);
+                else if constexpr (std::is_same_v<T, core::mao::SoundType>)
+                    text = std::to_string(v.value);
+                else if constexpr (std::is_same_v<T, core::mao::Vector4Array>)
+                {
+                    for (const auto &g : v)
+                        for (float f : g)
+                            put(f);
+                }
+                else
+                    for (float f : v)
+                        put(f);
+            },
+            mao->mao.parameters[at].value);
+        return text.c_str();
     }
 
     // -- Pictures
@@ -1791,34 +1836,24 @@ extern "C"
                 Fail("no semantic " + wanted + " in " + file);
                 return nullptr;
             }
-            for (const auto &block : chosen->blocks)
+            // The technique the engine draws (SelectTechnique, core #298): shader model 3, the highest detail;
+            // nullptr where the engine draws nothing.
+            const auto *technique = core::mat::SelectTechnique(*def, wanted, 3, true);
+            if (!technique || technique->passes.size() <= index)
             {
-                const bool model3 = std::ranges::any_of(block.tests, [](const auto &t) { return t.shaderModel == 3; });
-                if (!model3 || block.techniques.empty() || block.techniques.front().passes.size() <= index)
-                    continue;
-                const auto &pass = block.techniques.front().passes[index];
-                auto out = std::make_unique<dl_pass>();
-                out->vertexShader = pass.vertexShader;
-                out->pixelShader = pass.pixelShader;
-                out->state = pass.state;
-                out->renderClass = chosen->renderClass;
-                std::vector<std::string> seen;
-                auto add = [&](const core::mat::Parameter &p) {
-                    if (std::ranges::find(seen, p.name) != seen.end())
-                        return;
-                    seen.push_back(p.name);
-                    out->parameters.push_back({p.name, p.type, p.defaultValue.value_or(""), p.internal});
-                };
-                for (const auto &p : pass.parameters)
-                    add(p);
-                for (const auto &setName : pass.sets)
-                    if (const auto *set = def->SetNamed(setName))
-                        for (const auto &p : set->parameters)
-                            add(p);
-                return out.release();
+                Fail("no shader model 3 pass " + std::to_string(index) + " in " + file + " " + wanted);
+                return nullptr;
             }
-            Fail("no shader model 3 pass " + std::to_string(index) + " in " + file + " " + wanted);
-            return nullptr;
+            const auto &pass = technique->passes[index];
+            auto out = std::make_unique<dl_pass>();
+            out->vertexShader = pass.vertexShader;
+            out->pixelShader = pass.pixelShader;
+            out->state = pass.state;
+            out->renderClass = chosen->renderClass;
+            // The pass's parameters are the effective list already (sets referenced, duplicates replaced).
+            for (const auto &p : pass.parameters)
+                out->parameters.push_back({p.name, p.type, p.defaultValue.value_or(""), p.internal});
+            return out.release();
         });
     }
 
