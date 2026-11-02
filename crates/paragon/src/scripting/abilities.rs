@@ -530,7 +530,10 @@ impl Abilities<'_> {
         let (row, item, reach, loops, loop_anim, flight, stance) = match checked {
             Ok(c) => c,
             Err(status) => {
-                self.world.0.complete(object, status);
+                // A refusal queues no sub-action (`Commands::UseAbilityStart` 0x00743F50), and a command with none ends in
+                // success at the next step (`CCObject::StepCommands` 0x0073D320). Eluvian: Deadly Strike ordered at a neutral
+                // creature ended `success` one frame after it began.
+                self.world.0.complete(object, SUCCESSFUL);
                 // Why: the checks' own reason, else the target's validity for the ability's TargetType.
                 let why = self.with(|f| {
                     paragon_script::check_use_why(f.world, f.data, object, ability, &tag, given)

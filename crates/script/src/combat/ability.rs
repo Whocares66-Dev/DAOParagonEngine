@@ -229,7 +229,7 @@ impl Flight {
 /// The checks before anything is queued (`0x00743F50`): the caster alive, the ability's row read,
 /// and `CCCreatureStats::CanUseAbility` ([`can_use_ability`]). The target's validity for the `TargetType`
 /// (`0x00742E00`) is left to `ability_core`'s COMMAND_PENDING, which checks it again. Err is the
-/// command's status: −1 for any refusal (the engine queues nothing and the command ends).
+/// −1 for any refusal (the engine queues nothing, so the command ends in success at its next step: the host's end).
 pub fn can_use(f: &Functions<'_>, caster: u32, ability: i32) -> Result<AbilityRow, i32> {
     usable(f.world, f.data, caster, ability)
 }
