@@ -1,8 +1,8 @@
 //! The script functions of items, by their numbers in script.ldf.
 
 use super::{
-    BITM_BASE, NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, SLOT_INVALID, STORED_FOR,
-    STORED_SET, STORED_SLOT, active_set,
+    BITM_BASE, NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, SLOT_INVALID, Stored,
+    active_set,
 };
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -20,22 +20,8 @@ const GETTERS: &[u16] = &[
 /// droppable, irremovable, indestructible, damaged.
 const SETTERS: &[u16] = &[137, 301, 296, 375, 377, 645, 172];
 
-/// Functions that take their arguments and do nothing yet, by number and argument count.
-const NOTHING_YET: &[(u16, u8)] = &[
-    // AddItemVisualEffect, RemoveItemVisualEffect, RemoveAllItemVisualEffects: kept in the item's effect record
-    // (effects.rs); taken before this list in item_function.
-    (780, 2),
-    (782, 2),
-    (783, 1),
-];
-
 /// SetMaxInventorySize's bounds (0x007CA4F0).
 const MAX_INVENTORY: i32 = 125;
-
-/// The stores' getters and setters (stores.md): GetStoreMoney, GetStoreMaxBuyPrice, GetStoreMarkUp, GetStoreMarkDown and
-/// SetStoreMoney, SetStoreMaxBuyPrice, SetStoreMarkUp, SetStoreMarkDown. A store's values are `StoreData` (store.rs).
-const STORE_GETTERS: [u16; 4] = [448, 450, 452, 313];
-const STORE_SETTERS: [u16; 4] = [449, 451, 453, 314];
 
 /// GetItemsInInventory's number (script.ldf).
 pub(super) const ITEMS_IN_INVENTORY: u16 = 180;
@@ -68,147 +54,91 @@ impl Functions<'_> {
                 self.remove_item_visual_effects(item, id);
                 return Ok(());
             }
-            _ => {}
-        }
-        if GETTERS.contains(&command) {
-            let item = m.pop_object()?;
-            let v = if command == 299 || command == 300 {
-                // GetMaxItemStackSize, GetItemStackSize (0x0066A810, DAOLib
-                // dev/script_commands/items.md): for an item that stacks its StackSize or its
-                // stack, else 1 (runes, made ammunition); 0 for no item.
-                match self.item(item) {
-                    None => 0,
-                    Some(_) if !self.stacks(item) => 1,
-                    Some(i) if command == 300 => i.stack,
-                    Some(_) => self.max_stack(item),
-                }
-            } else if command == 358 {
-                let o = self.item(item).map(|i| i.owner);
-                o.and_then(|o| self.world.get(o))
-                    .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
-                    .unwrap_or(SLOT_INVALID)
-            } else {
-                self.item(item).map_or(0, |i| match command {
-                    135 => i.base_item,
-                    378 => i.indestructible.into(),
-                    136 => i.material,
-                    // GetItemValue: the item's Cost (+0x5A8), counted by `recalculate_cost`.
-                    291 => i.value,
-                    368 => i.unique.into(),
-                    641 => i.stealable.into(),
-                    190 => i.ability,
-                    369 => i.material_progress,
-                    295 => i.droppable.into(),
-                    171 => i.heraldry,
-                    376 => i.irremovable.into(),
-                    _ => i.damaged.into(),
-                })
-            };
-            m.push(Value::Int(v));
-            return Ok(());
-        }
-        if SETTERS.contains(&command) {
-            let item = m.pop_object()?;
-            let v = m.pop_int()?;
-            if command == 137 {
-                // SetItemMaterialType's handler does nothing while any rune slot is filled (0x0066A013-0x0066A048,
-                // DAOLib dev/script_commands/items.md).
-                if self
-                    .item(item)
-                    .is_some_and(|i| i.runes.iter().all(|r| *r == OBJECT_INVALID))
-                {
-                    self.set_material(item, v);
-                }
-            } else if command == 301 {
-                // SetItemStackSize (0x0066A8A0, items.md): an item that stacks alone; the size
-                // at most its StackSize and at least 0 (not 1, as script.ldf says); asked 0 or less,
-                // the item is then destroyed, out of its holder.
-                if self.stacks(item) {
-                    let most = self.max_stack(item);
+            c if GETTERS.contains(&c) => {
+                let item = m.pop_object()?;
+                let v = if command == 299 || command == 300 {
+                    // GetMaxItemStackSize, GetItemStackSize (0x0066A810, DAOLib
+                    // dev/script_commands/items.md): for an item that stacks its StackSize or its
+                    // stack, else 1 (runes, made ammunition); 0 for no item.
+                    match self.item(item) {
+                        None => 0,
+                        Some(_) if !self.stacks(item) => 1,
+                        Some(i) if command == 300 => i.stack,
+                        Some(_) => self.max_stack(item),
+                    }
+                } else if command == 358 {
+                    let o = self.item(item).map(|i| i.owner);
+                    o.and_then(|o| self.world.get(o))
+                        .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
+                        .unwrap_or(SLOT_INVALID)
+                } else {
+                    self.item(item).map_or(0, |i| match command {
+                        135 => i.base_item,
+                        378 => i.indestructible.into(),
+                        136 => i.material,
+                        // GetItemValue: the item's Cost (+0x5A8), counted by `recalculate_cost`.
+                        291 => i.value,
+                        368 => i.unique.into(),
+                        641 => i.stealable.into(),
+                        190 => i.ability,
+                        369 => i.material_progress,
+                        295 => i.droppable.into(),
+                        171 => i.heraldry,
+                        376 => i.irremovable.into(),
+                        _ => i.damaged.into(),
+                    })
+                };
+                m.push(Value::Int(v));
+            }
+            c if SETTERS.contains(&c) => {
+                let item = m.pop_object()?;
+                let v = m.pop_int()?;
+                if command == 137 {
+                    // SetItemMaterialType's handler does nothing while any rune slot is filled (0x0066A013-0x0066A048,
+                    // DAOLib dev/script_commands/items.md).
+                    if self
+                        .item(item)
+                        .is_some_and(|i| i.runes.iter().all(|r| *r == OBJECT_INVALID))
+                    {
+                        self.set_material(item, v);
+                    }
+                } else if command == 301 {
+                    // SetItemStackSize (0x0066A8A0, items.md): an item that stacks alone; the size
+                    // at most its StackSize and at least 0 (not 1, as script.ldf says); asked 0 or less,
+                    // the item is then destroyed, out of its holder.
+                    if self.stacks(item) {
+                        let most = self.max_stack(item);
+                        if let Some(i) = self.item_mut(item) {
+                            i.stack = v.clamp(0, most);
+                        }
+                        if v <= 0 {
+                            self.remove_and_destroy(item);
+                        }
+                    }
+                } else if command == 172 {
+                    // SetItemHeraldry (DAOLib dev/script_commands/bio_appearance.md): the low byte stored (item +0x46C),
+                    // then, for a worn item, the model's part reloaded (`0x006C1400`).
                     if let Some(i) = self.item_mut(item) {
-                        i.stack = v.clamp(0, most);
+                        i.heraldry = v & 0xFF;
                     }
-                    if v <= 0 {
-                        self.remove_and_destroy(item);
+                    if let Some(wearer) = self.wearer(item) {
+                        self.appearance_changed(wearer);
                     }
-                }
-            } else if command == 172 {
-                // SetItemHeraldry (DAOLib dev/script_commands/bio_appearance.md): the low byte stored (item +0x46C),
-                // then, for a worn item, the model's part reloaded (`0x006C1400`).
-                let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
-                if let Some(i) = self.item_mut(item) {
-                    i.heraldry = v & 0xFF;
-                }
-                let worn = self
-                    .world
-                    .get(owner)
-                    .is_some_and(|o| o.equipped.values().any(|i| *i == item));
-                if worn {
-                    self.appearance_changed(owner);
-                }
-            } else {
-                // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8, must be -1).
-                let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
-                let worn = self
-                    .world
-                    .get(owner)
-                    .is_some_and(|o| o.equipped.values().any(|i| *i == item));
-                if let Some(i) = self.item_mut(item) {
-                    match command {
-                        296 => i.droppable = v != 0,
-                        375 => i.irremovable = v != 0,
-                        377 => i.indestructible = v != 0,
-                        _ if worn => {}
-                        _ => i.damaged = v != 0,
+                } else {
+                    // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8, must be -1).
+                    let worn = self.wearer(item).is_some();
+                    if let Some(i) = self.item_mut(item) {
+                        match command {
+                            296 => i.droppable = v != 0,
+                            375 => i.irremovable = v != 0,
+                            377 => i.indestructible = v != 0,
+                            _ if worn => {}
+                            _ => i.damaged = v != 0,
+                        }
                     }
                 }
             }
-            return Ok(());
-        }
-        // A store's values (DAOLib dev/script_commands/stores.md): kept on a store object alone
-        // (the exe's cast slot 20); for anything else a getter answers its default and a setter
-        // does nothing.
-        if matches!(command, 449 | 452 | 313) {
-            let store = m.pop_object()?;
-            let d = self.world.get(store).and_then(|o| o.store.as_ref());
-            let v = if command == 449 {
-                // SetStoreMoney is registered with GetStoreMoney's handler (0x0065A980): it pops
-                // the store, pushes its money and returns, nMoney never popped and nothing set.
-                // The script's stack is then two cells off what its compiler expected, as in the
-                // exe (whose VM does not check the depth). No shipped script calls it.
-                d.map_or(-1, |d| d.gold)
-            } else {
-                // GetStoreMarkUp and GetStoreMarkDown share one handler (0x0065AB50) that pushes
-                // the store's MaxBuyPrice (+0x478), not its mark-up or mark-down; 100 for no store.
-                // No shipped script calls either.
-                d.map_or(100, |d| d.max_buy_price)
-            };
-            m.push(Value::Int(v));
-            return Ok(());
-        }
-        if matches!(command, 448 | 450) {
-            let store = m.pop_object()?;
-            let d = self.world.get(store).and_then(|o| o.store.as_ref());
-            m.push(Value::Int(
-                d.map_or(-1, |d| if command == 448 { d.gold } else { d.max_buy_price }),
-            ));
-            return Ok(());
-        }
-        if matches!(command, 451 | 453 | 314) {
-            // SetStoreMaxBuyPrice, SetStoreMarkUp, SetStoreMarkDown: the int as given, no clamp;
-            // the prices it enters are store.rs's.
-            let store = m.pop_object()?;
-            let v = m.pop_int()?;
-            if let Some(d) = self.world.get_mut(store).and_then(|o| o.store.as_mut()) {
-                match command {
-                    451 => d.max_buy_price = v,
-                    453 => d.markup = v,
-                    _ => d.markdown = v,
-                }
-            }
-            return Ok(());
-        }
-        match command {
+            c if crate::store::is_store_command(c) => return self.store_function(m, command),
             404 => {
                 // GetMaxInventorySize (0x0066C2A0, inventory.md): the backpack's size, the party's for a
                 // pool member, for OBJECT_INVALID (the player) or a creature; -1 for anything else.
@@ -371,8 +301,12 @@ impl Functions<'_> {
                     .filter(|&i| self.item(i).is_some_and(|i| !i.plot))
                     .collect();
                 for item in items {
-                    if let Some(o) = self.world.get_mut(item) {
-                        o.state.insert(STORED_FOR, party as i32);
+                    if let Some(i) = self.item_mut(item) {
+                        i.stored = Some(Stored {
+                            owner: party,
+                            slot: SLOT_INVALID,
+                            set: -1,
+                        });
                     }
                     self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
                 }
@@ -400,10 +334,12 @@ impl Functions<'_> {
                         .collect()
                 });
                 for (item, slot, set) in worn {
-                    if let Some(o) = self.world.get_mut(item) {
-                        o.state.insert(STORED_FOR, follower as i32);
-                        o.state.insert(STORED_SLOT, slot);
-                        o.state.insert(STORED_SET, set);
+                    if let Some(i) = self.item_mut(item) {
+                        i.stored = Some(Stored {
+                            owner: follower,
+                            slot,
+                            set,
+                        });
                     }
                     self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
                 }
@@ -418,7 +354,7 @@ impl Functions<'_> {
                     return Ok(());
                 }
                 let party = self.world.party();
-                for item in self.stored_in(chest, party as i32) {
+                for item in self.stored_in(chest, party) {
                     self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, party));
                 }
             }
@@ -431,15 +367,9 @@ impl Functions<'_> {
                 {
                     return Ok(());
                 }
-                for item in self.stored_in(chest, follower as i32) {
-                    let at = self.world.get(item).map(|o| {
-                        (
-                            o.state.get(STORED_SLOT).copied().unwrap_or(SLOT_INVALID),
-                            o.state.get(STORED_SET).copied().unwrap_or(-1),
-                        )
-                    });
-                    if let Some((slot, set)) = at {
-                        self.equip(follower, item, slot, set);
+                for item in self.stored_in(chest, follower) {
+                    if let Some(at) = self.item(item).and_then(|i| i.stored) {
+                        self.equip(follower, item, at.slot, at.set);
                     }
                 }
             }
@@ -501,16 +431,7 @@ impl Functions<'_> {
                 let can = self.creature_can_use_item(creature, item);
                 m.push(Value::Int(i32::from(can)));
             }
-            _ => {
-                let args = arity(command).expect("listed");
-                for _ in 0..args {
-                    m.pop()?;
-                }
-                match command {
-                    c if NOTHING_YET.iter().any(|n| n.0 == c) => {}
-                    _ => unreachable!("arity() lists only these"),
-                }
-            }
+            _ => unreachable!("arity() lists only these"),
         }
         Ok(())
     }
@@ -523,14 +444,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
     if SETTERS.contains(&command) {
         return Some(2);
     }
-    if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
+    if let Some(args) = crate::store::store_command_arity(command) {
         return Some(args);
-    }
-    if STORE_GETTERS.contains(&command) {
-        return Some(1);
-    }
-    if STORE_SETTERS.contains(&command) {
-        return Some(2);
     }
     Some(match command {
         ITEMS_IN_INVENTORY => 5,
@@ -553,6 +468,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         305 | 316 => 2,       // GetItemStat, GetItemProperties
         404 => 1,             // GetMaxInventorySize
         405 => 2,             // SetMaxInventorySize
+        780 | 782 => 2,       // AddItemVisualEffect, RemoveItemVisualEffect
+        783 => 1,             // RemoveAllItemVisualEffects
         134 | 781 | 821 => 1, // GetItemAttackRating, GetItemVisualEffectsIDs, GetItemSubItems
         812 => 2,             // CanUseItem
         _ => return None,

@@ -23,8 +23,7 @@ pub(crate) fn body_bag(world: &World, creature: u32) -> u32 {
 /// +0xBF0), then a droppable item (`CCItem::IsDroppableByte` `0x006A4440`, item +0x4B0) in the equipment (+0xBE0), then one in the inventory
 /// (+0xBF0).
 pub(crate) fn has_loot(world: &World, o: &crate::world::Object) -> bool {
-    let purse = world.get(world.pack_of(o.id));
-    purse.is_some_and(|p| p.state.get("money").is_some_and(|&m| m > 0))
+    world.money(o.id) > 0
         || world
             .backpack(o.id)
             .iter()

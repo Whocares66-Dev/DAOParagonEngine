@@ -5,18 +5,13 @@
 //! Inferred: a creature's equippable slots (+0xCB0, unread, which `HasEquippableSlotMatch` 0x0069F110 tests) take the item,
 //! and no stack is reserved in full (item +0x6EC; nothing here reserves an item yet).
 
-use super::BITM_BASE;
+use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
 use crate::combat::TOTAL;
 use crate::vm::events::{EventData, run_event};
 use crate::vm::functions::Functions;
 use crate::world::ObjectType;
 use crate::world::game::Data;
 
-/// `materialtypes` and `materialrules`.
-const MATERIAL_TYPES: i32 = 89;
-const MATERIAL_RULES: i32 = 159;
-/// `itemprps`.
-const ITEM_PROPERTIES: i32 = 107;
 /// `itemprps.IPType` of a restriction ("Required: ...").
 pub const RESTRICTION: i32 = 3;
 /// The event a restriction's script is run on.

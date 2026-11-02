@@ -122,11 +122,7 @@ pub fn answer(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: 
             out += &format!("{};{text};", u8::from(ok));
         }
     }
-    for &property in &item.properties {
-        if hashed(install, ITEM_PROPERTIES, property, 0x4FE5_E973).unwrap_or(0.0) as i32 != paragon_script::RESTRICTION
-        {
-            continue;
-        }
+    for &property in &item.restrictions {
         let name = hashed(install, ITEM_PROPERTIES, property, 0xB133_F6F9).unwrap_or(0.0) as u32;
         let text = if name != 0 {
             talks.string(name).unwrap_or_default()
@@ -171,17 +167,14 @@ pub(crate) fn conditions(
             .chain(t.container.iter().flat_map(|c| c.items.iter()))
             .chain(t.store.iter().flat_map(|s| s.items.iter()))
             .chain(t.members.iter().flat_map(|m| m.equipment.values()))
-            .filter(|i| !i.properties.is_empty())
-            .map(|i| (i.id, i.properties.clone()))
+            .filter(|i| !i.restrictions.is_empty())
+            .map(|i| (i.id, i.restrictions.clone()))
             .collect();
         let mut wanted = Vec::new();
         for member in &t.members {
             for (item, properties) in &items {
                 for &property in properties {
-                    if t.item_conditions.contains_key(&(member.id, *item, property))
-                        || hashed(&install.0, ITEM_PROPERTIES, property, 0x4FE5_E973).unwrap_or(0.0) as i32
-                            != paragon_script::RESTRICTION
-                    {
+                    if t.item_conditions.contains_key(&(member.id, *item, property)) {
                         continue;
                     }
                     wanted.push((member.id, *item, property));

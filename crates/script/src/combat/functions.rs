@@ -626,7 +626,7 @@ impl Functions<'_> {
                 if let Some(now) = self
                     .world
                     .get(o)
-                    .map(|o| o.state.get("weapon_set").copied().unwrap_or(0))
+                    .map(|o| o.state.get(crate::world::WEAPON_SET).copied().unwrap_or(0))
                 {
                     let next = if set == 0 || set == 1 { set } else { 1 - now };
                     self.switch_weapon_set(o, next);

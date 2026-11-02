@@ -784,8 +784,7 @@ impl Functions<'_> {
                 f.move_into(item, party);
             }
         });
-        let purse = self.state(party, "money", 0).saturating_add(money);
-        self.set_state(party, "money", purse);
+        self.world.purse_add(party, money);
     }
 
     fn state(&self, o: u32, key: &str, default: i32) -> i32 {
@@ -819,7 +818,11 @@ impl Functions<'_> {
             408 => {
                 // GetCreatureMoney (0x0066A980): 0 for anything not a creature.
                 let o = m.pop_object()?;
-                let v = self.purse(o).map_or(0, |p| self.state(p, "money", 0));
+                let v = if self.purse(o).is_some() {
+                    self.world.money(o)
+                } else {
+                    0
+                };
                 m.push(Value::Int(v));
             }
             409 => {
@@ -828,8 +831,8 @@ impl Functions<'_> {
                 let coppers = m.pop_int()?;
                 let o = m.pop_object()?;
                 m.pop_int()?;
-                if let Some(p) = self.purse(o) {
-                    self.set_state(p, "money", coppers);
+                if self.purse(o).is_some() {
+                    self.world.set_money(o, coppers);
                 }
             }
             406 => {
@@ -837,9 +840,9 @@ impl Functions<'_> {
                 let coppers = m.pop_int()?;
                 let o = m.pop_object()?;
                 m.pop_int()?;
-                if let Some(p) = self.purse(o) {
-                    let v = self.state(p, "money", 0).saturating_add(coppers).max(0);
-                    self.set_state(p, "money", v);
+                if self.purse(o).is_some() {
+                    self.world
+                        .set_money(o, self.world.money(o).saturating_add(coppers).max(0));
                 }
             }
 

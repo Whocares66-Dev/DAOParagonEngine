@@ -311,6 +311,8 @@ pub struct ItemView {
     pub properties: Vec<i32>,
     /// Their powers (item +0x69C), one for each of `properties`.
     pub powers: Vec<i32>,
+    /// The properties among them that are restrictions (itemprps `IPType` 3), worked out when the view is made.
+    pub restrictions: Vec<i32>,
     /// Item +0x640, `Indestructible`.
     pub indestructible: bool,
     /// Item +0x5D0, `DefaultAmmo`: the engine's made ammunition.

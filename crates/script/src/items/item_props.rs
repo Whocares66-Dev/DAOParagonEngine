@@ -31,6 +31,7 @@
 //! kept but not drawn), and how a loaded save restores worn items' effects (a save keeps
 //! the effects and their creators; the engine's is not read).
 
+use super::{ITEM_PROPERTIES, SLOT_CHEST};
 use crate::effects::{DURATION_EQUIPPED, EffectData};
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
@@ -38,8 +39,6 @@ use crate::vm::machine::Machine;
 use crate::vm::value::Value;
 use crate::world::ObjectType;
 
-/// The table `itemprps`.
-const ITEM_PROPERTIES: i32 = 107;
 /// `itemprps.IPType`: passive on the wearer, on hit.
 const IP_PASSIVE: i32 = 1;
 const IP_ON_HIT: i32 = 2;
@@ -73,7 +72,7 @@ impl Functions<'_> {
     }
 
     /// The creature wearing an item (in a slot of its active set), if any.
-    fn wearer(&self, item: u32) -> Option<u32> {
+    pub(super) fn wearer(&self, item: u32) -> Option<u32> {
         let owner = self.item(item)?.owner;
         let o = self.world.get(owner)?;
         (o.kind == ObjectType::Creature && o.equipped.values().any(|i| *i == item)).then_some(owner)
@@ -309,9 +308,6 @@ impl Functions<'_> {
         Ok(())
     }
 }
-
-/// script.ldf's `INVENTORY_SLOT_CHEST`.
-const SLOT_CHEST: i32 = 4;
 
 /// The on-hit events of a swing's or shot's landed blows (0x006A6080, 0x006B6F60 and 0x007E87C0): for each hand whose
 /// result is not 0 or 3 (a miss), the attacker's weapon (the bite slot's item, else the main hand's, the off hand's for

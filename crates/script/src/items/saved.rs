@@ -26,6 +26,8 @@ pub struct SavedItem {
     pub base_cost: i32,
     pub locals: Locals,
     pub props: ItemProps,
+    /// The runes' templates in their slots, empty for an empty slot (`ItemSubitemsResRefs`, 1019).
+    pub subitems: Vec<String>,
     /// The item's effect record as saved (SavegameEffectList, #318), put back unapplied.
     pub effects: Vec<crate::effects::EffectData>,
 }
@@ -121,8 +123,6 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
         locals.objects.insert(k.clone(), *v);
     }
     let (base, material) = (data.base_item, data.material);
-    // The runes are the slots' now (runes.rs), written back from them.
-    let runes = std::mem::take(&mut data.props.subitems);
     let o = f.world.get_mut(id)?;
     o.item = Some(data);
     o.script = t.script;
@@ -130,7 +130,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     o.effects = saved.effects.clone();
     // The save's MaterialType goes through SetItemMaterialType (0x00758340), which sizes the slots, then its runes.
     f.fit_runes(id);
-    f.restore_runes(id, &runes);
+    f.restore_runes(id, &saved.subitems);
     match holding {
         Holding::Pack => f.put_in(owner, id),
         Holding::Slot { slot, set } => {

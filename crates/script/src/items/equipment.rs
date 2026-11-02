@@ -3,10 +3,17 @@
 
 use super::{
     EVENT_EQUIP, EVENT_UNEQUIP, ItemData, ItemTemplate, NO_AMMO, NO_EVENTS, SLOT_BITE, SLOT_INVALID, SLOT_MAIN,
-    SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, in_slot,
-    resolve_set, stat_of, stats_of,
+    SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, hands_of,
+    in_slot, resolve_set, stat_of, stats_of,
 };
 use crate::combat::attack::RANGED_CAP;
+
+/// `CanEquipItemInSlot`'s answers (its reason byte).
+pub(crate) const EQUIP_NO: u8 = 0;
+pub(crate) const EQUIP_OK: u8 = 1;
+pub(crate) const EQUIP_UNUSABLE: u8 = 2;
+/// The ability a party member needs to hold a heavy one-hander in the off hand (0xBDC, 0x006AF630).
+const HEAVY_OFF_HAND_ABILITY: i32 = 3036;
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
@@ -329,22 +336,62 @@ impl Functions<'_> {
         self.base_column(item, "EquippableSlots") == Some(1)
     }
 
+    /// `CItem::IsHeavyOneHanded` (0x00A664E0): fits the main hand and the off hand alone (`EquippableSlots` is the
+    /// mask of slot 0 and slot 1) and has bitm_base's `IsHeavy` (hash 0x89DE51F1) non-zero.
+    fn heavy_one_handed(&self, item: u32) -> bool {
+        self.base_column(item, "EquippableSlots") == Some(1 << SLOT_MAIN | 1 << SLOT_OFFHAND)
+            && self.base_column(item, "IsHeavy").unwrap_or(0) != 0
+    }
+
+    /// `CCCreature::CanEquipItemInSlot` (0x006AF630; DAOLib dev/ITEMS.md), the test of the equipment's `CanAdd`
+    /// (0x007970D0) and of a template's `Equip_ItemList` (`LoadEquipItemList` 0x006BCD40): `EQUIP_NO` (0) where the slot
+    /// is 255 or not in the item's `EquippableSlots`, or what is in that slot of the live (active) set is irremovable,
+    /// or the item is two-handed and the off hand's is; `EQUIP_UNUSABLE` (2) where the creature cannot use the item
+    /// (`CanUseItem`, 0x006AE8B0), or a heavy one-hander is for the off hand of a member of the party pool without
+    /// the ability 3036 (0xBDC); else `EQUIP_OK` (1). Where bitm_base is not at hand, any slot takes the item.
+    pub(crate) fn can_equip_in_slot(&mut self, creature: u32, item: u32, slot: i32, check_use: bool) -> u8 {
+        if slot == SLOT_INVALID || !(0..32).contains(&slot) {
+            return EQUIP_NO;
+        }
+        if self
+            .base_column(item, "EquippableSlots")
+            .is_some_and(|mask| mask & (1 << slot) == 0)
+        {
+            return EQUIP_NO;
+        }
+        let irremovable = |f: &Self, slot: i32| {
+            f.world
+                .get(creature)
+                .and_then(|o| o.equipped.get(&slot))
+                .and_then(|&i| f.item(i))
+                .is_some_and(|i| i.irremovable)
+        };
+        if irremovable(self, slot) || (self.two_handed(item) && irremovable(self, SLOT_OFFHAND)) {
+            return EQUIP_NO;
+        }
+        if check_use && !self.creature_can_use_item(creature, item) {
+            return EQUIP_UNUSABLE;
+        }
+        if self.heavy_one_handed(item)
+            && slot == SLOT_OFFHAND
+            && crate::party::in_pool(self.world, creature)
+            && !self
+                .world
+                .get(creature)
+                .is_some_and(|o| o.abilities.contains(&HEAVY_OFF_HAND_ABILITY))
+        {
+            return EQUIP_UNUSABLE;
+        }
+        EQUIP_OK
+    }
+
     /// The hands' weapons as the exe reads them for a choice by weapon (the active set's main and
     /// off hand, `0x007F4EA0`, set -1, the active one: the lookup `0x00797C00` replaces a set not
     /// below the count by the active): each as its bitm_base `Type` and
     /// whether its `EquippableSlots` is 1, the main hand's bit alone (`0x00A664C0`); none for an
     /// empty hand.
     pub(crate) fn hands(&self, creature: u32) -> (Option<(i32, bool)>, Option<(i32, bool)>) {
-        let set = active_set(self.world, creature);
-        let of = |slot| {
-            in_slot(self.world, creature, slot, set).map(|i| {
-                (
-                    self.base_column(i, "Type").unwrap_or(0),
-                    self.base_column(i, "EquippableSlots") == Some(1),
-                )
-            })
-        };
-        (of(SLOT_MAIN), of(SLOT_OFFHAND))
+        hands_of(self.world, self.data, creature)
     }
 
     /// A creature's weapon style (`GetWeaponStyle`, `0x006A3C30`: its combat data's `+0x5C`),
@@ -596,7 +643,7 @@ impl Functions<'_> {
             self.equip_event(EVENT_EQUIP, creature, item, slot);
         }
         if let Some(o) = self.world.get_mut(creature) {
-            o.state.insert("weapon_set", next);
+            o.state.insert(crate::world::WEAPON_SET, next);
         }
         self.weapons_changed(creature);
     }

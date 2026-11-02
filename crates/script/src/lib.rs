@@ -22,7 +22,7 @@ pub mod in_way;
 mod interface;
 mod items;
 mod party;
-pub mod runes;
+pub use items::runes;
 pub mod screens;
 pub mod store;
 pub mod sync;

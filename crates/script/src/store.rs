@@ -15,7 +15,7 @@
 //! - It buys (0x007EBD00) an item whose base item is not in WillNotBuy, or (only where WillNotBuy is empty) is in a
 //!   non-empty WillOnlyBuy, for a total within its money (StoreGold) and its MaxBuyPrice (-1 for no limit in either);
 //!   MaxBuyPrice is compared with the total for the n items.
-//! - Selling (0x007EC2C0) moves the item into the store, state 0 if it was 1 else 2, the store's money down by the price,
+//! - Selling (0x007EC2C0) moves the item into the store (its state, 0 if it was 1 else 2, set before the move, which `CanStack` compares), the store's money down by the price,
 //!   the seller's purse up. Buying (0x007ECF00) is refused for a price over the purse; the item's infinite flag is cleared
 //!   and its state is 0 if it was 2 else 1, the store's money up, the purse down; an item the buyer cannot take goes back,
 //!   an infinite-stack copy being destroyed.
@@ -28,11 +28,9 @@
 //!   store's location (+0x444). The buyer's purse is `+0xBF0` -> `+0x28` -> `+0x90`, the party's for a pool member.
 
 use crate::vm::functions::Functions;
-use crate::vm::value::OBJECT_INVALID;
+use crate::vm::machine::Machine;
+use crate::vm::value::{OBJECT_INVALID, Value};
 use crate::world::{ObjectType, World};
-
-/// An item's trade state (item +0x5C0): 0 none, 1 bought from a store, 2 sold to one.
-pub const TRADE: &str = "store_trade";
 
 /// What a store keeps (the `Store` object's fields, stores.md): MarkUp +0x454 and MarkDown +0x464 in percent, StoreGold
 /// +0x474 (-1 for infinite), MaxBuyPrice +0x478 (-1 for no limit), the base item rows of WillNotBuy +0x47C and
@@ -91,12 +89,12 @@ fn data(world: &World, store: u32) -> Option<&StoreData> {
 }
 
 fn trade_of(world: &World, item: u32) -> i32 {
-    world.get(item).and_then(|o| o.state.get(TRADE).copied()).unwrap_or(0)
+    world.get(item).and_then(|o| o.item.as_ref()).map_or(0, |i| i.trade)
 }
 
 fn set_trade(world: &mut World, item: u32, state: i32) {
-    if let Some(o) = world.get_mut(item) {
-        o.state.insert(TRADE, state);
+    if let Some(i) = world.get_mut(item).and_then(|o| o.item.as_mut()) {
+        i.trade = state;
     }
 }
 
@@ -152,20 +150,9 @@ pub fn will_buy(world: &World, store: u32, item: u32, price: i32) -> bool {
     kind_ok && (d.gold == -1 || price <= d.gold) && (d.max_buy_price == -1 || price <= d.max_buy_price)
 }
 
-/// The party's purse as the buyer or seller `who` has it, in copper (a pool member's is the party's).
-pub fn money(world: &World, who: u32) -> i32 {
-    world
-        .get(world.pack_of(who))
-        .and_then(|p| p.state.get("money").copied())
-        .unwrap_or(0)
-}
-
+/// The buyer's or seller's `who` purse raised by `by`, never below 0.
 fn add_money(world: &mut World, who: u32, by: i32) {
-    let purse = world.pack_of(who);
-    if let Some(p) = world.get_mut(purse) {
-        let v = p.state.get("money").copied().unwrap_or(0).saturating_add(by);
-        p.state.insert("money", v.max(0));
-    }
+    world.set_money(who, world.money(who).saturating_add(by).max(0));
 }
 
 fn add_store_money(world: &mut World, store: u32, by: i32) {
@@ -253,7 +240,7 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
     let have = stack(f.world, item);
     let n = if infinite { n.max(1) } else { n.clamp(1, have) };
     let price = charges(f.world, store, item, n);
-    if price > money(f.world, buyer) {
+    if price > f.world.money(buyer) {
         return Err(Refused::TooDear);
     }
     let was = trade_of(f.world, item);
@@ -276,9 +263,7 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
             if infinite {
                 crate::items::destroy_item(f, bought);
             } else {
-                if let Some(o) = f.world.get_mut(bought) {
-                    o.state.insert(TRADE, was);
-                }
+                set_trade(f.world, bought, was);
                 crate::items::loot::container_acquire_item(f, store, bought);
             }
         }
@@ -287,6 +272,78 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
     add_store_money(f.world, store, price);
     add_money(f.world, buyer, -price);
     Ok(price)
+}
+
+/// The stores' getters and setters (stores.md): GetStoreMoney 448, GetStoreMaxBuyPrice 450, GetStoreMarkUp 452,
+/// GetStoreMarkDown 313 and SetStoreMoney 449, SetStoreMaxBuyPrice 451, SetStoreMarkUp 453, SetStoreMarkDown 314. A
+/// store's values are `StoreData`.
+const STORE_GETTERS: [u16; 4] = [448, 450, 452, 313];
+const STORE_SETTERS: [u16; 4] = [449, 451, 453, 314];
+
+/// Whether a script command is one of the stores' getters and setters.
+pub(crate) fn is_store_command(command: u16) -> bool {
+    STORE_GETTERS.contains(&command) || STORE_SETTERS.contains(&command)
+}
+
+/// A store command's argument count.
+pub(crate) fn store_command_arity(command: u16) -> Option<u8> {
+    if STORE_GETTERS.contains(&command) {
+        Some(1)
+    } else if STORE_SETTERS.contains(&command) {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+impl Functions<'_> {
+    /// A store command (`is_store_command`).
+    pub(crate) fn store_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        // A store's values (DAOLib dev/script_commands/stores.md): kept on a store object alone
+        // (the exe's cast slot 20); for anything else a getter answers its default and a setter
+        // does nothing.
+        if matches!(command, 449 | 452 | 313) {
+            let store = m.pop_object()?;
+            let d = self.world.get(store).and_then(|o| o.store.as_ref());
+            let v = if command == 449 {
+                // SetStoreMoney is registered with GetStoreMoney's handler (0x0065A980): it pops
+                // the store, pushes its money and returns, nMoney never popped and nothing set.
+                // The script's stack is then two cells off what its compiler expected, as in the
+                // exe (whose VM does not check the depth). No shipped script calls it.
+                d.map_or(-1, |d| d.gold)
+            } else {
+                // GetStoreMarkUp and GetStoreMarkDown share one handler (0x0065AB50) that pushes
+                // the store's MaxBuyPrice (+0x478), not its mark-up or mark-down; 100 for no store.
+                // No shipped script calls either.
+                d.map_or(100, |d| d.max_buy_price)
+            };
+            m.push(Value::Int(v));
+            return Ok(());
+        }
+        if matches!(command, 448 | 450) {
+            let store = m.pop_object()?;
+            let d = self.world.get(store).and_then(|o| o.store.as_ref());
+            m.push(Value::Int(
+                d.map_or(-1, |d| if command == 448 { d.gold } else { d.max_buy_price }),
+            ));
+            return Ok(());
+        }
+        if matches!(command, 451 | 453 | 314) {
+            // SetStoreMaxBuyPrice, SetStoreMarkUp, SetStoreMarkDown: the int as given, no clamp;
+            // the prices it enters are store.rs's.
+            let store = m.pop_object()?;
+            let v = m.pop_int()?;
+            if let Some(d) = self.world.get_mut(store).and_then(|o| o.store.as_mut()) {
+                match command {
+                    451 => d.max_buy_price = v,
+                    453 => d.markup = v,
+                    _ => d.markdown = v,
+                }
+            }
+            return Ok(());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -351,7 +408,7 @@ mod tests {
         }
 
         fn purse(&self) -> i32 {
-            money(&self.world, self.hero)
+            self.world.money(self.hero)
         }
 
         fn held(&self, who: u32) -> Vec<(String, i32)> {
@@ -408,9 +465,9 @@ mod tests {
         assert_eq!(pays(&s.world, s.store, sword, 3), 3);
         assert_eq!(pays(&s.world, s.store, sword, 0), 1);
         // Bought from a store: it sells back at the mark-up; sold to one: it buys back at the mark-down.
-        s.world.get_mut(sword).unwrap().state.insert(TRADE, 1);
+        set_trade(&mut s.world, sword, 1);
         assert_eq!(pays(&s.world, s.store, sword, 1), 10);
-        s.world.get_mut(sword).unwrap().state.insert(TRADE, 2);
+        set_trade(&mut s.world, sword, 2);
         assert_eq!(charges(&s.world, s.store, sword, 1), 1);
         assert_eq!(marks(&s.world, s.store), (150, 25));
         assert_eq!(marks(&s.world, s.hero), (100, 100));
@@ -433,7 +490,7 @@ mod tests {
         // Sold again it is the store's to sell at the mark-down's price: state 2 buys back cheaply.
         assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Ok(10));
         assert_eq!(s.with(|f| sell(f, store, sword, 1)), Ok(10));
-        s.world.get_mut(sword).unwrap().state.insert(TRADE, 0);
+        set_trade(&mut s.world, sword, 0);
         assert_eq!(s.with(|f| sell(f, store, sword, 1)), Err(Refused::NotHeld));
     }
 

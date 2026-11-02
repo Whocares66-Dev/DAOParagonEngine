@@ -28,14 +28,10 @@
 //! and the controlled creature; only 0x2 stops them) and not the "Items received" alert (0x4 stops it); that an item only in a
 //! backpack or the other weapon set has no effects to take off or put on (0x00759A40 is taken as the worn item's).
 
-use crate::items::{NO_ALERT, NO_CAN_ADD};
+use super::{BITM_BASE, MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
-use crate::world::ObjectType;
 
-const BITM_BASE: i32 = 6;
-const MATERIAL_TYPES: i32 = 89;
-const MATERIAL_RULES: i32 = 159;
 /// The item variable the slot count asks first (inferred to be it, above).
 pub const RUNE_ENABLED: &str = "ITEM_RUNE_ENABLED";
 
@@ -94,16 +90,9 @@ impl Functions<'_> {
         }
     }
 
-    /// The creature wearing an item whose effects a rune's change takes off and puts on again.
-    fn rune_wearer(&self, item: u32) -> Option<u32> {
-        let owner = self.item(item)?.owner;
-        let o = self.world.get(owner)?;
-        (o.kind == ObjectType::Creature && o.equipped.values().any(|i| *i == item)).then_some(owner)
-    }
-
     /// A rune's change on an item: the wearer's effects of it off, the slot set, the properties on again.
     fn set_rune(&mut self, item: u32, slot: usize, rune: u32) {
-        let wearer = self.rune_wearer(item);
+        let wearer = self.wearer(item);
         if let Some(w) = wearer {
             self.unapply_item_properties(w, item);
         }

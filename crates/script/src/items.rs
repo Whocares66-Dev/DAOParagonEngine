@@ -14,11 +14,12 @@
 //! kept (SetItemHeraldry); the model it repaints is the host's.
 
 pub mod can_use;
-mod equipment;
+pub(crate) mod equipment;
 pub(crate) mod functions;
 mod inventory;
 pub(crate) mod item_props;
 pub(crate) mod loot;
+pub mod runes;
 pub(crate) mod saved;
 
 #[cfg(test)]
@@ -35,13 +36,15 @@ pub const SLOT_MAIN: i32 = 0;
 pub const SLOT_OFFHAND: i32 = 1;
 pub const SLOT_RANGEDAMMO: i32 = 2;
 pub const SLOT_BITE: i32 = 13;
+/// script.ldf's `INVENTORY_SLOT_CHEST`.
+pub(crate) const SLOT_CHEST: i32 = 4;
 pub const SLOT_INVALID: i32 = 255;
 
 /// The slots each weapon set has its own of (the rest are the creature's whatever the set).
 const WEAPON_SLOTS: [i32; 3] = [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO];
 
 /// The m2da tables items read: bitm_base, materialtypes, itemstatdefines, itemstats,
-/// materialrules (DAOLib dev/gda_tables.csv).
+/// materialrules, itemprps (DAOLib dev/gda_tables.csv).
 const BITM_BASE: i32 = 6;
 const MATERIAL_TYPES: i32 = 89;
 const ITEM_STAT_DEFINES: i32 = 109;
@@ -153,6 +156,12 @@ pub struct ItemData {
     /// events, is never used up by a shot, is destroyed (not packed) where it is taken off, and is never saved.
     pub made: bool,
     pub heraldry: i32,
+    /// Its trade state (item +0x5C0, `StoreFlag`): 0 none, 1 bought from a store, 2 sold to one. Kept on the item, not
+    /// per store, and not saved (the item writer has no field for it).
+    pub trade: i32,
+    /// Where `StorePartyInventory` and `StoreFollowerInventory` took it from, for the restores (the exe's map at
+    /// party+0x434: DAOLib dev/script_commands/inventory.md). Never erased, as the exe's are not.
+    pub stored: Option<Stored>,
     /// Its Cost (+0x5A8, per unit): counted by `recalculate_cost` (0x00755430) from `base_cost`, the material, the
     /// properties and the runes, and kept as it is by a save's load.
     pub value: i32,
@@ -169,14 +178,21 @@ pub struct ItemData {
     pub runes: Vec<u32>,
 }
 
-/// An item's saved properties (ItemProperties, their powers and effect ids, sub-items, the crafting recipe, infinite):
-/// the lists of the engine's item object, kept so that a save written again holds them.
+/// Where a stored item was: the party's or the follower's id, and for a follower's equipment its slot and weapon set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stored {
+    pub owner: u32,
+    pub slot: i32,
+    pub set: i32,
+}
+
+/// An item's properties (ItemProperties, their powers and effect ids), the crafting recipe and the infinite flag: the lists
+/// of the engine's item object, kept so that a save written again holds them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemProps {
     pub properties: Vec<i32>,
     pub powers: Vec<i32>,
     pub property_effects: Vec<i32>,
-    pub subitems: Vec<String>,
     pub crafting_recipe: i32,
     pub infinite: bool,
 }
@@ -207,6 +223,8 @@ impl ItemData {
             damaged: t.damaged,
             made: false,
             heraldry: t.heraldry,
+            trade: 0,
+            stored: None,
             value: t.cost,
             base_cost: t.cost,
             ability: t.ability,
@@ -241,7 +259,7 @@ pub(crate) fn release(world: &mut World, id: u32, item: &ItemData) {
 fn active_set(world: &World, creature: u32) -> i32 {
     world
         .get(creature)
-        .and_then(|o| o.state.get("weapon_set"))
+        .and_then(|o| o.state.get(crate::world::WEAPON_SET))
         .copied()
         .unwrap_or(0)
 }
@@ -285,22 +303,32 @@ fn in_slot(world: &World, creature: u32, slot: i32, set: i32) -> Option<u32> {
     }
 }
 
-/// What a creature holds in its active set's main and off hands, by bitm_base's Type (0 for an empty hand), and whether
-/// the main hand's is two-handed (`EquippableSlots == 1`, 0x00A664C0): the use conditions' read (combat.rs), over the world
-/// and the tables alone.
-pub(crate) fn hand_types(world: &World, data: Option<&dyn Data>, creature: u32) -> (i32, i32, bool) {
+/// What a creature holds in its active set's main and off hands, each by bitm_base's `Type` and whether its
+/// `EquippableSlots` is 1, the main hand's bit alone (`CItem::IsTwoHanded`, 0x00A664C0); none for an empty hand. Over the
+/// world and the tables alone.
+pub(crate) fn hands_of(
+    world: &World,
+    data: Option<&dyn Data>,
+    creature: u32,
+) -> (Option<(i32, bool)>, Option<(i32, bool)>) {
     let set = active_set(world, creature);
-    let column = |i: u32, c: &str| {
-        let base = world.get(i)?.item.as_ref()?.base_item;
-        data?.m2da_int(BITM_BASE, c, base, "")
+    let of = |slot| {
+        let item = in_slot(world, creature, slot, set)?;
+        let base = world.get(item)?.item.as_ref()?.base_item;
+        let column = |c: &str| data.and_then(|d| d.m2da_int(BITM_BASE, c, base, ""));
+        Some((column("Type").unwrap_or(0), column("EquippableSlots") == Some(1)))
     };
-    let main = in_slot(world, creature, SLOT_MAIN, set);
-    let off = in_slot(world, creature, SLOT_OFFHAND, set);
-    let kind = |i: Option<u32>| i.and_then(|i| column(i, "Type")).unwrap_or(0);
+    (of(SLOT_MAIN), of(SLOT_OFFHAND))
+}
+
+/// The hands' `Type`s (0 for an empty hand) and whether the main hand's item is two-handed: the use conditions' read
+/// (combat.rs).
+pub(crate) fn hand_types(world: &World, data: Option<&dyn Data>, creature: u32) -> (i32, i32, bool) {
+    let (main, off) = hands_of(world, data, creature);
     (
-        kind(main),
-        kind(off),
-        main.is_some_and(|m| column(m, "EquippableSlots") == Some(1)),
+        main.map_or(0, |h| h.0),
+        off.map_or(0, |h| h.0),
+        main.is_some_and(|h| h.1),
     )
 }
 
@@ -343,13 +371,6 @@ fn stats_of(data: &dyn Data, base_item: i32, material_type: i32) -> Vec<(i32, f3
         })
         .collect()
 }
-
-/// An item's state keys for where `StorePartyInventory` and `StoreFollowerInventory` put it: the
-/// party's or the follower's id, and the follower's slot and weapon set (the exe's map at
-/// party+0x434: DAOLib dev/script_commands/inventory.md). Never erased, as the exe's are not.
-const STORED_FOR: &str = "stored_for";
-const STORED_SLOT: &str = "stored_slot";
-const STORED_SET: &str = "stored_set";
 
 /// Gives a creature its template's items as its spawn does (the exe's template load calls the
 /// same as `LoadItemsFromTemplate` with bReplaceInventory): the equipped ones in their slots and

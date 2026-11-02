@@ -235,12 +235,12 @@ fn item_of(i: &SavedItem, now: f64) -> paragon_script::SavedItem {
         ability: i.ability,
         value: i.cost,
         base_cost: i.base_cost,
+        subitems: i.subitems.clone(),
         locals: locals_of(&i.vars),
         props: paragon_script::ItemProps {
             properties: i.properties.clone(),
             powers: i.powers.clone(),
             property_effects: i.property_effects.clone(),
-            subitems: i.subitems.clone(),
             crafting_recipe: i.crafting_recipe,
             infinite: i.infinite,
         },

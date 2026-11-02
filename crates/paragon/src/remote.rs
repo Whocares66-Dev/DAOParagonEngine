@@ -1058,7 +1058,7 @@ fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         "markup": d.markup, "markdown": d.markdown, "gold": d.gold, "maxBuyPrice": d.max_buy_price,
         "willNotBuy": d.will_not_buy, "willOnlyBuy": d.will_only_buy,
         "items": stock.len(), "stock": stock,
-        "purse": paragon_script::store::money(script, script.hero()),
+        "purse": script.money(script.hero()),
         "sold": trades.0, "bought": trades.1,
     }))
 }

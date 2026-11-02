@@ -1371,6 +1371,37 @@ fn rigged(data: &Tables) -> (World, u32) {
     (w, c)
 }
 
+/// `CanEquipItemInSlot` (0x006AF630): reason 0 for the slot 255, one outside the item's mask, one holding an
+/// irremovable item; 2 for a heavy one-hander in the off hand of a pool member without the ability 3036; else 1.
+#[test]
+fn a_slot_takes_an_item_by_the_reasons_of_can_equip_item_in_slot() {
+    use crate::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
+    let mut data = Tables::new();
+    // Base item 200 fits the main hand and the off hand, and is heavy.
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 200), 3);
+    data.ints.insert((BITM_BASE, "isheavy".into(), 200), 1);
+    let (mut w, c) = rigged(&data);
+    let heavy = made(&mut w, 200);
+    let other = made(&mut w, 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.can_equip_in_slot(c, heavy, SLOT_INVALID, true), EQUIP_NO);
+    assert_eq!(f.can_equip_in_slot(c, heavy, 4, true), EQUIP_NO);
+    assert_eq!(f.can_equip_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_OK);
+    assert_eq!(
+        f.can_equip_in_slot(c, heavy, SLOT_OFFHAND, true),
+        EQUIP_OK,
+        "not in the pool"
+    );
+    crate::party::set_follower_state(f.world, c, 1);
+    assert_eq!(f.can_equip_in_slot(c, heavy, SLOT_OFFHAND, true), EQUIP_UNUSABLE);
+    assert_eq!(f.can_equip_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_OK);
+    // Whatever is in the slot must be removable.
+    assert!(f.equip(c, other, SLOT_MAIN, -1));
+    f.item_mut(other).unwrap().irremovable = true;
+    assert_eq!(f.can_equip_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_NO);
+}
+
 fn made(w: &mut World, base: i32) -> u32 {
     let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
     let t = ItemTemplate {

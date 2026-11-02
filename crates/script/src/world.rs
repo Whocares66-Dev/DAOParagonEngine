@@ -21,6 +21,10 @@ use crate::vm::value::OBJECT_INVALID;
 /// script.ldf's `EVENT_TYPE_GAMEMODE_CHANGE`, raised to the module when the game mode changes.
 /// An inventory owner's state key: its backpack's most slots (`SetMaxInventorySize`, 0x007CA4F0).
 pub(crate) const MAX_SLOTS: &str = "max_inventory";
+/// The state key of a creature's or the party's purse, in copper (`World::money`).
+pub(crate) const MONEY: &str = "money";
+/// The state key of a creature's active weapon set (`SwitchWeaponSet`'s; the combat data's equipment set).
+pub(crate) const WEAPON_SET: &str = "weapon_set";
 
 pub const GAMEMODE_CHANGE: i32 = 60;
 
@@ -796,6 +800,27 @@ impl World {
         } else {
             o
         }
+    }
+
+    /// A creature's or the party's money in copper (the Inventory's purse, +0x28 -> +0x90): the party's for a pool
+    /// member.
+    pub fn money(&self, who: u32) -> i32 {
+        self.get(self.pack_of(who))
+            .and_then(|p| p.state.get(MONEY).copied())
+            .unwrap_or(0)
+    }
+
+    /// The purse set as given (no clamp).
+    pub fn set_money(&mut self, who: u32, coppers: i32) {
+        let purse = self.pack_of(who);
+        if let Some(p) = self.get_mut(purse) {
+            p.state.insert(MONEY, coppers);
+        }
+    }
+
+    /// The purse raised by `by` (lowered by a negative one), saturating.
+    pub fn purse_add(&mut self, who: u32, by: i32) {
+        self.set_money(who, self.money(who).saturating_add(by));
     }
 
     /// What an object's backpack holds, in order: the shared one for a pool member.

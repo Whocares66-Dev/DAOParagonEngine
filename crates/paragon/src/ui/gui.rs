@@ -889,7 +889,7 @@ fn refresh_tree(
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     held: Res<crate::conversation::dialogue::RepliesHeld>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
-    mut item_names: Local<std::collections::HashMap<String, (Option<String>, String, Option<String>)>>,
+    mut item_names: Local<ItemCache>,
     casts: Query<(&crate::scripting::ScriptObject, &crate::scripting::abilities::Casting)>,
     mut last_container: Local<Option<u32>>,
     time: Res<Time>,
@@ -972,12 +972,15 @@ fn refresh_tree(
             name: o
                 .and_then(|o| {
                     o.strings.get("name").cloned().or_else(|| {
-                        let g = install
-                            .0
-                            .read(&format!("{}.utp", o.resref))
-                            .ok()
-                            .and_then(|b| Placeable::parse(&b).ok())?;
-                        talks.text_of(|strings| g.loc_text(PlaceableLoc::LocName, strings))
+                        Some(item_names.placed_name(
+                            &o.resref,
+                            "utp",
+                            |b| {
+                                let g = Placeable::parse(b).ok()?;
+                                talks.text_of(|strings| g.loc_text(PlaceableLoc::LocName, strings))
+                            },
+                            &install.0,
+                        ))
                     })
                 })
                 .unwrap_or_default(),
@@ -986,7 +989,7 @@ fn refresh_tree(
         }
     });
     // PARAGON_GUI_FAKE_LOOT: a chest of two items and a backpack of two, for looking at the loot panel without a world.
-    if std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some() && tree.container.is_none() {
+    if fake_loot() && tree.container.is_none() {
         let item = |id: u32, name: &str, icon: &str| crate::ui::tree::ItemView {
             id,
             tag: name.to_owned(),
@@ -1013,7 +1016,7 @@ fn refresh_tree(
         w.backpack_entries(w.party()),
         usize::try_from(w.max_slots(w.party())).unwrap_or(0),
     );
-    tree.backpack_items = if std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some() {
+    tree.backpack_items = if fake_loot() {
         (0..9)
             .map(|i| crate::ui::tree::ItemView {
                 id: 100 + i,
@@ -1052,12 +1055,15 @@ fn refresh_tree(
         let name = o
             .and_then(|o| {
                 o.strings.get("name").cloned().or_else(|| {
-                    let g = install
-                        .0
-                        .read(&format!("{}.utm", o.resref))
-                        .ok()
-                        .and_then(|b| Store::parse(&b).ok())?;
-                    talks.text_of(|strings| g.name_text(strings))
+                    Some(item_names.placed_name(
+                        &o.resref,
+                        "utm",
+                        |b| {
+                            let g = Store::parse(b).ok()?;
+                            talks.text_of(|strings| g.name_text(strings))
+                        },
+                        &install.0,
+                    ))
                 })
             })
             .unwrap_or_default();
@@ -1100,7 +1106,7 @@ fn refresh_tree(
         .get(w.party())
         .and_then(|p| p.state.get("money").copied())
         .unwrap_or(0);
-    if std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some() {
+    if fake_loot() {
         tree.money = 50_425;
     }
     if let Some(c) = &tree.container
@@ -1394,61 +1400,152 @@ fn in_category(i: &crate::ui::tree::ItemView, category: i32, store: bool) -> boo
     }
 }
 
+/// PARAGON_GUI_FAKE_LOOT, read once.
+fn fake_loot() -> bool {
+    static FAKE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FAKE.get_or_init(|| std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some())
+}
+
+/// What an item template (`.uti`) gives the views: its name, icon and description.
+#[derive(Clone, Default)]
+struct TemplateTexts {
+    name: Option<String>,
+    icon: String,
+    description: Option<String>,
+}
+
+/// What a base item (bitm_base) gives the views: the name and icon an item without its own has, the equipment slots'
+/// mask, the store panel and the slots a rune fits.
+#[derive(Clone, Default)]
+struct BaseTexts {
+    name: Option<String>,
+    icon: String,
+    slots: i32,
+    panel: i32,
+    rune_mask: i32,
+}
+
+/// What the views read from the archives and the tables, kept by template and by base item (each read once, not once a
+/// frame for every item shown), and the names of containers and stores read from their templates.
+#[derive(Default)]
+pub(crate) struct ItemCache {
+    templates: std::collections::HashMap<String, TemplateTexts>,
+    bases: std::collections::HashMap<i32, BaseTexts>,
+    placed: std::collections::HashMap<String, String>,
+    restriction: std::collections::HashMap<i32, bool>,
+}
+
+impl ItemCache {
+    fn template(&mut self, install: &daolib_sys::Index, talks: &Talks, resref: &str) -> &TemplateTexts {
+        self.templates.entry(resref.to_owned()).or_insert_with(|| {
+            let file = install
+                .read(&format!("{resref}.uti"))
+                .ok()
+                .and_then(|b| Item::parse(&b).ok());
+            TemplateTexts {
+                name: file
+                    .as_ref()
+                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::LocalizedName, strings))),
+                icon: file
+                    .as_ref()
+                    .and_then(|g| g.text(ItemText::Icon))
+                    .map(|i| i.trim_end_matches(".dds").to_owned())
+                    .unwrap_or_default(),
+                description: file
+                    .as_ref()
+                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::Description, strings))),
+            }
+        })
+    }
+
+    /// Whether an item property is a restriction (itemprps `IPType`, hash 0x4FE5E973).
+    fn is_restriction(&mut self, install: &daolib_sys::Index, property: i32) -> bool {
+        *self.restriction.entry(property).or_insert_with(|| {
+            install
+                .worksheet_cell_hashed(107, property, 0x4FE5_E973)
+                .ok()
+                .and_then(|c| c.number())
+                .is_some_and(|n| n as i32 == paragon_script::RESTRICTION)
+        })
+    }
+
+    fn base(&mut self, install: &daolib_sys::Index, talks: &Talks, base_item: i32) -> &BaseTexts {
+        self.bases.entry(base_item).or_insert_with(|| {
+            let cell = |column: &str| install.worksheet_cell(6, base_item, column).ok();
+            let number = |column: &str| cell(column).and_then(|c| c.number()).map_or(0, |n| n as i32);
+            BaseTexts {
+                name: cell("NameStrRef")
+                    .and_then(|c| c.number())
+                    .and_then(|n| talks.string(n as u32)),
+                icon: cell("DefaultIcon")
+                    .and_then(|c| c.text().map(str::to_owned))
+                    .unwrap_or_default(),
+                slots: number("EquippableSlots"),
+                panel: number("StorePanel"),
+                rune_mask: number("RuneSlots"),
+            }
+        })
+    }
+
+    /// The name a container or store's template gives it (`.utp` LocName, `.utm` name), read once; `read` makes it from
+    /// the template's bytes.
+    fn placed_name(
+        &mut self,
+        resref: &str,
+        extension: &str,
+        read: impl FnOnce(&[u8]) -> Option<String>,
+        install: &daolib_sys::Index,
+    ) -> String {
+        self.placed
+            .entry(format!("{resref}.{extension}"))
+            .or_insert_with(|| {
+                install
+                    .read(&format!("{resref}.{extension}"))
+                    .ok()
+                    .and_then(|b| read(&b))
+                    .unwrap_or_default()
+            })
+            .clone()
+    }
+}
+
 /// An item as the inventory movie reads it: its name and icon from its template (`.uti`: Name, Icon), else its base item's
 /// (bitm_base's NameStrRef and DefaultIcon).
 fn item_view(
     w: &paragon_script::World,
     install: &daolib_sys::Index,
     talks: &Talks,
-    cache: &mut std::collections::HashMap<String, (Option<String>, String, Option<String>)>,
+    cache: &mut ItemCache,
     id: u32,
 ) -> Option<crate::ui::tree::ItemView> {
     let o = w.get(id)?;
     let data = o.item.as_ref()?;
-    let (own_name, icon, description) = cache
-        .entry(o.resref.clone())
-        .or_insert_with(|| {
-            let file = install
-                .read(&format!("{}.uti", o.resref))
-                .ok()
-                .and_then(|b| Item::parse(&b).ok());
-            (
-                file.as_ref()
-                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::LocalizedName, strings))),
-                file.as_ref()
-                    .and_then(|g| g.text(ItemText::Icon))
-                    .map(|i| i.trim_end_matches(".dds").to_owned())
-                    .unwrap_or_default(),
-                file.as_ref()
-                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::Description, strings))),
-            )
-        })
-        .clone();
-    let base = |column: &str| install.worksheet_cell(6, data.base_item, column).ok();
-    let name = own_name
-        .or_else(|| {
-            base("NameStrRef")
-                .and_then(|c| c.number())
-                .and_then(|n| talks.string(n as u32))
-        })
-        .unwrap_or_else(|| o.tag.clone());
-    let icon = if icon.is_empty() {
-        base("DefaultIcon")
-            .and_then(|c| c.text().map(str::to_owned))
-            .unwrap_or_default()
+    let template = cache.template(install, talks, &o.resref).clone();
+    let base = cache.base(install, talks, data.base_item).clone();
+    let name = template.name.or(base.name).unwrap_or_else(|| o.tag.clone());
+    let icon = if template.icon.is_empty() {
+        base.icon
     } else {
-        icon
+        template.icon
     };
+    let restrictions = data
+        .props
+        .properties
+        .iter()
+        .copied()
+        .filter(|&p| cache.is_restriction(install, p))
+        .collect();
     Some(crate::ui::tree::ItemView {
         id,
         tag: o.tag.clone(),
         name,
-        description: description.unwrap_or_default(),
-        slots: base("EquippableSlots").and_then(|c| c.number()).map_or(0, |n| n as i32),
-        panel: base("StorePanel").and_then(|c| c.number()).map_or(0, |n| n as i32),
+        description: template.description.unwrap_or_default(),
+        slots: base.slots,
+        panel: base.panel,
         material: data.material,
         properties: data.props.properties.clone(),
         powers: data.props.powers.clone(),
+        restrictions,
         indestructible: data.indestructible,
         default_ammo: data.made,
         ability: data.ability,
@@ -1460,9 +1557,9 @@ fn item_view(
         unique: data.unique,
         damaged: data.damaged,
         plot: data.plot,
-        store_flag: o.state.get(paragon_script::store::TRADE).copied().unwrap_or(0),
+        store_flag: data.trade,
         infinite: data.props.infinite,
-        rune_mask: base("RuneSlots").and_then(|c| c.number()).map_or(0, |n| n as i32),
+        rune_mask: base.rune_mask,
         runes: data
             .runes
             .iter()
@@ -1476,34 +1573,16 @@ fn item_view(
 fn gone_item_view(
     install: &daolib_sys::Index,
     talks: &Talks,
-    cache: &mut std::collections::HashMap<String, (Option<String>, String, Option<String>)>,
+    cache: &mut ItemCache,
     id: u32,
     copy: &paragon_script::QuickSlot,
 ) -> crate::ui::tree::ItemView {
-    let (own_name, icon, _) = cache
-        .entry(copy.template.clone())
-        .or_insert_with(|| {
-            let file = install
-                .read(&format!("{}.uti", copy.template))
-                .ok()
-                .and_then(|b| Item::parse(&b).ok());
-            (
-                file.as_ref()
-                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::LocalizedName, strings))),
-                file.as_ref()
-                    .and_then(|g| g.text(ItemText::Icon))
-                    .map(|i| i.trim_end_matches(".dds").to_owned())
-                    .unwrap_or_default(),
-                file.as_ref()
-                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::Description, strings))),
-            )
-        })
-        .clone();
+    let template = cache.template(install, talks, &copy.template).clone();
     crate::ui::tree::ItemView {
         id,
         tag: copy.tag.clone(),
-        name: own_name.unwrap_or_else(|| copy.tag.clone()),
-        icon,
+        name: template.name.unwrap_or_else(|| copy.tag.clone()),
+        icon: template.icon,
         stack: 0,
         ability: -1,
         ..Default::default()
