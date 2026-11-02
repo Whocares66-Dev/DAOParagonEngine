@@ -560,6 +560,11 @@ impl Invoke {
 pub struct Tree {
     /// The save and load screens' data.
     pub saves: SaveView,
+    /// The floaty layer's lists not yet given to its movie (floaty.rs), whether the movie is there to take them, and the
+    /// stage size it told (`GUI.UpdateFloatyLayerStageSize`).
+    pub floaty: crate::ui::floaty::Batch,
+    pub floaty_ready: bool,
+    pub floaty_stage: Option<(f32, f32)>,
     /// The area map's and the world map's data (gui_map.rs).
     pub mapview: crate::ui::map::MapView,
     pub worldmap: crate::ui::map::WorldMapView,

@@ -496,7 +496,7 @@ pub fn map_view(
 }
 
 /// An object's name as the map shows it: what a script named it, its template's, else its tag.
-fn object_name(
+pub(crate) fn object_name(
     w: &paragon_script::World,
     o: &paragon_script::Object,
     install: &daolib_sys::Index,

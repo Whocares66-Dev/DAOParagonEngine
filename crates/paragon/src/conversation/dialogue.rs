@@ -483,17 +483,35 @@ const CONTINUE: u32 = 181162;
 
 /// A bark under way: its text over its speaker, the line shown and when it ends.
 #[derive(Component)]
-struct Bark {
+pub(crate) struct Bark {
     owner: u32,
     owner_tag: String,
     speaker: u32,
     conversation: Conversation,
     line: u32,
     until: f32,
+    /// The line is voiced: the floaty layer shows a voiced line's text only with the subtitles above 1 (PlayLine 0x006FE4A0).
+    voiced: bool,
     /// The lines spoken that show once in a conversation (Visibility 1).
     once: HashSet<u32>,
     /// Its conversation's end action, run as the bark goes (finished or replaced).
     end: PlotCheck,
+}
+
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+impl Bark {
+    /// The line spoken, its speaker, and whether it is voiced: what the floaty layer shows of it (floaty.rs).
+    pub(crate) fn line(&self) -> u32 {
+        self.line
+    }
+
+    pub(crate) fn speaker(&self) -> u32 {
+        self.speaker
+    }
+
+    pub(crate) fn voiced(&self) -> bool {
+        self.voiced
+    }
 }
 
 /// Whether the hero is female (gender 2), who hears a line's female voice where there is one.
@@ -1308,6 +1326,7 @@ fn begin_bark(
             conversation: b.conversation,
             line: b.line,
             until: out.now + bark_seconds(voice.as_ref().map(|v| v.seconds)),
+            voiced: voice.is_some(),
             once,
             end: b.end,
         },
@@ -1797,6 +1816,7 @@ fn bark_on(
                     .then(|| voice_of(&voices, run.world, &bark.conversation, &l))
                     .flatten();
                 bark.until = now + bark_seconds(voice.as_ref().map(|v| v.seconds));
+                bark.voiced = voice.is_some();
                 if let Some(clip) = voice {
                     speak.write(Speak {
                         slot: VoiceSlot::Bark(entity),
@@ -1819,8 +1839,10 @@ fn bark_on(
     }
 }
 
-/// Each bark over its speaker's head, shown while the hero is within 35 m of the speaker.
+/// Each bark over its speaker's head, shown while the hero is within 35 m of the speaker: Paragon's own text, where the
+/// floaty layer's movie is not played (else its ambient message is the line's, floaty.rs).
 fn bark_place(
+    floaty: Option<Res<crate::ui::FloatyLayerPlayed>>,
     world: Res<ScriptWorld>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     speakers: Query<(&ScriptObject, &GlobalTransform)>,
@@ -1830,6 +1852,10 @@ fn bark_place(
         return;
     };
     for (bark, mut node, mut visibility, computed) in &mut barks {
+        if floaty.is_some() {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         let near = near_hero(&world, bark.speaker);
         // Over the head: the speaker's place two metres up, in Bevy's axes.
         let head = speakers

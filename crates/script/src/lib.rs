@@ -92,7 +92,7 @@ pub use interface::sound::SoundRequest;
 pub use interface::worldmap::{
     LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap, merge_loaded_maps,
 };
-pub use interface::{GameMode, Interface, Popup, QuestBanner, QuestNotice, may_autosave};
+pub use interface::{FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice, may_autosave};
 pub use items::item_props::landed_blow;
 pub use items::loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, close_container, container_acquire_item, create_items_in,

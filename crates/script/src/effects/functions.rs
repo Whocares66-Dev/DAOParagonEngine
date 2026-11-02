@@ -564,9 +564,23 @@ impl Functions<'_> {
                 }
             }
             359 => {
-                // SignalDamage: combat is not played yet.
-                m.pop()?;
-                m.pop()?;
+                // SignalDamage (oDamager, oTarget), 0x00662310: popped in that order, both creatures (`GetCreatureById`,
+                // 0x0066235B-0x0066236D) or nothing; the rest of its gates (the target in the party, the damager hostile,
+                // the one on screen and the other not) and the off-screen arrow are the host's floaty layer's
+                // (`FloatyRequest::Damage`).
+                let damager = m.pop_object()?;
+                let target = m.pop_object()?;
+                let creature = |o: u32| {
+                    self.world
+                        .get(o)
+                        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+                };
+                if creature(damager) && creature(target) {
+                    self.world
+                        .interface
+                        .floaties
+                        .push(crate::interface::FloatyRequest::Damage { damager, target });
+                }
             }
             371 => {
                 // SetProjectileImpactEvent (0x00661E50, DAOLib dev/script_commands/objects.md): a

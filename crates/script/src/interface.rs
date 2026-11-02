@@ -67,6 +67,30 @@ pub struct QuestBanner {
     pub priority: i32,
 }
 
+/// What a script asked of the floaty layer, in order, for the host's layer (paragon's ui/floaty.rs) to take: the
+/// script commands' halves that need no camera. What they need of the screen (the 50 m range, which object is in view)
+/// the host's layer decides, as the exe's message handlers and layer do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FloatyRequest {
+    /// `DisplayFloatyMessage` (744, 0x00662180): the object, the text, the style (`FLOATY_*`: 0 message, 1 hit, 2 critical
+    /// hit, 3 ambient dialog, 4 description), the colour and the duration. The handler sends a `DisplayFloatyMessage`
+    /// message (0x0064F5D0) to the object, which a creature (0x006A73E0) or a placeable (0x0074BE30) takes.
+    Message {
+        object: u32,
+        text: String,
+        style: i32,
+        colour: u32,
+        duration: f32,
+    },
+    /// `ShowFloatyIcon` (749, 0x00662DB0): a creature's one icon floaty replaced by the named one, removed by "".
+    Icon { creature: u32, icon: String },
+    /// `SignalDamage` (359, 0x00662310): a hostile's hurt a party member (`Effects_ApplyInstantEffectDamage`), both
+    /// creatures (`GetCreatureById` 0x0066235B-0x0066236D); the off-screen arrow toward the damager is the layer's.
+    Damage { damager: u32, target: u32 },
+    /// `DisplayStatusMessage` (747, 0x006623E0 -> 0x0063C260): `FloatyLayer.DisplayStatusMessage(text, colour)`.
+    Status { text: String, colour: u32 },
+}
+
 /// What the interface and the game's meta functions keep, in the world.
 #[derive(Clone, Debug)]
 pub struct Interface {
@@ -123,6 +147,8 @@ pub struct Interface {
     /// the override where not 0, else ss_types' Probability (times ss_probabilitymodif's at the
     /// Count where BUseProbablityModifier is set), played when at least (rand(100) + 1) / 100.
     pub sounds: Vec<SoundRequest>,
+    /// The floaty layer's requests, in order, until the host takes them ([`FloatyRequest`]).
+    pub floaties: Vec<FloatyRequest>,
     /// The store OpenStore last opened, for the host's store GUI (the full-screen GUI `Store`).
     pub store: Option<u32>,
     /// The crafting skill ShowCraftingGUI asked the crafting screen for (the scene's `Skill`, +0xC0), until the host
@@ -249,6 +275,7 @@ impl Default for Interface {
             completion: 0.0,
             paused: false,
             sounds: Vec::new(),
+            floaties: Vec::new(),
             store: None,
             crafting: None,
             open_container: None,

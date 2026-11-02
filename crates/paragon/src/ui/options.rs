@@ -9,8 +9,8 @@
 //! written. What the player changes here is kept in Paragon's own file, `%LOCALAPPDATA%\Paragon\options.ini` (the keys that differ
 //! from the game's), and read over the game's values.
 //!
-//! **What takes effect.** The difficulty (`GetGameDifficulty`), the subtitles, and the sound volumes and switches (mixer.rs,
-//! audio.rs). The rest ([`NOT_USED`]) show the game's values and change what they show only: nothing is done with them, and
+//! **What takes effect.** The difficulty (`GetGameDifficulty`), the subtitles, the damage numbers (floaty.rs), and the sound
+//! volumes and switches (mixer.rs, audio.rs). The rest ([`NOT_USED`]) show the game's values and change what they show only: nothing is done with them, and
 //! the screen says so. The window starts at the file's resolution as the game's does
 //! ([`Options::resolution`]; PARAGON_SIZE overrides it), windowed; a change of it or of the mode is not applied, the lists of resolutions and anti-aliasing levels are stand-ins for the device's.
 //!
@@ -102,7 +102,7 @@ const SAMPLES: [i32; 4] = [0, 2, 4, 8];
 /// The options Paragon does not act on, with their label's and their tooltip's string in the talk table (the movie's
 /// `Localization.Strings.LOC_*`, whose ids the movie asks `GetTlkString` for): the screen shows the game's value and the
 /// option does nothing, and says so: a `*` after the label and a line in the tooltip ([`annotate`]). What Paragon does act on
-/// is the difficulty, the subtitles and the sound's switches and volumes.
+/// is the difficulty, the subtitles, the damage numbers and the sound's switches and volumes.
 const NOT_USED: &[(&str, u32, u32)] = &[
     ("GameOptions.PlotAssist", 325579, 394667),
     ("GameOptions.ShowGore", 325577, 394668),
@@ -110,8 +110,6 @@ const NOT_USED: &[(&str, u32, u32)] = &[
     ("GameOptions.AutoPauseCombat", 325581, 394669),
     ("GameOptions.AutoSave", 325582, 394670),
     ("GameOptions.LootShimmer", 400704, 400705),
-    ("GameOptions.ShowPartyDamageNumbers", 325587, 394672),
-    ("GameOptions.ShowHostileDamageNumbers", 325588, 394673),
     ("GameOptions.ShowSpecialMoveFloaties", 393717, 394674),
     ("ControlOptions.MouseSensitivity", 325589, 394676),
     ("ControlOptions.MouseZoomSensitivity", 325590, 394677),

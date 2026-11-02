@@ -117,6 +117,22 @@ fn interactive(o: &paragon_script::Object) -> bool {
     o.active && o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
+/// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, read as above): interactive, and a corpse with a lootable
+/// body bag, else hostile, or the mode not combat, or its combat word set. The floaty layer's name plates ask it too
+/// (floaty.rs, 0x006A52C0).
+pub(crate) fn creature_can_glow(w: &paragon_script::World, id: u32) -> bool {
+    let Some(o) = w.get(id) else { return false };
+    interactive(o)
+        && if w.creature_dead(id) {
+            paragon_script::lootable_body_bag(w, id).is_some()
+        } else {
+            paragon_script::hostile_to(w, paragon_script::controlled(w), id)
+                // Combat is 0x005D5E70's 1.
+                || w.interface.game_mode != GameMode::Combat
+                || o.state.get("combat_state").copied().unwrap_or(0) != 0
+        }
+}
+
 /// `UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives: black for none.
 fn colour_of(
     w: &paragon_script::World,
@@ -147,16 +163,7 @@ fn colour_of(
         }
         paragon_script::ObjectType::Creature => {
             let hostile = paragon_script::hostile_to(w, controlled, id);
-            let can = interactive(o)
-                && if w.creature_dead(id) {
-                    paragon_script::lootable_body_bag(w, id).is_some()
-                } else {
-                    hostile
-                        // Combat is 0x005D5E70's 1.
-                        || w.interface.game_mode != GameMode::Combat
-                        || o.state.get("combat_state").copied().unwrap_or(0) != 0
-                };
-            match (can && lit, hostile) {
+            match (creature_can_glow(w, id) && lit, hostile) {
                 (false, _) => Vec3::ZERO,
                 (true, true) => HOSTILE,
                 (true, false) => CREATURE,

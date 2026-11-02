@@ -1,0 +1,1412 @@
+//! The floaty layer (#356): the game's `floatylayer.gfx` given what the engine gives it, the names and health bars over
+//! heads, the damage numbers and floaty text, the barks' lines, the plot icons and the arrows at the screen's edge. Read in
+//! the GOG exe, two readings reconciled each: the layer's update (`GUI::GUIFloatyLayer::Update` 0x0063E5B0) and where the
+//! floaties come from (the six floaty classes, the script commands, the creatures' and placeables' markers, the barks).
+//!
+//! - **A floaty** is the layer's object with an owner, an id the movie knows and a kind (+0x28): 1 stats (a name plate with
+//!   its health bar), 2 message, 3 icon, 4 action bar, 5 off-screen arrow, 6 debug text; the movie's symbol is the kind less
+//!   one (`Floaty::Init`, 0x00764A40 to 0x00764C60). Ids come from one counter that only goes up (`AddFloaty` 0x0063E530,
+//!   0x00C343C4). Making one queues its create (`QueueCreate` 0x007647B0); removing one queues its hide, then its destroy
+//!   (`RemoveFloaty` 0x0063DD00, `ReleaseFloaty` 0x0063CDE0). [`FloatyLayer`] holds them.
+//! - **Each frame** a floaty's update (slot 4) counts its lifetime down (none at -1), projects its owner's place raised by its
+//!   height and 0.1 m (or the place it was fixed at), and shows it while on screen in the explore, combat or party picker
+//!   mode; its stage place and distance, when they change, mark it dirty (`Floaty::Update` 0x00764820). The stats floaty
+//!   then sends its flags, name, health and rank when one of the numbers changed (0x00764E40); the arrow sends its type and
+//!   the place where the line from the camera crosses the view's edge (0x00765210, 0x006960C0).
+//! - **The layer's pass** (0x0063E5B0) counts each owner's messages, updates every floaty not made this frame, removes the
+//!   expired, and re-sends a floaty's place, scale and alpha when it is dirty or its stack offset changed: an owner's N
+//!   messages stack N (the oldest) down to 1 (the newest). The scale is 1 to 5 m and two thirds from 30 m; the alpha 1. The
+//!   lists are then given to the movie as its `FloatyLayer.Batch*` arrays, a group only when its first list has something,
+//!   and `FloatyLayer.ProcessBatchUpdates()` once (gui.rs `drive`, [`Batch::deliver`]).
+//! - **Who makes them**: the scripts' `DisplayFloatyMessage`, `ShowFloatyIcon`, `SignalDamage` and `DisplayStatusMessage`
+//!   ([`requests`]); each creature's and placeable's interaction marker, every explore frame (slot 106,
+//!   `CCCreature::UpdateInteractionMarker` 0x006A52C0, `CCPlaceable::UpdateInteractionMarker` 0x0074CA80); the party's
+//!   arrows (`CCParty::Add` 0x00637560); the plot icons (`CCObject::UpdatePlotMarker` 0x006979A0); the barks
+//!   (`CAmbientDialogManager::PlayLine` 0x006FE4A0) ([`markers`]).
+//!
+//! INFERRED (#169): the hover (+0x42D, `SetHighlighted`) taken as the glow's object under the cursor (+0x42F, glow.rs); the
+//! object's "in the world" byte (+0x1AC) as its being active in the controlled creature's area, its going out as its floaties'
+//! removal (`~CCObject` 0x0069A1C3); creature +0xCFC and +0xB80, slot 0x190's +0x7F0 and placeable +0x638 as passing; a
+//! placeable's height (+0x6C8, 0x00750F80, not read where it is set) as 1 m; the area's floaty point (layout +0x550) as
+//! the camera's eye; `IsInCombat` (`[[+0xC60]] == 1`) as the creature's `combat_state` 1; the arrow's start (the camera's
+//! slots 0x34 and 0x30 summed) as a metre ahead of the eye. Not
+//! ported: the icons' and action bars' line of sight (`World::IsRayClear`, mask 0x3024) and room test, a placeable's room
+//! test on a room level (`CCParty::IsObjectInMemberRoom`), the action bar (kind 4: what writes its record, +0xB64, is not
+//! read), the stats flag 8 (`ClassHasMana`; the movie does not read it).
+
+use crate::conversation::dialogue::Talks;
+use crate::render::glow::ObjectGlow;
+use crate::render::render_path::PathCamera;
+use crate::scripting::ScriptWorld;
+use crate::ui::gui::SharedTree;
+use crate::world::level::{Install, LevelRoot};
+use bevy::prelude::*;
+use paragon_gui::player::ExternalValue;
+use paragon_script::{FloatyRequest, GameMode, ObjectType};
+use std::collections::{BTreeMap, HashMap};
+
+/// A floaty's kind (+0x28): `IsKind`'s number (0x007645D0 1, 0x007645F0 2, 0x00764620 3, 0x00764640 4, 0x00764660 5,
+/// 0x007646E0 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Stats = 1,
+    Message = 2,
+    Icon = 3,
+    Offscreen = 5,
+}
+
+impl Kind {
+    /// The movie's symbol (`FloatyLayer.FLOATY_SYMBOL_*`), which each kind's `Init` queues: the kind less one.
+    fn symbol(self) -> i32 {
+        self as i32 - 1
+    }
+}
+
+/// The message styles (FloatyMessage.as `MESSAGE_STYLE_*`).
+pub(crate) const STYLE_HIT: i32 = 1;
+pub(crate) const STYLE_CRITICAL: i32 = 2;
+pub(crate) const STYLE_AMBIENT: i32 = 3;
+pub(crate) const STYLE_DESCRIPTION: i32 = 4;
+
+/// `AddMessageFloaty` (0x0063FB15): the messages an object may have at once.
+const MESSAGES_PER_OWNER: usize = 6;
+/// `SetMessage` (0x00765120): a hit's or a critical hit's lifetime (0x00ADEEB0), what a timed message gets over its
+/// duration (0x00AE7108), and the duration an ambient line is sent with (0x00AF9C88).
+const HIT_SECONDS: f32 = 1.25;
+const MESSAGE_EXTRA: f32 = 2.0;
+const AMBIENT_DURATION: f32 = 2_147_483_648.0;
+/// `OnSignalDamage` (0x00764760): a hostile's arrow's lifetime (0x00C0D620).
+const SIGNAL_SECONDS: f32 = 2.0;
+/// `Floaty::Update`: above the owner's height (0x00AE7D70).
+const ABOVE: f32 = 0.1;
+/// `IsObjectInFloatyRange` (0x007C4AE0): 2-D, squared below 2500 (0x00B22B0C).
+const FLOATY_RANGE: f32 = 50.0;
+/// `CCObject::IsWithinCameraRange` (0x00694DF0, 0x00B03BF8), and a placeable's own camera distance (0x0074CA20, 0x00C0CBC0).
+const CAMERA_RANGE: f32 = 60.0;
+const PLACEABLE_RANGE: f32 = 50.0;
+/// The creature's height where its model has no `head` (0x00B0F44C), and a placeable's (inferred, #169).
+const NO_HEAD: f32 = 1.75;
+const PLACEABLE_HEIGHT: f32 = 1.0;
+/// The ambient manager's bark colour (0x006FE779: 0xFFFFFF).
+const WHITE: u32 = 0x00FF_FFFF;
+
+/// `CalcDistanceScale` (0x0063BFA0): full size to 5 m, two thirds (0x3F2AAAAB) from 30 m, linear between.
+pub(crate) fn distance_scale(depth: f32) -> f32 {
+    let t = ((depth - 5.0) / (30.0 - 5.0)).clamp(0.0, 1.0);
+    1.0 + t * (2.0 / 3.0 - 1.0)
+}
+
+/// `CalcNearScale` (0x0063C020), the alpha: from 1 at 2 m to 1 at 7 m, always 1.
+pub(crate) fn near_alpha(_depth: f32) -> f32 {
+    1.0
+}
+
+/// What the stats floaty shows (`StatsFloaty::Update` 0x00764E40): the flags (`Floaty.FLOATY_STATS_*`), the name, the
+/// health's current and total, the rank. Sent when the flags, either health or the rank changed; never for the name alone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Stats {
+    pub flags: i32,
+    pub name: String,
+    pub current: i32,
+    pub total: i32,
+    pub rank: i32,
+}
+
+/// A creature's stats flags (0x00764EB0-0x0076500D): 1 the name; 2 the health bar, for one hostile, in the party or in
+/// combat; 16 dead, 32 hostile, 64 in the party (8, the class's mana, is not set here: the movie does not read it).
+pub(crate) fn stats_flags(hostile: bool, in_party: bool, in_combat: bool, dead: bool) -> i32 {
+    let mut flags = if hostile || in_party || in_combat { 3 } else { 1 };
+    if in_party {
+        flags += 0x40;
+    }
+    if dead {
+        flags += 0x10;
+    }
+    if hostile {
+        flags += 0x20;
+    }
+    flags
+}
+
+/// What a frame's floaties need of the world and the camera, for the layer's update.
+pub(crate) trait Scene {
+    /// The owner's place raised by its height and 0.1 m, in the game's axes; none where it is gone.
+    fn place(&self, owner: u32) -> Option<Vec3>;
+    /// Where a place is on the stage (`WorldToStage` 0x0063C0A0: the float projection, its `onScreen` the point in front),
+    /// none behind the camera; and its distance from the camera.
+    fn stage(&self, at: Vec3) -> Option<(f32, f32)>;
+    fn distance(&self, at: Vec3) -> f32;
+    /// The mode lets a floaty show (0x00764983: explore, combat, party picker).
+    fn mode_shows(&self) -> bool;
+    /// The owner's stats for its stats floaty.
+    fn stats(&self, owner: u32) -> Stats;
+    /// The owner's arrow (0x00765210): none for an owner not a creature; else its type (0 a party member, 1 another),
+    /// whether it shows and its screen place.
+    fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))>;
+}
+
+/// One floaty: the object's fields the layer and the movie use (`Floaty::Init` 0x00764580, `Update` 0x00764820).
+#[derive(Clone, Debug)]
+struct Floaty {
+    owner: u32,
+    kind: Kind,
+    /// +0x18.
+    shown: bool,
+    /// +0x1C: seconds left; at or below 0 it never runs out (Init's -1.0).
+    lifetime: f32,
+    /// +0x20, +0x21.
+    expired: bool,
+    dirty: bool,
+    /// +0x22 and +0x30: the place a hit was struck at, which it stays at.
+    fixed: Option<Vec3>,
+    /// +0x24: the stack offset last sent.
+    offset: i32,
+    /// +0x40..+0x48: the stage place and the distance last sent.
+    stage: (f32, f32, f32),
+    /// A message's style (+0x50).
+    style: i32,
+    /// A stats floaty's last numbers sent (+0x50..+0x5C: flags, current, total, rank).
+    sent: [i32; 4],
+    /// An arrow's last place sent (+0x50, +0x54).
+    arrow: (i32, i32),
+}
+
+impl Floaty {
+    fn new(owner: u32, kind: Kind) -> Self {
+        Self {
+            owner,
+            kind,
+            shown: false,
+            lifetime: -1.0,
+            expired: false,
+            dirty: false,
+            fixed: None,
+            offset: 0,
+            stage: (0.0, 0.0, 0.0),
+            style: 0,
+            sent: [0; 4],
+            arrow: (0, 0),
+        }
+    }
+
+    /// The lifetime's count (0x0076482F-0x00764864, 0x00765218): only while above 0; expired once below.
+    fn age(&mut self, dt: f32) -> bool {
+        if self.lifetime > 0.0 {
+            self.lifetime -= dt;
+            if self.lifetime < 0.0 {
+                self.expired = true;
+            }
+        }
+        self.expired
+    }
+}
+
+/// The frame's lists for the movie, in the engine's set order (0x0063E96A-0x0063F820) and with its types: the creates,
+/// destroys, shows and hides; the places; then each kind's data. The status lines are `DisplayStatusMessage`'s direct calls.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Batch {
+    create_ids: Vec<u32>,
+    create_symbols: Vec<i32>,
+    destroy_ids: Vec<u32>,
+    show_ids: Vec<u32>,
+    hide_ids: Vec<u32>,
+    update_ids: Vec<u32>,
+    /// Five a floaty: x, y, the distance, the scale, the alpha.
+    update_values: Vec<f32>,
+    update_offsets: Vec<i32>,
+    message_ids: Vec<u32>,
+    message_strings: Vec<String>,
+    message_styles: Vec<i32>,
+    message_colours: Vec<u32>,
+    message_durations: Vec<f32>,
+    stats_ids: Vec<u32>,
+    stats_flags: Vec<i32>,
+    stats_names: Vec<String>,
+    stats_current: Vec<i32>,
+    stats_total: Vec<i32>,
+    stats_ranks: Vec<i32>,
+    icon_ids: Vec<u32>,
+    icon_names: Vec<String>,
+    offscreen_ids: Vec<u32>,
+    offscreen_types: Vec<i32>,
+    offscreen_xs: Vec<i32>,
+    offscreen_ys: Vec<i32>,
+    /// `FloatyLayer.DisplayStatusMessage(text, colour)` (0x0063C260), in order.
+    pub(crate) status: Vec<(String, u32)>,
+}
+
+impl Batch {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Another frame's lists after these: what was queued while the movie could not take it is kept (0x0063E5DB).
+    pub(crate) fn append(&mut self, mut other: Batch) {
+        macro_rules! all {
+            ($($f:ident),*) => { $(self.$f.append(&mut other.$f);)* };
+        }
+        all!(
+            create_ids,
+            create_symbols,
+            destroy_ids,
+            show_ids,
+            hide_ids,
+            update_ids,
+            update_values,
+            update_offsets,
+            message_ids,
+            message_strings,
+            message_styles,
+            message_colours,
+            message_durations,
+            stats_ids,
+            stats_flags,
+            stats_names,
+            stats_current,
+            stats_total,
+            stats_ranks,
+            icon_ids,
+            icon_names,
+            offscreen_ids,
+            offscreen_types,
+            offscreen_xs,
+            offscreen_ys,
+            status
+        );
+    }
+
+    /// The arrays as the movie is given them (`SetArray` through the movie view's +0x34), each group only when its first list
+    /// has something, in the engine's order; and whether anything was given, for `ProcessBatchUpdates`.
+    pub(crate) fn arrays(&self) -> Vec<(&'static str, ExternalValue)> {
+        fn ints<T: Copy + Into<f64>>(v: &[T]) -> ExternalValue {
+            ExternalValue::List(v.iter().map(|&x| ExternalValue::Number(x.into())).collect())
+        }
+        // A blank string is marked with a character 1, which the bridge takes off (player.rs `marked`).
+        fn strings(v: &[String]) -> ExternalValue {
+            ExternalValue::List(
+                v.iter()
+                    .map(|s| {
+                        ExternalValue::String(if s.trim().is_empty() {
+                            format!("{}{s}", char::from(1))
+                        } else {
+                            s.clone()
+                        })
+                    })
+                    .collect(),
+            )
+        }
+        let mut out = Vec::new();
+        let mut group = |first: bool, arrays: Vec<(&'static str, ExternalValue)>| {
+            if first {
+                out.extend(arrays);
+            }
+        };
+        group(
+            !self.create_ids.is_empty(),
+            vec![
+                ("FloatyLayer.BatchCreateIDs", ints(&self.create_ids)),
+                ("FloatyLayer.BatchCreateSymbolIDs", ints(&self.create_symbols)),
+            ],
+        );
+        group(
+            !self.destroy_ids.is_empty(),
+            vec![("FloatyLayer.BatchDestroyIDs", ints(&self.destroy_ids))],
+        );
+        group(
+            !self.show_ids.is_empty(),
+            vec![("FloatyLayer.BatchShowIDs", ints(&self.show_ids))],
+        );
+        group(
+            !self.hide_ids.is_empty(),
+            vec![("FloatyLayer.BatchHideIDs", ints(&self.hide_ids))],
+        );
+        group(
+            !self.update_ids.is_empty(),
+            vec![
+                ("FloatyLayer.BatchUpdateIDs", ints(&self.update_ids)),
+                (
+                    "FloatyLayer.BatchUpdatePositionsScalesAlphas",
+                    ints(&self.update_values),
+                ),
+                ("FloatyLayer.BatchUpdateOffsets", ints(&self.update_offsets)),
+            ],
+        );
+        group(
+            !self.message_ids.is_empty(),
+            vec![
+                ("FloatyLayer.BatchUpdateMessageIDs", ints(&self.message_ids)),
+                ("FloatyLayer.BatchUpdateMessageStrings", strings(&self.message_strings)),
+                ("FloatyLayer.BatchUpdateMessageStyles", ints(&self.message_styles)),
+                ("FloatyLayer.BatchUpdateMessageColours", ints(&self.message_colours)),
+                ("FloatyLayer.BatchUpdateMessageDurations", ints(&self.message_durations)),
+            ],
+        );
+        group(
+            !self.stats_ids.is_empty(),
+            vec![
+                ("FloatyLayer.BatchUpdateStatsIDs", ints(&self.stats_ids)),
+                ("FloatyLayer.BatchUpdateStatsFlags", ints(&self.stats_flags)),
+                ("FloatyLayer.BatchUpdateStatsNames", strings(&self.stats_names)),
+                ("FloatyLayer.BatchUpdateStatsCurrentHealths", ints(&self.stats_current)),
+                ("FloatyLayer.BatchUpdateStatsTotalHealths", ints(&self.stats_total)),
+                ("FloatyLayer.BatchUpdateStatsRanks", ints(&self.stats_ranks)),
+            ],
+        );
+        group(
+            !self.icon_ids.is_empty(),
+            vec![
+                ("FloatyLayer.BatchUpdateIconIDs", ints(&self.icon_ids)),
+                ("FloatyLayer.BatchUpdateIconNames", strings(&self.icon_names)),
+            ],
+        );
+        group(
+            !self.offscreen_ids.is_empty(),
+            vec![
+                ("FloatyLayer.BatchUpdateOffscreenIDs", ints(&self.offscreen_ids)),
+                ("FloatyLayer.BatchUpdateOffscreenTypes", ints(&self.offscreen_types)),
+                ("FloatyLayer.BatchUpdateOffscreenXs", ints(&self.offscreen_xs)),
+                ("FloatyLayer.BatchUpdateOffscreenYs", ints(&self.offscreen_ys)),
+            ],
+        );
+        out
+    }
+
+    /// The batch given to the movie: the arrays, then `FloatyLayer.ProcessBatchUpdates()` once if any was set (0x0063F96B),
+    /// and the status lines' calls (0x0063C260: a string and the colour as an unsigned number).
+    pub(crate) fn deliver(self, gui: &mut paragon_gui::player::Gui) {
+        let arrays = self.arrays();
+        let any = !arrays.is_empty();
+        for (path, value) in arrays {
+            gui.set_variable(path, value);
+        }
+        if any {
+            gui.invoke("FloatyLayer", "ProcessBatchUpdates", &[]);
+        }
+        for (text, colour) in self.status {
+            gui.invoke(
+                "FloatyLayer",
+                "DisplayStatusMessage",
+                &[ExternalValue::String(text), ExternalValue::Number(f64::from(colour))],
+            );
+        }
+    }
+}
+
+/// The floaty layer (`GUI::GUIFloatyLayer`, made by `FloatyLayer::Get` 0x00523880): its floaties by id, the id counter, the
+/// lists queued for the movie, and what keeps a floaty's id (a creature's stats +0xC64 and arrow +0xC6C, a placeable's
+/// stats +0x6C4, a bark's entry +0x20).
+#[derive(Resource, Default)]
+pub(crate) struct FloatyLayer {
+    floaties: BTreeMap<u32, Floaty>,
+    /// `g_nextFloatyId` (0x00C343C4), pre-incremented.
+    next: u32,
+    batch: Batch,
+    stats: HashMap<u32, u32>,
+    arrows: HashMap<u32, u32>,
+    /// The plot icon each object was last given (`UpdatePlotMarker`), and the area they were given in.
+    plot: HashMap<u32, String>,
+    plot_area: Option<u32>,
+    /// Each bark's line and its message floaty.
+    barks: HashMap<Entity, (u32, Option<u32>)>,
+}
+
+impl FloatyLayer {
+    /// `AddFloaty` (0x0063E530): the next id, the floaty made and its create queued (`Init(1, owner, id)`).
+    fn add(&mut self, owner: u32, kind: Kind) -> u32 {
+        self.next += 1;
+        let id = self.next;
+        self.floaties.insert(id, Floaty::new(owner, kind));
+        self.batch.create_ids.push(id);
+        self.batch.create_symbols.push(kind.symbol());
+        id
+    }
+
+    /// `RemoveFloaty` (0x0063DD00): hidden whatever it was (0x0063DD48), then destroyed (`ReleaseFloaty`).
+    fn remove(&mut self, id: u32) {
+        if self.floaties.remove(&id).is_some() {
+            self.batch.hide_ids.push(id);
+            self.batch.destroy_ids.push(id);
+        }
+    }
+
+    /// `RemoveFloatiesOfOwner` (0x0063DD70), as an object goes (`~CCObject` 0x0069A1C3).
+    fn remove_owner(&mut self, owner: u32) {
+        let ids: Vec<u32> = self
+            .floaties
+            .iter()
+            .filter(|(_, f)| f.owner == owner)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.remove(id);
+        }
+        self.stats.remove(&owner);
+        self.arrows.remove(&owner);
+        self.plot.remove(&owner);
+    }
+
+    fn find(&self, owner: u32, kind: Kind) -> Option<u32> {
+        self.floaties
+            .iter()
+            .find(|(_, f)| f.owner == owner && f.kind == kind)
+            .map(|(id, _)| *id)
+    }
+
+    /// `AddMessageFloaty` (0x0063FAF0): refused for a description while the owner has one (`HasDescriptionFloaty`
+    /// 0x0063C320) and for a seventh message (`CountFloatiesOfKind` 0x0063C3F0); else made and set (`SetMessage`
+    /// 0x00765120): a hit or a critical hit lives 1.25 s fixed at `at`, an ambient line until removed (sent with 2^31), the
+    /// rest their duration and 2 s. `at` is the owner's raised place.
+    pub(crate) fn add_message(
+        &mut self,
+        owner: u32,
+        text: &str,
+        style: i32,
+        colour: u32,
+        duration: f32,
+        at: Option<Vec3>,
+    ) -> Option<u32> {
+        let mine = || {
+            self.floaties
+                .values()
+                .filter(|f| f.owner == owner && f.kind == Kind::Message)
+        };
+        if style == STYLE_DESCRIPTION && mine().any(|f| f.style == STYLE_DESCRIPTION) {
+            return None;
+        }
+        if mine().count() >= MESSAGES_PER_OWNER {
+            return None;
+        }
+        let id = self.add(owner, Kind::Message);
+        let floaty = self.floaties.get_mut(&id)?;
+        floaty.style = style;
+        let mut sent = duration;
+        match style {
+            STYLE_HIT | STYLE_CRITICAL => {
+                floaty.lifetime = HIT_SECONDS;
+                floaty.fixed = at;
+            }
+            STYLE_AMBIENT => {
+                floaty.lifetime = 0.0;
+                sent = AMBIENT_DURATION;
+            }
+            _ => floaty.lifetime = duration + MESSAGE_EXTRA,
+        }
+        let b = &mut self.batch;
+        b.message_ids.push(id);
+        b.message_strings.push(text.to_owned());
+        b.message_styles.push(style);
+        b.message_colours.push(colour);
+        b.message_durations.push(sent);
+        Some(id)
+    }
+
+    /// `SignalDamage` (0x0063FB80): the damager's arrow found or made, and `OnSignalDamage` (0x00764760) gives a hostile
+    /// one 2 s, again at each signal.
+    pub(crate) fn signal_damage(&mut self, damager: u32, hostile: bool) {
+        let id = match self.find(damager, Kind::Offscreen) {
+            Some(id) => id,
+            None => self.add(damager, Kind::Offscreen),
+        };
+        if hostile && let Some(f) = self.floaties.get_mut(&id) {
+            f.lifetime = SIGNAL_SECONDS;
+        }
+    }
+
+    /// `ShowFloatyIcon` (0x0063FCF0): the owner's icon removed, and for a name a new one made with it (`SetIcon`
+    /// 0x007651F0): a new id each call.
+    pub(crate) fn show_icon(&mut self, owner: u32, icon: &str) {
+        if let Some(id) = self.find(owner, Kind::Icon) {
+            self.remove(id);
+        }
+        if !icon.is_empty() {
+            let id = self.add(owner, Kind::Icon);
+            self.batch.icon_ids.push(id);
+            self.batch.icon_names.push(icon.to_owned());
+        }
+    }
+
+    /// `CreateStatsFloaty` / `DestroyStatsFloaty` (0x0069E4F0, 0x0069E520; a placeable's in its 0x0074CA80).
+    fn set_stats(&mut self, owner: u32, on: bool) {
+        match (on, self.stats.get(&owner).copied()) {
+            (true, None) => {
+                let id = self.add(owner, Kind::Stats);
+                self.stats.insert(owner, id);
+            }
+            (false, Some(id)) => {
+                self.remove(id);
+                self.stats.remove(&owner);
+            }
+            _ => {}
+        }
+    }
+
+    /// `CreateOffscreenIndicatorFloaty` / `DestroyOffscreenIndicatorFloaty` (0x0069E490, 0x0069E4C0), from `CCParty::Add`
+    /// and `Remove`.
+    fn set_arrow(&mut self, owner: u32, on: bool) {
+        match (on, self.arrows.get(&owner).copied()) {
+            (true, None) => {
+                let id = self.add(owner, Kind::Offscreen);
+                self.arrows.insert(owner, id);
+            }
+            (false, Some(id)) => {
+                self.remove(id);
+                self.arrows.remove(&owner);
+            }
+            _ => {}
+        }
+    }
+
+    /// One floaty's update (slot 4): the base's (0x00764820) for stats, messages and icons, the stats' sending after it
+    /// (0x00764E40), the arrow's own (0x00765210). A show or a hide is queued as it changes (`Floaty::QueueShow` 0x007647E0,
+    /// `QueueHide` 0x00764800).
+    fn update_one(id: u32, f: &mut Floaty, dt: f32, scene: &impl Scene, batch: &mut Batch) {
+        if f.kind == Kind::Offscreen {
+            if f.age(dt) {
+                return;
+            }
+            let Some((kind, shows, (x, y))) = scene.arrow(f.owner) else {
+                return;
+            };
+            if !shows {
+                if f.shown {
+                    f.shown = false;
+                    batch.hide_ids.push(id);
+                }
+                return;
+            }
+            if !f.shown {
+                f.shown = true;
+                batch.show_ids.push(id);
+            }
+            if (x, y) != f.arrow {
+                f.arrow = (x, y);
+                batch.offscreen_ids.push(id);
+                batch.offscreen_types.push(kind);
+                batch.offscreen_xs.push(x);
+                batch.offscreen_ys.push(y);
+            }
+            return;
+        }
+        f.dirty = false;
+        if f.age(dt) {
+            return;
+        }
+        let at = f.fixed.or_else(|| scene.place(f.owner));
+        let on = at.and_then(|at| scene.stage(at).map(|s| (at, s)));
+        if let Some((at, (x, y))) = on.filter(|_| scene.mode_shows()) {
+            if !f.shown {
+                f.shown = true;
+                batch.show_ids.push(id);
+            }
+            let stage = (x, y, scene.distance(at));
+            if stage != f.stage {
+                f.stage = stage;
+                f.dirty = true;
+            }
+        } else if f.shown {
+            f.shown = false;
+            batch.hide_ids.push(id);
+        }
+        if f.kind == Kind::Stats {
+            let s = scene.stats(f.owner);
+            let numbers = [s.flags, s.current, s.total, s.rank];
+            if numbers != f.sent {
+                f.sent = numbers;
+                batch.stats_ids.push(id);
+                batch.stats_flags.push(s.flags);
+                batch.stats_names.push(s.name);
+                batch.stats_current.push(s.current);
+                batch.stats_total.push(s.total);
+                batch.stats_ranks.push(s.rank);
+            }
+        }
+    }
+
+    /// The layer's update (0x0063E5B0), once a frame while its movie plays: each owner's messages counted, every floaty but
+    /// those made this frame updated in ascending ids, the expired removed, a place sent where it is dirty or its stack
+    /// offset changed (the count read before it is taken down: the oldest of N gets N, the newest 1); then the frame's lists,
+    /// handed over and emptied.
+    pub(crate) fn pass(&mut self, dt: f32, scene: &impl Scene) -> Batch {
+        let mut per_owner: HashMap<u32, i32> = HashMap::new();
+        for f in self.floaties.values().filter(|f| f.kind == Kind::Message) {
+            *per_owner.entry(f.owner).or_default() += 1;
+        }
+        let created = std::mem::take(&mut self.batch.create_ids);
+        let ids: Vec<u32> = self.floaties.keys().copied().collect();
+        let mut expired = Vec::new();
+        for id in ids {
+            if created.contains(&id) {
+                continue;
+            }
+            let Some(f) = self.floaties.get_mut(&id) else { continue };
+            if !f.expired {
+                Self::update_one(id, f, dt, scene, &mut self.batch);
+            }
+            let message = f.kind == Kind::Message;
+            if f.expired {
+                if message {
+                    *per_owner.entry(f.owner).or_default() -= 1;
+                }
+                expired.push(id);
+                continue;
+            }
+            let offset = if message {
+                per_owner.get(&f.owner).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            if f.dirty || offset != f.offset {
+                let (x, y, depth) = f.stage;
+                let b = &mut self.batch;
+                b.update_ids.push(id);
+                b.update_values
+                    .extend([x, y, depth, distance_scale(depth), near_alpha(depth)]);
+                b.update_offsets.push(offset);
+            }
+            f.offset = offset;
+            if message {
+                *per_owner.entry(f.owner).or_default() -= 1;
+            }
+        }
+        self.batch.create_ids = created;
+        for id in expired {
+            self.remove(id);
+        }
+        std::mem::take(&mut self.batch)
+    }
+}
+
+/// Where the line from `from` to `to` first crosses one of the view's side planes, nearest `from` (0x006960C0: each plane's
+/// `Plane::IntersectSegment` 0x004D4300, the hit kept nearest by `DistanceSquared`); none where it crosses none. A plane
+/// is a normal and a distance: n.p + d = 0.
+pub(crate) fn edge_crossing(from: Vec3, to: Vec3, planes: &[(Vec3, f32)]) -> Option<Vec3> {
+    let along = to - from;
+    planes
+        .iter()
+        .filter_map(|&(n, d)| {
+            let towards = n.dot(along);
+            if towards.abs() < 1e-9 {
+                return None;
+            }
+            let t = -(n.dot(from) + d) / towards;
+            (0.0..=1.0).contains(&t).then(|| from + along * t)
+        })
+        .min_by(|a, b| a.distance_squared(from).total_cmp(&b.distance_squared(from)))
+}
+
+/// The plane through three points, its normal toward the side `inside` lies on.
+fn plane(a: Vec3, b: Vec3, c: Vec3, inside: Vec3) -> (Vec3, f32) {
+    let n = (b - a).cross(c - a).normalize_or_zero();
+    let (n, d) = (n, -n.dot(a));
+    if n.dot(inside) + d < 0.0 { (-n, -d) } else { (n, d) }
+}
+
+/// The frame's camera, in Bevy's space: the eye, its look, the view's four side planes, the picture's size in pixels.
+struct View {
+    camera: Camera,
+    eye: GlobalTransform,
+    planes: Vec<(Vec3, f32)>,
+    size: Vec2,
+    /// The game's axes to Bevy's (the level's root).
+    level: bevy::math::Affine3A,
+    /// The stage's size the movie told (`GUI.UpdateFloatyLayerStageSize`), which places are scaled to (0x0063C0FD).
+    stage: Option<(f32, f32)>,
+}
+
+impl View {
+    fn bevy(&self, game: Vec3) -> Vec3 {
+        self.level.transform_point3(game)
+    }
+
+    /// The camera's projection (`ICameraInternal::ProjectToScreen` 0x00465BB0): the picture's pixel of a point
+    /// in Bevy's space, y down, the viewport's offset not added, and whether it is in front (clip z past the near plane;
+    /// Bevy's reversed depth puts that at 0 < z <= 1). It does not say whether the pixel is inside the picture.
+    fn pixel(&self, at: Vec3) -> Option<(Vec2, bool)> {
+        let ndc = self.camera.world_to_ndc(&self.eye, at)?;
+        let px = Vec2::new((ndc.x + 1.0) / 2.0 * self.size.x, (1.0 - ndc.y) / 2.0 * self.size.y);
+        Some((px, ndc.z > 0.0 && ndc.z <= 1.0))
+    }
+
+    /// `IsObjectOnScreen` (0x007C4D20) of a game place, no offset or margins: in front, and its whole pixel (the integer
+    /// projection 0x00465700 truncates) inside the client rectangle.
+    fn on_screen(&self, game: Vec3) -> bool {
+        self.pixel(self.bevy(game)).is_some_and(|(p, front)| {
+            let (x, y) = (p.x as i32, p.y as i32);
+            front && (0..self.size.x as i32).contains(&x) && (0..self.size.y as i32).contains(&y)
+        })
+    }
+
+    /// `GetOffscreenIndicatorPosition` (0x006960C0): the place projected, or, where the line to it from a point ahead of
+    /// the eye crosses a side of the view, that crossing projected. The point is the camera's slots 0x34 and 0x30 summed, taken
+    /// as a metre along the look (inferred, #169): any point of that ray gives the same crossing, and it gives the
+    /// running game's arrow to the pixel (x 1681.3 against 1681, a thug behind the camera at 1.75 m).
+    fn arrow(&self, game: Vec3) -> (i32, i32) {
+        let at = self.bevy(game);
+        let from = self.eye.translation() + *self.eye.forward();
+        let point = edge_crossing(from, at, &self.planes).unwrap_or(at);
+        self.pixel(point).map_or((0, 0), |(p, _)| (p.x as i32, p.y as i32))
+    }
+}
+
+/// The world as the floaties read it this frame.
+struct Frame<'a> {
+    w: &'a paragon_script::World,
+    view: &'a View,
+    mode: GameMode,
+    tactical: bool,
+    members: Vec<u32>,
+    controlled: u32,
+    area: Option<u32>,
+    /// This frame's stats floaties' names, by owner.
+    names: HashMap<u32, String>,
+    install: &'a daolib_sys::Index,
+    /// The apr_base heights read, by appearance and whether a woman's.
+    heights: &'a std::cell::RefCell<HashMap<(i32, bool), Option<f32>>>,
+}
+
+impl Frame<'_> {
+    /// Slot 0x1B0 with 0 (`CCCreature` 0x006A1A30): the appearance object's +0x64 (+0x7B0), its apr_base row's Height,
+    /// Height_F for a woman (`CAppearance::SizeFromAprBase` 0x00748A40). Measured in the running game from the message
+    /// clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre 3.03 (that +0x64 is that row's is inferred
+    /// from these, #169: what writes it is not read). Without a row, the same function's
+    /// node `head`, else 1.75 (0x00B0F44C). A placeable's (+0x6C8, 0x00750F80) is inferred.
+    fn height(&self, o: &paragon_script::Object) -> f32 {
+        if o.kind != ObjectType::Creature {
+            return PLACEABLE_HEIGHT;
+        }
+        let female = o.state.get("gender").copied() == Some(2);
+        let row = *self
+            .heights
+            .borrow_mut()
+            .entry((o.appearance, female))
+            .or_insert_with(|| {
+                let column = if female { "Height_F" } else { "Height" };
+                self.install
+                    .table_number("apr_base.gda", o.appearance, column)
+                    .ok()
+                    .map(|h| h as f32)
+                    .filter(|h| *h > 0.0)
+            });
+        row.or(o.creature.head).unwrap_or(NO_HEAD)
+    }
+
+    /// The object in the world: active, in the controlled creature's area (+0x1AC, inferred).
+    fn in_world(&self, o: &paragon_script::Object) -> bool {
+        o.is_active() && Some(o.area) == self.area
+    }
+
+    fn raised(&self, owner: u32) -> Option<Vec3> {
+        let o = self.w.get(owner)?;
+        self.in_world(o)
+            .then(|| Vec3::from_array(o.position) + Vec3::Z * (self.height(o) + ABOVE))
+    }
+
+    /// The object hostile (+0x4E8): to the controlled creature (inferred, as glow.rs).
+    fn hostile(&self, id: u32) -> bool {
+        !self.members.contains(&id) && paragon_script::hostile_to(self.w, self.controlled, id)
+    }
+
+    fn eye(&self) -> Vec3 {
+        self.view.level.inverse().transform_point3(self.view.eye.translation())
+    }
+}
+
+impl Scene for Frame<'_> {
+    fn place(&self, owner: u32) -> Option<Vec3> {
+        self.raised(owner)
+    }
+
+    fn stage(&self, at: Vec3) -> Option<(f32, f32)> {
+        let (px, on) = self.view.pixel(self.view.bevy(at))?;
+        let (sx, sy) = match self.view.stage {
+            Some((w, h)) if w > 0.0 && h > 0.0 => (w / self.view.size.x, h / self.view.size.y),
+            _ => (1.0, 1.0),
+        };
+        on.then_some((px.x * sx, px.y * sy))
+    }
+
+    fn distance(&self, at: Vec3) -> f32 {
+        self.view.bevy(at).distance(self.view.eye.translation())
+    }
+
+    fn mode_shows(&self) -> bool {
+        matches!(self.mode, GameMode::Explore | GameMode::Combat | GameMode::PartyPicker)
+    }
+
+    fn stats(&self, owner: u32) -> Stats {
+        let name = self.names.get(&owner).cloned().unwrap_or_default();
+        let Some(o) = self.w.get(owner).filter(|o| o.kind == ObjectType::Creature) else {
+            return Stats {
+                flags: 1,
+                name,
+                ..default()
+            };
+        };
+        let in_party = self.members.contains(&owner);
+        let hostile = self.hostile(owner);
+        let in_combat = o.state.get("combat_state").copied() == Some(1);
+        Stats {
+            flags: stats_flags(hostile, in_party, in_combat, self.w.creature_dead(owner)),
+            name,
+            current: paragon_script::property(self.w, owner, 7, 3) as i32,
+            total: paragon_script::property(self.w, owner, 7, 1) as i32,
+            rank: o.state.get("rank").copied().unwrap_or(0),
+        }
+    }
+
+    fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))> {
+        let o = self.w.get(owner).filter(|o| o.kind == ObjectType::Creature)?;
+        let party = self.members.contains(&owner);
+        let combat = self.mode == GameMode::Combat;
+        // A party member's only in the tactical view (0x0076EF50: the controller's +0x90).
+        let shows = combat && (!party || self.tactical) && self.in_world(o);
+        // The owner's place raised by its height (0x00696152; the fit to the running game's arrow says the same).
+        let at = Vec3::from_array(o.position) + Vec3::Z * self.height(o);
+        Some((i32::from(!party), shows, self.view.arrow(at)))
+    }
+}
+
+/// The frame's floaties made, before the movies are driven (gui.rs `drive` gives the movie the lists).
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct FloatyUpdate;
+
+/// The movie is played: the layer and its makers run.
+pub(crate) struct FloatyPlugin;
+
+impl Plugin for FloatyPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<FloatyLayer>()
+            .insert_resource(crate::ui::FloatyLayerPlayed)
+            .add_systems(Update, update.in_set(FloatyUpdate));
+    }
+}
+
+/// The options the floaties read: the damage numbers' (ClientOptions +0xD8, +0xE8), PlotAssist (+0xA8) and the subtitles
+/// (+0x78).
+struct Choices {
+    party_numbers: bool,
+    hostile_numbers: bool,
+    plot_assist: bool,
+    subtitles: i32,
+}
+
+/// The templates' names the stats floaties have read, by file (an object's name, else its tag: 0x00764E81, 0x00765025).
+#[derive(Default)]
+struct Names {
+    templates: HashMap<String, String>,
+    heights: std::cell::RefCell<HashMap<(i32, bool), Option<f32>>>,
+}
+
+/// The frame's floaties: the scripts' requests, the markers, the barks, then the layer's pass and its lists to the tree for
+/// the movie (gui.rs `drive`).
+#[allow(clippy::too_many_arguments)]
+fn update(
+    time: Res<Time>,
+    mut layer: ResMut<FloatyLayer>,
+    mut world: ResMut<ScriptWorld>,
+    tree: Res<SharedTree>,
+    install: Res<Install>,
+    talks: Res<Talks>,
+    glow: Res<ObjectGlow>,
+    game_camera: Res<crate::input::camera::GameCamera>,
+    cameras: Query<(&Camera, &GlobalTransform), With<PathCamera>>,
+    roots: Query<&GlobalTransform, With<LevelRoot>>,
+    barks: Query<(Entity, &crate::conversation::dialogue::Bark, &Text)>,
+    mut names: Local<Names>,
+) {
+    let (ready, stage, options) = {
+        let t = tree.0.lock().unwrap();
+        let on = |key: &str| t.options.get(&["GameOptions", key]).as_deref() != Some("0");
+        let options = Choices {
+            party_numbers: on("ShowPartyDamageNumbers"),
+            hostile_numbers: on("ShowHostileDamageNumbers"),
+            plot_assist: on("PlotAssist"),
+            subtitles: t.options.subtitles(),
+        };
+        (t.floaty_ready, t.floaty_stage, options)
+    };
+    let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
+        return;
+    };
+    let Some(size) = camera.physical_viewport_size() else {
+        return;
+    };
+    let requests = std::mem::take(&mut world.0.interface.floaties);
+    let size = size.as_vec2();
+    let level = roots.single().map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine());
+    // The view's four sides: through the eye and the picture's corners (0x006961D6-0x006963F7).
+    let corners: Vec<Vec3> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+        .iter()
+        .filter_map(|&(x, y)| camera.ndc_to_world(eye, Vec3::new(x, y, 0.5)))
+        .collect();
+    let inside = eye.translation() + *eye.forward() * 10.0;
+    let planes = if corners.len() == 4 {
+        (0..4)
+            .map(|i| plane(eye.translation(), corners[i], corners[(i + 1) % 4], inside))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let view = View {
+        camera: camera.clone(),
+        eye: *eye,
+        planes,
+        size,
+        level,
+        stage,
+    };
+    let names = &mut *names;
+    let w = &world.0;
+    let controlled = paragon_script::controlled(w);
+    let members = paragon_script::party_members(w);
+    let area = w.get(controlled).or_else(|| w.get(w.hero())).map(|o| o.area);
+    let mut frame = Frame {
+        w,
+        view: &view,
+        mode: w.interface.game_mode,
+        tactical: game_camera.tactical(),
+        members,
+        controlled,
+        area,
+        names: HashMap::new(),
+        install: &install.0,
+        heights: &names.heights,
+    };
+    requests_taken(&mut layer, &frame, &options, requests);
+    markers(&mut layer, &frame, &glow, &options);
+    bark_lines(&mut layer, &frame, &options, &barks);
+    if !ready {
+        return;
+    }
+    // Each stats floaty's name, read at each update (0x00764E81) though sent only with a changed number (0x00765041).
+    for &owner in layer.stats.keys() {
+        if let Some(o) = w.get(owner) {
+            let name = crate::ui::map::object_name(w, o, &install.0, &talks, &mut names.templates);
+            frame.names.insert(owner, name);
+        }
+    }
+    let batch = layer.pass(time.delta_secs(), &frame);
+    if !batch.is_empty() {
+        tree.0.lock().unwrap().floaty.append(batch);
+    }
+}
+
+/// The scripts' requests, as their handlers take them.
+///
+/// - A message (`DisplayFloatyMessage` 0x00662180): only for an object in the world within 50 m (2-D) of the area's
+///   floaty point (`IsObjectInFloatyRange` 0x007C4AE0). A creature's (0x006A73E0) hit or critical hit only for a party
+///   member with ShowPartyDamageNumbers or a hostile with ShowHostileDamageNumbers; a placeable's (0x0074BE30) always a
+///   description; anything else has no handler.
+/// - An icon (`ShowFloatyIcon`), the status line.
+/// - A damage signal (0x00662310): the target in the party, the damager hostile, the target on screen and the damager
+///   not: the damager's arrow.
+fn requests_taken(layer: &mut FloatyLayer, f: &Frame, options: &Choices, requests: Vec<FloatyRequest>) {
+    for r in requests {
+        match r {
+            FloatyRequest::Message {
+                object,
+                text,
+                style,
+                colour,
+                duration,
+            } => {
+                let Some(o) = f.w.get(object) else { continue };
+                let eye = f.eye();
+                let near = Vec2::new(o.position[0] - eye.x, o.position[1] - eye.y).length() < FLOATY_RANGE;
+                if !f.in_world(o) || !near {
+                    continue;
+                }
+                let style = match o.kind {
+                    ObjectType::Creature => {
+                        let party = f.members.contains(&object);
+                        let damage = matches!(style, STYLE_HIT | STYLE_CRITICAL);
+                        if damage && !(party && options.party_numbers || f.hostile(object) && options.hostile_numbers) {
+                            continue;
+                        }
+                        style
+                    }
+                    ObjectType::Placeable => STYLE_DESCRIPTION,
+                    _ => continue,
+                };
+                let id = layer.add_message(object, &text, style, colour, duration, f.raised(object));
+                debug!("floaty message {text:?} style {style} on {object}: {id:?}");
+            }
+            FloatyRequest::Icon { creature, icon } => layer.show_icon(creature, &icon),
+            FloatyRequest::Status { text, colour } => layer.batch.status.push((text, colour)),
+            FloatyRequest::Damage { damager, target } => {
+                let (Some(d), Some(t)) = (f.w.get(damager), f.w.get(target)) else {
+                    continue;
+                };
+                if f.members.contains(&target)
+                    && f.hostile(damager)
+                    && f.view.on_screen(Vec3::from_array(t.position))
+                    && !f.view.on_screen(Vec3::from_array(d.position))
+                {
+                    layer.signal_damage(damager, true);
+                }
+            }
+        }
+    }
+}
+
+/// The markers, as the explore mode's update gives every object of the area its slot 106 each frame (0x0070D340, with
+/// `HighlightObjects` held), the party's arrows as members join and leave, and the plot icons.
+///
+/// - A creature's stats floaty (0x006A52C0) while Tab is held, the pointer is over it or the whole selection attacks it (the
+///   party's target, +0xA10, 0x00712700), and it is active, alive, interactive or in the party, able to glow
+///   (0x006AD200), in the world, within 60 m of the camera and in floaty range.
+/// - A placeable's (0x0074CA80) while Tab is held or the pointer is over it, and it can glow, is interactive and active, in
+///   the world, within 60 m and 50 m of the camera (0x0074CA20).
+/// - Each party member's arrow (0x00637793, 0x0063793D).
+/// - A plot icon (0x006979A0) for an object in the world, with PlotAssist on, not in the party: `PlotDestination` for a
+///   destination, else `PlotGiver` for a giver, else none; given again where it changes, and to all as the area does (the
+///   layer's `OnShow` 0x00725200).
+fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choices) {
+    let w = f.w;
+    // Gone, or out of the world: its floaties go (`~CCObject`).
+    let owners: Vec<u32> = layer.floaties.values().map(|x| x.owner).collect();
+    for owner in owners {
+        if !w.get(owner).is_some_and(|o| f.in_world(o)) {
+            layer.remove_owner(owner);
+        }
+    }
+    let explore = w.interface.game_mode.is_explore_or_combat();
+    let selection = paragon_script::selection(w);
+    let target = selection
+        .first()
+        .and_then(|&s| w.get(s).and_then(|o| o.creature.attack_target))
+        .filter(|&t| {
+            selection
+                .iter()
+                .all(|&s| w.get(s).and_then(|o| o.creature.attack_target) == Some(t))
+        });
+    let eye = f.eye();
+    let plot_assist = options.plot_assist;
+    if layer.plot_area != f.area {
+        layer.plot_area = f.area;
+        layer.plot.clear();
+    }
+    for id in w.ids() {
+        let Some(o) = w.get(id) else { continue };
+        if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable) || Some(o.area) != f.area {
+            continue;
+        }
+        let in_world = f.in_world(o);
+        let to_camera = Vec3::from_array(o.position).distance(eye);
+        let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
+        let lit = glow.key || glow.hover == Some(id);
+        if explore {
+            let stats = match o.kind {
+                ObjectType::Creature => {
+                    let party = f.members.contains(&id);
+                    let near = Vec2::new(o.position[0] - eye.x, o.position[1] - eye.y).length() < FLOATY_RANGE;
+                    (lit || target == Some(id))
+                        && o.is_active()
+                        && !w.creature_dead(id)
+                        && (interactive || party)
+                        && crate::render::glow::creature_can_glow(w, id)
+                        && in_world
+                        && to_camera <= CAMERA_RANGE
+                        && near
+                }
+                _ => {
+                    lit && interactive
+                        && o.is_active()
+                        && in_world
+                        && to_camera <= CAMERA_RANGE
+                        && to_camera <= PLACEABLE_RANGE
+                }
+            };
+            layer.set_stats(id, stats);
+        }
+        // The plot icon.
+        let icon = if in_world && plot_assist && !f.members.contains(&id) {
+            let destination = w
+                .interface
+                .plot_destinations
+                .iter()
+                .any(|(tag, _)| tag.eq_ignore_ascii_case(&o.tag));
+            if destination {
+                "PlotDestination"
+            } else if o.state.get("plot_giver").copied().unwrap_or(0) != 0 {
+                "PlotGiver"
+            } else {
+                ""
+            }
+        } else {
+            ""
+        };
+        if layer.plot.get(&id).map(String::as_str) != Some(icon) {
+            if !(icon.is_empty() && !layer.plot.contains_key(&id)) {
+                layer.show_icon(id, icon);
+            }
+            layer.plot.insert(id, icon.to_owned());
+        }
+    }
+    let joined: Vec<u32> = f.members.clone();
+    let left: Vec<u32> = layer.arrows.keys().copied().filter(|m| !joined.contains(m)).collect();
+    for m in left {
+        layer.set_arrow(m, false);
+    }
+    for m in joined {
+        layer.set_arrow(m, true);
+    }
+}
+
+/// The barks' lines (`CAmbientDialogManager::PlayLine` 0x006FE4A0): each line its speaker's white ambient message, the line
+/// before it removed; a voiced line's only with the subtitles above 1; removed as the bark ends (`EndEntry` 0x006FF020).
+fn bark_lines(
+    layer: &mut FloatyLayer,
+    f: &Frame,
+    options: &Choices,
+    barks: &Query<(Entity, &crate::conversation::dialogue::Bark, &Text)>,
+) {
+    let gone: Vec<Entity> = layer.barks.keys().copied().filter(|e| !barks.contains(*e)).collect();
+    for e in gone {
+        if let Some((_, Some(id))) = layer.barks.remove(&e) {
+            layer.remove(id);
+        }
+    }
+    for (entity, bark, text) in barks {
+        let line = bark.line();
+        if layer.barks.get(&entity).is_some_and(|(l, _)| *l == line) {
+            continue;
+        }
+        if let Some((_, Some(old))) = layer.barks.remove(&entity) {
+            layer.remove(old);
+        }
+        let shown = !bark.voiced() || options.subtitles > 1;
+        let id = shown
+            .then(|| {
+                let speaker = bark.speaker();
+                layer.add_message(speaker, &text.0, STYLE_AMBIENT, WHITE, 0.0, f.raised(speaker))
+            })
+            .flatten();
+        layer.barks.insert(entity, (line, id));
+    }
+}
+
+/// `GUI.UpdateFloatyLayerStageSize <width> <height>`, the movie's own message (FloatyLayer.as `StartScene`, its layout's
+/// update): the stage the layer's places are scaled to (`HandleMessage_UpdateFloatyLayerStageSizeMessage` 0x00606840).
+pub(crate) fn stage_size_now(tree: &mut crate::ui::tree::Tree, message: &str) {
+    let mut p = message.split_whitespace();
+    if p.next() != Some("GUI.UpdateFloatyLayerStageSize") {
+        return;
+    }
+    let (Some(w), Some(h)) = (
+        p.next().and_then(|v| v.parse::<f32>().ok()),
+        p.next().and_then(|v| v.parse::<f32>().ok()),
+    ) else {
+        return;
+    };
+    tree.floaty_stage = Some((w, h));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A scene: every owner at its id's x on a 1000-pixel line, 10 m away, on screen, alive.
+    struct Still {
+        shows: bool,
+    }
+
+    impl Scene for Still {
+        fn place(&self, owner: u32) -> Option<Vec3> {
+            Some(Vec3::new(owner as f32, 0.0, 0.0))
+        }
+        fn stage(&self, at: Vec3) -> Option<(f32, f32)> {
+            self.shows.then_some((at.x * 100.0, 50.0))
+        }
+        fn distance(&self, _at: Vec3) -> f32 {
+            10.0
+        }
+        fn mode_shows(&self) -> bool {
+            true
+        }
+        fn stats(&self, _owner: u32) -> Stats {
+            Stats {
+                flags: 3,
+                name: "Genlock".into(),
+                current: 40,
+                total: 50,
+                rank: 2,
+            }
+        }
+        fn arrow(&self, _owner: u32) -> Option<(i32, bool, (i32, i32))> {
+            Some((1, true, (-5, 300)))
+        }
+    }
+
+    /// 0x0063BFA0: full size to 5 m, two thirds from 30 m, linear between; the alpha always 1 (0x0063C020).
+    #[test]
+    fn the_scale_falls_to_two_thirds_from_5_to_30_m() {
+        assert_eq!(distance_scale(2.0), 1.0);
+        assert_eq!(distance_scale(5.0), 1.0);
+        assert!((distance_scale(17.5) - (1.0 + 0.5 * (2.0 / 3.0 - 1.0))).abs() < 1e-6);
+        assert!((distance_scale(30.0) - 2.0 / 3.0).abs() < 1e-6);
+        assert!((distance_scale(90.0) - 2.0 / 3.0).abs() < 1e-6);
+        assert_eq!(near_alpha(1.0), 1.0);
+    }
+
+    /// 0x0063E5B0: a floaty is not placed the frame it is made; then an owner's messages stack from N (the oldest) to 1 (the
+    /// newest), sent with their place, scale and alpha; nothing again until something changes; an expired one goes (hidden,
+    /// destroyed) and the others' offsets follow.
+    #[test]
+    fn messages_stack_oldest_highest_and_the_layer_sends_only_changes() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        let a = layer.add_message(7, "12", STYLE_HIT, 0xFF, 0.0, None).unwrap();
+        let b = layer.add_message(7, "Hello", 0, WHITE, 1.0, None).unwrap();
+        let first = layer.pass(0.1, &scene);
+        assert_eq!(first.create_ids, [a, b]);
+        assert_eq!(first.create_symbols, [1, 1]);
+        assert_eq!(first.message_ids, [a, b]);
+        assert_eq!(first.message_durations, [0.0, 1.0]);
+        assert!(first.update_ids.is_empty(), "made this frame: not placed");
+        let second = layer.pass(0.1, &scene);
+        assert_eq!(second.show_ids, [a, b]);
+        assert_eq!(second.update_ids, [a, b]);
+        assert_eq!(second.update_offsets, [2, 1]);
+        assert_eq!(&second.update_values[..3], &[700.0, 50.0, 10.0]);
+        assert!((second.update_values[3] - (1.0 - 0.2 / 3.0)).abs() < 1e-6);
+        assert_eq!(second.update_values[4], 1.0);
+        assert!(layer.pass(0.1, &scene).is_empty(), "nothing changed");
+        // The hit lives 1.25 s: gone; the newest stays at 1, so nothing is sent for it.
+        let gone = layer.pass(1.1, &scene);
+        assert_eq!(gone.hide_ids, [a]);
+        assert_eq!(gone.destroy_ids, [a]);
+        assert!(gone.update_ids.is_empty());
+        assert_eq!(layer.floaties[&b].offset, 1);
+    }
+
+    /// 0x0063FAF0: six messages an object, a seventh refused; one description at a time. 0x00765120: an ambient line never
+    /// runs out and is sent with 2^31.
+    #[test]
+    fn an_object_has_six_messages_and_one_description() {
+        let mut layer = FloatyLayer::default();
+        for i in 0..6 {
+            assert!(layer.add_message(1, &i.to_string(), 0, WHITE, 0.5, None).is_some());
+        }
+        assert!(layer.add_message(1, "7", 0, WHITE, 0.5, None).is_none());
+        assert!(layer.add_message(2, "a", STYLE_DESCRIPTION, WHITE, 0.5, None).is_some());
+        assert!(layer.add_message(2, "b", STYLE_DESCRIPTION, WHITE, 0.5, None).is_none());
+        let bark = layer.add_message(3, "Hm.", STYLE_AMBIENT, WHITE, 0.0, None).unwrap();
+        let batch = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(batch.message_durations.last(), Some(&AMBIENT_DURATION));
+        layer.pass(100.0, &Still { shows: true });
+        assert!(layer.floaties.contains_key(&bark));
+        assert!(!layer.floaties.values().any(|f| f.owner == 1), "the timed ones ran out");
+    }
+
+    /// 0x00764E40: the stats sent once, then again only when a number changes; off screen it is hidden, not removed.
+    #[test]
+    fn stats_are_sent_on_change_and_hidden_off_screen() {
+        let mut layer = FloatyLayer::default();
+        layer.set_stats(4, true);
+        let made = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(made.create_symbols, [0]);
+        let first = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(first.stats_flags, [3]);
+        assert_eq!(first.stats_names, ["Genlock"]);
+        assert_eq!((first.stats_current[0], first.stats_total[0]), (40, 50));
+        let off = layer.pass(0.1, &Still { shows: false });
+        assert!(off.stats_ids.is_empty());
+        assert_eq!(off.hide_ids, [layer.stats[&4]]);
+        layer.set_stats(4, false);
+        assert!(layer.floaties.is_empty());
+    }
+
+    /// 0x00764EB0-0x0076500D.
+    #[test]
+    fn stats_flags_as_the_engine_sets_them() {
+        assert_eq!(stats_flags(false, false, false, false), 1);
+        assert_eq!(stats_flags(true, false, false, false), 3 | 0x20);
+        assert_eq!(stats_flags(false, true, false, false), 3 | 0x40);
+        assert_eq!(stats_flags(false, false, true, true), 3 | 0x10);
+    }
+
+    /// 0x0063FB80 / 0x00764760 / 0x00765210: a damage signal makes the damager's arrow for 2 s, renewed by the next; it
+    /// sends its type and place, never a position triple.
+    #[test]
+    fn a_damage_signal_shows_the_damagers_arrow_for_two_seconds() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        layer.signal_damage(9, true);
+        let id = layer.find(9, Kind::Offscreen).unwrap();
+        layer.pass(0.1, &scene);
+        let shown = layer.pass(0.5, &scene);
+        assert_eq!(shown.show_ids, [id]);
+        assert_eq!(shown.offscreen_types, [1]);
+        assert_eq!((shown.offscreen_xs[0], shown.offscreen_ys[0]), (-5, 300));
+        assert!(shown.update_ids.is_empty());
+        layer.signal_damage(9, true);
+        assert_eq!(layer.find(9, Kind::Offscreen), Some(id));
+        layer.pass(1.9, &scene);
+        assert!(layer.floaties.contains_key(&id), "renewed");
+        let gone = layer.pass(0.2, &scene);
+        assert_eq!(gone.destroy_ids, [id]);
+    }
+
+    /// 0x0063FCF0: one icon an owner, a new id each time, "" only removing.
+    #[test]
+    fn an_icon_is_replaced_and_removed() {
+        let mut layer = FloatyLayer::default();
+        layer.show_icon(5, "PlotGiver");
+        let first = layer.find(5, Kind::Icon).unwrap();
+        layer.show_icon(5, "PlotGiver");
+        let second = layer.find(5, Kind::Icon).unwrap();
+        assert_ne!(first, second);
+        layer.show_icon(5, "");
+        assert_eq!(layer.find(5, Kind::Icon), None);
+        let batch = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(batch.icon_names, ["PlotGiver", "PlotGiver"]);
+        assert_eq!(batch.destroy_ids, [first, second]);
+    }
+
+    /// 0x006960C0: the line from inside the view to a point beyond its right side crosses that side; a point inside crosses
+    /// none.
+    #[test]
+    fn the_arrow_sits_where_the_line_crosses_the_view() {
+        // A view looking down -z with 90° sides: x = -z and x = z, y likewise; normals inward.
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let planes = [
+            (Vec3::new(-s, 0.0, -s), 0.0),
+            (Vec3::new(s, 0.0, -s), 0.0),
+            (Vec3::new(0.0, -s, -s), 0.0),
+            (Vec3::new(0.0, s, -s), 0.0),
+        ];
+        let from = Vec3::new(0.0, 0.0, -1.0);
+        let hit = edge_crossing(from, Vec3::new(20.0, 0.0, -10.0), &planes).unwrap();
+        assert!((hit.x + hit.z).abs() < 1e-4, "{hit}");
+        assert!(hit.x > 0.0);
+        assert_eq!(edge_crossing(from, Vec3::new(1.0, 1.0, -10.0), &planes), None);
+    }
+
+    /// The batch's groups go only with something in their first list, in the engine's order.
+    #[test]
+    fn a_group_goes_only_when_its_first_list_has_something() {
+        let mut layer = FloatyLayer::default();
+        layer.show_icon(5, "PlotGiver");
+        let batch = layer.pass(0.1, &Still { shows: true });
+        let paths: Vec<&str> = batch.arrays().into_iter().map(|(p, _)| p).collect();
+        assert_eq!(
+            paths,
+            [
+                "FloatyLayer.BatchCreateIDs",
+                "FloatyLayer.BatchCreateSymbolIDs",
+                "FloatyLayer.BatchUpdateIconIDs",
+                "FloatyLayer.BatchUpdateIconNames"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_movie_tells_its_stage() {
+        let mut tree = crate::ui::tree::Tree::default();
+        stage_size_now(&mut tree, "GUI.UpdateFloatyLayerStageSize 1920 1080");
+        assert_eq!(tree.floaty_stage, Some((1920.0, 1080.0)));
+        stage_size_now(&mut tree, "GUI.Other 1 2");
+        assert_eq!(tree.floaty_stage, Some((1920.0, 1080.0)));
+    }
+}

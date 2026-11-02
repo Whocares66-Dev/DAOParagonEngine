@@ -208,7 +208,9 @@ impl Plugin for GuiPlugin {
                     crate::ui::tactics::sync,
                     refresh_tree,
                     over_frame,
-                    drive.before(crate::ui::hud::pick),
+                    drive
+                        .before(crate::ui::hud::pick)
+                        .after(crate::ui::floaty::FloatyUpdate),
                     crate::ui::party::pointer.before(crate::ui::hud::pick),
                 )
                     .chain(),
@@ -302,6 +304,9 @@ impl Plugin for GuiPlugin {
         }
         if self.0.iter().any(|m| m == "conversation") {
             app.insert_resource(crate::conversation::dialogue::RealConversation);
+        }
+        if self.0.iter().any(|m| m == "floatylayer") {
+            app.add_plugins(crate::ui::floaty::FloatyPlugin);
         }
         if self.0.iter().any(|m| m == "savescreen") {
             app.init_resource::<crate::save::saving::Saving>()
@@ -1794,6 +1799,7 @@ impl Host for Hook {
                 crate::ui::crafting::crafted_now(&mut self.tree.lock().unwrap(), args);
                 crate::ui::upgrade::changed_now(&mut self.tree.lock().unwrap(), args);
                 crate::ui::saves::hero_selected_now(&mut self.tree.lock().unwrap(), args);
+                crate::ui::floaty::stage_size_now(&mut self.tree.lock().unwrap(), args);
                 // The tactics screen's own messages, taken as they are sent: the movie reads the rows straight after.
                 self.tactics.make(&self.install);
                 if crate::ui::tactics::hook_message(
@@ -2450,6 +2456,16 @@ fn drive(
                 gui.invoke("Conversation", "OnNPCLineFinished", &[]);
             }
             movie.line_done = over;
+        }
+        // The floaty layer's lists, given once a frame as the engine's update gives them (0x0063E5B0, floaty.rs), kept while
+        // the movie cannot take them.
+        if movie.name == "floatylayer" {
+            let batch = {
+                let mut t = tree.0.lock().unwrap();
+                t.floaty_ready = true;
+                std::mem::take(&mut t.floaty)
+            };
+            batch.deliver(gui);
         }
         // The area map's batch of creatures, as the engine pushes it (`SharedMap.Batch*`), then the movie's update.
         if matches!(movie.name.as_str(), "minimap" | "map") && movie.elapsed > 0.5 {

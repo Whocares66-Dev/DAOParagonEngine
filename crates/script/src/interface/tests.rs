@@ -947,6 +947,17 @@ fn messages_go_to_the_log_and_defaults_answer_nothing() {
         ],
     );
     assert_eq!(log, ["floaty: Hello"]);
+    // The message goes to the host's floaty layer as popped (0x00662180).
+    assert_eq!(
+        world.interface.floaties,
+        [crate::interface::FloatyRequest::Message {
+            object: hero,
+            text: "Hello".into(),
+            style: 0,
+            colour: 0xFF_FFFF,
+            duration: 0.5,
+        }]
+    );
     assert_eq!(
         stack,
         [
@@ -1228,4 +1239,53 @@ fn begin_slideshow_keeps_the_conversation_cut_at_the_first_dot() {
         vec![r("cir_slides"), Op::Action { command: 632, args: 1 }, Op::Retn],
     );
     assert_eq!(world.interface.slideshow.as_deref(), Some("cir_slides"));
+}
+
+/// #356: ShowFloatyIcon (0x00662DB0) asks the layer for a creature's icon only; DisplayStatusMessage (0x006623E0) for the
+/// status line; SignalDamage (0x00662310) for the arrow, damager first, only between two creatures.
+#[test]
+fn floaty_requests_queue_for_the_layer() {
+    use crate::interface::FloatyRequest;
+    let mut world = World::default();
+    let hero = world.hero();
+    let foe = world.add(crate::world::ObjectType::Creature, "foe", "", 0, [0.0; 3]);
+    let chest = world.add(crate::world::ObjectType::Placeable, "chest", "", 0, [0.0; 3]);
+    run(
+        &mut world,
+        vec![
+            s("PlotGiver"),
+            Op::Const(Value::Object(hero)),
+            Op::Action { command: 749, args: 2 },
+            s("PlotGiver"),
+            Op::Const(Value::Object(chest)),
+            Op::Action { command: 749, args: 2 },
+            int(255),
+            s("Paused"),
+            Op::Action { command: 747, args: 2 },
+            Op::Const(Value::Object(hero)),
+            Op::Const(Value::Object(foe)),
+            Op::Action { command: 359, args: 2 },
+            Op::Const(Value::Object(hero)),
+            Op::Const(Value::Object(chest)),
+            Op::Action { command: 359, args: 2 },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(
+        world.interface.floaties,
+        [
+            FloatyRequest::Icon {
+                creature: hero,
+                icon: "PlotGiver".into()
+            },
+            FloatyRequest::Status {
+                text: "Paused".into(),
+                colour: 255
+            },
+            FloatyRequest::Damage {
+                damager: foe,
+                target: hero
+            },
+        ]
+    );
 }

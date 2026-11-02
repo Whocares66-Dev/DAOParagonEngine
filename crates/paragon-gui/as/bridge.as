@@ -315,6 +315,28 @@ _global.daoSceneClass = function(name)
    SceneManager.sm_CurrentSceneClass = eval(name);
 };
 
+// A goto to frame 0 or below is the clip's first frame, as the game's player takes it, where Flash Player and Ruffle do nothing:
+// the movies ask for frame 0 to start a clip again (a damage number's Hit clip, FloatyMessage.as DisplayHitMessage, played from
+// the pool with GotoAndPlayForward(0); the portraits' level-up mark, the journal's stars). Seen in the running game (#356):
+// floatylayer's PauseBorder_mc at frame 5, gotoAndStop(0) reads frame 1 and gotoAndPlay(0) plays on from 1.
+var nativeGotoAndStop = MovieClip.prototype.gotoAndStop;
+MovieClip.prototype.gotoAndStop = function(frame)
+{
+   if(typeof frame == "number" && frame < 1)
+   {
+      frame = 1;
+   }
+   return nativeGotoAndStop.call(this, frame);
+};
+var nativeGotoAndPlay = MovieClip.prototype.gotoAndPlay;
+MovieClip.prototype.gotoAndPlay = function(frame)
+{
+   if(typeof frame == "number" && frame < 1)
+   {
+      frame = 1;
+   }
+   return nativeGotoAndPlay.call(this, frame);
+};
 // A picture of a file on disk (a save's screenshot) is named `img://FILE:<path>?...`, which is no URL Ruffle can read (the colon
 // after the host). The same name, percent-escaped into a path: `img://file/<escaped>`, which the host reads as it does the engine's.
 var nativeLoadMovie = MovieClip.prototype.loadMovie;

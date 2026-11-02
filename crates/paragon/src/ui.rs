@@ -20,6 +20,8 @@ pub(crate) mod death;
 pub(crate) mod examine;
 #[cfg(feature = "gui")]
 pub(crate) mod fademap;
+#[cfg(feature = "gui")]
+pub(crate) mod floaty;
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) mod fog;
 #[cfg(feature = "gui")]
@@ -58,3 +60,15 @@ pub(crate) mod tutorials;
 #[cfg(feature = "gui")]
 pub(crate) mod upgrade;
 pub(crate) mod video;
+
+use bevy::prelude::*;
+
+/// The floaty layer's movie is played (floaty.rs takes the scripts' floaty requests and the barks' lines; dialogue.rs
+/// then draws no bark text of its own).
+#[derive(Resource)]
+pub(crate) struct FloatyLayerPlayed;
+
+/// The scripts' floaty requests dropped where no floaty layer plays them (no interface, or its movie not played).
+pub(crate) fn drop_floaty_requests(mut world: ResMut<crate::scripting::ScriptWorld>) {
+    world.0.interface.floaties.clear();
+}

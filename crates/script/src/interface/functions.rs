@@ -1,7 +1,7 @@
 //! The script functions of the interface, by their numbers in script.ldf.
 
 use super::sound::SOUNDS;
-use super::{GameMode, PHYSICS_DISABLED, Popup, may_autosave};
+use super::{FloatyRequest, GameMode, PHYSICS_DISABLED, Popup, may_autosave};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -62,7 +62,6 @@ const GUIS: &[(u16, u8, &str)] = &[
     (647, 6, "cutscene"),                // LoadCutscene
     (722, 1, "specialization"),          // ShowSpecUnlockedNotification
     (723, 2, "area unlocked"),           // ShowAreaUnlockedNotification
-    (749, 2, "floaty icon"),             // ShowFloatyIcon
     (648, 1, "cutscene played"),         // PlayCutscene
     (788, 0, "general scoreboard"),      // ShowGeneralScoreboardGUI
     (789, 0, "championship scoreboard"), // ShowChampionshipScoreboardGUI
@@ -489,6 +488,19 @@ impl Functions<'_> {
             m.push(Value::String(Arc::from(answer)));
             return Ok(());
         }
+        if command == 749 {
+            // ShowFloatyIcon (oCreature, sIconName), 0x00662DB0: a creature's only (`GetCreatureById`), the icon floaty
+            // replaced by the layer (`ShowFloatyIcon` 0x0063FCF0).
+            let creature = m.pop_object()?;
+            let icon = m.pop_string()?;
+            if self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+                self.world.interface.floaties.push(FloatyRequest::Icon {
+                    creature,
+                    icon: icon.to_string(),
+                });
+            }
+            return Ok(());
+        }
         let ui = &mut self.world.interface;
         match command {
             179 => {
@@ -497,13 +509,22 @@ impl Functions<'_> {
                 m.push(Value::String(Arc::from(s)));
             }
             744 => {
-                // DisplayFloatyMessage (oCreature, sMessage, nStyle, nColour, nDuration).
-                m.pop_object()?;
+                // DisplayFloatyMessage (oCreature, sMessage, nStyle, nColour, nDuration), 0x00662180: popped in that
+                // order, the duration only with five arguments (0.0 else, 0x006621E1; the compiler always pushes five). The
+                // object resolved, the 50 m range (0x007C4AE0) and the object's handler are the host's (`FloatyRequest`).
+                let object = m.pop_object()?;
                 let text = m.pop_string()?;
-                m.pop_int()?;
-                m.pop_int()?;
-                m.pop_float()?;
+                let style = m.pop_int()?;
+                let colour = m.pop_int()? as u32;
+                let duration = m.pop_float()?;
                 self.log.push(format!("floaty: {text}"));
+                ui.floaties.push(FloatyRequest::Message {
+                    object,
+                    text: text.to_string(),
+                    style,
+                    colour,
+                    duration,
+                });
             }
             770 => {
                 // DisplayPortraitMessage (oPlayerCreature, sMessage, nColour).
@@ -513,10 +534,14 @@ impl Functions<'_> {
                 self.log.push(format!("portrait: {text}"));
             }
             747 => {
-                // DisplayStatusMessage (sMessage, nColour).
+                // DisplayStatusMessage (sMessage, nColour), 0x006623E0: the floaty layer's status line (0x0063C260).
                 let text = m.pop_string()?;
-                m.pop_int()?;
+                let colour = m.pop_int()? as u32;
                 self.log.push(format!("status: {text}"));
+                ui.floaties.push(FloatyRequest::Status {
+                    text: text.to_string(),
+                    colour,
+                });
             }
             323 => {
                 // ShowPopup(nMessageStrRef, nPopupType, oOwner, bShowInputField, nDefaultInputStrRef) (0x00663810,
@@ -727,6 +752,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | 329 | 839 => 2,
         770 | 753 | 651 | 654 | 696 => 3,
         748 => 4,
+        749 => 2, // ShowFloatyIcon
         744 | 323 => 5,
         _ => return None,
     })

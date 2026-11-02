@@ -426,6 +426,9 @@ fn main() -> AppExit {
             .split(',')
             .flat_map(|m| match m.trim() {
                 "hud" => [
+                    // The floaty layer (scene 0x2F, layer 0, under the rest): names, health bars, damage numbers, barks'
+                    // lines, plot icons and the arrows at the edge (ui/floaty.rs, #356).
+                    "floatylayer",
                     "quickbar",
                     "portraits",
                     "minimap",
@@ -470,6 +473,11 @@ fn main() -> AppExit {
         app.add_plugins(ui::gui::GuiPlugin(movies));
     }
     app.add_systems(Update, load_report);
+    // The scripts' floaty requests, where no floaty layer takes them (ui/floaty.rs).
+    app.add_systems(
+        Last,
+        ui::drop_floaty_requests.run_if(not(resource_exists::<ui::FloatyLayerPlayed>)),
+    );
     if daolib_sys::profile::enabled() {
         stage_marks(&mut app);
         // Where the start's time goes outside the phases: the app's plugins made, the renderer waited for, the start-up
