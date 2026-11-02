@@ -45,6 +45,7 @@
 //! reply, Space goes on past a line with none; PARAGON_TALK="tag" opens one at the start.
 
 use crate::audio::{Hush, Speak, VoiceClip, VoiceSlot, Voices, bark_seconds};
+use crate::conversation::participants::{Participants, release_effects};
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Strings};
@@ -252,8 +253,8 @@ impl Dialogue {
     /// (inferred, #169: the engine deletes the conversation, so runs it, but where in the transition or the load is not
     /// read; a load's world is replaced, and with it what the action would have set).
     pub fn stop(&mut self, world: &mut ScriptWorld) {
-        if let Some(playing) = self.0.take() {
-            finish(world, &playing);
+        if let Some(mut playing) = self.0.take() {
+            finish(world, &mut playing);
         }
     }
 
@@ -324,6 +325,16 @@ impl Dialogue {
             p.spoken = false;
             p.voice_until = Some(now);
         }
+    }
+
+    /// The creatures its line cuts have bound now.
+    pub fn bound_objects(&self) -> Vec<u32> {
+        self.0.as_ref().map_or_else(Vec::new, |p| p.participants.bound_ids())
+    }
+
+    /// The participants its line cuts bind and let go (cutscene.rs).
+    pub fn participants_mut(&mut self) -> Option<&mut Participants> {
+        self.0.as_mut().map(|p| &mut p.participants)
     }
 
     /// The NPC line shown: the conversation's file, the line's index, the line, and the owner.
@@ -487,8 +498,11 @@ struct Playing {
     /// A line played (+0x3C set): PlayLine's ambient switch is on its branch for a line after the first (0x007F1FBE).
     started: bool,
     /// Its participants, the owner and the hero, bound (frozen in dialogue mode); a release (0x007F0790) lets go only a
-    /// bound one.
+    /// bound one. How the engine binds these two is not read (inferred, #169: its dialogue mode's own freeze); the list below
+    /// holds the creatures its line cuts bind.
     bound: bool,
+    /// The creatures its line cuts have bound (`Conversation` +0x70).
+    participants: Participants,
 }
 
 /// The conversation's end action (ConversationEnd, 12003): ConversationFile's EndScript (0x007EF010), EndScriptParameter
@@ -643,15 +657,13 @@ fn passed_over(talks: &Talks, l: &ConversationLine) -> bool {
 
 /// A conversation's end: its participants unfrozen, the controller's take (a mode asked during it, else the standing
 /// base), the owner's ambient behaviour going on.
-fn finish(world: &mut ScriptWorld, playing: &Playing) {
+fn finish(world: &mut ScriptWorld, playing: &mut Playing) {
     unfreeze(world, playing.owner);
-    // Each creature its line cuts bound released (0x007F2D75, ReleaseLookAt 0x007F2800): its looks built again from what it
-    // has equipped (RebuildAppearanceFromEquipment 0x006C1BF0), the helmet the cuts took off back on.
-    for id in world.0.ids() {
-        if let Some(o) = world.0.get_mut(id) {
-            o.state.remove(crate::creature::character::CUT_WORN);
-        }
-    }
+    // Each creature its line cuts bound released (0x007F2D75, ReleaseAllParticipants 0x007F0870: ReleaseLookAt 0x007F2800):
+    // its looks built again from what it has equipped (RebuildAppearanceFromEquipment 0x006C1BF0), the helmet the cuts took
+    // off back on.
+    let released = playing.participants.release_all(false);
+    release_effects(world, &released);
     // The conversation's +0x2BC set (0x0068D810), the controller takes what was asked during it, the stack first (a mode
     // asked from a reply: ShowStartMenu's start menu, #251), else its standing base mode, explore or combat, never the
     // stack mode the conversation was asked from (a cutscene, a screen, a movie, DAOLib CUTSCENES.md "The request"/"Who
@@ -668,7 +680,7 @@ fn finish(world: &mut ScriptWorld, playing: &Playing) {
 /// (0x007F0FE8; the next push is 0x007F0870's 0), then its participants released and dialogue mode left (`finish`).
 /// That the end action's script runs before the controller's take (`World::leave_dialogue`) is inferred (#169):
 /// MarkFinished (0x0068D810) comes before the delete, but where the take falls between them is not read.
-fn close(run: &mut Runner<'_>, playing: &Playing) {
+fn close(run: &mut Runner<'_>, playing: &mut Playing) {
     run_action(run, &playing.end, playing.ambient);
     finish(run.world, playing);
 }
@@ -1043,6 +1055,9 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
     };
     switch(run.world, &l, true);
     if playing.started && l.ambient && std::mem::take(&mut playing.bound) {
+        // ReleaseAllParticipants (0x007F0870(0)), the cut-bound ones with the owner and the hero.
+        let released = playing.participants.release_all(false);
+        release_effects(run.world, &released);
         unfreeze(run.world, playing.owner);
         end(run.world, playing.owner);
     }
@@ -1211,6 +1226,7 @@ fn start(
                 ambient: false,
                 started: false,
                 bound: false,
+                participants: Participants::default(),
             };
             if !arrive(&mut run, &mut playing, first) {
                 run_action(&mut run, &playing.end, playing.ambient);
@@ -1688,8 +1704,8 @@ fn choose(
         return;
     }
     if !going_on {
-        if let Some(playing) = dialogue.0.take() {
-            close(&mut run, &playing);
+        if let Some(mut playing) = dialogue.0.take() {
+            close(&mut run, &mut playing);
         }
         info!("conversation ends");
     }
@@ -2341,6 +2357,7 @@ mod tests {
             ambient: false,
             started: false,
             bound: true,
+            participants: Participants::default(),
         };
         let mut run = Runner {
             world: &mut world,

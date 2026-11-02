@@ -32,11 +32,12 @@ pub(super) fn stance(
         &mut crate::world::level::Walker,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
+        Has<crate::conversation::cutscene::Acting>,
     )>,
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
 ) {
     let now = creature_clock(&world);
-    for (entity, object, mut performer, mut walker, mut player, mut transitions) in &mut creatures {
+    for (entity, object, mut performer, mut walker, mut player, mut transitions, acting) in &mut creatures {
         let weapons = weapons.of(entity);
         // Its weapons where its drawn state says (Sheathing, sub-action 48: commands.md), at once, as
         // a change the scripts make without the command moves them (the draw and the sheathing
@@ -47,7 +48,9 @@ pub(super) fn stance(
             .is_some_and(|o| o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0);
         if drawn != performer.drawn {
             performer.drawn = drawn;
-            for w in weapons.iter().flat_map(|w| &w.0) {
+            // A cut that acts the creature hangs them itself (cutscene.rs `drive_weapons`), and hangs them by this state when
+            // it lets go.
+            for w in weapons.iter().flat_map(|w| &w.0).filter(|_| !acting) {
                 let (node, at) = if drawn {
                     w.drawn.unwrap_or(w.sheathed)
                 } else {
