@@ -13,6 +13,7 @@
 //! An item's own properties (the `.uti`'s PropertiesList, AddItemProperty) are item_props.rs's. An item's heraldry is
 //! kept (SetItemHeraldry); the model it repaints is the host's.
 
+pub mod can_use;
 mod equipment;
 pub(crate) mod functions;
 mod inventory;

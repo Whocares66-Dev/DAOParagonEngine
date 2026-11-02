@@ -21,6 +21,8 @@ pub struct Member {
     pub attributes: HashMap<i32, (f32, f32)>,
     /// Property to (base, modifier): what `Attributes.N.Base` and `.Modifier` read.
     pub bases: HashMap<i32, (f32, f32)>,
+    /// Whether the quickbar's lock keeps it from items with an ability ([`paragon_script::quickbar_locked_out`]).
+    pub quickbar_locked_out: bool,
     pub class_has_mana: bool,
     /// `Stats.ClassName`: the class's name in the talk table.
     pub class_name: String,

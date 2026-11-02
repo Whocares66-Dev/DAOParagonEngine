@@ -482,6 +482,13 @@ impl Functions<'_> {
                     .unwrap_or_default();
                 m.push(Value::Array(0x40, ids));
             }
+            // CanUseItem (0x00665710): pops the creature, then the item (items/can_use.rs).
+            812 => {
+                let creature = m.pop_object()?;
+                let item = m.pop_object()?;
+                let can = self.creature_can_use_item(creature, item);
+                m.push(Value::Int(i32::from(can)));
+            }
             _ => {
                 let args = arity(command).expect("listed");
                 for _ in 0..args {
@@ -491,10 +498,6 @@ impl Functions<'_> {
                     // GetItemSubItems: an empty object[], "no slots available to attach items"
                     // (runes are not kept yet).
                     821 => m.push(Value::Array(0x43, Vec::new())),
-                    // CanUseItem: whether the creature meets all the item's requirements, not read
-                    // yet, so FALSE (no shipped script calls it; the item usability event's
-                    // answer, SetCanUseItem, is creature.rs's).
-                    812 => m.push(Value::Int(0)),
                     c if NOTHING_YET.iter().any(|n| n.0 == c) => {}
                     _ => unreachable!("arity() lists only these"),
                 }

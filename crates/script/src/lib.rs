@@ -94,6 +94,10 @@ pub use interface::worldmap::{
     LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap, merge_loaded_maps,
 };
 pub use interface::{FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice, may_autosave};
+pub use items::can_use::{
+    IGNORE_REQUIREMENTS, RESTRICTION, has_item_ability, item_requirement, item_restriction_answer, meets_requirement,
+    quickbar_locked_out, requirement_count,
+};
 pub use items::item_props::landed_blow;
 pub use items::loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, close_container, container_acquire_item, create_items_in,

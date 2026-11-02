@@ -1201,6 +1201,7 @@ fn refresh_tree(
             points > 0.0 || (paragon_script::property(w, id, 38, 1) > 0.0 && specialisation_open(w, &data, id));
         Some(Member {
             bases,
+            quickbar_locked_out: paragon_script::quickbar_locked_out(w, id),
             // The command under way, and the first that waits (`PendingAction`: the game's showed an ability ordered
             // while the creature was knocked down; that it is the queue's first is inferred).
             action: shown(o.current.as_ref()),
@@ -1684,13 +1685,19 @@ impl Host for Hook {
                     .chain(tree.chargen_creature.iter())
                     .find(|m| i64::from(m.id) == creature)?;
                 let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
-                let total = |p: i32| m.attributes.get(&p).map_or(0.0, |a| a.1);
-                let open = paragon_script::ability_open(&data, total(15), |a| m.abilities.contains(&a), total, ability);
+                let level = m.attributes.get(&15).map_or(0.0, |a| a.1);
+                let base = |p: i32| m.bases.get(&p).map_or(0.0, |b| b.0);
+                let open = paragon_script::ability_open(&data, level, |a| m.abilities.contains(&a), base, ability);
                 Some(ExternalValue::Bool(open).into())
             }
-            // "<creature> <item>" (CreatureCanUseItem 0x00715180 → `CCCreature::ForScript_CanUseItem` 0x006AE8B0): stands in for
-            // the rule, which is paragon-agent-2's and which the script crate's CanUseItem (812) does not have yet. `inferred`.
-            "CreatureCanUseItem" => Some(ExternalValue::Bool(true).into()),
+            // "<creature> <item>" (CreatureCanUseItem 0x00715180 → `CCCreature::ForScript_CanUseItem` 0x006AE8B0): requirements.rs.
+            "CreatureCanUseItem" => {
+                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+                let (creature, item) = (*n.first()?, *n.get(1)? as u32);
+                let tree = self.tree.lock().unwrap();
+                let can = crate::ui::requirements::can_use(&tree, &self.install, &self.talks, item, creature);
+                Some(ExternalValue::Bool(can).into())
+            }
             // "<item> <creature>" (0x00715440): requirements.rs. An item that is not there answers the empty string.
             "GetItemRequirements" => {
                 let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();

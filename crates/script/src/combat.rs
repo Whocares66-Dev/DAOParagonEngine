@@ -415,7 +415,8 @@ impl Functions<'_> {
     /// Whether a creature could take an ability, as `CCCreatureStats` 0x0071BEF0 answers IsAbilityAvailable (DAOLib
     /// dev/script_commands/stats.md, "What 0x0071BEF0 reads"). It reads the GUI ability record found by `GuiAbilityRecords::Find` 0x0062C730 (null:
     /// FALSE), not an abi_base row: +0x168 PrereqAbility (non-zero: the creature has it), +0x178 PrereqLevel (the level,
-    /// property 15, at least), +0x188 PrereqAttribute (non-zero: its total at least +0x198 PrereqAttValue): 0x0062C730
+    /// property 15, at least), +0x188 PrereqAttribute (non-zero: its base, 0x0071A230's +0x58 of the creature's mirror, at
+    /// least +0x198 PrereqAttValue, so equipment and effects do not count; the mirror's staleness is not modelled): 0x0062C730
     /// reads the columns (hashes 0x04D6C80A, 0xE17EF364, 0xB15C2B51, 0x7CFE85D1) into locals and stores them through
     /// each attribute's slot +0x54 at 0x0062CAFE-0x0062CB54, in that order. And the combat-training test
     /// (0x0071BFA9-0x0071C057): when AbilityType (hash 0xE1A8F4EA) is 1 and the GUIType's guitypes row (table 111) has
@@ -430,16 +431,17 @@ impl Functions<'_> {
     pub(crate) fn ability_available(&mut self, o: u32, ability: i32) -> bool {
         let Some(d) = self.data else { return false };
         let level = self.property(o, 15, TOTAL).unwrap_or(0.0);
-        let mut totals = std::collections::HashMap::new();
+        let mut bases = std::collections::HashMap::new();
         if let Some(attribute) = d.m2da_int(1, "PrereqAttribute", ability, "").filter(|a| *a != 0) {
-            totals.insert(attribute, self.property(o, attribute, TOTAL).unwrap_or(0.0));
+            let base = self.property(o, attribute, crate::world::properties::BASE);
+            bases.insert(attribute, base.unwrap_or(0.0));
         }
         let world = &*self.world;
         ability_open(
             d,
             level,
             |id| world.get(o).is_some_and(|c| c.abilities.contains(&id)),
-            |p| totals.get(&p).copied().unwrap_or(0.0),
+            |p| bases.get(&p).copied().unwrap_or(0.0),
             ability,
         )
     }
@@ -454,12 +456,12 @@ impl Functions<'_> {
 }
 
 /// `IsAbilityAvailable`'s tests (0x0071BEF0, [`Functions::ability_available`]) over a creature's level, what it has and its
-/// properties' totals: the interface's question too (HasAbilityPreRequisites 0x00715E10), which has them from the data tree.
+/// attributes' bases: the interface's question too (HasAbilityPreRequisites 0x00715E10), which has them from the data tree.
 pub fn ability_open(
     d: &dyn crate::world::game::Data,
     level: f32,
     has: impl Fn(i32) -> bool,
-    total: impl Fn(i32) -> f32,
+    base: impl Fn(i32) -> f32,
     ability: i32,
 ) -> bool {
     let column = |c: &str| d.m2da_int(1, c, ability, "");
@@ -474,7 +476,7 @@ pub fn ability_open(
         return false;
     }
     let attribute = column("PrereqAttribute").unwrap_or(0);
-    if attribute != 0 && total(attribute) < column("PrereqAttValue").unwrap_or(0) as f32 {
+    if attribute != 0 && base(attribute) < column("PrereqAttValue").unwrap_or(0) as f32 {
         return false;
     }
     if kind == 1 {

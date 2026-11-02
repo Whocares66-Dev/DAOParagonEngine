@@ -779,9 +779,9 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// `CCCreature::ForScript_InteractWithObject` (0x006A9390, commands.md): a creature already
-    /// interacting (its current command type 37) takes the new id, pose, loops and exit with no
-    /// new command; else an interaction is queued at its front: object 0 the other party, ints 0
+    /// `CCCreature::ForScript_InteractWithObject` (0x006A9390, commands.md): the id, pose, loops and exit are stored whatever
+    /// it is doing (0x006A939F-0x006A93B7), so a creature already interacting (its current command type 37: 0x006A93C2) takes
+    /// them with no new command; else an interaction is queued at its front: object 0 the other party, ints 0
     /// to 2 the id, pose and loops, flag 2 whether it began it, flag 4 bPlayExit, flag 1
     /// bSkipReposition. `ints` are the script's id, pose, loops, bPlayExit, bSkipReposition.
     fn interact(&mut self, creature: u32, other: u32, initiator: bool, ints: &[i32]) {
