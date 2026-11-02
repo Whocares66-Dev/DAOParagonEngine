@@ -787,6 +787,19 @@ extern "C"
         // facing refreshed on its first frame (5628) and on each step while it runs (5629).
         float look_speed;
         uint8_t realign_start, realign_continue;
+        // ASHK (a shake, 20; DAOLib #301): its type (1 turns the actor, 2 moves it), the noise's seed, frequency, kind
+        // (0 white, 1 smooth, 2 fractal), whether it is correlated, its roughness, and the ramps in and out in seconds.
+        uint8_t shake_type, shake_noise_type, shake_correlated;
+        uint32_t shake_seed;
+        float shake_frequency, shake_roughness, shake_ramp_in, shake_ramp_out;
+        // ALNK (a link, 27): the target is a crust hook of its model; the actor's pose in its origin's frame is applied.
+        uint8_t link_is_target_crust, link_use_offset;
+        // ACTP (cloth physics, 36): the switch. AGOR (gore, 45): the level.
+        uint8_t cloth_physics;
+        float gore;
+        // AFOG (fog, 46): whether the action has one, whether it is enabled, its colour, intensity, cap and zenith.
+        uint8_t has_fog, fog_enabled;
+        float fog_color[3], fog_intensity, fog_cap, fog_zenith;
     } dl_cutscene_action;
     int dl_cutscene_action_at(const dl_cutscene *cutscene, uint32_t actor, uint32_t at, dl_cutscene_action *out);
     // An AFBE action's effect parameters (core's EffectParameter): name, its own value, and the action's curve

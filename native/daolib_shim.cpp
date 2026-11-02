@@ -4537,6 +4537,28 @@ extern "C"
         out->look_speed = a->lookSpeed;
         out->realign_start = a->realignStart ? 1 : 0;
         out->realign_continue = a->realignContinue ? 1 : 0;
+        out->shake_type = a->shakeType;
+        out->shake_noise_type = a->shakeNoiseType;
+        out->shake_correlated = a->shakeCorrelated ? 1 : 0;
+        out->shake_seed = a->shakeSeed;
+        out->shake_frequency = a->shakeFrequency;
+        out->shake_roughness = a->shakeRoughness;
+        out->shake_ramp_in = a->shakeRampIn;
+        out->shake_ramp_out = a->shakeRampOut;
+        out->link_is_target_crust = a->linkIsTargetCrust ? 1 : 0;
+        out->link_use_offset = a->linkUseOffset ? 1 : 0;
+        out->cloth_physics = a->clothPhysics ? 1 : 0;
+        out->gore = a->gore;
+        if (a->fog.has_value())
+        {
+            out->has_fog = 1;
+            out->fog_enabled = a->fog->enabled ? 1 : 0;
+            for (int i = 0; i < 3; ++i)
+                out->fog_color[i] = a->fog->color[static_cast<size_t>(i)];
+            out->fog_intensity = a->fog->intensity;
+            out->fog_cap = a->fog->cap;
+            out->fog_zenith = a->fog->zenith;
+        }
         return 1;
     }
 

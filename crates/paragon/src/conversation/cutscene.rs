@@ -63,8 +63,8 @@
 //!   clears type-2 effects' visuals in the area (0x007F2FF0): nothing to do here, for no type-2 effect exists (effects.gda
 //!   has no row 2, script.ldf no constant).
 //!
-//! Not yet: a stage camera's LookingFrom and LookingAt targets; shakes (20), links to another actor (27), the lights (33-35),
-//! cloth physics (36), snapping to the walk mesh (38), drawn weapons (41), gore (45), fog (46); a clip's travel (GAD); effects'
+//! Not yet: a stage camera's LookingFrom and LookingAt targets; links to another actor (27), the lights (33-35),
+//! cloth physics (36) (carried from core, with nothing to act on), smooth and fractal shake noise; a clip's travel (GAD); effects'
 //! models (fxm_, fxa_: #28); the clips' events.
 //!
 //! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line, which
@@ -121,6 +121,14 @@ const CHANGE_VISIBILITY: u8 = 32;
 /// ActionDrawWeapon (update 0x007D1210, Reset 0x007D1260): slot 3 (the main hand) and slot 4 (the off hand) each attached to its
 /// drawn node (WearR/WearL when sheathed) by the base item's column (table 6), every live update; fields 5730 and 5731.
 const DRAW_WEAPON: u8 = 41;
+/// ActionShake (`ASHK`, constructor 0x007DA990, update 0x007D0ED0), ActionSnapToWalkmesh (update 0x007CCD50), ActionSetGore (update
+/// 0x007CFCA0) and ActionSetFog (update 0x007CE6F0). LinkToActor (27, 0x007D3CF0), the lights (33 to 35: a track's curves on the
+/// actor's light components) and TogglePhysics (36, 0x007CFC90) are carried by core and the shim but have nothing here to act on
+/// (no attachment of one actor's model to another's bone, no lights of an actor's own, no cloth switch).
+const SHAKE: u8 = 20;
+const SNAP_TO_WALKMESH: u8 = 38;
+const SET_GORE: u8 = 45;
+const SET_FOG: u8 = 46;
 /// ActionOrientationFollowsCurve (update 0x007CFD60): the actor turned to the heading of the velocity its position track
 /// (MoveSpline, 0x007D32F0) last stored, FromYawPitchRoll(ToAngle(v), 0, 0) kept as its base orientation in the stage
 /// (SetOrientationInStage, storeBase 1; DAOLib dev/CUTSCENES.md, "The curve's slope").
@@ -259,6 +267,10 @@ pub struct Playing {
     stepped: f32,
     /// The actor the last MakeActiveCamera named (the player's +0x1D8).
     camera_id: Option<u32>,
+    /// The fog the latest SetFog (46) put on the atmosphere's global override (0x005389B0), none where its flag is clear or
+    /// before one; gone with the cut (its Reset passes none, 0x007CD3F0). Nothing in the renderer takes it yet.
+    #[allow(dead_code)]
+    fog: Option<daolib_sys::CutFog>,
     /// The movies (APBM) and spoken lines (ASLN) started, by actor and action, and those started since the
     /// host took them: a movie's request, a line's voice bank and string reference.
     started: std::collections::HashSet<(usize, usize)>,
@@ -465,6 +477,11 @@ struct Acted {
     weapons: Option<(bool, bool)>,
     /// Each stage jump's pose, found by its first update.
     jumps: HashMap<usize, JumpPose>,
+    /// Each shake's noise tables (x, y, z), made by its first update.
+    shakes: HashMap<usize, Vec<Vec<f32>>>,
+    /// The gore level its latest SetGore (45) gave it (field 5750), for the creature's gore to take: nothing reads it yet.
+    #[allow(dead_code)]
+    gore: f32,
     /// Its height (GetHeight 0x007CE5E0 of GetAppearanceRecord 0x007CE5A0): its creature's or its own figure's appearance's,
     /// once it is prepared; [`DEFAULT_HEIGHT`] with none.
     height: Option<f32>,
@@ -531,6 +548,86 @@ fn quat(q: [f32; 4]) -> Quat {
     }
 }
 
+/// The CRT's `rand()` (MSVC): a linear congruential generator seeded by `srand`, which the shake's noise uses (0x00A3C030).
+/// Inferred (#169): that it is the documented MSVC algorithm, not re-read at the call.
+struct MsvcRand(u32);
+
+impl MsvcRand {
+    fn next(&mut self) -> i32 {
+        self.0 = self.0.wrapping_mul(214_013).wrapping_add(2_531_011);
+        i32::try_from((self.0 >> 16) & 0x7FFF).unwrap_or(0)
+    }
+}
+
+/// One of a shake's noise tables (`CutsceneShake_MakeNoise` 0x00A3C530, called from the constructor 0x007DA990): floor(duration
+/// x 100) + 1 samples at 100 Hz of the noise `srand(seed)` starts (white: `rand() / 16383.5 - 1`, in [-1, 1]), the ramps in and
+/// out applied (a sample k over k x 0.01 / rampIn while k x 0.01 < rampIn, and over (duration - k x 0.01) / rampOut near the end,
+/// each only above 0.001), then each sample multiplied by the action's curve at `start + k x 0.01` (0x007D30B0). None for the
+/// noise Paragon does not make: smooth and fractal noise (types 1 and 2) and a correlated white's moving average are described
+/// in DAOLib dev/CUTSCENES.md with their details marked inferred, and are not made; such a shake does nothing here. That each
+/// of the three tables restarts the seed is inferred (each is a call of the function that begins with `srand`).
+fn shake_table(x: &CutsceneAction, curve: &daolib_sys::CutsceneCurve) -> Option<Vec<f32>> {
+    if x.shake_noise_type != 0 || x.shake_correlated {
+        return None;
+    }
+    let duration = x.stop - x.start;
+    let samples = (duration / 0.01) as usize + 1;
+    let mut rand = MsvcRand(x.shake_seed);
+    Some(
+        (0..samples)
+            .map(|k| {
+                let at = k as f32 * 0.01;
+                let mut v = rand.next() as f32 / 16383.5 - 1.0;
+                if x.shake_ramp_in > 0.001 && at < x.shake_ramp_in {
+                    v *= at / x.shake_ramp_in;
+                }
+                if x.shake_ramp_out > 0.001 && at > duration - x.shake_ramp_out {
+                    v *= (duration - at) / x.shake_ramp_out;
+                }
+                v * curve.value_at(x.start + at)
+            })
+            .collect(),
+    )
+}
+
+/// A shake's update (0x007D0ED0): only while tLocal <= stop - start, for a type 1 (a turn: the noise's three values as yaw, pitch
+/// and roll in degrees, multiplied onto the actor's orientation) or a type 2 (a move: added to its place in the stage's frame),
+/// with three tables, the one at `trunc(tLocal / 0.01)`. On top of what the tracks left, not touching a stored base pose, so a
+/// type 1 over no track accumulates. The turn is applied as `old x q` and the move as `S.q x v` (inferred, #169: the reading says
+/// "in the stage's frame"; `SetOrientationInStage` and `SetPositionInStage` were not re-read for the order).
+fn shake(acted: &mut Acted, x: &CutsceneAction, n: usize, t: f32, stage: (Vec3, Quat)) {
+    let tables = acted.shakes.entry(n).or_insert_with(|| {
+        let tables: Vec<Vec<f32>> = x.curves.iter().take(3).filter_map(|c| shake_table(x, c)).collect();
+        if tables.len() == 3 { tables } else { Vec::new() }
+    });
+    let local = t - x.start;
+    if local > x.stop - x.start || tables.len() < 3 {
+        return;
+    }
+    let at = ((local / 0.01) as usize).min(tables[0].len().saturating_sub(1));
+    let [a, b, c] = [tables[0][at], tables[1][at], tables[2][at]];
+    match x.shake_type {
+        1 => {
+            if let Some(o) = acted.orientation.as_mut() {
+                *o *= euler(a, b, c);
+            }
+        }
+        2 => {
+            if let Some(p) = acted.position.as_mut() {
+                *p += stage.1 * Vec3::new(a, b, c);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// SnapToWalkmesh's z (0x007CCD50): the ground's height under the actor's place in place of its own. The engine casts down through
+/// the physics world (a range of 2.0, then 100000.0) and takes the highest accepted hit; the ground's height stands for that
+/// here (inferred, #169: the hit filter and the two ranges are not modelled).
+fn snapped(place: Vec3, height: impl Fn([f32; 3]) -> f32) -> Vec3 {
+    Vec3::new(place.x, place.y, height(place.to_array()))
+}
+
 /// The times a step advances through: every action's start and stop in (before, t] (`0x007DD4C0`), ascending, an action
 /// whose start equals its stop once. The cut's first step has no time before it.
 fn step_times(cut: &Cutscene, before: f32, t: f32) -> Vec<f32> {
@@ -561,6 +658,7 @@ struct Ctx<'a> {
 struct PlayerState {
     camera_id: Option<u32>,
     subtitle: Option<u32>,
+    fog: Option<daolib_sys::CutFog>,
 }
 
 /// A stage jump's pose, found by its first update (`+0x46`, `+0x60`) and applied again by every one after.
@@ -686,6 +784,15 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         SPEAK_LINE => player.subtitle = (x.text != u32::MAX).then_some(x.text),
         // ActionChangeVisibility (0x007D44C0): every live update, nothing restoring it until the release.
         CHANGE_VISIBILITY => acted.hidden = !x.visible,
+        SHAKE => shake(acted, x, n, t, ctx.stage),
+        // SnapToWalkmesh: each live update, the place on the ground (the ground, where the area has one).
+        SNAP_TO_WALKMESH => {
+            if let (Some(p), Some(ground)) = (acted.position, crate::movement::ground::current()) {
+                acted.position = Some(snapped(p, |at| ground.height(at)));
+            }
+        }
+        SET_GORE => acted.gore = x.gore,
+        SET_FOG => player.fog = x.fog.filter(|f| f.enabled),
         // ActionDrawWeapon (0x007D1210): each hand's weapon on its drawn or sheathed node, every live update.
         DRAW_WEAPON => acted.weapons = Some((x.draw_main, x.draw_off)),
         _ => {}
@@ -851,6 +958,7 @@ impl Playing {
             subtitle: None,
             stepped: f32::NEG_INFINITY,
             camera_id: None,
+            fog: None,
             started: Default::default(),
             movie_requests: Vec::new(),
             voice_requests: Vec::new(),
@@ -1100,6 +1208,7 @@ impl Playing {
         let mut player = PlayerState {
             camera_id: self.camera_id,
             subtitle: self.subtitle,
+            fog: self.fog,
         };
         for time in times {
             for (a, acted) in self.actors.iter_mut().enumerate() {
@@ -1108,6 +1217,7 @@ impl Playing {
         }
         self.camera_id = player.camera_id;
         self.subtitle = player.subtitle;
+        self.fog = player.fog;
         self.derive(t);
     }
 
@@ -2841,6 +2951,118 @@ mod tests {
         assert_eq!(wanted_weapons(&[], &[7], &last), [(7, (true, false))]);
         // Nothing bound, nothing playing: nothing held, so the creatures are let go.
         assert!(wanted_weapons(&[], &[], &last).is_empty());
+    }
+
+    /// A shake's noise (0x00A3C530): the CRT's generator, the ramps, and the curve's multiple, 100 samples a second.
+    #[test]
+    fn a_shake_makes_white_noise_ramped_and_scaled_by_its_curve() {
+        // The MSVC generator: srand(1) then rand() gives 41, 18467, 6334.
+        let mut rand = MsvcRand(1);
+        assert_eq!([rand.next(), rand.next(), rand.next()], [41, 18467, 6334]);
+        let unit = CutsceneCurve {
+            base: 2.0,
+            vertices: Vec::new(),
+        };
+        let shake = |ramp_in: f32, ramp_out: f32| CutsceneAction {
+            kind_type: SHAKE,
+            start: 0.0,
+            stop: 1.0,
+            shake_type: 2,
+            shake_seed: 1,
+            shake_ramp_in: ramp_in,
+            shake_ramp_out: ramp_out,
+            ..Default::default()
+        };
+        let plain = shake_table(&shake(0.0, 0.0), &unit).expect("white");
+        assert_eq!(plain.len(), 101);
+        assert!((plain[0] - 2.0 * (41.0 / 16383.5 - 1.0)).abs() < 1e-5);
+        let ramped = shake_table(&shake(0.5, 0.5), &unit).expect("white");
+        assert_eq!(ramped[0], 0.0, "a ramp from nothing");
+        assert!((ramped[25] - plain[25] * 0.5).abs() < 1e-5, "halfway up the ramp in");
+        assert!((ramped[75] - plain[75] * 0.5).abs() < 1e-5, "halfway down the ramp out");
+        assert!(ramped[100].abs() < 1e-5);
+        // Smooth and fractal noise are not made.
+        let smooth = CutsceneAction {
+            shake_noise_type: 1,
+            ..shake(0.0, 0.0)
+        };
+        assert!(shake_table(&smooth, &unit).is_none());
+    }
+
+    /// A shake (0x007D0ED0) turns or moves the actor on top of the pose, only while live, never past its stop.
+    #[test]
+    fn a_shake_moves_an_actor_by_its_noise_while_it_lasts() {
+        let curve = |base: f32| CutsceneCurve {
+            base,
+            vertices: Vec::new(),
+        };
+        let action = CutsceneAction {
+            kind_type: SHAKE,
+            start: 0.0,
+            stop: 1.0,
+            shake_type: 2,
+            shake_seed: 7,
+            curves: vec![curve(1.0), curve(0.0), curve(0.5)],
+            ..Default::default()
+        };
+        let table = shake_table(&action, &curve(1.0)).expect("white");
+        let mut acted = Acted {
+            position: Some(Vec3::new(10.0, 0.0, 0.0)),
+            ..Default::default()
+        };
+        let stage = (Vec3::ZERO, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
+        // At 0.25 s: the sample 25, moved in the stage's frame (x along the stage's +y).
+        shake(&mut acted, &action, 0, 0.25, stage);
+        let p = acted.position.unwrap();
+        assert!((p.x - 10.0).abs() < 1e-4 && (p.y - table[25]).abs() < 1e-4, "{p:?}");
+        // Past its stop it does nothing.
+        let before = acted.position;
+        shake(&mut acted, &action, 0, 1.5, stage);
+        assert_eq!(acted.position, before);
+        // A turn multiplies the orientation.
+        let turn = CutsceneAction {
+            shake_type: 1,
+            ..action
+        };
+        let mut acted = Acted {
+            orientation: Some(Quat::IDENTITY),
+            ..Default::default()
+        };
+        shake(&mut acted, &turn, 0, 0.5, stage);
+        assert_ne!(acted.orientation, Some(Quat::IDENTITY));
+    }
+
+    /// SnapToWalkmesh puts the actor on the ground; a fog is the player's while its flag is set.
+    #[test]
+    fn a_snap_takes_the_grounds_height_and_a_fog_follows_its_flag() {
+        assert_eq!(
+            snapped(Vec3::new(1.0, 2.0, 9.0), |at| at[0] + at[1]),
+            Vec3::new(1.0, 2.0, 3.0)
+        );
+        let fog = |enabled| CutsceneAction {
+            kind_type: SET_FOG,
+            stop: 10.0,
+            fog: Some(daolib_sys::CutFog {
+                enabled,
+                intensity: 0.5,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let cut = |action| Cutscene {
+            run_time: 10.0,
+            actors: vec![CutsceneActor {
+                actions: vec![action],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut on = Playing::new("t".into(), cut(fog(true)), (Vec3::ZERO, Quat::IDENTITY), None);
+        on.run_to(1.0);
+        assert_eq!(on.fog.map(|f| f.intensity), Some(0.5));
+        let mut off = Playing::new("t".into(), cut(fog(false)), (Vec3::ZERO, Quat::IDENTITY), None);
+        off.run_to(1.0);
+        assert!(off.fog.is_none());
     }
 
     /// ShowLine's timer (0x0068E250) and IsFinished (0x007CD290) for a line's cut.

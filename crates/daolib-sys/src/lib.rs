@@ -248,6 +248,24 @@ pub mod ffi {
         pub look_speed: f32,
         pub realign_start: u8,
         pub realign_continue: u8,
+        pub shake_type: u8,
+        pub shake_noise_type: u8,
+        pub shake_correlated: u8,
+        pub shake_seed: u32,
+        pub shake_frequency: f32,
+        pub shake_roughness: f32,
+        pub shake_ramp_in: f32,
+        pub shake_ramp_out: f32,
+        pub link_is_target_crust: u8,
+        pub link_use_offset: u8,
+        pub cloth_physics: u8,
+        pub gore: f32,
+        pub has_fog: u8,
+        pub fog_enabled: u8,
+        pub fog_color: [f32; 3],
+        pub fog_intensity: f32,
+        pub fog_cap: f32,
+        pub fog_zenith: f32,
     }
 
     pub type Ldf = Opaque;
@@ -3439,8 +3457,37 @@ pub struct CutsceneAction {
     /// ACHT: the creature's facing refreshed on its first frame (5628), and on each step while it runs (5629).
     pub realign_start: bool,
     pub realign_continue: bool,
+    /// ASHK (a shake, 20; DAOLib #301): 1 turns the actor, 2 moves it, any other does nothing (5600).
+    pub shake_type: u8,
+    pub shake_seed: u32,
+    pub shake_frequency: f32,
+    /// 0 white, 1 smooth, 2 fractal (5605).
+    pub shake_noise_type: u8,
+    pub shake_correlated: bool,
+    pub shake_roughness: f32,
+    pub shake_ramp_in: f32,
+    pub shake_ramp_out: f32,
+    /// ALNK (a link, 27): the target is a crust hook of its model (5636), and the actor's pose in its origin's frame is
+    /// applied (5637). Its target is `actor`, its node `node` (a weaponparts.gda row).
+    pub link_is_target_crust: bool,
+    pub link_use_offset: bool,
+    /// ACTP (36): the cloth physics switch. AGOR (45): the gore level.
+    pub cloth_physics: bool,
+    pub gore: f32,
+    /// AFOG (46): none for another action.
+    pub fog: Option<CutFog>,
     /// AFBE: the effect's parameters, each with the curve that moves it.
     pub parameters: Vec<EffectParameter>,
+}
+
+/// An AFOG action's fog (the global override 0x005389B0 takes it): whether it is on, its colour, intensity, cap and zenith.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CutFog {
+    pub enabled: bool,
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub cap: f32,
+    pub zenith: f32,
 }
 
 /// An AFBE action's effect parameter: its name, its own value, and the action's curve that moves it.
@@ -3630,6 +3677,25 @@ fn cutscene_action(raw: *const ffi::Cutscene, actor: u32, at: u32) -> Option<Cut
         look_speed: g.look_speed,
         realign_start: g.realign_start != 0,
         realign_continue: g.realign_continue != 0,
+        shake_type: g.shake_type,
+        shake_seed: g.shake_seed,
+        shake_frequency: g.shake_frequency,
+        shake_noise_type: g.shake_noise_type,
+        shake_correlated: g.shake_correlated != 0,
+        shake_roughness: g.shake_roughness,
+        shake_ramp_in: g.shake_ramp_in,
+        shake_ramp_out: g.shake_ramp_out,
+        link_is_target_crust: g.link_is_target_crust != 0,
+        link_use_offset: g.link_use_offset != 0,
+        cloth_physics: g.cloth_physics != 0,
+        gore: g.gore,
+        fog: (g.has_fog != 0).then_some(CutFog {
+            enabled: g.fog_enabled != 0,
+            color: g.fog_color,
+            intensity: g.fog_intensity,
+            cap: g.fog_cap,
+            zenith: g.fog_zenith,
+        }),
         parameters: (0..unsafe { ffi::dl_cutscene_action_parameter_count(raw, actor, at) })
             .filter_map(|p| {
                 let (mut value, mut curve, mut vector) = (0.0, -1, -1);
