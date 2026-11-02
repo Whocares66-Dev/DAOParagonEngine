@@ -32,6 +32,7 @@ impl Plugin for DoorsPlugin {
                     .after(crate::scripting::run_scripts)
                     .before(crate::scripting::commands::carry_out),
                 placeable_looks,
+                trap_counts.after(placeable_patches),
             ),
         );
     }
@@ -223,6 +224,67 @@ fn grid_patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<V
     patches_of(install, appearance).filter(|_| stamps(install, appearance))
 }
 
+/// A detected trap's patch counted into the walk grid's placeable counter (bits 4-5), and taken off when it is undetected
+/// (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 -> 0x0074E5E0 / 0x0074E640 -> `StampPlaceablePatch` 0x00A46E60;
+/// SETTRAPDETECTED 0x0065A740 calls it with force 0;). The count follows the "trap_detected"
+/// state: made when it is set and the grid has none, lifted when it is clear. A grid read again has none, so a detected
+/// trap is counted anew: slot 87 (0x007500D0) re-applies the flag with force 1, taken as run when the area's placeables
+/// are put in (INFERRED, #169: its caller is unread). A sprung trap (`WalkGrid::spring_trap`) stays off until undetected.
+/// The patch is the state's (+0x658); area-of-effect objects' counts (0x007E6375) are not made (one reading only).
+fn trap_counts(
+    install: Res<crate::world::level::Install>,
+    world: Res<ScriptWorld>,
+    grid: Option<ResMut<crate::movement::walk::Grid>>,
+    placeables: Query<&ScriptObject, With<crate::world::interact::Usable>>,
+    mut files: Local<HashMap<i32, Option<Arc<Vec<daolib_sys::WalkPatch>>>>>,
+) {
+    let Some(mut grid) = grid else { return };
+    let mut patch_of = |appearance: i32, state: i32| {
+        files
+            .entry(appearance)
+            .or_insert_with(|| grid_patches_of(&install.0, appearance))
+            .as_ref()
+            .and_then(|p| usize::try_from(state).ok().and_then(|i| p.get(i).cloned()))
+    };
+    for object in &placeables {
+        let Some(o) = world.0.get(object.0) else { continue };
+        let detected = o.state.get("trap_detected").copied().unwrap_or(0) != 0;
+        let counted = grid.0.trap_count(object.0);
+        if detected && counted.is_none() && !grid.0.trap_sprung(object.0) && o.appearance > 0 {
+            let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+            let Some(patch) = patch_of(o.appearance, state) else {
+                continue;
+            };
+            let turn = o.facing.to_radians();
+            let stamp = crate::movement::walkgrid::PlaceableStamp {
+                appearance: o.appearance,
+                state,
+                at: Vec2::new(o.position[0], o.position[1]),
+                facing: Vec2::new(-turn.sin(), turn.cos()),
+            };
+            grid.0.count_trap(object.0, stamp, &patch);
+        } else if !detected && (counted.is_some() || grid.0.trap_sprung(object.0)) {
+            let patch = counted.and_then(|c| patch_of(c.appearance, c.state));
+            match patch {
+                Some(patch) => grid.0.uncount_trap(object.0, &patch),
+                None => grid.0.forget_trap(object.0),
+            }
+        }
+    }
+}
+
+/// Whether a placeable's walk patch is taken out for being dead: `CCPlaceable::SetCurrentHealth` (slot 73) with health
+/// at or below 0 and a type that is not RemoveWhenDead takes the state's patch out (ApplyWalkPatch flag 1;
+/// one that is removed when dead keeps it until it is destroyed, `remove_when_dead_due`).
+/// The engine acts on the call; here the state's health stands for it, and only a placeable with a maximum health
+/// (the template's, `max_health`) can be dead, so that one whose template gives it none is not unstamped at spawn
+/// (INFERRED, #169: `Placeable_HandleSpawned`'s raising of the maximum is read only as the area.rs comment has it).
+fn patch_lost_dead(o: &paragon_script::Object, removed_when_dead: impl FnOnce() -> bool) -> bool {
+    o.state.get("max_health").is_some_and(|&m| m >= 1)
+        && o.state.get("health").copied().unwrap_or(0) < 1
+        && !removed_when_dead()
+}
+
 /// Each drawn placeable's patch for its state, stamped once and swapped as its state changes; all
 /// again when the walk grid is new (an area entered or returned to, a save loaded: the grid keeps the record of what is on it,
 /// `WalkGrid::placeable_stamp`, so a grid read again has none, whatever Bevy's change ticks say of the resource; issues #213,
@@ -284,7 +346,15 @@ fn placeable_patches(
         let facing = Vec2::new(-turn.sin(), turn.cos());
         // Stamped again when its place or facing changes too (the area's placeables are added to the script world
         // before their facings are set, issue #80: a door stamped square to the grid blocked the wrong cells).
-        let wanted = o.active.then_some(crate::movement::walkgrid::PlaceableStamp {
+        // A dead placeable of a type that stays has its patch taken out (SetCurrentHealth, health <= 0: ApplyWalkPatch
+        // flag 1, GOG 0x0074E640's removal), as an inactive one has.
+        let dead = patch_lost_dead(o, || {
+            install
+                .0
+                .table_number("placeable_types.gda", o.appearance, "RemoveWhenDead")
+                .is_ok_and(|n| n != 0.0)
+        });
+        let wanted = (o.active && !dead).then_some(crate::movement::walkgrid::PlaceableStamp {
             appearance: o.appearance,
             state,
             at,
@@ -408,6 +478,77 @@ pub fn use_spot(
 mod tests {
     use super::*;
     use crate::movement::walkgrid::{Mover, WalkGrid};
+
+    /// A placeable at 0 health whose type stays loses its patch (SetCurrentHealth); one removed when dead, one
+    /// alive, and one with no maximum health (never a damageable) keep it.
+    #[test]
+    fn a_dead_placeable_that_stays_loses_its_patch() {
+        let mut world = paragon_script::World::default();
+        let id = world.add(paragon_script::ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
+        let o = world.get_mut(id).unwrap();
+        o.state.insert("max_health", 10);
+        o.state.insert("health", 0);
+        assert!(patch_lost_dead(world.get(id).unwrap(), || false));
+        assert!(!patch_lost_dead(world.get(id).unwrap(), || true));
+        world.get_mut(id).unwrap().state.insert("health", 4);
+        assert!(!patch_lost_dead(world.get(id).unwrap(), || false));
+        let o = world.get_mut(id).unwrap();
+        o.state.insert("health", 0);
+        o.state.remove("max_health");
+        assert!(!patch_lost_dead(world.get(id).unwrap(), || false));
+    }
+
+    /// On the real grid: the Circle tower basement's shut door (#213), killed, leaves the grid; detected as a trap, its
+    /// cells are counted, and undetected they are not.
+    #[test]
+    fn a_killed_door_leaves_the_grid_and_a_detected_trap_is_counted() {
+        let Some((mut app, _bare, _)) = area_on_grid("bhm700ar_tower_basement") else {
+            return;
+        };
+        app.add_systems(Update, trap_counts.after(placeable_patches));
+        let id = {
+            let world = &app.world().resource::<ScriptWorld>().0;
+            world
+                .ids()
+                .into_iter()
+                .filter_map(|id| world.get(id))
+                .find(|o| {
+                    o.resref == "genip_door_tev_lrg"
+                        && Vec2::new(o.position[0], o.position[1]).distance(Vec2::new(-19.2, -12.0)) < 0.5
+                })
+                .expect("the door")
+                .id
+        };
+        let grid = |app: &App| app.world().resource::<crate::movement::walk::Grid>().0.clone();
+        // Detected: counted; undetected: not.
+        let set = |app: &mut App, key: &'static str, value: i32| {
+            app.world_mut()
+                .resource_mut::<ScriptWorld>()
+                .0
+                .get_mut(id)
+                .unwrap()
+                .state
+                .insert(key, value);
+            app.update();
+        };
+        set(&mut app, "trap_detected", 1);
+        assert!(grid(&app).trap_count(id).is_some());
+        set(&mut app, "trap_detected", 0);
+        assert!(grid(&app).trap_count(id).is_none());
+        // Dead and staying: the patch is out.
+        let appearance = app.world().resource::<ScriptWorld>().0.get(id).unwrap().appearance;
+        let install = app.world().resource::<crate::world::level::Install>().0.clone();
+        if install
+            .table_number("placeable_types.gda", appearance, "RemoveWhenDead")
+            .is_ok_and(|n| n != 0.0)
+        {
+            return;
+        }
+        assert!(grid(&app).placeable_stamp(id).is_some());
+        set(&mut app, "max_health", 10);
+        set(&mut app, "health", 0);
+        assert!(grid(&app).placeable_stamp(id).is_none());
+    }
 
     /// Issue #80: Ishal's first floor with every placeable stamped as at the area's load. The doors on the way (ambush_door_02 at
     /// (29, -7), the one at (34, -19.7)) are shut (kind 7), the way from the chest room to the stairs goes through them: RequestPath answers 6 (a barred

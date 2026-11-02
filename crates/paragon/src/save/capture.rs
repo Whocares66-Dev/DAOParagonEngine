@@ -384,7 +384,9 @@ fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
         rank: 0,
         team: state("team").unwrap_or(-1),
         pick_lock: 0,
-        trap_detected: false,
+        // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
+        // script's value (SetTrapDetected's) being any nonzero (inferred: the byte's values are not read).
+        trap_detected: state("trap_detected").unwrap_or(0) != 0,
         name_strref: None,
         // IsBodyBag (+0x600) and LootableObjectId (+0x664) of a bag: the corpse it holds the loot of.
         body_bag: state("body_bag_of").is_some(),
@@ -1604,5 +1606,26 @@ mod tests {
             savegame::apply_placeable(&mut f, bag, &placeable);
         }
         assert_eq!(fresh.get(bag).unwrap().state.get("corpse_appearance"), Some(&3));
+    }
+
+    /// A trap found (+0x5EC) is saved and given back by a load.
+    #[test]
+    fn a_detected_trap_survives_a_save() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        assert!(!placeable_of(&world, chest, world.get(chest).unwrap()).trap_detected);
+        world.get_mut(chest).unwrap().state.insert("trap_detected", 1);
+        let placeable = placeable_of(&world, chest, world.get(chest).unwrap());
+        assert!(placeable.trap_detected);
+
+        let mut fresh = World::default();
+        let area = fresh.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let chest = fresh.add_as(Some(chest), ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        {
+            let mut f = paragon_script::Functions::new(&mut fresh);
+            savegame::apply_placeable(&mut f, chest, &placeable);
+        }
+        assert_eq!(fresh.get(chest).unwrap().state.get("trap_detected"), Some(&1));
     }
 }

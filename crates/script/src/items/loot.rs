@@ -34,8 +34,11 @@ const COPPER_ITEM: &str = "gen_im_copper";
 pub(crate) const CANNOT_ADD: &str = "cannot_add_items";
 /// A placeable's state: destroyed when emptied (the exe's +0x614; who sets it was not found, so none does).
 const DESTROY_WHEN_EMPTY: &str = "destroy_when_empty";
+/// apr_base, whose CorpseModel names a body bag's model.
+const TABLE_APPEARANCE: i32 = 2;
 /// The model of a coin bag, whose emptying destroys it (string 0x00B1BD68). The world keeps no placeable's
-/// model (`strings["model"]` is for the host to fill), so no bag is one yet.
+/// model (`strings["model"]` is for the host to fill); a body bag's is its corpse model, read from the
+/// appearance the decay step kept on it.
 const COIN_BAG_MODEL: &str = "plc_bagcoin03_0";
 
 /// What a take did: the items it moved (the item as it was, one that merged into a stack too), and whether
@@ -478,10 +481,13 @@ impl Functions<'_> {
         if o.state.get(CANNOT_ADD).copied().unwrap_or(0) == 0 || !o.inventory.is_empty() {
             return;
         }
-        let coin_bag = o
-            .strings
-            .get("model")
-            .is_some_and(|m| m.eq_ignore_ascii_case(COIN_BAG_MODEL));
+        // The bag's model: one a host filled, else a body bag's corpse model (apr_base CorpseModel of the
+        // appearance kept on it by the decay step, 0x0074CB80), which is what the engine's SetModel (0x00752600) gave it.
+        let model = o.strings.get("model").cloned().or_else(|| {
+            let appearance = *o.state.get("corpse_appearance").filter(|&&a| a != 0)?;
+            self.data?.m2da_string(TABLE_APPEARANCE, "CorpseModel", appearance, "")
+        });
+        let coin_bag = model.is_some_and(|m| m.eq_ignore_ascii_case(COIN_BAG_MODEL));
         let destroy = coin_bag || o.state.get(DESTROY_WHEN_EMPTY).copied().unwrap_or(0) != 0;
         let creature = o.state.get("body_bag_of").map(|&c| c as u32);
         if let Some(o) = self.world.get_mut(container) {
@@ -533,8 +539,9 @@ mod tests {
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            // apr_base row 77's CorpseModel is a coin bag.
+            (table == 2 && column == "CorpseModel" && row == 77).then(|| COIN_BAG_MODEL.to_owned())
         }
         fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
             let (base, stack, plot, recipe) = match resref {
@@ -915,6 +922,31 @@ mod tests {
         s.give(open, "sword", 1);
         s.with(|f| acquire_all_items(f, hero, open));
         assert!(s.world.get(open).is_some_and(|o| !o.state.contains_key("interactive")));
+    }
+
+    #[test]
+    fn an_emptied_body_bag_dressed_as_a_coin_bag_is_destroyed() {
+        let mut s = scene();
+        let hero = s.hero;
+        let module = s.world.module();
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, [0.0; 3]);
+        let bag = s.world.add(ObjectType::Placeable, "bag", "bag", module, [0.0; 3]);
+        let o = s.world.get_mut(bag).unwrap();
+        o.state.insert("body_bag_of", corpse as i32);
+        o.state.insert("corpse_appearance", 77);
+        o.state.insert(CANNOT_ADD, 1);
+        s.give(bag, "arrows", 3);
+        s.with(|f| acquire_all_items(f, hero, bag));
+        assert!(s.world.get(bag).is_none());
+        // Another corpse model leaves the bag.
+        let other = s.world.add(ObjectType::Placeable, "bag2", "bag2", module, [0.0; 3]);
+        let o = s.world.get_mut(other).unwrap();
+        o.state.insert("body_bag_of", corpse as i32);
+        o.state.insert("corpse_appearance", 5);
+        o.state.insert(CANNOT_ADD, 1);
+        s.give(other, "arrows", 3);
+        s.with(|f| acquire_all_items(f, hero, other));
+        assert!(s.world.get(other).is_some());
     }
 
     #[test]

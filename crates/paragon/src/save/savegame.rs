@@ -437,6 +437,8 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.state.insert("plot_giver", p.plot_giver.into());
         o.state.insert("team", p.team);
         o.state.insert("interactive", p.useable.into());
+        // A trap found (+0x5EC, 16259): the glow and the trap's getters follow it.
+        o.state.insert("trap_detected", p.trap_detected.into());
         // Its health (+0x66C, as SetPlaceableHealth and damage leave it; the save's CurrentHealth): a gate bashed down
         // stays down after a load, not its template's again (#296).
         o.state.insert("health", p.health as i32);

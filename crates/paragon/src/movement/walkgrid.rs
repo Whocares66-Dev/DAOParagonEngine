@@ -34,8 +34,9 @@ use std::sync::Arc;
 mod stamps;
 pub use stamps::CreatureStamp;
 
-/// The second coarse level's A* weighs its estimate: f = g + 1.2 h (0x00A53394, the double 0xAFEBC0).
-const SUPER_WEIGHT: f32 = 1.2;
+/// The coarse levels' A* weighs its estimate: f = g + 1.2 h (`AbstractSearch::PushOpenNode` 0x00A53340, the double
+/// 0xAFEBC0), a constant of the function both levels run.
+const ESTIMATE_WEIGHT: f32 = 1.2;
 
 /// A second-level route of more than this many nodes confines the first level to its corridor (0x00A464D0).
 const SUPER_MASK_OVER: usize = 5;
@@ -253,6 +254,12 @@ pub struct WalkGrid {
     /// kept beside the grid instead
     /// (issues #213, #248) took the new grid for stamped already and left the doors out of it.
     placeables: HashMap<u32, PlaceableStamp>,
+    /// Each detected trap's patch counted into the cells' placeable counter (bits 4-5), by its object, with what it was
+    /// counted at: the record the count is taken off by. Separate from the kind stamp above.
+    trap_counts: HashMap<u32, PlaceableStamp>,
+    /// Traps that sprang while detected: their count is off and stays off until the trap is undetected
+    /// (`RaiseTrapTriggeredEvent` 0x0074F900 takes it off without touching the detected flag).
+    trap_sprung: std::collections::HashSet<u32>,
     /// The creatures' stamps in the bytes (kinds 5 and 6, the crowding ring) and the record each is lifted by: see
     /// the `stamps` module, the one place they are written.
     creatures: stamps::Creatures,
@@ -276,6 +283,8 @@ impl WalkGrid {
             levels: Arc::new(grid.levels),
             stampers: HashMap::new(),
             placeables: HashMap::new(),
+            trap_counts: HashMap::new(),
+            trap_sprung: Default::default(),
             creatures: stamps::Creatures::default(),
         })
     }
@@ -847,6 +856,79 @@ impl WalkGrid {
         }
     }
 
+    /// Adds 1 to a cell's placeable counter, to 3 at most (`Grid::AddPlaceableCounter` 0x00A490B0): bits 4-5 alone, the
+    /// kind untouched; nothing off the grid.
+    fn add_counter(&mut self, row: i32, column: i32) {
+        if let Some(i) = self.index(row, column) {
+            let n = ((self.bytes[i] >> 4) & 3).saturating_add(1).min(3);
+            self.bytes[i] = (self.bytes[i] & !0x30) | (n << 4);
+        }
+    }
+
+    /// Takes 1 off a cell's placeable counter, to 0 at least (`Grid::RemovePlaceableCounter` 0x00A49110).
+    fn remove_counter(&mut self, row: i32, column: i32) {
+        if let Some(i) = self.index(row, column) {
+            let n = ((self.bytes[i] >> 4) & 3).saturating_sub(1);
+            self.bytes[i] = (self.bytes[i] & !0x30) | (n << 4);
+        }
+    }
+
+    /// A trap's patch counted into the cells under it (`CCPlaceable::SetTrapDetected` detected, 0x0074E5E0 ->
+    /// `StampPlaceablePatch` 0x00A46E60, mode 0): one is added for every cell of the patch's rectangle, whatever the
+    /// patch holds there and whatever kind the level's cell is, the patch turned to the facing; cells falling into one
+    /// grid cell count each (to 3). The kind is not touched. Recorded by `owner` (a second count of the same trap is
+    /// not made: the engine's SetTrapDetected acts on a change only).
+    pub fn count_trap(&mut self, owner: u32, stamp: PlaceableStamp, patch: &daolib_sys::WalkPatch) {
+        if self.trap_counts.contains_key(&owner) {
+            return;
+        }
+        self.trap_sprung.remove(&owner);
+        for (row, column, _) in self.footprint(patch, stamp.at, stamp.facing) {
+            self.add_counter(row, column);
+        }
+        self.trap_counts.insert(owner, stamp);
+    }
+
+    /// A trap's count taken off (undetected, 0x0074E640 -> 0x00A46E60, mode 1): one off for every cell of the patch, at
+    /// the place it was counted at. Nothing if it is not counted. The sprung mark goes with the detection.
+    pub fn uncount_trap(&mut self, owner: u32, patch: &daolib_sys::WalkPatch) {
+        self.trap_sprung.remove(&owner);
+        self.take_off_trap(owner, patch);
+    }
+
+    /// A trap sprung (`RaiseTrapTriggeredEvent` 0x0074F900, whose first act is the same removal): its count is taken off
+    /// while the detected flag stays, and not made again until the trap is undetected and detected anew. For the
+    /// trap-triggered event's port to call; nothing sends that event yet.
+    #[allow(dead_code)]
+    pub fn spring_trap(&mut self, owner: u32, patch: &daolib_sys::WalkPatch) {
+        self.take_off_trap(owner, patch);
+        self.trap_sprung.insert(owner);
+    }
+
+    /// A trap's record dropped with no patch to lift (its file gone): nothing is counted for it.
+    pub fn forget_trap(&mut self, owner: u32) {
+        self.trap_sprung.remove(&owner);
+        self.trap_counts.remove(&owner);
+    }
+
+    fn take_off_trap(&mut self, owner: u32, patch: &daolib_sys::WalkPatch) {
+        if let Some(stamp) = self.trap_counts.remove(&owner) {
+            for (row, column, _) in self.footprint(patch, stamp.at, stamp.facing) {
+                self.remove_counter(row, column);
+            }
+        }
+    }
+
+    /// What a trap was counted with on this grid, none when it is not counted.
+    pub fn trap_count(&self, owner: u32) -> Option<PlaceableStamp> {
+        self.trap_counts.get(&owner).copied()
+    }
+
+    /// Whether a trap sprang and is not counted for it.
+    pub fn trap_sprung(&self, owner: u32) -> bool {
+        self.trap_sprung.contains(&owner)
+    }
+
     /// What a placeable's patch on this grid was stamped with, none when it has none here.
     pub fn placeable_stamp(&self, owner: u32) -> Option<PlaceableStamp> {
         self.placeables.get(&owner).copied()
@@ -1244,7 +1326,6 @@ impl WalkGrid {
                 }
             },
             |n| Self::octile(place(n), goal, std::f32::consts::SQRT_2),
-            SUPER_WEIGHT,
             m.budget,
         )
     }
@@ -1330,7 +1411,6 @@ impl WalkGrid {
                 cost
             },
             |n| Self::octile(place(n), to_cell, std::f32::consts::SQRT_2),
-            1.0,
             m.budget,
         )
     }
@@ -1847,7 +1927,7 @@ fn corner_is_obtuse(p1: (i32, i32), p2: (i32, i32), p3: (i32, i32)) -> bool {
 }
 
 /// The generic A* (0x00A53440, shared by the first level's environment and the second's): from a node to the goal
-/// over `edges`, a step costing `step`, the estimate weighed by `weight` (1 on the first level, 1.2 on the second).
+/// over `edges`, a step costing `step`, the estimate weighed by [`ESTIMATE_WEIGHT`].
 /// The route's nodes, the start first (the engine's output is goal-first and its callers reverse it); the popped goal
 /// ends it. The records are the engine's (0x00A52470): a node unseen is pushed, an open one relaxed only by a lower g,
 /// a closed one skipped (no reopening). The start's f is its estimate unweighted. The order of the open list is
@@ -1859,7 +1939,6 @@ fn coarse_astar(
     edges: impl Fn((u32, u8)) -> Vec<(u32, u8)>,
     step: impl Fn((u32, u8), (u32, u8)) -> f32,
     guess: impl Fn((u32, u8)) -> f32,
-    weight: f32,
     budget: Option<u32>,
 ) -> Option<Vec<(u32, u8)>> {
     // The call's stopwatch (0x00A53440): out of time, the level has no route (5).
@@ -1903,7 +1982,7 @@ fn coarse_astar(
                 cost[key] = g_next;
                 parent[key] = Some(top.key);
                 let item = HeapItem {
-                    f: g_next + weight * guess(next),
+                    f: g_next + ESTIMATE_WEIGHT * guess(next),
                     g: g_next,
                     key,
                 };
@@ -2091,6 +2170,8 @@ pub(crate) mod tests {
             levels: Arc::new(Vec::new()),
             stampers: HashMap::new(),
             placeables: HashMap::new(),
+            trap_counts: HashMap::new(),
+            trap_sprung: Default::default(),
             creatures: stamps::Creatures::default(),
         }
     }
@@ -2519,6 +2600,75 @@ pub(crate) mod tests {
         );
     }
 
+    /// A one-cell patch whose cell lands under the point `at` + (0.25, 0.25) of a 0.5 m grid.
+    fn one_cell_patch() -> daolib_sys::WalkPatch {
+        daolib_sys::WalkPatch {
+            columns: 1,
+            rows: 1,
+            cell: 0.5,
+            base: [0.0, 0.0],
+            padding: 0.25,
+            cells: vec![1],
+        }
+    }
+
+    fn stamp_at(x: f32, y: f32) -> PlaceableStamp {
+        PlaceableStamp {
+            appearance: 1,
+            state: 0,
+            at: Vec2::new(x, y),
+            facing: Vec2::Y,
+        }
+    }
+
+    /// A detected trap counts its patch's cells into bits 4-5 and undetecting clears them (0x00A490B0, 0x00A49110); the
+    /// cap is 3, the floor 0, the kind is left alone, and the straight walk and the step cost then mind it.
+    #[test]
+    fn a_detected_trap_counts_its_cells_and_undetecting_clears_them() {
+        let mut g = make(vec![0u8; 100], 10);
+        let patch = one_cell_patch();
+        let (a, b) = (g.centre(4, 1).truncate(), g.centre(4, 8).truncate());
+        let class0 = Mover {
+            size: 0.5,
+            class: 0,
+            budget: None,
+        };
+        assert!(g.direct(a, b, class0));
+        let before = g.step_cost((4, 4), false, class0, true, (9, 9));
+        g.set_kind(4, 4, 6);
+        g.count_trap(7, stamp_at(2.0, 2.0), &patch);
+        assert_eq!(g.placeable_counter(4, 4), 1);
+        assert_eq!(g.kind(4, 4), 6);
+        // Counted twice is counted once.
+        g.count_trap(7, stamp_at(2.0, 2.0), &patch);
+        assert_eq!(g.placeable_counter(4, 4), 1);
+        g.set_kind(4, 4, 0);
+        assert!(!g.direct(a, b, class0));
+        assert_eq!(g.step_cost((4, 4), false, class0, true, (9, 9)), before + 2.0);
+        g.uncount_trap(7, &patch);
+        assert_eq!(g.placeable_counter(4, 4), 0);
+        assert!(g.direct(a, b, class0));
+        // Uncounting what is not counted does nothing: the floor of 0.
+        g.uncount_trap(7, &patch);
+        assert_eq!(g.placeable_counter(4, 4), 0);
+        // The cap of 3, and the floor.
+        for _ in 0..5 {
+            g.add_counter(4, 4);
+        }
+        assert_eq!(g.placeable_counter(4, 4), 3);
+        for _ in 0..5 {
+            g.remove_counter(4, 4);
+        }
+        assert_eq!(g.placeable_counter(4, 4), 0);
+        // A trap sprung is off and stays off until undetected.
+        g.count_trap(8, stamp_at(2.0, 2.0), &patch);
+        g.spring_trap(8, &patch);
+        assert_eq!(g.placeable_counter(4, 4), 0);
+        assert!(g.trap_sprung(8) && g.trap_count(8).is_none());
+        g.uncount_trap(8, &patch);
+        assert!(!g.trap_sprung(8));
+    }
+
     #[test]
     fn the_straight_walk_minds_class_stamps_counters_and_height() {
         let mut g = make(vec![0u8; 100], 10);
@@ -2919,5 +3069,33 @@ pub(crate) mod tests {
         // A longer run: from column 0 to 9 along row 2 into block 1, 4 cells at the end before the end cell: half is 2.
         let long: Vec<(i32, i32)> = (0..=9).map(|c| (2, c)).collect();
         assert_eq!(g.corner_cut(&long, (12, 9)), 2);
+    }
+
+    #[test]
+    fn the_coarse_search_weighs_its_estimate_and_so_can_miss_the_cheapest_route() {
+        // S to G through A costs 11, through B 11.5. Unweighted A goes first (f 11 against 11.5) and the route is through
+        // it; at 1.2 B does (12.5 against 13), and G, found through B at 11.5, comes out before A.
+        let (s, a, b, g) = ((0, 0), (1, 0), (2, 0), (3, 0));
+        let route = coarse_astar(
+            s,
+            g,
+            |n| match n {
+                n if n == s => vec![a, b],
+                _ => vec![g],
+            },
+            |x, y| match (x, y) {
+                (x, y) if x == s && y == a => 1.0,
+                (x, y) if x == s && y == b => 6.5,
+                (x, _) if x == a => 10.0,
+                _ => 5.0,
+            },
+            |n| match n {
+                n if n == a => 10.0,
+                n if n == b => 5.0,
+                _ => 0.0,
+            },
+            None,
+        );
+        assert_eq!(route, Some(vec![s, b, g]));
     }
 }
