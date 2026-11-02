@@ -122,6 +122,9 @@ pub(super) enum Then {
     /// A walk under way searched afresh to its goal for a creature in its way (state 2, the move update 0x007A9190): the
     /// same sub-action walks on along the new path, its standing count kept.
     Repath,
+    /// A walk to a creature given a new goal in place (ApproachRanged's re-goal, 0x007AA2F0: SetApproachGoal, flag 3): as a
+    /// retargeted move, its band's goal the new one, its float 2 kept.
+    Regoal,
 }
 
 /// A walk's path search under way ([`super::performer::Performer::searching`]).
@@ -196,7 +199,11 @@ pub(super) fn step_search(
     if search.calls == 1
         && matches!(
             search.then,
-            Then::Move { retarget: false, .. } | Then::Object { .. } | Then::Talk { .. } | Then::Interact
+            Then::Move { retarget: false, .. }
+                | Then::Object { .. }
+                | Then::Talk { .. }
+                | Then::Interact
+                | Then::Regoal
         )
         && let Some(g) = grid
     {
@@ -210,6 +217,12 @@ pub(super) fn step_search(
             search.range.0,
             search.range.1,
         );
+        // A re-goal moves vector 1 at once and keeps float 2 (0x007AA2F0).
+        if let Then::Regoal = search.then
+            && let Some(band) = body.performer.band.as_mut()
+        {
+            band.goal = search.goal.truncate();
+        }
     }
     // A fresh search (flag 3, or state 2) settles the blocked state for 200 ms (0x007A92A1-0x007A92A7). INFERRED for the
     // walks whose first run sets no flag 3 (the goal choosers of sub-actions 4 and 15 are taken to set it as 0x007A6CA0
@@ -228,7 +241,7 @@ pub(super) fn step_search(
             search.goal.truncate(),
         )
     });
-    let retarget = matches!(search.then, Then::Move { retarget: true, .. });
+    let retarget = matches!(search.then, Then::Move { retarget: true, .. } | Then::Regoal);
     if !answer.due(search.calls) {
         if !retarget {
             body.walker.stop(true);
@@ -240,6 +253,7 @@ pub(super) fn step_search(
     let fail = |world: &mut ScriptWorld, body: &mut Body<'_>| {
         body.performer.using = None;
         body.performer.talking = None;
+        body.performer.follow = None;
         if body.performer.moving {
             body.performer.moving = false;
             body.performer.goal = None;
@@ -392,6 +406,20 @@ pub(super) fn step_search(
                 performer.moving = true;
                 performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
                 performer.begin_move(walker, body.player, body.transitions);
+            }
+        }
+        Then::Regoal => {
+            // The new path in place of the old, the walk going on, as a retarget's (above); none to walk, the band or the
+            // standing count ends it.
+            performer.moving = true;
+            if points.len() < 2 {
+                walker.path.clear();
+                walker.next = 0;
+            } else {
+                walker.running = runs(flag, fighting, &points);
+                walker.path = points;
+                walker.next = 1;
+                performer.stall.restart(here.truncate().to_array());
             }
         }
         Then::Repath => {

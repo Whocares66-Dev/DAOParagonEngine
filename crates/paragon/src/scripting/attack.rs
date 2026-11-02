@@ -12,8 +12,9 @@
 //! fraction of the swing where the clip's file cannot be read (the engine's is the clip's animation event 1).
 
 use super::abilities::PROJECTILE_HEIGHT;
-use super::approach::{Approach, Cx, Walk};
+use super::approach::{Approach, Cx, Ranged, Walk, ranged_goal};
 use super::install_data::InstallData;
+use super::move_update::reach_asked;
 use super::performer::{BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND};
 use super::{ScriptCache, ScriptTrace, ScriptWorld, with_functions};
 use bevy::prelude::*;
@@ -701,10 +702,31 @@ impl Attacking<'_> {
             let spaces = with_functions(self.world, self.install, self.cache, self.talks, |f| {
                 paragon_script::ranged_spaces(f, object, target)
             });
-            let arrived = state
-                .approach
-                .band_over(here.truncate(), there.truncate(), range - spaces, sight, spaces);
-            (arrived, there.truncate())
+            // Floats 0 and 1 are the range and both spaces (float 2 = their difference); the band is about the goal, the
+            // target's place with `spaces` toward the walker (0x007A6CA0), so a straight approach stops `range` from the target.
+            let run = Ranged {
+                here: here.truncate(),
+                target: there.truncate(),
+                most: range,
+                least: spaces,
+                sight,
+                spaces,
+            };
+            let arrived = state.approach.ranged_over(run, || {
+                ranged_goal(
+                    self.world,
+                    self.install,
+                    self.cache,
+                    self.talks,
+                    self.grid,
+                    object,
+                    here.truncate(),
+                    there,
+                    range,
+                    spaces,
+                )
+            });
+            (arrived, state.approach.band_goal().unwrap_or(there.truncate()))
         } else {
             let Some(place) = melee_place(
                 self.world,
@@ -718,10 +740,13 @@ impl Attacking<'_> {
                 self.end(object, NO_SPACE, body);
                 return;
             };
+            // Slot 33 (InMeleeReach) is asked at the first run, and on later runs only of a target that is no creature
+            // (0x007AA893); a creature's approach ends by the band of its place alone (`on_place`).
             let arrived = paragon_script::on_place(here.truncate().to_array(), place.to_array())
-                || with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                    paragon_script::in_melee_reach(f, object, target, place.to_array())
-                });
+                || (reach_asked(self.world, state.approach.begun, target)
+                    && with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                        paragon_script::in_melee_reach(f, object, target, place.to_array())
+                    }));
             (arrived, place)
         };
         if !arrived {

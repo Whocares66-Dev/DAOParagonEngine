@@ -17,12 +17,13 @@
 //! dev/ANIMATION.md:1132, dev/COMBAT.md:161 and dev/ABILITIES.md:91). An aimed ability (abi_base Flags
 //! & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw (`CastPhase::Aimed`).
 
-use super::approach::{Approach, Cx, Walk};
+use super::approach::{Approach, Cx, Ranged, Walk, ranged_goal};
 use super::attack::{
     AIM, AIM_LOOP, FIRE, IMPACT_AT, NO_SPACE, WITHDRAW, aim_wait_failure, approach_timeout, melee_place,
     ring_walls_refresh, shot_sight,
 };
 use super::install_data::InstallData;
+use super::move_update::reach_asked;
 use super::performer::effects::ability_impacts_of;
 use super::performer::{
     BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TABLE_APPEARANCE_ROWS, TRANSITION_BLEND, overlay_stance,
@@ -808,7 +809,8 @@ impl Abilities<'_> {
                 return (None, None);
             };
             let arrived = paragon_script::on_place(here.truncate().to_array(), place.to_array())
-                || self.with(|f| paragon_script::in_melee_reach(f, object, target, place.to_array()));
+                || (reach_asked(self.world, state.approach.begun, target)
+                    && self.with(|f| paragon_script::in_melee_reach(f, object, target, place.to_array())));
             (arrived, place)
         } else if let Some(reach) = state.reach {
             // The same sub-action 15 as an attack's (0x007AA200, flag 7 for a projectile: DAOLib dev/ABILITIES.md; the band and its cut,
@@ -822,10 +824,30 @@ impl Abilities<'_> {
             // The least distance of an ability's approach is 0, so float 2 starts as the range. An approach that gives up for
             // want of a sight is an arrival too (sub-action 15 with flags 7 into the move update; DAOLib dev/ABILITIES.md, "An
             // ability's approach that gives up for want of a sight is an arrival too"), as an attack's is.
-            let arrived = state
-                .approach
-                .band_over(here.truncate(), there.truncate(), reach, sees, spaces);
-            (arrived, there.truncate())
+            // Floats 0 and 1 are the reach and 0: the band is about the goal, the target's place made safe (0x007A6CA0).
+            let run = Ranged {
+                here: here.truncate(),
+                target: there.truncate(),
+                most: reach,
+                least: 0.0,
+                sight: sees,
+                spaces,
+            };
+            let arrived = state.approach.ranged_over(run, || {
+                ranged_goal(
+                    self.world,
+                    self.install,
+                    self.cache,
+                    self.talks,
+                    self.grid,
+                    object,
+                    here.truncate(),
+                    there,
+                    reach,
+                    0.0,
+                )
+            });
+            (arrived, state.approach.band_goal().unwrap_or(there.truncate()))
         } else {
             (true, there.truncate())
         };

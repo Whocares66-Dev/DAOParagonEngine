@@ -425,6 +425,7 @@ pub(crate) fn carry_out(
         // Out of a move, no standing is counted: the next move's count starts from nothing.
         if !performer.moving {
             performer.stall = paragon_script::Stall::default();
+            performer.follow = None;
         }
         // A move is done when its path is walked and the creature has stopped.
         if performer.moving {
@@ -438,6 +439,68 @@ pub(crate) fn carry_out(
                 transitions.play(&mut player, pause, BLEND).repeat();
                 trace_lines.push(format!("{now:.2} s: object {} times out", object.0));
                 continue;
+            }
+            // A walk to a creature (ApproachRanged 0x007AA200, later runs): the target tested valid, else -7; the goal chosen
+            // again where it has moved (ApproachGoalMoved 0x007A50F0, SetApproachGoal 0x007A6CA0), its search the move update's
+            // flag 3. Before the move update's own tests, as there.
+            if let Some(follow) = performer.follow
+                && world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id) == Some(follow.command)
+            {
+                let target = world.0.get(follow.target).map(|t| Vec3::from_array(t.position));
+                let gone = target.is_none()
+                    || move_update::target_gone(
+                        world.0.is_dead(follow.target),
+                        follow.allow_dead,
+                        follow.target == object.0,
+                        0.0,
+                    );
+                if gone {
+                    performer.deadline = None;
+                    performer.moving = false;
+                    performer.goal = None;
+                    performer.band = None;
+                    performer.talking = None;
+                    performer.follow = None;
+                    walker.stop(true);
+                    world.0.complete(object.0, paragon_script::TARGET_DESTROYED);
+                    let pause = performer.pause;
+                    transitions.play(&mut player, pause, BLEND).repeat();
+                    trace_lines.push(format!("{now:.2} s: object {} loses its target", object.0));
+                    continue;
+                }
+                if let Some(there) = target
+                    && super::attack::goal_moved(Some(follow.seen), at.translation.truncate(), there.truncate(), false)
+                {
+                    performer.follow = Some(move_update::Follow {
+                        seen: there.truncate(),
+                        ..follow
+                    });
+                    performer.searching = Some(Searching {
+                        command: follow.command,
+                        goal: there,
+                        range: follow.range,
+                        calls: 0,
+                        then: Then::Regoal,
+                    });
+                    let mut body = Body {
+                        performer: &mut performer,
+                        player: &mut player,
+                        transitions: &mut transitions,
+                        at: &at,
+                        walker: &mut walker,
+                    };
+                    step_search(
+                        &mut world,
+                        &install.0,
+                        &mut cache,
+                        talks.as_deref(),
+                        grid.as_deref(),
+                        object.0,
+                        &mut body,
+                        now,
+                    );
+                    continue;
+                }
             }
             // A creature in the way (the move update 0x007A9130, read 2026-10-25, checked by lib-agent-2 in DAOLib 1e13674:
             // `paragon_script::in_way`). Waiting (state 4), the update answers 0x007A3190(creature, 0) at its head
@@ -811,6 +874,13 @@ pub(crate) fn carry_out(
             // The walk is sub-action 15 to a creature, 14 to a placeable's spot (0x007452A0), each running the move
             // update 0x007A9130 from its first run (0x007AA200, 0x007A99B0): its search answers as a move's
             // ([`step_search`]), a door's 6 failing the command with -9 for the scripts to open the door.
+            performer.follow = (!placeable).then_some(move_update::Follow {
+                command: command.id,
+                target,
+                seen: there.0.truncate(),
+                range: (TALK_REACH, 0.0),
+                allow_dead: command.flag(13),
+            });
             performer.searching = Some(Searching {
                 command: command.id,
                 goal: there.0,
@@ -1105,6 +1175,13 @@ pub(crate) fn carry_out(
             if placeable
                 || (flee.is_none() && !paragon_script::within_band(here.to_array(), there.to_array(), range, least))
             {
+                performer.follow = (!placeable && flee.is_none()).then_some(move_update::Follow {
+                    command: command.id,
+                    target: command.objects[0],
+                    seen: there,
+                    range: (range, least),
+                    allow_dead: command.flag(13),
+                });
                 performer.searching = Some(Searching {
                     command: command.id,
                     goal: there.extend(0.0),

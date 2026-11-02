@@ -6,8 +6,10 @@
 //! runs by, and what the walk plays.
 
 use super::attack::{TIMEOUT, fighting, goal_moved};
+use super::move_update::{Band, clamp_range};
 use super::performer::runs;
-use super::route::{PathAnswer, request_path};
+use super::route::{PathAnswer, mover_of, request_path};
+use super::{ScriptCache, ScriptWorld, with_functions};
 use bevy::prelude::*;
 
 /// An approach under way.
@@ -19,10 +21,18 @@ pub(super) struct Approach {
     pub(super) timeout: Option<f32>,
     /// Where the approach is walking to (its place on the target's melee ring when the path was found).
     pub(super) goal: Option<Vec2>,
-    /// A ranged approach's band (sub-action 15, DAOLib dev/TURN_BASED.md:194): the target's place stored at the first run (vec 1)
-    /// and the sub-action's float 2, written then as range less the least distance and after that only by the cut, never by a
-    /// re-path.
-    pub(super) band: Option<(Vec2, f32)>,
+    /// A ranged approach's band (sub-action 15, 0x007AA200): vector 1, the goal SetApproachGoal 0x007A6CA0 chose (the target's
+    /// place with the least distance toward the walker, made safe: `move_update::plain_goal`), and float 2, written at the first
+    /// run as the most less the least distance and after that only by the sight's cut, never by a re-goal.
+    pub(super) band: Option<Band>,
+    /// The target's place when the goal was last chosen (vector 3, 0x007AA2C4 and 0x007AA3F5): the re-goal test
+    /// (ApproachGoalMoved 0x007A50F0) measures the target against it, not the goal.
+    pub(super) seen: Vec2,
+    /// A melee or ranged approach's first run is over (the sub-action's flag 0): ApproachMelee's slot 33 test is asked at the
+    /// first run only, for a creature (0x007AA893).
+    pub(super) begun: bool,
+    /// The goal was chosen again this update (SetApproachGoal sets flag 3 0x007A6D82): the path is searched again.
+    regoaled: bool,
     /// A path search still answering 4 (RequestPath 0x0073EA80 called once an update by the move update): the goal it keeps (new
     /// ends only when the walker is idle) and the calls it has had ([`request_path`]).
     pub(super) search: Option<(Vec2, usize)>,
@@ -53,6 +63,49 @@ pub(super) struct Started {
     pub(super) points: usize,
 }
 
+/// A ranged approach's run: where the walker and the target stand, the sub-action's floats 0 and 1, whether the target is
+/// seen (true where no sight is needed) and both personal spaces.
+pub(super) struct Ranged {
+    pub(super) here: Vec2,
+    pub(super) target: Vec2,
+    pub(super) most: f32,
+    pub(super) least: f32,
+    pub(super) sight: bool,
+    pub(super) spaces: f32,
+}
+
+/// A ranged approach's goal (SetApproachGoal 0x007A6CA0 into PlainApproachGoal 0x007A31C0: [`super::move_update::plain_goal`]):
+/// the target's `place` with the least distance toward the walker, made safe where the level has a walk grid.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ranged_goal(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    grid: Option<&crate::movement::walk::Grid>,
+    object: u32,
+    here: Vec2,
+    place: Vec3,
+    most: f32,
+    least: f32,
+) -> Vec2 {
+    let (most, least) = clamp_range(most, least);
+    let Some(grid) = grid else {
+        return place.truncate() + (here - place.truncate()).normalize_or_zero() * least;
+    };
+    let probe = with_functions(world, install, cache, talks, |f| f.safe_probe(object, false));
+    super::move_update::plain_goal(
+        &grid.0,
+        &probe,
+        mover_of(install, &world.0, object),
+        place,
+        here,
+        most,
+        least,
+    )
+    .truncate()
+}
+
 /// How a step of the walk went.
 pub(super) enum Walk {
     /// The walk goes on, or waits on a search; a path taken this step is told.
@@ -70,16 +123,50 @@ impl Approach {
         }
     }
 
-    /// A ranged approach's arrival (sub-action 15, 0x007AA200): the first run stores the target's `place` and sets float 2 to
-    /// `first` (the range less the least distance, 0x007AA2B4..0x007AA3D5); the band test measures to that stored place, not
-    /// the moving target, and float 2 is only ever cut after that. Says whether it is over: arrived, or given up for want of a
-    /// sight, which is an arrival too (the flags' bit 4 turns the -6 into 1, 0x007A973E..0x007A976E; DAOLib dev/ABILITIES.md).
-    pub(super) fn band_over(&mut self, here: Vec2, place: Vec2, first: f32, sight: bool, spaces: f32) -> bool {
-        let (vec1, float2) = *self.band.get_or_insert((place, first));
-        let within = paragon_script::within_band(here.to_array(), vec1.to_array(), float2, 0.0);
-        let (arrived, new_float2, gave_up) = paragon_script::ranged_run(within, sight, float2, spaces);
-        self.band = Some((vec1, new_float2));
+    /// A ranged approach's run before its walk (sub-action 15, 0x007AA200, then the band of the move update 0x007A9130): says
+    /// whether it is over, arrived or given up for want of a sight (the flags' bit 4 turns the -6 into 1, 0x007A973E..0x007A976E;
+    /// DAOLib dev/ABILITIES.md). `most` and `least` are floats 0 and 1, `spaces` both personal spaces (the cut's floor).
+    /// The first run tests the target's own band, distance `least` to `most` with a sight, and answers 1 at once (0x007AA47B);
+    /// else it chooses the goal (`regoal`, once) and float 2 = most - least. A later run chooses the goal again where the
+    /// target has moved from where it was chosen (ApproachGoalMoved 0x007A50F0), keeping float 2. The band test is about the
+    /// goal, not the target.
+    pub(super) fn ranged_over(&mut self, run: Ranged, regoal: impl FnOnce() -> Vec2) -> bool {
+        let Ranged {
+            here,
+            target,
+            most,
+            least,
+            sight,
+            spaces,
+        } = run;
+        let mut band = match self.band {
+            Some(mut band) => {
+                if goal_moved(Some(self.seen), here, target, false) {
+                    band.goal = regoal();
+                    self.seen = target;
+                    self.regoaled = true;
+                }
+                band
+            }
+            None => {
+                let (most, least) = clamp_range(most, least);
+                if sight && paragon_script::within_band(here.to_array(), target.to_array(), most, least) {
+                    return true;
+                }
+                self.seen = target;
+                self.regoaled = true;
+                Band::ranged(regoal(), most, least)
+            }
+        };
+        let (arrived, float2, gave_up) = paragon_script::ranged_run(band.holds(here), sight, band.float2, spaces);
+        band.float2 = float2;
+        self.band = Some(band);
         arrived || gave_up
+    }
+
+    /// Where the walk goes: vector 1, once [`Approach::ranged_over`] has chosen it.
+    pub(super) fn band_goal(&self) -> Option<Vec2> {
+        self.band.map(|b| b.goal)
     }
 
     /// One update of an approach not yet arrived (the move update 0x007A9130): the timeout (-10), the path found again when
@@ -92,7 +179,9 @@ impl Approach {
             return Walk::Ended(TIMEOUT);
         }
         let walked = cx.walker.next >= cx.walker.path.len();
-        let moved = goal_moved(self.goal, cx.here, goal, melee);
+        // A goal chosen again this update (a ranged approach's) is searched whatever it moved by.
+        let moved = std::mem::take(&mut self.regoaled) || goal_moved(self.goal, cx.here, goal, melee);
+        self.begun = true;
         let mut started = None;
         if self.search.is_some() || walked || moved {
             // A search under way keeps its goal (RequestPath 0x0073EA80: new ends only when the walker is idle) and has one
@@ -142,5 +231,51 @@ impl Approach {
             return Walk::Ended(-4);
         }
         Walk::Going(started)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(here: f32, target: f32, sight: bool) -> Ranged {
+        Ranged {
+            here: Vec2::new(here, 0.0),
+            target: Vec2::new(target, 0.0),
+            most: 10.0,
+            least: 1.0,
+            sight,
+            spaces: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_ranged_approach_ends_in_the_band_about_its_goal_not_the_target() {
+        let mut approach = Approach::default();
+        // The goal is 1 m (the least) from the target toward the walker; float 2 is 9: it stops 10 m from the target.
+        assert!(!approach.ranged_over(run(30.0, 0.0, true), || Vec2::new(1.0, 0.0)));
+        assert_eq!(approach.band_goal(), Some(Vec2::new(1.0, 0.0)));
+        assert!(!approach.ranged_over(run(10.2, 0.0, true), || unreachable!()));
+        assert!(approach.ranged_over(run(10.0, 0.0, true), || unreachable!()));
+    }
+
+    #[test]
+    fn a_ranged_approach_in_range_with_a_sight_answers_at_its_first_run() {
+        let mut approach = Approach::default();
+        assert!(approach.ranged_over(run(6.0, 0.0, true), || unreachable!()));
+        // Without a sight it walks to the goal instead.
+        let mut approach = Approach::default();
+        assert!(!approach.ranged_over(run(6.0, 0.0, false), || Vec2::new(1.0, 0.0)));
+    }
+
+    #[test]
+    fn a_target_that_moved_gives_a_new_goal_and_keeps_float_two() {
+        let mut approach = Approach::default();
+        approach.ranged_over(run(30.0, 0.0, true), || Vec2::new(1.0, 0.0));
+        approach.ranged_over(run(30.0, 0.2, true), || unreachable!());
+        approach.ranged_over(run(30.0, 5.0, true), || Vec2::new(6.0, 0.0));
+        assert_eq!(approach.band_goal(), Some(Vec2::new(6.0, 0.0)));
+        assert_eq!(approach.band.map(|b| b.float2), Some(9.0));
+        assert!(approach.regoaled);
     }
 }

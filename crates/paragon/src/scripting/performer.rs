@@ -50,6 +50,8 @@ pub struct Performer {
     /// The one a start-conversation command walks to, and the dialog named, spoken to when the
     /// walk ends.
     pub(super) talking: Option<(u32, String)>,
+    /// The creature a move to an object or a talk follows (`move_update::Follow`).
+    pub(super) follow: Option<super::move_update::Follow>,
     /// Whether its weapons hang drawn (the drawn state the scripts keep, `weapons_unsheathed`).
     pub(super) drawn: bool,
     /// #34: where its move to a location is going, so a move retargeted in place (the party
@@ -1093,6 +1095,7 @@ impl Performer {
             using: None,
             deadline: None,
             talking: None,
+            follow: None,
             drawn: false,
             goal: None,
             run: None,

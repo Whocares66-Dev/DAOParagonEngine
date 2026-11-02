@@ -85,6 +85,22 @@ pub(super) fn plain_goal(
     found.map_or(Vec3::new(raw.x, raw.y, place.z), Vec3::from_array)
 }
 
+/// A walk to a creature that follows it (ApproachRanged 0x007AA200, sub-action 15: a MoveToObject, a talk): on every run after
+/// the first it tests the target (ApproachTargetValid 0x007A59C0, -7) and chooses the goal again where the target has moved
+/// (ApproachGoalMoved 0x007A50F0), vectors 0 and 3 the target's place then.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Follow {
+    /// The command it belongs to: a walk outlives no command.
+    pub command: u64,
+    pub target: u32,
+    /// The target's place when the goal was last chosen (vector 3).
+    pub seen: Vec2,
+    /// Floats 0 and 1 of the move (the most and the least), as given.
+    pub range: (f32, f32),
+    /// The command's flag 13: a dead target is valid.
+    pub allow_dead: bool,
+}
+
 /// Slot 33's arrival of a use (0x0074D0A0, the later runs of ApproachMelee 0x007AA893): within 1.0 of the placeable's centre,
 /// or no farther from it than the spot is. Only a placeable that is no door asks it on a later run (the object's byte
 /// +0x638 is not 1); a door's walk ends by the band alone. The door is taken from the object's `base_type` state where the
@@ -96,6 +112,16 @@ pub(super) fn use_arrived(world: &ScriptWorld, target: u32, here: Vec2, spot: Ve
     }
     let centre = Vec2::new(o.position[0], o.position[1]);
     here.distance(centre) <= 1.0 || here.distance(centre) <= spot.distance(centre)
+}
+
+/// Whether ApproachMelee asks slot 33 (InMeleeReach, 0x006A3D00) of the walker on this run (0x007AA200..0x007AA8A0): at the first
+/// run for any target; on a later run only for a target that is no creature and whose +0x24 object's byte +0x638 is not 1
+/// (the placeable that is no door, as [`use_arrived`]); a creature's later runs end by the band of its ring place alone.
+pub(super) fn reach_asked(world: &ScriptWorld, begun: bool, target: u32) -> bool {
+    !begun
+        || world.0.get(target).is_some_and(|o| {
+            o.kind != paragon_script::ObjectType::Creature && o.state.get("base_type").copied() != Some(1)
+        })
 }
 
 #[cfg(test)]
