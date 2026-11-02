@@ -1,4 +1,16 @@
-//! The vanilla path's 3D pass in the game's gamma space (#104).
+//! The vanilla path's 3D pass in the game's gamma space (#104), and the one account of the frame's colour, in order:
+//!
+//! 1. the 3D draws, in gamma space, into the 8-bit `Rgba8Unorm` frame, clamped per blend (below);
+//! 2. the frame effects of the area's end of frame (frame.rs, frame_draw.rs), the grade among them (grade.rs, da_hsvmatrix),
+//!    then da_dof and the blurs after it;
+//! 3. the vignette (vignette.rs);
+//! 4. Bevy's UI nodes (the Bink movies, the load screen, the stand-ins);
+//! 5. the interface's movies (ui/gui.rs, `interface_over_frame`);
+//! 6. the player's Gamma ramp (display_gamma.rs), the last thing before present;
+//! 7. Bevy's blit, which turns the frame linear once for the sRGB swap chain.
+//!
+//! This file is step 1 and the format of the whole; grade.rs is a matrix and a curve of step 2, display_gamma.rs step 6.
+//! The enhanced path's frame is linear and display-referred after Bevy's tonemapping: it takes steps 4 to 7 only.
 //!
 //! The game draws into an 8-bit A8R8G8B8 back buffer with no sRGB conversion: its blend units add
 //! and lerp the stored gamma values, and clamp to [0, 1] after every blend. So the vanilla camera's
@@ -25,9 +37,9 @@ use bevy::prelude::*;
 use bevy::render::view::{ResolveCompositingSpaces, ResolvedCompositingSpace};
 use bevy::render::{Render, RenderApp, RenderSystems};
 
-pub struct GammaPlugin;
+pub struct FrameSpacePlugin;
 
-impl Plugin for GammaPlugin {
+impl Plugin for FrameSpacePlugin {
     fn build(&self, app: &mut App) {
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;

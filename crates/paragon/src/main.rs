@@ -275,7 +275,7 @@ fn main() -> AppExit {
             .disable::<bevy::audio::AudioPlugin>()
             .set(bevy::log::LogPlugin {
                 // Bevy warns once that a 3D camera's request for the sRGB compositing space resolves to linear;
-                // gamma.rs sets it right after.
+                // frame_space.rs sets it right after.
                 filter: format!("{},bevy_render::view::composition=error", bevy::log::DEFAULT_FILTER),
                 ..default()
             })
@@ -329,7 +329,7 @@ fn main() -> AppExit {
     ))
     .add_plugins((
         ui::hud::HudPlugin,
-        render::gamma::GammaPlugin,
+        render::frame_space::FrameSpacePlugin,
         ui::video::VideoPlugin,
         creature::face::FacePlugin,
         ui::loadscreen::LoadScreenPlugin,
@@ -351,6 +351,7 @@ fn main() -> AppExit {
         render::vfx::VfxPlugin,
         render::arrows::ArrowsPlugin,
     ))
+    .add_plugins(render::display_gamma::DisplayGammaPlugin)
     .add_plugins((
         render::trails::TrailsPlugin,
         render::trees::TreesPlugin,

@@ -278,6 +278,7 @@ extern "C"
         // alone, as an _lc layout's.
         int32_t affect_domain;
         int32_t can_be_occluded;
+        int32_t version; // the blueprint's Version (bp+0x15D); 1 scores by brightness (0x0053D390)
     } dl_lamp;
 
     typedef struct dl_probe

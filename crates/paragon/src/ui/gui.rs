@@ -332,7 +332,16 @@ impl Plugin for GuiPlugin {
                 // After the vanilla view's frame effects and grade, before the frame goes to the window.
                 .add_systems(
                     Core3d,
-                    interface_over_frame.after(Core3dSystems::PostProcess).before(upscaling),
+                    // The order of the frame's last steps (render/frame_space.rs): the UI nodes, these movies, the Gamma ramp.
+                    interface_over_frame
+                        .after(Core3dSystems::PostProcess)
+                        .after(bevy::ui_render::ui_pass)
+                        .before(
+                            bevy::core_pipeline::fullscreen_material::fullscreen_material_system::<
+                                crate::render::display_gamma::DisplayGamma,
+                            >,
+                        )
+                        .before(upscaling),
                 );
         }
     }
@@ -398,7 +407,7 @@ fn finish_layers(shared: Res<Shared>) {
 }
 
 /// Whether the movies are drawn over the game's frame this frame (#179): with the vanilla path's view up, whose frame is
-/// the game's 8-bit gamma back buffer (gamma.rs). Else (the enhanced path, or no view) each movie is laid over the frame
+/// the game's 8-bit gamma back buffer (frame_space.rs). Else (the enhanced path, or no view) each movie is laid over the frame
 /// by its node.
 fn over_frame(
     shared: Res<Shared>,
@@ -2274,7 +2283,9 @@ fn drive(
     if size.0 == 0 || size.1 == 0 {
         return;
     }
-    let dt = time.delta_secs();
+    // The interface's dt is at most 0.1 s a frame (0x0052A4B5; limits 0x00AE7D70, 0x00AE7BD8): after a long frame its
+    // animation runs slower than real time rather than jumping.
+    let dt = time.delta_secs().min(0.1);
     // The views are the interface's rectangle (ResizeView 0x005111B0); the data the movies observe stays the window's.
     let (view_x, view) = pillarbox.interface(size);
     // The pointer: the window's, or what the remote control set (a test with no window to point at), from the

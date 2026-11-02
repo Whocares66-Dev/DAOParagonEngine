@@ -463,7 +463,7 @@ fn play(
             continue;
         }
         let image = images.add(blank(&info));
-        // Over everything, the interface's movies (1000 and up) too; black round the picture.
+        // Over the world, under the interface's movies, as the game draws them (0x0052A600); black round the picture.
         let mut picture = Entity::PLACEHOLDER;
         let node = commands
             .spawn((

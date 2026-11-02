@@ -37,13 +37,15 @@
 //!   irradiance as g_mLightParams and its cube as smpCubemap0; here `DaoCharacterParams`' lights, sun, irradiance
 //!   and the material's reflection cube.
 //!
-//! Not ported: CanBeOccluded lamps' visible-light test (no vanilla layout lamp is CanBeOccluded), a Version 1
-//! lamp's score (f, 0x004CB490, not read), the lighting-quality-0 path (0x00BF22C8) that lights a figure by its
-//! single best lamp as a sun, and the clear of every slot when the layout changes or the best light has +0x194.
+//! Not ported: CanBeOccluded lamps' visible-light test (no vanilla layout lamp is CanBeOccluded), the lighting-quality-0 path (0x00BF22C8) that lights a figure by its
+//! single best lamp as a sun, the lamps' flicker (the register colour is rgb times flicker +0x1BC times intensity
+//! +0x1B4 times fade, 0x0046B482-0x0046B4E2; here flicker and intensity are 1), and the clear of every slot when the
+//! layout changes (the priority mark, +0x194, is set only by a cutscene actor's model, which has no lamps here).
+//! A state with no probe takes zero matrices and default_blackcubemap.dds (0x0046B80F-0x0046B8F9).
 
 use crate::render::material::DaoCharacter;
 use crate::render::render_path::{PathMaterials, Vanilla};
-use crate::world::level::{DrawnAs, LevelLights, LevelRoot, Player};
+use crate::world::level::{DrawnAs, LevelLamp, LevelLights, LevelRoot, Player};
 use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -91,30 +93,51 @@ pub(crate) fn room_passes(
     }
 }
 
-/// The fills that reach a body of that centre and radius (the game's space) in that room, best scored first.
-fn scored_fills(lights: &LevelLights, at: Vec3, size: f32, room: Option<i32>) -> Vec<usize> {
-    let mut scored: Vec<(f32, usize)> = lights
-        .fills
+/// A lamp's score for a body of that centre and radius (`ObjectNodePointLight::Score`, 0x0053D280; 0 is none): none past
+/// the reach (the lamp's radius plus the body's); Version 0 gives |intensity| * (reach - d), a layout lamp's intensity
+/// being 1; Version 1 gives (reach - d) / reach * |intensity| * brightness (0x0053D390-0x0053D3CA; f is 1 / reach,
+/// `Math::ReciprocalNR` 0x004CB490), brightness the mean of the colour's |r|, |g| and |b| (RefreshBrightness 0x0053CE60);
+/// another Version leaves the stored score alone, which is 0 for a node that has never scored.
+fn score(lamp: &LevelLamp, at: Vec3, size: f32) -> f32 {
+    let reach = lamp.radius + size;
+    let d = lamp.at.distance(at);
+    if d > reach {
+        return 0.0;
+    }
+    match lamp.version {
+        0 => reach - d,
+        1 => (reach - d) / reach * (lamp.colour.abs().element_sum() / 3.0),
+        _ => 0.0,
+    }
+}
+
+/// `LightList::ChooseFor` (0x00463E40) over `lamps` for a body of that centre and radius (the game's space) in that
+/// room, best first: the lamps that score and pass the room test, sorted by the comparator `LightBefore` (0x00461EB0,
+/// std::sort 0x00463B40): marked first (a cutscene model's lamps; none here), then the lower Version, then the higher
+/// score. Exact ties keep the file's order here; the engine's std::sort leaves them in an order of its own. The level's
+/// props (`ChooseForLevel`, 0x00464310) and a figure's mesh (`ChooseForMoving`) choose through it alike.
+pub(crate) fn choose(
+    lamps: &[LevelLamp],
+    light_vis: &HashMap<i32, Vec<i32>>,
+    at: Vec3,
+    size: f32,
+    room: Option<i32>,
+) -> Vec<usize> {
+    let mut scored: Vec<(u8, f32, usize)> = lamps
         .iter()
         .enumerate()
         .filter_map(|(i, lamp)| {
-            let reach = lamp.radius + size;
-            let d2 = lamp.at.distance_squared(at);
-            if d2 > reach * reach || !room_passes(&lights.light_vis, lamp.room, room) {
-                return None;
-            }
-            let score = reach - d2.sqrt();
-            (score > 0.0).then_some((score, i))
+            let score = score(lamp, at, size);
+            (score > 0.0 && room_passes(light_vis, lamp.room, room)).then_some((lamp.version, score, i))
         })
         .collect();
-    // Exact ties keep the file's order here; the engine's std::sort leaves them in an order of its own.
-    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-    scored.into_iter().map(|(_, i)| i).collect()
+    scored.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+    scored.into_iter().map(|(_, _, i)| i).collect()
 }
 
 /// The fills ChooseForMoving would choose afresh for a body there: the best three.
 pub(crate) fn best_fills(lights: &LevelLights, at: Vec3, size: f32, room: Option<i32>) -> Vec<usize> {
-    let mut best = scored_fills(lights, at, size, room);
+    let mut best = choose(&lights.fills, &lights.light_vis, at, size, room);
     best.truncate(STATIC_LIGHTS);
     best
 }
@@ -317,8 +340,10 @@ fn light_figures(
         // The mesh's bounding sphere in the level's space, as the effect lights take it (vfx.rs).
         let world = global.affine();
         let centre = to_level.transform_point3(world.transform_point3(Vec3::from(aabb.center)));
-        let size = Vec3::from(aabb.half_extents).length() * global.scale().max_element();
+        // The centre is transformed, the radius is not scaled by the node's matrix (0x00A24A0C-0x00A24AB3).
+        let size = Vec3::from(aabb.half_extents).length();
         let best = best_fills(&lights, centre, size, place.room);
+        let is_new = lit.is_none();
         let mut fresh = FigureLit::default();
         let state = match lit {
             Some(lit) => {
@@ -345,7 +370,8 @@ fn light_figures(
             .collect();
         let probe = best_probe(&lights, centre, place.room);
         let sun = lights.sun_char.map_or(Vec4::ZERO, |c| (c * place.share).extend(1.0));
-        if !fresh.held.is_empty() {
+        // Always: a mesh with no lamp in reach has still made its first choice, and a lamp that comes later fades in.
+        if is_new {
             commands.entity(entity).insert(fresh);
         }
         let mut handles = vec![vanilla.clone()];
@@ -363,12 +389,20 @@ fn light_figures(
             params.light_color = [Vec4::ZERO; 4];
             params.set_lights(&given);
             params.sun_color = sun;
-            if let Some(p) = probe.and_then(|i| lights.probes.get(i)) {
-                for (row, v) in params.irradiance.iter_mut().zip(p.irradiance.as_chunks::<4>().0) {
-                    *row = Vec4::from_array(*v);
-                }
+            // A state that has no probe takes zero matrices and the black cube (0x0046B80F-0x0046B8F9), where it
+            // would otherwise keep the last probe's.
+            let irradiance = probe
+                .and_then(|i| lights.probes.get(i))
+                .map_or([0.0; 48], |p| p.irradiance);
+            for (row, v) in params.irradiance.iter_mut().zip(irradiance.as_chunks::<4>().0) {
+                *row = Vec4::from_array(*v);
             }
-            let cube = probe.and_then(|i| lights.probe_cubes.get(i)).cloned();
+            let cube = Some(
+                probe
+                    .and_then(|i| lights.probe_cubes.get(i))
+                    .unwrap_or(&lights.black_cube)
+                    .clone(),
+            );
             let changed = params.light_position_reach != material.params.light_position_reach
                 || params.light_color != material.params.light_color
                 || params.misc != material.params.misc
@@ -388,6 +422,32 @@ fn light_figures(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lamp(version: u8, radius: f32, x: f32) -> LevelLamp {
+        LevelLamp {
+            name: String::new(),
+            at: Vec3::new(x, 0.0, 0.0),
+            colour: Vec3::splat(3.0),
+            radius,
+            version,
+            room: None,
+        }
+    }
+
+    #[test]
+    fn a_lower_version_sorts_before_a_higher_score() {
+        // 0: Version 1 and very near, 1: Version 0 farther, 2: Version 0 nearer than 1.
+        let lamps = [lamp(1, 10.0, 0.0), lamp(0, 10.0, 5.0), lamp(0, 10.0, 2.0)];
+        assert_eq!(choose(&lamps, &HashMap::new(), Vec3::ZERO, 0.0, None), [2, 1, 0]);
+    }
+
+    #[test]
+    fn a_version_one_scores_by_the_share_of_its_reach_times_its_brightness() {
+        let l = lamp(1, 10.0, 5.0);
+        assert!((score(&l, Vec3::ZERO, 0.0) - 0.5 * 3.0).abs() < 1e-6);
+        assert_eq!(score(&lamp(2, 10.0, 5.0), Vec3::ZERO, 0.0), 0.0);
+        assert_eq!(score(&lamp(0, 10.0, 11.0), Vec3::ZERO, 0.0), 0.0);
+    }
 
     #[test]
     fn a_light_dropped_fades_out_and_holds_its_slot() {

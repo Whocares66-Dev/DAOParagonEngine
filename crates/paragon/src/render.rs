@@ -1,11 +1,12 @@
 //! The renderer: the game's materials and shader families on the vanilla path, its frame effects and grade, shadows, sky, trees, visual effects and the objects' glow.
 
 pub(crate) mod arrows;
+pub(crate) mod display_gamma;
 pub(crate) mod dof;
 pub(crate) mod figure_light;
 pub(crate) mod frame;
 pub(crate) mod frame_draw;
-pub(crate) mod gamma;
+pub(crate) mod frame_space;
 pub(crate) mod glow;
 pub(crate) mod grade;
 pub(crate) mod irradiance;

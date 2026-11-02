@@ -12,7 +12,7 @@
 // lightmap's colour, adds the ambient, multiplies by the diffuse (smpLowLodDiffuse, s6) and fogs it:
 // fog_colour + max(kept, cap) * (colour - fog_colour). Alpha is mml_fOpacityMultiplier.
 //
-// The game works in gamma space: textures bound as stored, the colour written as it is (gamma.rs).
+// The game works in gamma space: textures bound as stored, the colour written as it is (frame_space.rs).
 //
 // Departures, marked: the light is taken per fragment from the interpolated normal, not per vertex
 // (the vertex's cosine is linear across a triangle and a vista's few large ones differ by it); the

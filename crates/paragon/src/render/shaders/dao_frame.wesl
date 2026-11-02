@@ -2,7 +2,7 @@
 // (DAOLib dev/FRAME_EFFECTS.md, from vanilla's shaders.erf and patch002.erf through `fxc /dumpbin`: IlluminationMaskMult,
 // TwoPassBlurBloom7 with HorizontalBlur7 and VerticalBlur7, BloomBlend, RadialBlur, FadeDistortion, TwoPassBlur with
 // HorizontalBlur and VerticalBlur, HSLMatrixFade, HSLMatrix, LinearFade). In the game's gamma space: the vanilla camera's
-// frame is the game's A8R8G8B8 back buffer, gamma values as stored (gamma.rs), and so are the named targets; nothing here
+// frame is the game's A8R8G8B8 back buffer, gamma values as stored (frame_space.rs), and so are the named targets; nothing here
 // converts. The last pass of the frame turns it linear once, for Bevy's sRGB output. A pass's blend is its pipeline's.
 //
 // The values come in the order of the pass's row in SEMANTICS (frame_draw.rs).

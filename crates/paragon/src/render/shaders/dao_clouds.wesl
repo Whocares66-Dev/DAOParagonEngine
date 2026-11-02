@@ -12,7 +12,7 @@
 // 1 - sharpness^thickness, the horizon making it thicker. The colour is the sky's light scattered
 // along a path bent down by the thickness (the cloud's depth), extinguished as exp(-(beta d)^2),
 // times the cloud's colour, and fogged toward the fog's colour by the angle above the horizon.
-// All in the game's gamma space, the colour written as it is (gamma.rs), blended SRCALPHA,
+// All in the game's gamma space, the colour written as it is (frame_space.rs), blended SRCALPHA,
 // INVSRCALPHA, colour and alpha alike, depth tested and not written (Clouds.sta).
 //
 // The time, m_fElapsedTime (usage ApplicationTime, 0x29 in

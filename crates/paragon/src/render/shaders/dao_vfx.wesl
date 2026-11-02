@@ -13,7 +13,7 @@
 //
 // The game works in gamma space: the texture is sampled as stored and the sum goes to the screen
 // as it is, so it is bound without sRGB decoding here and the colour written as it is.
-// The blending is the game's too: the vanilla camera's target is an eight-bit gamma one (gamma.rs),
+// The blending is the game's too: the vanilla camera's target is an eight-bit gamma one (frame_space.rs),
 // added and lerped in gamma values and clamped after each blend, as the game's back buffer is.
 //
 // Not yet: the soft particles of the _DBA families (vfx0_dba.psh's alpha times the scene's depth

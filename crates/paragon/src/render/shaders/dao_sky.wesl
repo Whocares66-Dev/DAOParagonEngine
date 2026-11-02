@@ -8,7 +8,7 @@
 // Henyey-Greenstein lobe) over a path whose length grows toward the horizon and away from the sun,
 // extinguished as exp(-(beta d)^2); fogged toward the fog's colour near the horizon; the celestial
 // disc (the sun or the moon, the Fade's tear) projected along the way to the sun and added; all
-// saturated. In the game's gamma space, the colour written as it is (gamma.rs).
+// saturated. In the game's gamma space, the colour written as it is (frame_space.rs).
 //
 // Departures, marked: the dome is drawn very large about the eye (its place is the camera's, as
 // Sky.vsh puts it, and Bevy's infinite reverse-Z keeps it behind all) instead of at the far plane

@@ -10,7 +10,7 @@
 // (g_vTreePos, g_vRotationTrigValues, g_fTreeScale), here Bevy's mesh transform.
 //
 // Lighting is the game's, in its gamma space (textures sampled as stored, the colour written as it
-// is, gamma.rs): the sun by N.L over g_vColorMultiplier's colour, times a darkening toward the
+// is, frame_space.rs): the sun by N.L over g_vColorMultiplier's colour, times a darkening toward the
 // ground by height that g_vColorMultiplier's w scales, times the texture; then the fog.
 //
 // The level of detail is the engine's, kept per instance by trees.rs's tree_levels: the mesh of the

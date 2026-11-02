@@ -347,6 +347,7 @@ pub mod ffi {
         pub is_static: i32,
         pub affect_domain: i32,
         pub can_be_occluded: i32,
+        pub version: i32,
     }
 
     #[repr(C)]
@@ -2050,6 +2051,9 @@ pub struct Lamp {
     /// What it lights: 2 the level (an _ll layout's lamps), 1 figures alone (an _lc layout's).
     pub affect_domain: u8,
     pub can_be_occluded: bool,
+    /// The blueprint's Version: 0 for most; 38 of the 9024 lamps of the install's room layouts are not (Version 1 scores by
+    /// its brightness, render-32 item 3).
+    pub version: u8,
 }
 
 /// A light probe of a room's layout.
@@ -2176,6 +2180,7 @@ impl Layout {
                     is_static: lamp.is_static != 0,
                     affect_domain: lamp.affect_domain as u8,
                     can_be_occluded: lamp.can_be_occluded != 0,
+                    version: lamp.version as u8,
                 }
             })
             .collect();

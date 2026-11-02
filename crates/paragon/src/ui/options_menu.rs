@@ -51,6 +51,7 @@ pub fn apply(
     install: Res<crate::world::level::Install>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
     mut volumes: ResMut<Volumes>,
+    mut gamma: ResMut<crate::render::display_gamma::GammaOption>,
 ) {
     let mut t = tree.0.lock().unwrap();
     if !t.options.loaded() {
@@ -70,6 +71,13 @@ pub fn apply(
         *volumes = want;
     }
     t.subtitles = t.options.subtitles();
+    // The Gamma option, applied to the whole picture (0x00412F1B, render/display_gamma.rs).
+    let want = crate::render::display_gamma::GammaOption(crate::render::display_gamma::gamma_of_slider(
+        t.options.number("VideoOptions.Gamma"),
+    ));
+    if *gamma != want {
+        *gamma = want;
+    }
 }
 
 /// The keys the game starts with, by action: keymap.gda (table 292), whose rows are `<Action>_0` and `_1` and whose en-us column

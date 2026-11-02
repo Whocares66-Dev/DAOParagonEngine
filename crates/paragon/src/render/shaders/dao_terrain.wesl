@@ -24,7 +24,7 @@
 // DATerrain.sta clamps the palette, normal palette, masks and lightmap: the coordinates are held half a texel in,
 // which is what clamping does at the base level of a bilinear read (the textures here are bound with Repeat).
 //
-// The game works in gamma space: textures bound as stored, the colour written as it is (gamma.rs).
+// The game works in gamma space: textures bound as stored, the colour written as it is (frame_space.rs).
 //
 // Departures, marked: MaskV is read as its texels are (textureLoad): a filtered layer number between two would
 // name no layer. The binormal is the tile's tangent crossed with its normal on the side the file's binormal lies

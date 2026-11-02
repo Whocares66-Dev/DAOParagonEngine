@@ -9,7 +9,7 @@
 // mml_fLavaBrightness and multiplied together in the log domain (power contrast / 2, so the
 // product's geometric mean); the vertex colour is added and the scrolling noise (smpLavaNoise)
 // fills what room is left under white. Opaque, no fog (the vertex shader's is not read).
-// In the game's gamma space, the colour written as it is (gamma.rs).
+// In the game's gamma space, the colour written as it is (frame_space.rs).
 //
 // Lava.mat's "OpaqueVolume" semantic, Lava0.vsh with Lava0Volume.psh (DAOElgaraShaders out-asm lava0volume.psh.fxo, fxc
 // /dumpbin, read 2026-10-24), is this very shader line for line (the same four reads at the same coordinates, the same

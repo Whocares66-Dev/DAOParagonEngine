@@ -19,7 +19,7 @@
 //
 // The game works in gamma space: its textures are sampled as stored and its sum goes to the
 // screen as it is. So every texture here is bound without sRGB decoding, the sum is the game's,
-// and the colour is written as it is, into the vanilla camera's 8-bit gamma target (gamma.rs).
+// and the colour is written as it is, into the vanilla camera's 8-bit gamma target (frame_space.rs).
 //
 // Fog is the game's (mml_vFogParams, read with elgara-agent's notes): a surface keeps
 // max(exp(-(I d)^2), 1 - cap) of its own colour and takes the rest of the fog's, d its distance

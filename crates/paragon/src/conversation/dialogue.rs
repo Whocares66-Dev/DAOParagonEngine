@@ -725,7 +725,7 @@ fn talk_tables_follow_hero(world: Option<Res<ScriptWorld>>, talks: Res<Talks>) {
 fn setup_text(mut commands: Commands) {
     // The interface on a camera of its own, drawn over the frame after it is finished: the
     // vanilla path's colour grade (a full-screen pass) would otherwise draw over it. The vanilla
-    // camera's frame is an 8-bit gamma texture of its own (gamma.rs), so this camera has a texture
+    // camera's frame is an 8-bit gamma texture of its own (frame_space.rs), so this camera has a texture
     // of its own too, which it clears to nothing each frame (not left as it was) and Bevy
     // blends over the frame.
     commands.spawn((

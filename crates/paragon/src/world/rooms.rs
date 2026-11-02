@@ -53,6 +53,57 @@ pub const SEEN_BEFORE: u8 = 2;
 const DARK_SEEN_BEFORE: f32 = 0.7;
 const FADE_SECONDS: f32 = 0.7;
 
+/// A room's darkness fade, `Math::SineFade` (CRoom +0x328): from +0, to +4, `Advance` (0x005CC4D0) adds the time to
+/// the elapsed (+0x14) up to the length (+8) and sets the level (+0xC) to `SineEase` (0x005CBC90) of t = elapsed over
+/// length: from + (to - from) * (sin(pi t - pi/2) + 1) * 0.5, that is (1 - cos(pi t)) / 2 along the way.
+#[derive(Clone, Copy)]
+struct SineFade {
+    from: f32,
+    to: f32,
+    elapsed: f32,
+    /// The level now (+0xC).
+    level: f32,
+}
+
+impl SineFade {
+    /// A fade that has arrived at `level`.
+    fn settled(level: f32) -> Self {
+        Self {
+            from: level,
+            to: level,
+            elapsed: FADE_SECONDS,
+            level,
+        }
+    }
+
+    /// The level at `t` of the way (0x005CBC90; the constants pi, pi/2, 1.0, 0.5 at 0x00AF14C8, 0x00AFFE90,
+    /// 0x00ADE218, 0x00AE70F8).
+    fn ease(from: f32, to: f32, t: f32) -> f32 {
+        let s = (t * std::f32::consts::PI - std::f32::consts::FRAC_PI_2).sin();
+        (s + 1.0) * 0.5 * (to - from) + from
+    }
+
+    /// A new target: the fade starts again from the level it has reached (INFERRED: the setter is unread).
+    fn retarget(&mut self, to: f32) {
+        if self.to != to {
+            *self = Self {
+                from: self.level,
+                to,
+                elapsed: 0.0,
+                level: self.level,
+            };
+        }
+    }
+
+    /// Advance by `dt` seconds (0x005CC4D0): nothing once the elapsed has reached the length.
+    fn advance(&mut self, dt: f32) {
+        if self.elapsed < FADE_SECONDS {
+            self.elapsed = (self.elapsed + dt).min(FADE_SECONDS);
+            self.level = Self::ease(self.from, self.to, self.elapsed / FADE_SECONDS);
+        }
+    }
+}
+
 /// The entity of a room (its `.rml`), by its number.
 #[derive(Component, Clone, Copy)]
 pub struct RoomNode(pub i32);
@@ -187,7 +238,7 @@ pub struct RoomVisibility {
     /// Each room's state: [`NEVER_SEEN`], [`IN_VIEW`], [`SEEN_BEFORE`].
     state: HashMap<i32, u8>,
     /// Each room's darkness now.
-    dark: HashMap<i32, f32>,
+    dark: HashMap<i32, SineFade>,
     last_party: Vec<i32>,
     /// Area +0x608.
     dirty: bool,
@@ -207,7 +258,7 @@ impl RoomVisibility {
     /// A room's darkness now.
     pub fn dark_of(&self, room: i32) -> f32 {
         if self.engaged {
-            self.dark.get(&room).copied().unwrap_or(0.0)
+            self.dark.get(&room).map_or(0.0, |f| f.level)
         } else {
             0.0
         }
@@ -282,7 +333,7 @@ fn suspend(vis: &mut RoomVisibility) {
     let rooms: Vec<i32> = vis.sees.keys().copied().collect();
     for room in rooms {
         vis.state.insert(room, IN_VIEW);
-        vis.dark.insert(room, 0.0);
+        vis.dark.insert(room, SineFade::settled(0.0));
     }
     vis.dirty = true;
     vis.first = false;
@@ -405,20 +456,22 @@ fn update_rooms(
             *c = Some(vis.seen_list.clone());
         }
     }
-    // The fade: at once on the first run (loading), else over 0.7 s.
-    let step = time.delta_secs() / FADE_SECONDS;
+    // The fade: at once on the first run (loading, length 0), else a SineFade over 0.7 s toward the room's target.
+    let dt = time.delta_secs();
     let first = vis.first;
     let rooms: Vec<i32> = vis.state.keys().copied().collect();
     for room in rooms {
         let target = vis.target(room);
-        let d = vis.dark.entry(room).or_insert(if first { target } else { 1.0 });
-        *d = if first {
-            target
-        } else if *d < target {
-            (*d + step).min(target)
+        let fade = vis
+            .dark
+            .entry(room)
+            .or_insert_with(|| SineFade::settled(if first { target } else { 1.0 }));
+        if first {
+            *fade = SineFade::settled(target);
         } else {
-            (*d - step).max(target)
-        };
+            fade.retarget(target);
+            fade.advance(dt);
+        }
     }
     vis.first = false;
     vis.engaged = true;
@@ -607,6 +660,15 @@ fn standard_copy(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn the_sine_fade_eases_from_one_end_to_the_other() {
+        assert_eq!(SineFade::ease(1.0, 0.0, 0.0), 1.0);
+        assert!((SineFade::ease(1.0, 0.0, 0.5) - 0.5).abs() < 1e-6);
+        assert!(SineFade::ease(1.0, 0.0, 1.0).abs() < 1e-6);
+        // Slower at the ends than a straight line.
+        assert!(SineFade::ease(0.0, 1.0, 0.1) < 0.1);
+    }
+
+    #[test]
     fn a_cut_shows_every_room_at_once_and_leaves_the_seen_list_for_the_resume() {
         let mut vis = super::RoomVisibility::default();
         vis.sees.insert(1, vec![]);
@@ -614,8 +676,8 @@ mod tests {
         vis.seen_list = vec![1];
         vis.state.insert(1, super::SEEN_BEFORE);
         vis.state.insert(2, super::NEVER_SEEN);
-        vis.dark.insert(1, 0.7);
-        vis.dark.insert(2, 1.0);
+        vis.dark.insert(1, super::SineFade::settled(0.7));
+        vis.dark.insert(2, super::SineFade::settled(1.0));
         vis.hidden.insert(9);
         super::suspend(&mut vis);
         for room in [1, 2] {

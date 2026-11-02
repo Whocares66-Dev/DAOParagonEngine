@@ -11,7 +11,7 @@
 // plus the sun's highlight; then two scrolling copies of smpDecal (foam) added by their alpha
 // product, the whole multiplied by the mean of the depth alpha and the foam's alpha times
 // smpWaterMask's alpha, and mixed toward the vertex colour by the weight c4.w; fogged as Water0.
-// In the game's gamma space, the colour written as it is (gamma.rs).
+// In the game's gamma space, the colour written as it is (frame_space.rs).
 //
 // Departures, marked: the vertex shader's work is done per pixel (it is smooth over a triangle).
 // Not here: the pass of distortion FlowingWater has beside it (mml_fdistortion_*), and the second

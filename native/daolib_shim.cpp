@@ -1746,6 +1746,7 @@ extern "C"
         out->is_static = lamp.isStatic ? 1 : 0;
         out->affect_domain = lamp.affectDomain;
         out->can_be_occluded = lamp.canBeOccluded ? 1 : 0;
+        out->version = lamp.version;
         return 1;
     }
 

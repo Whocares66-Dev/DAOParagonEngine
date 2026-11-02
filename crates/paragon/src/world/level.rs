@@ -64,6 +64,8 @@ pub struct LevelLights {
     pub(crate) sun_char: Option<Vec3>,
     /// Each probe's reflection cube, as the loader made it; the black cube for one with none.
     pub(crate) probe_cubes: Vec<Handle<Image>>,
+    /// default_blackcubemap.dds, the cube a light state falls back to with no probe (0x0046B80F-0x0046B8F9).
+    pub(crate) black_cube: Handle<Image>,
 }
 
 impl LevelLights {
@@ -321,6 +323,8 @@ pub(crate) struct LevelLamp {
     pub(crate) at: Vec3,
     pub(crate) colour: Vec3,
     pub(crate) radius: f32,
+    /// The blueprint's Version (+0x197), the second key of the choosing sort.
+    pub(crate) version: u8,
     pub(crate) room: Option<i32>,
 }
 
@@ -334,7 +338,7 @@ pub(crate) struct LevelProbe {
     pub(crate) room: Option<i32>,
 }
 
-/// The light the engine gives one object: up to four lamps of the level's, its room's ambient, and
+/// The light the engine gives one object: up to three lamps of the level's, its room's ambient, and
 /// for a prop the nearest probe's irradiance.
 struct ObjectLighting {
     lamps: Vec<usize>,
@@ -2411,7 +2415,7 @@ impl Loader<'_> {
         if let Some(found) = self.cache.standard.get(key) {
             return found.clone();
         }
-        // The vanilla camera holds the game's gamma values (gamma.rs), which Bevy's lighting would
+        // The vanilla camera holds the game's gamma values (frame_space.rs), which Bevy's lighting would
         // write as linear ones: unlit, over the texture as stored, it shows the picture as it is.
         let mut material = StandardMaterial {
             unlit: true,
@@ -2654,26 +2658,12 @@ fn lamps_for(
     radius: f32,
     room: Option<i32>,
 ) -> Vec<usize> {
-    // ChooseForLevel's static lamps (0x00464310; each scored by 0x0053D280, DAOLib dev/EFFECTS.md
-    // ~:1046-1080, lib-agent-2's lvlpick note): reach = the lamp's radius + the chunk's
-    // MeshBoundsSphere radius (unscaled), none past it or failing the room test (0x0053D210, of the
-    // object's room, its slot +0x6C, which ChooseForLevel hands LightList::ChooseFor as ChooseForMoving
-    // does: figure_light.rs), else |intensity| x (reach - |lamp - centre|), a layout lamp's intensity
-    // being 1, so its colour plays no part; the best three kept, picked once at load. The visible-light
-    // table only filters CanBeOccluded lamps, which no vanilla layout lamp is.
-    let mut reaching: Vec<(f32, usize)> = lamps
-        .iter()
-        .enumerate()
-        .filter_map(|(i, lamp)| {
-            let reach = lamp.radius + radius;
-            let d = lamp.at.distance(centre);
-            let share = reach - d;
-            (d <= reach && share > 0.0 && crate::render::figure_light::room_passes(light_vis, lamp.room, room))
-                .then_some((share, i))
-        })
-        .collect();
-    reaching.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mut chosen: Vec<usize> = reaching.into_iter().take(3).map(|(_, i)| i).collect();
+    // ChooseForLevel's static lamps (0x00464310), chosen as a figure's are (figure_light.rs `choose`): reach = the lamp's
+    // radius + the chunk's MeshBoundsSphere radius (unscaled), the room test of the object's room (its slot +0x6C), the best
+    // three kept, picked once at load. The visible-light table only filters CanBeOccluded lamps, which no vanilla layout
+    // lamp is.
+    let mut chosen = crate::render::figure_light::choose(lamps, light_vis, centre, radius, room);
+    chosen.truncate(3);
     chosen.sort_unstable();
     chosen
 }
@@ -2726,10 +2716,13 @@ fn room_lights(
                 at,
                 colour: Vec3::from_array(lamp.colour),
                 radius: lamp.radius,
+                version: lamp.version,
                 room: room_id,
             });
         }
-        for probe in layout.probes.iter().filter(|p| p.irradiance.iter().any(|v| *v != 0.0)) {
+        // Every probe stays (0x0058E725): an inline list is taken as it is, even all zeros (a cube and a black
+        // ambient). A probe without one (the .mtx it names, 0x0055FCB0) is not read yet: no shipped layout has one.
+        for probe in &layout.probes {
             probes.push(LevelProbe {
                 at: matrix.transform_point3(Vec3::from_array(probe.at)),
                 irradiance: probe.irradiance,
@@ -2748,8 +2741,8 @@ fn room_lights(
 fn area_look(layout: &LevelLayout) -> AreaLook {
     // The sun as the engine's LightManager gives it (GetSun 0x004625D0, lib-agent-2, #78): a chunked
     // area's direction as stored, SunlightColor on level meshes and SunlightColorChar on figures; a
-    // room level (not chunked) none at all, whatever its .arl stores. Not yet: the figures' fade to
-    // 0.1 in a terrain level's rooms that occlude characters (CanBeOccludedChar).
+    // room level (not chunked) none at all, whatever its .arl stores. The figures' fade to 0.1 in a
+    // terrain level's rooms that occlude characters (CanBeOccludedChar) is figure_light.rs's.
     let colour = Vec3::new(layout.sun_colour[0], layout.sun_colour[1], layout.sun_colour[2]);
     let direction = Vec3::from_array(layout.sun_direction);
     let sun = (layout.chunked && colour.max_element() > 0.0).then_some((direction, colour));
@@ -2834,7 +2827,7 @@ fn point_light(lamp: &LevelLamp) -> PointLight {
     }
 }
 
-/// PARAGON_AMBIENT="r,g,b": the ambient colour until the room layouts' own are read.
+/// PARAGON_AMBIENT="r,g,b": the ambient colour in place of the room layouts' own.
 pub fn ambient_override() -> Vec3 {
     std::env::var("PARAGON_AMBIENT")
         .ok()
@@ -3131,6 +3124,9 @@ pub fn spawn_level(
                 cut_away: placed.cut_away_override == 2,
             });
 
+            // Not ported: for a scale other than 1 the game's world bounding sphere (GetWorldBoundingSphere 0x00545540)
+            // takes the stored box, already scaled by SetUniformScale (0x00545330), through the scale again, so its centre
+            // is scaled twice and its radius once (an exe fault, read only by culling); Bevy's culling is its own.
             let placed_matrix = room_matrix
                 * Mat4::from_scale_rotation_translation(
                     Vec3::splat(placed.scale),
@@ -3342,12 +3338,19 @@ pub fn spawn_level(
     // The probes and the figures' fills as an irradiance volume, over the placed models and the
     // probes, for what has no lightmap (irradiance.rs); the lightmapped level is left to its
     // lightmaps.
-    let probe_points = loader.probes.iter().map(|p| Vec3::new(p.at.x, p.at.z, -p.at.y));
+    // Not the probes never baked (all zero): the volume is for what the vanilla choice's rule does not reach, and a black
+    // probe would darken the voxels round it (the vanilla choice keeps them, 0x0058E725).
+    let baked = |p: &&LevelProbe| p.irradiance.iter().any(|v| *v != 0.0);
+    let probe_points = loader
+        .probes
+        .iter()
+        .filter(baked)
+        .map(|p| Vec3::new(p.at.x, p.at.z, -p.at.y));
     let (box_low, box_high) = probe_points.fold((low, high), |(l, h), p| (l.min(p), h.max(p)));
     let volume = |fills: &[(Vec3, Vec3, f32)]| {
         let _phase = daolib_sys::profile::phase("irradiance::volume");
         crate::render::irradiance::volume(
-            loader.probes.iter().map(|p| (p.at, &p.irradiance)),
+            loader.probes.iter().filter(baked).map(|p| (p.at, &p.irradiance)),
             fills,
             box_low - Vec3::splat(2.0),
             box_high + Vec3::splat(2.0),
@@ -3404,6 +3407,7 @@ pub fn spawn_level(
         }),
         sun_char: loader.look.sun_char.map(|(_, colour)| colour),
         probe_cubes,
+        black_cube: loader.defaults.black_cube.clone(),
     });
     let cache = &loader.cache;
     info!(

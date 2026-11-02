@@ -11,7 +11,7 @@
 // lit by N.L, mixed toward the probe's cube read along the reflected eye (times c5.y, plus the
 // sun's Blinn highlight in Water0) by a Fresnel term; the alpha is that term raised toward the
 // vertex alpha to a power (c5.w); fogged to the fog's colour by exp(-d^2 k), at least a floor.
-// In the game's gamma space, the colour written as it is (gamma.rs).
+// In the game's gamma space, the colour written as it is (frame_space.rs).
 //
 // Departures, marked: the vertex shader's work is done per pixel (it is smooth over a triangle);
 // its model-space position (the atan term, a factor of cos(1e-7 (1 - x^2 - y^2)), near 1) is

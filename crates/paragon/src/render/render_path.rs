@@ -220,7 +220,7 @@ fn set_up_cameras(
                         Smaa,
                         DistanceFog,
                     )>()
-                    // The game's 8-bit gamma back buffer: Rgba8Unorm, blended as stored (gamma.rs); the interface's
+                    // The game's 8-bit gamma back buffer: Rgba8Unorm, blended as stored (frame_space.rs); the interface's
                     // movies are drawn over it and copied back into it (gui.rs, #179).
                     .insert((
                         CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
