@@ -54,7 +54,7 @@ fn every_arity_is_script_ldfs() {
         .filter(|f| u16::try_from(f.number).map_or(true, |n| arity_of(n).is_none()))
         .collect();
     missing.sort_by_key(|f| f.number);
-    for f in missing {
+    for f in &missing {
         println!(
             "not here: {}	{} {}({})",
             f.number,
@@ -63,6 +63,8 @@ fn every_arity_is_script_ldfs() {
             f.parameters.join(", ")
         );
     }
+    // The call routes by arity, so a handler with none is never reached.
+    assert!(missing.is_empty(), "{} declared functions not answered", missing.len());
     assert!(
         wrong.is_empty(),
         "arities that are not script.ldf's:\n{}",
