@@ -340,6 +340,7 @@ fn script_requests(
                 if let Some(clip) = voices.voice(&set, strref, female) {
                     info!("sound set: {creature} entry {entry}: {}", clip.name);
                     speak.write(Speak {
+                        after: 0.0,
                         slot: crate::audio::VoiceSlot::Bark(entity),
                         clip,
                         speaker: Some(creature),

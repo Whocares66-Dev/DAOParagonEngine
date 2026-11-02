@@ -5,7 +5,10 @@
 //! `.fxa` the head's model names (MMHFacialAnimationBlueprintName, 6248; a head that names none has no lip-sync, and a
 //! line with no `.fxe` plays its voice alone: there is no default flap). The animation's curves drive the actor's face
 //! graph, whose bone targets give each master bone its difference from the reference pose (a turn and a move). The
-//! clock is the voice's position, the frame clock without a sound.
+//! clock is the voice's position, the frame clock without a sound. A line cut's face begins with its speak-line action (the
+//! probe of #361 has the face player playing from there), on the frame clock until its voice is heard
+//! `audio::VOICE_START_UP` later and on the voice's position from then. INFERRED (#169), as DAOLib dev/ANIMATION.md has it:
+//! that a position replaces FaceFX's clock, and that the frame clock runs until the voice is heard.
 //!
 //! The end (#353; StopAnimation 0x0084EC40, the player's Update 0x00850FB0): a face that has run its length holds its
 //! last pose; stopping its voice (StopVO 0x00A5D360: the next line's, or the conversation's end) snapshots that pose

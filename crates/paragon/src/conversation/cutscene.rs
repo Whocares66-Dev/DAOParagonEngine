@@ -247,6 +247,9 @@ pub struct Playing {
     started: std::collections::HashSet<(usize, usize)>,
     movie_requests: Vec<crate::ui::video::Request>,
     voice_requests: Vec<(String, u32, Option<u32>)>,
+    /// A line cut of a line with no voice in game: its spoken lines are not heard. INFERRED (#169): the engine goes by each
+    /// action's own CutsceneActionSpeakLineNoVOIngame (5565, 0x007DC0D0), which core does not read; this is the line's.
+    no_voice: bool,
     /// The line (a string reference) whose voice was found and started last.
     voiced: Option<u32>,
     /// That voice seen sounding (its `Speaking` entity, spawned the frame after the request), and the line whose voice
@@ -534,6 +537,17 @@ fn live(action: &CutsceneAction, t: f32) -> bool {
 }
 
 impl Playing {
+    /// Whether a speak-line action of this cut has a voice to ask for.
+    fn has_voice_action(&self) -> bool {
+        !self.no_voice
+            && self
+                .cut
+                .actors
+                .iter()
+                .flat_map(|a| &a.actions)
+                .any(|x| x.kind_type == SPEAK_LINE && x.text != u32::MAX && !x.vo_bank.is_empty())
+    }
+
     /// The line whose subtitle shows: the one spoken last, unless its voice is over (0x006920B0 clears the text then).
     fn subtitle_shown(&self) -> Option<u32> {
         self.subtitle.filter(|s| self.voice_ended != Some(*s))
@@ -578,6 +592,7 @@ impl Playing {
             started: Default::default(),
             movie_requests: Vec::new(),
             voice_requests: Vec::new(),
+            no_voice: false,
             voiced: None,
             voice_heard: false,
             voice_ended: None,
@@ -620,7 +635,7 @@ impl Playing {
         for (a, actor) in self.cut.actors.iter().enumerate() {
             for (n, x) in actor.actions.iter().enumerate() {
                 let kinds: &[u8] = if line {
-                    &[SOUND]
+                    &[SPEAK_LINE, SOUND]
                 } else {
                     &[PLAY_MOVIE, SPEAK_LINE, SOUND]
                 };
@@ -1464,7 +1479,8 @@ pub fn let_go_line(mut commands: Commands, mut cutscenes: ResMut<Cutscenes>, mut
 fn follow_dialogue(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
-    dialogue: Res<crate::conversation::dialogue::Dialogue>,
+    time: Res<Time>,
+    mut dialogue: ResMut<crate::conversation::dialogue::Dialogue>,
     mut world: ResMut<ScriptWorld>,
     mut cutscenes: ResMut<Cutscenes>,
     shown: Res<crate::world::level::AreaToShow>,
@@ -1520,6 +1536,10 @@ fn follow_dialogue(
                 );
                 let mut playing = Playing::new(name, cut, stage, key);
                 playing.at_speaker = line.stage_at_speaker;
+                playing.no_voice = line.no_vo_in_game;
+                if !playing.has_voice_action() {
+                    dialogue.cut_is_silent(&file, at, time.elapsed_secs());
+                }
                 playing.extras = if line.cutscene_in_line {
                     install
                         .0
@@ -1823,6 +1843,7 @@ fn advance(
     mut speak: MessageWriter<crate::audio::Speak>,
     mut sounds: MessageWriter<CutsceneSound>,
     speaking: Query<&crate::audio::Speaking>,
+    mut dialogue: ResMut<crate::conversation::dialogue::Dialogue>,
 ) {
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
@@ -1843,11 +1864,36 @@ fn advance(
     }
     let female = crate::conversation::dialogue::hero_female(&world);
     for (bank, text, speaker) in playing.voice_requests.drain(..) {
+        // A line cut's voice: in the conversation's slot, heard the start-up delay after its action, and ending the line's
+        // voice then (LineFinished = the action's start + the delay + the voice's length, the probe of #361).
+        if let Some(key) = playing.line.clone() {
+            if playing.no_voice {
+                continue;
+            }
+            let now = time.elapsed_secs();
+            let Some(clip) = voices.voice(&bank, text, female) else {
+                dialogue.cut_is_silent(&key.0, key.1, now);
+                continue;
+            };
+            info!(
+                "line cut {}: voice {} ({:.2} s) at {:.2} s",
+                playing.name, clip.name, clip.seconds, playing.t
+            );
+            dialogue.cut_voice_until(&key.0, key.1, now + crate::audio::VOICE_START_UP + clip.seconds);
+            speak.write(crate::audio::Speak {
+                after: crate::audio::VOICE_START_UP,
+                slot: crate::audio::VoiceSlot::Conversation,
+                clip,
+                speaker,
+            });
+            continue;
+        }
         if let Some(clip) = voices.voice(&bank, text, female) {
             info!("cutscene {}: voice {} at {:.2} s", playing.name, clip.name, playing.t);
             playing.voiced = Some(text);
             playing.voice_heard = false;
             speak.write(crate::audio::Speak {
+                after: 0.0,
                 slot: crate::audio::VoiceSlot::Cutscene,
                 clip,
                 speaker,

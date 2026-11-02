@@ -291,6 +291,24 @@ impl Dialogue {
         })
     }
 
+    /// A line cut's voice started, for the line `file` `line`: it ends then. The movie's OnNPCLineFinished comes at that end
+    /// (ActionSpeakLine's update, 0x007CFC69), and where the replies have not come by then (the line's timer, RunTime - 0.3 s,
+    /// ShowResponses 0x00690B70) the movie never shows the line (Conversation.as, OnNPCLineFinished, HasResponses).
+    pub fn cut_voice_until(&mut self, file: &str, line: u32, until: f32) {
+        if let Some(p) = self.0.as_mut().filter(|p| p.file == file && p.line == line) {
+            p.voice_until = Some(until);
+        }
+    }
+
+    /// A line cut with no voice of its own, its speak-line actions being all the voice it has (DAOLib dev/PLOTS.md, "the
+    /// line's own voice isn't played"): the line is not voiced after all, and what waits on its voice goes on.
+    pub fn cut_is_silent(&mut self, file: &str, line: u32, now: f32) {
+        if let Some(p) = self.0.as_mut().filter(|p| p.file == file && p.line == line && p.spoken) {
+            p.spoken = false;
+            p.voice_until = Some(now);
+        }
+    }
+
     /// The NPC line shown: the conversation's file, the line's index, the line, and the owner.
     pub fn current_line(&self) -> Option<(String, u32, ConversationLine, u32)> {
         let playing = self.0.as_ref()?;
@@ -325,7 +343,7 @@ impl Dialogue {
                 .map(|l| talks.reply(l, continue_text))
                 .collect(),
             ready: offered,
-            has_voice: playing.voice_until.is_some(),
+            has_voice: playing.spoken,
             voice_over: playing.voice_until.is_some_and(|t| now >= t),
             picture: if playing.slideshow {
                 self.picture()
@@ -423,9 +441,12 @@ struct Playing {
     replies: Vec<u32>,
     /// The lines spoken that show once in a conversation (Visibility 1).
     once: HashSet<u32>,
-    /// The line whose voice was asked for, and when that voice ends (none without one).
+    /// The line whose voice was asked for, and when that voice ends (none without one, or a line cut's until its speak-line
+    /// action has started).
     voiced: Option<u32>,
     voice_until: Option<f32>,
+    /// The line has a voice (the movie's `Conversation.HasVO`), a line cut's before its action has started too.
+    spoken: bool,
     /// When the line's replies are offered: its timer, the voice's length less 0.3 s, run out (at
     /// once with no voice), or the line skipped (lib-agent-2's reading of ShowLine 0x0068E250).
     offer_at: f32,
@@ -1138,6 +1159,7 @@ fn start(
                 offered: false,
                 deaf_until: 0.0,
                 voice_until: None,
+                spoken: false,
                 slideshow: s.forced,
                 slides: if s.forced { slides(&install.0, file) } else { Vec::new() },
                 end: end_of,
@@ -1358,6 +1380,7 @@ fn begin_bark(
     ));
     if let Some(clip) = voice {
         out.speak.write(Speak {
+            after: 0.0,
             slot: VoiceSlot::Bark(bark.id()),
             clip,
             speaker: Some(speaker),
@@ -1671,14 +1694,23 @@ fn voice_line(
     let voice =
         line(&playing.conversation, playing.line).and_then(|l| voice_of(&voices, &world, &playing.conversation, l));
     let now = time.elapsed_secs();
-    playing.voice_until = voice.as_ref().map(|v| now + v.seconds);
+    // A line's cut has the voice, from its speak-line action (cutscene.rs `advance`), and the line's own isn't played; a Skip
+    // line's cut never plays (DAOLib dev/PLOTS.md, "A line's cut"). Until then the last line's stops.
+    let by_cut = line(&playing.conversation, playing.line).is_some_and(|l| l.cutscene && !l.skip);
+    playing.spoken = voice.is_some();
+    playing.voice_until = if by_cut {
+        None
+    } else {
+        voice.as_ref().map(|v| now + v.seconds)
+    };
     // The line's timer: the voice's length less 0.3 s, none without a voice.
     playing.offer_at = voice.as_ref().map_or(now, |v| now + (v.seconds - 0.3).max(0.0));
     playing.offered = voice.is_none();
-    match voice {
+    match voice.filter(|_| !by_cut) {
         Some(clip) => {
             info!("voice {} ({:.1} s)", clip.name, clip.seconds);
             speak.write(Speak {
+                after: 0.0,
                 slot: VoiceSlot::Conversation,
                 clip,
                 speaker: line(&playing.conversation, playing.line).map(|l| speaker_of(&world, playing.owner, l)),
@@ -1831,6 +1863,7 @@ fn bark_on(
                 bark.voiced = voice.is_some();
                 if let Some(clip) = voice {
                     speak.write(Speak {
+                        after: 0.0,
                         slot: VoiceSlot::Bark(entity),
                         clip,
                         speaker: Some(bark.speaker),
@@ -2198,6 +2231,7 @@ mod tests {
             once: HashSet::new(),
             voiced: None,
             voice_until: None,
+            spoken: false,
             offer_at: 0.0,
             offered: false,
             deaf_until: 0.0,

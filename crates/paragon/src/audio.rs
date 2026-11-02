@@ -272,6 +272,13 @@ pub enum VoiceSlot {
     Bark(Entity),
 }
 
+/// How long after a line cut's speak-line action starts its voice is heard. INFERRED (#169), a measured constant with no
+/// rule found behind it, probably FMOD opening the voice's stream: the start of ActionSpeakLine's update (0x007CF840) to
+/// SoundEventInstance::IsPlaying(1) (0x005B6560) going true was 288 to 322 ms, median 291, over 17 lines of Wynne's
+/// conversation in the running game (Lyna/Slot_10, the line probe on DAOLib 73729eb; #361). The voice then sounds its whole
+/// length, and LineFinished (0x0068CC60, from 0x007CFC69) comes within a frame or two of its end.
+pub const VOICE_START_UP: f32 = 0.291;
+
 /// Plays a voice in its slot, the slot's voice before it stopped.
 #[derive(Message, Clone, Debug)]
 pub struct Speak {
@@ -279,6 +286,9 @@ pub struct Speak {
     pub clip: VoiceClip,
     /// The script object that speaks it, whose face moves with it (face.rs), where it has one.
     pub speaker: Option<u32>,
+    /// Seconds until it is heard: the slot's voice stops and the face begins now, the sound after this. `VOICE_START_UP`
+    /// for a line cut's, 0 for the others.
+    pub after: f32,
 }
 
 /// Stops the voice of a slot.
@@ -312,6 +322,8 @@ fn speak(
     mut encoded: ResMut<Assets<AudioSource>>,
     mut pcm: ResMut<Assets<Pcm>>,
     volumes: Option<Res<crate::audio::mixer::Volumes>>,
+    time: Res<Time>,
+    mut waiting: Local<Vec<(f32, Speak)>>,
 ) {
     let _phase = daolib_sys::profile::phase("sys audio::speak");
     let dialog = volumes.map_or(1.0, |v| v.dialog);
@@ -327,9 +339,21 @@ fn speak(
     };
     for Hush(slot) in hushes.read() {
         stop(*slot, &mut voices, &mut commands);
+        waiting.retain(|(_, w)| w.slot != *slot);
     }
+    let now = time.elapsed_secs();
+    let mut due = Vec::new();
     for s in speaks.read() {
         stop(s.slot, &mut voices, &mut commands);
+        waiting.retain(|(_, w)| w.slot != s.slot);
+        if s.after > 0.0 {
+            waiting.push((now + s.after, s.clone()));
+        } else {
+            due.push(s.clone());
+        }
+    }
+    let heard = take_due(&mut waiting, now);
+    for s in due.iter().chain(&heard) {
         debug!("voice {} ({:.2} s)", s.clip.name, s.clip.seconds);
         let mut entity = commands.spawn((
             Speaking(s.slot),
@@ -350,6 +374,19 @@ fn speak(
     }
 }
 
+/// The waiting voices whose time has come, taken from the list.
+fn take_due(waiting: &mut Vec<(f32, Speak)>, now: f32) -> Vec<Speak> {
+    let mut due = Vec::new();
+    waiting.retain(|(at, s)| {
+        let ready = *at <= now;
+        if ready {
+            due.push(s.clone());
+        }
+        !ready
+    });
+    due
+}
+
 /// A bark's voice outlives no bark: stopped once its entity is gone.
 fn hush_orphans(mut commands: Commands, playing: Query<(Entity, &Speaking)>, alive: Query<()>) {
     let _phase = daolib_sys::profile::phase("sys audio::hush_orphans");
@@ -365,6 +402,26 @@ fn hush_orphans(mut commands: Commands, playing: Query<(Entity, &Speaking)>, ali
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A voice waiting for its start-up delay is heard when its time comes, and not before; the others go on waiting.
+    #[test]
+    fn a_waiting_voice_comes_at_its_time() {
+        let speak = |name: &str| Speak {
+            slot: VoiceSlot::Conversation,
+            clip: VoiceClip {
+                name: name.into(),
+                seconds: 1.0,
+                sound: Sound::Encoded(Arc::from(Vec::new())),
+            },
+            speaker: None,
+            after: VOICE_START_UP,
+        };
+        let mut waiting = vec![(1.0, speak("a")), (2.0, speak("b"))];
+        assert!(take_due(&mut waiting, 0.9).is_empty());
+        let due = take_due(&mut waiting, 1.0);
+        assert_eq!(due.iter().map(|s| s.clip.name.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(waiting.len(), 1);
+    }
 
     #[test]
     fn a_bark_lasts_its_voice_but_two_seconds_at_least_and_seven_without() {
