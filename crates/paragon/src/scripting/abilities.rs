@@ -23,7 +23,10 @@ use super::attack::{
 };
 use super::install_data::InstallData;
 use super::performer::effects::ability_impacts_of;
-use super::performer::{BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TABLE_APPEARANCE_ROWS, TRANSITION_BLEND, runs};
+use super::performer::{
+    BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TABLE_APPEARANCE_ROWS, TRANSITION_BLEND, overlay_stance,
+    play_stance, runs,
+};
 use super::route::{PathAnswer, request_path};
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use bevy::prelude::*;
@@ -158,6 +161,11 @@ pub struct Casting {
     loops: i32,
     loop_anim: Option<i32>,
     flight: Option<paragon_script::Flight>,
+    /// The stance the use asks ([`paragon_script::ability_stance`]), and whether its approach has yet had to move, the
+    /// first run that must walk being the one that draws or sheathes over the legs (`CSSubActionHandler::ApproachRanged`
+    /// 0x007AA200, past its within-band return).
+    stance: Option<bool>,
+    walked_off: bool,
     started: f32,
     /// The approach's timeout, the command's float 5 ([`approach_timeout`]).
     timeout: Option<f32>,
@@ -247,6 +255,11 @@ enum CastPhase {
     Conjure {
         until: f32,
         loop_from: Option<(f32, i32)>,
+    },
+    /// The use's own draw or sheathe before its cast clip (`CSSubActionHandler::UseAbility` 0x007A7440 puts sub-action 48 at
+    /// the front of the list and 37 at the back: `CCObject::LinkSubAction` 0x0073CF20), until when.
+    Stance {
+        until: f32,
     },
     /// The cast: when it strikes (or launches), and when it ends.
     Cast {
@@ -376,6 +389,46 @@ impl Caster<'_> {
     }
 
     /// `play` at another blend: a TransitionTo's (`TRANSITION_BLEND`).
+    fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) {
+        match (self.performer.as_deref_mut(), self.player.as_deref_mut()) {
+            (Some(performer), Some(player)) => overlay_stance(world, performer, player, object, drawn, now),
+            _ => {
+                if let Some(o) = world.get_mut(object) {
+                    o.state.insert("weapons_unsheathed", i32::from(drawn));
+                }
+            }
+        }
+    }
+
+    /// `0x007A4F90` with its overlay clear, as the use's sub-action 8 calls it: weapons not as asked get sub-action 48, whose
+    /// clip's length is answered; weapons as asked only have the combat trees set to match. Inferred: the check of the
+    /// creature's +0x588 record before those trees change (unread) is taken as passing.
+    fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool, now: f32) -> Option<f32> {
+        let (was, fighting) = world.get(object).map_or((drawn, false), |o| {
+            (
+                o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0,
+                o.state.get("combat_state").copied().unwrap_or(0) != 0,
+            )
+        });
+        if was == drawn {
+            if let Some(performer) = self.performer.as_deref_mut() {
+                performer.stance_wanted = drawn;
+            }
+            return None;
+        }
+        if let (Some(performer), Some(player), Some(transitions)) = (
+            self.performer.as_deref_mut(),
+            self.player.as_deref_mut(),
+            self.transitions.as_deref_mut(),
+        ) {
+            return play_stance(world, performer, player, transitions, object, drawn, fighting, now);
+        }
+        if let Some(o) = world.get_mut(object) {
+            o.state.insert("weapons_unsheathed", i32::from(drawn));
+        }
+        None
+    }
+
     fn play_with(&mut self, node: AnimationNodeIndex, repeat: bool, blend: Duration) {
         if let (Some(player), Some(transitions)) = (self.player.as_deref_mut(), self.transitions.as_deref_mut()) {
             let active = transitions.play(player, node, blend);
@@ -446,11 +499,9 @@ impl Abilities<'_> {
             let (mut row, item) = paragon_script::can_use_item(f, object, ability, &tag, given)?;
             // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).
             row.projectile = paragon_script::ability_projectile(f, object, &row);
-            // The engine's target test (0x00742E00) for a target given: a neutral one is no hostile ability's, and the
-            // command ends at once with no mana spent. A command with no target is left to ability_core, as before.
-            if target != paragon_script::OBJECT_INVALID
-                && !paragon_script::target_valid(f.world, object, target, row.target_type)
-            {
+            // The engine's target test (0x00742E00), for every use (0x00744191-0x007441D4): a neutral target is no hostile
+            // ability's, and no target only a ground ability's; the command ends at once with no mana spent.
+            if !paragon_script::target_valid(f.world, object, target, row.target_type) {
                 return Err(-1);
             }
             let reach = if target == object {
@@ -464,16 +515,17 @@ impl Abilities<'_> {
             } else {
                 Some(f.data.and_then(|d| row.reach(d)).unwrap_or(paragon_script::MAX_RANGE))
             };
-            let (loops, loop_anim, flight) = f.data.map_or((0, None, None), |d| {
+            let (loops, loop_anim, flight, stance) = f.data.map_or((0, None, None, None), |d| {
                 (
                     row.conjure_loops(d),
                     row.conjure_loop_anim(d),
                     paragon_script::Flight::read(d, row.projectile),
+                    paragon_script::ability_stance(f.world, d, object, ability),
                 )
             });
-            Ok((row, item, reach, loops, loop_anim, flight))
+            Ok((row, item, reach, loops, loop_anim, flight, stance))
         });
-        let (row, item, reach, loops, loop_anim, flight) = match checked {
+        let (row, item, reach, loops, loop_anim, flight, stance) = match checked {
             Ok(c) => c,
             Err(status) => {
                 self.world.0.complete(object, status);
@@ -507,6 +559,8 @@ impl Abilities<'_> {
             loops,
             loop_anim,
             flight,
+            stance,
+            walked_off: false,
             started: now,
             timeout: approach_timeout(command),
             goal: None,
@@ -663,6 +717,12 @@ impl Abilities<'_> {
                 }
                 (Some(state), launched)
             }
+            CastPhase::Stance { until } => {
+                if now < until {
+                    return (Some(state), None);
+                }
+                self.cast_clip(object, state, body, 0.0)
+            }
             CastPhase::Conjure { until, loop_from } => {
                 if let Some((from, row)) = loop_from
                     && now >= from
@@ -770,6 +830,12 @@ impl Abilities<'_> {
             (true, there.truncate())
         };
         if !arrived {
+            if !state.walked_off {
+                state.walked_off = true;
+                if let Some(drawn) = state.stance {
+                    body.overlay_stance(&mut self.world.0, object, drawn, now);
+                }
+            }
             if state.timeout.is_some_and(|t| now - state.started > t) {
                 self.end(object, &state, TIMEOUT, body);
                 return (None, None);
@@ -874,6 +940,13 @@ impl Abilities<'_> {
             let temporary = paragon_script::DURATION_TEMPORARY;
             self.with(|f| paragon_script::apply_visual_effect(f, object, row, temporary, seconds, ability));
         }
+        // The conjure's own draw or sheathe, over its clip, also with no clip for a conjure time of 0; a use with no
+        // ConjureAnim has no conjure (0x007A66A0).
+        if state.row.conjure_anim > 0
+            && let Some(drawn) = state.stance
+        {
+            body.overlay_stance(&mut self.world.0, object, drawn, now);
+        }
         if seconds > 0.0 {
             if let Some((node, _)) = start {
                 body.play(node, false);
@@ -928,6 +1001,32 @@ impl Abilities<'_> {
         self.say(format!(
             "{now:.2} s: object {object}: ABILITY_CAST_START {ability} on ability_core (mana {mana:?} -> {after:?})"
         ));
+        // After CAST_START, the use's own stance (0x007A763B): its clip goes before the cast clip, sub-action 37; with no
+        // cast clip the impact does not wait for it (0x007A7440 queues it there and then), the command does.
+        let stance = state
+            .stance
+            .and_then(|drawn| body.full_stance(&mut self.world.0, object, drawn, now));
+        if let Some(seconds) = stance {
+            if state.row.cast_anim > 0 {
+                state.phase = CastPhase::Stance { until: now + seconds };
+                return (Some(state), None);
+            }
+            return self.cast_clip(object, state, body, seconds);
+        }
+        self.cast_clip(object, state, body, 0.0)
+    }
+
+    /// The use past CAST_START and its stance: the cast clip played (or none, the impact at once), the command lasting at
+    /// least `hold`, a stance clip's time.
+    fn cast_clip(
+        &mut self,
+        object: u32,
+        mut state: Casting,
+        body: &mut Caster<'_>,
+        hold: f32,
+    ) -> (Option<Casting>, Option<Projectile>) {
+        let now = self.now;
+        let ability = state.ability;
         if state.row.flags & 1 != 0
             && let Some((aim, aim_length)) = body.clip(AIM)
         {
@@ -1011,7 +1110,7 @@ impl Abilities<'_> {
         };
         state.phase = CastPhase::Cast {
             impacts,
-            until: now + command,
+            until: now + command.max(hold),
             then,
         };
         // With no cast clip, the impact and the last sub-action's answer come in this same frame, the end at the next step.
@@ -1570,6 +1669,8 @@ mod cast_end_tests {
             loops: 0,
             loop_anim: None,
             flight: None,
+            stance: None,
+            walked_off: false,
             started: 0.0,
             timeout: None,
             goal: None,

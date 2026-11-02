@@ -552,6 +552,7 @@ pub const TARGET_SELF: i32 = 0x01;
 pub const TARGET_FRIENDLY: i32 = 0x02;
 pub const TARGET_HOSTILE: i32 = 0x04;
 pub const TARGET_PLACEABLE: i32 = 0x08;
+pub const TARGET_AREA_OF_EFFECT: i32 = 0x10;
 pub const TARGET_GROUND: i32 = 0x20;
 pub const TARGET_BODY: i32 = 0x40;
 /// Set on an ability that may be used by one follower on another that is hostile to it (an enemy follower).
@@ -588,7 +589,31 @@ pub fn target_valid(world: &World, caster: u32, target: u32, target_type: i32) -
             target_type & TARGET_HOSTILE != 0
         }
         ObjectType::Placeable => target_type & TARGET_PLACEABLE != 0,
+        ObjectType::AreaOfEffect => target_type & TARGET_AREA_OF_EFFECT != 0,
         _ => true,
+    }
+}
+
+/// bitm_base's `Type` of a mage's staff.
+const STAFF: i32 = 5;
+
+/// The stance a use of `ability` asks of `caster`: `Some(true)` draws, `Some(false)` sheathes, `None` leaves the weapons
+/// as they are (`0x00742F20`, the value `Commands::UseAbilityStart` 0x00743F50 gives its approach as int 2 and its
+/// sub-action 50 as int 6). A staff in the main hand draws for a spell and asks nothing of any other ability, whatever
+/// its row says; any other hand, or none, takes abi_base's `AutoDraw` (1 draws, 2 sheathes: `0x007A4F90`, where anything
+/// but 2 draws).
+pub fn ability_stance(world: &World, data: &dyn Data, caster: u32, ability: i32) -> Option<bool> {
+    let int = |column: &str| data.m2da_int(TABLE_ABILITIES, column, ability, "").unwrap_or(0);
+    let (main, _, _) = crate::items::hand_types(world, Some(data), caster);
+    let mode = if main == STAFF {
+        i32::from(int("AbilityType") == crate::combat::abilities::SPELL)
+    } else {
+        int("AutoDraw")
+    };
+    match mode {
+        0 => None,
+        2 => Some(false),
+        _ => Some(true),
     }
 }
 
@@ -1532,6 +1557,64 @@ mod target_tests {
         assert!(target_valid(&world, hero, corpse, TARGET_BODY));
         assert!(target_valid(&world, hero, plc, TARGET_PLACEABLE));
         assert!(!target_valid(&world, hero, plc, TARGET_HOSTILE));
+        let aoe = world.add(ObjectType::AreaOfEffect, "a", "a", world.module(), [0.0; 3]);
+        assert!(target_valid(&world, hero, aoe, TARGET_AREA_OF_EFFECT));
+        assert!(!target_valid(&world, hero, aoe, TARGET_HOSTILE));
+    }
+
+    /// Fireball's row (a spell, AutoDraw 2), Critical Strike's (a talent, AutoDraw 1) and a talent asking nothing; base item
+    /// 16 is a staff (bitm_base `Type` 5), 2 a sword.
+    struct StanceRows;
+
+    impl Data for StanceRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_ABILITIES, "AbilityType", 10_003) => Some(crate::combat::abilities::SPELL),
+                (TABLE_ABILITIES, "AutoDraw", 10_003) => Some(2),
+                (TABLE_ABILITIES, "AbilityType", 3) => Some(crate::combat::abilities::TALENT),
+                (TABLE_ABILITIES, "AutoDraw", 3) => Some(1),
+                (TABLE_ABILITIES, "AbilityType", 5) => Some(crate::combat::abilities::TALENT),
+                (TABLE_ABILITIES, "AutoDraw", 5) => Some(0),
+                (6, "Type", 16) => Some(5),
+                (6, "Type", 2) => Some(2),
+                _ => None,
+            }
+        }
+
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_staff_draws_for_a_spell_alone_and_any_other_hand_goes_by_the_row() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        let stance = |w: &World, ability| ability_stance(w, &StanceRows, hero, ability);
+        // Empty hands, and a sword: the row's AutoDraw.
+        assert_eq!(stance(&world, 10_003), Some(false));
+        assert_eq!(stance(&world, 3), Some(true));
+        assert_eq!(stance(&world, 5), None);
+        let hold = |w: &mut World, base| {
+            let item = w.add(ObjectType::Item, "w", "w", OBJECT_INVALID, [0.0; 3]);
+            w.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+                base_item: base,
+                stack: 1,
+                ..Default::default()
+            }));
+            w.get_mut(hero).unwrap().equipped.insert(crate::items::SLOT_MAIN, item);
+        };
+        hold(&mut world, 2);
+        assert_eq!(stance(&world, 10_003), Some(false));
+        assert_eq!(stance(&world, 3), Some(true));
+        // A staff: Fireball draws, though its row sheathes; a talent asks nothing, though its row draws.
+        hold(&mut world, 16);
+        assert_eq!(stance(&world, 10_003), Some(true));
+        assert_eq!(stance(&world, 3), None);
     }
 }
 

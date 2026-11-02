@@ -222,6 +222,25 @@ pub(super) fn sheathing(
         world.complete(object, SUCCESSFUL);
         return;
     }
+    match play_stance(world, performer, player, transitions, object, drawn, fighting, now) {
+        Some(seconds) => performer.until = Some(now + seconds),
+        None => world.complete(object, SUCCESSFUL),
+    }
+}
+
+/// Sub-action 48's change of stance (0x007A26E0): the drawn state set, and the draw or sheathing clip of its weapon style
+/// begun, its length answered; none for a creature with no such clip.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn play_stance(
+    world: &mut paragon_script::World,
+    performer: &mut Performer,
+    player: &mut AnimationPlayer,
+    transitions: &mut AnimationTransitions,
+    object: u32,
+    drawn: bool,
+    fighting: bool,
+    now: f32,
+) -> Option<f32> {
     if let Some(o) = world.get_mut(object) {
         o.state.insert("weapons_unsheathed", i32::from(drawn));
     }
@@ -236,15 +255,49 @@ pub(super) fn sheathing(
     if matches!(row, 100 | 101) || !performer.clips.contains_key(&row) {
         performer.stance_wanted = drawn;
     }
-    match performer.clips.get(&row).copied() {
-        Some((node, seconds)) => {
-            transitions.play(player, node, BLEND);
-            performer.drawing = Some((now, row, 0));
-            // The weapons follow the clip's events, not `stance`'s.
-            performer.drawn = drawn;
-            performer.until = Some(now + seconds);
+    let (node, seconds) = performer.clips.get(&row).copied()?;
+    transitions.play(player, node, BLEND);
+    performer.drawing = Some((now, row, 0));
+    // The weapons follow the clip's events, not `stance`'s.
+    performer.drawn = drawn;
+    Some(seconds)
+}
+
+/// A draw or sheathe over the legs (`0x007A4F90` with its overlay set; `CCCreature::SetCombatState`'s enter and leave on
+/// the move, 0x006ABA40 and 0x006ABBF0): row 108 or 109 on the upper body at a 3.0 blend, no command, the weapons moving
+/// at its events; with no such clip the combat trees change at once. A draw takes the combat trees at once either way.
+pub(super) fn overlay_stance(
+    world: &mut paragon_script::World,
+    performer: &mut Performer,
+    player: &mut AnimationPlayer,
+    object: u32,
+    drawn: bool,
+    now: f32,
+) {
+    let Some(o) = world.get_mut(object) else {
+        return;
+    };
+    let was = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
+    o.state.insert("weapons_unsheathed", i32::from(drawn));
+    let row = if drawn { 108 } else { 109 };
+    // The draw (108) only while the sheathe (109) is at weight 0 and the other way about (lib-agent-2, layer2; rows 100 and 101 are
+    // not played here).
+    let opposite = if drawn { 109 } else { 108 };
+    let blocked = performer.upper.is_some() && performer.drawing.is_some_and(|d| d.1 == opposite);
+    if was != drawn
+        && !blocked
+        && let Some((node, seconds)) = performer.clips.get(&row).copied()
+    {
+        player.play(node).set_weight(0.0);
+        performer.upper = Some((node, now, seconds));
+        performer.drawing = Some((now, row, 0));
+        performer.drawn = drawn;
+        if drawn {
+            performer.stance_wanted = true;
         }
-        None => world.complete(object, SUCCESSFUL),
+    } else {
+        // No overlay clip, or the weapons already as asked: nothing to wait for.
+        performer.stance_wanted = drawn;
     }
 }
 

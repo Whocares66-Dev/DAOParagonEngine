@@ -5,7 +5,7 @@
 use super::attack::{AttackState, Attacking, Body, TIMEOUT, approach_timeout, fighting};
 use super::install_data::InstallData;
 use super::performer::effects::executing_effect;
-use super::performer::{BLEND, MOVE_BLEND, Performer, run_flag, runs, sheathing, step_animation};
+use super::performer::{BLEND, MOVE_BLEND, Performer, overlay_stance, run_flag, runs, sheathing, step_animation};
 use super::route::{Searching, Then, mover_of, step_search};
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use bevy::prelude::*;
@@ -96,30 +96,7 @@ pub(super) fn stance(
             // clips: a standing sheathe's row 101 (`sheathing`) and a moving one's 109 at its end (`move_weapons`)
             // call 0x006A7F30(0), not this leave.
             if moving {
-                // On the move the upper body draws or sheathes over the legs (0x006ABA40, 0x006ABBF0: row 108 or 109
-                // at a 3.0 blend, no command), the weapons moving at its events; with no such clip at once.
-                let was = unsheathed;
-                let row = if fighting { 108 } else { 109 };
-                let clip = performer.clips.get(&row).copied();
-                if let Some(o) = world.0.get_mut(object.0) {
-                    o.state.insert("weapons_unsheathed", i32::from(fighting));
-                }
-                // The draw (108) only while the sheathe (109) is at weight 0 and the other way about (lib-agent-2, layer2; rows 100 and 101 are
-                // not played here).
-                let opposite = if row == 108 { 109 } else { 108 };
-                let blocked = performer.upper.is_some() && performer.drawing.is_some_and(|d| d.1 == opposite);
-                if was != fighting
-                    && !blocked
-                    && let Some((node, seconds)) = clip
-                {
-                    player.play(node).set_weight(0.0);
-                    performer.upper = Some((node, now, seconds));
-                    performer.drawing = Some((now, row, 0));
-                    performer.drawn = fighting;
-                } else if !fighting {
-                    // No overlay clip: nothing to wait for.
-                    performer.stance_wanted = false;
-                }
+                overlay_stance(&mut world.0, &mut performer, &mut player, object.0, fighting, now);
             } else if free || !fighting {
                 // The command's delay: a draw's 0 to 99 ms, a sheathing's 1000 to 2999 ms (0x006ABA40,
                 // 0x006ABBF0).
