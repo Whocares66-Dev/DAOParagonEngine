@@ -508,8 +508,17 @@ pub(crate) fn run_scripts(
             f.spawn_dead(object)
         });
     }
+    let mut scripts = InstallScripts {
+        install: &install.0,
+        cache: &mut cache.0,
+    };
+    let data = InstallData::new(&install.0, talks.as_deref());
+    let done = paragon_script::dispatch(&mut world.0, &mut scripts, Some(&data));
+    // The events are drained first, then the creatures are updated (World_Update 0x0064B010: `AIMaster::Update`, the creature tree, then each
+    // active object's update, perception among them), so a creature made last frame has had its spawn event (the autoscale
+    // script: its Level) before its first perception, and what perception raises is delivered by the next frame's drain.
     // Perception, each frame while exploring or fighting, over the places places_to_world mirrored
-    // last frame: what each creature perceives, APPEAR and DISAPPEAR queued for this dispatch.
+    // last frame: what each creature perceives, APPEAR and DISAPPEAR queued for the next frame's dispatch.
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision (ground.rs),
     // asked only of a hostile newcomer, after the room test (the perceiver's room sees the newcomer's, ground.rs
     // `views`, asked of every newcomer); both clear where the level has no collision. A fight can start
@@ -539,12 +548,6 @@ pub(crate) fn run_scripts(
             None => paragon_script::perceive(&mut world.0, &|_, _, _| true),
         }
     }
-    let mut scripts = InstallScripts {
-        install: &install.0,
-        cache: &mut cache.0,
-    };
-    let data = InstallData::new(&install.0, talks.as_deref());
-    let done = paragon_script::dispatch(&mut world.0, &mut scripts, Some(&data));
     for line in done.log {
         info!("script: {line}");
     }
