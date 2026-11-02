@@ -305,6 +305,7 @@ struct dl_character
     std::vector<std::string> body;
     std::vector<std::int32_t> slots;
     std::vector<std::string> weapons, sheathed, drawn;
+    std::vector<std::int32_t> weaponHeraldry;
 };
 
 struct dl_bytes
@@ -3416,6 +3417,7 @@ extern "C"
                 case DL_UTI_HERALDRY: return put(i->Heraldry());
                 case DL_UTI_ABILITY_ID: return put(i->AbilityID());
                 case DL_UTI_CRAFTING_RECIPE_ID: return put(i->CraftingRecipeID());
+                case DL_UTI_MODEL_VARIATION: return put(i->ModelVariation());
                 default: break;
                 }
             }
@@ -4945,16 +4947,105 @@ extern "C"
         return image.width;
     }
 
-    // A template's models resolved: its items read from the install, the merged tables.
-    static dl_character *ResolvedOf(const dl_index *index, const core::character::Template &creature)
+    // A template's models resolved: its items read from the install, the merged tables. With `looks`, one for each of
+    // the creature's equipment, each item's template is the look's `template` and the look's fields go over it: core
+    // asks for an item by its equipment entry's name, which is then its place in `looks`, as two entries may share a
+    // template and differ (a material scaled, CAppearance::SetSlotFromItem 0x00748DA0 takes the item object's).
+    struct ItemLook
     {
-        const core::character::ItemOfName itemOf = [&](std::string_view item) -> std::optional<core::character::Item> {
-            const auto *copies = index->index->Find(std::string(item) + ".uti");
+        std::string item;
+        dl_item_look look;
+    };
+    static dl_character *ResolvedOf(const dl_index *index, const core::character::Template &given,
+                                    const std::vector<ItemLook> *looks = nullptr)
+    {
+        // The name core is given for ammunition made below, which has no template.
+        static const std::string kMadeAmmo = "made ammunition";
+        core::character::Template creature = given;
+        std::optional<core::character::Item> madeAmmo;
+        const auto fileOf = [&](const std::string &item) -> std::optional<core::gff3::File> {
+            const auto *copies = index->index->Find(item + ".uti");
             const auto read = copies && !copies->empty() ? index->index->Read(copies->front()) : std::nullopt;
-            if (!read)
+            return read ? core::gff3::File::Parse(*read) : std::nullopt;
+        };
+        const auto lookOf = [&](std::string_view item) -> const ItemLook * {
+            if (!looks || item == kMadeAmmo)
+                return nullptr;
+            const auto at = static_cast<std::size_t>(std::stoul(std::string(item)));
+            return at < looks->size() ? &(*looks)[at] : nullptr;
+        };
+        const core::character::ItemOfName itemOf = [&](std::string_view item) -> std::optional<core::character::Item> {
+            if (item == kMadeAmmo)
+                return madeAmmo;
+            const ItemLook *look = lookOf(item);
+            if (!look)
+            {
+                const auto uti = fileOf(std::string(item));
+                return uti ? core::character::ItemOf(*uti) : std::nullopt;
+            }
+            const auto uti = fileOf(look->item);
+            auto made = uti ? core::character::ItemOf(*uti) : std::nullopt;
+            // Made ammunition is an item of a base item alone (CCItem::CCItem in MakeAmmunition 0x006A0750).
+            if (!made && look->item.empty() && look->look.base_item > 0)
+                made = core::character::Item{};
+            if (!made)
                 return std::nullopt;
-            const auto uti = core::gff3::File::Parse(*read);
-            return uti ? core::character::ItemOf(*uti) : std::nullopt;
+            if (look->look.base_item > 0)
+                made->baseItem = look->look.base_item;
+            if (look->look.variation >= 0)
+                made->variation = look->look.variation;
+            if (look->look.material > 0)
+                made->material = look->look.material;
+            return made;
+        };
+        // A launcher in hand with nothing in RANGEDAMMO has ammunition made (Equipment::OnItemAdded 0x00797D10): of its
+        // bitm_base Ammo base item, and its variation row's DefaultAmmoVariation, 1 where it has none (MakeAmmunition
+        // 0x006A0750): the quiver on an archer's back. A world's item list has its own (paragon_script's default_ammo).
+        const auto numberOf = [&](std::int32_t table, std::int32_t row, const char *column) -> std::optional<std::int32_t> {
+            double number = 0;
+            char text[8];
+            return dl_worksheet_cell(index, table, row, column, &number, text, sizeof text) == 1
+                       ? std::optional<std::int32_t>(static_cast<std::int32_t>(number))
+                       : std::nullopt;
+        };
+        const auto inSlot = [&](std::int32_t slot) {
+            return std::ranges::find_if(creature.equipment,
+                                        [&](const auto &equipped) { return equipped.inventorySlot == slot; });
+        };
+        if (const auto main = inSlot(core::character::kInventoryMain);
+            main != creature.equipment.end() && inSlot(core::character::kInventoryAmmo) == creature.equipment.end())
+        {
+            if (const auto launcher = itemOf(main->item))
+            {
+                const std::int32_t ammo = numberOf(6, launcher->baseItem, "Ammo").value_or(0);
+                if (ammo > 0)
+                {
+                    const auto sheet = numberOf(6, launcher->baseItem, "Variation_Worksheet");
+                    madeAmmo = core::character::Item{
+                        .baseItem = ammo,
+                        .variation =
+                            (sheet ? numberOf(*sheet, launcher->variation, "DefaultAmmoVariation") : std::nullopt)
+                                .value_or(1)};
+                    creature.equipment.push_back({core::character::kInventoryAmmo, kMadeAmmo});
+                }
+            }
+        }
+        // A weapon's heraldry (0x00748DA0 copies the item's +0x46C into the appearance's slot): of the entry core took
+        // for the slot, an off-hand item before ammunition (core's EquippedIn).
+        const auto heraldryOf = [&](core::character::Slot slot) -> std::int32_t {
+            const core::character::Template::Equipped *found = nullptr;
+            for (const auto &equipped : creature.equipment)
+                if (core::character::SlotOf(equipped.inventorySlot) == slot && itemOf(equipped.item) &&
+                    (!found || equipped.inventorySlot == core::character::kInventoryOffhand))
+                    found = &equipped;
+            if (!found)
+                return 0;
+            const ItemLook *look = lookOf(found->item);
+            if (look && look->look.heraldry >= 0)
+                return look->look.heraldry;
+            const auto uti = fileOf(look ? look->item : found->item);
+            const auto item = uti ? core::templates::uti::Item::Of(*uti) : std::nullopt;
+            return item ? item->Heraldry().value_or(0) : 0;
         };
         const core::character::TableOf tableOf = [&](std::int64_t table) { return MergedOf(index, table); };
         auto resolved = core::character::Resolve(creature, itemOf, tableOf);
@@ -4990,6 +5081,7 @@ extern "C"
             out->weapons.push_back(Utf8(weapon.model));
             out->sheathed.push_back(Utf8(weapon.sheathed));
             out->drawn.push_back(Utf8(weapon.drawn));
+            out->weaponHeraldry.push_back(heraldryOf(weapon.slot));
         }
         out->character = std::move(*resolved);
         return out.release();
@@ -5031,9 +5123,19 @@ extern "C"
             creature.tattoo = fields->tattoo;
             for (std::size_t i = 0; i < creature.headRows.size(); ++i)
                 creature.headRows[i] = fields->head_rows[i];
+            if (!fields->looks)
+            {
+                for (std::uint32_t i = 0; i < fields->equipment_count; ++i)
+                    creature.equipment.push_back({fields->slots[i], fields->items[i] ? fields->items[i] : ""});
+                return ResolvedOf(index, creature);
+            }
+            std::vector<ItemLook> looks;
             for (std::uint32_t i = 0; i < fields->equipment_count; ++i)
-                creature.equipment.push_back({fields->slots[i], fields->items[i] ? fields->items[i] : ""});
-            return ResolvedOf(index, creature);
+            {
+                creature.equipment.push_back({fields->slots[i], std::to_string(i)});
+                looks.push_back({fields->items[i] ? fields->items[i] : "", fields->looks[i]});
+            }
+            return ResolvedOf(index, creature, &looks);
         });
     }
 
@@ -5116,6 +5218,11 @@ extern "C"
     int32_t dl_character_weapon_slot(const dl_character *character, uint32_t at)
     {
         return at < character->character.weapons.size() ? static_cast<int32_t>(character->character.weapons[at].slot) : -1;
+    }
+
+    int32_t dl_character_weapon_heraldry(const dl_character *character, uint32_t at)
+    {
+        return at < character->weaponHeraldry.size() ? character->weaponHeraldry[at] : 0;
     }
 
     const char *dl_character_head_model(const dl_character *character, uint32_t part)

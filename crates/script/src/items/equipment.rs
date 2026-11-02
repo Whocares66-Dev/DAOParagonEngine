@@ -98,9 +98,17 @@ impl Functions<'_> {
             }
             self.unequip_in(ammo, false);
         }
+        // Its variation, the launcher's variation row's DefaultAmmoVariation, 1 where it has none (MakeAmmunition
+        // 0x006A0750, at 0x006A08A3): the quiver its back shows.
+        let launcher_row = self.item(main).map_or(0, |i| i.variation);
+        let variation = self
+            .base_column(main, "Variation_Worksheet")
+            .and_then(|sheet| self.data?.m2da_int(sheet, "DefaultAmmoVariation", launcher_row, ""))
+            .unwrap_or(1);
         let id = self.world.add(ObjectType::Item, "", "", OBJECT_INVALID, [0.0; 3]);
         let template = ItemTemplate {
             base_item: want,
+            variation,
             stack: 1,
             ability: -1,
             ..ItemTemplate::default()

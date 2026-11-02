@@ -1677,6 +1677,7 @@ mod item_tests {
         );
         world.get_mut(item).unwrap().item = Some(ItemData {
             base_item: 1,
+            variation: 0,
             material: 0,
             material_progress: 0,
             stack,

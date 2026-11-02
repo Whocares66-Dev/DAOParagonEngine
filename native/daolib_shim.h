@@ -556,7 +556,16 @@ extern "C"
     // The same from a template's fields, for a creature the scripts have changed (the hero after
     // character creation): its appearance, gender, head morph (a .mor with its extension, or
     // empty), tints, head rows (face, eyes, hair, beard, neck, lashes; 0xFF for none) and
-    // equipment (each item's inventory slot and .uti name without its extension).
+    // equipment (each item's inventory slot and .uti name without its extension; `looks`, null or
+    // one for each, says what the item object holds over its template: a save's material, ammunition
+    // the engine made, which has no template at all).
+    typedef struct dl_item_look
+    {
+        int32_t base_item; // above 0: in place of the template's
+        int32_t variation; // from 0: in place of the template's
+        int32_t material;  // above 0: in place of the template's
+        int32_t heraldry;  // from 0: in place of the template's
+    } dl_item_look;
     typedef struct dl_character_fields
     {
         int32_t appearance;
@@ -567,6 +576,7 @@ extern "C"
         uint32_t equipment_count;
         const int32_t *slots;
         const char *const *items;
+        const dl_item_look *looks;
     } dl_character_fields;
     dl_character *dl_character_resolve_fields(const dl_index *index, const dl_character_fields *fields);
     void dl_character_free(dl_character *character);
@@ -586,6 +596,8 @@ extern "C"
                                  int32_t *tint_override);
     // The appearance slot a weapon is in: 3 the main hand, 4 the off hand (core's character::Slot).
     int32_t dl_character_weapon_slot(const dl_character *character, uint32_t at);
+    // A weapon's item's heraldry, a row of the heraldry table (CAppearance+0x13F, the item's +0x46C).
+    int32_t dl_character_weapon_heraldry(const dl_character *character, uint32_t at);
     const char *dl_character_neck(const dl_character *character);
     // A head part's model for a creature without a head morph (core's Head: its template's
     // PartList rows of apr_base's head worksheets): 0 face, 1 eyes, 2 hair, 3 beard; "" for none.
@@ -934,6 +946,7 @@ extern "C"
         DL_UTI_HERALDRY,
         DL_UTI_ABILITY_ID,
         DL_UTI_CRAFTING_RECIPE_ID,
+        DL_UTI_MODEL_VARIATION,
         // .utp 201..: a placeable's (templates::utp::Placeable)
         DL_UTP_GROUP_ID = 201,
         DL_UTP_TEAM_ID,

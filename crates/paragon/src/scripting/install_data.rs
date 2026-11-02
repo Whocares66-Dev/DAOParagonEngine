@@ -408,6 +408,7 @@ impl paragon_script::Data for InstallData<'_> {
         );
         Some(paragon_script::ItemTemplate {
             base_item,
+            variation: int(ItemInt::ModelVariation).unwrap_or(0),
             material,
             material_progress: int(ItemInt::MaterialProgress).unwrap_or(0),
             // No item template of the install has a StackSize: one.

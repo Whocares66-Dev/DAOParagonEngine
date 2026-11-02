@@ -269,6 +269,16 @@ pub mod ffi {
         pub equipment_count: u32,
         pub slots: *const i32,
         pub items: *const *const c_char,
+        pub looks: *const ItemLook,
+    }
+
+    /// `dl_item_look`.
+    #[repr(C)]
+    pub struct ItemLook {
+        pub base_item: i32,
+        pub variation: i32,
+        pub material: i32,
+        pub heraldry: i32,
     }
 
     #[repr(C)]
@@ -843,6 +853,7 @@ pub mod ffi {
             tint_override: *mut i32,
         ) -> i32;
         pub fn dl_character_weapon_slot(character: *const Character, at: u32) -> i32;
+        pub fn dl_character_weapon_heraldry(character: *const Character, at: u32) -> i32;
         pub fn dl_character_neck(character: *const Character) -> *const c_char;
         pub fn dl_character_head_model(character: *const Character, part: u32) -> *const c_char;
         pub fn dl_character_tint(character: *const Character, which: u32) -> *const c_char;
@@ -4083,6 +4094,38 @@ pub struct ResolvedWeapon {
     pub tint_override: i32,
     /// The appearance slot: 3 the main hand, 4 the off hand.
     pub slot: i32,
+    /// Its item's heraldry, a row of the heraldry table; 0 for none.
+    pub heraldry: i32,
+}
+
+/// An item a creature wears as its looks take it: its inventory slot (INVENTORY_SLOT_*), its .uti name without its
+/// extension (empty for ammunition the engine made, which has none), and what the item object holds over the template.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LookItem {
+    pub slot: i32,
+    pub template: String,
+    /// Above 0: in place of the template's.
+    pub base_item: i32,
+    /// From 0: in place of the template's.
+    pub variation: i32,
+    /// Above 0: in place of the template's.
+    pub material: i32,
+    /// From 0: in place of the template's.
+    pub heraldry: i32,
+}
+
+impl LookItem {
+    /// An item as its template has it.
+    pub fn of_template(slot: i32, template: impl Into<String>) -> Self {
+        Self {
+            slot,
+            template: template.into(),
+            base_item: 0,
+            variation: -1,
+            material: 0,
+            heraldry: -1,
+        }
+    }
 }
 
 /// What a creature template says of how the creature looks (core's character::Template), for
@@ -4102,8 +4145,7 @@ pub struct Look {
     pub tattoo: i32,
     /// Face, eyes, hair, beard, neck and lashes' rows of their worksheets; 0xFF for none.
     pub head_rows: [u8; 6],
-    /// Each item's inventory slot (INVENTORY_SLOT_*) and .uti name without its extension.
-    pub equipment: Vec<(i32, String)>,
+    pub equipment: Vec<LookItem>,
 }
 
 /// A creature's models as the engine assembles them (core's character::Resolve, DAOLib #161):
@@ -4152,10 +4194,20 @@ impl Resolved {
         let names = look
             .equipment
             .iter()
-            .map(|(_, item)| c_text(item))
+            .map(|item| c_text(&item.template))
             .collect::<Result<Vec<_>>>()?;
         let pointers: Vec<*const c_char> = names.iter().map(|n| n.as_ptr()).collect();
-        let slots: Vec<i32> = look.equipment.iter().map(|(slot, _)| *slot).collect();
+        let slots: Vec<i32> = look.equipment.iter().map(|item| item.slot).collect();
+        let looks: Vec<ffi::ItemLook> = look
+            .equipment
+            .iter()
+            .map(|item| ffi::ItemLook {
+                base_item: item.base_item,
+                variation: item.variation,
+                material: item.material,
+                heraldry: item.heraldry,
+            })
+            .collect();
         let fields = ffi::CharacterFields {
             appearance: look.appearance,
             gender: look.gender,
@@ -4171,6 +4223,7 @@ impl Resolved {
             equipment_count: slots.len() as u32,
             slots: slots.as_ptr(),
             items: pointers.as_ptr(),
+            looks: looks.as_ptr(),
         };
         Self::of(unsafe { ffi::dl_character_resolve_fields(index.0, &fields) })
     }
@@ -4226,6 +4279,7 @@ impl Resolved {
                         material,
                         tint_override,
                         slot: unsafe { ffi::dl_character_weapon_slot(raw, i) },
+                        heraldry: unsafe { ffi::dl_character_weapon_heraldry(raw, i) },
                     }
                 })
                 .collect(),
@@ -4647,6 +4701,7 @@ pub enum ItemInt {
     Heraldry,
     AbilityID,
     CraftingRecipeID,
+    ModelVariation,
 }
 
 /// An item template's text fields.

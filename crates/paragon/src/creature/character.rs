@@ -7,7 +7,7 @@
 //! of the same until core read it. The head's own models are its morph's (the template's
 //! HeadMorph), filtered here by what the helmet leaves.
 
-use daolib_sys::{CreatureInt, CreatureText, Index, Look, Morph, Resolved};
+use daolib_sys::{CreatureInt, CreatureText, Index, Look, LookItem, Morph, Resolved};
 
 /// What a character is drawn with.
 #[derive(Debug, Default)]
@@ -29,9 +29,9 @@ pub struct CharacterParts {
     /// A morph-less head's tint files by the slots a morph's are in (0 skin, 2 eyes, 3 hair), from
     /// the template's rows of the tint tables (core's Character::tints, DAOLib #172).
     pub head_tints: Vec<String>,
-    /// The items' own tints by model: their material's row of materialtypes.gda (lib-agent-2,
-    /// from the exe: the item's MaterialType, read from the .uti's Material), its TintFile, or
-    /// the item's tint override's (tint_override.gda) where it has one.
+    /// The body's and helmet's items' own tints by model: their material's row of materialtypes (lib-agent-2,
+    /// from the exe: the item's MaterialType), its TintFile, or the item's tint override's where it has one. A weapon
+    /// carries its own ([`WeaponPart::tint`]).
     pub tints: Vec<(String, String)>,
     /// What could not be resolved, for the log.
     pub notes: Vec<String>,
@@ -49,6 +49,54 @@ pub struct WeaponPart {
     pub drawn_push: f32,
     /// The appearance slot: 3 the main hand, 4 the off hand.
     pub slot: i32,
+    /// Its tint file, as a body part's: its slot's (EquipWeaponModel 0x006A6940, through LoadSlotTints).
+    pub tint: Option<String>,
+    /// The heraldry's texture on it: the HeraldryFile of its item's heraldry row, none for a row with none, which
+    /// leaves the material's own (ApplyHeraldry 0x006A1290, the map set by 0x00A675D0 on a weapon's every material).
+    pub heraldry: Option<String>,
+}
+
+/// What a creature wears as its looks take it, from the item objects (CCCreature::OnItemEquipped 0x006C16E0 ->
+/// CAppearance::SetSlotFromItem 0x00748DA0): the active set's and the armour, each with its base item, variation, material
+/// and heraldry, where the template alone would lose what a save or a scaling gave it and ammunition the engine made has no
+/// template.
+pub fn worn_items(world: &paragon_script::World, creature: u32) -> Vec<LookItem> {
+    let Some(o) = world.get(creature) else {
+        return Vec::new();
+    };
+    o.equipped
+        .iter()
+        .filter_map(|(slot, id)| {
+            let object = world.get(*id)?;
+            let item = object.item.as_ref()?;
+            Some(LookItem {
+                slot: *slot,
+                template: object.resref.clone(),
+                base_item: item.base_item,
+                variation: item.variation,
+                material: item.material,
+                heraldry: item.heraldry,
+            })
+        })
+        .collect()
+}
+
+/// The looks of a creature a save keeps, as its save has it wearing it: its template's in the armour and the active set's
+/// weapons of its equipment, each with its saved material (the appearance's slots are its items', 0x00748DA0); none where
+/// it wears nothing or has no template. Anora in her disguise at den510 (`den400im_disguise`, in the save alone).
+pub fn saved_look(install: &Index, utc: &str, saved: &daolib_sys::save::SavedCreature) -> Option<Look> {
+    let equipment: Vec<LookItem> = saved
+        .equipment
+        .iter()
+        .filter(|item| !matches!(item.position[0] as i32, 0..=2) || item.position[1] as i32 == saved.equipment_set)
+        .map(|item| LookItem {
+            material: item.material,
+            ..LookItem::of_template(item.position[0] as i32, item.template.clone())
+        })
+        .collect();
+    (!equipment.is_empty())
+        .then(|| template_look(install, utc, equipment))
+        .flatten()
 }
 
 /// A model's file name for a resolved name: with the level of detail's "_0" where that file is
@@ -124,9 +172,9 @@ pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
 }
 
 /// What a creature wears of `equipment` as the cut that bound it has it (`CUT_WORN`).
-pub fn worn_in_cut(o: &paragon_script::Object, equipment: &mut Vec<(i32, String)>) {
+pub fn worn_in_cut(o: &paragon_script::Object, equipment: &mut Vec<LookItem>) {
     if let Some(inventory) = o.state.get(CUT_WORN) {
-        equipment.retain(|(slot, _)| cut_keeps(*inventory, *slot));
+        equipment.retain(|item| cut_keeps(*inventory, item.slot));
     }
 }
 
@@ -152,11 +200,7 @@ pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
         tattoo: 0,
         head_rows: [1, 1, 1, 0xFF, 0xFF, 0xFF],
         equipment: {
-            let mut equipment = hero
-                .equipped
-                .iter()
-                .filter_map(|(slot, item)| world.get(*item).map(|i| (*slot, i.resref.clone())))
-                .collect();
+            let mut equipment = worn_items(world, world.hero());
             worn_in_cut(hero, &mut equipment);
             equipment
         },
@@ -166,7 +210,7 @@ pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
 /// A creature template's looks as core reads them (character::TemplateOf: its `Appearance Data`, the head's
 /// rows by the part list's struct ids), with `equipment` in place of its own: a party member drawn in what the
 /// script world has it wearing (a saved game's, issue #20), not what its template starts it in.
-pub fn template_look(install: &Index, utc: &str, equipment: Vec<(i32, String)>) -> Option<Look> {
+pub fn template_look(install: &Index, utc: &str, equipment: Vec<LookItem>) -> Option<Look> {
     let file = daolib_sys::Creature::parse(&install.read(&format!("{utc}.utc")).ok()?).ok()?;
     let whole = |field: CreatureInt| file.int(field).unwrap_or(0) as i32;
     let mut head_rows = [0xFFu8; 6];
@@ -190,17 +234,17 @@ pub fn template_look(install: &Index, utc: &str, equipment: Vec<(i32, String)>) 
         equipment: {
             // What it wears now where the install can read the item (an add-in's items are enciphered), else
             // what its template starts it in, slot by slot.
-            let mut worn: std::collections::BTreeMap<i32, String> = file
+            let mut worn: std::collections::BTreeMap<i32, LookItem> = file
                 .equipped()
                 .into_iter()
-                .filter_map(|e| Some((e.id as i32, e.template?)))
+                .filter_map(|e| Some((e.id as i32, LookItem::of_template(e.id as i32, e.template?))))
                 .collect();
-            for (slot, item) in equipment {
-                if install.read(&format!("{item}.uti")).is_ok() {
-                    worn.insert(slot, item);
+            for item in equipment {
+                if item.template.is_empty() || install.read(&format!("{}.uti", item.template)).is_ok() {
+                    worn.insert(item.slot, item);
                 }
             }
-            worn.into_iter().collect()
+            worn.into_values().collect()
         },
     })
 }
@@ -216,6 +260,20 @@ fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
     };
     let gender = if gender == Some(2) { 'f' } else { 'm' };
     format!("{race}{gender}_cps_p01.mop")
+}
+
+/// m2da_base's numbers of the tint override, material type and heraldry tables.
+const TINT_OVERRIDE: i32 = 87;
+const MATERIAL_TYPES: i32 = 89;
+const HERALDRY: i32 = 99;
+
+/// A text cell of a merged table, none where it is empty.
+fn text_cell(install: &Index, table: i32, row: i32, column: &str) -> Option<String> {
+    install
+        .worksheet_cell(table, row, column)
+        .ok()
+        .and_then(|c| c.text().map(str::to_owned))
+        .filter(|t| !t.is_empty())
 }
 
 fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
@@ -250,19 +308,15 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
             parts.tints.push((model.clone(), resolved.tints[5].clone()));
         }
     }
-    // The tint file an item's material or tint override names.
+    // The tint file an item's material or tint override names, from the merged tables an add-in's rows are in
+    // (CAppearance::LoadSlotTints 0x00749BE0 calls TintFile's LoadMaterialTypeTint 0x00749AE0, table 89, and
+    // LoadTintOverride 0x00749B10, table 87, in that order: Cailan's armour is `tint_override_kcc`'s).
     let tint_of = |material: i32, tint_override: i32| -> Option<String> {
-        let file = |table: &str, row: i32| {
-            install
-                .table_cell(table, row, "TintFile")
-                .ok()
-                .and_then(|c| c.text().map(str::to_owned))
-                .filter(|t| !t.is_empty())
-        };
+        let file = |table: i32, row: i32| text_cell(install, table, row, "TintFile");
         (tint_override > 0)
-            .then(|| file("tint_override.gda", tint_override))
+            .then(|| file(TINT_OVERRIDE, tint_override))
             .flatten()
-            .or_else(|| (material > 0).then(|| file("materialtypes.gda", material)).flatten())
+            .or_else(|| (material > 0).then(|| file(MATERIAL_TYPES, material)).flatten())
     };
     // The helmet takes its item's tint as a body part does (DAOLib #214; issue #102: a templar sentinel's helmet
     // drew white without it).
@@ -277,14 +331,6 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
         if let Some((material, tint_override)) = item
             && let (Some(found), Some(tint)) = (model_file(install, name), tint_of(*material, *tint_override))
         {
-            parts.tints.push((found, tint));
-        }
-    }
-    for weapon in &resolved.weapons {
-        if let (Some(found), Some(tint)) = (
-            model_file(install, &weapon.model),
-            tint_of(weapon.material, weapon.tint_override),
-        ) {
             parts.tints.push((found, tint));
         }
     }
@@ -311,6 +357,10 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
                 drawn: weapon.drawn.to_ascii_lowercase(),
                 drawn_push: weapon.drawn_offset,
                 slot: weapon.slot,
+                tint: tint_of(weapon.material, weapon.tint_override),
+                heraldry: (weapon.heraldry > 0)
+                    .then(|| text_cell(install, HERALDRY, weapon.heraldry, "HeraldryFile"))
+                    .flatten(),
             });
         }
     }
@@ -499,6 +549,44 @@ mod tests {
         assert!((0..10).all(|slot| cut_keeps(255, slot)));
         assert!(!cut_keeps(0xFD, 1) && !cut_keeps(0xFD, 2) && cut_keeps(0xFD, 0));
         assert!((0..10).all(|slot| cut_keeps(0, slot) == matches!(slot, 3 | 8 | 9)));
+    }
+
+    /// What is worn is the item objects': a save's material over the template's, and ammunition with no template at all.
+    #[test]
+    fn worn_items_are_the_item_objects() {
+        use paragon_script::{ItemData, ItemTemplate, OBJECT_INVALID, ObjectType, World};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        for (slot, resref, base_item, variation, material, heraldry) in
+            [(1, "shield", 6, 2, 50, 47), (2, "", 27, 1, 0, 0)]
+        {
+            let item = world.add(ObjectType::Item, resref, resref, OBJECT_INVALID, [0.0; 3]);
+            world.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate {
+                base_item,
+                variation,
+                material,
+                heraldry,
+                ..ItemTemplate::default()
+            }));
+            world.get_mut(creature).unwrap().equipped.insert(slot, item);
+        }
+        let worn = worn_items(&world, creature);
+        assert_eq!(
+            worn[0],
+            LookItem {
+                slot: 1,
+                template: "shield".into(),
+                base_item: 6,
+                variation: 2,
+                material: 50,
+                heraldry: 47,
+            }
+        );
+        assert_eq!(
+            (worn[1].slot, worn[1].template.as_str(), worn[1].base_item),
+            (2, "", 27)
+        );
     }
 
     #[test]

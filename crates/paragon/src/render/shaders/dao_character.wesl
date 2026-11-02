@@ -582,8 +582,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let s = tint * tm[1];                                   // r5
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b + tm[9].rgb * s.a;
         highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b + s.a);
-        if (cloth) {
-            // Cloth1.psh: the heraldry map (s6) at the UV times (1, 2) under the colour, its alpha scaling the highlight.
+        if (cloth || material.variant.w > 0.5) {
+            // Cloth1.psh and Weapon1.psh (variant.w, whose other users, the ch1em shaders, bind Default_Black with alpha
+            // 1, which changes nothing): the heraldry map (s6) at the UV times (1, 2) under the colour, its alpha scaling
+            // the highlight (weapon1.psh.asm, `mul r1.xy, c31.zxzw, v1`: c31 is 2, -1, 1, 255).
             let heraldry = textureSample(noise_texture, noise_sampler, in.uv * vec2<f32>(1.0, 2.0));
             colour_of = mix(heraldry.rgb, colour_of, heraldry.a);
             highlight_of = highlight_of * heraldry.a;

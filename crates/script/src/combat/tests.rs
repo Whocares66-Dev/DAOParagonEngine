@@ -875,6 +875,7 @@ fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
     let id = world.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
     world.get_mut(id).unwrap().item = Some(crate::items::ItemData {
         base_item: 1,
+        variation: 0,
         material: 0,
         material_progress: 0,
         stack: 1,

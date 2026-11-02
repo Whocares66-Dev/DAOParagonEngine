@@ -1082,8 +1082,8 @@ pub fn character_variant(pixel_shader: &str) -> Option<u8> {
         "ch1armtnt.psh" | "ch1alpharmtnt.psh" | "ch1emarmtnt.psh" => Some(0),
         "ch1notnt.psh" | "ch1alphnotnt.psh" | "ch1emnotnt.psh" => Some(1),
         // Weapon1 (Weapon.mat) is Ch1 with a heraldry texture under the albedo (lerped to it by its alpha, the
-        // highlight by the same) and an emissive mask added to the lit colour (weapon1.psh.asm lines 188-196);
-        // the emissive mask is bound here (`character_emissive`), the heraldry is not: a shield's arms are left out.
+        // highlight by the same) and an emissive mask added to the lit colour (weapon1.psh.asm lines 188-196):
+        // the emissive mask by `character_emissive`, the heraldry in the noise slot (`dao_character.wesl`).
         "ch1.psh" | "ch1alph.psh" | "weapon1.psh" => Some(5),
         "cloth1.psh" => Some(CLOTH_VARIANT),
         _ => None,

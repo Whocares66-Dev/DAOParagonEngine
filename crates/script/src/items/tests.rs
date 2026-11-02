@@ -1129,6 +1129,30 @@ fn made_ammunition_is_made_on_adds_spent_by_real_arrows_and_never_kept() {
     assert_eq!(ammo(&w, 1), Some(second));
 }
 
+/// MakeAmmunition (0x006A0750): the made item's variation is the launcher's row's DefaultAmmoVariation, 1 where the
+/// worksheet has none.
+#[test]
+fn made_ammunition_takes_its_variation_from_the_launchers_row() {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "variation_worksheet".to_owned(), 19), 42);
+    data.ints.insert((42, "defaultammovariation".to_owned(), 7), 2);
+    for (row, want) in [(7, 2), (3, 1)] {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, [0.0; 3]);
+        w.get_mut(bow).unwrap().item = Some(ItemData::of(&ItemTemplate {
+            base_item: 19,
+            variation: row,
+            stack: 1,
+            ..ItemTemplate::default()
+        }));
+        assert!(equip_in_set(&mut w, &data, c, bow, 0));
+        let ammo = *w.get(c).unwrap().equipped.get(&SLOT_RANGEDAMMO).unwrap();
+        assert_eq!(w.get(ammo).unwrap().item.as_ref().unwrap().variation, want);
+    }
+}
+
 fn equip_in_set(w: &mut World, data: &Tables, c: u32, item: u32, set: i32) -> bool {
     let mut f = Functions::new(w);
     f.data = Some(data);

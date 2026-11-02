@@ -588,7 +588,7 @@ fn make(
     // inventory's MAIN, OFFHAND, RANGEDAMMO and HEAD fill).
     let (file, look) = sitter_look(&install.0, &world.0, member, paper.iter().next().map(|(_, p)| p));
     let look = look.map(|mut look| {
-        look.equipment.retain(|(slot, _)| !matches!(slot, 0 | 1 | 2 | 5));
+        look.equipment.retain(|item| !matches!(item.slot, 0 | 1 | 2 | 5));
         look
     });
     // The portrait's scene: the game's axes (Z up), far under the level, the figure at its origin turned by the rotation.
@@ -707,12 +707,11 @@ fn sitter_look(
     }
     .or_else(|| {
         let o = world.get(member)?;
-        let equipment = o
-            .equipped
-            .iter()
-            .filter_map(|(slot, item)| world.get(*item).map(|i| (*slot, i.resref.clone())))
-            .collect();
-        crate::creature::character::template_look(install, &o.resref, equipment)
+        crate::creature::character::template_look(
+            install,
+            &o.resref,
+            crate::creature::character::worn_items(world, member),
+        )
     });
     (resref, look)
 }

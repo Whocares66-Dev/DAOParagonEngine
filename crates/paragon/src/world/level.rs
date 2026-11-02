@@ -1471,17 +1471,18 @@ impl Loader<'_> {
             defaults.black.clone()
         };
         let mut params = self.character_params(object, lighting);
-        // Cloth.mat (Cloth1.psh): the heraldry map (smpHeraldry, Default_Black) in the noise slot, which only hair reads;
-        // the tint array as the object gives it, else the definition's default (the opacities 0, the colours 1).
+        // Cloth.mat (Cloth1.psh) and Weapon.mat (Weapon1.psh): the heraldry map (smpHeraldry, Default_Black) in the noise
+        // slot, which only hair reads besides. Weapon.mat's default being Default_Black, as Cloth.mat's is, is inferred (#169).
         let mut noise = self.defaults.black.clone();
+        if (params.variant.x == f32::from(crate::render::material::CLOTH_VARIANT)
+            || object.pixel_shader == "weapon1.psh")
+            && let Some(name) = object.texture("mml_theraldrymap")
+            && let Some(map) = self.image(name, false)
+        {
+            noise = map;
+        }
+        // Cloth.mat's tint array as the object gives it, else the definition's default (the opacities 0, the colours 1).
         if params.variant.x == f32::from(crate::render::material::CLOTH_VARIANT) {
-            // Cloth.mat's smpHeraldry default is Default_Black.
-            noise = self.defaults.black.clone();
-            if let Some(name) = object.texture("mml_theraldrymap")
-                && let Some(map) = self.image(name, false)
-            {
-                noise = map;
-            }
             let given = object.parameters.get("mml_vtintmaskcolours").and_then(|v| {
                 let values: Vec<f32> = v.split_whitespace().filter_map(|n| n.parse().ok()).collect();
                 (values.len() >= 40).then(|| std::array::from_fn(|i| Vec4::from_slice(&values[i * 4..])))
@@ -3700,6 +3701,8 @@ struct Assembly {
     parameters: HashMap<String, daolib_sys::MorphParameters>,
     /// The items' own tints by the model they colour, in lower case (character.rs).
     item_tints: HashMap<String, [Vec4; 10]>,
+    /// A weapon's heraldry texture, mml_tHeraldryMap on its materials (ApplyHeraldry 0x006A1290 -> 0x00A675D0).
+    heraldry: Option<String>,
     /// The skin's tint (the template's `skin_tints` row), whose alpha slot every part's tint takes: its Character.mat
     /// colours the skin the tint mask's alpha covers with it (the builder 0x006BFCD0, 0x007494D0 -> 0x007488F0; DAOLib
     /// dev/CHARACTERS.md). Row 0 names no file: none.
@@ -3954,7 +3957,7 @@ fn spawn_model_tree(
             } else {
                 assembly.skin
             }
-            && (item.is_some() || skin.is_some())
+            && (item.is_some() || skin.is_some() || assembly.heraldry.is_some())
             && let Some(mut tinted) = loader.characters.get(made).cloned()
         {
             // An item's own tint (its material's .tnt) over the character shader's defaults, the
@@ -3967,6 +3970,10 @@ fn spawn_model_tree(
                 tint[9] = skin[9];
             }
             tinted.params.tint_mask = tint;
+            // Read by Weapon1.psh alone (`character_material`); a heraldry row with no texture leaves the material's.
+            if let Some(map) = assembly.heraldry.as_deref().and_then(|name| loader.image(name, false)) {
+                tinted.noise = map;
+            }
             materials.vanilla = Vanilla::Character(loader.characters.add(tinted));
         }
         // Face0.psh's self-shadow about the head bone; Face2.psh (`family.x` 1) has none.
@@ -4152,7 +4159,11 @@ pub struct Wielded {
 /// the engine (its animations come from elsewhere, not read yet); where the item's WieldModel names
 /// one (bitm_base: Staff.anb, Bow.anb, Cbow.anb) it is taken here, which is the trees' only source
 /// found.
-pub fn weapon_style(install: &Index, appearance: Option<i32>, equipment: &[(i32, String)]) -> Option<&'static str> {
+pub fn weapon_style(
+    install: &Index,
+    appearance: Option<i32>,
+    equipment: &[daolib_sys::LookItem],
+) -> Option<&'static str> {
     const MAIN: i32 = 0;
     const OFFHAND: i32 = 1;
     let humanoid = appearance
@@ -4165,9 +4176,9 @@ pub fn weapon_style(install: &Index, appearance: Option<i32>, equipment: &[(i32,
         return None;
     }
     let base_of = |slot: i32| -> Option<i32> {
-        let (_, item) = equipment.iter().find(|(s, _)| *s == slot)?;
+        let item = equipment.iter().find(|i| i.slot == slot)?;
         let file = install
-            .read(&format!("{}.uti", item.to_ascii_lowercase()))
+            .read(&format!("{}.uti", item.template.to_ascii_lowercase()))
             .and_then(|b| daolib_sys::Item::parse(&b))
             .ok()?;
         file.int(daolib_sys::ItemInt::BaseItem).map(|v| v as i32)
@@ -4203,7 +4214,7 @@ pub fn weapon_style(install: &Index, appearance: Option<i32>, equipment: &[(i32,
 
 /// A creature template's equipment in its active weapon set (its Equip_ItemList: each entry's slot
 /// its struct ID, its set its SetNumber, -1 for all): the slot and the item's `.uti`.
-fn template_equipment(install: &Index, utc: &str) -> Vec<(i32, String)> {
+fn template_equipment(install: &Index, utc: &str) -> Vec<daolib_sys::LookItem> {
     let Some(file) = install
         .read(&format!("{utc}.utc"))
         .and_then(|b| daolib_sys::Creature::parse(&b))
@@ -4219,7 +4230,7 @@ fn template_equipment(install: &Index, utc: &str) -> Vec<(i32, String)> {
                 return None;
             }
             let item = e.template.filter(|r| !r.is_empty())?;
-            Some((e.id as i32, item))
+            Some(daolib_sys::LookItem::of_template(e.id as i32, item))
         })
         .collect()
 }
@@ -4298,7 +4309,7 @@ pub fn redraw_worn(
     world: Res<crate::scripting::ScriptWorld>,
     creatures: Query<(Entity, &crate::scripting::ScriptObject, Option<&DrawnWorn>), (With<DrawnAs>, Without<Player>)>,
 ) {
-    use crate::creature::character::{CUT_WORN, cut_keeps, template_look};
+    use crate::creature::character::{CUT_WORN, cut_keeps, template_look, worn_items};
     if !world.is_changed() {
         return;
     }
@@ -4310,7 +4321,7 @@ pub fn redraw_worn(
         }
         commands.entity(entity).insert(DrawnWorn(now));
         // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not touched.
-        let Some(mut look) = template_look(&install.0, &o.resref, equipped_of(&world.0, o)) else {
+        let Some(mut look) = template_look(&install.0, &o.resref, worn_items(&world.0, object.0)) else {
             continue;
         };
         if o.appearance > 0 && o.appearance != look.appearance {
@@ -4320,11 +4331,11 @@ pub fn redraw_worn(
         if look
             .equipment
             .iter()
-            .all(|(slot, _)| kept(now, *slot) == kept(was, *slot))
+            .all(|item| kept(now, item.slot) == kept(was, item.slot))
         {
             continue;
         }
-        look.equipment.retain(|(slot, _)| kept(now, *slot));
+        look.equipment.retain(|item| kept(now, item.slot));
         info!("{} wears otherwise for a cut: drawn again", o.tag);
         commands
             .entity(entity)
@@ -4790,7 +4801,8 @@ impl Drawing<'_, '_, '_, '_> {
 }
 
 /// The looks a creature is drawn from where they are not its template's alone: its appearance as the scripts set it, where
-/// that is not its template's (a shape taken), else, for a member of the party pool, its template in what it wears now.
+/// that is not its template's (a shape taken), else its template in what it wears now (a loaded game's: Anora in her
+/// disguise; a scaled item's material): the appearance's slots are its items' whoever it is (0x006C16E0 -> 0x00748DA0).
 pub fn creature_look(install: &Index, world: &paragon_script::World, id: u32) -> Option<daolib_sys::Look> {
     // Its appearance as the scripts set it, where that is not its template's (a shape
     // taken): drawn from it alone.
@@ -4815,27 +4827,23 @@ pub fn creature_look(install: &Index, world: &paragon_script::World, id: u32) ->
             equipment: Vec::new(),
         })
     });
-    // A member of the party pool is drawn in what it wears now (a loaded game's), not its template's items; any creature a
-    // cut has bound in what that cut leaves it (character::CUT_WORN).
+    // A creature wearing items is drawn in them (a loaded game's), not its template's; any creature a cut has bound in
+    // what that cut leaves it (character::CUT_WORN).
     look.or_else(|| {
         let o = world.get(id)?;
         let worn = o.state.contains_key(crate::creature::character::CUT_WORN);
-        ((paragon_script::in_pool(world, id) && !o.equipped.is_empty()) || worn)
+        (!o.equipped.is_empty() || worn)
             .then(|| {
-                let mut look = crate::creature::character::template_look(install, &o.resref, equipped_of(world, o))?;
+                let mut look = crate::creature::character::template_look(
+                    install,
+                    &o.resref,
+                    crate::creature::character::worn_items(world, id),
+                )?;
                 crate::creature::character::worn_in_cut(o, &mut look.equipment);
                 Some(look)
             })
             .flatten()
     })
-}
-
-/// What a creature has equipped by the script world: each slot's item's template.
-fn equipped_of(world: &paragon_script::World, o: &paragon_script::Object) -> Vec<(i32, String)> {
-    o.equipped
-        .iter()
-        .filter_map(|(slot, item)| world.get(*item).map(|i| (*slot, i.resref.clone())))
-        .collect()
 }
 
 /// A body bag's model once its corpse has decayed (paragon_script's decay step keeps the corpse's appearance on it,
@@ -5225,7 +5233,7 @@ pub fn draw_figures(
             .map(|mut look| {
                 let inventory = i32::from(figure.inventory);
                 look.equipment
-                    .retain(|(slot, _)| crate::creature::character::cut_keeps(inventory, *slot));
+                    .retain(|item| crate::creature::character::cut_keeps(inventory, item.slot));
                 look
             });
         let (entity, built) = d.draw_creature_into(entity, &placed, look.as_ref());
@@ -5663,7 +5671,20 @@ fn spawn_creature(
             },
             ChildOf(holder),
         ));
-        let mut own = Assembly::default();
+        // Its tint and heraldry, its slot's (EquipWeaponModel 0x006A6940), at each of its models.
+        let weapon_tint = weapon
+            .tint
+            .as_ref()
+            .and_then(|tint| install.read(tint).and_then(|b| convert::tint(&b)).ok());
+        let weapon_assembly = |model: &str| Assembly {
+            item_tints: weapon_tint
+                .iter()
+                .map(|tint| (model.to_ascii_lowercase(), *tint))
+                .collect(),
+            heraldry: weapon.heraldry.clone(),
+            ..Assembly::default()
+        };
+        let mut own = weapon_assembly(&weapon.model);
         drawn += spawn_model_tree(
             loader,
             commands,
@@ -5683,7 +5704,7 @@ fn spawn_creature(
             if files.iter().any(|(f, _)| *f == file) || !lod_drawable(loader, &file) {
                 continue;
             }
-            let mut variant = Assembly::default();
+            let mut variant = weapon_assembly(&file);
             drawn += spawn_model_tree(
                 loader,
                 commands,
@@ -5999,8 +6020,24 @@ pub fn spawn_area(
         cache: Cache::default(),
         pending: Vec::new(),
     };
-    // The creatures' files made ready on the pool while the placeables are drawn.
-    loader.prepare_creatures(area.creatures.iter().map(|placed| (placed.template.clone(), None)));
+    // Each creature's looks, a save's where a save keeps it (`character::saved_look`), and its files made ready on the
+    // pool while the placeables are drawn.
+    let creature_looks: Vec<Option<daolib_sys::Look>> = area
+        .creatures
+        .iter()
+        .map(|placed| match &placed.saved {
+            Some(crate::save::savegame::SavedObject::Creature(saved)) => {
+                crate::creature::character::saved_look(&install.0, &placed.template, saved)
+            }
+            _ => None,
+        })
+        .collect();
+    loader.prepare_creatures(
+        area.creatures
+            .iter()
+            .zip(&creature_looks)
+            .map(|(placed, look)| (placed.template.clone(), look.clone())),
+    );
     // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
     let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
     let mut d = Drawing {
@@ -6132,9 +6169,9 @@ pub fn spawn_area(
         placeables += 1;
     }
     let mut creatures = 0;
-    for placed in area.creatures.iter() {
+    for (placed, look) in area.creatures.iter().zip(&creature_looks) {
         debug!("creature {} at {:?}", placed.template, placed.at);
-        let (entity, built) = d.draw_creature(placed, None);
+        let (entity, built) = d.draw_creature(placed, look.as_ref());
         drawn += built.drawn;
         creatures += 1;
         // Every creature is an object of the script world, drawn or not, active or not (a script

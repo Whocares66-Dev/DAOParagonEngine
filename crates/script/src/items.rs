@@ -69,6 +69,8 @@ const OPTION_EQUIPPED: i32 = 2;
 pub struct ItemTemplate {
     /// Its BaseItem, a row of bitm_base.
     pub base_item: i32,
+    /// Its ModelVariation: a row of its base item's Variation_Worksheet (the item's +0x466).
+    pub variation: i32,
     /// Its Material: a row of materialtypes (the item's MaterialType).
     pub material: i32,
     pub material_progress: i32,
@@ -119,6 +121,8 @@ pub struct TemplateItems {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemData {
     pub base_item: i32,
+    /// Its row of its base item's Variation_Worksheet (the item's +0x466).
+    pub variation: i32,
     /// Its MaterialType, a row of materialtypes.
     pub material: i32,
     pub material_progress: i32,
@@ -172,6 +176,7 @@ impl ItemData {
         }
         Self {
             base_item: t.base_item,
+            variation: t.variation,
             material: t.material,
             material_progress: t.material_progress,
             stack: t.stack.max(1),
