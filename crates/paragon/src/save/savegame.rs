@@ -442,6 +442,13 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         // Its health (+0x66C, as SetPlaceableHealth and damage leave it; the save's CurrentHealth): a gate bashed down
         // stays down after a load, not its template's again (#296).
         o.state.insert("health", p.health as i32);
+        // The rest `CCPlaceable::LoadFromStruct` (0x0074FE30) reads: MaxHealth (+0x670), Rank (+0x6BC), TreasureCategory (+0x6C0)
+        // and PickLock (+0x5E0), a lock changed since the template's staying so. The trap's detection and disarm difficulties
+        // (+0x644, +0x648) stay the template's: the save's record here does not carry them.
+        o.state.insert("max_health", p.max_health as i32);
+        o.state.insert("rank", p.rank);
+        o.state.insert("treasure_category", p.treasure_group);
+        o.state.insert("pick_lock_level", p.pick_lock);
         // A body bag's corpse (+0x664, LootableObjectId): the link a take and the decay step follow.
         if let Some(creature) = p.lootable_object.filter(|_| p.body_bag) {
             o.state.insert("body_bag_of", creature as i32);

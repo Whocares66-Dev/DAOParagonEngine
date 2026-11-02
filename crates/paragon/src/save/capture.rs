@@ -376,14 +376,14 @@ fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
         immortal: state("immortal").unwrap_or(0) != 0,
         plot: state("plot").unwrap_or(0) != 0,
         health: state("health").unwrap_or(0) as f32,
-        max_health: state("health").unwrap_or(0) as f32,
+        max_health: state("max_health").unwrap_or(0) as f32,
         event_script: o.script.clone(),
         items: items_of(world, &o.inventory),
         max_items: 0,
-        treasure_group: 0,
-        rank: 0,
+        treasure_group: state("treasure_category").unwrap_or(0),
+        rank: state("rank").unwrap_or(0),
         team: state("team").unwrap_or(-1),
-        pick_lock: 0,
+        pick_lock: state("pick_lock_level").unwrap_or(0),
         // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
         // script's value (SetTrapDetected's) being any nonzero (inferred: the byte's values are not read).
         trap_detected: state("trap_detected").unwrap_or(0) != 0,
@@ -1627,5 +1627,36 @@ mod tests {
             savegame::apply_placeable(&mut f, chest, &placeable);
         }
         assert_eq!(fresh.get(chest).unwrap().state.get("trap_detected"), Some(&1));
+    }
+
+    #[test]
+    fn a_placeables_lock_rank_treasure_and_maximum_health_survive_a_save() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        const KEPT: [(&str, i32); 4] = [
+            ("max_health", 40),
+            ("rank", 2),
+            ("treasure_category", 7),
+            ("pick_lock_level", 25),
+        ];
+        let state = &mut world.get_mut(chest).unwrap().state;
+        state.extend(KEPT);
+        state.insert("health", 10);
+        let placeable = placeable_of(&world, chest, world.get(chest).unwrap());
+
+        let mut fresh = World::default();
+        let area = fresh.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let chest = fresh.add_as(Some(chest), ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        fresh.get_mut(chest).unwrap().state.insert("pick_lock_level", 10_000);
+        {
+            let mut f = paragon_script::Functions::new(&mut fresh);
+            savegame::apply_placeable(&mut f, chest, &placeable);
+        }
+        let state = &fresh.get(chest).unwrap().state;
+        for (key, value) in KEPT {
+            assert_eq!(state.get(key), Some(&value), "{key}");
+        }
+        assert_eq!(state.get("health"), Some(&10));
     }
 }
