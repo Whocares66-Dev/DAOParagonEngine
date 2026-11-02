@@ -177,6 +177,9 @@ pub struct Interface {
     /// SetLoadHint's row and table (default 206, `loadhints`): the loading screen's hint, which the host resolves through
     /// the table's `StrRef` (0x00660EE0; DAOLib dev/script_commands/spells_combat.md). Kept until the next load shows it.
     pub load_hint: Option<(i32, i32)>,
+    /// SetZoomLevel's value for the explore camera's pending zoom (0x00666790, the controller's +0x50), until the host's
+    /// camera takes it.
+    pub camera_zoom: Option<f32>,
     /// The game's difficulty option (`GameOptions.DifficultyLevel`, 0 casual to 3 nightmare), which the host sets from its options;
     /// `GetGameDifficulty` answers it.
     pub game_difficulty: i32,
@@ -286,6 +289,7 @@ impl Default for Interface {
             party_picker_area: "char_stage".into(),
             party_picker_table: "partypicker".into(),
             load_hint: None,
+            camera_zoom: None,
             game_difficulty: 1,
             graphics_detail_level: 3,
             start_chargen: None,

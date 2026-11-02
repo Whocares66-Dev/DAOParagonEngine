@@ -82,9 +82,45 @@ pub fn turns_to_camera(camera: f32, facing: f32) -> bool {
     wrap(camera - facing).abs() > IDLE_TURN
 }
 
+/// The latch of the player's camera turning (0x00763CD0, +0x3E), this frame: whether the creature is turned to the camera's
+/// way now. Set while `turning`; once not, cleared, and with the facing `past` 90 degrees either the turn (when the creature
+/// is not `moving`) or the latch set again, to ask next frame (the mover's state +0xB20 not 0). A command the creature holds
+/// is asked by the caller and drops the turn, as 0x0073C600 does: the latch is cleared either way.
+pub fn camera_latch(latch: &mut bool, turning: bool, past: bool, moving: bool) -> bool {
+    if turning {
+        *latch = true;
+        return false;
+    }
+    if !std::mem::take(latch) || !past {
+        return false;
+    }
+    if moving {
+        *latch = true;
+        return false;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_camera_latch_waits_for_the_creature_to_stand() {
+        let mut latch = false;
+        assert!(!camera_latch(&mut latch, false, true, false), "no latch, no turn");
+        assert!(!camera_latch(&mut latch, true, true, false));
+        assert!(latch);
+        // Stopped turning while it still moves: the latch stays, and it turns once it stands.
+        assert!(!camera_latch(&mut latch, false, true, true));
+        assert!(latch);
+        assert!(camera_latch(&mut latch, false, true, false));
+        assert!(!latch);
+        // Within 90 degrees: the latch simply ends.
+        camera_latch(&mut latch, true, false, false);
+        assert!(!camera_latch(&mut latch, false, false, true));
+        assert!(!latch);
+    }
 
     #[test]
     fn a_walk_counts_half_and_a_run_one() {

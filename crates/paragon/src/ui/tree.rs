@@ -1418,7 +1418,17 @@ impl Tree {
             .iter()
             .find(|m| m.id == self.hero)
             .map_or_else(String::new, |m| m.name.clone());
-        let key = |action: &str| self.get(&format!("InputMappings.Mappings.{action}.PrimaryMappedKey"));
+        // GroupedInputMappings::GetKeyText (0x00894710, its 29 callers all in this switch): the primary key's text, else the
+        // secondary's, else "No key mapped" (talk string 399143, pushed at 0x00894784).
+        let key = |action: &str| {
+            let mapped = |which: &str| {
+                self.get(&format!("InputMappings.Mappings.{action}.{which}MappedKey"))
+                    .filter(|text| !text.is_empty())
+            };
+            mapped("Primary")
+                .or_else(|| mapped("Secondary"))
+                .or_else(|| string(399_143))
+        };
         let action = match name {
             "FirstName" => return Some(full.split_whitespace().next().unwrap_or("").to_owned()),
             "LastName" => return Some(full.split_whitespace().skip(1).collect::<Vec<_>>().join(" ")),
@@ -1953,6 +1963,14 @@ mod tests {
             t.replace_designer_tags("Zoom out (<ZoomOutMouse/>) in combat", &rows, |_| None),
             "Zoom out (Scroll backward) in combat"
         );
+        // GetKeyText (0x00894710): the primary, else the secondary, else talk string 399143.
+        t.keys
+            .insert("ToggleMap".to_owned(), [String::new(), key_text("Keyboard::Button_M")]);
+        t.keys
+            .insert("ToggleJournal".to_owned(), [String::new(), String::new()]);
+        let no_key = |id: u32| (id == 399_143).then(|| "No key mapped".to_owned());
+        assert_eq!(t.replace_designer_tags("<AreaMapKey/>", &rows, no_key), "M");
+        assert_eq!(t.replace_designer_tags("<JournalKey/>", &rows, no_key), "No key mapped");
         // The mouse's words from the talk table, swapped with the buttons (0x0051D620).
         let words = |id: u32| Some(format!("#{id}"));
         assert_eq!(

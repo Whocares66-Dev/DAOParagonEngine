@@ -31,7 +31,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (846, 1), // CloseQuestGroup: no journal yet
     (843, 3), // BeginTrainingStep: no tutorial GUI
     (848, 2), // HighlightGuiElement
-    (849, 1), // SetZoomLevel: the camera is Paragon's own
     (485, 1), // StopMusic
     (361, 1), // SetLoadImage: no loading screen
     (619, 0), // ShowAllCodexEntries: no codex yet
@@ -204,6 +203,13 @@ impl Functions<'_> {
             let hint = m.pop_int()?;
             let table = m.pop_int()?;
             self.world.interface.load_hint = Some((hint, table));
+            return Ok(());
+        }
+        if command == 849 {
+            // SetZoomLevel (0x00666790; DAOLib dev/CAMERA.md): the explore controller's pending zoom (+0x50), clamp(z, 0, 1)
+            // x 2 - 1, which the camera's update takes (camera.rs).
+            let z = m.pop_float()?;
+            self.world.interface.camera_zoom = Some(z.clamp(0.0, 1.0) * 2.0 - 1.0);
             return Ok(());
         }
         if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
@@ -740,8 +746,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         840 | 312 | 513 | 794 | 757 | 309 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
         // StartCharGen
         746 => 3,
-        // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity
-        447 | 478 | 480 | 481 | 486 | 771 => 1,
+        // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity, SetZoomLevel
+        447 | 478 | 480 | 481 | 486 | 771 | 849 => 1,
         // PlaySound, SetMusicVolumeStateByTag, SetPartyPickerStage
         477 | 488 | 858 | 321 => 2,
         182 => 2, // SetSoundSet

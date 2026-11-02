@@ -20,8 +20,8 @@
 //! +0xB0) runs to 0 (above) or 1 over 0.2 s (0x00C0E040), at once when the view is reset behind the leader
 //! (0x00770FF0), its value start + (end - start)(1 + sin(pi t - pi/2)) / 2 (0x005CC4D0, 0x005CBC90). The area's
 //! update (0x0068AF30) hands it to its world's cutoff (0x00538060 -> 0x004670C0), which holds it at 1 unless the
-//! system is on (its +0x4C; inferred: the level's EnvAreaCutoffSystemEnabled, 3134, read into ChunkManager +0x74 and
-//! defaulting to a level of rooms) and gives it to every mesh node of the scene the cut-away test passes
+//! system is on (its +0x4C, the level's EnvAreaCutoffSystemEnabled, 3134, read into ChunkManager +0x74 and defaulting to
+//! a level of rooms, copied at 0x005C9788) and gives it to every mesh node of the scene the cut-away test passes
 //! (0x00466F40 -> 0x00466930): its material's opacity set to it (Graphics::SetMaterialOpacity; a material without the
 //! parameter is switched to a blended one), and the node hidden at 0. The test is the mesh's +0x1C9 (its slot +0x8C,
 //! 0x0055B460), which the mesh takes from its blueprint's +0x1A8 (slot 0xA8, 0x0055B972), where the mesh loader keeps
@@ -100,10 +100,20 @@ impl Default for SceneCutoff {
 pub struct CutAway;
 
 /// The area's cutoff: whether the system is on, and the height above the focus past which the roofs fade.
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct Cutoff {
     enabled: bool,
     height: f32,
+}
+
+/// Off, at 0x0076FD30's default height.
+impl Default for Cutoff {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            height: CUTOFF_DEFAULT,
+        }
+    }
 }
 
 impl Cutoff {
@@ -548,11 +558,13 @@ fn fade_near(
     }
 }
 
-/// The cutoff: the explore controller's test and the game-mode controller's fade, given to the cut-away meshes.
+/// The cutoff: the explore controller's test and the game-mode controller's fade, given to the cut-away meshes. The fade
+/// runs on the real clock: `FrameUpdate` 0x005D75BA gives the game-mode controller's `Update` its timer (EclipseGame +0xB4),
+/// not the world timer.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn fade_roofs(
     mut commands: Commands,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut game: ResMut<crate::input::camera::GameCamera>,
     cutoff: Res<Cutoff>,
     scene: Scene,

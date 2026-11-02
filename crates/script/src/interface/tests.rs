@@ -481,6 +481,28 @@ fn popups_pickers_and_death_are_asked_of_the_host() {
     assert!(log.contains(&"gui: party picker".to_owned()));
 }
 
+/// SetZoomLevel (849, 0x00666790): clamp(z, 0, 1) x 2 - 1 for the camera's pending zoom.
+#[test]
+fn set_zoom_level_asks_the_camera() {
+    let zoom = |z: f32| {
+        let mut world = World::default();
+        run(
+            &mut world,
+            vec![
+                Op::Const(Value::Float(z)),
+                Op::Action { command: 849, args: 1 },
+                Op::Retn,
+            ],
+        );
+        world.interface.camera_zoom
+    };
+    assert_eq!(zoom(0.0), Some(-1.0));
+    assert_eq!(zoom(1.0), Some(1.0));
+    assert_eq!(zoom(0.75), Some(0.5));
+    assert_eq!(zoom(-3.0), Some(-1.0));
+    assert_eq!(zoom(3.0), Some(1.0));
+}
+
 #[test]
 fn setters_and_their_getters_agree() {
     let mut world = World::default();
