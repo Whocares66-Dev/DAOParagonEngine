@@ -18,8 +18,8 @@
 //! & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw (`CastPhase::Aimed`).
 
 use super::attack::{
-    AIM, AIM_LOOP, FIRE, IMPACT_AT, NO_SIGHT, NO_SPACE, TIMEOUT, WITHDRAW, approach_timeout, fighting, goal_moved,
-    melee_place, ring_walls_refresh, shot_sight,
+    AIM, AIM_LOOP, FIRE, IMPACT_AT, NO_SIGHT, NO_SPACE, TIMEOUT, WITHDRAW, aim_wait_failure, approach_timeout,
+    fighting, goal_moved, melee_place, ring_walls_refresh, shot_sight,
 };
 use super::install_data::InstallData;
 use super::performer::effects::ability_impacts_of;
@@ -273,6 +273,8 @@ enum CastPhase {
     /// playing Aim 249, the aim 6 and 37 playing Fire 243 before the use; DAOLib dev/ABILITIES.md): when the aim's loop,
     /// Fire and Withdraw begin (each none once begun, or where the creature has no clip), when it strikes, and when it ends.
     Aimed {
+        /// The aim's wait, sub-action 6, from when until when.
+        wait: (f32, f32),
         loop_at: Option<f32>,
         fire_at: Option<f32>,
         withdraw_at: Option<f32>,
@@ -680,6 +682,7 @@ impl Abilities<'_> {
             // Its sub-actions done, still current: it waits for its next step's head (0x0073D320) to end it.
             CastPhase::Done { .. } => (Some(state), None),
             CastPhase::Aimed {
+                wait,
                 mut loop_at,
                 mut fire_at,
                 mut withdraw_at,
@@ -687,6 +690,22 @@ impl Abilities<'_> {
                 mut impacted,
                 until,
             } => {
+                if now >= wait.0 && now < wait.1 {
+                    let ends = self.with(|f| paragon_script::attack_sight_ends(f, object, state.target));
+                    let failure = aim_wait_failure(
+                        self.ground,
+                        &self.world.0,
+                        object,
+                        state.target,
+                        ends,
+                        Some(state.point),
+                        body.walker.facing,
+                    );
+                    if let Some(status) = failure {
+                        self.end(object, &state, status, body);
+                        return (None, None);
+                    }
+                }
                 for (at, row, repeat, blend) in [
                     (&mut loop_at, AIM_LOOP, true, TRANSITION_BLEND),
                     (&mut fire_at, FIRE, false, BLEND),
@@ -705,6 +724,7 @@ impl Abilities<'_> {
                     launched = self.impact(object, &state, body);
                 }
                 state.phase = CastPhase::Aimed {
+                    wait,
                     loop_at,
                     fire_at,
                     withdraw_at,
@@ -1242,6 +1262,7 @@ impl Abilities<'_> {
             fire_length + withdraw.map_or(0.0, |(_, length)| length)
         ));
         state.phase = CastPhase::Aimed {
+            wait: (now + aim_length, fire_at),
             loop_at: (wait > 0.0 && body.clip(AIM_LOOP).is_some()).then_some(now + aim_length),
             fire_at: fire.map(|_| fire_at),
             withdraw_at: withdraw.map(|_| fire_at + fire_length),

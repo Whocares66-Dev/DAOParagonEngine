@@ -221,6 +221,8 @@ pub(super) struct SwingState {
     /// The clips that follow the first, in order: when each begins, its animation row (found in the figure's clips when it
     /// plays), whether it loops and its fade in (a shot's Aim Loop, Fire and Withdraw).
     steps: Vec<(f32, i32, bool, Duration)>,
+    /// A shot's aim wait, sub-action 6, from when until when; none for a swing.
+    aim_wait: Option<(f32, f32)>,
     /// A shot's projectile, for its sounds: none for a swing or a weapon without one.
     shot: Option<Shot>,
 }
@@ -308,6 +310,46 @@ pub(super) fn shot_sight(
     })
 }
 
+/// The aim's widest angle between the shooter's facing and its target, in degrees (0x00B2117C).
+const AIM_CONE: f32 = 67.5;
+
+/// Whether what lies `to` from a creature of this facing is past the aim's cone (`CSSubActionHandler::AimWait` 0x007A2410: the
+/// direction is three-dimensional, the facing flat). The walker's facing, in radians: `atan2(-x, y)`.
+fn past_aim_cone(facing: f32, to: Vec3) -> bool {
+    let facing = Vec3::new(-facing.sin(), facing.cos(), 0.0);
+    facing.angle_between(to.normalize_or_zero()).to_degrees() > AIM_CONE
+}
+
+/// One run of the aim's wait, sub-action 6 (`CSSubActionHandler::AimWait` 0x007A2410; DAOLib dev/ABILITIES.md, "The aim"):
+/// the status it fails with, none while it goes on. A dead target -7; no line of sight or past the cone -1. A target
+/// that has gone does not fail: the aim goes on at `point`, the sub-action's vector 0, none where the host keeps none
+/// (an attack's: nothing is then tested, inferred).
+/// Inferred: the sight of a point (0x0067C700) is unread, so a point has only the cone.
+pub(super) fn aim_wait_failure(
+    ground: Option<&crate::movement::ground::Ground>,
+    world: &World,
+    shooter: u32,
+    target: u32,
+    ends: Option<([f32; 3], [f32; 3])>,
+    point: Option<Vec3>,
+    facing: f32,
+) -> Option<i32> {
+    let here = Vec3::from_array(world.get(shooter)?.position);
+    let there = match world.get(target) {
+        Some(t) => {
+            if world.creature_dead(target) {
+                return Some(paragon_script::TARGET_DESTROYED);
+            }
+            if !shot_sight(ground, world, shooter, target, ends) {
+                return Some(paragon_script::FAILED);
+            }
+            Vec3::from_array(t.position)
+        }
+        None => point?,
+    };
+    past_aim_cone(facing, there - here).then_some(paragon_script::FAILED)
+}
+
 /// What an attack needs of the frame besides the attacker's own components.
 pub(super) struct Attacking<'a> {
     pub(super) ground: Option<&'a crate::movement::ground::Ground>,
@@ -377,6 +419,30 @@ impl Attacking<'_> {
             }
             self.say(format!("{now:.2} s: object {object}'s attack is cleared"));
             return;
+        }
+        // A shot's aim wait, each run until it is over (0x007A2410).
+        if state
+            .swing
+            .as_ref()
+            .and_then(|s| s.aim_wait)
+            .is_some_and(|(from, to)| now >= from && now < to)
+        {
+            let ends = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_script::attack_sight_ends(f, object, target)
+            });
+            let failure = aim_wait_failure(
+                self.ground,
+                &self.world.0,
+                object,
+                target,
+                ends,
+                None,
+                body.walker.facing,
+            );
+            if let Some(status) = failure {
+                self.end(object, status, body);
+                return;
+            }
         }
         // The swing: its impact (stand-in: at a fixed fraction of it), then its end.
         if let Some(s) = state.swing.as_mut() {
@@ -843,6 +909,7 @@ impl Attacking<'_> {
                 impacts,
                 until: now + seconds,
                 steps: Vec::new(),
+                aim_wait: None,
                 shot: None,
             });
         }
@@ -940,6 +1007,7 @@ impl Attacking<'_> {
                 }],
                 until: (fire_at + fire_seconds).max(fire_at + launched + flight),
                 steps,
+                aim_wait: Some((now + aim_seconds, fire_at)),
                 shot: row.map(|row| Shot {
                     row,
                     launch_at: fire_at + launched,
@@ -987,6 +1055,61 @@ pub(super) fn validate_attack_targets(mut world: ResMut<ScriptWorld>) {
 /// The rage demon's swing clips, with the events the game's files give them (c_ragedemon.atk_v*.evt, read through ghilana
 /// 2026-10-21): only a plain event 1 strikes with the main hand, so a demon swings five clips and strikes with two of
 /// them (Eluvian, the Harrowing: 13 of 25 swings with an impact, at 0.78 to 0.81 s and 1.17 to 1.20 s).
+#[cfg(test)]
+mod aim_tests {
+    use super::*;
+
+    #[test]
+    fn the_aim_cone_is_67_and_a_half_degrees_from_the_facing() {
+        // Facing +y, as a walker's atan2(-x, y) of 0 is.
+        let at = |degrees: f32| {
+            let r = degrees.to_radians();
+            Vec3::new(r.sin(), r.cos(), 0.0)
+        };
+        assert!(!past_aim_cone(0.0, at(0.0)));
+        assert!(!past_aim_cone(0.0, at(67.0)));
+        assert!(!past_aim_cone(0.0, at(-67.0)));
+        assert!(past_aim_cone(0.0, at(68.0)));
+        assert!(past_aim_cone(0.0, at(-68.0)));
+        // Three-dimensional: straight ahead and far up is past it.
+        assert!(past_aim_cone(0.0, Vec3::new(0.0, 1.0, 3.0)));
+        // A facing of 90 degrees, atan2(-x, y) of (-1, 0).
+        assert!(!past_aim_cone(std::f32::consts::FRAC_PI_2, Vec3::NEG_X));
+        assert!(past_aim_cone(std::f32::consts::FRAC_PI_2, Vec3::X));
+    }
+
+    #[test]
+    fn the_wait_fails_on_a_dead_target_and_past_the_cone_and_a_gone_one_falls_to_the_point() {
+        let mut world = World::default();
+        let area = world.add(paragon_script::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let shooter = world.add(paragon_script::ObjectType::Creature, "s", "", area, [0.0; 3]);
+        let target = world.add(paragon_script::ObjectType::Creature, "t", "", area, [0.0, 5.0, 0.0]);
+        // Dead is current health (property 7, kind 3) at or below 0: there is no flag.
+        let health = (7, 3);
+        world.get_mut(target).unwrap().properties.insert(health, 10.0);
+        let failure =
+            |w: &World, target, point, facing| aim_wait_failure(None, w, shooter, target, None, point, facing);
+        assert_eq!(failure(&world, target, None, 0.0), None);
+        assert_eq!(
+            failure(&world, target, None, std::f32::consts::PI),
+            Some(paragon_script::FAILED)
+        );
+        // No such object: the point, or with none nothing to test.
+        let gone = paragon_script::OBJECT_INVALID;
+        assert_eq!(failure(&world, gone, None, std::f32::consts::PI), None);
+        assert_eq!(failure(&world, gone, Some(Vec3::Y), 0.0), None);
+        assert_eq!(
+            failure(&world, gone, Some(Vec3::NEG_Y), 0.0),
+            Some(paragon_script::FAILED)
+        );
+        world.get_mut(target).unwrap().properties.insert(health, 0.0);
+        assert_eq!(
+            failure(&world, target, None, 0.0),
+            Some(paragon_script::TARGET_DESTROYED)
+        );
+    }
+}
+
 #[cfg(test)]
 mod swing_event_tests {
     use super::*;
