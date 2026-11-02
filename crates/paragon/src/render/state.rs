@@ -98,22 +98,54 @@ pub struct Draw {
     pub alpha_test: Option<AlphaTest>,
 }
 
+/// Who fades a model, and so which render state the fade overrides its first pass with (`MaterialStateOverride`'s mode,
+/// 0x004F4D20; the callers' `AddState` calls). Every mode blends SRCALPHA over INVSRCALPHA and is entered only from idle;
+/// the exact-0 skip is the instance's own rule (`MaterialObjectInstance::Render`, 0x004F5840), not the mode's.
+// The tree and tile modes have no caller yet: Paragon's trees fade their own way (trees.rs) and a tile is not faded.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FadeMode {
+    /// Mode 0: the roof cutoff (`EclipseUmbraScene::ApplyCutoffToMesh`, 0x00466930; states 0x004669C5-0x004669F6): the
+    /// depth write is left as the pass has it.
+    Cutoff,
+    /// Mode 2: SpeedTree materials (`SpeedTreeModel::CreateMaterials`, 0x0052D870): depth write off.
+    Tree,
+    /// Mode 4: a creature's or a model's opacity (`AnimBase::ApplyModelOpacity`, 0x00A61280; states 0x00A613B1-0x00A613CB),
+    /// the near fade's and a corpse's: depth write left as it is.
+    Model,
+    /// Mode 5: a chunk tile's model (`ChunkTile::SetModelOpacity`, 0x005CC7D0; 0x005CC8BC-0x005CC906): depth test on,
+    /// depth write off, and a depth bias of -0.00001 if its flag is set, else 0.
+    Tile { biased: bool },
+}
+
 impl Draw {
-    /// The state of a thing the camera fades through (a prop in the way, `material_fade.rs`): blended by its alpha and,
-    /// as Bevy's blended draws are, not written to the depth.
-    pub fn faded(self) -> Self {
+    /// The state the pass is drawn under while a model is faded by `mode`: the pass's own, with the blend, and the depth
+    /// state the mode sets (see [`FadeMode`]). Modes 1 and 3 have no user.
+    pub fn faded(self, mode: FadeMode) -> Self {
         let factor = BlendComponent {
             src_factor: BlendFactor::SrcAlpha,
             dst_factor: BlendFactor::OneMinusSrcAlpha,
             operation: BlendOperation::Add,
         };
-        Self {
+        let faded = Self {
             blend: Some(BlendState {
                 color: factor,
                 alpha: factor,
             }),
-            depth_write: false,
             ..self
+        };
+        match mode {
+            FadeMode::Cutoff | FadeMode::Model => faded,
+            FadeMode::Tree => Self {
+                depth_write: false,
+                ..faded
+            },
+            FadeMode::Tile { biased } => Self {
+                depth_test: true,
+                depth_write: false,
+                depth_bias: if biased { (-0.00001f32).to_bits() } else { 0 },
+                ..faded
+            },
         }
     }
 
@@ -334,15 +366,42 @@ mod tests {
         let test = d.alpha_test.expect("tested");
         assert!(test.passes(128.0 / 255.0) && !test.passes(127.0 / 255.0));
         assert!(draw(&state(&[(ALPHA_FUNC, 30)])).alpha_test.is_none());
-        let at_least = AlphaTest { function: 32, reference: 8 };
+        let at_least = AlphaTest {
+            function: 32,
+            reference: 8,
+        };
         assert!(at_least.passes(8.0 / 255.0) && !at_least.passes(7.0 / 255.0));
         assert_eq!(AlphaTest::uniform(None), bevy::math::Vec4::ZERO);
+    }
+
+    /// A fade installs the blend and the mode's depth state on the pass's own: the roof and a model leave the depth write
+    /// as it is, a tree and a tile switch it off, a tile also tests depth and biases when flagged.
+    #[test]
+    fn a_fade_overrides_by_its_mode() {
+        let opaque = draw(&state(&[(Z_WRITE_ENABLE, 1), (Z_ENABLE, 1)]));
+        for mode in [FadeMode::Cutoff, FadeMode::Model] {
+            let d = opaque.faded(mode);
+            assert!(d.blend.is_some() && d.depth_write, "{mode:?}");
+        }
+        assert!(!opaque.faded(FadeMode::Tree).depth_write);
+        let tile = opaque.faded(FadeMode::Tile { biased: true });
+        assert!(!tile.depth_write && tile.depth_test);
+        assert_eq!(f32::from_bits(tile.depth_bias), -0.00001);
+        assert_eq!(opaque.faded(FadeMode::Tile { biased: false }).depth_bias, 0);
+        let written = draw(&state(&[(Z_WRITE_ENABLE, 1)])).faded(FadeMode::Cutoff);
+        assert!(
+            written.depth_write,
+            "a pass that writes depth keeps writing it under the roof's fade"
+        );
     }
 
     /// The phase follows the blend.
     #[test]
     fn the_alpha_mode_follows_the_blend() {
-        assert!(matches!(draw(&state(&[(ALPHA_BLEND_ENABLE, 1)])).alpha_mode(), AlphaMode::Blend));
+        assert!(matches!(
+            draw(&state(&[(ALPHA_BLEND_ENABLE, 1)])).alpha_mode(),
+            AlphaMode::Blend
+        ));
         assert!(matches!(draw(&state(&[])).alpha_mode(), AlphaMode::Opaque));
     }
 

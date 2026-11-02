@@ -1208,4 +1208,10 @@ fn an_unset_parameter_comes_from_any_pass_of_the_definition() {
     assert_eq!(hair.unset, "1 200 30 10");
     assert!(materials.has_definition("HairAlpha.mat"));
     assert!(!materials.has_definition("NoSuchMaterial.mat"));
+    // A material the install lacks is drawn as Default_Missing.mat (0x004F845A).
+    let missing = materials
+        .pass("NoSuchMaterial.mat", "")
+        .expect("the missing material's pass");
+    let default = materials.pass("Default_Missing.mat", "").expect("Default_Missing.mat");
+    assert_eq!(missing.pixel_shader, default.pixel_shader);
 }

@@ -4,11 +4,11 @@
 //! [`DaoTerrain`] Terrain.mat's "HighLod", Terrain1 (`shaders/dao_terrain.wesl`); [`DaoTree`] the
 //! SpeedTree materials' branches, fronds and leaf cards (`shaders/dao_tree.wesl`).
 
+use crate::render::state::Draw;
 use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
-use crate::render::state::Draw;
 
 pub struct DaoMaterialPlugin;
 
@@ -314,7 +314,6 @@ impl StaticVariant {
             _ => None,
         }
     }
-
 }
 
 impl Default for DaoStaticParams {
@@ -661,7 +660,6 @@ impl Material for DaoSky {
         crate::render::state::apply(descriptor, &key.bind_group_data);
         Ok(())
     }
-
 }
 
 /// The uniform block of [`DaoClouds`], laid out as `shaders/dao_clouds.wesl`'s `DaoClouds`.

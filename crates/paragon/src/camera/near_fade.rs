@@ -14,7 +14,7 @@
 
 use super::{MANAGER_STEP, Scene};
 use crate::creature::body_shapes::{BodyShapes, body_shapes};
-use crate::render::material_fade::{CameraFaded, FadeAssets};
+use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
@@ -140,7 +140,7 @@ pub(super) fn fade_near(
         if *alpha != was || *alpha >= 1.0 {
             for part in children.iter_descendants(entity) {
                 if let Ok((mut materials, faded)) = meshes.get_mut(part) {
-                    assets.set(&mut commands, part, &mut materials, faded, *alpha);
+                    assets.set(&mut commands, part, &mut materials, faded, *alpha, FadeMode::Model);
                 }
             }
         }

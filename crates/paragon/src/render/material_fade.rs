@@ -3,6 +3,7 @@
 
 use crate::render::material::{DaoCharacter, DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
+pub(crate) use crate::render::state::FadeMode;
 use bevy::prelude::*;
 
 /// A mesh faded by the camera: the materials it had and its own copies, which the fade writes.
@@ -32,8 +33,8 @@ pub(crate) struct FadeAssets<'w> {
 
 impl FadeAssets<'_> {
     /// One mesh at `alpha`: its own copies made at the first fade, the opacity and the enhanced alpha the original's
-    /// times `alpha`, blended; at 1 its materials given back (or, where something else has since given it others,
-    /// those set back to the original's opacity and blending).
+    /// times `alpha`, blended and under the render state `mode` (the caller's) overrides; at 1 its materials given back
+    /// (or, where something else has since given it others, those set back to the original's opacity and blending).
     pub(crate) fn set(
         &mut self,
         commands: &mut Commands,
@@ -41,13 +42,14 @@ impl FadeAssets<'_> {
         materials: &mut PathMaterials,
         faded: Option<&CameraFaded>,
         alpha: f32,
+        mode: FadeMode,
     ) {
         if alpha >= 1.0 {
             let Some(faded) = faded else { return };
             if same(materials, &faded.own) {
                 *materials = faded.original.clone();
             } else {
-                self.write(materials, &faded.original, 1.0);
+                self.write(materials, &faded.original, 1.0, mode);
             }
             commands.entity(entity).try_remove::<CameraFaded>();
             return;
@@ -84,11 +86,11 @@ impl FadeAssets<'_> {
                 original
             }
         };
-        self.write(materials, &original, alpha);
+        self.write(materials, &original, alpha, mode);
     }
 
     /// `alpha` times the original's opacity on `materials`, blended below 1, the original's blending at 1.
-    fn write(&mut self, materials: &PathMaterials, original: &PathMaterials, alpha: f32) {
+    fn write(&mut self, materials: &PathMaterials, original: &PathMaterials, alpha: f32, mode: FadeMode) {
         match (&materials.vanilla, &original.vanilla) {
             (Vanilla::Static(h), Vanilla::Static(o)) => {
                 let Some((opacity, state)) = self.statics.get(o).map(|m| (m.params.misc.x, m.state)) else {
@@ -96,7 +98,7 @@ impl FadeAssets<'_> {
                 };
                 if let Some(mut m) = self.statics.get_mut(h) {
                     m.params.misc.x = opacity * alpha;
-                    m.state = if alpha < 1.0 { state.faded() } else { state };
+                    m.state = if alpha < 1.0 { state.faded(mode) } else { state };
                 }
             }
             (Vanilla::Character(h), Vanilla::Character(o)) => {

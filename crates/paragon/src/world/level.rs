@@ -1107,12 +1107,12 @@ impl Loader<'_> {
                     state,
                     distortion_pass,
                     draw,
-                    // A definition the archive has but no technique of it is valid draws nothing: INFERRED (#169),
-                    // MATERIALS.md marks the engine's treatment of an invalid semantic [I] (the exe may give a wholly
-                    // invalid material Default_Miss01, 0x004F49B0, if the material's vtable +0x1C answers its validity:
-                    // not identified). A definition the archive lacks is drawn by the old stand-in below, also
-                    // INFERRED: the exe gives a missing .mat its default material (0x004F8370), whose name is not read.
-                    drawn: pass.is_some() || !self.definitions.has_definition(&mao.material()),
+                    // A definition with no technique that is valid draws nothing: INFERRED (#169), MATERIALS.md marks
+                    // the engine's treatment of an invalid semantic [I] (the exe may give a wholly invalid material
+                    // Default_Miss01, 0x004F49B0, if the material's vtable +0x1C answers its validity: not
+                    // identified). A definition the archive lacks is Default_Missing.mat's (0x004F8370, 0x004F845A;
+                    // the shim does it); the old stand-in draws only if that is missing too.
+                    drawn: pass.is_some() || !self.definitions.has_definition("Default_Missing.mat"),
                     textures: mao
                         .textures()
                         .into_iter()
@@ -2461,14 +2461,12 @@ impl Loader<'_> {
             .texture("mml_tnoise")
             .and_then(|name| self.image(name, false))
             .unwrap_or_else(|| self.defaults.missing.clone());
-        let handle = self
-            .lavas
-            .add(crate::render::material::DaoLava {
-                params,
-                decal,
-                noise,
-                state: object.draw,
-            });
+        let handle = self.lavas.add(crate::render::material::DaoLava {
+            params,
+            decal,
+            noise,
+            state: object.draw,
+        });
         self.cache.lavas.insert(key.to_owned(), handle.clone());
         handle
     }

@@ -1985,6 +1985,18 @@ extern "C"
         return Guard([&]() -> int { return DefinitionOf(materials, definition) ? 1 : 0; });
     }
 
+    // The definition the engine draws a material name with (MaterialManager::GetMaterial 0x004F8370, LoadMaterial
+    // 0x004F8150): a name whose ".xml" file name is over 32 characters or has a character outside 0-9 a-z A-Z _ - ( ) .
+    // is Default_Missing.mat, and so is one that does not load (0x004F845A), unless it is that already.
+    static const auto DefinitionOrMissing = [](const dl_materials *materials, const std::string &name) -> const core::mat::Definition *
+    {
+        const bool valid = name.size() + 4 <= 32 && core::sta::ValidResourceName(name);
+        if (valid)
+            if (const auto *found = DefinitionOf(materials, name))
+                return found;
+        return DefinitionOf(materials, "Default_Missing.mat");
+    };
+
     int dl_materials_state(const dl_materials *materials, const char *name, uint32_t *device, uint8_t *device_set,
                            uint32_t *sampler, uint8_t *sampler_set)
     {
@@ -2023,7 +2035,7 @@ extern "C"
     int dl_materials_draw_group(const dl_materials *materials, const char *definition, const char *semantic)
     {
         return Guard([&]() -> int {
-            const auto *def = DefinitionOf(materials, definition);
+            const auto *def = DefinitionOrMissing(materials, definition);
             if (!def)
                 return -1;
             // The semantic the object is drawn with, as dl_materials_pass_at takes it.
@@ -2114,7 +2126,7 @@ extern "C"
     {
         return Guard([&]() -> dl_pass * {
             const std::string file = std::string(definition) + ".xml";
-            const auto *def = DefinitionOf(materials, definition);
+            const auto *def = DefinitionOrMissing(materials, definition);
             if (!def)
             {
                 Fail("no definition " + file);

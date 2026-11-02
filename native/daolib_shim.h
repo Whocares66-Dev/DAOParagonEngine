@@ -314,7 +314,8 @@ extern "C"
     // Sets the graphics detail level (VideoOptions.GraphicsDetailLevel, 0 to 3; 3 until set) the blocks of a
     // semantic's logic are taken by (core's SelectTechnique, dev/MATERIALS.md).
     void dl_materials_set_detail(dl_materials *materials, int detail);
-    // Whether the install's materials.erf has the definition ("Static.mat") and it parses.
+    // Whether the install's materials.erf has the definition ("Static.mat") and it parses. A pass and a draw group of a
+    // definition it has not are those of Default_Missing.mat, as the engine draws a missing material.
     int dl_materials_has_definition(const dl_materials *materials, const char *definition);
     // The render state a pass draws under: DefaultState.sta's values with the named state file's over them
     // (core's sta::Effective, DAOLib #295). `device` and `device_set` take the 51 render states in the engine's order

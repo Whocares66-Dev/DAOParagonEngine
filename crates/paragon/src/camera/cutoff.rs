@@ -31,7 +31,7 @@
 //! fires, torches and sun beams placed in rooms. Core's room reader does not give the field yet.
 
 use super::Scene;
-use crate::render::material_fade::{CameraFaded, FadeAssets};
+use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use bevy::prelude::*;
 
@@ -200,7 +200,7 @@ pub(super) fn fade_roofs(
     }
     fade.shown = shown;
     for (entity, mut materials, faded, mut visibility) in &mut meshes {
-        assets.set(&mut commands, entity, &mut materials, faded, shown);
+        assets.set(&mut commands, entity, &mut materials, faded, shown, FadeMode::Cutoff);
         let wanted = if shown <= 0.0 {
             Visibility::Hidden
         } else {

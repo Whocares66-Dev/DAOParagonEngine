@@ -12,7 +12,7 @@
 //! state's change plays the transition, then the idle; a placeable drawn plays its state's idle at
 //! once. The clips move the model's nodes rigidly (a door's leaf about its hinge).
 
-use crate::render::material_fade::{CameraFaded, FadeAssets};
+use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::platform::collections::HashMap;
@@ -515,7 +515,7 @@ pub(crate) fn fade_doors(
         }
         for part in children.iter_descendants(entity) {
             if let Ok((mut materials, faded)) = meshes.get_mut(part) {
-                assets.set(&mut commands, part, &mut materials, faded, alpha);
+                assets.set(&mut commands, part, &mut materials, faded, alpha, FadeMode::Model);
             }
         }
         given.insert(entity, alpha);

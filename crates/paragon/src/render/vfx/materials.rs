@@ -1,9 +1,7 @@
 //! The effects' materials: an emitter's material made from its VFX material object (a sprite family's, the distortion's,
 //! a mesh emitter's), an effect model's mesh materials, the pictures they bind, and the fog the area gives them.
 
-use crate::render::material::{
-    DaoDistortion, DaoDistortionParams, DaoVfx, DaoVfxMesh, DaoVfxMeshParams, DaoVfxParams, 
-};
+use crate::render::material::{DaoDistortion, DaoDistortionParams, DaoVfx, DaoVfxMesh, DaoVfxMeshParams, DaoVfxParams};
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectLibrary, EffectMesh, node_mesh_files};
 use bevy::asset::RenderAssetUsages;
