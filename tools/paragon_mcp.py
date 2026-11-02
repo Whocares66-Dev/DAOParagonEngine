@@ -8,7 +8,8 @@ The executable is target/debug/paragon.exe beside this folder unless PARAGON_EXE
 it is built with `tools/build.ps1 build -p paragon --features remote`. A launch may name another
 (`exe`, or a worktree's `worktree`) and another `port`, and gives the game a name (`instance`,
 "main" by default): several run at once, each tool takes `instance` (the one launched last when
-it is left out), and each is quit through its own remote (#85).
+it is left out), and each is quit through its own remote (#85). Each keeps its saves and options
+under its root's scratch/instances/<name> unless PARAGON_SAVES or PARAGON_OPTIONS says otherwise.
 """
 
 import base64
@@ -60,6 +61,16 @@ def has_remote(exe):
         return False
 
 
+def scratch_defaults(env, root, name):
+    """A test run's saves and options go to a folder of its own under `scratch` unless the caller names others: the
+    defaults, %LOCALAPPDATA%\\Paragon's, are the player's."""
+    folder = os.path.join(root, "scratch", "instances", name)
+    env.setdefault("PARAGON_SAVES", os.path.join(folder, "saves"))
+    env.setdefault("PARAGON_OPTIONS", os.path.join(folder, "options.ini"))
+    os.makedirs(env["PARAGON_SAVES"], exist_ok=True)
+    os.makedirs(os.path.dirname(env["PARAGON_OPTIONS"]) or ".", exist_ok=True)
+
+
 def launch(args):
     name = args.get("instance") or "main"
     running = state["games"].get(name)
@@ -91,6 +102,7 @@ def launch(args):
         env[key] = str(value)
     if args.get("path"):
         env["PARAGON_PATH"] = args["path"]
+    scratch_defaults(env, root, name)
     log_name = "paragon_remote.log" if name == "main" else f"paragon_remote_{name}.log"
     os.makedirs(os.path.join(root, "scratch"), exist_ok=True)
     log_path = os.path.join(root, "scratch", log_name)
