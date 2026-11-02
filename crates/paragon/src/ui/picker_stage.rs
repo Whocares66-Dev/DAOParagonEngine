@@ -78,7 +78,7 @@ impl Plugin for PickerStagePlugin {
                 PostUpdate,
                 camera
                     .after(crate::camera::place)
-                    .after(crate::camera::dialogue_view)
+                    .after(crate::conversation::line_camera::dialogue_view)
                     .before(TransformSystems::Propagate),
             );
     }
