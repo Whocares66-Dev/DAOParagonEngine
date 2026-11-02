@@ -24,7 +24,8 @@
 //! time in dao_tree.wesl ([`wind_table`]; issue #382). Not yet: leaf meshes, the sun's shadows.
 
 use crate::render::material::{
-    ATTRIBUTE_TREE_LEAF, ATTRIBUTE_TREE_WIND, BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart,
+    ATTRIBUTE_TREE_B, ATTRIBUTE_TREE_CENTRE, ATTRIBUTE_TREE_LEAF, ATTRIBUTE_TREE_N, ATTRIBUTE_TREE_WIND,
+    BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart,
 };
 use crate::render::render_path::{AreaLook, PathCamera, PathMaterials, Vanilla};
 use bevy::asset::RenderAssetUsages;
@@ -193,6 +194,17 @@ struct Leaves {
     normals: Vec<[f32; 3]>,
     cards: Vec<u8>,
     wind: Vec<[f32; 4]>,
+    /// Each leaf's frame at corner 0 (the mesh leaves' tangent, binormal and normal: 0x0052C8E0).
+    tangents: Vec<[f32; 3]>,
+    binormals: Vec<[f32; 3]>,
+}
+
+/// A leaf mesh of a card (SMesh, DAOLib dev/TREES.md 2), in its own space.
+struct CardMesh {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+    indices: Vec<u32>,
 }
 
 /// A leaf card: its texture coordinates and its corners about the leaf's centre (x toward the
@@ -202,6 +214,8 @@ struct Card {
     corners: [[f32; 3]; 4],
     /// The offsets of the card's turn to the eye, in radians (TEXCOORD2.xy, 0x0052C79A..0x0052C819).
     angles: [f32; 2],
+    /// Where the card is a mesh (more than 2 indices, 0x0052C98B), the leaf is drawn as that and not as a card.
+    mesh: Option<CardMesh>,
 }
 
 /// A tree as tools/spt_bake made it.
@@ -414,8 +428,8 @@ impl Baked {
             let n = r.count()?;
             let centres = r.floats::<3>(n)?;
             let normals = r.floats::<3>(n * 4)?;
-            r.floats::<3>(n)?; // binormals (corner 0)
-            r.floats::<3>(n)?; // tangents (corner 0)
+            let binormals = r.floats::<3>(n)?; // corner 0
+            let tangents = r.floats::<3>(n)?; // corner 0
             r.floats::<1>(n)?; // dimming: spt_leafcards.psh does not read it (v1.w)
             let weights = r.floats::<2>(n)?;
             r.take(n * 4)?; // colours
@@ -428,6 +442,8 @@ impl Baked {
                 normals,
                 cards,
                 wind: wind_vertices(&weights, &matrices),
+                tangents,
+                binormals,
             });
         }
         let leaf_scalars = [r.f32()?, r.f32()?];
@@ -436,18 +452,37 @@ impl Baked {
             let [.., a0, a1] = r.floats::<6>(1)?[0];
             let uv = r.floats::<2>(4)?;
             let corners = r.floats::<3>(4)?;
-            let mesh = r.count()?;
-            if mesh > 0 {
-                r.floats::<3>(mesh * 2)?;
-                r.floats::<2>(mesh)?;
+            let count = r.count()?;
+            let mesh = if count > 0 {
+                let positions = r.floats::<3>(count)?;
+                let normals = r.floats::<3>(count)?;
+                let uv = r.floats::<2>(count)?;
                 let n = r.count()?;
-                r.take(n * 4)?;
-            }
+                let indices: Vec<u32> = r
+                    .take(n * 4)?
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| u32::from_le_bytes(*b))
+                    .collect();
+                if indices.iter().any(|&i| i as usize >= count) {
+                    return Err("a leaf mesh index past its vertices".into());
+                }
+                Some(CardMesh {
+                    positions,
+                    normals,
+                    uv,
+                    indices,
+                })
+            } else {
+                None
+            };
             cards.push(Card {
                 uv: [uv[0], uv[1], uv[2], uv[3]],
                 corners: [corners[0], corners[1], corners[2], corners[3]],
                 // degrees to radians, 0xAF14C0
                 angles: [a0 * 0.017_453_3, a1 * 0.017_453_3],
+                mesh,
             });
         }
         let (width, height) = (r.f32()?, r.f32()?);
@@ -555,7 +590,7 @@ fn leaf_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
     );
     let mut indices = Vec::with_capacity(n * 6);
     for i in 0..n {
-        let Some(card) = baked.cards.get(leaves.cards[i] as usize) else {
+        let Some(card) = baked.cards.get(leaves.cards[i] as usize).filter(|c| c.mesh.is_none()) else {
             continue;
         };
         let centre = Vec3::from_array(leaves.centres[i]);
@@ -586,6 +621,58 @@ fn leaf_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
             .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
             .with_inserted_attribute(ATTRIBUTE_TREE_WIND, winds)
             .with_inserted_attribute(ATTRIBUTE_TREE_LEAF, turns)
+            .with_inserted_indices(Indices::U32(indices)),
+    )
+}
+
+/// A level of detail's leaf meshes (the leaves whose card is a mesh) as one Bevy mesh: the exe's mode-8 vertices
+/// (0x0052C8E0) -- the mesh's vertex, its normal in the leaf's frame, the frame's three axes (corner 0), the leaf's
+/// centre, its angle index and wind. The position is placed about the centre in the frame for the enhanced path; the
+/// vanilla shader takes the mesh's own back (dot with the axes) to rock it.
+fn leaf_solid_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
+    let leaves = baked.leaves.get(level).filter(|l| !l.centres.is_empty())?;
+    let (mut positions, mut normals, mut uv, mut tangents) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut binormals, mut frame_normals, mut centres, mut winds, mut turns) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut indices = Vec::new();
+    for (i, card) in leaves.cards.iter().enumerate() {
+        let Some(mesh) = baked.cards.get(*card as usize).and_then(|c| c.mesh.as_ref()) else {
+            continue;
+        };
+        let centre = Vec3::from_array(leaves.centres[i]);
+        let t = Vec3::from_array(leaves.tangents[i]);
+        let b = Vec3::from_array(leaves.binormals[i]);
+        let n = Vec3::from_array(leaves.normals[i * 4]);
+        let first = positions.len() as u32;
+        for v in 0..mesh.positions.len() {
+            let p = Vec3::from_array(mesh.positions[v]);
+            let m = Vec3::from_array(mesh.normals[v]);
+            positions.push((centre + t * p.x + b * p.y + n * p.z).to_array());
+            normals.push((t * m.x + b * m.y + n * m.z).to_array());
+            uv.push(mesh.uv[v]);
+            tangents.push(t.extend(1.0).to_array());
+            binormals.push(b.to_array());
+            frame_normals.push(n.to_array());
+            centres.push(centre.to_array());
+            winds.push(leaves.wind[i]);
+            turns.push([0.0, 0.0, (i % WIND_LEAF_ANGLES) as f32, 1.0]);
+        }
+        indices.extend(mesh.indices.iter().map(|&k| first + k));
+    }
+    if indices.is_empty() {
+        return None;
+    }
+    Some(
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
+            .with_inserted_attribute(ATTRIBUTE_TREE_WIND, winds)
+            .with_inserted_attribute(ATTRIBUTE_TREE_LEAF, turns)
+            .with_inserted_attribute(ATTRIBUTE_TREE_B, binormals)
+            .with_inserted_attribute(ATTRIBUTE_TREE_N, frame_normals)
+            .with_inserted_attribute(ATTRIBUTE_TREE_CENTRE, centres)
             .with_inserted_indices(Indices::U32(indices)),
     )
 }
@@ -642,6 +729,8 @@ enum LodSlot {
     Branch,
     Frond,
     Leaf(usize),
+    /// The leaves that are meshes, at the same two levels as the cards (0x0052DE10 draws kinds 4 and 8 alike).
+    LeafMesh(usize),
     Billboard,
 }
 
@@ -652,6 +741,7 @@ struct TreeLevels {
     branches: Vec<Option<Handle<Mesh>>>,
     fronds: Vec<Option<Handle<Mesh>>>,
     leaves: Vec<Option<Handle<Mesh>>>,
+    leaf_meshes: Vec<Option<Handle<Mesh>>>,
     billboard: Option<Handle<Mesh>>,
     /// Whether the cutoff hides it: a tree with collision objects goes into the level's first forest (0x005CBDE0 at
     /// 0x005CC00B, GetNumCollisionObjects > 0; the others into the second, built with +0x2C set), whose draw
@@ -682,6 +772,7 @@ impl TreeLevels {
             // 0x0052CD60 keeps the fronds' level one less than GetLodValues gives, 0 at least.
             LodSlot::Frond => (&self.fronds, (values.frond - 1).max(0), values.frond_alpha),
             LodSlot::Leaf(k) => (&self.leaves, values.leaves[k], values.leaf_alphas[k]),
+            LodSlot::LeafMesh(k) => (&self.leaf_meshes, values.leaves[k], values.leaf_alphas[k]),
             LodSlot::Billboard => return None,
         };
         // 0x00530C20 and 0x0052DE10: a level past the last is the last, one below 0 is not drawn.
@@ -948,7 +1039,7 @@ fn tree_cut_fade(
     }
     let alpha = cut_alpha(cutoff.0);
     for (lod, materials) in &trees {
-        if !lod.levels.cut_away || !matches!(lod.slot, LodSlot::Frond | LodSlot::Leaf(_)) {
+        if !lod.levels.cut_away || !matches!(lod.slot, LodSlot::Frond | LodSlot::Leaf(_) | LodSlot::LeafMesh(_)) {
             continue;
         }
         if let Vanilla::Tree(handle) = &materials.vanilla
@@ -1088,6 +1179,7 @@ pub fn spawn(
                 .map(|l| add(indexed_mesh(&tree.fronds, l)))
                 .collect(),
             leaves: (0..tree.leaves.len()).map(|l| add(leaf_mesh(tree, l))).collect(),
+            leaf_meshes: (0..tree.leaves.len()).map(|l| add(leaf_solid_mesh(tree, l))).collect(),
             // Compute (0x00533F18) sets the model's +0xD58 from its name, and BuildBillboards and DrawBillboards skip such a
             // model. INFERRED (#169): that the name (+0x1C8) is the .spt's file name.
             billboard: add(tree
@@ -1112,6 +1204,10 @@ pub fn spawn(
             // The two leaf levels GetLodValues gives, each drawn with its own alpha reference (0x0052DE10).
             slots.push((TreePart::Leaf, LodSlot::Leaf(0)));
             slots.push((TreePart::Leaf, LodSlot::Leaf(1)));
+        }
+        if any(&levels.leaf_meshes) {
+            slots.push((TreePart::LeafMesh, LodSlot::LeafMesh(0)));
+            slots.push((TreePart::LeafMesh, LodSlot::LeafMesh(1)));
         }
         if levels.billboard.is_some() {
             // SPT_Billboards.sta: the alpha test passes above 84 of 255.
@@ -1170,6 +1266,7 @@ pub fn spawn(
                 LodSlot::Branch => levels.branches.iter().flatten().next(),
                 LodSlot::Frond => levels.fronds.iter().flatten().next(),
                 LodSlot::Leaf(_) => levels.leaves.iter().flatten().next(),
+                LodSlot::LeafMesh(_) => levels.leaf_meshes.iter().flatten().next(),
                 LodSlot::Billboard => levels.billboard.as_ref(),
             };
             let Some(first) = first else { continue };

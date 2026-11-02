@@ -59,6 +59,22 @@ const TAU: f32 = 6.28318548;
 
 const WIND_RATE: f32 = 30.0;
 
+@if(LEAF_MESH)
+struct Vertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(4) tangent: vec4<f32>,
+    @location(5) wind: vec4<f32>,
+    @location(6) leaf: vec4<f32>,
+    // spt_leafmeshes.vsh: the leaf's frame (tangent above, binormal, normal) and its centre.
+    @location(7) frame_b: vec3<f32>,
+    @location(8) frame_n: vec3<f32>,
+    @location(9) centre: vec3<f32>,
+};
+
+@if(!LEAF_MESH)
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
@@ -202,6 +218,41 @@ fn card_corner(corner: vec2<f32>, leaf: vec4<f32>, tag: u32) -> vec3<f32> {
     return vec3<f32>(dot(ra, o), dot(rb, o), dot(rc, o));
 }
 
+// The vertex's corner (cards and billboards); a leaf mesh has none.
+@if(LEAF_MESH)
+fn corner_of(in: Vertex) -> vec2<f32> {
+    return vec2<f32>(0.0);
+}
+
+@if(!LEAF_MESH)
+fn corner_of(in: Vertex) -> vec2<f32> {
+    return in.corner;
+}
+
+// spt_leafmeshes.vsh: the mesh vertex (its own space, recovered from the placed position by the frame) rocked about
+// the mesh's x axis by the leaf's rock, set into the leaf's frame (x T + y B + z N), and added to the leaf's wind-moved
+// centre. Returns the world position and the height above the foot (metres).
+@if(LEAF_MESH)
+fn leaf_mesh_world(in: Vertex, world_from_local: mat4x4<f32>, scale: f32, tag: u32) -> vec4<f32> {
+    let d = in.position - in.centre;
+    let local = vec3<f32>(dot(d, in.tangent.xyz), dot(d, in.frame_b), dot(d, in.frame_n));
+    let rock = material.leaf_scalars.x * leaf_angles(tag, u32(in.leaf.z)).x;
+    let c = cos(rock);
+    let s = sin(rock);
+    let m = vec3<f32>(local.x, c * local.y - s * local.z, s * local.y + c * local.z);
+    let v = m.x * in.tangent.xyz + m.y * in.frame_b + m.z * in.frame_n;
+    let foot = world_from_local[3].xyz;
+    let at = world_from_local * vec4<f32>(in.centre, 1.0);
+    let moved = wind_move(to_game(at.xyz - foot) / scale, in.wind, tag);
+    let offset = (world_from_local * vec4<f32>(v, 0.0)).xyz;
+    return vec4<f32>(foot + from_game(moved * scale) + offset, (in.centre.z + v.z) * scale);
+}
+
+@if(!LEAF_MESH)
+fn leaf_mesh_world(in: Vertex, world_from_local: mat4x4<f32>, scale: f32, tag: u32) -> vec4<f32> {
+    return vec4<f32>(0.0);
+}
+
 @vertex
 fn vertex(in: Vertex) -> VertexOutput {
     var out: VertexOutput;
@@ -227,7 +278,7 @@ fn vertex(in: Vertex) -> VertexOutput {
         let up = normalize(world_from_local[2].xyz);
         let eye_right = view.world_from_view[0].xyz;
         let right = normalize(eye_right - up * dot(eye_right, up));
-        world = vec4<f32>(foot.xyz + (right * in.corner.x + up * in.corner.y) * scale, 1.0);
+        world = vec4<f32>(foot.xyz + (right * corner_of(in).x + up * corner_of(in).y) * scale, 1.0);
         let images = max(material.billboard_size.z, 1.0);
         // The game's (x, y) is Bevy's (x, -z); the heading is that of the mesh's own x axis.
         let to_tree = foot.xyz - view.world_position;
@@ -239,21 +290,25 @@ fn vertex(in: Vertex) -> VertexOutput {
         let t = material.billboard_size.w;
         out.alpha = vec2<f32>(billboard_fade(1.0 - f, t, lod), billboard_fade(f, t, lod));
         // Left to right and bottom to top across the quad.
-        out.uv = vec2<f32>(in.corner.x / material.billboard_size.x + 0.5, in.corner.y / material.billboard_size.y);
-        out.height = in.corner.y * scale;
+        out.uv = vec2<f32>(corner_of(in).x / material.billboard_size.x + 0.5, corner_of(in).y / material.billboard_size.y);
+        out.height = corner_of(in).y * scale;
         out.world_normal = normalize(cross(right, up));
         out.world_tangent = vec4<f32>(right, 1.0);
+    } else if (part == 4u) {
+        let placed = leaf_mesh_world(in, world_from_local, scale, get_tag(in.instance_index));
+        world = vec4<f32>(placed.xyz, 1.0);
+        out.height = placed.w;
     } else if (part == 2u) {
         // spt_leafcards.vsh: the card's corner, turned by the eye's azimuth and pitch
         // (g_vCameraAngles), added to its centre. Here the eye's own right and up.
-        let centre = in.position - (in.corner.x * in.tangent.xyz + vec3<f32>(0.0, 0.0, in.corner.y));
+        let centre = in.position - (corner_of(in).x * in.tangent.xyz + vec3<f32>(0.0, 0.0, corner_of(in).y));
         let foot = world_from_local[3].xyz;
         let at = world_from_local * vec4<f32>(centre, 1.0);
         // The centre is moved by the wind before the scale and the corner added to it (the vsh's r1, then r0 * c55).
         let moved = wind_move(to_game(at.xyz - foot) / scale, in.wind, get_tag(in.instance_index));
-        let game = moved + card_corner(in.corner, in.leaf, get_tag(in.instance_index));
+        let game = moved + card_corner(corner_of(in), in.leaf, get_tag(in.instance_index));
         world = vec4<f32>(foot + from_game(game * scale), 1.0);
-        out.height = (centre.z + in.corner.y) * scale;
+        out.height = (centre.z + corner_of(in).y) * scale;
     } else {
         world = world_from_local * vec4<f32>(in.position, 1.0);
         // The branch and frond vsh scale, turn and then move the point by the wind, about the foot.

@@ -1645,6 +1645,8 @@ pub enum TreePart {
     Leaf = 2,
     /// SPT_Billboards.mat: spt_billboards0.vsh/psh, the far picture, turned about Z to the eye.
     Billboard = 3,
+    /// SPT_LeafMesh.mat: spt_leafmeshes.vsh/psh, the leaves that are meshes, rocked by the wind.
+    LeafMesh = 4,
 }
 
 impl Default for DaoTreeParams {
@@ -1700,6 +1702,24 @@ pub const ATTRIBUTE_TREE_LEAF: bevy::mesh::MeshVertexAttribute = bevy::mesh::Mes
     bevy::render::render_resource::VertexFormat::Float32x4,
 );
 
+/// A leaf mesh vertex's frame (the leaf's binormal and normal at corner 0, with its tangent in the tangent attribute)
+/// and the leaf's centre (spt_leafmeshes.vsh's v3/v2/v4 rows and v5, 0x0052C8E0).
+pub const ATTRIBUTE_TREE_B: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Tree_B",
+    988_540_943,
+    bevy::render::render_resource::VertexFormat::Float32x3,
+);
+pub const ATTRIBUTE_TREE_N: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Tree_N",
+    988_540_944,
+    bevy::render::render_resource::VertexFormat::Float32x3,
+);
+pub const ATTRIBUTE_TREE_CENTRE: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Tree_Centre",
+    988_540_945,
+    bevy::render::render_resource::VertexFormat::Float32x3,
+);
+
 impl Material for DaoTree {
     fn vertex_shader() -> ShaderRef {
         "embedded://paragon/render/shaders/dao_tree.wesl".into()
@@ -1729,15 +1749,30 @@ impl Material for DaoTree {
         layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         key: bevy::pbr::MaterialPipelineKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        let vertex_layout = layout.0.get_layout(&[
-            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
-            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
-            Mesh::ATTRIBUTE_UV_1.at_shader_location(3),
-            Mesh::ATTRIBUTE_TANGENT.at_shader_location(4),
-            ATTRIBUTE_TREE_WIND.at_shader_location(5),
-            ATTRIBUTE_TREE_LEAF.at_shader_location(6),
-        ])?;
+        let vertex_layout = if key.bind_group_data.leaf_mesh {
+            descriptor.vertex.shader_defs.push("LEAF_MESH".into());
+            layout.0.get_layout(&[
+                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+                Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+                Mesh::ATTRIBUTE_TANGENT.at_shader_location(4),
+                ATTRIBUTE_TREE_WIND.at_shader_location(5),
+                ATTRIBUTE_TREE_LEAF.at_shader_location(6),
+                ATTRIBUTE_TREE_B.at_shader_location(7),
+                ATTRIBUTE_TREE_N.at_shader_location(8),
+                ATTRIBUTE_TREE_CENTRE.at_shader_location(9),
+            ])?
+        } else {
+            layout.0.get_layout(&[
+                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+                Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+                Mesh::ATTRIBUTE_UV_1.at_shader_location(3),
+                Mesh::ATTRIBUTE_TANGENT.at_shader_location(4),
+                ATTRIBUTE_TREE_WIND.at_shader_location(5),
+                ATTRIBUTE_TREE_LEAF.at_shader_location(6),
+            ])?
+        };
         descriptor.vertex.buffers = vec![vertex_layout];
         if key.bind_group_data.two_sided {
             descriptor.primitive.cull_mode = None;
@@ -1751,12 +1786,14 @@ impl Material for DaoTree {
 #[repr(C)]
 pub struct DaoTreeKey {
     two_sided: bool,
+    leaf_mesh: bool,
 }
 
 impl From<&DaoTree> for DaoTreeKey {
     fn from(material: &DaoTree) -> Self {
         Self {
             two_sided: material.params.variant.x != TreePart::Branch as u8 as f32,
+            leaf_mesh: material.params.variant.x == TreePart::LeafMesh as u8 as f32,
         }
     }
 }

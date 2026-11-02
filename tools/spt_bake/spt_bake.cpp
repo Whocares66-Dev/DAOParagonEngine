@@ -318,6 +318,9 @@ void WriteIndexed(Out &out, Words set)
     }
 }
 
+// The cards of the tree last written that are leaf meshes (reported with its "ok" line).
+int g_meshCards = 0;
+
 void WriteLeaves(Out &out, Words geometry)
 {
     uint32_t lods = geometry[48];
@@ -376,6 +379,7 @@ void WriteLeaves(Out &out, Words geometry)
         bool isMesh = mesh && static_cast<int>(mesh[6]) >= 3 && mesh[0] > 0;
         uint32_t m = isMesh ? mesh[0] : 0;
         out.U32(m);
+        g_meshCards += m ? 1 : 0;
         if (m)
         {
             out.Floats(At<float>(mesh, 1), m, 3);
@@ -710,6 +714,7 @@ int wmain(int argc, wchar_t **argv)
         std::string error;
         Out out;
         bool crashed = false;
+        g_meshCards = 0;
         if (!ReadFile(argv[i], spt))
             error = "cannot read it";
         else if (!Guarded(st, spt, out, error, crashed))
@@ -717,7 +722,7 @@ int wmain(int argc, wchar_t **argv)
         else if (!WriteFile(outDir + L"\\" + stem + L".ptree", out.bytes))
             error = "cannot write its mesh";
         if (error.empty())
-            std::printf("ok %s\n", Narrow(stem).c_str());
+            std::printf(g_meshCards ? "ok %s (%d leaf mesh cards)\n" : "ok %s\n", Narrow(stem).c_str(), g_meshCards);
         else
         {
             std::printf("failed %s: %s\n", Narrow(stem).c_str(), error.c_str());
