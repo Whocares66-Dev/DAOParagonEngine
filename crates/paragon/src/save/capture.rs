@@ -146,6 +146,8 @@ fn quest_of(e: &paragon_script::JournalEntry) -> SavedQuest {
         completed: e.completed,
         title: e.title,
         text: e.text,
+        updated: Some(e.updated),
+        area: Some(e.area.clone()).filter(|s| !s.is_empty()),
     }
 }
 

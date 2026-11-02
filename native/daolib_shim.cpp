@@ -8406,6 +8406,8 @@ void Quests(Arena &a, const std::vector<sv::Quest> &quests, const dl_sv_quest *&
         one.title = q.titleStrref;
         one.has_text = q.textStrref != sv::kNoStrref;
         one.text = q.textStrref;
+        one.updated = q.updated;
+        one.area_tag = a.Str(q.areaTag);
         out.push_back(one);
     }
     a.Set(at, count, std::move(out));

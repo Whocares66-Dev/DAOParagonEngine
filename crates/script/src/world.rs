@@ -122,6 +122,8 @@ pub struct JournalEntry {
     pub text: Option<u32>,
     /// Changed since the player last looked (the journal screen marks it; a save does not keep it here).
     pub updated: bool,
+    /// The tag of the area the quest sends the player to (QEST's area tag), "" for none.
+    pub area: String,
 }
 
 /// The journal: the quests active and completed, and the one marked active (the map points to its destination).

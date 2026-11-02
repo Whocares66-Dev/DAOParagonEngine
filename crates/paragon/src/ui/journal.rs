@@ -409,6 +409,7 @@ mod tests {
             title: None,
             text: None,
             updated: false,
+            area: String::new(),
         }
     }
 

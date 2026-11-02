@@ -731,12 +731,14 @@ pub fn world_from_save(
         completed: q.completed,
         title: q.title,
         text: q.text,
-        updated: false,
+        updated: q.updated.unwrap_or(false),
+        area: q.area.clone().unwrap_or_default(),
     };
     // A save's journal does not say what the player has read: what was active is offered as new (as the game showed a save of
     // the original), what was finished is not.
+    // A save that does keep the flag (the original's, and Paragon's since) restores it.
     let fresh = |q: &daolib_sys::save::SavedQuest| paragon_script::JournalEntry {
-        updated: true,
+        updated: q.updated.unwrap_or(true),
         ..entry(q)
     };
     // The engine files a quest only on a flag whose journal text is a string, not empty (paragon-script's

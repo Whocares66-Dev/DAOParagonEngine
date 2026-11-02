@@ -409,6 +409,8 @@ mod sys {
         pub title: u32,
         pub has_text: i32,
         pub text: u32,
+        pub updated: u8,
+        pub area_tag: *const c_char,
     }
 
     #[repr(C)]
@@ -1215,6 +1217,12 @@ pub struct SavedQuest {
     pub completed: bool,
     pub title: Option<u32>,
     pub text: Option<u32>,
+    /// The Updated flag (changed since the player last looked); none in a JSON save from before it was kept.
+    #[serde(default)]
+    pub updated: Option<bool>,
+    /// The tag of the area the quest sends the player to; none when the save has none.
+    #[serde(default)]
+    pub area: Option<String>,
 }
 
 /// A world map's own saved state (`MAPO`, template 15): its tag, where the party is on it and the route being travelled.
@@ -1672,6 +1680,8 @@ fn quests(q: &[sys::dl_sv_quest]) -> Vec<SavedQuest> {
             completed: q.completed != 0,
             title: (q.has_title != 0).then_some(q.title),
             text: (q.has_text != 0).then_some(q.text),
+            updated: Some(q.updated != 0),
+            area: Some(cs(q.area_tag)).filter(|s| !s.is_empty()),
         })
         .collect()
 }
@@ -2009,4 +2019,28 @@ pub fn own_saves_dir() -> std::path::PathBuf {
 /// profile's, which Paragon writes only where a test or the player asks.
 pub fn own_characters_dir() -> std::path::PathBuf {
     own_saves_dir().join("Characters")
+}
+
+#[cfg(test)]
+mod quest_tests {
+    use super::SavedQuest;
+
+    #[test]
+    fn a_json_quest_without_the_flag_and_tag_loads() {
+        let old = r#"{"resref":"q","parent":"p","group":"g","completed":false,"title":1,"text":null}"#;
+        let q: SavedQuest = serde_json::from_str(old).unwrap();
+        assert_eq!((q.updated, q.area), (None, None));
+    }
+
+    #[test]
+    fn the_flag_and_tag_round_trip() {
+        let q = SavedQuest {
+            resref: "q".into(),
+            updated: Some(true),
+            area: Some("den200ar_alienage".into()),
+            ..Default::default()
+        };
+        let back: SavedQuest = serde_json::from_str(&serde_json::to_string(&q).unwrap()).unwrap();
+        assert_eq!(back, q);
+    }
 }

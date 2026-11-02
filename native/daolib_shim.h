@@ -1686,6 +1686,8 @@ extern "C"
         uint32_t title;
         int32_t has_text;
         uint32_t text;
+        uint8_t updated;       // changed since the player last looked
+        const char *area_tag;  // the tag of the area the quest sends the player to ("" for none)
     } dl_sv_quest;
 
     typedef struct dl_sv_group

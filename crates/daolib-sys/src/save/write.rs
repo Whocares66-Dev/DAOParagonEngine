@@ -522,6 +522,8 @@ fn quests(a: &mut Arena, quests: &[SavedQuest]) -> (*const sys::dl_sv_quest, u32
             title: q.title.unwrap_or(u32::MAX),
             has_text: i32::from(q.text.is_some()),
             text: q.text.unwrap_or(u32::MAX),
+            updated: u8::from(q.updated.unwrap_or(false)),
+            area_tag: a.s(q.area.as_deref().unwrap_or("")),
         })
         .collect();
     a.v(list)

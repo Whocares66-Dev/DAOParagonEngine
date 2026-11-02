@@ -1072,6 +1072,11 @@ void PutQuests(std::vector<sv::Quest> &list, std::span<const dl_sv_quest> views,
             q.textStrref = v.has_text ? v.text : sv::kNoStrref;
         }
         q.completed = v.completed;
+        // The file keeps 255 for a finished entry's flag, which only a changed truth value replaces.
+        if ((q.updated != 0) != (v.updated != 0))
+            q.updated = v.updated;
+        if (v.area_tag && *v.area_tag)
+            q.areaTag = Wide(v.area_tag);
         out.push_back(std::move(q));
     }
     list = std::move(out);
