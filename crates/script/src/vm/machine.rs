@@ -250,6 +250,31 @@ pub trait Host {
 /// 0x20000 (DAOLib dev/NCS.md).
 const BUDGET: u64 = 0x20000;
 
+/// How many scripts may be running at once, one inside another: the exe has ten slots, and neither loading a script
+/// nor resuming one takes an eleventh (`CVirtualMachine::LoadScript` 0x00A2DDB0, `PushScript` 0x00A2DE20, its -0x279).
+const MAX_NESTED: u32 = 10;
+
+thread_local! {
+    /// The scripts running now on this thread, all the machines' (the exe's one machine's count, +0x64).
+    static NESTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// A run counted among the scripts running, or refused, not begun, past the limit.
+fn nested(script: &str, run: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
+    let depth = NESTED.get();
+    if depth >= MAX_NESTED {
+        return Err(Error {
+            script: script.to_owned(),
+            offset: 0,
+            what: format!("{depth} scripts are already running"),
+        });
+    }
+    NESTED.set(depth + 1);
+    let result = run();
+    NESTED.set(depth);
+    result
+}
+
 /// The machine: a stack of cells, its base pointer, its calls' returns.
 #[derive(Debug)]
 pub struct Machine {
@@ -298,7 +323,7 @@ impl Machine {
         self.stack.clear();
         self.bp = 0;
         self.calls.clear();
-        self.execute(script, 0, host)
+        nested(&script.name, || self.execute(script, 0, host))
     }
 
     /// Runs a delayed action in the frame its `STORE_STATE` saved.
@@ -307,7 +332,8 @@ impl Machine {
         self.stack = saved.globals;
         self.stack.extend(saved.locals);
         self.calls.clear();
-        self.execute(&saved.script, saved.resume, host)
+        let script = saved.script;
+        nested(&script.name, || self.execute(&script, saved.resume, host))
     }
 
     /// The frame the last `STORE_STATE` saved, for the command that takes it.
@@ -827,6 +853,43 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    /// A host whose command 4 runs the same script again, inside the one calling it.
+    struct Recursive {
+        script: Arc<Script>,
+        depth: u32,
+        refused: Option<Error>,
+    }
+
+    impl Host for Recursive {
+        fn call(&mut self, _: &mut Machine, _: u16, _: u8) -> Result<(), String> {
+            self.depth += 1;
+            let script = self.script.clone();
+            if let Err(error) = Machine::default().run(&script, self) {
+                self.refused.get_or_insert(error);
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_eleventh_script_running_is_refused() {
+        let script = Arc::new(Script::assemble(
+            "again",
+            vec![Op::Action { command: 4, args: 0 }, Op::Retn],
+        ));
+        let mut host = Recursive {
+            script: script.clone(),
+            depth: 0,
+            refused: None,
+        };
+        assert!(Machine::default().run(&script, &mut host).is_ok());
+        // Ten running: the tenth's call asks for an eleventh, which is the only one refused.
+        assert_eq!(host.depth, 10);
+        assert_eq!(host.refused.as_ref().map(|e| e.script.as_str()), Some("again"));
+        // And the count is back for the next run.
+        assert_eq!(NESTED.get(), 0);
     }
 
     fn run(ops: Vec<Op>) -> (Recorder, Result<(), Error>) {
