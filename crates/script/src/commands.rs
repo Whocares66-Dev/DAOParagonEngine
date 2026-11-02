@@ -10,6 +10,7 @@
 
 pub(crate) mod animation;
 pub(crate) mod functions;
+pub mod interact;
 pub(crate) mod queue;
 
 #[cfg(test)]

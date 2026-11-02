@@ -129,6 +129,8 @@ pub struct Performer {
     /// A one-shot row played on it outside its commands (`PlayRow`, a conversation line's gesture): when it ends, its node,
     /// and the row its TransitionTo goes on to (`play_rows`).
     gesture: Option<(f32, AnimationNodeIndex, i32)>,
+    /// The interact command (type 37) under way: its reposition and sync animation (`interact`).
+    pub(super) interact: Option<super::interact::Interacting>,
 }
 
 /// A deathblow under way, on the attacker (CommandDeathBlow, its start 0x00745E10 and sub-action 37: lib-agent-2).
@@ -1053,6 +1055,7 @@ impl Performer {
             pose: None,
             blow: None,
             gesture: None,
+            interact: None,
         }
     }
 
@@ -1463,11 +1466,30 @@ pub(super) fn fetch_clips(
             .current
             .as_ref()
             .or(o.commands.front())
-            .filter(|c| c.kind == PLAY_ANIMATION || c.kind == USE_ABILITY)
+            .filter(|c| c.kind == PLAY_ANIMATION || c.kind == USE_ABILITY || c.kind == paragon_script::INTERACT)
         else {
             continue;
         };
         let data = InstallData::new(&install.0, None);
+        if command.kind == paragon_script::INTERACT {
+            // An interaction's clips: its table's cells for this creature's side (sub-action 53, 0x007A4BC0), each made as
+            // the row is, with no chain after it.
+            for row in super::interact::clip_rows(&world.0, &data, command) {
+                if !performer.clips.contains_key(&row) {
+                    load_row(
+                        &install.0,
+                        &mut graphs,
+                        &mut clip_assets,
+                        graph,
+                        rest,
+                        tree,
+                        &mut performer,
+                        row,
+                    );
+                }
+            }
+            continue;
+        }
         // A PlayAnimation's row; an ability's conjure and cast rows (its CastAnim, the talents' `sw_tal_*` among them,
         // which the creature's load does not preload: #304's hurlocks stood still through Shield Bash and Assault).
         let first = command.ints.first().copied().unwrap_or(0);

@@ -15,6 +15,7 @@ pub(crate) mod chargen;
 pub(crate) mod commands;
 pub(crate) mod death;
 pub(crate) mod install_data;
+pub(crate) mod interact;
 pub(crate) mod performer;
 pub(crate) mod plots;
 pub(crate) mod route;

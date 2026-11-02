@@ -1,0 +1,416 @@
+//! The interact command (type 37) carried out: where the creature stands, and the phases of its sync animation (GOG
+//! DAOrigins.exe 1.05; two readings reconciled by paragon-agent-2, GitHub #360 item 1).
+//!
+//! The script command (`InteractWithObject`, 0x0065C110) queues the command (`functions.rs`). Its start
+//! (`Commands::InteractStart`, 0x00743690) queues sub-actions: a reposition (14 then 42, or 15 then 39) unless the script
+//! asked to skip it, then sub-action 53 (0x007A6EA0), the sync animation. This module holds what is pure: the placement
+//! maths (`GdaTables::ComputeSyncPlacement`, 0x005CA860), the reposition chosen, the clip columns (0x007A4BC0) and the
+//! phase sequence of sub-action 53. The host walks, turns and plays the clips.
+//!
+//! INFERRED (#169), apart from the reading's own: the direction of a placeable's +0x130 vector (taken as its facing, the
+//! model's +y turned by it, as a use takes the front), and the yaw's sign (positive counter-clockwise about +Z, as
+//! `Quaternion::FromYawPitchRoll` 0x004EE200 is taken to turn).
+
+use super::CommandData;
+use crate::world::game::Data;
+
+/// syncplaceableanimations (0x7B): a placeable partner's rows (Enter, Pose1..3, Exit, and the placement columns).
+pub const TABLE_SYNC_PLACEABLE: i32 = 123;
+/// synccreatureanimations (0x7C): a creature partner's (also the Sync columns).
+pub const TABLE_SYNC_CREATURE: i32 = 124;
+
+/// The command data's slots (`Commands::InteractStart`, `QueueInteractCommand` 0x006A3920): flag 1 skip reposition, flag 2
+/// the initiator, flag 4 play the exit.
+pub const FLAG_SKIP: usize = 1;
+pub const FLAG_INITIATOR: usize = 2;
+pub const FLAG_PLAY_EXIT: usize = 4;
+
+/// A row of table 123 that places a creature (`GdaTables::GetSyncPlacement` 0x005CA7B0): its Percentage is above 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SyncPlacement {
+    pub angle_atk: f32,
+    pub angle_targ: f32,
+    pub distance: f32,
+}
+
+/// The row of table 123 for an interaction id, or none if it has no row or its Percentage is not above 0.
+pub fn sync_placement(data: &dyn Data, row: i32) -> Option<SyncPlacement> {
+    let float = |column: &str| data.m2da_float(TABLE_SYNC_PLACEABLE, column, row, "");
+    if float("Percentage")? <= 0.0 {
+        return None;
+    }
+    Some(SyncPlacement {
+        angle_atk: float("AngleATK")?,
+        angle_targ: float("AngleTarg")?,
+        distance: float("Distance")?,
+    })
+}
+
+/// A vector turned about +Z by `degrees` (positive counter-clockwise: inferred).
+fn turned(v: [f32; 2], degrees: f32) -> [f32; 2] {
+    let (s, c) = degrees.to_radians().sin_cos();
+    [v[0] * c - v[1] * s, v[0] * s + v[1] * c]
+}
+
+/// `GdaTables::ComputeSyncPlacement` (0x005CA860): the spot, the partner's position plus Distance times its direction turned
+/// by -AngleTarg, and the facing vector, that direction turned by 180 - AngleATK. `direction` is the partner's +0x130
+/// (a unit vector in the ground plane; inferred, see the module head). The spot keeps the partner's height.
+pub fn compute_placement(row: &SyncPlacement, position: [f32; 3], direction: [f32; 2]) -> ([f32; 3], [f32; 2]) {
+    let to = turned(direction, -row.angle_targ);
+    let spot = [
+        position[0] + row.distance * to[0],
+        position[1] + row.distance * to[1],
+        position[2],
+    ];
+    (spot, turned(direction, 180.0 - row.angle_atk))
+}
+
+/// What the start queues before the sync animation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reposition {
+    /// Nothing: the script asked to skip it, or the creature is within its personal space of the spot.
+    Nothing,
+    /// Sub-action 14, a move to the spot within 0.1 m, then 42, a turn to the facing vector.
+    Spot { spot: [f32; 3], facing: [f32; 2] },
+    /// Sub-action 15, an approach within 0.1 m with no line of sight needed, then 39, a turn to the partner.
+    Approach,
+}
+
+/// How near the approach and the move to the spot bring the creature (their float 0).
+pub const REPOSITION_RANGE: f32 = 0.1;
+
+/// The start's choice (0x00743690). `row` is the table-123 row where the partner is a placeable that has a usable one;
+/// `partner` its position and direction; `creature` the creature's position and `per_space` its PersonalSpace (slot 0x9C).
+pub fn reposition(
+    skip: bool,
+    row: Option<(SyncPlacement, [f32; 3], [f32; 2])>,
+    creature: [f32; 3],
+    per_space: f32,
+) -> Reposition {
+    if skip {
+        return Reposition::Nothing;
+    }
+    let Some((row, position, direction)) = row else {
+        return Reposition::Approach;
+    };
+    let (spot, facing) = compute_placement(&row, position, direction);
+    if (spot[0] - creature[0]).hypot(spot[1] - creature[1]) <= per_space {
+        Reposition::Nothing
+    } else {
+        Reposition::Spot { spot, facing }
+    }
+}
+
+/// The phase of sub-action 53 (its int 3): 0 Enter, 1 the pose, 2 Exit.
+pub const ENTER: u8 = 0;
+pub const POSE: u8 = 1;
+pub const EXIT: u8 = 2;
+
+/// The table sub-action 53 reads: 124 for a creature partner, else 123.
+pub fn table_of(partner_is_creature: bool) -> i32 {
+    if partner_is_creature {
+        TABLE_SYNC_CREATURE
+    } else {
+        TABLE_SYNC_PLACEABLE
+    }
+}
+
+/// Whether this creature takes the plain columns (Enter, Pose<n>, Exit): the initiator, or when the partner is not a
+/// creature; the creature that is the partner takes the Sync ones.
+pub fn first_side(initiator: bool, partner_is_creature: bool) -> bool {
+    initiator || !partner_is_creature
+}
+
+/// The column of a phase's clip (0x007A4BC0, `pose%s%d`): `first` the plain family, else the Sync one. A pose outside 1..3
+/// has no column (the sub-action then answers -3).
+pub fn column(first: bool, phase: u8, pose: i32) -> Option<String> {
+    Some(match (phase, first) {
+        (ENTER, true) => "Enter".to_owned(),
+        (ENTER, false) => "EnterSync".to_owned(),
+        (POSE, _) if (1..=3).contains(&pose) => format!("Pose{}{pose}", if first { "" } else { "Sync" }),
+        (EXIT, true) => "Exit".to_owned(),
+        (EXIT, false) => "ExitSync".to_owned(),
+        _ => return None,
+    })
+}
+
+/// The animation id (a row of the animation tables) of a phase's clip, 0 where the table has none.
+pub fn clip_of(data: &dyn Data, table: i32, first: bool, phase: u8, id: i32, pose: i32) -> i32 {
+    column(first, phase, pose)
+        .and_then(|c| data.m2da_int(table, &c, id, ""))
+        .unwrap_or(0)
+}
+
+/// Every clip a row of the table may play for this side, to be made ready before the phases run.
+pub fn clips_of(data: &dyn Data, table: i32, first: bool, id: i32) -> Vec<i32> {
+    let mut rows: Vec<i32> = [(ENTER, 0), (POSE, 1), (POSE, 2), (POSE, 3), (EXIT, 0)]
+        .into_iter()
+        .map(|(phase, pose)| clip_of(data, table, first, phase, id, pose))
+        .filter(|a| *a > 0)
+        .collect();
+    rows.dedup();
+    rows
+}
+
+/// What sub-action 53's step asks of the host.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    /// The phase playing is not over.
+    Wait,
+    /// Play this phase's clip (the host times it: [`phase_seconds`]).
+    Play(u8),
+    /// End the command with this status (1, or 2 for COMMAND_LOOPING).
+    End(i32),
+}
+
+/// Sub-action 53's state between steps: its ints 0 and 1 (the interaction and pose it plays), int 3 (the phase) and flag 0
+/// (begun).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Interaction {
+    id: i32,
+    pose: i32,
+    phase: u8,
+    begun: bool,
+}
+
+impl Interaction {
+    /// The phase playing.
+    pub fn phase(&self) -> u8 {
+        self.phase
+    }
+
+    /// One step (0x007A6EA0): `id`, `pose`, `loops` and `play_exit` as the creature holds them now (a later
+    /// InteractWithObject changes them under way), `finished` whether the playing phase's time is up.
+    pub fn step(&mut self, id: i32, pose: i32, loops: i32, play_exit: bool, finished: bool) -> Step {
+        let id_changed = self.begun && id != self.id;
+        // A changed row starts at Enter; a changed pose in the pose phase plays the phase again.
+        if !self.begun || id_changed || (self.phase == POSE && pose != self.pose) {
+            if !self.begun || id_changed {
+                self.phase = ENTER;
+            }
+            (self.id, self.pose, self.begun) = (id, pose, true);
+            return Step::Play(self.phase);
+        }
+        if !finished {
+            return Step::Wait;
+        }
+        let ended = match self.phase {
+            // Enter done: no pose with no loops or no pose to play; it is handled as a pose phase that ended.
+            ENTER if loops != 0 && pose > 0 => {
+                self.phase = POSE;
+                return Step::Play(POSE);
+            }
+            ENTER => POSE,
+            other => other,
+        };
+        match ended {
+            POSE if loops < 0 => Step::End(super::LOOPING),
+            POSE if play_exit => {
+                self.phase = EXIT;
+                Step::Play(EXIT)
+            }
+            POSE | EXIT => Step::End(super::SUCCESSFUL),
+            _ => Step::End(super::INVALID_DATA),
+        }
+    }
+}
+
+/// A phase's time: a looping clip's length times the loops, else the clip's step length; never below 0 (a negative loops
+/// count gives a negative time, which the sub-action's RemainingMs reports as 0).
+pub fn phase_seconds(looping: bool, length: f32, step_length: f32, loops: i32) -> f32 {
+    if looping {
+        (length * loops as f32).max(0.0)
+    } else {
+        step_length.max(0.0)
+    }
+}
+
+/// The interaction a command asks for: its id, pose and loops (ints 0 to 2) and whether to play the exit (flag 4).
+pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
+    let int = |i: usize| c.ints.get(i).copied().unwrap_or(0);
+    (
+        int(0),
+        int(1),
+        int(2),
+        c.flags.get(FLAG_PLAY_EXIT).copied().unwrap_or(false),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(distance: f32, atk: f32, targ: f32) -> SyncPlacement {
+        SyncPlacement {
+            angle_atk: atk,
+            angle_targ: targ,
+            distance,
+        }
+    }
+
+    fn near(a: [f32; 2], b: [f32; 2]) -> bool {
+        (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4
+    }
+
+    #[test]
+    fn the_spot_is_distance_along_the_direction_and_the_facing_opposite() {
+        // The shipped rows have both angles 0 (Sitting: 1.37).
+        let (spot, facing) = compute_placement(&row(1.37, 0.0, 0.0), [10.0, 20.0, 1.0], [0.0, 1.0]);
+        assert!(near([spot[0], spot[1]], [10.0, 21.37]));
+        assert_eq!(spot[2], 1.0);
+        assert!(near(facing, [0.0, -1.0]));
+    }
+
+    #[test]
+    fn the_angles_turn_the_direction_by_minus_targ_and_180_minus_atk() {
+        // AngleTarg 90 turns the direction -90 degrees (clockwise): +y becomes +x.
+        let (spot, facing) = compute_placement(&row(2.0, 90.0, 90.0), [0.0, 0.0, 0.0], [0.0, 1.0]);
+        assert!(near([spot[0], spot[1]], [2.0, 0.0]));
+        // 180 - 90 = 90 counter-clockwise: +y becomes -x.
+        assert!(near(facing, [-1.0, 0.0]));
+    }
+
+    struct Table;
+    impl Data for Table {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, row, column) {
+                (123, 1, "Enter") => Some(969),
+                (123, 1, "Pose1") => Some(912),
+                (123, 1, "Exit") => Some(911),
+                (124, 1, "EnterSync") => Some(920),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, row, column) {
+                (123, 1, "Percentage") => Some(0.15),
+                (123, 1, "Distance") => Some(1.37),
+                (123, 1, "AngleATK" | "AngleTarg") => Some(0.0),
+                (123, 0, "Percentage") => Some(0.0),
+                (123, 0, _) => Some(1.0),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_row_places_only_with_a_percentage() {
+        assert_eq!(sync_placement(&Table, 1), Some(row(1.37, 0.0, 0.0)));
+        assert_eq!(sync_placement(&Table, 0), None);
+        assert_eq!(sync_placement(&Table, 7), None);
+    }
+
+    #[test]
+    fn the_reposition_follows_the_spot_the_skip_and_the_personal_space() {
+        let placed = Some((row(1.0, 0.0, 0.0), [0.0; 3], [0.0, 1.0]));
+        assert_eq!(reposition(true, placed, [5.0, 5.0, 0.0], 0.5), Reposition::Nothing);
+        // The spot is (0, 1): within PersonalSpace of it, nothing; farther, a move and a turn.
+        assert_eq!(reposition(false, placed, [0.0, 1.3, 0.0], 0.5), Reposition::Nothing);
+        assert_eq!(
+            reposition(false, placed, [3.0, 1.0, 0.0], 0.5),
+            Reposition::Spot {
+                spot: [0.0, 1.0, 0.0],
+                facing: turned([0.0, 1.0], 180.0)
+            }
+        );
+        // No usable row (a creature partner, or a placeable that has none): the approach.
+        assert_eq!(reposition(false, None, [0.0; 3], 0.5), Reposition::Approach);
+    }
+
+    #[test]
+    fn the_columns_follow_the_side_and_the_pose() {
+        let names = |first| {
+            [(ENTER, 0), (POSE, 1), (POSE, 2), (POSE, 3), (EXIT, 0)].map(|(p, pose)| column(first, p, pose).unwrap())
+        };
+        assert_eq!(names(true), ["Enter", "Pose1", "Pose2", "Pose3", "Exit"]);
+        assert_eq!(
+            names(false),
+            ["EnterSync", "PoseSync1", "PoseSync2", "PoseSync3", "ExitSync"]
+        );
+        assert_eq!((column(true, POSE, 0), column(true, POSE, 4)), (None, None));
+        // The initiator, and anyone with a placeable partner, are the first side; a creature partner the other.
+        assert!(first_side(true, true) && first_side(false, false) && first_side(true, false));
+        assert!(!first_side(false, true));
+        assert_eq!((table_of(false), table_of(true)), (123, 124));
+    }
+
+    #[test]
+    fn a_clip_is_the_cell_or_zero() {
+        assert_eq!(clip_of(&Table, 123, true, ENTER, 1, 1), 969);
+        assert_eq!(clip_of(&Table, 123, true, POSE, 1, 1), 912);
+        assert_eq!(clip_of(&Table, 123, true, POSE, 1, 2), 0);
+        assert_eq!(clip_of(&Table, 124, false, ENTER, 1, 1), 920);
+        assert_eq!(clips_of(&Table, 123, true, 1), [969, 912, 911]);
+    }
+
+    /// Steps an interaction to its end, every phase finishing when asked, and lists what was played.
+    fn run(loops: i32, pose: i32, exit: bool) -> (Vec<u8>, i32) {
+        let mut i = Interaction::default();
+        let mut played = Vec::new();
+        let mut finished = false;
+        for _ in 0..20 {
+            match i.step(1, pose, loops, exit, finished) {
+                Step::Play(p) => {
+                    played.push(p);
+                    finished = true;
+                }
+                Step::Wait => panic!("a finished phase waits"),
+                Step::End(s) => return (played, s),
+            }
+        }
+        panic!("no end");
+    }
+
+    #[test]
+    fn the_phases_by_loops_and_exit() {
+        assert_eq!(run(0, 1, true), (vec![ENTER, EXIT], 1));
+        assert_eq!(run(0, 1, false), (vec![ENTER], 1));
+        assert_eq!(run(1, 1, true), (vec![ENTER, POSE, EXIT], 1));
+        assert_eq!(run(3, 1, false), (vec![ENTER, POSE], 1));
+        // No pose to play is as no loops.
+        assert_eq!(run(3, 0, true), (vec![ENTER, EXIT], 1));
+        // Loops below 0 hold the pose: COMMAND_LOOPING, the exit never played.
+        assert_eq!(run(-1, 1, true), (vec![ENTER, POSE], 2));
+        assert_eq!(run(-1, 1, false), (vec![ENTER, POSE], 2));
+        // Pose < 1 skips the pose phase, and loops below 0 then end looping at once.
+        assert_eq!(run(-1, 0, true), (vec![ENTER], 2));
+    }
+
+    #[test]
+    fn a_phase_not_over_waits_and_a_change_under_way_restarts() {
+        let mut i = Interaction::default();
+        assert_eq!(i.step(1, 1, 2, true, false), Step::Play(ENTER));
+        assert_eq!(i.step(1, 1, 2, true, false), Step::Wait);
+        assert_eq!(i.step(1, 1, 2, true, true), Step::Play(POSE));
+        assert_eq!(i.step(1, 1, 2, true, false), Step::Wait);
+        // Another pose in the pose phase plays that phase again.
+        assert_eq!(i.step(1, 2, 2, true, false), Step::Play(POSE));
+        // Another interaction starts at Enter.
+        assert_eq!(i.step(2, 2, 2, true, false), Step::Play(ENTER));
+        // Loops changed to -1 under way: the pose phase ends looping.
+        assert_eq!(i.step(2, 2, 2, true, true), Step::Play(POSE));
+        assert_eq!(i.step(2, 2, -1, true, true), Step::End(2));
+    }
+
+    #[test]
+    fn a_phase_lasts_its_clip() {
+        assert_eq!(phase_seconds(false, 3.0, 2.5, 4), 2.5);
+        assert_eq!(phase_seconds(true, 1.5, 1.0, 4), 6.0);
+        assert_eq!(phase_seconds(true, 1.5, 1.0, 0), 0.0);
+        assert_eq!(phase_seconds(true, 1.5, 1.0, -1), 0.0);
+    }
+
+    #[test]
+    fn a_command_asks_for_its_ints_and_exit() {
+        let mut c = CommandData {
+            ints: vec![3, 2, -1],
+            flags: vec![false; 5],
+            ..CommandData::default()
+        };
+        c.flags[FLAG_PLAY_EXIT] = true;
+        assert_eq!(asks(&c), (3, 2, -1, true));
+    }
+}

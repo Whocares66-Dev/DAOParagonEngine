@@ -4,15 +4,16 @@
 
 use super::attack::{AttackState, Attacking, Body, TIMEOUT, approach_timeout, fighting};
 use super::install_data::InstallData;
+use super::interact;
 use super::performer::effects::executing_effect;
 use super::performer::{BLEND, MOVE_BLEND, Performer, overlay_stance, run_flag, runs, sheathing, step_animation};
 use super::route::{Searching, Then, mover_of, step_search};
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use bevy::prelude::*;
 use paragon_script::{
-    ATTACK, CommandData, FLY, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS,
-    PLAY_ANIMATION, PlayingAnimation, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY,
-    USE_OBJECT, WAIT,
+    ATTACK, CommandData, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
+    MOVE_TO_POINTS, PLAY_ANIMATION, PlayingAnimation, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS,
+    TURN, USE_ABILITY, USE_OBJECT, WAIT,
 };
 
 /// A creature in combat (its combat state set) stands and moves as its combat trees have it: their
@@ -252,6 +253,44 @@ pub(crate) fn carry_out(
             };
             attack.carry_out(object.0, &mut body);
             continue;
+        }
+        // An interact command (type 37) under way: its sync animation stepped; ended by the scripts' clearing it, or by a failure
+        // of its walk, the end handler (0x007472E0) still runs (the controller on, the creature on the ground).
+        if let Some(st) = performer.interact.as_ref() {
+            let ours = world
+                .0
+                .get(object.0)
+                .and_then(|o| o.current.as_ref())
+                .is_some_and(|c| c.kind == INTERACT && c.id == st.command);
+            if !ours {
+                let began = st.playing();
+                performer.interact = None;
+                interact::finish(&mut world, object.0, &mut at, ground.as_deref(), began);
+                performer.moving = false;
+                performer.searching = None;
+                performer.goal = None;
+                walker.path.clear();
+                walker.next = 0;
+                walker.turning = None;
+                if world.0.get(object.0).is_some_and(|o| o.current.is_none()) {
+                    let pause = performer.pause;
+                    transitions.play(&mut player, pause, BLEND).repeat();
+                }
+            } else if st.playing() {
+                let mut body = Body {
+                    performer: &mut performer,
+                    player: &mut player,
+                    transitions: &mut transitions,
+                    at: &at,
+                    walker: &mut walker,
+                };
+                if interact::tick(&mut world, &install.0, object.0, &mut body, now, &mut trace_lines) {
+                    interact::finish(&mut world, object.0, &mut at, ground.as_deref(), true);
+                }
+                continue;
+            } else if !performer.moving && performer.searching.is_none() {
+                interact::after_walk(&mut world, object.0, &mut performer, &mut walker, at.translation);
+            }
         }
         // A move or a timed command the scripts cleared (ClearAllCommands) stops where it is: its
         // command gone, or an ability begun in its place (use_abilities' to carry out, not this).
@@ -553,7 +592,10 @@ pub(crate) fn carry_out(
             if let Some((target, file)) = performer.talking.take() {
                 speak_to(&mut world.0, target, object.0, file);
             }
-            world.0.complete(object.0, status);
+            // An interaction's walk or turn done goes on to its next step (`interact::after_walk`), the command not ended.
+            if performer.interact.is_none() {
+                world.0.complete(object.0, status);
+            }
             trace_lines.push(format!("{now:.2} s: object {} arrives", object.0));
             if trace {
                 info!("{now:.2} s: object {} arrives", object.0);
@@ -786,6 +828,45 @@ pub(crate) fn carry_out(
                 &mut body,
                 now,
             );
+            continue;
+        }
+        // The interact command (type 37, 0x00743690): see `interact`. The walk to the spot or the partner is sub-action 14 or 15's
+        // (the move update's search, [`step_search`]), then the turn, then the animation.
+        if command.kind == INTERACT {
+            match interact::begin(&world.0, &install.0, object.0, &command) {
+                Err(status) => world.0.complete(object.0, status),
+                Ok((st, walk)) => {
+                    let playing = st.playing();
+                    performer.interact = Some(st);
+                    if let Some(walk) = walk {
+                        performer.searching = Some(Searching {
+                            command: command.id,
+                            goal: walk.goal,
+                            calls: 0,
+                            then: Then::Interact { range: walk.range },
+                        });
+                        let mut body = Body {
+                            performer: &mut performer,
+                            player: &mut player,
+                            transitions: &mut transitions,
+                            at: &at,
+                            walker: &mut walker,
+                        };
+                        step_search(
+                            &mut world,
+                            &install.0,
+                            &mut cache,
+                            talks.as_deref(),
+                            grid.as_deref(),
+                            object.0,
+                            &mut body,
+                            now,
+                        );
+                    } else if playing {
+                        interact::switch_off(&mut world, object.0);
+                    }
+                }
+            }
             continue;
         }
         // A turn to a facing (the game's degrees, as GetFacing gives them): turned toward at the

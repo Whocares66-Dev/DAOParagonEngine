@@ -123,6 +123,9 @@ pub(super) enum Then {
     },
     /// A move through several points (sub-action 52): the points after the first.
     Points { rest: Vec<Vec2> },
+    /// An interaction's reposition (sub-action 14 to the spot, 15 to the partner, within `range` of it): the command
+    /// goes on to the turn and the animation once the walk is done (`super::interact`), not ending with it.
+    Interact { range: Option<(Vec2, f32)> },
     /// A walk under way searched afresh to its goal for a creature in its way (state 2, the move update 0x007A9190): the
     /// same sub-action walks on along the new path, its standing count kept.
     Repath,
@@ -359,6 +362,20 @@ pub(super) fn step_search(
             performer.moving = true;
             performer.deadline = deadline;
             performer.begin_move(walker, body.player, body.transitions);
+        }
+        Then::Interact { range } => {
+            walker.running = runs(flag, fighting, &points);
+            let points = match range {
+                Some((there, range)) => within(points, there, range),
+                None => points,
+            };
+            // Already there: no walk, and `interact` goes on to the turn.
+            if points.len() >= 2 {
+                walker.path = points;
+                walker.next = 1;
+                performer.moving = true;
+                performer.begin_move(walker, body.player, body.transitions);
+            }
         }
         Then::Repath => {
             if points.len() < 2 {

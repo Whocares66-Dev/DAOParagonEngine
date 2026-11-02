@@ -65,6 +65,7 @@ pub use combat::{
 };
 pub use combat::{ability_open, hostile_to};
 pub use commands::animation::{AnimationStep, PlayingAnimation};
+pub use commands::interact;
 pub use commands::queue::{queue_command_back, queue_command_front, queue_player_command};
 pub use commands::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, EXECUTE_EFFECT, FLAG_PLAYER, FLAG_RUN, FLY, INTERACT,

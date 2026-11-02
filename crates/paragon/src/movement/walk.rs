@@ -1089,6 +1089,9 @@ fn obstacles(
                 || o.area != area
                 || !o.active
                 || f.world.creature_dead(id)
+                // An interaction's sub-action 53 sets the controller count to 0 (SetControllerInteractionCount 0x0069EBB0):
+                // EXCLUDE, so no sweep meets it (scripting/interact.rs).
+                || o.state.get(crate::scripting::interact::INTERACTION_COUNT) == Some(&0)
             {
                 return None;
             }
