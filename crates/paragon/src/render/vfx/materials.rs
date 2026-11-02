@@ -93,18 +93,8 @@ impl EffectLibrary {
                 .map_err(|e| format!("{object}.mao's pass: {e}"))?;
             let pixel = pass.pixel_shader.to_ascii_lowercase();
             let vertex = pass.vertex_shader.to_ascii_lowercase();
-            let parameter = |name: &str| {
-                mao.parameters()
-                    .into_iter()
-                    .find(|p| p.name.eq_ignore_ascii_case(name))
-                    .map(|p| p.value)
-                    .or_else(|| {
-                        pass.parameters
-                            .iter()
-                            .find(|p| p.name.eq_ignore_ascii_case(name))
-                            .map(|p| p.default.clone())
-                    })
-            };
+            let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters());
+            let parameter = |name: &str| values.get(&name.to_ascii_lowercase()).cloned();
             let texture_of = |slot: &str| {
                 mao.textures()
                     .into_iter()
@@ -337,18 +327,8 @@ impl EffectLibrary {
                 .pass(&mao.material(), &semantic)
                 .map_err(|e| format!("{object}.mao's pass: {e}"))?;
             let pixel = pass.pixel_shader.to_ascii_lowercase();
-            let parameter = |name: &str| {
-                mao.parameters()
-                    .into_iter()
-                    .find(|p| p.name.eq_ignore_ascii_case(name))
-                    .map(|p| p.value)
-                    .or_else(|| {
-                        pass.parameters
-                            .iter()
-                            .find(|p| p.name.eq_ignore_ascii_case(name))
-                            .map(|p| p.default.clone())
-                    })
-            };
+            let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters());
+            let parameter = |name: &str| values.get(&name.to_ascii_lowercase()).cloned();
             let number = |name: &str, default: f32| {
                 parameter(name)
                     .and_then(|v| v.trim().trim_end_matches(['f', 'F']).parse::<f32>().ok())

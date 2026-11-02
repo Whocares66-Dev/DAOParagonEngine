@@ -131,10 +131,18 @@ struct Maps {
     near_blurred: bool,
 }
 
+/// VideoOptions.GraphicsDetailLevel, clamped to 0 to 3 as the start-up's reader does before giving it (0x0040E4F0).
+pub fn graphics_detail() -> i32 {
+    detail_of(&crate::ui::options::Options::load())
+}
+
+fn detail_of(options: &crate::ui::options::Options) -> i32 {
+    (options.number("VideoOptions.GraphicsDetailLevel") as i32).clamp(0, 3)
+}
+
 fn read_quality(mut commands: Commands) {
     let options = crate::ui::options::Options::load();
-    // Clamped to 0 to 3 as the start-up's reader does before giving it (0x0040E4F0).
-    let detail = (options.number("VideoOptions.GraphicsDetailLevel") as i32).clamp(0, 3);
+    let detail = detail_of(&options);
     let maps = match detail {
         _ if options.number("VideoOptions.EnableShadows") == 0.0 => None,
         0 => None,

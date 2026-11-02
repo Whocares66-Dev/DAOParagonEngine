@@ -11,16 +11,25 @@ use bevy::shader::ShaderRef;
 
 pub struct DaoMaterialPlugin;
 
-/// The game draws its blended passes in the groups of `dadefaultsub.sub.xml` (packages/core/data/subqueuefiles.erf; DAOLib
-/// dev/EFFECTS.md, "The draw order"): the sky dome (`SkyDome`, the clouds' draw among it), then after the opaque ones the
-/// water (`WaterPlanes`: "render water planes before everything else transparent"; a distortion water in
-/// `DistortionDiffuse_Water`, also ahead), and only then `TransparentGeometry`, the emitters and the transparent class
-/// sorted farthest first. Bevy sorts its one transparent phase by each mesh's view depth plus the material's bias, so the
-/// dome and the water are given biases past any depth a level has: a water plane's middle can lie behind the camera
-/// (the Fade's, 1000 m square, put it after the anvil's fire and over the flames, #212).
-pub const SKY_FIRST: f32 = -2.0e6;
-/// See [`SKY_FIRST`].
-pub const WATER_FIRST: f32 = -1.0e6;
+/// The game draws in the groups of `dadefaultsub.sub.xml` (packages/core/data/subqueuefiles.erf; core's SubmissionProgram,
+/// DAOLib #293; dev/EFFECTS.md, "The draw order"), in the order the file lists them: among them the sky dome (`SkyDome`,
+/// the clouds' draw among it), the water (`WaterPlanes`: "render water planes before everything else transparent"), and
+/// `TransparentGeometry`, the emitters and the transparent class sorted farthest first. Bevy sorts its one transparent
+/// phase by each mesh's view depth plus the material's bias (the sort key, `Transparent3d`'s distance), so a material is
+/// given a bias of its group's distance in groups from `TransparentGeometry`, `GROUP_STEP` a group, past any depth a level
+/// has: a water plane's middle can lie behind the camera (the Fade's, 1000 m square, put it after the anvil's fire and over
+/// the flames, #212). `group` is the group the program puts the material in, the one that claims it
+/// ([`daolib_sys::Materials::draw_group`]; a `keep copy` class draws it in an earlier group too) among `groups`
+/// ([`daolib_sys::Materials::draw_groups`]); 0 where it is in none or the program has no `TransparentGeometry`.
+pub fn order_bias(groups: &[String], group: Option<usize>) -> f32 {
+    let Some(transparent) = groups.iter().position(|g| g == "TransparentGeometry") else {
+        return 0.0;
+    };
+    group.map_or(0.0, |g| (g as f32 - transparent as f32) * GROUP_STEP)
+}
+
+/// The bias a group takes, per group from `TransparentGeometry` (see [`order_bias`]).
+const GROUP_STEP: f32 = 1.0e5;
 
 impl Plugin for DaoMaterialPlugin {
     fn build(&self, app: &mut App) {
@@ -55,6 +64,32 @@ impl Plugin for DaoMaterialPlugin {
         .add_systems(PreStartup, make_defaults)
         .add_systems(PostUpdate, face_heads.after(TransformSystems::Propagate));
     }
+}
+
+/// The value of each parameter a material object's pass reads, by lower-case name, as `MaterialObject::ApplyParamDefaults`
+/// (0x005028C0) leaves them: the object's own where it has one of the pass parameter's kind (the engine keeps one table
+/// per kind and asks `Has*Parameter` of that one, 0x004FF3F0 and its kin), else what the definition's parameter holds
+/// unset (`Pass parameter::unset`: a Float its Default or 0, a Vector4f its one group or zeros, an array its groups cut
+/// to Size or zeros, a matrix its Default or the identity, a texture its default's name). A parameter of the object the
+/// pass does not have is kept as written. Internal parameters, which the engine fills, are left out.
+pub fn parameter_values(
+    pass: &[daolib_sys::PassParameter],
+    object: &[daolib_sys::MaoParameter],
+) -> bevy::platform::collections::HashMap<String, String> {
+    let mut values = bevy::platform::collections::HashMap::default();
+    for p in object {
+        values.insert(p.name.to_ascii_lowercase(), p.value.clone());
+    }
+    for p in pass.iter().filter(|p| !p.internal) {
+        let name = p.name.to_ascii_lowercase();
+        let own = object
+            .iter()
+            .any(|o| o.name.eq_ignore_ascii_case(&p.name) && o.kind.eq_ignore_ascii_case(&p.kind));
+        if !own && !p.unset.is_empty() {
+            values.insert(name, p.unset.clone());
+        }
+    }
+    values
 }
 
 /// A face's surface, with the head bone its shader shadows about (Face0.psh's v_HeadBonePositionAndIndex).
@@ -595,8 +630,9 @@ pub fn clouds_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sky: DaoSkyParams
 }
 
 /// Clouds.mat's "Clouds" semantic, Clouds.vsh and Clouds.psh: the clouds of a level's sky dome,
-/// blended over the sky.
+/// blended over the sky. Drawn under its pass's render state (Clouds.sta, `render/state.rs`).
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoCloudsKey)]
 pub struct DaoClouds {
     #[uniform(0)]
     pub params: DaoCloudsParams,
@@ -612,6 +648,34 @@ pub struct DaoClouds {
     #[texture(5)]
     #[sampler(6)]
     pub perlin: Handle<Image>,
+    /// Its draw group's bias ([`order_bias`]).
+    pub order: f32,
+    /// Its pass's render state, mapped (`render::state::draw`).
+    pub state: crate::render::state::Draw,
+}
+
+/// The pipeline [`DaoClouds`] is drawn with: the parts of its state a pipeline has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DaoCloudsKey {
+    blend: Option<bevy::render::render_resource::BlendState>,
+    depth_write: bool,
+    depth_compare: bevy::render::render_resource::CompareFunction,
+    cull: Option<bevy::render::render_resource::Face>,
+}
+
+impl From<&DaoClouds> for DaoCloudsKey {
+    fn from(material: &DaoClouds) -> Self {
+        Self {
+            blend: material.state.blend,
+            depth_write: material.state.depth_write && material.state.depth_test,
+            depth_compare: if material.state.depth_test {
+                material.state.depth_compare
+            } else {
+                bevy::render::render_resource::CompareFunction::Always
+            },
+            cull: material.state.cull,
+        }
+    }
 }
 
 impl Material for DaoClouds {
@@ -624,38 +688,31 @@ impl Material for DaoClouds {
         AlphaMode::Blend
     }
 
-    /// The dome's draws are the `SkyDome` group's, before every other blended one ([`SKY_FIRST`]).
+    /// The dome's draws are the `SkyDome` group's, before every other blended one ([`order_bias`]).
     fn depth_bias(&self) -> f32 {
-        SKY_FIRST
+        self.order
     }
 
-    /// Clouds.sta: no culling, depth tested and not written. Its blend has no separate alpha
-    /// (SEPARATEALPHABLENDENABLE 0 and the colour write mask 15 in elgara-agent's capture of the
-    /// draw in Redcliffe), so the frame's alpha, which the bloom's mask reads where da_dof ran, is
-    /// blended by the colour's factors: 1 - a + a^2 over the sky (DAOLib dev/FRAME_EFFECTS.md),
-    /// where Bevy's blend keeps 1.
+    /// Clouds.sta, as the state file says it (`render/state.rs`): SRCALPHA over INVSRCALPHA, no culling, depth tested
+    /// and not written. Its blend has no separate alpha (SEPARATEALPHABLENDENABLE 0 and the colour write mask 15 in
+    /// elgara-agent's capture of the draw in Redcliffe), so the frame's alpha, which the bloom's mask reads where da_dof
+    /// ran, is blended by the colour's factors: 1 - a + a^2 over the sky (DAOLib dev/FRAME_EFFECTS.md), where Bevy's
+    /// blend keeps 1.
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
         _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-        _key: bevy::pbr::MaterialPipelineKey<Self>,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
-        descriptor.primitive.cull_mode = None;
+        let state = key.bind_group_data;
+        descriptor.primitive.cull_mode = state.cull;
         if let Some(depth) = descriptor.depth_stencil.as_mut() {
-            depth.depth_write_enabled = Some(false);
+            depth.depth_write_enabled = Some(state.depth_write);
+            depth.depth_compare = Some(state.depth_compare);
         }
-        let blend = BlendComponent {
-            src_factor: BlendFactor::SrcAlpha,
-            dst_factor: BlendFactor::OneMinusSrcAlpha,
-            operation: BlendOperation::Add,
-        };
         if let Some(fragment) = descriptor.fragment.as_mut() {
             for target in fragment.targets.iter_mut().flatten() {
-                target.blend = Some(BlendState {
-                    color: blend,
-                    alpha: blend,
-                });
+                target.blend = state.blend;
             }
         }
         Ok(())
@@ -698,6 +755,8 @@ pub struct DaoWater {
     #[texture(3, dimension = "cube")]
     #[sampler(4)]
     pub reflection: Handle<Image>,
+    /// Its draw group's bias ([`order_bias`]).
+    pub order: f32,
 }
 
 impl Material for DaoWater {
@@ -709,9 +768,9 @@ impl Material for DaoWater {
         AlphaMode::Blend
     }
 
-    /// `WaterPlanes`, before the transparent geometry and the emitters ([`WATER_FIRST`]).
+    /// `WaterPlanes`, before the transparent geometry and the emitters ([`order_bias`]).
     fn depth_bias(&self) -> f32 {
-        WATER_FIRST
+        self.order
     }
 }
 
@@ -759,6 +818,8 @@ pub struct DaoFlowingWater {
     #[texture(7)]
     #[sampler(8)]
     pub water_mask: Handle<Image>,
+    /// Its draw group's bias ([`order_bias`]).
+    pub order: f32,
 }
 
 impl Material for DaoFlowingWater {
@@ -771,9 +832,9 @@ impl Material for DaoFlowingWater {
     }
 
     /// `WaterPlanes` or, with the distortion class, `DistortionDiffuse_Water`: either way before the transparent geometry
-    /// and the emitters ([`WATER_FIRST`]).
+    /// and the emitters ([`order_bias`]).
     fn depth_bias(&self) -> f32 {
-        WATER_FIRST
+        self.order
     }
 }
 
@@ -792,7 +853,7 @@ pub struct DaoLavaParams {
     pub vertex_colour: Vec4,
 }
 
-/// Lava.mat's "Diffuse" semantic: Lava0.vsh with Lava0.psh (`shaders/dao_lava.wesl`), opaque and unlit.
+/// Lava.mat's "Opaque" semantic: Lava0.vsh with Lava0.psh (`shaders/dao_lava.wesl`), opaque and unlit.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub struct DaoLava {
     #[uniform(0)]
@@ -899,7 +960,8 @@ impl Default for DaoCharacterParams {
             // Face.mat's values as the unmodified game's draw gave them (elgara-agent's capture,
             // 2026-10-19).
             scatter: Vec4::new(1.0, 0.2, 0.2, 0.2),
-            face: Vec4::new(2.22, 1.0, 0.0, 0.0),
+            // g_fRimPower and g_fBaseMultiplier, which the pass of Face0 and Face2 gives (Face.mat: 2.00 and its own).
+            face: Vec4::ZERO,
             emotions: [Vec4::ZERO; 2],
             // Face.mat's default (face.mat.xml, CommonFace).
             specular_exponents: [
@@ -1676,6 +1738,25 @@ impl From<&DaoTree> for DaoTreeKey {
 
 #[cfg(test)]
 mod shader_tests {
+    /// Every shader of ours parses as WESL (the WGSL with imports Bevy compiles them as), with no GPU: a syntax slip in a
+    /// shader would otherwise show only when its family first draws. Names and types are not checked; wgpu does that.
+    #[test]
+    fn every_shader_of_ours_parses() {
+        let shaders = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/render/shaders");
+        let mut bad = Vec::new();
+        for entry in std::fs::read_dir(&shaders).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "wesl") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            if let Err(e) = wgsl_parse::parse_str(&text) {
+                bad.push(format!("{}: {e}", path.file_name().unwrap().to_string_lossy()));
+            }
+        }
+        assert!(bad.is_empty(), "shaders that do not parse: {bad:#?}");
+    }
+
     /// A shader's `import paragon::<path>::<module>::<item>` is the embedded file `src/<path>/<module>.wesl`
     /// (`embedded_asset!` keys each by its place under src/): a file moved without its importers fixed leaves the
     /// family that imports it uncompiled and its meshes undrawn (the rooms after #350's move), which nothing else checks.
@@ -1708,5 +1789,77 @@ mod shader_tests {
             }
         }
         assert!(missing.is_empty(), "shader imports naming no shader: {missing:?}");
+    }
+}
+
+#[cfg(test)]
+mod parameter_tests {
+    use super::parameter_values;
+    use daolib_sys::{MaoParameter, PassParameter};
+
+    fn pass(name: &str, kind: &str, unset: &str) -> PassParameter {
+        PassParameter {
+            name: name.into(),
+            kind: kind.into(),
+            default: String::new(),
+            unset: unset.into(),
+            internal: false,
+        }
+    }
+
+    fn object(name: &str, kind: &str, value: &str) -> MaoParameter {
+        MaoParameter {
+            kind: kind.into(),
+            name: name.into(),
+            value: value.into(),
+        }
+    }
+
+    /// ApplyParamDefaults (0x005028C0): the object's value wins where it has one of the pass parameter's kind; a value of
+    /// another kind is another table, so the definition's holds.
+    #[test]
+    fn an_objects_value_beats_the_definitions_by_kind() {
+        let pass = [pass("mml_fA", "Float", "0.5"), pass("mml_vB", "Vector4f", "0 0 0 0")];
+        let given = [object("mml_fA", "Float", "2"), object("mml_vB", "Float", "7")];
+        let values = parameter_values(&pass, &given);
+        assert_eq!(values["mml_fa"], "2");
+        assert_eq!(values["mml_vb"], "0 0 0 0");
+    }
+
+    /// A parameter the object leaves out holds the definition's unset value; one the pass has not is kept as written;
+    /// an internal one is left out, and a pass parameter with nothing unset adds nothing.
+    #[test]
+    fn what_the_object_leaves_out_is_the_definitions() {
+        let mut internal = pass("mml_mWorld", "Matrix4x4f", "");
+        internal.internal = true;
+        let pass = [pass("mml_fA", "Float", "0"), pass("mml_tX", "Texture", ""), internal];
+        let values = parameter_values(&pass, &[object("extra", "Float", "3")]);
+        assert_eq!(values["mml_fa"], "0");
+        assert_eq!(values["extra"], "3");
+        assert!(!values.contains_key("mml_tx") && !values.contains_key("mml_mworld"));
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::{GROUP_STEP, order_bias};
+
+    fn groups() -> Vec<String> {
+        ["SkyDome", "WaterPlanes", "TransparentGeometry", "Overlay"]
+            .map(String::from)
+            .to_vec()
+    }
+
+    /// A group sorts by its distance in groups from TransparentGeometry, before it or after; a material no group takes
+    /// takes no bias.
+    #[test]
+    fn an_earlier_group_is_biased_by_its_distance_from_the_transparent_geometry() {
+        let groups = groups();
+        assert_eq!(order_bias(&groups, Some(0)), -2.0 * GROUP_STEP);
+        assert_eq!(order_bias(&groups, Some(1)), -GROUP_STEP);
+        assert_eq!(order_bias(&groups, Some(2)), 0.0);
+        assert_eq!(order_bias(&groups, Some(3)), GROUP_STEP);
+        assert_eq!(order_bias(&groups, None), 0.0);
+        assert_eq!(order_bias(&[], Some(0)), 0.0);
     }
 }

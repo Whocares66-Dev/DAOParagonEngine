@@ -17,6 +17,7 @@ pub(crate) mod pillarbox;
 pub(crate) mod render_path;
 pub(crate) mod shadow;
 pub(crate) mod sky;
+pub(crate) mod state;
 pub(crate) mod trails;
 pub(crate) mod trees;
 pub(crate) mod vfx;

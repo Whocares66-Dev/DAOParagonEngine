@@ -1,4 +1,4 @@
-// The game's lava, Lava.mat's "Diffuse" semantic: Lava0.psh with Lava0.vsh, ported from the
+// The game's lava, Lava.mat's "Opaque" semantic (the one a lava object's DefaultSemantic names, Diffuse or Volume, reaches): Lava0.psh with Lava0.vsh, ported from the
 // listings elgara-agent's tools/shader_hlsl.py made of the game's own (DAOElgaraShaders,
 // build/scratch/materials/listings/lava0.vsh.asm and lava0.psh.asm, decompiled 2026-10-19).
 // Its registers, where it reads them, are named beside each line.
@@ -10,13 +10,6 @@
 // product's geometric mean); the vertex colour is added and the scrolling noise (smpLavaNoise)
 // fills what room is left under white. Opaque, no fog (the vertex shader's is not read).
 // In the game's gamma space, the colour written as it is (frame_space.rs).
-//
-// Lava.mat's "OpaqueVolume" semantic, Lava0.vsh with Lava0Volume.psh (DAOElgaraShaders out-asm lava0volume.psh.fxo, fxc
-// /dumpbin, read 2026-10-24), is this very shader line for line (the same four reads at the same coordinates, the same
-// channels, powers, sum and noise) but for smpDecalVolume, a volume sampler read at (uv, v0.z), v0.z being the mesh's
-// TEXCOORD0.z (Lava0.vsh `mov o1.z, v1.z`). INFERRED: the diffuse the objects name (vfx_lavacom02.dds) is a flat 512x512
-// picture in the archive (ghilana: shape flat), so it is read here as a volume one slice deep, whose every z gives that
-// slice: the same 2D read. The game's own binding of a flat picture to a volume sampler is not read.
 //
 // Departures, marked: the vertex shader's work is done per pixel. Not here: the second render
 // target (oC1, the depth for depth of field).

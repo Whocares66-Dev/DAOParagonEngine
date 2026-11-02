@@ -281,6 +281,10 @@ pub struct LevelBounds {
 /// by their names in lower case, each parameter the object's own or else the pass's default.
 struct MaterialObject {
     definition: String,
+    /// The definition's name as the object writes it ("Water.mat") and the semantic it names ("" for the default),
+    /// for the draw-order program's group (`Loader::order`).
+    material: String,
+    semantic: String,
     /// The vertex shader of the same pass, in lower case ("char2.vsh").
     vertex_shader: String,
     pixel_shader: String,
@@ -289,6 +293,9 @@ struct MaterialObject {
     /// Whether its definition's second pass is DistortionGeom.vsh with DistortionGeom.psh (DistortionMaskDiffuse.mat's
     /// Prop and Static semantics: "Pass 1", DistortionMask.sta), drawn over the first (see [`Loader::distortion_over`]).
     distortion_pass: bool,
+    /// Whether the engine draws it: its definition has a semantic and a valid technique for it
+    /// (`SelectTechnique`, DAOLib #298). One with none draws nothing.
+    drawn: bool,
     textures: HashMap<String, String>,
     parameters: HashMap<String, String>,
 }
@@ -324,7 +331,6 @@ impl MaterialObject {
         StaticVariant::of(&self.pixel_shader)
     }
 
-    /// Whether its shader tests alpha or blends: the alpha and punch-through variants.
     /// Whether its shader tests alpha or blends: by its definition's or pixel shader's name, or
     /// its render state's (a punch-through state, "...Pnch.sta", tests alpha: the lashes' strip,
     /// drawn opaque, was a dark band about the eyes).
@@ -1068,17 +1074,11 @@ impl Loader<'_> {
             Ok(mao) => {
                 let definition = mao.material().to_ascii_lowercase();
                 *self.cache.definitions.entry(definition.clone()).or_default() += 1;
-                // Stand-in: Lava.mat's objects name the semantics "Diffuse" and "Volume", which the
-                // definition does not have (it has "Opaque" and "OpaqueVolume", one pass each, in
-                // that order); how the game maps them is not read (asked of lib-agent-2).
-                let semantic = match (mao.material().to_ascii_lowercase().as_str(), mao.semantic().as_str()) {
-                    ("lava.mat", "Diffuse") => "Opaque".to_owned(),
-                    ("lava.mat", "Volume") => "OpaqueVolume".to_owned(),
-                    // Clouds.mat has no "Default" semantic, and the sky dome's CloudMaterial names none: the
-                    // game drew Clouds.psh with it (elgara-agent's capture of the Fade), the first.
-                    ("clouds.mat", "Default" | "") => "Clouds".to_owned(),
-                    _ => mao.semantic(),
-                };
+                // The object's DefaultSemantic is taken where the definition has a semantic of that name, else the
+                // definition's own default (0x00507BB2 and 0x00503520; the shim's pass_at does it): Lava.mat's
+                // "Diffuse" and "Volume", which it has not, draw its first semantic, Opaque; Clouds.mat, which has
+                // no "Default", draws its first, Clouds (as elgara-agent's capture of the Fade showed).
+                let semantic = mao.semantic();
                 let pass = self
                     .definitions
                     .pass(&mao.material(), &semantic)
@@ -1097,24 +1097,24 @@ impl Loader<'_> {
                         p.vertex_shader.eq_ignore_ascii_case("distortiongeom.vsh")
                             && p.pixel_shader.eq_ignore_ascii_case("distortiongeom.psh")
                     });
-                // The pass's defaults, then what the object overrides.
-                let mut parameters: HashMap<String, String> = pass
-                    .iter()
-                    .flat_map(|p| &p.parameters)
-                    .filter(|p| !p.internal && !p.default.is_empty())
-                    .map(|p| (p.name.to_ascii_lowercase(), p.default.clone()))
-                    .collect();
-                parameters.extend(
-                    mao.parameters()
-                        .into_iter()
-                        .map(|p| (p.name.to_ascii_lowercase(), p.value)),
+                let parameters = crate::render::material::parameter_values(
+                    pass.as_ref().map_or(&[], |p| &p.parameters),
+                    &mao.parameters(),
                 );
                 Some(Arc::new(MaterialObject {
                     definition,
+                    material: mao.material(),
+                    semantic: semantic.clone(),
                     vertex_shader,
                     pixel_shader,
                     state,
                     distortion_pass,
+                    // A definition the archive has but no technique of it is valid draws nothing: INFERRED (#169),
+                    // MATERIALS.md marks the engine's treatment of an invalid semantic [I] (the exe may give a wholly
+                    // invalid material Default_Miss01, 0x004F49B0, if the material's vtable +0x1C answers its validity:
+                    // not identified). A definition the archive lacks is drawn by the old stand-in below, also
+                    // INFERRED: the exe gives a missing .mat its default material (0x004F8370), whose name is not read.
+                    drawn: pass.is_some() || !self.definitions.has_definition(&mao.material()),
                     textures: mao
                         .textures()
                         .into_iter()
@@ -1203,6 +1203,14 @@ impl Loader<'_> {
             .is_some_and(|o| matches!(o.definition.as_str(), "water.mat" | "lava.mat"))
     }
 
+    /// Whether the engine draws a material object at all: its definition has a technique it can draw with (a definition
+    /// the install lacks is drawn by the stand-in, inferred). A mesh with none is not spawned.
+    fn is_drawn(&mut self, name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        self.object(&key).is_none_or(|o| o.drawn)
+    }
+
     /// A mesh node's materials, both paths'.
     fn materials(&mut self, name: &str, part: Option<&LightmapPart>, lighting: &ObjectLighting) -> PathMaterials {
         let _phase = daolib_sys::profile::phase("materials");
@@ -1210,6 +1218,14 @@ impl Loader<'_> {
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key);
         let vanilla = match &object {
+            // Not spawned at the mesh sites (`Loader::is_drawn`); a character part is given this stand-in.
+            Some(object) if !object.drawn => {
+                let nothing = self.nothing_material();
+                return PathMaterials {
+                    vanilla: Vanilla::Standard(nothing.clone()),
+                    enhanced: nothing,
+                };
+            }
             Some(object) if object.static_variant().is_some() => {
                 Vanilla::Static(self.static_material(&key, object, part, lighting))
             }
@@ -1229,10 +1245,7 @@ impl Loader<'_> {
             Some(object) if object.pixel_shader == "waterflowing0.psh" => {
                 Vanilla::FlowingWater(self.flowing_water_material(&key, object, lighting))
             }
-            // Lava0Volume.psh (Lava.mat's OpaqueVolume) is Lava0.psh with its diffuse read as a volume: see dao_lava.wesl.
-            Some(object) if matches!(object.pixel_shader.as_str(), "lava0.psh" | "lava0volume.psh") => {
-                Vanilla::Lava(self.lava_material(&key, object))
-            }
+            Some(object) if object.pixel_shader == "lava0.psh" => Vanilla::Lava(self.lava_material(&key, object)),
             Some(object) if object.pixel_shader == "clouds.psh" => Vanilla::Clouds(self.clouds_material(&key, object)),
             Some(object)
                 if object.pixel_shader == "distortiongeom.psh" && object.vertex_shader == "distortiongeom.vsh" =>
@@ -2231,14 +2244,41 @@ impl Loader<'_> {
             .unwrap_or(1.0);
         let mut params = self.look.clouds.unwrap_or_default();
         params.opacity.x = opacity;
+        let order = self.order(object);
+        let state = self.pass_state(object);
         let handle = self.clouds.add(crate::render::material::DaoClouds {
             params,
             texture_a,
             texture_b,
             perlin,
+            order,
+            state,
         });
         self.cache.clouds.insert(key.to_owned(), handle.clone());
         handle
+    }
+
+    /// The pipeline settings of a material object's pass state (`render::state::draw`): its `.sta` over DefaultState.sta,
+    /// or Direct3D's defaults where the install has no such file.
+    fn pass_state(&mut self, object: &MaterialObject) -> crate::render::state::Draw {
+        let state = self.definitions.state(&object.state).unwrap_or_else(|| {
+            self.cache
+                .missing
+                .push(format!("{}: no render state file", object.state));
+            daolib_sys::RenderState {
+                device: [None; daolib_sys::STATE_COUNT],
+                samplers: [[None; daolib_sys::SAMPLER_STATE_COUNT]; daolib_sys::SAMPLER_STAGES],
+            }
+        });
+        crate::render::state::draw(&state)
+    }
+
+    /// The bias of the draw-order program's group a material object is in (`order_bias`).
+    fn order(&self, object: &MaterialObject) -> f32 {
+        crate::render::material::order_bias(
+            &self.definitions.draw_groups(),
+            self.definitions.draw_group(&object.material, &object.semantic),
+        )
     }
 
     /// A water plane (Water0.psh and Water0NoSpec.psh, `shaders/dao_water.wesl`): the object's
@@ -2296,10 +2336,12 @@ impl Loader<'_> {
             .and_then(|name| self.image(name, false))
             .unwrap_or_else(|| self.defaults.flat_normal.clone());
         let reflection = self.probe_cube(lighting);
+        let order = self.order(object);
         let handle = self.waters.add(crate::render::material::DaoWater {
             params,
             normal_map,
             reflection,
+            order,
         });
         self.cache.waters.insert(cache_key, handle.clone());
         handle
@@ -2368,12 +2410,14 @@ impl Loader<'_> {
             .and_then(|name| self.image(name, false))
             .unwrap_or_else(|| self.defaults.white.clone());
         let reflection = self.probe_cube(lighting);
+        let order = self.order(object);
         let handle = self.flows.add(crate::render::material::DaoFlowingWater {
             params,
             normal_map,
             reflection,
             decal,
             water_mask,
+            order,
         });
         self.cache.flows.insert(cache_key, handle.clone());
         handle
@@ -3291,11 +3335,15 @@ pub fn spawn_level(
                         probe: crate::render::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
                         owner_prop,
                     };
+                    // The first record of the mesh's exact name (0x00548860 compares with 0x004C0DE0, case-sensitive,
+                    // in order); a mesh with none keeps its own material. Over the install's 154499 lookups in 6027
+                    // rooms the exact and the case-blind find never differ (examples/lightmap_case.rs).
                     let part = lightmaps
-                        .then(|| placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part)))
+                        .then(|| placed.parts.iter().find(|p| p.part == mesh.part))
                         .flatten();
                     drop(lighting_phase);
                     let materials = loader.materials(&mesh.material, part, &lighting);
+                    let spawned = loader.is_drawn(&mesh.material);
                     if matches!(materials.vanilla, Vanilla::Static(_)) {
                         ported += 1;
                     }
@@ -3305,8 +3353,10 @@ pub fn spawn_level(
                     // (the blended surface) after it, so the surface lies over the distorted frame: the distortion child
                     // here (the transmissive phase) comes before the blended surface (the transparent phase), as the game's.
                     let distortion = loader.distortion_over(&mesh.material);
-                    entity.insert((Mesh3d(handle.clone()), materials));
-                    if let Some(distortion) = distortion {
+                    if spawned {
+                        entity.insert((Mesh3d(handle.clone()), materials));
+                    }
+                    if let Some(distortion) = distortion.filter(|_| spawned) {
                         info!("{}: {} drawn with its distortion pass too", node.name, mesh.material);
                         let nothing = loader.nothing_material();
                         let parent = entity.id();
@@ -3744,10 +3794,12 @@ pub(crate) fn spawn_stage_set(
                         owner_prop: false,
                     };
                     let part = lightmaps
-                        .then(|| placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part)))
+                        .then(|| placed.parts.iter().find(|p| p.part == mesh.part))
                         .flatten();
                     let materials = loader.materials(&mesh.material, part, &lighting);
-                    entity.insert((Mesh3d(handle), materials));
+                    if loader.is_drawn(&mesh.material) {
+                        entity.insert((Mesh3d(handle), materials));
+                    }
                     if let Some(part) = part
                         && let Some(atlas) = loader.image_or_none(&part.atlas, true)
                     {

@@ -48,7 +48,9 @@
 #include "dao/core/Level.h"
 #include "dao/core/MaterialDefinition.h"
 #include "dao/core/MaterialObject.h"
+#include "dao/core/MaterialState.h"
 #include "dao/core/Model.h"
+#include "dao/core/SubmissionProgram.h"
 #include "dao/core/Plot.h"
 #include "dao/core/Savegame.h"
 #include "dao/core/SaveMeta.h"
@@ -69,6 +71,7 @@
 #include <string_view>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -370,6 +373,18 @@ struct dl_layout
 struct dl_materials
 {
     core::erf::Archive archive;
+    // VideoOptions.GraphicsDetailLevel, 0 to 3: the level SelectTechnique takes its blocks by.
+    int detail = 3;
+    // The draw-order program the camera draws through (dadefaultsub, subqueuefiles.erf; core's SubmissionProgram.h),
+    // the fallback where the file is missing or bad.
+    core::sub::Program program;
+    // states.erf, which holds the render states a pass names (<name>.sta.xml).
+    std::optional<core::erf::Archive> states;
+    // The definitions and states read so far, by lower-case name (the nullopt for a name that was not there or not
+    // parsed), kept so an object's pass, group and state share one read. std::map nodes do not move.
+    mutable std::mutex lock;
+    mutable std::map<std::string, std::optional<core::mat::Definition>> definitions;
+    mutable std::map<std::string, std::optional<core::sta::State>> stateFiles;
 };
 
 struct dl_pass
@@ -377,6 +392,9 @@ struct dl_pass
     struct Param
     {
         std::string name, type, defaultValue;
+        // The value the parameter holds when the material object leaves it out (ApplyParamDefaults, 0x005028C0):
+        // numbers separated by spaces; a texture's default name; empty where nothing is set.
+        std::string unset;
         bool internal = false;
     };
     std::string vertexShader, pixelShader, state, renderClass;
@@ -1903,7 +1921,18 @@ extern "C"
                 Fail("no readable materials.erf at " + path.string());
                 return nullptr;
             }
-            return new dl_materials{std::move(*archive)};
+            auto *made = new dl_materials{std::move(*archive)};
+            // The renderer's program: dadefaultsub, in subqueuefiles.erf (DAOLib dev/EFFECTS.md, "The draw order").
+            std::optional<std::string> text;
+            if (auto queues = core::erf::Archive::Open(PathOf(game) / "packages" / "core" / "data" / "subqueuefiles.erf");
+                queues && queues->Readable())
+                if (const auto bytes = queues->Read(L"dadefaultsub.sub.xml"))
+                    text = std::string(reinterpret_cast<const char *>(bytes->data()), bytes->size());
+            if (auto states = core::erf::Archive::Open(PathOf(game) / "packages" / "core" / "data" / "states.erf");
+                states && states->Readable())
+                made->states = std::move(*states);
+            made->program = core::sub::ReadOrFallback(text ? std::optional<std::string_view>(*text) : std::nullopt).program;
+            return made;
         });
     }
 
@@ -1912,45 +1941,203 @@ extern "C"
         delete materials;
     }
 
+    // A definition by the name an object gives ("Static.mat"; the archive keeps "static.mat.xml"), read once; nullptr
+    // where the archive has none or the text has no Material.
+    static const auto DefinitionOf = [](const dl_materials *materials, const std::string &name) -> const core::mat::Definition *
+    {
+        std::string key = name;
+        std::ranges::transform(key, key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::lock_guard guard(materials->lock);
+        auto found = materials->definitions.find(key);
+        if (found == materials->definitions.end())
+        {
+            std::optional<core::mat::Definition> read;
+            const std::string file = name + ".xml";
+            if (const auto bytes = materials->archive.Read(std::wstring(file.begin(), file.end())))
+                read = core::mat::Read(std::string_view(reinterpret_cast<const char *>(bytes->data()), bytes->size()));
+            found = materials->definitions.emplace(key, std::move(read)).first;
+        }
+        return found->second ? &*found->second : nullptr;
+    };
+
+    // A state file read by the name a pass gives ("Clouds.sta"), as the loader does (0x004FC720): FileNameFor.
+    static const auto ReadState = [](const dl_materials *materials, const std::string &name) -> const core::sta::State *
+    {
+        if (!materials->states)
+            return nullptr;
+        const std::string file = core::sta::FileNameFor(name);
+        std::string key = file;
+        std::ranges::transform(key, key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        std::lock_guard guard(materials->lock);
+        auto found = materials->stateFiles.find(key);
+        if (found == materials->stateFiles.end())
+        {
+            std::optional<core::sta::State> read;
+            if (const auto bytes = materials->states->Read(std::wstring(file.begin(), file.end())))
+                read = core::sta::Read(std::string_view(reinterpret_cast<const char *>(bytes->data()), bytes->size()));
+            found = materials->stateFiles.emplace(key, std::move(read)).first;
+        }
+        return found->second ? &*found->second : nullptr;
+    };
+
+    int dl_materials_has_definition(const dl_materials *materials, const char *definition)
+    {
+        return Guard([&]() -> int { return DefinitionOf(materials, definition) ? 1 : 0; });
+    }
+
+    int dl_materials_state(const dl_materials *materials, const char *name, uint32_t *device, uint8_t *device_set,
+                           uint32_t *sampler, uint8_t *sampler_set)
+    {
+        return Guard([&]() -> int {
+            const auto defaults = ReadState(materials, "DefaultState.sta");
+            const auto pass = ReadState(materials, name);
+            if (!defaults || !pass)
+                return 0;
+            const auto values = core::sta::Effective(*defaults, *pass);
+            for (std::size_t i = 0; i < core::sta::kDeviceStates; ++i)
+            {
+                device_set[i] = values.device[i].has_value();
+                device[i] = values.device[i].value_or(0);
+            }
+            for (std::size_t stage = 0; stage < core::sta::kSamplerStages; ++stage)
+                for (std::size_t type = 0; type < core::sta::kSamplerTypes; ++type)
+                {
+                    const auto &v = values.sampler[stage][type];
+                    sampler_set[stage * core::sta::kSamplerTypes + type] = v.has_value();
+                    sampler[stage * core::sta::kSamplerTypes + type] = v.value_or(0);
+                }
+            return 1;
+        });
+    }
+
+    uint32_t dl_materials_group_count(const dl_materials *materials)
+    {
+        return static_cast<uint32_t>(materials->program.groups.size());
+    }
+
+    const char *dl_materials_group_id(const dl_materials *materials, uint32_t at)
+    {
+        return at < materials->program.groups.size() ? materials->program.groups[at].id.c_str() : "";
+    }
+
+    int dl_materials_draw_group(const dl_materials *materials, const char *definition, const char *semantic)
+    {
+        return Guard([&]() -> int {
+            const auto *def = DefinitionOf(materials, definition);
+            if (!def)
+                return -1;
+            // The semantic the object is drawn with, as dl_materials_pass_at takes it.
+            const core::mat::Semantic *chosen = semantic && *semantic ? def->SemanticNamed(semantic) : nullptr;
+            if (!chosen)
+                chosen = def->DefaultSemantic();
+            if (!chosen)
+                return -1;
+            // The node the program classifies: the semantic's RenderClass (a list of categories, split on commas and
+            // spaces as ParseMaterialCategories does, 0x004F6B40), the material's and the semantic's names.
+            core::sub::Node node;
+            node.material = definition;
+            node.semantic = chosen->name;
+            for (const auto &s : def->semantics)
+                node.semantics.push_back(s.name);
+            std::string token;
+            auto flush = [&] {
+                if (!token.empty())
+                    if (const auto mask = core::sub::CategoryMask(token))
+                        node.categories |= *mask;
+                token.clear();
+            };
+            for (char c : chosen->renderClass)
+                if (c == ',' || c == ' ')
+                    flush();
+                else
+                    token += c;
+            flush();
+            const auto placed = materials->program.Classify(node);
+            return placed.empty() ? -1 : static_cast<int>(placed.back().group);
+        });
+    }
+
+    void dl_materials_set_detail(dl_materials *materials, int detail)
+    {
+        materials->detail = std::clamp(detail, 0, 3);
+    }
+
     dl_pass *dl_materials_pass(const dl_materials *materials, const char *definition, const char *semantic)
     {
         return dl_materials_pass_at(materials, definition, semantic, 0);
     }
 
+    // What a parameter a material object leaves out holds (ApplyParamDefaults 0x005028C0, dev/MATERIALS.md "What an
+    // unset parameter holds"): a Float its Default, else 0; a Vector4f its Default's group when it has one, else
+    // zeros; a Vector4fArray the Default's groups cut to the Size, else zeros; a Matrix4x4f its Default, else the
+    // identity; a texture its Default's name, else nothing. Empty for an internal parameter, which the engine fills.
+    static const auto UnsetValue = [](const core::mat::Parameter &p) -> std::string
+    {
+        std::string text;
+        auto put = [&](float v) {
+            if (!text.empty())
+                text += ' ';
+            char buf[40];
+            std::snprintf(buf, sizeof buf, "%.9g", v);
+            text += buf;
+        };
+        if (p.internal)
+            return text;
+        switch (p.KindOf())
+        {
+        case core::mat::Kind::Texture:
+            return p.defaultValue.value_or("");
+        case core::mat::Kind::Float:
+            put(p.FloatValue());
+            break;
+        case core::mat::Kind::Vector4:
+            for (float f : p.Vector4Value())
+                put(f);
+            break;
+        case core::mat::Kind::Vector4Array:
+            for (const auto &g : p.Vector4ArrayValue())
+                for (float f : g)
+                    put(f);
+            break;
+        case core::mat::Kind::Matrix:
+            for (float f : p.MatrixValue())
+                put(f);
+            break;
+        default:
+            break;
+        }
+        return text;
+    };
+
     dl_pass *dl_materials_pass_at(const dl_materials *materials, const char *definition, const char *semantic,
                                   uint32_t index)
     {
         return Guard([&]() -> dl_pass * {
-            // A material object names "Static.mat"; the archive keeps "static.mat.xml".
-            std::string file = definition;
-            file += ".xml";
-            const std::wstring wide(file.begin(), file.end());
-            const auto bytes = materials->archive.Read(wide);
-            if (!bytes)
+            const std::string file = std::string(definition) + ".xml";
+            const auto *def = DefinitionOf(materials, definition);
+            if (!def)
             {
                 Fail("no definition " + file);
                 return nullptr;
             }
-            const auto def = core::mat::Read(
-                std::string_view(reinterpret_cast<const char *>(bytes->data()), bytes->size()));
-            if (!def)
-            {
-                Fail("not a material definition: " + file);
-                return nullptr;
-            }
-            const std::string wanted = semantic && *semantic ? semantic : "Default";
-            const auto *chosen = def->SemanticNamed(wanted);
+            // A .mao's DefaultSemantic is taken only where the material has a semantic of that name (FindSemantic,
+            // 0x00503140: last to first, without case); otherwise, or where none is named, the material's own default
+            // (the one named exactly "Default", else the first: AddSemantic 0x00503520). dev/MATERIALS.md, "Semantics".
+            const core::mat::Semantic *chosen = semantic && *semantic ? def->SemanticNamed(semantic) : nullptr;
+            const std::string wanted = chosen ? semantic : "";
+            if (!chosen)
+                chosen = def->DefaultSemantic();
             if (!chosen)
             {
-                Fail("no semantic " + wanted + " in " + file);
+                Fail("no semantic in " + file);
                 return nullptr;
             }
-            // The technique the engine draws (SelectTechnique, core #298): shader model 3, the highest detail;
+            // The technique the engine draws (SelectTechnique, core #298): shader model 3, the graphics detail;
             // nullptr where the engine draws nothing.
-            const auto *technique = core::mat::SelectTechnique(*def, wanted, 3, true);
+            const auto *technique = core::mat::SelectTechnique(*def, wanted, materials->detail, true);
             if (!technique || technique->passes.size() <= index)
             {
-                Fail("no shader model 3 pass " + std::to_string(index) + " in " + file + " " + wanted);
+                Fail("no technique with pass " + std::to_string(index) + " in " + file + " " + chosen->name);
                 return nullptr;
             }
             const auto &pass = technique->passes[index];
@@ -1959,9 +2146,37 @@ extern "C"
             out->pixelShader = pass.pixelShader;
             out->state = pass.state;
             out->renderClass = chosen->renderClass;
-            // The pass's parameters are the effective list already (sets referenced, duplicates replaced).
+            // A Vector4f with a Size over 1 is an array to the engine (GetType 3, 0x0050F0B0): reported as one.
+            auto typeOf = [](const core::mat::Parameter &p) -> std::string {
+                return !p.internal && p.KindOf() == core::mat::Kind::Vector4Array ? "Vector4fArray" : p.type;
+            };
+            // The internal parameters of the pass, which the engine fills.
             for (const auto &p : pass.parameters)
-                out->parameters.push_back({p.name, p.type, p.defaultValue.value_or(""), p.internal});
+                if (p.internal)
+                    out->parameters.push_back({p.name, typeOf(p), p.defaultValue.value_or(""), "", true});
+            // What an object leaves out holds the first fill of ApplyMaterialDefaults (0x00502BB0): it walks every
+            // semantic of the definition from the last, each one's chosen technique, each pass from the last, and
+            // ApplyParamDefaults (0x005028C0) fills a name and kind once. So a parameter comes from the last semantic's
+            // last pass that has it, whichever pass or semantic the object is drawn with.
+            std::set<std::pair<std::string, int>> filled;
+            for (std::size_t s = def->semantics.size(); s-- > 0;)
+            {
+                const auto *each = core::mat::SelectTechnique(*def, def->semantics[s].name, materials->detail, true);
+                if (!each)
+                    continue;
+                for (std::size_t i = each->passes.size(); i-- > 0;)
+                    for (const auto &p : each->passes[i].parameters)
+                    {
+                        if (p.internal || p.KindOf() == core::mat::Kind::Unknown)
+                            continue;
+                        std::string lower = p.name;
+                        std::ranges::transform(lower, lower.begin(),
+                                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                        if (!filled.emplace(lower, static_cast<int>(p.KindOf())).second)
+                            continue;
+                        out->parameters.push_back({p.name, typeOf(p), p.defaultValue.value_or(""), UnsetValue(p), false});
+                    }
+            }
             return out.release();
         });
     }
@@ -2009,6 +2224,11 @@ extern "C"
     const char *dl_pass_parameter_default(const dl_pass *pass, uint32_t at)
     {
         return at < pass->parameters.size() ? pass->parameters[at].defaultValue.c_str() : "";
+    }
+
+    const char *dl_pass_parameter_unset(const dl_pass *pass, uint32_t at)
+    {
+        return at < pass->parameters.size() ? pass->parameters[at].unset.c_str() : "";
     }
 
     int dl_pass_parameter_internal(const dl_pass *pass, uint32_t at)

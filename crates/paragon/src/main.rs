@@ -217,7 +217,12 @@ fn main() -> AppExit {
 
     let opened = Materials::open(&game);
     let materials = match opened {
-        Ok(materials) => materials,
+        Ok(mut materials) => {
+            // The technique of each material is chosen by the graphics detail (SelectTechnique, DAOLib #298), clamped
+            // to 0 to 3 as the start-up's reader does (0x0040E4F0), as the shadow maps' size is (render/shadow.rs).
+            materials.set_detail(render::shadow::graphics_detail());
+            materials
+        }
         Err(e) => {
             eprintln!("no material definitions read at {}: {e}", game.display());
             return AppExit::error();

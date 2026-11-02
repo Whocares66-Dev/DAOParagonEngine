@@ -1154,3 +1154,58 @@ fn a_placeables_shape_gives_its_models_sound_material() {
         "some model of the install carries a nonzero sound material"
     );
 }
+
+/// The draw-order program (dadefaultsub): the sky dome's clouds, then the water, then the transparent geometry.
+#[test]
+fn the_draw_order_puts_the_sky_then_the_water_before_the_transparent_geometry() {
+    let Some(game) = game() else { return };
+    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let groups = materials.draw_groups();
+    println!("{groups:?}");
+    let of = |definition: &str, semantic: &str| materials.draw_group(definition, semantic);
+    let transparent = groups
+        .iter()
+        .position(|g| g == "TransparentGeometry")
+        .expect("TransparentGeometry");
+    let sky = of("Clouds.mat", "").expect("clouds in a group");
+    let water = of("Water.mat", "").expect("water in a group");
+    println!("clouds {sky}, water {water}, transparent {transparent}");
+    assert!(sky < water && water < transparent, "{groups:?}");
+}
+
+/// Clouds.sta over DefaultState.sta: SRCALPHA over INVSRCALPHA blended, no culling, depth not written.
+#[test]
+fn a_pass_states_values_are_its_file_over_the_defaults() {
+    let Some(game) = game() else { return };
+    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let state = materials.state("Clouds.sta").expect("Clouds.sta");
+    // sta::DeviceState: 11 AlphaBlendEnable, 5 SrcBlend, 6 DestBlend, 7 CullMode, 3 ZWriteEnable, 32 ColorWriteMask.
+    // sta::DeviceValue: 12 BlendSrcAlpha, 13 BlendInvSrcAlpha, 23 CullNone.
+    assert_eq!(state.device[11], Some(1));
+    assert_eq!((state.device[5], state.device[6]), (Some(12), Some(13)));
+    assert_eq!(state.device[7], Some(23));
+    assert_eq!(state.device[3], Some(0));
+    assert_eq!(
+        state.device[32],
+        Some(15),
+        "the colour write mask is DefaultState.sta's"
+    );
+    assert!(materials.state("NoSuchState.sta").is_none());
+}
+
+/// ApplyMaterialDefaults fills a name from every pass of every semantic: HairAlpha.mat's first pass has no
+/// mml_vHairParameters, a later one does, and an object leaving it out holds that value.
+#[test]
+fn an_unset_parameter_comes_from_any_pass_of_the_definition() {
+    let Some(game) = game() else { return };
+    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let pass = materials.pass("HairAlpha.mat", "").expect("hair's default pass");
+    let hair = pass
+        .parameters
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case("mml_vHairParameters"))
+        .expect("the hair parameters are listed");
+    assert_eq!(hair.unset, "1 200 30 10");
+    assert!(materials.has_definition("HairAlpha.mat"));
+    assert!(!materials.has_definition("NoSuchMaterial.mat"));
+}

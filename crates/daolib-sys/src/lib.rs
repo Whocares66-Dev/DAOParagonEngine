@@ -475,6 +475,23 @@ pub mod ffi {
 
         pub fn dl_materials_open(game: *const c_char) -> *mut Materials;
         pub fn dl_materials_free(materials: *mut Materials);
+        pub fn dl_materials_set_detail(materials: *mut Materials, detail: i32);
+        pub fn dl_materials_has_definition(materials: *const Materials, definition: *const c_char) -> i32;
+        pub fn dl_materials_state(
+            materials: *const Materials,
+            name: *const c_char,
+            device: *mut u32,
+            device_set: *mut u8,
+            sampler: *mut u32,
+            sampler_set: *mut u8,
+        ) -> i32;
+        pub fn dl_materials_group_count(materials: *const Materials) -> u32;
+        pub fn dl_materials_group_id(materials: *const Materials, at: u32) -> *const c_char;
+        pub fn dl_materials_draw_group(
+            materials: *const Materials,
+            definition: *const c_char,
+            semantic: *const c_char,
+        ) -> i32;
         pub fn dl_materials_pass(
             materials: *const Materials,
             definition: *const c_char,
@@ -495,6 +512,7 @@ pub mod ffi {
         pub fn dl_pass_parameter_name(pass: *const Pass, at: u32) -> *const c_char;
         pub fn dl_pass_parameter_type(pass: *const Pass, at: u32) -> *const c_char;
         pub fn dl_pass_parameter_default(pass: *const Pass, at: u32) -> *const c_char;
+        pub fn dl_pass_parameter_unset(pass: *const Pass, at: u32) -> *const c_char;
         pub fn dl_pass_parameter_internal(pass: *const Pass, at: u32) -> i32;
 
         pub fn dl_level_parse(data: *const u8, len: usize) -> *mut Level;
@@ -2245,6 +2263,24 @@ impl Layout {
     }
 }
 
+/// The render states in the engine's order (core's `sta::DeviceState`).
+pub const STATE_COUNT: usize = 51;
+/// A stage's sampler states (core's `sta::SamplerType`).
+pub const SAMPLER_STATE_COUNT: usize = 12;
+/// The sampler stages.
+pub const SAMPLER_STAGES: usize = 16;
+
+/// A pass's effective render state (DAOLib #295, `sta::Effective`): the defaults' values with the pass's named ones over
+/// them, each in the engine's own code (`sta::DeviceValue`, `sta::SamplerValue`), `None` where nothing sets it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderState {
+    /// By `sta::DeviceState`: 0 ZEnable, 3 ZWriteEnable, 5 SrcBlend, 6 DestBlend, 7 CullMode, 8 ZFunc, 11 AlphaBlendEnable,
+    /// 32 ColorWriteMask, 33 BlendOp, 47 SeparateAlphaBlendEnable, 48 SrcBlendAlpha, 49 DestBlendAlpha, 50 BlendOpAlpha.
+    pub device: [Option<u32>; STATE_COUNT],
+    /// By stage, then `sta::SamplerType`: 0 AddressU, 1 AddressV, 2 AddressW, 3 MagFilter, 4 MinFilter, 5 MipFilter.
+    pub samplers: [[Option<u32>; SAMPLER_STATE_COUNT]; SAMPLER_STAGES],
+}
+
 /// A parameter of a pass, with the definition's default.
 #[derive(Clone, Debug)]
 pub struct PassParameter {
@@ -2252,6 +2288,9 @@ pub struct PassParameter {
     pub kind: String,
     /// As written ("0 0 1.5 1.5", "Default_Missing"); empty where the definition gives none.
     pub default: String,
+    /// What the parameter holds where the material object gives none (ApplyParamDefaults, 0x005028C0): the numbers
+    /// separated by spaces, a texture's default name; empty for an internal parameter.
+    pub unset: String,
     /// Filled by the engine (a matrix, a shadow map), not by the material.
     pub internal: bool,
 }
@@ -2279,7 +2318,72 @@ impl Materials {
         }
     }
 
-    /// The pass of a definition ("Static.mat") and semantic ("" for "Default") at shader model 3.
+    /// Sets the graphics detail level, 0 to 3 (VideoOptions.GraphicsDetailLevel), the technique of a semantic is
+    /// chosen by (3 until set). Shader model 3 is the device's.
+    pub fn set_detail(&mut self, detail: i32) {
+        unsafe { ffi::dl_materials_set_detail(self.0, detail) };
+    }
+
+    /// The render state a pass draws under, given its state file's name ("Clouds.sta"): the defaults' values with the
+    /// file's over them (core's `sta::Effective`). `None` where the file is not in states.erf.
+    pub fn state(&self, name: &str) -> Option<RenderState> {
+        let n = CString::new(name).ok()?;
+        let mut state = RenderState {
+            device: [None; STATE_COUNT],
+            samplers: [[None; SAMPLER_STATE_COUNT]; SAMPLER_STAGES],
+        };
+        let (mut device, mut device_set) = ([0u32; STATE_COUNT], [0u8; STATE_COUNT]);
+        let (mut sampler, mut sampler_set) = (
+            [0u32; SAMPLER_STAGES * SAMPLER_STATE_COUNT],
+            [0u8; SAMPLER_STAGES * SAMPLER_STATE_COUNT],
+        );
+        let found = unsafe {
+            ffi::dl_materials_state(
+                self.0,
+                n.as_ptr(),
+                device.as_mut_ptr(),
+                device_set.as_mut_ptr(),
+                sampler.as_mut_ptr(),
+                sampler_set.as_mut_ptr(),
+            )
+        };
+        if found == 0 {
+            return None;
+        }
+        for i in 0..STATE_COUNT {
+            state.device[i] = (device_set[i] != 0).then_some(device[i]);
+        }
+        for stage in 0..SAMPLER_STAGES {
+            for kind in 0..SAMPLER_STATE_COUNT {
+                let at = stage * SAMPLER_STATE_COUNT + kind;
+                state.samplers[stage][kind] = (sampler_set[at] != 0).then_some(sampler[at]);
+            }
+        }
+        Some(state)
+    }
+
+    /// Whether the install has the material definition ("Water.mat") and it parses; a pass that fails where this is true
+    /// has no technique the engine draws.
+    pub fn has_definition(&self, definition: &str) -> bool {
+        CString::new(definition).is_ok_and(|d| unsafe { ffi::dl_materials_has_definition(self.0, d.as_ptr()) } != 0)
+    }
+
+    /// The renderer's draw-order program's groups (dadefaultsub), by id, in the order they are drawn.
+    pub fn draw_groups(&self) -> Vec<String> {
+        (0..unsafe { ffi::dl_materials_group_count(self.0) })
+            .map(|i| text(unsafe { ffi::dl_materials_group_id(self.0, i) }))
+            .collect()
+    }
+
+    /// The index in [`Self::draw_groups`] of the group the program draws a material object of this definition and
+    /// semantic ("" for the definition's default) in, or `None` where no group takes it.
+    pub fn draw_group(&self, definition: &str, semantic: &str) -> Option<usize> {
+        let d = CString::new(definition).ok()?;
+        let s = CString::new(semantic).ok()?;
+        usize::try_from(unsafe { ffi::dl_materials_draw_group(self.0, d.as_ptr(), s.as_ptr()) }).ok()
+    }
+
+    /// The pass of a definition ("Static.mat") and semantic ("" for "Default") of the technique the engine draws.
     pub fn pass(&self, definition: &str, semantic: &str) -> Result<Pass> {
         self.pass_at(definition, semantic, 0)
     }
@@ -2298,6 +2402,7 @@ impl Materials {
                 name: text(unsafe { ffi::dl_pass_parameter_name(raw, i) }),
                 kind: text(unsafe { ffi::dl_pass_parameter_type(raw, i) }),
                 default: text(unsafe { ffi::dl_pass_parameter_default(raw, i) }),
+                unset: text(unsafe { ffi::dl_pass_parameter_unset(raw, i) }),
                 internal: unsafe { ffi::dl_pass_parameter_internal(raw, i) } != 0,
             })
             .collect();

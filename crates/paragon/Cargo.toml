@@ -29,6 +29,10 @@ paragon-gui = { workspace = true, optional = true }
 # The remote control's mailbox (Bevy's own channel), read by a thread while an area load holds the main thread (#207).
 async-channel = { version = "2", optional = true }
 
+[dev-dependencies]
+# Parses the embedded shaders (render/material.rs's shader_tests): the same parser Bevy's WESL support compiles them with.
+wgsl-parse = "0.6"
+
 [build-dependencies]
 # Finds Visual Studio's x86 compiler for tools/spt_bake (build.rs).
 cc = "1"

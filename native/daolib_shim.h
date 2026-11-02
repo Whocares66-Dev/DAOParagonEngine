@@ -311,10 +311,31 @@ extern "C"
     // Opens the definitions' archive of an install.
     dl_materials *dl_materials_open(const char *game);
     void dl_materials_free(dl_materials *materials);
-    // The pass a material object draws with: of the definition ("Static.mat"), the semantic
-    // ("Default" where empty), the first block for shader model 3, its first technique's first
-    // pass. The engine's own choice of block is not read; shader model 3 is the plain reading.
-    // Null if the definition, semantic or such a pass is not there.
+    // Sets the graphics detail level (VideoOptions.GraphicsDetailLevel, 0 to 3; 3 until set) the blocks of a
+    // semantic's logic are taken by (core's SelectTechnique, dev/MATERIALS.md).
+    void dl_materials_set_detail(dl_materials *materials, int detail);
+    // Whether the install's materials.erf has the definition ("Static.mat") and it parses.
+    int dl_materials_has_definition(const dl_materials *materials, const char *definition);
+    // The render state a pass draws under: DefaultState.sta's values with the named state file's over them
+    // (core's sta::Effective, DAOLib #295). `device` and `device_set` take the 51 render states in the engine's order
+    // (core's DeviceState), the values its own codes (DeviceValue); `sampler` and `sampler_set` the 16 stages' 12 sampler
+    // states each (stage * 12 + type; SamplerType, SamplerValue). Samplers named by a texture parameter are not given.
+    // Returns 0 where the file or the defaults are not there.
+    int dl_materials_state(const dl_materials *materials, const char *name, uint32_t *device, uint8_t *device_set,
+                           uint32_t *sampler, uint8_t *sampler_set);
+    // The renderer's draw-order program (dadefaultsub, DAOLib #293): its groups in the order they are drawn, each by
+    // its id ("SkyDome", "WaterPlanes", "TransparentGeometry").
+    uint32_t dl_materials_group_count(const dl_materials *materials);
+    const char *dl_materials_group_id(const dl_materials *materials, uint32_t at);
+    // The group the program puts a material object of the definition and semantic in (the first class that takes
+    // it), or -1 where none does or the definition is not there.
+    int dl_materials_draw_group(const dl_materials *materials, const char *definition, const char *semantic);
+    // The pass a material object draws with: of the definition ("Static.mat"), the semantic (the definition's default
+    // where empty or not one it has), the technique SelectTechnique draws it with at the set detail, its first pass.
+    // Null if the definition is not there (dl_materials_has_definition) or the engine draws nothing for it. Its
+    // parameters are the pass's internal ones and, for the rest, the value each name and kind holds when an object
+    // leaves it out, as ApplyMaterialDefaults fills them from every pass of every semantic (the last semantic's last
+    // pass first), so a name found only in another pass is listed too.
     dl_pass *dl_materials_pass(const dl_materials *materials, const char *definition, const char *semantic);
     /// The same for the pass at `index` of the semantic's technique (0 is dl_materials_pass's): a material
     /// such as DistortionMaskDiffuse.mat draws several in order.
@@ -330,6 +351,9 @@ extern "C"
     const char *dl_pass_parameter_name(const dl_pass *pass, uint32_t at);
     const char *dl_pass_parameter_type(const dl_pass *pass, uint32_t at);
     const char *dl_pass_parameter_default(const dl_pass *pass, uint32_t at); // "" where none
+    // The value the parameter holds where the material object does not give one (MATERIALS.md, "What an unset
+    // parameter holds"): the numbers separated by spaces, a texture's default name; "" for an internal parameter.
+    const char *dl_pass_parameter_unset(const dl_pass *pass, uint32_t at);
     int dl_pass_parameter_internal(const dl_pass *pass, uint32_t at);
 
     // -- A level's layout (<level>.arl, core's level::LevelLayoutOf): its sun, sky, frame buffer

@@ -5201,6 +5201,7 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "wgsl-parse",
 ]
 
 [[package]]
