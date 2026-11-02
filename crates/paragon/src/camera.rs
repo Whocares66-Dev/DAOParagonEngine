@@ -71,7 +71,8 @@
 //! UpdateFocus' sideways term (0x00771250, the camera's right x 0x00C379A0 x the close blend) is not here: nothing writes
 //! that float, which is 0 in the file and has one reader (0x007713F0).
 
-pub(crate) mod fade;
+pub(crate) mod cutoff;
+mod near_fade;
 
 use crate::input::{KeyMessage, NumberedInput};
 use bevy::camera_controller::free_camera::FreeCameraState;
@@ -391,6 +392,42 @@ impl Plugin for GameCameraPlugin {
                     .chain()
                     .before(TransformSystems::Propagate),
             );
+    }
+}
+
+pub struct CameraFadePlugin;
+
+impl Plugin for CameraFadePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<cutoff::Cutoff>()
+            .init_resource::<cutoff::RoofFade>()
+            .init_resource::<cutoff::SceneCutoff>()
+            .init_resource::<near_fade::NearFade>()
+            .add_systems(
+                PostUpdate,
+                (near_fade::fade_near, cutoff::fade_roofs, crate::world::doors::fade_doors)
+                    .in_set(CameraFadeSystems)
+                    .after(TransformSystems::Propagate),
+            );
+    }
+}
+
+/// The fades' systems, which what reads [`cutoff::SceneCutoff`] runs after.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CameraFadeSystems;
+
+/// The script world and what says whether a conversation or a cutscene is on.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct Scene<'w> {
+    pub(crate) world: Res<'w, crate::scripting::ScriptWorld>,
+    dialogue: Res<'w, crate::conversation::dialogue::Dialogue>,
+    cutscenes: Res<'w, crate::conversation::cutscene::Cutscenes>,
+}
+
+impl Scene<'_> {
+    /// Whether the game is in a mode the near fade skips or the roofs show in: a conversation or a cutscene.
+    pub(crate) fn on(&self) -> bool {
+        self.cutscenes.playing.is_some() || self.dialogue.speaker(&self.world).is_some()
     }
 }
 

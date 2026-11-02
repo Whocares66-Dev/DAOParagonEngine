@@ -68,7 +68,7 @@ impl Plugin for VfxPlugin {
                 PostUpdate,
                 (simulate_emitters, light_meshes, effect_sounds)
                     .after(TransformSystems::Propagate)
-                    .after(crate::camera::fade::CameraFadeSystems),
+                    .after(crate::camera::CameraFadeSystems),
             )
             .init_resource::<EffectSounds>()
             .init_resource::<QuadBudget>();
@@ -3002,7 +3002,7 @@ fn simulate_emitters(
     mut visibility: Query<&mut Visibility>,
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
-    cutoff: Res<crate::camera::fade::SceneCutoff>,
+    cutoff: Res<crate::camera::cutoff::SceneCutoff>,
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     world: Res<ScriptWorld>,
     objects: Query<&ScriptObject>,

@@ -489,7 +489,7 @@ const OPEN_DOOR_ALPHA: f32 = 0.6;
 pub(crate) fn fade_doors(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
-    scene: crate::camera::fade::Scene,
+    scene: crate::camera::Scene,
     placeables: Query<(Entity, &crate::scripting::ScriptObject), With<PlaceableRest>>,
     children: Query<&Children>,
     mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,

@@ -403,7 +403,7 @@ pub struct PickScene<'w, 's> {
     grid: Option<Res<'w, crate::movement::walk::Grid>>,
     ground: Option<Res<'w, crate::movement::ground::Ground>>,
     rooms: Res<'w, crate::world::rooms::RoomVisibility>,
-    cutoff: Option<Res<'w, crate::camera::fade::Cutoff>>,
+    cutoff: Option<Res<'w, crate::camera::cutoff::Cutoff>>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
     figures: Query<'w, 's, &'static crate::creature::figure::HasFigure>,
     shapes: Query<'w, 's, &'static crate::creature::body_shapes::BodyShapes>,

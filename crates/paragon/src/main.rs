@@ -354,7 +354,7 @@ fn main() -> AppExit {
     .add_plugins((
         render::trails::TrailsPlugin,
         render::trees::TreesPlugin,
-        camera::fade::CameraFadePlugin,
+        camera::CameraFadePlugin,
         render::figure_light::FigureLightPlugin,
         world::room_anim::RoomAnimationPlugin,
     ))

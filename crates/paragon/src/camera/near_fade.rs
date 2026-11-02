@@ -1,0 +1,211 @@
+//! The camera's near fade (#151), read in the exe (GOG 1.05) for this.
+//!
+//! What touches the camera fades (SceneCameraManager's 0x006C4130, each update after the camera is placed): every
+//! object it has faded is first given a target of 1 (0x006C3C80(1, -1)); then, unless the game mode is a
+//! conversation, a cutscene or the fly camera (4, 5, 6), the scene's OverlapSphere (0x00648C00 over PhysicsScene slot
+//! 12, 0x0082E980) is asked for the shapes within 0.25 m of the camera's place (+0x70) under mask 2, the .phy's
+//! Creatures flag a creature's body capsules carry (DAOLib dev/COLLISION.md section 1, dev/COMBAT.md), and each
+//! shape's object is given a target of 0.05 (0x00C038E8). Each object's alpha (its +0x194, the last given its model)
+//! then moves toward its target at 5 a second (0x00C038EC) and is written to the object (+0x190, 0x00695060), whose
+//! model takes it as its opacity (0x00695080 -> the model's slot 8); an object back at 1 leaves the list. Inferred: the
+//! step is the manager's (at most 0.15 s, as the pull-in's), and only creatures are met (a placeable's .phy shapes
+//! carry the Placeables flag, not Creatures). Drawn as the corpse's fade is (scripting/death.rs's `fade_part`):
+//! mml_fOpacityMultiplier on the character materials, blended.
+
+use super::{MANAGER_STEP, Scene};
+use crate::creature::body_shapes::{BodyShapes, body_shapes};
+use crate::render::material_fade::{CameraFaded, FadeAssets};
+use crate::render::render_path::PathMaterials;
+use bevy::math::Affine3A;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use std::sync::Arc;
+
+/// The near fade's sphere about the camera, its alpha and its speed a second (its mask is the bodies', body_shapes.rs).
+const NEAR_RADIUS: f32 = 0.25;
+const NEAR_ALPHA: f32 = 0.05;
+const NEAR_SPEED: f32 = 5.0;
+
+/// The objects the near fade holds: each creature's alpha and target, by its entity.
+#[derive(Resource, Default)]
+pub(super) struct NearFade {
+    alphas: HashMap<Entity, (f32, f32)>,
+}
+
+/// Whether a posed body overlaps the camera sphere (0x006C4130 over 0x0082E980), through CPU PhysX (#306).
+/// The body pose supplied by DAOLib uses the old SDK's local-y capsule convention.
+fn within(shape: &daolib_sys::PhysicsShape, at: Affine3A, point: Vec3, reach: f32) -> bool {
+    let scale = at.matrix3.y_axis.length();
+    let geometry = match shape.kind {
+        daolib_sys::ShapeKind::Capsule => {
+            let a = at.transform_point3(Vec3::new(0.0, -shape.height * 0.5, 0.0));
+            let b = at.transform_point3(Vec3::new(0.0, shape.height * 0.5, 0.0));
+            daolib_sys::Geometry::Capsule {
+                a: a.to_array(),
+                b: b.to_array(),
+                radius: shape.radius * scale,
+            }
+        }
+        daolib_sys::ShapeKind::Sphere => daolib_sys::Geometry::Sphere {
+            centre: Vec3::from(at.translation).to_array(),
+            radius: shape.radius * scale,
+        },
+        daolib_sys::ShapeKind::Box => {
+            let (scale, rotation, centre) = at.to_scale_rotation_translation();
+            daolib_sys::Geometry::Box {
+                centre: centre.to_array(),
+                rotation: rotation.to_array(),
+                half_extents: (Vec3::from_array(shape.dimensions) * scale.abs()).to_array(),
+            }
+        }
+        daolib_sys::ShapeKind::Other => return false,
+    };
+    geometry.overlaps_sphere(point.to_array(), reach)
+}
+
+/// 0x006C4130: the creatures within 0.25 m of the camera faded to 0.05, the rest back to 1, at 5 a second.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fade_near(
+    mut commands: Commands,
+    time: Res<Time>,
+    game: Res<crate::camera::GameCamera>,
+    install: Res<crate::world::level::Install>,
+    scene: Scene,
+    mut near: ResMut<NearFade>,
+    mut read: Local<HashMap<String, Arc<Vec<daolib_sys::PhysicsShape>>>>,
+    objects: Query<&crate::scripting::ScriptObject>,
+    figures: Query<(Entity, &crate::creature::figure::FigureOf, Option<&BodyShapes>)>,
+    roots: Query<&GlobalTransform, With<crate::world::level::LevelRoot>>,
+    globals: Query<&GlobalTransform>,
+    children: Query<&Children>,
+    parts: Query<&crate::render::vfx::PhysicsPart>,
+    names: Query<&Name>,
+    mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
+    mut assets: FadeAssets,
+) {
+    for target in near.alphas.values_mut() {
+        target.1 = 1.0;
+    }
+    let eye = game.eye_and_focus().map(|(eye, _)| eye);
+    if let Some(eye) = eye
+        && !scene.on()
+        && let Ok(root) = roots.single()
+    {
+        let to_level = root.affine().inverse();
+        for (figure, of, shapes) in &figures {
+            let entity = of.0;
+            if !objects.contains(entity) {
+                continue;
+            }
+            let Some(shapes) = shapes else {
+                // A figure with no parts is given none, so it is not looked at again.
+                let bound = body_shapes(&install.0, &mut read, figure, &children, &parts, &names).unwrap_or_default();
+                commands.entity(figure).try_insert(BodyShapes(bound));
+                continue;
+            };
+            let touched = shapes.0.iter().any(|(node, local, shape)| {
+                globals
+                    .get(*node)
+                    .is_ok_and(|g| within(shape, to_level * g.affine() * *local, eye, NEAR_RADIUS))
+            });
+            if touched {
+                near.alphas.entry(entity).or_insert((1.0, 1.0)).1 = NEAR_ALPHA;
+            }
+        }
+    }
+    let step = NEAR_SPEED * time.delta_secs().min(MANAGER_STEP);
+    let mut done = Vec::new();
+    for (&entity, (alpha, target)) in near.alphas.iter_mut() {
+        // A corpse's own fade (scripting/death.rs's `fade_corpses`) takes its materials: the camera's lets go of them.
+        let decaying = objects
+            .get(entity)
+            .ok()
+            .and_then(|o| scene.world.0.get(o.0))
+            .is_none_or(|o| o.creature.decay.fade.is_some());
+        if decaying {
+            for part in children.iter_descendants(entity) {
+                if meshes.get(part).is_ok_and(|(_, f)| f.is_some()) {
+                    commands.entity(part).try_remove::<CameraFaded>();
+                }
+            }
+            done.push(entity);
+            continue;
+        }
+        let was = *alpha;
+        *alpha = if *alpha < *target {
+            (*alpha + step).min(*target)
+        } else {
+            (*alpha - step).max(*target)
+        };
+        if *alpha != was || *alpha >= 1.0 {
+            for part in children.iter_descendants(entity) {
+                if let Ok((mut materials, faded)) = meshes.get_mut(part) {
+                    assets.set(&mut commands, part, &mut materials, faded, *alpha);
+                }
+            }
+        }
+        if *alpha >= 1.0 {
+            done.push(entity);
+        }
+    }
+    for entity in done {
+        near.alphas.remove(&entity);
+    }
+}
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+    use crate::creature::body_shapes::BODY_MASK;
+
+    fn shape(kind: daolib_sys::ShapeKind) -> daolib_sys::PhysicsShape {
+        daolib_sys::PhysicsShape {
+            node: "Chest".into(),
+            kind,
+            position: [0.0; 3],
+            rotation: Quat::IDENTITY.to_array(),
+            dimensions: [1.0, 0.5, 0.25],
+            radius: 0.4,
+            height: 2.0,
+            allow_emitter_spawn: false,
+            volume: 0.0,
+            mask: BODY_MASK,
+        }
+    }
+
+    #[test]
+    fn camera_overlap_follows_a_scaled_and_turned_body_capsule() {
+        let capsule = shape(daolib_sys::ShapeKind::Capsule);
+        let at = Affine3A::from_scale_rotation_translation(
+            Vec3::splat(2.0),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Vec3::new(3.0, 2.0, 1.0),
+        );
+        assert!(within(&capsule, at, Vec3::new(5.0, 3.0, 1.0), NEAR_RADIUS));
+        assert!(!within(&capsule, at, Vec3::new(5.0, 3.1, 1.0), NEAR_RADIUS));
+        assert!(within(&capsule, at, Vec3::new(6.0, 2.0, 1.0), NEAR_RADIUS));
+        assert!(!within(&capsule, at, Vec3::new(6.1, 2.0, 1.0), NEAR_RADIUS));
+    }
+
+    #[test]
+    fn camera_overlap_uses_scaled_box_and_sphere_solids() {
+        let at = Affine3A::from_scale_rotation_translation(
+            Vec3::new(2.0, 1.0, 0.5),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Vec3::new(3.0, 2.0, 1.0),
+        );
+        let box_shape = shape(daolib_sys::ShapeKind::Box);
+        assert!(within(&box_shape, at, Vec3::new(3.7, 2.0, 1.0), NEAR_RADIUS));
+        assert!(!within(&box_shape, at, Vec3::new(3.8, 2.0, 1.0), NEAR_RADIUS));
+        assert!(within(&box_shape, at, Vec3::new(3.0, 2.0, 1.0), NEAR_RADIUS));
+        let sphere = shape(daolib_sys::ShapeKind::Sphere);
+        assert!(within(&sphere, at, Vec3::new(3.6, 2.0, 1.0), NEAR_RADIUS));
+        assert!(!within(&sphere, at, Vec3::new(3.7, 2.0, 1.0), NEAR_RADIUS));
+        assert!(!within(
+            &shape(daolib_sys::ShapeKind::Other),
+            at,
+            Vec3::new(3.0, 2.0, 1.0),
+            NEAR_RADIUS
+        ));
+    }
+}
