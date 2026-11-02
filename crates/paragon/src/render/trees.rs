@@ -42,7 +42,7 @@ impl Plugin for TreesPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             PostUpdate,
-            tree_levels
+            (tree_levels, tree_cut_fade, tree_billboard_light)
                 .after(TransformSystems::Propagate)
                 .after(crate::camera::CameraFadeSystems)
                 .before(VisibilitySystems::VisibilityPropagate),
@@ -69,7 +69,7 @@ const OPAQUE_ALPHA: f32 = 84.0 / 255.0;
 
 /// What the baker makes, by revision: a change to what it writes (the format, or the calls it makes
 /// before the DLL computes) makes new cache entries.
-const BAKE_REVISION: &[u8] = b"PTRE4";
+const BAKE_REVISION: &[u8] = b"PTRE5";
 
 /// A tree's cache key: its name and FNV-1a of its bytes and of the baker's revision, so a changed
 /// file or baker makes a new entry.
@@ -270,6 +270,9 @@ struct Billboard {
     height: f32,
     images: Vec<[f32; 8]>,
     transition: f32,
+    /// The billboards' vertices' lighting scalars (spt_billboards0.vsh's v3.x and v3.y, spt_billboards0.psh's v6): the
+    /// light is lerped between them by the camera's angle to the sun.
+    light: [f32; 2],
 }
 
 /// A little-endian reader over the baker's file.
@@ -368,7 +371,7 @@ impl Reader<'_> {
 impl Baked {
     fn read(bytes: &[u8]) -> Result<Self, String> {
         let mut r = Reader { bytes, at: 0 };
-        if r.take(4)? != b"PTRE" || r.u32()? != 4 {
+        if r.take(4)? != b"PTRE" || r.u32()? != 5 {
             return Err("not a baked tree of this version".into());
         }
         let [min, max] = r.floats::<3>(2)?.try_into().map_err(|_| "the box")?;
@@ -423,11 +426,13 @@ impl Baked {
         let images = r.count()?;
         let images = r.floats::<8>(images)?;
         let transition = r.f32()?;
+        let light = [r.f32()?, r.f32()?];
         let billboard = (!images.is_empty()).then_some(Billboard {
             width,
             height,
             images,
             transition,
+            light,
         });
         let samples = r.count()?;
         let lods = (0..samples)
@@ -654,27 +659,28 @@ pub struct TreeLod {
 
 /// Each instance's level of detail as the engine takes it each frame (0x00536010): 1 within near,
 /// 0 past far, between them 1 - (d² - near²)/(far² - near²), d the eye's distance from the tree's
-/// foot. The scale the engine gives near² and far² (0x00BF73F8) is 1 in play, a camera mode aside
-/// (0x0052E8F0; that the mode is not play's is inferred). Each part then shows the mesh of its level,
-/// or none, and gives the shader its alpha reference or fade by its MeshTag (dao_tree.wesl).
+/// foot. The scale the engine gives near² and far² (0x00BF73F8) is [`lod_mode_scale`] on top of the graphics
+/// detail's, which [`lod_distances`] has in them (0x0052E8F0). Each part then shows the mesh of its level,
+/// or none, and gives the shader its alpha reference or fade by its MeshTag (dao_tree.wesl). A cut-away tree is not
+/// hidden here: [`tree_cut_fade`] dims it.
 fn tree_levels(
-    cameras: Query<&GlobalTransform, With<PathCamera>>,
-    cutoff: Res<crate::camera::cutoff::SceneCutoff>,
+    cameras: Query<(&GlobalTransform, &Projection), With<PathCamera>>,
+    world: Option<Res<crate::scripting::ScriptWorld>>,
     mut parts: Query<(&TreeLod, &GlobalTransform, &mut Mesh3d, &mut Visibility, &mut MeshTag)>,
 ) {
-    let Some(eye) = cameras.iter().next().map(GlobalTransform::translation) else {
+    let Some((eye, projection)) = cameras.iter().next() else {
         return;
     };
-    // The first forest's draw (0x005333D0) skips its four kinds below 1; the billboards are the batch 0x00532A50
-    // writes for every tree after it (0x0052CE50), which the cutoff does not stop.
-    let cut = cutoff.0 < 1.0;
+    let eye = eye.translation();
+    let fov = match projection {
+        Projection::Perspective(p) => Some(p.fov),
+        _ => None,
+    };
+    let scale = lod_mode_scale(world.as_ref().map(|w| w.0.interface.game_mode), fov);
     for (lod, at, mut mesh, mut visibility, mut tag) in &mut parts {
-        if cut && lod.levels.cut_away && lod.slot != LodSlot::Billboard {
-            visibility.set_if_neq(Visibility::Hidden);
-            continue;
-        }
         let d2 = at.translation().distance_squared(eye);
-        let level = 1.0 - ((d2 - lod.near2) / (lod.far2 - lod.near2)).clamp(0.0, 1.0);
+        let (near2, far2) = (lod.near2 * scale, lod.far2 * scale);
+        let level = 1.0 - ((d2 - near2) / (far2 - near2)).clamp(0.0, 1.0);
         match lod.levels.part(lod.slot, level) {
             Some((handle, value)) => {
                 if mesh.0 != *handle {
@@ -689,6 +695,104 @@ fn tree_levels(
                 visibility.set_if_neq(Visibility::Hidden);
             }
         }
+    }
+}
+
+/// The billboards' light-versus-camera weight, g_vLightDiffuse.w (`UpdateShaderConstants` 0x00530DB0,
+/// 0x00530FE1..0x00531077): (1 - (L.x D.x + L.y D.y)) / 2, L the trees' light direction toward the sun and D the
+/// camera's direction, both in the game's axes, only x and y used and neither normalised. 0 looking along the horizontal
+/// pull toward the sun, 1 looking away. INFERRED (#169): that D is the camera's forward direction (the library's
+/// `GetCamera(position, direction)`). The game's L follows the shadow light while the shadow maps update
+/// (`ShadowMaps::Update` 0x00453A26); here it is the area's sun, which `LoadTrees` (0x005C8BEB) sets.
+fn billboard_weight(toward_sun: Vec3, forward: Vec3) -> f32 {
+    (1.0 - (toward_sun.x * forward.x + toward_sun.y * forward.y)) / 2.0
+}
+
+/// Writes [`billboard_weight`] into each billboard material's `sun_color.w`, once a frame as the game does.
+fn tree_billboard_light(cameras: Query<&GlobalTransform, With<PathCamera>>, mut materials: ResMut<Assets<DaoTree>>) {
+    let Some(camera) = cameras.iter().next() else {
+        return;
+    };
+    // Bevy's (x, y, z) is the game's (x, -z, y), the game being Z up; the material's sun_direction is the way the
+    // light travels, the game's L toward the sun.
+    let to_game = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
+    let forward = to_game(*camera.forward());
+    let stale: Vec<_> = materials
+        .iter()
+        .filter(|(_, m)| m.params.variant.x == TreePart::Billboard as u8 as f32)
+        .filter_map(|(id, m)| {
+            let weight = billboard_weight(-to_game(m.params.sun_direction.xyz()), forward);
+            ((m.params.sun_color.w - weight).abs() > 1e-4).then_some((id, weight))
+        })
+        .collect();
+    for (id, weight) in stale {
+        if let Some(mut m) = materials.get_mut(id) {
+            m.params.sun_color.w = weight;
+        }
+    }
+}
+
+/// The alpha multiplier of a tree with collision objects while the roofs fade (`UpdateAlphaMultiplier` 0x0052CC60:
+/// max(cutoff 0x00BF73FC, 0.12 at 0x00AF6E98), for a model whose +0x1BC has bit 0x40000000, 0x0052CC84..0x0052CD3D).
+fn cut_alpha(cutoff: f32) -> f32 {
+    cutoff.max(0.12)
+}
+
+/// Dims the trees the cutoff keeps out of the first forest's draw (0x005333D0): the game collects them (`Cull`
+/// 0x00536200, the list 0x00C316F8) and draws them in the main view's FadingSpeedTrees group
+/// (`SOSMRenderFadedSpeedTrees::Execute` 0x0046F590 -> `DrawFadedInstances` 0x00534CF0, far to near, kinds 1, 2, 4, 8)
+/// with `g_fAlphaMultiplier` [`cut_alpha`] and the material in the transparent class, so the fronds and leaf cards,
+/// whose pixel shaders write their alpha by it, show as ghosts. The branches write it too but their state does not
+/// blend (SPT_Branch.sta), so they stay opaque; the billboards do not read it and are not in the list. INFERRED (#169):
+/// that the multiplier dims the draw, and that the branch stays opaque. The cutoff's tree and tile fade modes
+/// (render/state.rs's FadeMode, not landed) would be chosen here.
+fn tree_cut_fade(
+    cutoff: Res<crate::camera::cutoff::SceneCutoff>,
+    added: Query<(), Added<TreeLod>>,
+    trees: Query<(&TreeLod, &PathMaterials)>,
+    mut vanilla: ResMut<Assets<DaoTree>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+) {
+    if !cutoff.is_changed() && added.is_empty() {
+        return;
+    }
+    let alpha = cut_alpha(cutoff.0);
+    for (lod, materials) in &trees {
+        if !lod.levels.cut_away || !matches!(lod.slot, LodSlot::Frond | LodSlot::Leaf(_)) {
+            continue;
+        }
+        if let Vanilla::Tree(handle) = &materials.vanilla
+            && vanilla.get(handle).is_some_and(|m| m.params.variant.w != alpha)
+            && let Some(mut m) = vanilla.get_mut(handle)
+        {
+            m.params.variant.w = alpha;
+        }
+        if standard
+            .get(&materials.enhanced)
+            .is_some_and(|m| m.base_color.alpha() != alpha)
+            && let Some(mut m) = standard.get_mut(&materials.enhanced)
+        {
+            m.base_color.set_alpha(alpha);
+            m.alpha_mode = if alpha < 1.0 {
+                AlphaMode::Blend
+            } else {
+                AlphaMode::Mask(OPAQUE_ALPHA)
+            };
+        }
+    }
+}
+
+/// What `SetCameraAndLodFactor` (0x0052E8F0) multiplies near² and far² by beyond the graphics detail's factor
+/// (0x00BF73F8): nothing in the game modes 0 and 1 (explore and combat), in any other min(3, 60° / fov)² (60° is
+/// 1.0471967 at 0x00AF70A8, the cap 3.0 at 0x00AF0C38), fov the camera's slot 33 (+0x84, radians). INFERRED (#169): that
+/// that slot is the vertical angle Bevy's projection holds; the "rendering not enabled" and capture-movie cases (1.0)
+/// are not ported. No mode or perspective camera known: 1.
+fn lod_mode_scale(mode: Option<paragon_script::GameMode>, fov: Option<f32>) -> f32 {
+    use paragon_script::GameMode;
+    match (mode, fov) {
+        (Some(GameMode::Explore | GameMode::Combat) | None, _) | (_, None) => 1.0,
+        (Some(_), Some(fov)) if fov > 0.0 => (1.047_197_1 / fov).min(3.0).powi(2),
+        _ => 1.0,
     }
 }
 
@@ -733,7 +837,7 @@ fn lod_distances(size: f32, draw_distance: i32, detail: i32) -> (f32, f32) {
 
 /// The factor SetCameraAndLodFactor (0x0052E8F0) squares into near² and far² (0x00BF73F8) in the game modes 0 and 1,
 /// which SetGraphicsDetailLevel (0x00458EB0) sets by VideoOptions.GraphicsDetailLevel: 0.5, 1, 1.2, 1.5. Other
-/// modes also multiply by min(3, 60° / fov), which goes with the conversation camera (not here).
+/// modes also multiply by min(3, 60° / fov), which [`lod_mode_scale`] gives each frame.
 fn lod_factor(detail: i32) -> f32 {
     match detail.clamp(0, 3) {
         0 => 0.5,
@@ -931,7 +1035,7 @@ fn tree_materials(
     let srgb = image(diffuse, true);
     let mut params = DaoTreeParams {
         color_multiplier: tint,
-        variant: Vec4::new(part as u8 as f32, cut, OPAQUE_ALPHA, 0.0),
+        variant: Vec4::new(part as u8 as f32, cut, OPAQUE_ALPHA, 1.0),
         ..default()
     };
     if let Some((direction, colour)) = look.sun {
@@ -948,6 +1052,7 @@ fn tree_materials(
     if let Some(billboard) = billboard {
         let images = billboard.images.len().min(BILLBOARD_IMAGES);
         params.billboard_size = Vec4::new(billboard.width, billboard.height, images as f32, billboard.transition);
+        params.billboard_light = Vec4::new(billboard.light[0], billboard.light[1], 0.0, 0.0);
         for (i, image) in billboard.images.iter().take(images).enumerate() {
             params.billboard[i * 2] = Vec4::new(image[0], image[1], image[2], image[3]);
             params.billboard[i * 2 + 1] = Vec4::new(image[4], image[5], image[6], image[7]);
@@ -1002,6 +1107,26 @@ mod tests {
         // Grass at detail 3: size 2 or less, 15 and 35 m times 1.5.
         assert_eq!(lod_distances(0.1, 0, 3), (22.5, 52.5));
         assert_eq!(lod_distances(0.1, 0, 0), (7.5, 17.5));
+    }
+
+    #[test]
+    fn mode_scale_cut_alpha_and_billboard_weight() {
+        use super::{billboard_weight, cut_alpha, lod_mode_scale};
+        use paragon_script::GameMode;
+        let sixty = 60f32.to_radians();
+        assert_eq!(lod_mode_scale(Some(GameMode::Explore), Some(0.2)), 1.0);
+        assert_eq!(lod_mode_scale(Some(GameMode::Combat), Some(0.2)), 1.0);
+        assert!((lod_mode_scale(Some(GameMode::Dialog), Some(sixty)) - 1.0).abs() < 1e-4);
+        // 30 degrees: 60/30 = 2, squared 4; 20 degrees or less is capped at 3, squared 9.
+        assert!((lod_mode_scale(Some(GameMode::Cutscene), Some(30f32.to_radians())) - 4.0).abs() < 1e-3);
+        assert!((lod_mode_scale(Some(GameMode::Cutscene), Some(10f32.to_radians())) - 9.0).abs() < 1e-4);
+        assert_eq!(cut_alpha(0.0), 0.12);
+        assert_eq!(cut_alpha(0.5), 0.5);
+        // Looking along the pull toward the sun: 0, away from it: 1, across: a half.
+        let sun = Vec3::new(1.0, 0.0, 0.0);
+        assert_eq!(billboard_weight(sun, sun), 0.0);
+        assert_eq!(billboard_weight(sun, -sun), 1.0);
+        assert_eq!(billboard_weight(sun, Vec3::Y), 0.5);
     }
 
     fn sample(branch: i32, alpha: f32, fade: f32) -> LodValues {

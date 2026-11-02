@@ -1552,11 +1552,14 @@ pub struct DaoTreeParams {
     pub fog_colour: Vec4,
     pub fog: Vec4,
     /// x the part, as [`TreePart`]; y above 0 where the part is cut by the alpha test (its reference is each
-    /// instance's, by its MeshTag: trees.rs's tree_levels).
+    /// instance's, by its MeshTag: trees.rs's tree_levels); w g_fAlphaMultiplier, 1 but for a cut-away tree's
+    /// fronds and leaves while the roofs fade.
     pub variant: Vec4,
     /// The 360° billboard's width and height (the tree's units), its number of images and their cross-fade
     /// (token 75005, spt_billboards0.vsh's v2.x).
     pub billboard_size: Vec4,
+    /// The billboards' lighting scalars (spt_billboards0.psh's v6.x and v6.y; tools/spt_bake)
+    pub billboard_light: Vec4,
     /// Each image's corners in the billboard atlas (g_v360TexCoords): right top and left top,
     /// then left bottom and right bottom, (u, v) each; [`BILLBOARD_IMAGES`] at most.
     pub billboard: [Vec4; 2 * BILLBOARD_IMAGES],
@@ -1586,8 +1589,9 @@ impl Default for DaoTreeParams {
             sun_color: Vec4::ZERO,
             fog_colour: Vec4::ZERO,
             fog: Vec4::ZERO,
-            variant: Vec4::ZERO,
+            variant: Vec4::new(0.0, 0.0, 0.0, 1.0),
             billboard_size: Vec4::ZERO,
+            billboard_light: Vec4::ZERO,
             billboard: [Vec4::ZERO; 2 * BILLBOARD_IMAGES],
         }
     }
@@ -1620,9 +1624,12 @@ impl Material for DaoTree {
         "embedded://paragon/render/shaders/dao_tree.wesl".into()
     }
 
-    /// Cut out, not blended: the SpeedTree states test the alpha.
+    /// Cut out, not blended: the SpeedTree states test the alpha. Blended while the roofs' fade dims a cut-away
+    /// tree's fronds and leaves (`variant.w` below 1, g_fAlphaMultiplier: trees.rs's tree_cut_fade).
     fn alpha_mode(&self) -> AlphaMode {
-        if self.params.variant.y > 0.0 {
+        if self.params.variant.w < 1.0 {
+            AlphaMode::Blend
+        } else if self.params.variant.y > 0.0 {
             AlphaMode::Mask(self.params.variant.y)
         } else {
             AlphaMode::Opaque

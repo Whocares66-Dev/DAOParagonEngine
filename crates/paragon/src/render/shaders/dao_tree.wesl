@@ -36,6 +36,7 @@ struct DaoTree {
     fog: vec4<f32>,              // x one less the cap; y 1 where the level has fog
     variant: vec4<f32>,          // x 0 branch, 1 frond, 2 leaf card, 3 billboard; y > 0 alpha tested; z the billboards' alpha reference (trees.rs's OPAQUE_ALPHA, SPT_Billboards.sta)
     billboard_size: vec4<f32>,   // the billboard's width, height, number of images and their cross-fade
+    billboard_light: vec4<f32>,  // the billboards' lighting scalars, v6.x and v6.y of spt_billboards0.psh
     billboard: array<vec4<f32>, 32>, // g_v360TexCoords: per image right top, left top; left bottom, right bottom
 };
 
@@ -201,14 +202,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var lit: vec3<f32>;
     var kept: f32;
     if (part == 3u) {
-        // spt_billboards0.psh: the atlas's normal (x y z, * 2 - 1) in the quad's frame, by the
-        // sun, over the colour (v5) by the darkening's w term alone.
+        // spt_billboards0.psh: the atlas's normal (x y z, * 2 - 1) in the quad's frame, by the sun (c4) times the
+        // lighting scalars lerped by c4.w (trees.rs's tree_billboard_light), times the tint's w term
+        // ((v5.w - 1) 0.6 + 1), over the colour (v5).
         let t = normalize(in.world_tangent.xyz);
         let b = cross(geometric, t);
         let nm = textureSample(normal_texture, normal_sampler, uv).xyz * 2.0 - 1.0;
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         let w = material.color_multiplier.w;
-        lit = material.color_multiplier.rgb * ((w - 1.0) * 0.6 + 1.0) + max(dot(n, l), 0.0) * sun;
+        let scalar = mix(material.billboard_light.x, material.billboard_light.y, material.sun_color.w);
+        lit = material.color_multiplier.rgb + max(dot(n, l), 0.0) * sun * scalar * ((w - 1.0) * 0.6 + 1.0);
         kept = 1.0;
     } else if (part == 0u) {
         // spt_branch.psh: the normal map (x y z, * 2 - 1) in the tangent frame (v0, v1, v2), N.L at
@@ -243,6 +246,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         colour = material.fog_colour.rgb + fogged * (colour - material.fog_colour.rgb);
     }
     // The branch writes g_fAlphaMultiplier (1) as its alpha; fronds and cards the texture's by it.
-    let alpha = select(decal.a, 1.0, part == 0u);
+    let alpha = select(decal.a * material.variant.w, 1.0, part == 0u);
     return vec4<f32>(colour, alpha);
 }

@@ -52,7 +52,7 @@
 //     fronds' atlas, <level>_Diffuse.dds), [6] the billboards' (char*[8]).
 //
 // The file written (.ptree), little-endian, every field 4 bytes and every array padded to 4:
-//   "PTRE", u32 version (4)
+//   "PTRE", u32 version (5)
 //   f32[6] the tree's box (min x y z, max x y z), in the tree's space (Z up, the file's units)
 //   f32 the tree's size and its variance (GetTreeSize), which its levels of detail go by
 //   6 strings (u32 length, the bytes, padding): the branches' diffuse and normal maps, the
@@ -68,7 +68,9 @@
 //   the cards: u32 count; each f32 width, height, pivot[2], angles[2], uv[8], corners[12]
 //     (x y z of each), u32 mesh vertices m (0 for a card), and where m > 0 f32 position[3m],
 //     normal[3m], uv[2m], u32 index count, u32 indices
-//   the billboard: f32 width, height; u32 images k; f32 uv[8k]; f32 its images' cross-fade (token 75005)
+//   the billboard: f32 width, height; u32 images k; f32 uv[8k]; f32 its images' cross-fade (token 75005); f32[2] the
+//     lighting scalars of the billboards' vertices (spt_billboards0.vsh's v3.x, v3.y: GetLightShaderParams' floats 0 x 5
+//     and 4 x 0, the model's +0x19C x +0x1B4 and +0x1B0 x +0x19C, stored at 0x00530B16 and 0x00530B25)
 //   the levels of detail: u32 samples s; for each L = (i + 1)/s, i < s, what GetLodValues gives at L
 //     (SLodValues, 0x24 bytes: i32 branch level, f32 its alpha, i32 frond level, f32 its alpha, i32[2] two
 //     leaf levels, f32[2] their alphas, f32 the billboard's fade), the alphas 84 (opaque) to 255
@@ -102,6 +104,7 @@ using SetStatic = void(__cdecl *)(bool);
 using CurrentError = const char *(__cdecl *)();
 using GetLodValues = void(__thiscall *)(void *, void *, float);
 using Count = int(__thiscall *)(void *);
+using GetLightParams = void(__thiscall *)(const void *, void *);
 
 // The DLL's functions the engine calls, by their mangled names.
 struct SpeedTree
@@ -125,6 +128,8 @@ struct SpeedTree
     Construct constructLodValues = nullptr;
     GetLodValues lodValues = nullptr;
     Count collisionObjects = nullptr;
+    Construct constructLightParams = nullptr;
+    GetLightParams lightParams = nullptr;
 
     bool Bind(HMODULE dll, std::string &missing)
     {
@@ -156,6 +161,8 @@ struct SpeedTree
         get(constructLodValues, "??0SLodValues@CSpeedTreeRT@@QAE@XZ");
         get(lodValues, "?GetLodValues@CSpeedTreeRT@@QAEXAAUSLodValues@1@M@Z");
         get(collisionObjects, "?GetNumCollisionObjects@CSpeedTreeRT@@QAEHXZ");
+        get(constructLightParams, "??0SLightShaderParams@CSpeedTreeRT@@QAE@XZ");
+        get(lightParams, "?GetLightShaderParams@CSpeedTreeRT@@QBEXAAUSLightShaderParams@1@@Z");
         return missing.empty();
     }
 };
@@ -439,7 +446,7 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
     st.dropToBillboard(true);
 
     out.Raw("PTRE", 4);
-    out.U32(4);
+    out.U32(5);
     float box[6] = {};
     st.box(tree, box);
     out.Raw(box, sizeof box);
@@ -470,6 +477,15 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
     WriteIndexed(out, geometry(2) + 24);
     WriteLeaves(out, geometry(4));
     WriteBillboard(out, geometry(8));
+    // The model's lighting scalars (the engine keeps the SLightShaderParams at +0x19C, 7 floats to +0x1B8); the
+    // billboards' vertices carry f0 x f5 and f4 x f0.
+    {
+        float params[32] = {};
+        st.constructLightParams(params);
+        st.lightParams(tree, params);
+        out.F32(params[0] * params[5]);
+        out.F32(params[4] * params[0]);
+    }
     // After the geometry, as the engine asks it per frame of a tree already made.
     WriteLods(st, tree, out);
     out.U32(static_cast<uint32_t>(st.collisionObjects(tree)));
