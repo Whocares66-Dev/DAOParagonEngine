@@ -64,7 +64,8 @@
 //!   has no row 2, script.ldf no constant).
 //!
 //! Not yet: a stage camera's LookingFrom and LookingAt targets; links to another actor (27), the lights (33-35),
-//! cloth physics (36) (carried from core, with nothing to act on), smooth and fractal shake noise; a clip's travel (GAD); effects'
+//! cloth physics (36) (carried from core, with nothing to act on); a BlendGad clip's travel
+//! (the blend list, 0x007D8240); effects'
 //! models (fxm_, fxa_: #28); the clips' events.
 //!
 //! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line, which
@@ -263,6 +264,10 @@ pub struct Playing {
     frame_effects: Vec<crate::render::frame::CutEffect>,
     /// The line whose subtitle shows (a string reference).
     subtitle: Option<u32>,
+    /// The conversation's offset (+0x80) the cut began with (the player's +0x180, which `MakeLineCutscene` copies from it,
+    /// 0x007F0B19), and as it stands: handed back to the conversation when the cut is let go. Zero for a script's cut.
+    incoming: Vec3,
+    offset: Vec3,
     /// The time the actions were last stepped to; none before the first step.
     stepped: f32,
     /// The actor the last MakeActiveCamera named (the player's +0x1D8).
@@ -477,6 +482,12 @@ struct Acted {
     weapons: Option<(bool, bool)>,
     /// Each stage jump's pose, found by its first update.
     jumps: HashMap<usize, JumpPose>,
+    /// The clips that ended with ExtendGad, each leaving its last key (position, orientation) on the actor, in the order
+    /// they ended, and which have (`+0x548`).
+    extended: Vec<Extended>,
+    extended_done: std::collections::HashSet<usize>,
+    /// The blend list (+0x538): weight, delta and orientation of the clips with BlendGad, resolved after category 20.
+    blend: Vec<(f32, Vec3, Quat)>,
     /// Each shake's noise tables (x, y, z), made by its first update.
     shakes: HashMap<usize, Vec<Vec<f32>>>,
     /// The gore level its latest SetGore (45) gave it (field 5750), for the creature's gore to take: nothing reads it yet.
@@ -548,68 +559,41 @@ fn quat(q: [f32; 4]) -> Quat {
     }
 }
 
-/// The CRT's `rand()` (MSVC): a linear congruential generator seeded by `srand`, which the shake's noise uses (0x00A3C030).
-/// Inferred (#169): that it is the documented MSVC algorithm, not re-read at the call.
-struct MsvcRand(u32);
-
-impl MsvcRand {
-    fn next(&mut self) -> i32 {
-        self.0 = self.0.wrapping_mul(214_013).wrapping_add(2_531_011);
-        i32::try_from((self.0 >> 16) & 0x7FFF).unwrap_or(0)
-    }
-}
-
-/// One of a shake's noise tables (`CutsceneShake_MakeNoise` 0x00A3C530, called from the constructor 0x007DA990): floor(duration
-/// x 100) + 1 samples at 100 Hz of the noise `srand(seed)` starts (white: `rand() / 16383.5 - 1`, in [-1, 1]), the ramps in and
-/// out applied (a sample k over k x 0.01 / rampIn while k x 0.01 < rampIn, and over (duration - k x 0.01) / rampOut near the end,
-/// each only above 0.001), then each sample multiplied by the action's curve at `start + k x 0.01` (0x007D30B0). None for the
-/// noise Paragon does not make: smooth and fractal noise (types 1 and 2) and a correlated white's moving average are described
-/// in DAOLib dev/CUTSCENES.md with their details marked inferred, and are not made; such a shake does nothing here. That each
-/// of the three tables restarts the seed is inferred (each is a call of the function that begins with `srand`).
-fn shake_table(x: &CutsceneAction, curve: &daolib_sys::CutsceneCurve) -> Option<Vec<f32>> {
-    if x.shake_noise_type != 0 || x.shake_correlated {
-        return None;
-    }
-    let duration = x.stop - x.start;
-    let samples = (duration / 0.01) as usize + 1;
-    let mut rand = MsvcRand(x.shake_seed);
-    Some(
-        (0..samples)
-            .map(|k| {
-                let at = k as f32 * 0.01;
-                let mut v = rand.next() as f32 / 16383.5 - 1.0;
-                if x.shake_ramp_in > 0.001 && at < x.shake_ramp_in {
-                    v *= at / x.shake_ramp_in;
-                }
-                if x.shake_ramp_out > 0.001 && at > duration - x.shake_ramp_out {
-                    v *= (duration - at) / x.shake_ramp_out;
-                }
-                v * curve.value_at(x.start + at)
-            })
-            .collect(),
-    )
-}
-
 /// A shake's update (0x007D0ED0): only while tLocal <= stop - start, for a type 1 (a turn: the noise's three values as yaw, pitch
 /// and roll in degrees, multiplied onto the actor's orientation) or a type 2 (a move: added to its place in the stage's frame),
 /// with three tables, the one at `trunc(tLocal / 0.01)`. On top of what the tracks left, not touching a stored base pose, so a
 /// type 1 over no track accumulates. The turn is applied as `old x q` and the move as `S.q x v` (inferred, #169: the reading says
 /// "in the stage's frame"; `SetOrientationInStage` and `SetPositionInStage` were not re-read for the order).
-fn shake(acted: &mut Acted, x: &CutsceneAction, n: usize, t: f32, stage: (Vec3, Quat)) {
-    let tables = acted.shakes.entry(n).or_insert_with(|| {
-        let tables: Vec<Vec<f32>> = x.curves.iter().take(3).filter_map(|c| shake_table(x, c)).collect();
-        if tables.len() == 3 { tables } else { Vec::new() }
-    });
+fn shake(
+    ctx: &Ctx,
+    actor_at: usize,
+    acted: &mut Acted,
+    x: &CutsceneAction,
+    n: usize,
+    t: f32,
+    player: &mut PlayerState,
+) {
+    let stage = ctx.stage;
+    let tables = acted
+        .shakes
+        .entry(n)
+        .or_insert_with(|| crate::conversation::shake::tables(x));
     let local = t - x.start;
-    if local > x.stop - x.start || tables.len() < 3 {
+    if local > x.stop - x.start {
         return;
     }
-    let at = ((local / 0.01) as usize).min(tables[0].len().saturating_sub(1));
-    let [a, b, c] = [tables[0][at], tables[1][at], tables[2][at]];
+    let Some([a, b, c]) = crate::conversation::shake::sample(tables, local) else {
+        return;
+    };
     match x.shake_type {
         1 => {
             if let Some(o) = acted.orientation.as_mut() {
                 *o *= euler(a, b, c);
+            }
+            // The active camera actor of a line's cut also adds the turn to the conversation's offset (0x007D1025..0x007D104F),
+            // which the crossing of category 50 has just reset where the shake's category is below 50.
+            if ctx.conversation && player.camera_id == Some(ctx.cut.actors[actor_at].id) {
+                player.offset += Vec3::new(a, b, c);
             }
         }
         2 => {
@@ -652,6 +636,9 @@ struct Ctx<'a> {
     henchman: Option<usize>,
     heights: &'a [f32],
     auto_lift: f32,
+    /// A line's cut: it has a conversation (+0x23C), and the offset it began with (+0x180).
+    conversation: bool,
+    incoming: Vec3,
 }
 
 /// The player's own state the actions set: the active camera (+0x1D8) and the line whose subtitle shows.
@@ -659,6 +646,17 @@ struct PlayerState {
     camera_id: Option<u32>,
     subtitle: Option<u32>,
     fog: Option<daolib_sys::CutFog>,
+    /// The conversation's offset (+0x80) as the cut leaves it.
+    offset: Vec3,
+}
+
+/// A clip's last keys left on its actor by ExtendGad (a record of 0x24 bytes at +0x548): the position (rotated when it was
+/// stored), the orientation and, for a clip with BlendGad, the weight it had (a stored word of 0 or more).
+#[derive(Clone, Copy)]
+struct Extended {
+    position: Vec3,
+    orientation: Quat,
+    weight: Option<f32>,
 }
 
 /// A stage jump's pose, found by its first update (`+0x46`, `+0x60`) and applied again by every one after.
@@ -679,8 +677,150 @@ fn advance_actor(ctx: &Ctx, a: usize, time: f32, acted: &mut Acted, player: &mut
         .filter(|&n| live(&actor.actions[n], time))
         .collect();
     live_now.sort_by_key(|&n| actor.actions[n].category);
+    // Between categories (`UpdateBetweenCategories` 0x007D8610, at a change of category and once more after the last): the
+    // crossing of 20 (the extended and blend GADs) and of 50 (the conversation's camera offset), each once.
+    let (mut crossed_twenty, mut crossed_fifty) = (false, false);
     for n in live_now {
+        let category = actor.actions[n].category;
+        if !crossed_twenty && category > 20 {
+            cross_twenty(ctx, acted);
+            crossed_twenty = true;
+        }
+        if !crossed_fifty && category >= 50 {
+            cross_fifty(ctx, a, time, acted, player);
+            crossed_fifty = true;
+        }
         update_action(ctx, a, n, time, acted, player);
+    }
+    if !crossed_twenty {
+        cross_twenty(ctx, acted);
+    }
+    if !crossed_fifty {
+        cross_fifty(ctx, a, time, acted, player);
+    }
+}
+
+/// A clip's delta turned as the engine turns it before it is added or stored (`RotateGadDelta` 0x007D3C80): by the actor's own
+/// orientation when it is the cut's henchman, then by the product of the extended GADs' orientations that were applied directly
+/// (`GetExtendedGadOrientation` 0x007D3A90: the entries whose stored word is negative). Inferred, #169: that the string at the
+/// player's +0x210 is CutsceneHenchmanTag, that the orientation is the stage-local one, and the order within the function (the
+/// reading did not settle it).
+fn rotate_gad_delta(ctx: &Ctx, a: usize, acted: &Acted, delta: Vec3) -> Vec3 {
+    let mut delta = delta;
+    if ctx.henchman == Some(a)
+        && let Some(own) = acted.orientation
+    {
+        delta = (ctx.stage.1.inverse() * own) * delta;
+    }
+    extended_orientation(&acted.extended) * delta
+}
+
+/// The product of the extended GADs' orientations that are applied directly (0x007D3A90).
+fn extended_orientation(extended: &[Extended]) -> Quat {
+    extended
+        .iter()
+        .filter(|e| e.weight.is_none())
+        .fold(Quat::IDENTITY, |product, e| product * e.orientation)
+}
+
+/// An AANI with PlayGad (`AnimatedAction::Update` 0x007DB400, normally category 20): the clip's travel.
+///
+/// While it is live the keys are sampled at the time since its start and the delta rotated by [`rotate_gad_delta`]
+/// (`ApplyGadStep` 0x007D92E0). Without BlendGad the position goes on the actor's stage-local place and the orientation is
+/// `cur x gad` (0x007D93D1); with BlendGad it goes on the actor's blend list with the weight `clamp(curve 0 at the cut's time /
+/// 100, 0, 1)` (0x007DB45A..0x007DB486, `AddBlendGad` 0x007D8180), resolved after category 20.
+///
+/// A clip with ExtendGad that has reached its end (`tLocal > (stop - start) - 1e-5`, strict, 0x007DB77B) does not run its live step:
+/// once (the flag at +0x84) its last keys are stored on the actor's extended list (`AddExtendedGadAtEnd` 0x007D9450), the position
+/// rotated as above, with that weight if it has BlendGad and none (-1) if not. The engine's update runs only for `t <= stop + 1e-4`,
+/// so the entry is made if a step lands in (stop - 1e-5, stop + 1e-4]: every action's stop is a step time (0x007DD4C0), so this
+/// one does, exactly at the stop.
+fn gad_update(ctx: &Ctx, a: usize, n: usize, x: &CutsceneAction, t: f32, acted: &mut Acted) {
+    if !x.play_gad {
+        return;
+    }
+    let weight = (sample(x, 0, t) / 100.0).clamp(0.0, 1.0);
+    if x.extend_gad && t - x.start > (x.stop - x.start) - 1e-5 {
+        if acted.extended_done.insert(n) {
+            // The last keys: past the last key a sample is the last (0x00A38DE0, 0x00A38D20).
+            let (position, orientation) = x.travel_at(x.start + 1.0e6);
+            let position = rotate_gad_delta(ctx, a, acted, position.map_or(Vec3::ZERO, Vec3::from_array));
+            acted.extended.push(Extended {
+                position,
+                orientation: orientation.map_or(Quat::IDENTITY, self::quat),
+                weight: x.blend_gad.then_some(weight),
+            });
+        }
+        return;
+    }
+    let (position, orientation) = x.travel_at(t);
+    let delta = rotate_gad_delta(ctx, a, acted, position.map_or(Vec3::ZERO, Vec3::from_array));
+    let orientation = orientation.map_or(Quat::IDENTITY, self::quat);
+    if x.blend_gad {
+        acted.blend.push((weight, delta, orientation));
+        return;
+    }
+    if let Some(p) = acted.position.as_mut() {
+        *p += ctx.stage.1 * delta;
+    }
+    if let Some(o) = acted.orientation.as_mut() {
+        *o *= orientation;
+    }
+}
+
+/// The crossing of category 20 (`UpdateBetweenCategories` 0x007D8610 -> `ApplyExtendedGads` 0x007D84A0 at 0x007D8642, then
+/// `ApplyBlendGads` 0x007D8240 at 0x007D8649). Each extended entry in the order they were made: a stored weight of 0 or more
+/// goes on the blend list (0x007D8557..0x007D85F4), a negative one is added directly, its position as stored and its orientation
+/// `ext x cur` (0x007D85B9). Then the blend list: with the weights' sum W above 1e-6, each entry in order has `s = w / W`, the
+/// place `+= pos x s` and the orientation `slerp(identity, quat, s) x cur` (0x007D8469); the list is cleared whether or not
+/// (0x007D8481). Alone, a clip applies whole at any weight above 1e-6; one of weight 0 changes nothing. The extended entries
+/// follow the live clips on the list, in the order they were made, which is by stop (inferred, #169: ties by action order).
+fn cross_twenty(ctx: &Ctx, acted: &mut Acted) {
+    let stage = ctx.stage.1;
+    for e in acted.extended.clone() {
+        match e.weight {
+            None => {
+                if let Some(p) = acted.position.as_mut() {
+                    *p += stage * e.position;
+                }
+                if let Some(o) = acted.orientation.as_mut() {
+                    *o = e.orientation * *o;
+                }
+            }
+            Some(w) => acted.blend.push((w, e.position, e.orientation)),
+        }
+    }
+    let list = std::mem::take(&mut acted.blend);
+    let total: f32 = list.iter().map(|b| b.0).sum();
+    if total > 1e-6 {
+        for (w, position, orientation) in list {
+            let s = w / total;
+            if let Some(p) = acted.position.as_mut() {
+                *p += stage * (position * s);
+            }
+            if let Some(o) = acted.orientation.as_mut() {
+                *o = Quat::IDENTITY.slerp(orientation, s) * *o;
+            }
+        }
+    }
+}
+
+/// The crossing of category 50 for the active camera actor of a line's cut (`UpdateBetweenCategories` 0x007D8816..0x007D8904,
+/// once per step): the conversation's offset (+0x80) becomes the offset the cut began with (the player's +0x180, copied from the
+/// conversation by `MakeLineCutscene`, 0x007F0B19) faded by `1 - t / 3` while `t <= 3` (the cut's time), and the actor is turned
+/// by it, `cur x FromYawPitchRoll(v)` (0x007D88BE); past 3 s it is 0. A shake of kind 1 adds to it after this only where its
+/// category is 50 or more.
+fn cross_fifty(ctx: &Ctx, a: usize, t: f32, acted: &mut Acted, player: &mut PlayerState) {
+    if !ctx.conversation || player.camera_id != Some(ctx.cut.actors[a].id) {
+        return;
+    }
+    player.offset = Vec3::ZERO;
+    if t <= 3.0 {
+        let v = ctx.incoming * (1.0 - t / 3.0);
+        if let Some(o) = acted.orientation.as_mut() {
+            *o *= euler(v.x, v.y, v.z);
+        }
+        player.offset += v;
     }
 }
 
@@ -784,7 +924,8 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
         SPEAK_LINE => player.subtitle = (x.text != u32::MAX).then_some(x.text),
         // ActionChangeVisibility (0x007D44C0): every live update, nothing restoring it until the release.
         CHANGE_VISIBILITY => acted.hidden = !x.visible,
-        SHAKE => shake(acted, x, n, t, ctx.stage),
+        ANIMATION => gad_update(ctx, a, n, x, t, acted),
+        SHAKE => shake(ctx, a, acted, x, n, t, player),
         // SnapToWalkmesh: each live update, the place on the ground (the ground, where the area has one).
         SNAP_TO_WALKMESH => {
             if let (Some(p), Some(ground)) = (acted.position, crate::movement::ground::current()) {
@@ -963,6 +1104,8 @@ impl Playing {
             camera: None,
             frame_effects: Vec::new(),
             subtitle: None,
+            incoming: Vec3::ZERO,
+            offset: Vec3::ZERO,
             stepped: f32::NEG_INFINITY,
             camera_id: None,
             fog: None,
@@ -1211,11 +1354,14 @@ impl Playing {
             henchman: self.henchman,
             heights: &heights,
             auto_lift: self.auto_lift.unwrap_or(0.0),
+            conversation: self.line.is_some(),
+            incoming: self.incoming,
         };
         let mut player = PlayerState {
             camera_id: self.camera_id,
             subtitle: self.subtitle,
             fog: self.fog,
+            offset: self.offset,
         };
         for time in times {
             for (a, acted) in self.actors.iter_mut().enumerate() {
@@ -1225,6 +1371,7 @@ impl Playing {
         self.camera_id = player.camera_id;
         self.subtitle = player.subtitle;
         self.fog = player.fog;
+        self.offset = player.offset;
         self.derive(t);
     }
 
@@ -1818,6 +1965,7 @@ fn follow_dialogue(
         .is_some_and(|p| p.line.is_some() && p.line != key)
         && let Some(old) = cutscenes.playing.take()
     {
+        dialogue.set_camera_offset(old.offset);
         release(&mut commands, old, &mut world, dialogue.participants_mut());
     }
     if key.is_none() {
@@ -1875,6 +2023,8 @@ fn follow_dialogue(
                 );
                 let mut playing = Playing::new(name, cut, stage, key);
                 playing.at_speaker = line.stage_at_speaker;
+                playing.incoming = dialogue.camera_offset();
+                playing.offset = playing.incoming;
                 playing.no_voice = line.no_vo_in_game;
                 if !playing.has_voice_action() {
                     dialogue.cut_is_silent(&file, at, time.elapsed_secs());
@@ -2977,40 +3127,353 @@ mod tests {
         assert!(wanted_weapons(&[], &[], &last).is_empty());
     }
 
-    /// A shake's noise (0x00A3C530): the CRT's generator, the ramps, and the curve's multiple, 100 samples a second.
+    /// A clip's travel (0x007D92E0): added on the track's place while it is live, its last key left by ExtendGad after it, the
+    /// delta turned by the extended clips' orientations, over a track that sets the place absolutely at each step.
     #[test]
-    fn a_shake_makes_white_noise_ramped_and_scaled_by_its_curve() {
-        // The MSVC generator: srand(1) then rand() gives 41, 18467, 6334.
-        let mut rand = MsvcRand(1);
-        assert_eq!([rand.next(), rand.next(), rand.next()], [41, 18467, 6334]);
-        let unit = CutsceneCurve {
-            base: 2.0,
-            vertices: Vec::new(),
-        };
-        let shake = |ramp_in: f32, ramp_out: f32| CutsceneAction {
-            kind_type: SHAKE,
-            start: 0.0,
-            stop: 1.0,
-            shake_type: 2,
-            shake_seed: 1,
-            shake_ramp_in: ramp_in,
-            shake_ramp_out: ramp_out,
+    fn a_clips_travel_is_added_to_the_tracks_place_and_its_last_key_stays() {
+        let track = CutsceneAction {
+            kind_type: POSITION,
+            stop: 20.0,
+            curves: vec![
+                CutsceneCurve {
+                    base: 1.0,
+                    vertices: Vec::new(),
+                },
+                CutsceneCurve::default(),
+                CutsceneCurve::default(),
+            ],
             ..Default::default()
         };
-        let plain = shake_table(&shake(0.0, 0.0), &unit).expect("white");
-        assert_eq!(plain.len(), 101);
-        assert!((plain[0] - 2.0 * (41.0 / 16383.5 - 1.0)).abs() < 1e-5);
-        let ramped = shake_table(&shake(0.5, 0.5), &unit).expect("white");
-        assert_eq!(ramped[0], 0.0, "a ramp from nothing");
-        assert!((ramped[25] - plain[25] * 0.5).abs() < 1e-5, "halfway up the ramp in");
-        assert!((ramped[75] - plain[75] * 0.5).abs() < 1e-5, "halfway down the ramp out");
-        assert!(ramped[100].abs() < 1e-5);
-        // Smooth and fractal noise are not made.
-        let smooth = CutsceneAction {
-            shake_noise_type: 1,
-            ..shake(0.0, 0.0)
+        // Keys: (time, x, y, z). A turn of 90 degrees about z ends the first clip: (0, 0, sin 45, cos 45).
+        let walk = |start: f32, stop: f32, extend: bool, ori: Vec<f32>| CutsceneAction {
+            kind_type: ANIMATION,
+            start,
+            stop,
+            category: 20,
+            play_gad: true,
+            extend_gad: extend,
+            gad_positions: vec![0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 4.0, 0.0],
+            gad_orientations: ori,
+            ..Default::default()
         };
-        assert!(shake_table(&smooth, &unit).is_none());
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let turn = vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, s, s];
+        let cut = Cutscene {
+            run_time: 20.0,
+            actors: vec![CutsceneActor {
+                actions: vec![
+                    track,
+                    CutsceneAction {
+                        kind_type: ORIENTATION,
+                        stop: 20.0,
+                        ..Default::default()
+                    },
+                    walk(1.0, 3.0, true, turn),
+                    walk(5.0, 7.0, false, Vec::new()),
+                ],
+                origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        // Before it: the track alone.
+        playing.run_to(0.5);
+        assert!((playing.actors[0].position.unwrap() - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5);
+        // Halfway through the first clip (1 s of 2): half its travel, 2 m along +y.
+        playing.run_to(2.0);
+        assert!((playing.actors[0].position.unwrap() - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-4);
+        // After it: its last key stays, 4 m along +y, and its 90 degree turn.
+        playing.run_to(4.0);
+        assert!((playing.actors[0].position.unwrap() - Vec3::new(1.0, 4.0, 0.0)).length() < 1e-4);
+        let facing = playing.actors[0].orientation.unwrap_or(Quat::IDENTITY) * Vec3::Y;
+        assert!((facing - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-4, "{facing:?}");
+        // The second clip's delta is turned by that extended turn: 1 s of its 2 s is 2 m along the turned +y (-x).
+        playing.run_to(6.0);
+        assert!((playing.actors[0].position.unwrap() - Vec3::new(1.0 - 2.0, 4.0, 0.0)).length() < 1e-4);
+    }
+
+    /// The three multiplication orders (0x007D93D1, 0x007D85B9, 0x007D8469): a live clip is `cur x gad`, an ended direct clip
+    /// `ext x cur`, a blend `slerp x cur`.
+    #[test]
+    fn a_clips_turn_multiplies_on_the_side_the_engine_does() {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let yaw = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let roll = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let track = CutsceneAction {
+            kind_type: ORIENTATION,
+            stop: 20.0,
+            curves: vec![
+                CutsceneCurve {
+                    base: 90.0,
+                    vertices: Vec::new(),
+                },
+                CutsceneCurve::default(),
+                CutsceneCurve::default(),
+            ],
+            ..Default::default()
+        };
+        let clip = |extend: bool, blend: bool, weight: f32| CutsceneAction {
+            kind_type: ANIMATION,
+            start: 0.0,
+            stop: 2.0,
+            category: 20,
+            play_gad: true,
+            extend_gad: extend,
+            blend_gad: blend,
+            gad_orientations: vec![0.0, s, 0.0, 0.0, s, 10.0, s, 0.0, 0.0, s],
+            curves: vec![CutsceneCurve {
+                base: weight,
+                vertices: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        let facing = |action: CutsceneAction, at: f32| {
+            let cut = Cutscene {
+                run_time: 20.0,
+                actors: vec![CutsceneActor {
+                    actions: vec![track.clone(), action],
+                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+            playing.run_to(at);
+            playing.actors[0].orientation.expect("turned")
+        };
+        let same = |a: Quat, b: Quat| a.dot(b).abs() > 0.9999;
+        // Live: the track's turn, then the clip's.
+        assert!(same(facing(clip(false, false, 0.0), 1.0), yaw * roll));
+        // Ended and left by ExtendGad: the clip's turn on the left.
+        assert!(same(facing(clip(true, false, 0.0), 3.0), roll * yaw));
+        // A lone blend clip applies whole at any weight above 1e-6, on the left: slerp(identity, q, 1) x cur.
+        assert!(same(facing(clip(false, true, 0.1), 1.0), roll * yaw));
+        // A weight of 0 changes nothing.
+        assert!(same(facing(clip(false, true, 0.0), 1.0), yaw));
+    }
+
+    /// The blend list (0x007D8240): weights normalised by their sum, a lone clip whole, a clip of weight 0 nothing; a clip with
+    /// ExtendGad and BlendGad left at its end keeps the weight it had at its stop.
+    #[test]
+    fn blend_clips_share_the_place_by_their_weights() {
+        let track = CutsceneAction {
+            kind_type: POSITION,
+            stop: 20.0,
+            ..Default::default()
+        };
+        let blend = |position: [f32; 3], weight: f32, extend: bool| CutsceneAction {
+            kind_type: ANIMATION,
+            start: 0.0,
+            stop: 2.0,
+            category: 20,
+            play_gad: true,
+            blend_gad: true,
+            extend_gad: extend,
+            gad_positions: vec![
+                0.0,
+                position[0],
+                position[1],
+                position[2],
+                10.0,
+                position[0],
+                position[1],
+                position[2],
+            ],
+            curves: vec![CutsceneCurve {
+                base: weight,
+                vertices: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        let place = |actions: Vec<CutsceneAction>, at: f32| {
+            let cut = Cutscene {
+                run_time: 20.0,
+                actors: vec![CutsceneActor {
+                    actions: std::iter::once(track.clone()).chain(actions).collect(),
+                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+            playing.run_to(at);
+            playing.actors[0].position.expect("placed")
+        };
+        let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-4;
+        let two = vec![
+            blend([1.0, 0.0, 0.0], 30.0, false),
+            blend([0.0, 10.0, 0.0], 70.0, false),
+        ];
+        assert!(close(place(two, 1.0), Vec3::new(0.3, 7.0, 0.0)));
+        // A lone clip of a tiny weight (0.001 of 100) is applied whole; weight 0 is nothing.
+        assert!(close(
+            place(vec![blend([2.0, 0.0, 0.0], 0.1, false)], 1.0),
+            Vec3::new(2.0, 0.0, 0.0)
+        ));
+        assert!(close(place(vec![blend([2.0, 0.0, 0.0], 0.0, false)], 1.0), Vec3::ZERO));
+        // Left at its end, the clip stays with its weight (30 of 100 against nothing else: whole).
+        assert!(close(
+            place(vec![blend([2.0, 0.0, 0.0], 30.0, true)], 3.0),
+            Vec3::new(2.0, 0.0, 0.0)
+        ));
+    }
+
+    /// jowan_attacks' OWNER (the shapes of #367's check): a turn clip ended with ExtendGad (-90 degrees), then a lone blend clip
+    /// whose keys walk and then jump far away and sink (the animation's own root motion, cs_duncan.hn_frwll01.gad, has the same
+    /// jump at 27.52 s of it). The clip applies whole, its keys turned by the extended turn: the place is the track's plus the key
+    /// rotated by -90 degrees, which is what 51.01 s of the cut gives (-40.50, -39.83, -2.20) by hand.
+    #[test]
+    fn a_blend_clips_jump_is_the_clips_own_and_turned_by_the_extended_turn() {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let track = CutsceneAction {
+            kind_type: POSITION,
+            stop: 100.0,
+            ..Default::default()
+        };
+        // The turn clip: no travel, a -90 degree turn at its end.
+        let turn = CutsceneAction {
+            kind_type: ANIMATION,
+            start: 1.0,
+            stop: 3.0,
+            category: 20,
+            play_gad: true,
+            extend_gad: true,
+            gad_orientations: vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, -s, s],
+            ..Default::default()
+        };
+        // Keys (time, x, y, z): a walk to (5, 3, 0) at 2.25 s, then (78.7, -30, -2.2) from 2.28 s, sinking to -3 by 3.2 s.
+        let keys = vec![
+            0.0, 0.0, 0.0, 0.0, 2.25, 5.0, 3.0, 0.0, 2.28, 78.7, -30.0, -2.19, 3.2, 78.7, -30.0, -3.0, 6.0, 78.7,
+            -30.0, -3.0,
+        ];
+        let blend = CutsceneAction {
+            kind_type: ANIMATION,
+            start: 10.0,
+            stop: 16.0,
+            category: 20,
+            play_gad: true,
+            blend_gad: true,
+            extend_gad: true,
+            gad_positions: keys,
+            curves: vec![CutsceneCurve {
+                base: 100.0,
+                vertices: Vec::new(),
+            }],
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: 30.0,
+            actors: vec![CutsceneActor {
+                actions: vec![track, turn, blend],
+                origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-2;
+        // 1.5 s into the blend clip: the walk, turned -90 degrees: (x, y) -> (y, -x).
+        playing.run_to(10.0 + 2.25);
+        assert!(close(playing.actors[0].position.unwrap(), Vec3::new(3.0, -5.0, 0.0)));
+        // 2.4 s in: far away and under the floor, whole, whatever the weight (a lone clip's is normalised to 1).
+        playing.run_to(10.0 + 3.2);
+        assert!(close(
+            playing.actors[0].position.unwrap(),
+            Vec3::new(-30.0, -78.7, -3.0)
+        ));
+        // Left at the end, its last key and weight stay.
+        playing.run_to(20.0);
+        assert!(close(
+            playing.actors[0].position.unwrap(),
+            Vec3::new(-30.0, -78.7, -3.0)
+        ));
+    }
+
+    /// The conversation's camera offset (0x007D8816..0x007D8904): the active camera actor of a line's cut is turned by the
+    /// offset the cut began with, fading over 3 s, and a shake of kind 1 adds to it only from category 50.
+    #[test]
+    fn a_line_cuts_camera_is_turned_by_the_offset_it_began_with() {
+        let shake = |category: u8| CutsceneAction {
+            kind_type: SHAKE,
+            stop: 10.0,
+            category,
+            shake_type: 1,
+            shake_seed: 1,
+            shake_frequency: 10.0,
+            curves: vec![
+                CutsceneCurve {
+                    base: 1.0,
+                    vertices: Vec::new(),
+                },
+                CutsceneCurve {
+                    base: 1.0,
+                    vertices: Vec::new(),
+                },
+                CutsceneCurve {
+                    base: 1.0,
+                    vertices: Vec::new(),
+                },
+            ],
+            ..Default::default()
+        };
+        let cut = |actions: Vec<CutsceneAction>| Cutscene {
+            run_time: 10.0,
+            actors: vec![CutsceneActor {
+                id: 5,
+                actions: [
+                    CutsceneAction {
+                        kind_type: ACTIVE_CAMERA,
+                        stop: 10.0,
+                        actor: 5,
+                        ..Default::default()
+                    },
+                    CutsceneAction {
+                        kind_type: ORIENTATION,
+                        stop: 10.0,
+                        ..Default::default()
+                    },
+                ]
+                .into_iter()
+                .chain(actions)
+                .collect(),
+                origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let start = |actions: Vec<CutsceneAction>| {
+            let mut playing = Playing::new(
+                "t".into(),
+                cut(actions),
+                (Vec3::ZERO, Quat::IDENTITY),
+                Some(("c".to_owned(), 1)),
+            );
+            playing.incoming = Vec3::new(30.0, 0.0, 0.0);
+            playing.offset = playing.incoming;
+            playing
+        };
+        // 1.5 s in: half of it, a yaw of 15 degrees, and the conversation's offset is that.
+        let mut playing = start(Vec::new());
+        playing.run_to(1.5);
+        assert!((playing.offset - Vec3::new(15.0, 0.0, 0.0)).length() < 1e-4);
+        let turned = playing.actors[0].orientation.expect("turned");
+        assert!(turned.dot(Quat::from_rotation_z(15.0f32.to_radians())).abs() > 0.9999);
+        // Past 3 s: none.
+        playing.run_to(4.0);
+        assert_eq!(playing.offset, Vec3::ZERO);
+        // A shake below category 50 is wiped by the crossing in its own step; from 50 it stays.
+        let mut early = start(vec![shake(0)]);
+        early.run_to(4.0);
+        assert_eq!(early.offset, Vec3::ZERO);
+        let mut late = start(vec![shake(60)]);
+        late.run_to(4.0);
+        assert_ne!(late.offset, Vec3::ZERO);
+        // A script's cut has no conversation: nothing happens.
+        let mut script = Playing::new("t".into(), cut(Vec::new()), (Vec3::ZERO, Quat::IDENTITY), None);
+        script.incoming = Vec3::new(30.0, 0.0, 0.0);
+        script.run_to(1.5);
+        assert_eq!(script.offset, Vec3::ZERO);
     }
 
     /// A shake (0x007D0ED0) turns or moves the actor on top of the pose, only while live, never past its stop.
@@ -3026,34 +3489,48 @@ mod tests {
             stop: 1.0,
             shake_type: 2,
             shake_seed: 7,
+            shake_frequency: 10.0,
             curves: vec![curve(1.0), curve(0.0), curve(0.5)],
             ..Default::default()
         };
-        let table = shake_table(&action, &curve(1.0)).expect("white");
-        let mut acted = Acted {
-            position: Some(Vec3::new(10.0, 0.0, 0.0)),
+        let table = crate::conversation::shake::tables(&action).swap_remove(0);
+        let stage = (Vec3::ZERO, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
+        let track = |kind_type: u8, x: f32| CutsceneAction {
+            kind_type,
+            stop: 10.0,
+            curves: vec![curve(x), curve(0.0), curve(0.0)],
             ..Default::default()
         };
-        let stage = (Vec3::ZERO, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
-        // At 0.25 s: the sample 25, moved in the stage's frame (x along the stage's +y).
-        shake(&mut acted, &action, 0, 0.25, stage);
-        let p = acted.position.unwrap();
-        assert!((p.x - 10.0).abs() < 1e-4 && (p.y - table[25]).abs() < 1e-4, "{p:?}");
-        // Past its stop it does nothing.
-        let before = acted.position;
-        shake(&mut acted, &action, 0, 1.5, stage);
-        assert_eq!(acted.position, before);
+        let run = |shake: CutsceneAction, at: f32| {
+            let cut = Cutscene {
+                run_time: 10.0,
+                actors: vec![CutsceneActor {
+                    actions: vec![track(POSITION, 10.0), track(ORIENTATION, 0.0), shake],
+                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let mut playing = Playing::new("t".into(), cut, stage, None);
+            playing.run_to(at);
+            (
+                playing.actors[0].position.unwrap(),
+                playing.actors[0].orientation.unwrap(),
+            )
+        };
+        // At 0.25 s: the sample 25, moved in the stage's frame (the track puts it at (0, 10, 0); x of the noise goes along +y).
+        let (p, _) = run(action.clone(), 0.25);
+        assert!(p.x.abs() < 1e-4 && (p.y - 10.0 - table[25]).abs() < 1e-4, "{p:?}");
+        // Past its stop it does nothing but the track.
+        let (p, _) = run(action.clone(), 1.5);
+        assert!((p - Vec3::new(0.0, 10.0, 0.0)).length() < 1e-4);
         // A turn multiplies the orientation.
         let turn = CutsceneAction {
             shake_type: 1,
             ..action
         };
-        let mut acted = Acted {
-            orientation: Some(Quat::IDENTITY),
-            ..Default::default()
-        };
-        shake(&mut acted, &turn, 0, 0.5, stage);
-        assert_ne!(acted.orientation, Some(Quat::IDENTITY));
+        let (_, o) = run(turn, 0.5);
+        assert!(o.dot(stage.1).abs() < 0.99999, "{o:?}");
     }
 
     /// SnapToWalkmesh puts the actor on the ground; a fog is the player's while its flag is set.

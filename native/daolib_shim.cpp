@@ -2542,6 +2542,11 @@ extern "C"
         return grid->grid.clearance;
     }
 
+    float dl_grid_padding(const dl_grid *grid)
+    {
+        return grid->grid.padding;
+    }
+
     float dl_grid_height_unit(void)
     {
         return core::navigation::kHeightUnit;
@@ -4553,6 +4558,10 @@ extern "C"
         out->shake_ramp_out = a->shakeRampOut;
         out->link_is_target_crust = a->linkIsTargetCrust ? 1 : 0;
         out->link_use_offset = a->linkUseOffset ? 1 : 0;
+        out->play_gad = a->playGad ? 1 : 0;
+        out->blend_gad = a->blendGad ? 1 : 0;
+        out->extend_gad = a->extendGad ? 1 : 0;
+        out->apply_future_gads = a->applyFutureGads ? 1 : 0;
         out->cloth_physics = a->clothPhysics ? 1 : 0;
         out->gore = a->gore;
         if (a->fog.has_value())
@@ -4565,6 +4574,66 @@ extern "C"
             out->fog_cap = a->fog->cap;
             out->fog_zenith = a->fog->zenith;
         }
+        return 1;
+    }
+
+    uint32_t dl_cutscene_action_gad_positions(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, float *out,
+                                              uint32_t capacity)
+    {
+        const auto *a = ActionOf(cutscene, actor, action);
+        if (a == nullptr)
+            return 0;
+        for (uint32_t i = 0; i < capacity && i < a->gadPositions.size(); ++i)
+        {
+            const auto &key = a->gadPositions[i];
+            out[i * 4] = key.time;
+            std::memcpy(out + i * 4 + 1, key.position.data(), sizeof(float) * 3);
+        }
+        return static_cast<uint32_t>(a->gadPositions.size());
+    }
+
+    uint32_t dl_cutscene_action_gad_orientations(const dl_cutscene *cutscene, uint32_t actor, uint32_t action,
+                                                 float *out, uint32_t capacity)
+    {
+        const auto *a = ActionOf(cutscene, actor, action);
+        if (a == nullptr)
+            return 0;
+        for (uint32_t i = 0; i < capacity && i < a->gadOrientations.size(); ++i)
+        {
+            const auto &key = a->gadOrientations[i];
+            out[i * 5] = key.time;
+            std::memcpy(out + i * 5 + 1, key.orientation.data(), sizeof(float) * 4);
+        }
+        return static_cast<uint32_t>(a->gadOrientations.size());
+    }
+
+    int dl_gad_keys_position_at(const float *keys, size_t count, float time, float *xyz)
+    {
+        std::vector<core::gad::PositionKey> list(count);
+        for (size_t i = 0; i < count; ++i)
+        {
+            list[i].time = keys[i * 4];
+            std::memcpy(list[i].position.data(), keys + i * 4 + 1, sizeof(float) * 3);
+        }
+        const auto at = core::gad::PositionAt(list, time);
+        if (!at)
+            return 0;
+        std::memcpy(xyz, at->data(), sizeof(float) * 3);
+        return 1;
+    }
+
+    int dl_gad_keys_orientation_at(const float *keys, size_t count, float time, float *xyzw)
+    {
+        std::vector<core::gad::OrientationKey> list(count);
+        for (size_t i = 0; i < count; ++i)
+        {
+            list[i].time = keys[i * 5];
+            std::memcpy(list[i].orientation.data(), keys + i * 5 + 1, sizeof(float) * 4);
+        }
+        const auto at = core::gad::OrientationAt(list, time);
+        if (!at)
+            return 0;
+        std::memcpy(xyzw, at->data(), sizeof(float) * 4);
         return 1;
     }
 

@@ -379,6 +379,7 @@ extern "C"
     dl_grid *dl_grid_parse(const uint8_t *arl, size_t len);
     void dl_grid_free(dl_grid *grid);
     void dl_grid_size(const dl_grid *grid, int32_t *columns, int32_t *rows, float *cell_size, float base[3]);
+    float dl_grid_padding(const dl_grid *grid); // AreaGridCellPadding: a cell's point from its corner
     float dl_grid_height_unit(void);
     // AreaGridClearance (3089) as written, 0 where absent: the grid's +0x34, read by the area's load 0x00A48900 (0x00A48AC9);
     // WalkLine's climb limit (0x00685790 through 0x0067C950 and 0x00A46830).
@@ -800,7 +801,19 @@ extern "C"
         // AFOG (fog, 46): whether the action has one, whether it is enabled, its colour, intensity, cap and zenith.
         uint8_t has_fog, fog_enabled;
         float fog_color[3], fog_intensity, fog_cap, fog_zenith;
+        // AANI's travel (the cut's own GAD keys, DAOLib #287): PlayGad, BlendGad, ExtendGad, ApplyFutureGads.
+        uint8_t play_gad, blend_gad, extend_gad, apply_future_gads;
     } dl_cutscene_action;
+    // An AANI's travel keys, cumulative from the clip's start: GadKeysPos as (time, x, y, z) and GadKeysOri as (time, x, y,
+    // z, w), in the file's order. Writes up to `capacity` keys into `out` and answers how many the action has.
+    uint32_t dl_cutscene_action_gad_positions(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, float *out,
+                                              uint32_t capacity);
+    uint32_t dl_cutscene_action_gad_orientations(const dl_cutscene *cutscene, uint32_t actor, uint32_t action,
+                                                 float *out, uint32_t capacity);
+    // Travel keys as above sampled at a time into the clip (core's gad::PositionAt and OrientationAt, which a clip's .gad is
+    // sampled by); 0 for no keys.
+    int dl_gad_keys_position_at(const float *keys, size_t count, float time, float *xyz);
+    int dl_gad_keys_orientation_at(const float *keys, size_t count, float time, float *xyzw);
     int dl_cutscene_action_at(const dl_cutscene *cutscene, uint32_t actor, uint32_t at, dl_cutscene_action *out);
     // An AFBE action's effect parameters (core's EffectParameter): name, its own value, and the action's curve
     // that moves it (-1 for none) with the element of a vector parameter (-1 for none).

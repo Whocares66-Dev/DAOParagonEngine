@@ -327,6 +327,18 @@ impl Dialogue {
         }
     }
 
+    /// The conversation's camera offset (+0x80): what the last line's cut left, which the next one begins with
+    /// (`MakeLineCutscene` 0x007F0B19) and fades away over its first 3 s.
+    pub fn camera_offset(&self) -> Vec3 {
+        self.0.as_ref().map_or(Vec3::ZERO, |p| p.camera_offset)
+    }
+
+    pub fn set_camera_offset(&mut self, offset: Vec3) {
+        if let Some(p) = self.0.as_mut() {
+            p.camera_offset = offset;
+        }
+    }
+
     /// The creatures its line cuts have bound now.
     pub fn bound_objects(&self) -> Vec<u32> {
         self.0.as_ref().map_or_else(Vec::new, |p| p.participants.bound_ids())
@@ -503,6 +515,8 @@ struct Playing {
     bound: bool,
     /// The creatures its line cuts have bound (`Conversation` +0x70).
     participants: Participants,
+    /// The camera offset its line cuts hand on (`Conversation` +0x80, zero from the constructor 0x007F1850).
+    camera_offset: Vec3,
 }
 
 /// The conversation's end action (ConversationEnd, 12003): ConversationFile's EndScript (0x007EF010), EndScriptParameter
@@ -1227,6 +1241,7 @@ fn start(
                 started: false,
                 bound: false,
                 participants: Participants::default(),
+                camera_offset: Vec3::ZERO,
             };
             if !arrive(&mut run, &mut playing, first) {
                 run_action(&mut run, &playing.end, playing.ambient);
@@ -2358,6 +2373,7 @@ mod tests {
             started: false,
             bound: true,
             participants: Participants::default(),
+            camera_offset: Vec3::ZERO,
         };
         let mut run = Runner {
             world: &mut world,

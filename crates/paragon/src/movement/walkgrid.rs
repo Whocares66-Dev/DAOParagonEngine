@@ -294,13 +294,13 @@ impl WalkGrid {
             .then(|| (row * self.columns + column) as usize)
     }
 
-    /// The sound byte of the cell a point is in (AreaGridSoundData: the low nibble the footstep
-    /// surface, the high the vegetation); 0 off the grid and for the grid's -1 edge cells.
+    /// The sound byte of the cell a point is in (`CellSoundData`: the low nibble the footstep surface, the high the
+    /// vegetation), as the grid holds it: a -1 cell reads 0xFF, surface 15 (carpet) and vegetation 15, not 0. 0 off the grid
+    /// and where the area has none.
     pub fn sound_byte(&self, p: Vec2) -> u8 {
         let (row, column) = self.cell_of(p);
         self.index(row, column)
             .and_then(|i| self.sounds.get(i).copied())
-            .filter(|b| *b >= 0)
             .map_or(0, |b| b as u8)
     }
 
@@ -2175,6 +2175,22 @@ pub(crate) mod tests {
             trap_sprung: Default::default(),
             creatures: stamps::Creatures::default(),
         }
+    }
+
+    /// `CellSoundData` returns the cell's raw byte: a -1 cell is 0xFF, surface 15, not silence.
+    #[test]
+    fn a_cells_sound_byte_is_raw() {
+        let mut g = make(vec![0u8; 4], 2);
+        g.sounds = Arc::new(vec![0x35, -1, 0x02, 0]);
+        // Cell size 0.5 from the origin: cell (row 0, column 0) and (0, 1), then (1, 0).
+        assert_eq!(g.sound_byte(Vec2::new(0.25, 0.25)), 0x35);
+        let edge = g.sound_byte(Vec2::new(0.75, 0.25));
+        assert_eq!((edge, edge & 0xF), (0xFF, 15));
+        assert_eq!(g.sound_byte(Vec2::new(0.25, 0.75)), 0x02);
+        // Off the grid, and with no sounds: 0.
+        assert_eq!(g.sound_byte(Vec2::new(5.0, 5.0)), 0);
+        g.sounds = Arc::new(Vec::new());
+        assert_eq!(g.sound_byte(Vec2::new(0.25, 0.25)), 0);
     }
 
     /// A 10 by 10 grid of 0.5 m cells, all kind 0 but a wall of kind 7 across column 5 from row 2 up,

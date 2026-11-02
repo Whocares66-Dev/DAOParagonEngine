@@ -266,6 +266,10 @@ pub mod ffi {
         pub fog_intensity: f32,
         pub fog_cap: f32,
         pub fog_zenith: f32,
+        pub play_gad: u8,
+        pub blend_gad: u8,
+        pub extend_gad: u8,
+        pub apply_future_gads: u8,
     }
 
     pub type Ldf = Opaque;
@@ -523,6 +527,7 @@ pub mod ffi {
         pub fn dl_grid_size(grid: *const Grid, columns: *mut i32, rows: *mut i32, cell_size: *mut f32, base: *mut f32);
         pub fn dl_grid_height_unit() -> f32;
         pub fn dl_grid_clearance(grid: *const Grid) -> f32;
+        pub fn dl_grid_padding(grid: *const Grid) -> f32;
         pub fn dl_grid_cells(grid: *const Grid) -> *const u8;
         pub fn dl_grid_heights(grid: *const Grid) -> *const i16;
         pub fn dl_grid_sounds(grid: *const Grid) -> *const i8;
@@ -696,6 +701,22 @@ pub mod ffi {
         pub fn dl_cutscene_henchman_tag(cutscene: *const Cutscene) -> *const c_char;
         pub fn dl_cutscene_actor_at(cutscene: *const Cutscene, at: u32, out: *mut CutsceneActor) -> i32;
         pub fn dl_cutscene_action_at(cutscene: *const Cutscene, actor: u32, at: u32, out: *mut CutsceneAction) -> i32;
+        pub fn dl_cutscene_action_gad_positions(
+            cutscene: *const Cutscene,
+            actor: u32,
+            action: u32,
+            out: *mut f32,
+            capacity: u32,
+        ) -> u32;
+        pub fn dl_cutscene_action_gad_orientations(
+            cutscene: *const Cutscene,
+            actor: u32,
+            action: u32,
+            out: *mut f32,
+            capacity: u32,
+        ) -> u32;
+        pub fn dl_gad_keys_position_at(keys: *const f32, count: usize, time: f32, xyz: *mut f32) -> i32;
+        pub fn dl_gad_keys_orientation_at(keys: *const f32, count: usize, time: f32, xyzw: *mut f32) -> i32;
         pub fn dl_cutscene_action_parameter_count(cutscene: *const Cutscene, actor: u32, action: u32) -> u32;
         pub fn dl_cutscene_action_parameter(
             cutscene: *const Cutscene,
@@ -2738,6 +2759,8 @@ pub struct Grid {
     /// AreaGridClearance (3089) as written, 0 where absent: the engine's grid +0x34 (the load 0x00A48900 at
     /// 0x00A48AC9), the climb WalkLine (0x00685920) allows a segment.
     pub clearance: f32,
+    /// AreaGridCellPadding (3120): a cell's point from its corner, across and up; half a cell where the file has none.
+    pub padding: f32,
     /// AreaGridSoundData, a byte a cell (-1 at the edges): the low nibble the footstep surface's
     /// row, the high the vegetation's (DAOLib #187: not a room, as xoreos had it).
     pub sounds: Vec<i8>,
@@ -2834,6 +2857,7 @@ impl Grid {
             heights,
             height_unit: unsafe { ffi::dl_grid_height_unit() },
             clearance: unsafe { ffi::dl_grid_clearance(raw) },
+            padding: unsafe { ffi::dl_grid_padding(raw) },
             sounds,
             light_subsets,
             collision: {
@@ -3476,8 +3500,59 @@ pub struct CutsceneAction {
     pub gore: f32,
     /// AFOG (46): none for another action.
     pub fog: Option<CutFog>,
+    /// AANI's travel (DAOLib #287, the cut's own GAD keys): PlayGad (5405), BlendGad (5410), ExtendGad (5411) and
+    /// ApplyFutureGads (5413).
+    pub play_gad: bool,
+    pub blend_gad: bool,
+    pub extend_gad: bool,
+    pub apply_future_gads: bool,
+    /// GadKeysPos (5408) as (time, x, y, z) and GadKeysOri (5409) as (time, x, y, z, w), flat, in the file's order:
+    /// where the clip's root has gone, cumulative from its start. Sampled by [`CutsceneAction::travel_at`].
+    pub gad_positions: Vec<f32>,
+    pub gad_orientations: Vec<f32>,
     /// AFBE: the effect's parameters, each with the curve that moves it.
     pub parameters: Vec<EffectParameter>,
+}
+
+/// A travel's keys read through the shim: the count asked first, then the keys, `width` floats each.
+fn gad_keys(width: usize, read: impl Fn(*mut f32, u32) -> u32) -> Vec<f32> {
+    let count = read(std::ptr::null_mut(), 0) as usize;
+    let mut keys = vec![0.0f32; count * width];
+    if count > 0 {
+        read(keys.as_mut_ptr(), u32::try_from(count).unwrap_or(u32::MAX));
+    }
+    keys
+}
+
+impl CutsceneAction {
+    /// How far the clip's travel has taken its actor at a time on the cut's clock: its position keys and orientation keys
+    /// sampled at the time since its start, by core's `gad::PositionAt` and `OrientationAt` (the sampler a clip's .gad
+    /// uses, `Gad::position_at`; the engine's `0x00A38DE0`, `0x00A38D20`): the first key before the first and the last after
+    /// the last. None for no keys.
+    pub fn travel_at(&self, time: f32) -> (Option<[f32; 3]>, Option<[f32; 4]>) {
+        let local = time - self.start;
+        let mut xyz = [0.0f32; 3];
+        let mut xyzw = [0.0f32; 4];
+        let position = (unsafe {
+            ffi::dl_gad_keys_position_at(
+                self.gad_positions.as_ptr(),
+                self.gad_positions.len() / 4,
+                local,
+                xyz.as_mut_ptr(),
+            )
+        } != 0)
+            .then_some(xyz);
+        let orientation = (unsafe {
+            ffi::dl_gad_keys_orientation_at(
+                self.gad_orientations.as_ptr(),
+                self.gad_orientations.len() / 5,
+                local,
+                xyzw.as_mut_ptr(),
+            )
+        } != 0)
+            .then_some(xyzw);
+        (position, orientation)
+    }
 }
 
 /// An AFOG action's fog (the global override 0x005389B0 takes it): whether it is on, its colour, intensity, cap and zenith.
@@ -3695,6 +3770,16 @@ fn cutscene_action(raw: *const ffi::Cutscene, actor: u32, at: u32) -> Option<Cut
             intensity: g.fog_intensity,
             cap: g.fog_cap,
             zenith: g.fog_zenith,
+        }),
+        play_gad: g.play_gad != 0,
+        blend_gad: g.blend_gad != 0,
+        extend_gad: g.extend_gad != 0,
+        apply_future_gads: g.apply_future_gads != 0,
+        gad_positions: gad_keys(4, |out, capacity| unsafe {
+            ffi::dl_cutscene_action_gad_positions(raw, actor, at, out, capacity)
+        }),
+        gad_orientations: gad_keys(5, |out, capacity| unsafe {
+            ffi::dl_cutscene_action_gad_orientations(raw, actor, at, out, capacity)
         }),
         parameters: (0..unsafe { ffi::dl_cutscene_action_parameter_count(raw, actor, at) })
             .filter_map(|p| {
