@@ -4,6 +4,7 @@ pub(crate) mod arrows;
 pub(crate) mod dof;
 pub(crate) mod figure_light;
 pub(crate) mod frame;
+pub(crate) mod frame_draw;
 pub(crate) mod gamma;
 pub(crate) mod glow;
 pub(crate) mod grade;

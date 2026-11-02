@@ -1,10 +1,11 @@
-// The game's frame effects before its grade (dao_grade.wesl): da_bloom and da_fade, ported from
-// lib-agent-2's reading of their shaders (DAOLib dev/FRAME_EFFECTS.md, from vanilla's shaders.erf
-// and patch002.erf through `fxc /dumpbin`: IlluminationMaskMult, TwoPassBlurBloom7 with
-// HorizontalBlur7 and VerticalBlur7, BloomBlend, RadialBlur, FadeDistortion). In the game's gamma
-// space: the vanilla camera's frame is the game's A8R8G8B8 back buffer, gamma values as stored
-// (gamma.rs), and so are the half-size targets (LightMask, Downsampled16); nothing here converts. The
-// last pass of the frame turns it linear once, for Bevy's sRGB output.
+// The game's frame effects (frame.rs, frame_draw.rs): its semantics' shaders, ported from lib-agent-2's reading of them
+// (DAOLib dev/FRAME_EFFECTS.md, from vanilla's shaders.erf and patch002.erf through `fxc /dumpbin`: IlluminationMaskMult,
+// TwoPassBlurBloom7 with HorizontalBlur7 and VerticalBlur7, BloomBlend, RadialBlur, FadeDistortion, TwoPassBlur with
+// HorizontalBlur and VerticalBlur, HSLMatrixFade, HSLMatrix, LinearFade). In the game's gamma space: the vanilla camera's
+// frame is the game's A8R8G8B8 back buffer, gamma values as stored (gamma.rs), and so are the named targets; nothing here
+// converts. The last pass of the frame turns it linear once, for Bevy's sRGB output. A pass's blend is its pipeline's.
+//
+// The values come in the order of the pass's row in SEMANTICS (frame_draw.rs).
 //
 // The back buffer's alpha, which IlluminationMaskMult multiplies in, is taken as 1: in the game it
 // is 1 almost everywhere (the clear's, the terrain's, the opaque materials' opacity of 1; under a
@@ -12,26 +13,22 @@
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
-struct GameFrameEffects {
-    bloom: vec4<f32>, // Brightness, Contrast, GlowIntensity, 1 where da_bloom runs
-    blur: vec4<f32>,  // HBlurWidth, VBlurWidth
-    fade: vec4<f32>,  // BlurStrength, the application's time in seconds, 1 where da_fade runs
-    book: vec4<f32>,  // how far da_blurdesaturate has faded in (x)
-    book_rows: array<vec4<f32>, 3>, // HSLMatrixFade's colour matrix, offset in w
-    dof_a: vec4<f32>, // da_dof's (dof.rs), read by dao_dof.wesl
-    dof_b: vec4<f32>,
-    dof_c: vec4<f32>, // x 1 where da_dof ran: the frame's alpha is then its blend's
-    debug: vec4<f32>,
+struct PassValues {
+    v: array<vec4<f32>, 6>,
 };
 
-@group(0) @binding(0) var source: texture_2d<f32>;   // the frame (BBC) or a half-size target
-@group(0) @binding(1) var extra: texture_2d<f32>;    // LightMask, fadesaturatemask or fadeeffectmask
+@group(0) @binding(0) var source: texture_2d<f32>;   // Decal0, Input
+@group(0) @binding(1) var extra: texture_2d<f32>;    // a mask, the curve, the original
 @group(0) @binding(2) var point_sampler: sampler;
 @group(0) @binding(3) var linear_sampler: sampler;
-@group(0) @binding(4) var<uniform> effects: GameFrameEffects;
+@group(0) @binding(4) var<uniform> values: PassValues;
 
 const LUMA: vec3<f32> = vec3<f32>(0.2125, 0.7154, 0.0721);
 const TAU: f32 = 6.2831853;
+
+fn value(i: u32) -> f32 {
+    return values.v[i / 4u][i % 4u];
+}
 
 fn frame_at(uv: vec2<f32>, s: sampler) -> vec3<f32> {
     return textureSample(source, s, uv).rgb;
@@ -41,17 +38,15 @@ fn out(c: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(saturate(c), 1.0);
 }
 
-// GenerateAppliedLightMask (IlluminationMaskMult): the frame scaled by its luma and the effect's
+// GenerateAppliedLightMask (IlluminationMaskMult; fBrightness, fContrast): the frame scaled by its luma and the effect's
 // brightness and contrast, point-sampled into the half-size LightMask; the 8-bit target clamps.
 @fragment
 fn bloom_mask(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    // The alpha is the frame's where da_dof ran (its blend leaves 1 - a + a^2: FRAME_EFFECTS.md), else 1.
-    let alpha = select(1.0, textureSample(source, point_sampler, in.uv).a, effects.dof_c.x > 0.0);
-    let c = vec4<f32>(frame_at(in.uv, point_sampler), alpha);
-    return saturate(c * (dot(c.rgb, LUMA) + effects.bloom.x) * (1.0 + effects.bloom.y));
+    let c = vec4<f32>(frame_at(in.uv, point_sampler), 1.0);
+    return saturate(c * (dot(c.rgb, LUMA) + value(0u)) * (1.0 + value(1u)));
 }
 
-// TwoPassBlurBloom7: seven taps a BlurWidth of the full window apart, each a seventh; the centre
+// TwoPassBlurBloom7: seven taps a fBlurWidth over the window apart, each a seventh; the centre
 // kept whole where its alpha is at least the average's.
 fn blur7(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
     var sum = vec4<f32>(0.0);
@@ -63,40 +58,37 @@ fn blur7(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
     return select(average, centre, centre.a >= average.a);
 }
 
-// HBlurBloom: LightMask into Downsampled16, along x by HBlurWidth over the window's width (twice
-// the half-size target's).
+// HBlurBloom (fBlurWidth, fWindowWidth): LightMask into Downsampled16, along x.
 @fragment
 fn bloom_hblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let width = f32(textureDimensions(source).x) * 2.0;
-    return blur7(in.uv, vec2<f32>(effects.blur.x / width, 0.0));
+    return blur7(in.uv, vec2<f32>(value(0u) / value(1u), 0.0));
 }
 
-// VBlurBloom: Downsampled16 back into LightMask, along y by VBlurWidth over the window's height.
+// VBlurBloom (fBlurWidth, fWindowHeight): Downsampled16 back into LightMask, along y.
 @fragment
 fn bloom_vblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let height = f32(textureDimensions(source).y) * 2.0;
-    return blur7(in.uv, vec2<f32>(0.0, effects.blur.y / height));
+    return blur7(in.uv, vec2<f32>(0.0, value(0u) / value(1u)));
 }
 
-// FinalComp (BloomBlend, SRCALPHA and ONE): the blurred mask added to the frame, by its alpha
-// times GlowIntensity, sampled linearly up from the half-size target.
+// FinalComp (BloomBlend, fGlowIntensity; SRCALPHA, ONE): the blurred mask with its alpha times GlowIntensity, sampled
+// linearly up from the half-size target.
 @fragment
 fn bloom_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let mask = textureSample(extra, linear_sampler, in.uv);
-    return out(frame_at(in.uv, point_sampler) + mask.rgb * (mask.a * effects.bloom.z));
+    let mask = textureSample(source, linear_sampler, in.uv);
+    return vec4<f32>(mask.rgb, mask.a * value(0u));
 }
 
-// RadialBlur: seven taps stepping toward the centre (outward for a negative strength), then lerped
-// from grey to the blur by fadesaturatemask's alpha, which falls toward the edges. radialblur.vsh
+// RadialBlur (fBlurSize, fWindowWidth, fWindowHeight): seven taps stepping toward the centre (outward for a negative
+// strength), then lerped from grey to the blur by fadesaturatemask's alpha, which falls toward the edges. radialblur.vsh
 // normalises uv - 0.5 at the full-screen quad's corners, (+-0.707, +-0.707), and the rasteriser
 // interpolates it: the step is (uv - 0.5) x sqrt(2) x BlurStrength pixels, none at the centre and
 // the most in the corners (DAOElgaraShaders, build/scratch/materials/listings/radialblur.vsh.asm;
 // not a direction normalised per pixel).
 @fragment
 fn fade_radial(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let size = vec2<f32>(textureDimensions(source));
+    let size = vec2<f32>(value(1u), value(2u));
     let n = (in.uv - 0.5) * 1.4142136;
-    let step = n * effects.fade.x / size;
+    let step = n * value(0u) / size;
     let weights = array<f32, 7>(0.30, 0.25, 0.15, 0.12, 0.08, 0.06, 0.04);
     var blur = vec3<f32>(0.0);
     for (var k = 0; k < 7; k++) {
@@ -107,11 +99,11 @@ fn fade_radial(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return out(mix(grey, blur, keep));
 }
 
-// FadeDistortion: an edge ripple (fadeeffectmask's alpha falling to 0 at the corners) scrolling
+// FadeDistortion (ApplicationTime): an edge ripple (fadeeffectmask's alpha falling to 0 at the corners) scrolling
 // with the application's time, half of it over the undistorted frame.
 @fragment
 fn fade_distort(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let t = effects.fade.y;
+    let t = value(0u);
     let m = textureSample(extra, linear_sampler, in.uv).a;
     let vy = fract(in.uv.y + 0.042 * t);
     let vx = fract(in.uv.x + 0.048 * t);
@@ -124,48 +116,70 @@ fn fade_distort(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 // da_blurdesaturate, from the game's own listings (DAOElgaraShaders, build/scratch/materials/listings: horizontalblur.vsh.asm,
 // verticalblur.vsh.asm, twopassblur.psh.asm, hslmatrixfade.psh.asm and hslmatrix.vsh.asm, the vanilla compiles). The vertex
 // shaders put seven taps at the pixel -3 to +3 texels, a texel being fBlurWidth over the window's width (or height); the
-// pixel shader weighs them 0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05 (alpha 1). The first pass reads the frame into a
-// half-size target, the second blurs that along y; both texels are three full-resolution pixels (lib-agent-2: the effect's
-// fBlurWidth 3 over the window's size; not read in the listings, which take them as parameters). HSLMatrixFade then gives
-// `original + t * (M * blurred - original)` with M HSLMatrix.vsh's matrix (saturation 0.5, brightness 1, contrast 1,
-// hue 1 degree) and t the fade (0.25 s in, 1 s out: the host's).
+// pixel shader weighs them 0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05 (alpha 1).
+fn blur_tapped(uv: vec2<f32>, step: vec2<f32>) -> vec4<f32> {
+    var sum = vec3<f32>(0.0);
+    let weights = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
+    for (var k = 0; k < 7; k++) {
+        sum += frame_at(uv + f32(k - 3) * step, linear_sampler) * weights[k];
+    }
+    return vec4<f32>(sum, 1.0);
+}
+
+// HBlur (fBlurWidth, fWindowWidth).
 @fragment
 fn book_hblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let width = f32(textureDimensions(source).x);
-    var sum = vec3<f32>(0.0);
-    let weights = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
-    for (var k = 0; k < 7; k++) {
-        sum += frame_at(in.uv + vec2<f32>(f32(k - 3) * 3.0 / width, 0.0), linear_sampler) * weights[k];
-    }
-    return vec4<f32>(sum, 1.0);
+    return blur_tapped(in.uv, vec2<f32>(value(0u) / value(1u), 0.0));
 }
 
+// VBlur (fBlurWidth, fWindowHeight).
 @fragment
 fn book_vblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let height = f32(textureDimensions(source).y) * 2.0;
-    var sum = vec3<f32>(0.0);
-    let weights = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
-    for (var k = 0; k < 7; k++) {
-        sum += textureSample(source, linear_sampler, in.uv + vec2<f32>(0.0, f32(k - 3) * 3.0 / height)).rgb * weights[k];
-    }
-    return vec4<f32>(sum, 1.0);
+    return blur_tapped(in.uv, vec2<f32>(0.0, value(0u) / value(1u)));
 }
 
+// HSLMatrix.vsh's rows, offset in w (slots 8 to 19), times a colour.
+fn hsl(c: vec3<f32>) -> vec3<f32> {
+    let colour = vec4<f32>(c, 1.0);
+    return vec3<f32>(dot(colour, values.v[2]), dot(colour, values.v[3]), dot(colour, values.v[4]));
+}
+
+// HSLMatrixFade (fDeltaT, fTimeToFade, fFadeDirection, fStartFadeOut in slots 4 to 7): the original lerped to the matrix
+// over the blur, by a fade 0.25 s in and 1 s out: the 1 - saturate(time - start) term has only TimeToFade x direction over
+// TimeToFade (dev/FRAME_EFFECTS.md).
 @fragment
 fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let frame = frame_at(in.uv, point_sampler);
-    let blurred = textureSample(extra, linear_sampler, in.uv).rgb;
-    let m = vec3<f32>(
-        dot(vec4<f32>(blurred, 1.0), effects.book_rows[0]),
-        dot(vec4<f32>(blurred, 1.0), effects.book_rows[1]),
-        dot(vec4<f32>(blurred, 1.0), effects.book_rows[2]),
-    );
-    return out(frame + effects.book.x * (m - frame));
+    let time = value(4u);
+    let fade = value(5u);
+    let direction = value(6u);
+    let x = (1.0 - saturate(time - value(7u))) * fade * direction + time * (1.0 - direction);
+    let t = saturate(x / fade);
+    let original = textureSample(extra, point_sampler, in.uv).rgb;
+    let blurred = textureSample(source, linear_sampler, in.uv).rgb;
+    return out(original + t * (hsl(blurred) - original));
 }
 
-// Debug (PARAGON_FRAME_STAGE): the half-size target's stored values in place of the frame.
+// HSLMatrix.psh (da_hsvmatrix), from elgara-agent's decompilation (DAOElgaraShaders,
+// build/scratch/hlsl-work/hslmatrix.psh.fxo.hlsl): each channel a row of the colour matrix dotted with (r, g, b, 1), then
+// looked up in the area's curve, a 256 by 1 texture sampled at v = 0.5, linear and clamped; its alpha unchanged.
 @fragment
-fn debug_show(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let m = textureSample(extra, linear_sampler, in.uv);
-    return vec4<f32>(m.rgb, 1.0);
+fn grade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let input = textureSample(source, linear_sampler, in.uv);
+    let m = hsl(input.rgb);
+    let curve = vec3<f32>(
+        textureSampleLevel(extra, linear_sampler, vec2<f32>(m.r, 0.5), 0.0).r,
+        textureSampleLevel(extra, linear_sampler, vec2<f32>(m.g, 0.5), 0.0).g,
+        textureSampleLevel(extra, linear_sampler, vec2<f32>(m.b, 0.5), 0.0).b,
+    );
+    return vec4<f32>(saturate(curve), input.a);
+}
+
+// LinearFade.psh (fDeltaT, fTimeToFade, vStartColour, vEndColour; its fxc listing): the start colour to the end, by the
+// time over the fade, saturated.
+@fragment
+fn color_fade(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let t = saturate(value(0u) / value(1u));
+    let from_colour = vec4<f32>(value(2u), value(3u), value(4u), value(5u));
+    let to_colour = vec4<f32>(value(6u), value(7u), value(8u), value(9u));
+    return from_colour + t * (to_colour - from_colour);
 }

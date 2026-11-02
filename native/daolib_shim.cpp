@@ -18,6 +18,7 @@
 #include "dao/core/Campaign.h"
 #include "dao/core/Character.h"
 #include "dao/core/Clip.h"
+#include "dao/core/FrameEffect.h"
 #include "dao/core/Gad.h"
 #include "dao/core/Collision.h"
 #include "dao/core/Conversation.h"
@@ -74,6 +75,7 @@
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <variant>
 #include <vector>
 
 namespace core = dao::core;
@@ -687,6 +689,11 @@ struct dl_gad
     core::gad::Summary summary;
 };
 
+struct dl_ffx
+{
+    std::vector<core::ffx::Effect> effects;
+};
+
 struct dl_face_set
 {
     core::facefx::AnimSet set;
@@ -1062,7 +1069,8 @@ extern "C"
         });
     }
 
-    dl_bytes *dl_index_read(const dl_index *index, const char *name)
+    // Reads a resource's first usable copy; with `shipped`, passing over DAOLib plugins' overrides.
+    static dl_bytes *ReadCopy(const dl_index *index, const char *name, bool shipped)
     {
         return Guard([&]() -> dl_bytes * {
             const auto *copies = index->index->Find(name);
@@ -1078,6 +1086,8 @@ extern "C"
                 using core::install::Unused;
                 if (copy.unused != Unused::No && copy.unused != Unused::Level)
                     continue;
+                if (shipped && index->index->Sources()[copy.source].kind == "plugin")
+                    continue;
                 if (!index->index->Readable(copy))
                     continue;
                 if (auto bytes = index->index->Read(copy))
@@ -1086,6 +1096,16 @@ extern "C"
             Fail(std::string("no readable copy of ") + name);
             return nullptr;
         });
+    }
+
+    dl_bytes *dl_index_read(const dl_index *index, const char *name)
+    {
+        return ReadCopy(index, name, false);
+    }
+
+    dl_bytes *dl_index_read_shipped(const dl_index *index, const char *name)
+    {
+        return ReadCopy(index, name, true);
     }
 
     const uint8_t *dl_bytes_data(const dl_bytes *bytes)
@@ -2565,6 +2585,172 @@ extern "C"
     void dl_gad_free(dl_gad *gad)
     {
         delete gad;
+    }
+
+    dl_ffx *dl_ffx_read(const char *text, size_t len, int cinematics_allowed)
+    {
+        return Guard([&]() -> dl_ffx * {
+            auto out = std::make_unique<dl_ffx>();
+            core::ffx::Options options;
+            options.cinematicsAllowed = cinematics_allowed != 0;
+            out->effects = core::ffx::Read(std::string_view(text, len), options);
+            return out.release();
+        });
+    }
+
+    void dl_ffx_free(dl_ffx *ffx)
+    {
+        delete ffx;
+    }
+
+    uint32_t dl_ffx_effect_count(const dl_ffx *ffx)
+    {
+        return static_cast<uint32_t>(ffx->effects.size());
+    }
+
+    int dl_ffx_effect(const dl_ffx *ffx, uint32_t effect, dl_ffx_effect_info *out)
+    {
+        if (effect >= ffx->effects.size())
+            return 0;
+        const auto &e = ffx->effects[effect];
+        out->id = e.id.c_str();
+        out->layer = e.layer;
+        out->min_lod = e.minLod;
+        out->cinematics = e.cinematics ? 1 : 0;
+        out->available = e.available ? 1 : 0;
+        out->resources = static_cast<uint32_t>(e.resources.size());
+        out->requirements = static_cast<uint32_t>(e.requirements.size());
+        out->stages = static_cast<uint32_t>(e.stages.size());
+        return 1;
+    }
+
+    int dl_ffx_resource(const dl_ffx *ffx, uint32_t effect, uint32_t at, int32_t *kind, const char **id, int32_t *index,
+                        uint32_t *attributes)
+    {
+        if (effect >= ffx->effects.size() || at >= ffx->effects[effect].resources.size())
+            return 0;
+        const auto &r = ffx->effects[effect].resources[at];
+        *kind = static_cast<int32_t>(r.kind);
+        *id = r.id.c_str();
+        *index = r.index;
+        *attributes = static_cast<uint32_t>(r.attributes.size());
+        return 1;
+    }
+
+    int dl_ffx_resource_attribute(const dl_ffx *ffx, uint32_t effect, uint32_t resource, uint32_t at, const char **name,
+                                  const char **value)
+    {
+        if (effect >= ffx->effects.size() || resource >= ffx->effects[effect].resources.size() ||
+            at >= ffx->effects[effect].resources[resource].attributes.size())
+            return 0;
+        const auto &a = ffx->effects[effect].resources[resource].attributes[at];
+        *name = a.name.c_str();
+        *value = a.value.c_str();
+        return 1;
+    }
+
+    int dl_ffx_requirement(const dl_ffx *ffx, uint32_t effect, uint32_t at, const char **id, const char **effect_id)
+    {
+        if (effect >= ffx->effects.size() || at >= ffx->effects[effect].requirements.size())
+            return 0;
+        const auto &r = ffx->effects[effect].requirements[at];
+        *id = r.id.c_str();
+        *effect_id = r.effectId.c_str();
+        return 1;
+    }
+
+    int dl_ffx_stage(const dl_ffx *ffx, uint32_t effect, uint32_t at, const char **id, int32_t *event, uint32_t *filters)
+    {
+        if (effect >= ffx->effects.size() || at >= ffx->effects[effect].stages.size())
+            return 0;
+        const auto &s = ffx->effects[effect].stages[at];
+        *id = s.id.c_str();
+        *event = static_cast<int32_t>(s.event);
+        *filters = static_cast<uint32_t>(s.filters.size());
+        return 1;
+    }
+
+    int dl_ffx_filter(const dl_ffx *ffx, uint32_t effect, uint32_t stage, uint32_t at, const char **id,
+                      const char **material, uint32_t *instructions)
+    {
+        if (effect >= ffx->effects.size() || stage >= ffx->effects[effect].stages.size() ||
+            at >= ffx->effects[effect].stages[stage].filters.size())
+            return 0;
+        const auto &f = ffx->effects[effect].stages[stage].filters[at];
+        *id = f.id.c_str();
+        *material = f.material.c_str();
+        *instructions = static_cast<uint32_t>(f.instructions.size());
+        return 1;
+    }
+
+    int dl_ffx_instruction(const dl_ffx *ffx, uint32_t effect, uint32_t stage, uint32_t filter, uint32_t at,
+                           dl_ffx_instruction_info *out)
+    {
+        if (effect >= ffx->effects.size() || stage >= ffx->effects[effect].stages.size() ||
+            filter >= ffx->effects[effect].stages[stage].filters.size() ||
+            at >= ffx->effects[effect].stages[stage].filters[filter].instructions.size())
+            return 0;
+        *out = dl_ffx_instruction_info{};
+        out->name = "";
+        out->other = "";
+        const auto &instruction = ffx->effects[effect].stages[stage].filters[filter].instructions[at];
+        out->kind = static_cast<int32_t>(instruction.index());
+        std::visit(
+            [out](const auto &i) {
+                using T = std::decay_t<decltype(i)>;
+                if constexpr (std::is_same_v<T, core::ffx::SetResource>)
+                {
+                    out->name = i.resource.c_str();
+                    out->value = i.value;
+                }
+                else if constexpr (std::is_same_v<T, core::ffx::ParameterFromResource>)
+                {
+                    out->name = i.parameter.c_str();
+                    out->other = i.resource.c_str();
+                    out->number = static_cast<int32_t>(i.kind);
+                }
+                else if constexpr (std::is_same_v<T, core::ffx::TextureFromResource>)
+                {
+                    out->name = i.parameter.c_str();
+                    out->other = i.resource.c_str();
+                }
+                else if constexpr (std::is_same_v<T, core::ffx::ParameterValue>)
+                {
+                    out->name = i.parameter.c_str();
+                    out->value = i.value;
+                }
+                else if constexpr (std::is_same_v<T, core::ffx::ParameterSize>)
+                {
+                    out->name = i.parameter.c_str();
+                    out->other = i.target.c_str();
+                    out->flag = i.height ? 1 : 0;
+                }
+                else if constexpr (std::is_same_v<T, core::ffx::Copy>)
+                {
+                    out->name = i.source.c_str();
+                    out->other = i.destination.c_str();
+                    out->number = i.filter;
+                    out->flag = i.fromBackBuffer ? 1 : 0;
+                }
+                else if constexpr (std::is_same_v<T, core::ffx::Bind>)
+                {
+                    out->name = i.resource.c_str();
+                    out->number = i.index;
+                    out->flag = static_cast<int32_t>(i.subject);
+                    out->viewport = static_cast<int32_t>(i.viewport);
+                }
+                else if constexpr (std::is_same_v<T, core::ffx::Run>)
+                {
+                    out->name = i.semantic.c_str();
+                }
+                else if constexpr (std::is_same_v<T, core::ffx::Dump>)
+                {
+                    out->name = i.target.c_str();
+                    out->other = i.path.c_str();
+                }
+            },
+            instruction);
+        return 1;
     }
 
     float dl_gad_length(const dl_gad *gad)

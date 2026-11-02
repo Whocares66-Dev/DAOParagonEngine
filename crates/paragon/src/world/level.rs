@@ -2785,7 +2785,6 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
         clouds,
         water_sky,
         water_fog,
-        frame: crate::render::frame::GameFrameEffects::of_layout(layout),
     }
 }
 
@@ -2894,6 +2893,7 @@ pub fn spawn_level(
     };
     // The level's layout: its sun, fog and glow; and its trees.
     let mut level_layout = None;
+    let mut area_effects = Vec::new();
     match install
         .0
         .read(&format!("{}.arl", level.0))
@@ -2901,6 +2901,7 @@ pub fn spawn_level(
     {
         Ok(layout) => {
             loader.look = area_look(&layout);
+            area_effects = layout.effects.clone();
             // Behind a sky dome, its fog's colour (a stand-in until Sky.mat is ported): the
             // game's sky shader draws the dome at the area's atmosphere alpha (a hundredth out of
             // doors in most levels, the Fade's too) and fogs it to the fog's colour at the horizon,
@@ -2918,6 +2919,7 @@ pub fn spawn_level(
         Err(e) => warn!("{}.arl: {e}", level.0),
     }
     *look = loader.look;
+    commands.insert_resource(crate::render::frame::AreaFrameEffects(area_effects));
     commands.insert_resource(crate::input::camera_fade::Cutoff::of(level_layout.as_ref()));
     let world = commands
         .spawn((

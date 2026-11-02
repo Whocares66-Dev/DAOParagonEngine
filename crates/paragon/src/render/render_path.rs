@@ -4,7 +4,6 @@
 //! the entity, and the camera is set up for it. Ctrl+F2 flips the path; PARAGON_PATH
 //! ("vanilla" or "enhanced") chooses the first.
 
-use crate::render::grade::{AreaGradeSetting, GameGrade};
 use crate::render::material::DaoStatic;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::{CameraMainTextureUsages, CompositingSpace, Hdr};
@@ -76,8 +75,6 @@ pub struct AreaLook {
     pub water_sky: crate::render::material::DaoSkyParams,
     /// mml_vWaterFogParams: x the density, y the least kept.
     pub water_fog: Vec4,
-    /// The frame effects before the grade (da_bloom, da_fade), for the vanilla path.
-    pub frame: Option<crate::render::frame::GameFrameEffects>,
 }
 
 /// A mesh's vanilla material: the game's shader where its family is ported, a stand-in otherwise.
@@ -201,7 +198,6 @@ fn set_up_cameras(
     mut commands: Commands,
     path: Res<RenderPath>,
     look: Res<AreaLook>,
-    grade: Res<AreaGradeSetting>,
     cameras: Query<Entity, With<PathCamera>>,
     added: Query<Entity, Added<PathCamera>>,
 ) {
@@ -232,19 +228,9 @@ fn set_up_cameras(
                         CompositingSpace::Srgb,
                         Msaa::Sample4,
                         ShadowFilteringMethod::Hardware2x2,
+                        // The game's frame effects, the grade among them (frame.rs).
+                        crate::render::frame::GameFrameEffects,
                     ));
-                // The game's frame effects, then its own grade, the area's matrix and curve, last.
-                match look.frame {
-                    Some(frame) => camera.insert(frame),
-                    None => camera.insert(crate::render::frame::GameFrameEffects {
-                        book_rows: crate::render::frame::GameFrameEffects::book_matrix(),
-                        ..default()
-                    }),
-                };
-                match grade.0 {
-                    Some(grade) => camera.insert(grade),
-                    None => camera.remove::<GameGrade>(),
-                };
             }
             RenderPath::Enhanced => {
                 // Bevy's own fog for the game's: the same colour and intensity, falling off as the
@@ -258,7 +244,7 @@ fn set_up_cameras(
                     }),
                     None => camera.remove::<DistanceFog>(),
                 };
-                camera.remove::<(GameGrade, crate::render::frame::GameFrameEffects, CompositingSpace)>();
+                camera.remove::<(crate::render::frame::GameFrameEffects, CompositingSpace)>();
                 camera.insert((
                     Hdr,
                     // Written to outside a viewport (pillarbox.rs).

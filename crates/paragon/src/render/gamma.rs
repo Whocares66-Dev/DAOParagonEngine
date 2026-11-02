@@ -3,7 +3,7 @@
 //! The game draws into an 8-bit A8R8G8B8 back buffer with no sRGB conversion: its blend units add
 //! and lerp the stored gamma values, and clamp to [0, 1] after every blend. So the vanilla camera's
 //! main texture is `Rgba8Unorm` holding gamma values, the ported shaders write their colours as
-//! they are (no `gamma_to_linear`), the frame effects (frame.rs) and the grade (grade.rs) read and
+//! they are (no `gamma_to_linear`), the frame effects, the grade among them (frame_draw.rs), read and
 //! write them so, and Bevy's last blit turns the frame linear once for the sRGB swap chain.
 //!
 //! The clamp: an 8-bit unorm target is exact per blend, as the game's is, where a float target

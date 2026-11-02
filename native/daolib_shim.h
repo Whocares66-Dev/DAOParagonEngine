@@ -130,6 +130,8 @@ extern "C"
     // Reads the copy the game takes, any case. A level's own copy counts, as it does while that
     // level is loaded. Null if there is none, or it cannot be read (an enciphered archive).
     dl_bytes *dl_index_read(const dl_index *index, const char *name);
+    // The same, passing over DAOLib plugins' overrides: the game's own file, whatever is deployed beside it.
+    dl_bytes *dl_index_read_shipped(const dl_index *index, const char *name);
     // Whether dl_index_read would find a copy to read (not its reading: a file that is cut short still fails there).
     int dl_index_has(const dl_index *index, const char *name);
     // The whole path of the first copy the game takes that is a file of its own (a Bink movie), written when it fits
@@ -2291,6 +2293,49 @@ extern "C"
     double dl_video_time(const dl_video *video);                                // seconds; -1 for a frame with none
     int dl_video_rgba(const dl_video *video, uint8_t *out, size_t capacity);    // width * height * 4
     size_t dl_video_audio(const dl_video *video, float *out, size_t capacity); // samples; the count alone for null
+
+    // -- A frame effect file (.ffx.xml, core's ffx::Read, DAOLib #292): its effects in file order, as the engine's builder
+    // holds them. Strings live as long as the handle.
+    typedef struct dl_ffx dl_ffx;
+    typedef struct dl_ffx_effect_info
+    {
+        const char *id;
+        int32_t layer, min_lod;
+        int32_t cinematics; // domain="cinematics", read with the engine's flag off: empty
+        int32_t available;  // availability > 0
+        uint32_t resources, requirements, stages;
+    } dl_ffx_effect_info;
+    // kind: 0 SetResource (name, value), 1 ParameterFromResource (name, other the resource, number its kind),
+    // 2 TextureFromResource (name, other the resource), 3 ParameterValue (name, value), 4 ParameterSize (name, other the
+    // target, flag 1 for height), 5 Copy (name the source, other the destination, number the filter, flag from the back
+    // buffer), 6 Bind (name the resource, number the slot, flag 0 a resource, 1 the back buffer, 2 unbind, viewport),
+    // 7 Run (name the semantic), 8 Dump (name the target, other the path).
+    typedef struct dl_ffx_instruction_info
+    {
+        int32_t kind;
+        const char *name;
+        const char *other;
+        float value;
+        int32_t number, flag, viewport;
+    } dl_ffx_instruction_info;
+    dl_ffx *dl_ffx_read(const char *text, size_t len, int cinematics_allowed);
+    void dl_ffx_free(dl_ffx *ffx);
+    uint32_t dl_ffx_effect_count(const dl_ffx *ffx);
+    int dl_ffx_effect(const dl_ffx *ffx, uint32_t effect, dl_ffx_effect_info *out);
+    // A resource: its kind by the engine's number (0 target, 1 back buffer, 3 float, 4 vector4f, 5 runtime), id, a back
+    // buffer's own index, and how many attributes, kept as written.
+    int dl_ffx_resource(const dl_ffx *ffx, uint32_t effect, uint32_t at, int32_t *kind, const char **id, int32_t *index,
+                        uint32_t *attributes);
+    int dl_ffx_resource_attribute(const dl_ffx *ffx, uint32_t effect, uint32_t resource, uint32_t at, const char **name,
+                                  const char **value);
+    int dl_ffx_requirement(const dl_ffx *ffx, uint32_t effect, uint32_t at, const char **id, const char **effect_id);
+    // A stage: its event by the engine's number (0 start, 1 stop, 2 beginframe, 3 endframe, 5 and 6 static geometry's start
+    // and end, 7 and 8 motion geometry's, 9 distortionmaskend, 10 userdefined, 11 other).
+    int dl_ffx_stage(const dl_ffx *ffx, uint32_t effect, uint32_t at, const char **id, int32_t *event, uint32_t *filters);
+    int dl_ffx_filter(const dl_ffx *ffx, uint32_t effect, uint32_t stage, uint32_t at, const char **id,
+                      const char **material, uint32_t *instructions);
+    int dl_ffx_instruction(const dl_ffx *ffx, uint32_t effect, uint32_t stage, uint32_t filter, uint32_t at,
+                           dl_ffx_instruction_info *out);
 
 #ifdef __cplusplus
 }

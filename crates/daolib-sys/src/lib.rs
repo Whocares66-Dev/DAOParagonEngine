@@ -25,6 +25,12 @@ mod face;
 pub use face::{Face, FaceActor, FaceBone, FaceSet};
 mod gad;
 pub use gad::Gad;
+mod frame_effect;
+pub use frame_effect::{
+    BindSubject, Event as FrameEffectEvent, Filter as FrameEffectFilter, FrameEffectFile,
+    Instruction as FrameEffectInstruction, Resource as FrameEffectResource, ResourceKind as FrameEffectResourceKind,
+    Stage as FrameEffectStage, read_frame_effects,
+};
 mod effect;
 pub use effect::{
     AgeKey, Attachment, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, RemoteMaterial,
@@ -40,6 +46,31 @@ pub mod ffi {
     #[repr(C)]
     pub struct Opaque {
         _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_ffx_effect_info {
+        pub id: *const c_char,
+        pub layer: i32,
+        pub min_lod: i32,
+        pub cinematics: i32,
+        pub available: i32,
+        pub resources: u32,
+        pub requirements: u32,
+        pub stages: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_ffx_instruction_info {
+        pub kind: i32,
+        pub name: *const c_char,
+        pub other: *const c_char,
+        pub value: f32,
+        pub number: i32,
+        pub flag: i32,
+        pub viewport: i32,
     }
 
     #[repr(C)]
@@ -124,6 +155,7 @@ pub mod ffi {
     pub type Grid = Opaque;
     pub type Clip = Opaque;
     pub type Gad = Opaque;
+    pub type Ffx = Opaque;
     pub type FaceSet = Opaque;
     pub type FaceActor = Opaque;
 
@@ -329,6 +361,7 @@ pub mod ffi {
         pub fn dl_index_resource_count(index: *const Index) -> usize;
         pub fn dl_index_resource_name(index: *const Index, at: usize) -> *const c_char;
         pub fn dl_index_read(index: *const Index, name: *const c_char) -> *mut Bytes;
+        pub fn dl_index_read_shipped(index: *const Index, name: *const c_char) -> *mut Bytes;
         pub fn dl_index_file(index: *const Index, name: *const c_char, out: *mut c_char, capacity: usize) -> usize;
         pub fn dl_index_has(index: *const Index, name: *const c_char) -> i32;
         pub fn dl_bytes_data(bytes: *const Bytes) -> *const u8;
@@ -497,6 +530,60 @@ pub mod ffi {
         pub fn dl_clip_channel_is_rotation(clip: *const Clip, channel: u32) -> i32;
         pub fn dl_clip_key_count(clip: *const Clip, channel: u32) -> u32;
         pub fn dl_clip_keys(clip: *const Clip, channel: u32, times: *mut f32, values: *mut f32) -> i32;
+
+        pub fn dl_ffx_read(text: *const c_char, len: usize, cinematics_allowed: i32) -> *mut Ffx;
+        pub fn dl_ffx_free(ffx: *mut Ffx);
+        pub fn dl_ffx_effect_count(ffx: *const Ffx) -> u32;
+        pub fn dl_ffx_effect(ffx: *const Ffx, effect: u32, out: *mut dl_ffx_effect_info) -> i32;
+        pub fn dl_ffx_resource(
+            ffx: *const Ffx,
+            effect: u32,
+            at: u32,
+            kind: *mut i32,
+            id: *mut *const c_char,
+            index: *mut i32,
+            attributes: *mut u32,
+        ) -> i32;
+        pub fn dl_ffx_resource_attribute(
+            ffx: *const Ffx,
+            effect: u32,
+            resource: u32,
+            at: u32,
+            name: *mut *const c_char,
+            value: *mut *const c_char,
+        ) -> i32;
+        pub fn dl_ffx_requirement(
+            ffx: *const Ffx,
+            effect: u32,
+            at: u32,
+            id: *mut *const c_char,
+            effect_id: *mut *const c_char,
+        ) -> i32;
+        pub fn dl_ffx_stage(
+            ffx: *const Ffx,
+            effect: u32,
+            at: u32,
+            id: *mut *const c_char,
+            event: *mut i32,
+            filters: *mut u32,
+        ) -> i32;
+        pub fn dl_ffx_filter(
+            ffx: *const Ffx,
+            effect: u32,
+            stage: u32,
+            at: u32,
+            id: *mut *const c_char,
+            material: *mut *const c_char,
+            instructions: *mut u32,
+        ) -> i32;
+        pub fn dl_ffx_instruction(
+            ffx: *const Ffx,
+            effect: u32,
+            stage: u32,
+            filter: u32,
+            at: u32,
+            out: *mut dl_ffx_instruction_info,
+        ) -> i32;
 
         pub fn dl_gad_parse(data: *const u8, len: usize) -> *mut Gad;
         pub fn dl_gad_free(gad: *mut Gad);
@@ -1481,6 +1568,18 @@ impl Index {
         let _phase = profile::phase("core Index::read");
         let name = CString::new(name).map_err(|_| Error("a name with a NUL".into()))?;
         let raw = unsafe { ffi::dl_index_read(self.0, name.as_ptr()) };
+        Self::bytes_of(raw)
+    }
+
+    /// The bytes of the copy the game takes with no DAOLib plugin installed: what the vanilla path's frame effects are
+    /// made of, where a plugin (DAOElgaraShaders) overrides them with passes of its own.
+    pub fn read_shipped(&self, name: &str) -> Result<Vec<u8>> {
+        let name = CString::new(name).map_err(|_| Error("a name with a NUL".into()))?;
+        let raw = unsafe { ffi::dl_index_read_shipped(self.0, name.as_ptr()) };
+        Self::bytes_of(raw)
+    }
+
+    fn bytes_of(raw: *mut ffi::Bytes) -> Result<Vec<u8>> {
         if raw.is_null() {
             return Err(last_error());
         }

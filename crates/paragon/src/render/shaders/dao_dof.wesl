@@ -1,4 +1,4 @@
-// da_dof, the game's depth of field (layer 5, before da_bloom), ported from the game's own listings (DAOElgaraShaders,
+// da_dof, the game's depth of field, ported from the game's own listings (DAOElgaraShaders,
 // build/scratch/materials/listings: cocdownsample.vsh.asm and cocdownsample.psh.asm, twopassblurcochorizontl.psh.asm and
 // twopassblurcocvertical.psh.asm with horizontalblur.vsh.asm and verticalblur.vsh.asm, smallblur.vsh.asm and
 // smallblur.psh.asm, composedof.vsh.asm and composedof.psh.asm; the passes, targets and their parameters are
@@ -18,52 +18,48 @@
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
-struct GameFrameEffects {
-    bloom: vec4<f32>,
-    blur: vec4<f32>,
-    fade: vec4<f32>,
-    book: vec4<f32>,
-    book_rows: array<vec4<f32>, 3>,
-    dof_a: vec4<f32>, // FocusDistance, FocalRadius, NearFade, FarFade
-    dof_b: vec4<f32>, // WeightBlur, ArtifactBlur, MaxBlur, RenderBlurRadius
-    dof_c: vec4<f32>, // 1 where da_dof runs, the camera's near plane, g_fFocalPlane
-    debug: vec4<f32>,
+struct PassValues {
+    v: array<vec4<f32>, 6>,
 };
 
 @group(0) @binding(0) var first: texture_2d<f32>;    // the frame, or the stage's input
 @group(0) @binding(1) var second: texture_2d<f32>;   // the downsampled circle (the vertical blur), the blurred circle (the composition)
 @group(0) @binding(2) var depth: texture_depth_multisampled_2d;
 @group(0) @binding(3) var point_sampler: sampler;
-@group(0) @binding(4) var<uniform> effects: GameFrameEffects;
+@group(0) @binding(4) var<uniform> values: PassValues;
 
 const WEIGHTS: array<f32, 7> = array<f32, 7>(0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05);
 
+fn value(i: u32) -> f32 {
+    return values.v[i / 4u][i % 4u];
+}
+
 // The scene's distance at a place of the frame, in metres, at most the focal plane.
-fn distance_at(uv: vec2<f32>) -> f32 {
+fn distance_at(uv: vec2<f32>, near: f32, focal_plane: f32) -> f32 {
     let size = vec2<i32>(textureDimensions(depth));
     let at = clamp(vec2<i32>(floor(uv * vec2<f32>(size))), vec2<i32>(0), size - 1);
     let d = textureLoad(depth, at, 0);
     if d <= 0.0 {
-        return effects.dof_c.z;
+        return focal_plane;
     }
-    return min(effects.dof_c.y / d, effects.dof_c.z);
+    return min(near / d, focal_plane);
 }
 
-// CoCDownsample: four taps (-1,-1), (1,-1), (-1,-0.5) and (1,-0.5) full-size texels from the pixel, the colours averaged
+// CreateDownsampledCoC (fNearFade, fFocusDistance, fFocalRadius, fFocalPlane, the camera's near). CoCDownsample: four taps (-1,-1), (1,-1), (-1,-0.5) and (1,-0.5) full-size texels from the pixel, the colours averaged
 // and the near circle (the distance short of FocusDistance - FocalRadius over NearFade, at least 0.001) the greatest of
 // the four.
 @fragment
 fn dof_downsample(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let texel = 1.0 / vec2<f32>(textureDimensions(depth));
     let taps = array<vec2<f32>, 4>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, -0.5), vec2<f32>(1.0, -0.5));
-    let near = effects.dof_a.x - effects.dof_a.y;
-    let scale = 1.0 / max(effects.dof_a.z, 0.001);
+    let near = value(1u) - value(2u);
+    let scale = 1.0 / max(value(0u), 0.001);
     var colour = vec3<f32>(0.0);
     var coc = 0.0;
     for (var k = 0; k < 4; k++) {
         let at = in.uv + taps[k] * texel;
         colour += textureSample(first, point_sampler, at).rgb;
-        coc = max(coc, saturate((near - distance_at(at)) * scale));
+        coc = max(coc, saturate((near - distance_at(at, value(4u), value(3u))) * scale));
     }
     return vec4<f32>(colour * 0.25, coc);
 }
@@ -73,10 +69,11 @@ fn near_coc(blurred: vec4<f32>, original: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(blurred.rgb, 2.0 * max(blurred.a, original.a) - original.a);
 }
 
-// HBlurCoC: seven taps a WeightBlur of the half-size target's texel apart along x, from the downsampled circle.
+// HBlurCoC (fBlurWidth, fWindowWidth, the half-size target's as the file says): seven taps a WeightBlur of its texel
+// apart along x, from the downsampled circle.
 @fragment
 fn dof_hblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let step = vec2<f32>(effects.dof_b.x / f32(textureDimensions(first).x), 0.0);
+    let step = vec2<f32>(value(0u) / value(1u), 0.0);
     var sum = vec4<f32>(0.0);
     for (var k = 0; k < 7; k++) {
         sum += textureSample(first, point_sampler, in.uv + f32(k - 3) * step) * WEIGHTS[k];
@@ -84,10 +81,10 @@ fn dof_hblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return near_coc(sum, textureSample(first, point_sampler, in.uv));
 }
 
-// VBlurCoC: the same along y over the horizontal blur; the original is still the downsampled circle (second).
+// VBlurCoC (fBlurWidth, fWindowHeight): the same along y over the horizontal blur; the original is still the downsampled circle (second).
 @fragment
 fn dof_vblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let step = vec2<f32>(0.0, effects.dof_b.x / f32(textureDimensions(first).y));
+    let step = vec2<f32>(0.0, value(0u) / value(1u));
     var sum = vec4<f32>(0.0);
     for (var k = 0; k < 7; k++) {
         sum += textureSample(first, point_sampler, in.uv + f32(k - 3) * step) * WEIGHTS[k];
@@ -95,10 +92,10 @@ fn dof_vblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return near_coc(sum, textureSample(second, point_sampler, in.uv));
 }
 
-// SmallBlur: the four corners half an ArtifactBlur of a texel from the pixel, averaged.
+// SmallBlur (fBlurWidth, fWindowWidth, fWindowHeight): the four corners half an ArtifactBlur of a texel from the pixel, averaged.
 @fragment
 fn dof_small(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let half_step = 0.5 * effects.dof_b.y / vec2<f32>(textureDimensions(first));
+    let half_step = 0.5 * value(0u) / vec2<f32>(value(1u), value(2u));
     var sum = vec4<f32>(0.0);
     for (var k = 0; k < 4; k++) {
         let corner = vec2<f32>(select(-1.0, 1.0, (k & 1) == 1), select(-1.0, 1.0, (k & 2) == 2));
@@ -107,18 +104,17 @@ fn dof_small(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return sum * 0.25;
 }
 
-// ComposeDoF: the far circle (the distance beyond FocusDistance + FocalRadius over FarFade, at least 0.001), the greater
-// of it and the blurred near one, times MaxBlur, the blend from the frame to the blurred colour. The alpha of the
-// frame's blend is a^2 + a_d (1 - a) (the state blends alpha as colour: FRAME_EFFECTS.md), a_d taken as 1.
-// RenderBlurRadius 1 shows the circle as grey instead.
+// ComposeOnScreenDoF (fFarFade, fFocusDistance, fFocalRadius, fFocalPlane, fMaxBlur, Debug_RenderBlurRadius, the camera's
+// near). ComposeDoF: the far circle (the distance beyond FocusDistance + FocalRadius over FarFade, at least 0.001), the
+// greater of it and the blurred near one, times MaxBlur, the alpha of the state's blend (SRCALPHA, INVSRCALPHA) to the
+// blurred colour. RenderBlurRadius 1 shows the circle as grey instead.
 @fragment
 fn dof_compose(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let frame = textureSample(first, point_sampler, in.uv);
-    let blurred = textureSample(second, point_sampler, in.uv);
-    let far = saturate((distance_at(in.uv) - (effects.dof_a.x + effects.dof_a.y)) / max(effects.dof_a.w, 0.001));
-    let a = saturate(max(blurred.a, far) * effects.dof_b.z);
-    if effects.dof_b.w == 1.0 {
+    let blurred = textureSample(first, point_sampler, in.uv);
+    let far = saturate((distance_at(in.uv, value(6u), value(3u)) - (value(1u) + value(2u))) / max(value(0u), 0.001));
+    let a = saturate(max(blurred.a, far) * value(4u));
+    if value(5u) == 1.0 {
         return vec4<f32>(a, a, a, 1.0);
     }
-    return vec4<f32>(mix(frame.rgb, blurred.rgb, a), a * a + (1.0 - a));
+    return vec4<f32>(blurred.rgb, a);
 }

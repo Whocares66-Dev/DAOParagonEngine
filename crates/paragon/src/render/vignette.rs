@@ -21,7 +21,6 @@
 
 use crate::render::frame::GameFrameEffects;
 use bevy::asset::embedded_asset;
-use bevy::core_pipeline::fullscreen_material::fullscreen_material_system;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::tonemapping::tonemapping;
 use bevy::prelude::*;
@@ -59,7 +58,7 @@ impl Plugin for VignettePlugin {
                 Core3d,
                 vignette
                     .in_set(Core3dSystems::PostProcess)
-                    .after(fullscreen_material_system::<crate::render::grade::GameGrade>)
+                    .after(crate::render::frame_draw::frame_effects)
                     .before(tonemapping),
             );
     }

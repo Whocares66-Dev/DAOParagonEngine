@@ -61,8 +61,7 @@
 //!   clears type-2 effects' visuals in the area (0x007F2FF0): nothing to do here, for no type-2 effect exists (effects.gda
 //!   has no row 2, script.ldf no constant).
 //!
-//! Not yet: a stage camera's LookingFrom and LookingAt targets; frame-buffer effects (19:
-//! da_dof, da_colorfade), shakes (20), head tracking, links to another actor, visibility (32), drawn
+//! Not yet: a stage camera's LookingFrom and LookingAt targets; shakes (20), head tracking, links to another actor, visibility (32), drawn
 //! weapons (41), sounds, faces; effects' models (fxm_, fxa_: #28); the clips' events.
 //!
 //! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line, which
@@ -163,7 +162,7 @@ impl Plugin for CutscenePlugin {
                     drive_camera
                         .after(crate::input::camera::place)
                         .before(TransformSystems::Propagate),
-                    drive_dof,
+                    drive_frame_effects,
                 ),
             );
     }
@@ -239,8 +238,8 @@ pub struct Playing {
     /// The camera as of t: where, turned how (the game's frame), and its field of view in degrees
     /// as the cut gives it.
     camera: Option<(Vec3, Quat, f32)>,
-    /// The depth of field of the AFBE da_dof action live at t (the latest started), its curves sampled.
-    dof: Option<crate::render::dof::Dof>,
+    /// The AFBE actions live at t, their parameters sampled (0x007D4500): every one its own instance of its effect.
+    frame_effects: Vec<crate::render::frame::CutEffect>,
     /// The line whose subtitle shows (a string reference).
     subtitle: Option<u32>,
     /// The movies (APBM) and spoken lines (ASLN) started, by actor and action, and those started since the
@@ -572,7 +571,7 @@ impl Playing {
             froze: Vec::new(),
             henchman: None,
             camera: None,
-            dof: None,
+            frame_effects: Vec::new(),
             subtitle: None,
             started: Default::default(),
             movie_requests: Vec::new(),
@@ -783,12 +782,11 @@ impl Playing {
         let mut camera_from = f32::NEG_INFINITY;
         let mut line = None;
         let mut line_from = f32::NEG_INFINITY;
-        let mut dof = None;
-        let mut dof_from = f32::NEG_INFINITY;
+        let mut frame_effects: Vec<(crate::render::frame::CutEffect, u32, bool)> = Vec::new();
         let heights: Vec<f32> = self.actors.iter().map(|a| a.height.unwrap_or(DEFAULT_HEIGHT)).collect();
         let auto_lift = self.auto_lift.unwrap_or(0.0);
-        for (actor, acted) in self.cut.actors.iter().zip(&mut self.actors) {
-            for x in &actor.actions {
+        for (actor_at, (actor, acted)) in self.cut.actors.iter().zip(&mut self.actors).enumerate() {
+            for (action_at, x) in actor.actions.iter().enumerate() {
                 if x.start - NEAR > t {
                     continue;
                 }
@@ -890,13 +888,28 @@ impl Playing {
                     }
                     // A frame buffer effect (AFBE) runs from its start to before its stop: the step updates each action
                     // at its exact stop, where tLocal = stop - start removes it (0x007D47AF-0x007D47E0, 0x007D8B00).
-                    // da_dof's parameters are its curves, named (core's EffectParameter), the latest action started
-                    // the one that holds.
-                    FRAME_BUFFER_EFFECT if x.effect == "da_dof" && t < x.stop && x.start >= dof_from => {
-                        dof_from = x.start;
-                        dof = Some(crate::render::dof::Dof::of_parameters(&x.parameters, |curve| {
-                            sample(x, curve, at)
-                        }));
+                    // Every live action has its own instance (0x007D4525): each parameter its curve at the cut's time
+                    // or its base, the one named Time the action's own time (SetFloat 0x0045ED90, unclamped; a vector's
+                    // element by the curve's number). Who enables it is set below, once the camera is known.
+                    FRAME_BUFFER_EFFECT if t < x.stop => {
+                        let mut effect = crate::render::frame::CutEffect {
+                            actor: actor_at,
+                            action: action_at,
+                            effect: x.effect.clone(),
+                            ..default()
+                        };
+                        for p in &x.parameters {
+                            let v = if p.name == "Time" {
+                                t - x.start
+                            } else {
+                                p.curve.map_or(p.value, |curve| sample(x, curve, at))
+                            };
+                            match p.vector {
+                                Some(element) => effect.vectors.push((p.name.clone(), element, v)),
+                                None => effect.floats.push((p.name.clone(), v)),
+                            }
+                        }
+                        frame_effects.push((effect, actor.id, actor.master));
                     }
                     SPEAK_LINE if x.start >= line_from => {
                         line_from = x.start;
@@ -916,7 +929,14 @@ impl Playing {
             }
         }
         self.subtitle = line;
-        self.dof = dof;
+        // Enabled while its actor is the cut's master or the active camera (actor +0x24, player +0x1D8; 0x007D4536).
+        self.frame_effects = frame_effects
+            .into_iter()
+            .map(|(mut effect, actor, master)| {
+                effect.enabled = master || camera_id == Some(actor);
+                effect
+            })
+            .collect();
         self.camera = camera_id.and_then(|id| {
             let at = self.cut.actors.iter().position(|a| a.id == id)?;
             let acted = &self.actors[at];
@@ -2054,30 +2074,27 @@ fn drive_camera(
     }
 }
 
-/// The depth of field on the vanilla camera's frame effects: a cut's da_dof action's (AFBE) while a cut plays, a line cut
-/// included; the dialogue's own on a conversation's line with no cut (put back in the effect manager only for such a
-/// line, 0x0068E6EB); none otherwise. Each change is at once: nothing eases (lib-agent-2's reading).
-fn drive_dof(
+/// The frame effects a cut or a conversation runs: a cut's AFBE actions while it plays, a line cut included; the dialogue's
+/// own da_dof on a conversation's line with no cut (put back in the effect manager only for such a line, 0x0068E6EB); none
+/// otherwise. Each change is at once: nothing eases (lib-agent-2's reading).
+fn drive_frame_effects(
     cutscenes: Res<Cutscenes>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     install: Res<crate::world::level::Install>,
-    mut dialogue_dof: Local<Option<Option<crate::render::dof::Dof>>>,
-    mut effects: Query<&mut crate::render::frame::GameFrameEffects>,
+    mut dialogue_dof: Local<Option<Option<Vec<(String, f32)>>>>,
+    effects: Option<ResMut<crate::render::frame::FrameEffects>>,
 ) {
-    let dof = match cutscenes.playing.as_ref() {
-        Some(playing) => playing.dof,
-        None if dialogue.is_playing() => {
-            *dialogue_dof.get_or_insert_with(|| crate::render::dof::Dof::of_dialogue(&install.0))
-        }
-        None => None,
-    };
-    for mut effects in &mut effects {
-        match dof {
-            Some(dof) => dof.apply(&mut effects),
-            None if effects.dof_c.x != 0.0 => effects.dof_c.x = 0.0,
-            None => {}
-        }
-    }
+    let Some(mut effects) = effects else { return };
+    let playing = cutscenes.playing.as_ref();
+    effects.set_cut_effects(playing.map_or(&[], |p| p.frame_effects.as_slice()));
+    let line = (playing.is_none() && dialogue.is_playing())
+        .then(|| {
+            dialogue_dof
+                .get_or_insert_with(|| crate::render::dof::of_dialogue(&install.0))
+                .as_deref()
+        })
+        .flatten();
+    effects.set_dialogue(line);
 }
 
 #[cfg(test)]

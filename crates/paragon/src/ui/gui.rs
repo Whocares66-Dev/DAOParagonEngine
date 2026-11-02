@@ -613,21 +613,15 @@ const MAIN_INTERFACE: [&str; 7] = [
 /// bit): in over 0.25 s, out over 1 s (lib-agent-2).
 fn book_blur(
     tree: Res<SharedTree>,
-    time: Res<Time<Real>>,
-    mut amount: Local<f32>,
-    mut cameras: Query<&mut crate::render::frame::GameFrameEffects>,
+    mut was_up: Local<bool>,
+    effects: Option<ResMut<crate::render::frame::FrameEffects>>,
 ) {
+    let Some(mut effects) = effects else { return };
     let up = tree.0.lock().unwrap().book_up();
-    let step = time.delta_secs() / if up { 0.25 } else { 1.0 };
-    *amount = if up {
-        (*amount + step).min(1.0)
-    } else {
-        (*amount - step).max(0.0)
-    };
-    for mut effects in &mut cameras {
-        if effects.book.x != *amount {
-            effects.book.x = *amount;
-        }
+    if up != *was_up {
+        *was_up = up;
+        // SetShowBookBack's on or off (0x0060B1EF): ScreenFade's mode 0 or 1.
+        effects.set_book_state(u8::from(!up));
     }
 }
 
