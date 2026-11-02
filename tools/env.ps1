@@ -32,3 +32,8 @@ elseif (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = 'C:\vcpkg' }
 # the game runs; the user chose BelowNormal). PARAGON_BUILD_PRIORITY names another class.
 $priority = if ($env:PARAGON_BUILD_PRIORITY) { $env:PARAGON_BUILD_PRIORITY } else { 'BelowNormal' }
 try { (Get-Process -Id $PID).PriorityClass = $priority } catch { Write-Warning "build priority $priority not set: $_" }
+
+# Four compile jobs a build (the user, 2026-11-01): cargo and Ninja default to one per logical core each, and agents build at
+# once; priority doesn't keep the machine usable when the compilers share every physical core with what's in the foreground.
+if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '4' }
+if (-not $env:CMAKE_BUILD_PARALLEL_LEVEL) { $env:CMAKE_BUILD_PARALLEL_LEVEL = '4' }
