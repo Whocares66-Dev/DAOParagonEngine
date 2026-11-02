@@ -207,6 +207,7 @@ pub mod ffi {
         pub master: u8,
         pub scale: f32,
         pub actions: u32,
+        pub inventory: u8,
     }
 
     #[repr(C)]
@@ -3346,6 +3347,9 @@ pub struct CutsceneActor {
     pub final_orientation: [f32; 4],
     pub master: bool,
     pub scale: f32,
+    /// CutsceneActorInventory (5217): the inventory slots it keeps on, by bit (the engine's
+    /// Actor::ClearUnmaskedSlots, 0x007CD1C0).
+    pub inventory: u8,
     pub actions: Vec<CutsceneAction>,
 }
 
@@ -3495,6 +3499,7 @@ impl Cutscene {
                     final_orientation: f.final_orientation,
                     master: f.master != 0,
                     scale: f.scale,
+                    inventory: f.inventory,
                     actions,
                 })
             })

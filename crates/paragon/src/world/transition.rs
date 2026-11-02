@@ -26,6 +26,7 @@ impl Plugin for TransitionPlugin {
                 Update,
                 (
                     crate::world::level::redraw_changed,
+                    crate::world::level::redraw_worn,
                     crate::world::level::draw_made,
                     crate::world::level::draw_figures,
                     crate::world::level::draw_sitters,

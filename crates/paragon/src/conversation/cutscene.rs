@@ -466,6 +466,8 @@ pub struct Figure {
     pub at: Vec3,
     pub turn: Quat,
     pub drawn: bool,
+    /// Its actor's CutsceneActorInventory: what it keeps on of its template's items (`level::draw_figures`).
+    pub inventory: u8,
 }
 
 /// An entity a cutscene drives: its transform and clips are the cut's while it plays (walk.rs leaves
@@ -1205,6 +1207,9 @@ fn bind(
             acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing));
             if let Some(o) = world.0.get_mut(object) {
                 o.active = true;
+                // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29; character::CUT_WORN).
+                o.state
+                    .insert(crate::creature::character::CUT_WORN, i32::from(actor.inventory));
                 if !playing.cut.henchman_tag.is_empty() && o.tag.eq_ignore_ascii_case(&playing.cut.henchman_tag) {
                     playing.henchman = Some(i);
                 }
@@ -1257,6 +1262,7 @@ fn bind(
                     at,
                     turn,
                     drawn: false,
+                    inventory: actor.inventory,
                 },
                 Acting,
             ))
@@ -1337,6 +1343,16 @@ fn release(commands: &mut Commands, playing: Playing, world: &mut ScriptWorld) {
                     o.position = back.translation.to_array();
                     o.facing = back.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
                 }
+            }
+        }
+    }
+    // The release builds a script's cut's creatures' looks from what they have equipped (ReleaseLookAt 0x007F2800, at
+    // 0x007F2881, by 0x007CF3F8 where the player has no conversation, +0x23C); a line cut's stay until the conversation ends
+    // (dialogue.rs `finish`, by 0x007F2D75).
+    if playing.line.is_none() {
+        for acted in &playing.actors {
+            if let Some(o) = acted.object.and_then(|object| world.0.get_mut(object)) {
+                o.state.remove(crate::creature::character::CUT_WORN);
             }
         }
     }

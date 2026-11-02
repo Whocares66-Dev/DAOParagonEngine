@@ -741,6 +741,7 @@ extern "C"
         uint8_t master;
         float scale;
         uint32_t actions;
+        uint8_t inventory; // CutsceneActorInventory: the slots it keeps on (Actor::ClearUnmaskedSlots)
     } dl_cutscene_actor;
     int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out);
 

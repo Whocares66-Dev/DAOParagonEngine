@@ -603,6 +603,13 @@ fn passed_over(talks: &Talks, l: &ConversationLine) -> bool {
 /// base), the owner's ambient behaviour going on.
 fn finish(world: &mut ScriptWorld, playing: &Playing) {
     unfreeze(world, playing.owner);
+    // Each creature its line cuts bound released (0x007F2D75, ReleaseLookAt 0x007F2800): its looks built again from what it
+    // has equipped (RebuildAppearanceFromEquipment 0x006C1BF0), the helmet the cuts took off back on.
+    for id in world.0.ids() {
+        if let Some(o) = world.0.get_mut(id) {
+            o.state.remove(crate::creature::character::CUT_WORN);
+        }
+    }
     // The conversation's +0x2BC set (0x0068D810), the controller takes what was asked during it, the stack first (a mode
     // asked from a reply: ShowStartMenu's start menu, #251), else its standing base mode, explore or combat, never the
     // stack mode the conversation was asked from (a cutscene, a screen, a movie, DAOLib CUTSCENES.md "The request"/"Who

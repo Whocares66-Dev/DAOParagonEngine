@@ -4280,6 +4280,60 @@ pub fn redraw_changed(
     }
 }
 
+/// The inventory byte of the cut a creature is drawn for (`character::CUT_WORN`); absent for one drawn in everything.
+#[derive(Component)]
+pub struct DrawnWorn(Option<i32>);
+
+/// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures` dresses
+/// it, in these looks.
+#[derive(Component)]
+pub struct Redress(daolib_sys::Look);
+
+/// A creature other than the hero whose cut changed what it wears, drawn again in place where that changes its looks
+/// (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; a bareheaded creature in a cut that takes
+/// helmets off stays as it is). The hero's is `redraw_hero`.
+pub fn redraw_worn(
+    mut commands: Commands,
+    install: Res<Install>,
+    world: Res<crate::scripting::ScriptWorld>,
+    creatures: Query<(Entity, &crate::scripting::ScriptObject, Option<&DrawnWorn>), (With<DrawnAs>, Without<Player>)>,
+) {
+    use crate::creature::character::{CUT_WORN, cut_keeps, template_look};
+    if !world.is_changed() {
+        return;
+    }
+    for (entity, object, drawn) in &creatures {
+        let Some(o) = world.0.get(object.0) else { continue };
+        let (now, was) = (o.state.get(CUT_WORN).copied(), drawn.and_then(|d| d.0));
+        if now == was {
+            continue;
+        }
+        commands.entity(entity).insert(DrawnWorn(now));
+        // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not touched.
+        let Some(mut look) = template_look(&install.0, &o.resref, equipped_of(&world.0, o)) else {
+            continue;
+        };
+        if o.appearance > 0 && o.appearance != look.appearance {
+            continue;
+        }
+        let kept = |inventory: Option<i32>, slot: i32| inventory.is_none_or(|i| cut_keeps(i, slot));
+        if look
+            .equipment
+            .iter()
+            .all(|(slot, _)| kept(now, *slot) == kept(was, *slot))
+        {
+            continue;
+        }
+        look.equipment.retain(|(slot, _)| kept(now, *slot));
+        info!("{} wears otherwise for a cut: drawn again", o.tag);
+        commands
+            .entity(entity)
+            .despawn_related::<Children>()
+            .remove::<crate::creature::figure::Animation>()
+            .insert(Redress(look));
+    }
+}
+
 /// The hero redrawn where it stands when its looks change: its appearance (a shape taken) or what
 /// it has equipped.
 pub fn redraw_hero(world: &mut World) {
@@ -4761,20 +4815,27 @@ pub fn creature_look(install: &Index, world: &paragon_script::World, id: u32) ->
             equipment: Vec::new(),
         })
     });
-    // A member of the party pool is drawn in what it wears now (a loaded game's), not its template's items.
+    // A member of the party pool is drawn in what it wears now (a loaded game's), not its template's items; any creature a
+    // cut has bound in what that cut leaves it (character::CUT_WORN).
     look.or_else(|| {
         let o = world.get(id)?;
-        (paragon_script::in_pool(world, id) && !o.equipped.is_empty())
+        let worn = o.state.contains_key(crate::creature::character::CUT_WORN);
+        ((paragon_script::in_pool(world, id) && !o.equipped.is_empty()) || worn)
             .then(|| {
-                let equipment = o
-                    .equipped
-                    .iter()
-                    .filter_map(|(slot, item)| world.get(*item).map(|i| (*slot, i.resref.clone())))
-                    .collect();
-                crate::creature::character::template_look(install, &o.resref, equipment)
+                let mut look = crate::creature::character::template_look(install, &o.resref, equipped_of(world, o))?;
+                crate::creature::character::worn_in_cut(o, &mut look.equipment);
+                Some(look)
             })
             .flatten()
     })
+}
+
+/// What a creature has equipped by the script world: each slot's item's template.
+fn equipped_of(world: &paragon_script::World, o: &paragon_script::Object) -> Vec<(i32, String)> {
+    o.equipped
+        .iter()
+        .filter_map(|(slot, item)| world.get(*item).map(|i| (*slot, i.resref.clone())))
+        .collect()
 }
 
 /// A body bag's model once its corpse has decayed (paragon_script's decay step keeps the corpse's appearance on it,
@@ -5088,9 +5149,11 @@ pub fn draw_figures(
     mut figures: Query<(Entity, &mut crate::conversation::cutscene::Figure)>,
     mut paperdolls: Query<(Entity, &mut Paperdoll)>,
     mut idles: Local<HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>>,
+    redressed: Query<(Entity, &Redress, &Transform, &crate::scripting::ScriptObject)>,
+    world: Option<Res<crate::scripting::ScriptWorld>>,
 ) {
     let Ok(root) = roots.single() else { return };
-    if figures.iter().all(|(_, f)| f.drawn) && paperdolls.iter().all(|(_, p)| p.drawn) {
+    if figures.iter().all(|(_, f)| f.drawn) && paperdolls.iter().all(|(_, p)| p.drawn) && redressed.is_empty() {
         return;
     }
     let (lamps, fills_from) = level_lights
@@ -5154,9 +5217,46 @@ pub fn draw_figures(
             fields: Default::default(),
             saved: None,
         };
-        let (entity, built) = d.draw_creature_into(entity, &placed, None);
+        // A figure of a template wears what its actor keeps on of that template's items (Actor::Bind's unmapped branch:
+        // LoadFromCreatureTemplate, then ClearUnmaskedSlots, at 0x007E3928; the file's 255 keeps them all).
+        let look = (figure.inventory != 255)
+            .then(|| crate::creature::character::template_look(&install.0, &figure.template, Vec::new()))
+            .flatten()
+            .map(|mut look| {
+                let inventory = i32::from(figure.inventory);
+                look.equipment
+                    .retain(|(slot, _)| crate::creature::character::cut_keeps(inventory, *slot));
+                look
+            });
+        let (entity, built) = d.draw_creature_into(entity, &placed, look.as_ref());
         d.animate_creature(entity, &placed, &built);
         info!("cutscene figure {}: {} meshes", figure.template, built.drawn);
+    }
+    // A creature a cut's actor dressed otherwise (`redraw_worn`), its figure drawn again on the entity the cut holds, where it
+    // stands. Its walker and pause are made anew: it is frozen with no commands, as the bind and the release leave it.
+    for (entity, redress, at, object) in &redressed {
+        let Some(o) = world.as_ref().and_then(|w| w.0.get(object.0)) else {
+            continue;
+        };
+        let placed = crate::world::area::Placed {
+            template: o.resref.clone(),
+            tag: o.tag.clone(),
+            at: at.translation,
+            turn: at.rotation,
+            active: o.active,
+            vars: Vec::new(),
+            floats: Vec::new(),
+            texts: Vec::new(),
+            weapons_drawn: false,
+            state: 0,
+            rooms: (-1, -1),
+            map_note: None,
+            fields: Default::default(),
+            saved: None,
+        };
+        let (entity, built) = d.draw_creature_into(entity, &placed, Some(&redress.0));
+        d.animate_creature(entity, &placed, &built);
+        d.commands.entity(entity).remove::<Redress>();
     }
     // The character creation stage's paperdoll: the hero's looks as the scripts have them, standing in its pause. It has no
     // look-at (the paperdoll's own update never runs one, lib-agent-2's reading of 0x007B4BB0).

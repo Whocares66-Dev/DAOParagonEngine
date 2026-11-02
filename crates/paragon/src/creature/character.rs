@@ -98,6 +98,38 @@ pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, Str
     Ok(parts_of(install, &resolved))
 }
 
+/// The state of a creature a cut's actor has bound: that actor's CutsceneActorInventory (DAOLib dev/CUTSCENES.md, "The
+/// actors: binding and the end"), the slots it keeps on. A
+/// conversation's line cut takes off what its actor does not keep, most often the helmet alone (55, 0x37), for the rest of
+/// the conversation: Actor::Bind (ClearUnmaskedSlots' call at 0x007E3C29) gives the creature the appearance it was bound in (+0x7B8, which
+/// the bind's SnapshotAppearance 0x0069F3A0 copied) less those slots, each cut's actor from that same appearance, and it stays when a cut ends;
+/// the release (ReleaseLookAt 0x007F2800, in the conversation's end or a script's cut's) builds it from what it has equipped
+/// (RebuildAppearanceFromEquipment 0x006C1BF0). None for a creature not bound, which wears everything.
+pub const CUT_WORN: &str = "cut_worn";
+
+/// Whether a cut's actor's inventory byte keeps an inventory slot on (Actor::ClearUnmaskedSlots 0x007CD1C0): bit 1 MAIN, 2
+/// OFFHAND and RANGEDAMMO, 4 CHEST, 8 HEAD, 0x10 BOOTS, 0x20 GLOVES (CAppearance::SlotOfInventorySlot 0x007480D0 has the
+/// numbers); any other slot, the cloak's, stays.
+pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
+    let bit = match slot {
+        0 => 0x01,
+        1 | 2 => 0x02,
+        4 => 0x04,
+        5 => 0x08,
+        6 => 0x10,
+        7 => 0x20,
+        _ => return true,
+    };
+    inventory & bit != 0
+}
+
+/// What a creature wears of `equipment` as the cut that bound it has it (`CUT_WORN`).
+pub fn worn_in_cut(o: &paragon_script::Object, equipment: &mut Vec<(i32, String)>) {
+    if let Some(inventory) = o.state.get(CUT_WORN) {
+        equipment.retain(|(slot, _)| cut_keeps(*inventory, *slot));
+    }
+}
+
 /// The hero's looks as the script world has them: its appearance (the race's, Chargen_SelectRace)
 /// and gender, its head (the one character creation's sliders made, else a loaded save's, else its
 /// race and gender's first preset in chargenmorphcfg.xml, `<race><gender>_cps_p01.mop`, composed;
@@ -119,11 +151,15 @@ pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
         tattoo_tint: 0,
         tattoo: 0,
         head_rows: [1, 1, 1, 0xFF, 0xFF, 0xFF],
-        equipment: hero
-            .equipped
-            .iter()
-            .filter_map(|(slot, item)| world.get(*item).map(|i| (*slot, i.resref.clone())))
-            .collect(),
+        equipment: {
+            let mut equipment = hero
+                .equipped
+                .iter()
+                .filter_map(|(slot, item)| world.get(*item).map(|i| (*slot, i.resref.clone())))
+                .collect();
+            worn_in_cut(hero, &mut equipment);
+            equipment
+        },
     })
 }
 
@@ -451,6 +487,19 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The byte of the conversations' line cuts, 55 (0x37), takes the helmet alone off, and 255 nothing; a bit clear takes
+    /// that slot off, and the cloak is no bit's (0x007CD1C0).
+    #[test]
+    fn a_cuts_inventory_byte_keeps_its_bits_slots_on() {
+        for slot in [0, 1, 2, 4, 6, 7, 8] {
+            assert!(cut_keeps(55, slot), "slot {slot}");
+        }
+        assert!(!cut_keeps(55, 5));
+        assert!((0..10).all(|slot| cut_keeps(255, slot)));
+        assert!(!cut_keeps(0xFD, 1) && !cut_keeps(0xFD, 2) && cut_keeps(0xFD, 0));
+        assert!((0..10).all(|slot| cut_keeps(0, slot) == matches!(slot, 3 | 8 | 9)));
+    }
 
     #[test]
     fn alistair() {

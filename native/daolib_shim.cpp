@@ -4352,6 +4352,7 @@ extern "C"
         out->master = a.master;
         out->scale = a.scale;
         out->actions = static_cast<uint32_t>(a.actions.size());
+        out->inventory = a.inventory;
         return 1;
     }
 
