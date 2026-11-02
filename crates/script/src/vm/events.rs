@@ -55,6 +55,13 @@ pub struct Queued {
 /// Where the scripts come from: a compiled script by its name (no extension).
 pub trait Scripts {
     fn load(&mut self, name: &str) -> Option<Arc<Script>>;
+
+    /// A list script's (an area list's, run once; list_scripts.rs): a row of the add-ins' PRCSCR tables whose script
+    /// the install has no readable copy of (an add-in's `*_ep1` script, which counts only while Awakening is the
+    /// campaign) is expected, so a host may report it more quietly than `load` does. Defaults to `load`.
+    fn load_list_script(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.load(name)
+    }
 }
 
 /// What a dispatch did: each script run and how it ended, and what the scripts printed.

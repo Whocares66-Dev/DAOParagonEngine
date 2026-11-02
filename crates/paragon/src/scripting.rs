@@ -377,19 +377,34 @@ struct InstallScripts<'a> {
     cache: &'a mut HashMap<String, Option<Arc<paragon_script::Script>>>,
 }
 
-impl paragon_script::Scripts for InstallScripts<'_> {
-    fn load(&mut self, name: &str) -> Option<Arc<paragon_script::Script>> {
+impl InstallScripts<'_> {
+    /// `load`, a failure reported at `level` (a list script's absence is expected: `load_list_script`).
+    fn load_reporting(&mut self, name: &str, quiet: bool) -> Option<Arc<paragon_script::Script>> {
         let key = name.to_ascii_lowercase();
         if let Some(found) = self.cache.get(&key) {
             return found.clone();
         }
         let made = load_script(self.install, &key);
         if let Err(e) = &made {
-            warn!("script {key}: {e}");
+            if quiet {
+                debug!("script {key}: {e}");
+            } else {
+                warn!("script {key}: {e}");
+            }
         }
         let made = made.ok().map(Arc::new);
         self.cache.insert(key, made.clone());
         made
+    }
+}
+
+impl paragon_script::Scripts for InstallScripts<'_> {
+    fn load(&mut self, name: &str) -> Option<Arc<paragon_script::Script>> {
+        self.load_reporting(name, false)
+    }
+
+    fn load_list_script(&mut self, name: &str) -> Option<Arc<paragon_script::Script>> {
+        self.load_reporting(name, true)
     }
 }
 

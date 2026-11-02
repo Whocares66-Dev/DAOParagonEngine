@@ -120,7 +120,7 @@ pub(crate) fn run_due(
     // OBJECT_SELF the controlled creature, read once before the first (0x006FA4C1).
     let caller = crate::party::controlled(world);
     for name in names {
-        let Some(script) = scripts.load(&name) else {
+        let Some(script) = scripts.load_list_script(&name) else {
             done.log.push(format!("no list script {name}"));
             continue;
         };
