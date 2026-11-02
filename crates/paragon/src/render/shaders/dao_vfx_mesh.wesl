@@ -13,8 +13,9 @@
 import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_position_local_to_clip, mesh_normal_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::view;
 
-// How far a ring is lifted off the ground (metres), clear of the depth test's precision and of the figure's soles.
-const RING_LIFT: f32 = 0.03;
+// How far a ring is pulled toward the eye (metres, along the view direction). INFERRED (#169): vanilla draws the ring's
+// group before the characters with no depth test, which Bevy's phases cannot do; this stands in for it.
+const RING_PULL: f32 = 0.5;
 
 struct DaoVfxMesh {
     user_colour: vec4<f32>,   // mml_vUserColorMultiplier (c4)
@@ -53,10 +54,13 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     let world_from_local = get_world_from_local(vertex.instance_index);
     out.clip_position = mesh_position_local_to_clip(world_from_local, vec4<f32>(vertex.position, 1.0));
     if (material.family.y > 0.5) {
-        // A selection ring (Reticle.sta draws it with no depth test, before the characters, which then cover it): here it is
-        // depth tested, so a character covers it, and lifted a hand's breadth off the ground it lies on (Bevy's Y).
-        let lifted = (world_from_local * vec4<f32>(vertex.position, 1.0)).xyz + vec3<f32>(0.0, RING_LIFT, 0.0);
-        out.clip_position = view.clip_from_world * vec4<f32>(lifted, 1.0);
+        // A selection ring (Reticle.sta draws it with no depth test, in 3dGUI before the characters, which then cover it):
+        // here it is depth tested, so a figure covers it, and drawn RING_PULL nearer the eye in view space, so that the
+        // ground's slope does not hide its far arc.
+        let world_position = world_from_local * vec4<f32>(vertex.position, 1.0);
+        var view_position = view.view_from_world * world_position;
+        view_position.z += RING_PULL;
+        out.clip_position = view.clip_from_view * view_position;
     }
     out.uv = vertex.uv;
     out.normal = normalize(mesh_normal_local_to_world(vertex.normal, vertex.instance_index));

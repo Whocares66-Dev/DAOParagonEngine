@@ -192,6 +192,17 @@ fn swap_materials(
     }
 }
 
+/// The multisampling the game's device is made with: VideoOptions.AntialiasingLevel, the sample count of the back buffer
+/// (DragonAge.ini; 0 or 1 none), as far as Bevy has it (2, 4, 8).
+fn game_msaa() -> Msaa {
+    match crate::ui::options::Options::load().number("VideoOptions.AntialiasingLevel") as u32 {
+        0 | 1 => Msaa::Off,
+        2 | 3 => Msaa::Sample2,
+        4..=7 => Msaa::Sample4,
+        _ => Msaa::Sample8,
+    }
+}
+
 /// Vanilla: the game's LDR frame, forward, no tonemapping. Enhanced: HDR, deferred, tonemapped,
 /// with bloom, ambient occlusion and SMAA.
 fn set_up_cameras(
@@ -226,7 +237,7 @@ fn set_up_cameras(
                         CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
                         Tonemapping::None,
                         CompositingSpace::Srgb,
-                        Msaa::Sample4,
+                        game_msaa(),
                         ShadowFilteringMethod::Hardware2x2,
                         // The game's frame effects, the grade among them (frame.rs).
                         crate::render::frame::GameFrameEffects,

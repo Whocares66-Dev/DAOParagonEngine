@@ -2602,15 +2602,13 @@ pub(crate) enum Addressing {
     Clamp,
 }
 
-/// The sampler of a picture: linear, mipmapped, addressed as asked, and at the options' anisotropy
-/// (VideoOptions.AnisotropicFilteringLevel; the `.sta` reader drops SAMP_MAXANISOTROPY, 0x004F9EB8, and the reset
-/// sets it from an object not yet read, 0x0086FD5E: INFERRED, #169, that the option is that level, for every linear sampler).
+/// The sampler of a picture: linear, mipmapped (every level state names LINEAR for min, mag and mip), addressed as asked. No
+/// anisotropy: the engine refuses SAMP_MAXANISOTROPY from a file (0x004F9EB8), the device starts every sampler at the
+/// driver's +0x10c (set to 1 by D3DGraphicsDriver's constructor, 0x0086BAD5; slot 94, 0x0086B510, sets it, and slot 95,
+/// 0x0086B520, gives it, as the reset at 0x0086FD5E reads it), and Direct3D 9 takes MAXANISOTROPY only under
+/// TEXFILT_ANISOTROPIC, which only the tool, GUI and debug states name (cookiestate, guimaterialstate, hnstate,
+/// normalmapstate, parallaxstate, simplematerialstate, tsmshadowstate, normalmapshadowstate), none a level's or a figure's.
 fn picture_sampler(addressing: Addressing) -> ImageSampler {
-    static LEVEL: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
-    let level = *LEVEL.get_or_init(|| {
-        let option = crate::ui::options::Options::load().number("VideoOptions.AnisotropicFilteringLevel");
-        (option as u16).clamp(1, 16)
-    });
     let mode = match addressing {
         Addressing::Wrap => ImageAddressMode::Repeat,
         Addressing::Clamp => ImageAddressMode::ClampToEdge,
@@ -2618,7 +2616,6 @@ fn picture_sampler(addressing: Addressing) -> ImageSampler {
     ImageSampler::Descriptor(ImageSamplerDescriptor {
         address_mode_u: mode,
         address_mode_v: mode,
-        anisotropy_clamp: level,
         ..ImageSamplerDescriptor::linear()
     })
 }
