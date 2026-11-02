@@ -1624,6 +1624,8 @@ pub struct DaoTreeParams {
     pub billboard_size: Vec4,
     /// The billboards' lighting scalars (spt_billboards0.psh's v6.x and v6.y; tools/spt_bake)
     pub billboard_light: Vec4,
+    /// g_vLeafAngleScalars (spt_leafcards.vsh c59): x the leaf rock, y the leaf rustle scalar (SLeaf token 21000, 21001).
+    pub leaf_scalars: Vec4,
     /// Each image's corners in the billboard atlas (g_v360TexCoords): right top and left top,
     /// then left bottom and right bottom, (u, v) each; [`BILLBOARD_IMAGES`] at most.
     pub billboard: [Vec4; 2 * BILLBOARD_IMAGES],
@@ -1656,6 +1658,7 @@ impl Default for DaoTreeParams {
             variant: Vec4::new(0.0, 0.0, 0.0, 1.0),
             billboard_size: Vec4::ZERO,
             billboard_light: Vec4::ZERO,
+            leaf_scalars: Vec4::ZERO,
             billboard: [Vec4::ZERO; 2 * BILLBOARD_IMAGES],
         }
     }
@@ -1677,7 +1680,25 @@ pub struct DaoTree {
     #[texture(3)]
     #[sampler(4)]
     pub normal_map: Handle<Image>,
+    /// The area's wind: five winds' matrices and leaf angles over a minute (trees.rs's wind table).
+    #[texture(5, dimension = "2d_array", sample_type = "float", filterable = false)]
+    pub wind: Handle<Image>,
 }
+
+/// A tree vertex's wind (the exe's TEXCOORD0 of branches and fronds, TEXCOORD3 of leaf cards): the two wind matrices'
+/// indices and weights.
+pub const ATTRIBUTE_TREE_WIND: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Tree_Wind",
+    988_540_941,
+    bevy::render::render_resource::VertexFormat::Float32x4,
+);
+
+/// A leaf card vertex's TEXCOORD2: the card's two angle offsets (radians), its leaf angle index, its dimming.
+pub const ATTRIBUTE_TREE_LEAF: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Tree_Leaf",
+    988_540_942,
+    bevy::render::render_resource::VertexFormat::Float32x4,
+);
 
 impl Material for DaoTree {
     fn vertex_shader() -> ShaderRef {
@@ -1714,6 +1735,8 @@ impl Material for DaoTree {
             Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
             Mesh::ATTRIBUTE_UV_1.at_shader_location(3),
             Mesh::ATTRIBUTE_TANGENT.at_shader_location(4),
+            ATTRIBUTE_TREE_WIND.at_shader_location(5),
+            ATTRIBUTE_TREE_LEAF.at_shader_location(6),
         ])?;
         descriptor.vertex.buffers = vec![vertex_layout];
         if key.bind_group_data.two_sided {

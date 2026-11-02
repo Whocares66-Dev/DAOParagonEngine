@@ -397,6 +397,11 @@ extern "C"
     uint32_t dl_level_tree_count(const dl_level *level);
     const char *dl_level_tree(const dl_level *level, uint32_t at);
     void dl_level_tree_tint(const dl_level *level, float tint[4]);
+    // The level's wind file (EnvAreaGlobalwindResRef): a .wnd; "" for none.
+    const char *dl_level_wind(const dl_level *level);
+    // A .wnd read (core's wind::WindOf): strength, direction x y z, gust minimum and maximum strength, gust
+    // frequency a second, gust minimum and maximum duration; 0 where it is not one.
+    int dl_wind_read(const uint8_t *bytes, uint32_t size, float out[9]);
 
     // -- A level's walk grid (core's navigation::GridOf, from its .arl): cells row by row, each a
     // byte (its kind the low four bits) and a height (in dl_grid_height_unit metres); and the

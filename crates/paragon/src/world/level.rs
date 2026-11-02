@@ -3430,6 +3430,7 @@ pub fn spawn_level(
             look,
             ..
         } = &mut loader;
+        let wind = images.add(crate::render::trees::wind_table(install, &game.0, layout));
         let mut read: HashMap<(String, bool), Option<Handle<Image>>> = HashMap::default();
         let mut image = |name: &str, srgb: bool| -> Option<Handle<Image>> {
             let file = format!("{}.dds", name.to_ascii_lowercase());
@@ -3456,6 +3457,7 @@ pub fn spawn_level(
                 trees: &mut tree_materials,
                 image: &mut image,
                 flat_normal: defaults.flat_normal.clone(),
+                wind,
             },
         );
     }

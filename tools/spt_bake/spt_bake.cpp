@@ -7,6 +7,7 @@
 // Nothing of the game's is in this file or the repository: the DLL is the player's, called here.
 //
 //     spt_bake <speedtreert.dll> <out_dir> <tree.spt>...
+//     spt_bake --wind <speedtreert.dll> <out_file> <9 numbers>     (the wind table, below)
 //
 // writes <out_dir>/<tree>.ptree for each, and a line per tree on stdout ("ok <name>" or
 // "failed <name>: <why>"); exits 1 if any failed.
@@ -44,15 +45,14 @@
 //     u v each), float* corners (4, x y z w each, about the centre, for the default camera: x
 //     toward the eye, y right, z up), SMesh* (a leaf mesh where it has 3 indices or more; the
 //     exe's test, 0x0052C0A0).
-//   SMesh: [0] vertices, [1] coordinates, [2] normals, [3] [4] not read, [5] texture
-//     coordinates, [6] indices, [7] int* indices (inferred from the exe's test; no tree of the
-//     Fade has one: written, not yet seen).
+//   SMesh (DAOLib dev/TREES.md 2, the exe's 0x0052C8E0): [0] vertices, [1] coordinates, [2] texture
+//     coordinates, [3] normals, [4] [5] binormals and tangents (not read), [6] indices, [7] int* indices.
 //   SMapBank (GetMapBank): [0] the branch maps (char*[8], a layer each), [1] [2] the leaf maps'
 //     count and char**[n], [3] [4] the fronds', [5] the composite map (char*[8]: the leaves' and
 //     fronds' atlas, <level>_Diffuse.dds), [6] the billboards' (char*[8]).
 //
 // The file written (.ptree), little-endian, every field 4 bytes and every array padded to 4:
-//   "PTRE", u32 version (5)
+//   "PTRE", u32 version (6)
 //   f32[6] the tree's box (min x y z, max x y z), in the tree's space (Z up, the file's units)
 //   f32 the tree's size and its variance (GetTreeSize), which its levels of detail go by
 //   6 strings (u32 length, the bytes, padding): the branches' diffuse and normal maps, the
@@ -62,9 +62,10 @@
 //     tangent[3n], uv diffuse[2n], uv detail[2n], wind weight[2n]; u8 wind matrix[2n];
 //     u32 levels; per level u32 index count, u32 indices (a triangle list, each triangle turned
 //     so that its corners go anticlockwise seen from the side its vertices' normals face)
-//   the leaves: u32 levels; per level u32 leaves n, f32 centre[3n], normal[3n], binormal[3n],
-//     tangent[3n], dimming[n], wind weight[2n]; u32 colour[n] (RGBA bytes); u8 map[n], card[n],
+//   the leaves: u32 levels; per level u32 leaves n, f32 centre[3n], normal[12n] (four corners), binormal[3n],
+//     tangent[3n] (corner 0), dimming[n], wind weight[2n]; u32 colour[n] (RGBA bytes); u8 map[n], card[n],
 //     wind matrix[2n]
+//   f32 SLeaf[0]'s rock and rustle scalars
 //   the cards: u32 count; each f32 width, height, pivot[2], angles[2], uv[8], corners[12]
 //     (x y z of each), u32 mesh vertices m (0 for a card), and where m > 0 f32 position[3m],
 //     normal[3m], uv[2m], u32 index count, u32 indices
@@ -332,9 +333,15 @@ void WriteLeaves(Out &out, Words geometry)
         uint32_t n = leaf[2];
         out.U32(n);
         out.Floats(At<float>(leaf, 7), n, 3);
-        out.Floats(At<float>(leaf, 10), n, 3);
-        out.Floats(At<float>(leaf, 11), n, 3);
-        out.Floats(At<float>(leaf, 12), n, 3);
+        // The normals are four corners a leaf (the exe's NORMAL = normals[leaf * 4 + corner], 0x0052C5B0); the
+        // binormal and tangent are read at corner 0 (the mesh leaves' frame, 0x0052C8E0).
+        out.Floats(At<float>(leaf, 10), n * 4, 3);
+        for (int w : {11, 12})
+        {
+            const float *p = At<float>(leaf, w);
+            for (uint32_t i = 0; i < n; ++i)
+                out.Floats(p ? p + i * 12 : nullptr, 1, 3);
+        }
         out.Floats(At<float>(leaf, 9), n, 1);
         auto weights = Interleave(At<float>(leaf, 13), At<float>(leaf, 14), n);
         out.Floats(weights.data(), n, 2);
@@ -352,6 +359,9 @@ void WriteLeaves(Out &out, Words geometry)
     }
     if (!cardTable)
         cards = 0;
+    // SLeaf[0]'s rock and rustle scalars (tokens 21000, 21001), which the exe binds as g_vLeafAngleScalars (0x00531316).
+    out.F32(lods ? FloatAt(reinterpret_cast<Words>(leaves), 3) : 0.0F);
+    out.F32(lods ? FloatAt(reinterpret_cast<Words>(leaves), 4) : 0.0F);
     out.U32(static_cast<uint32_t>(cards));
     for (int c = 0; c < cards; ++c)
     {
@@ -369,8 +379,8 @@ void WriteLeaves(Out &out, Words geometry)
         if (m)
         {
             out.Floats(At<float>(mesh, 1), m, 3);
-            out.Floats(At<float>(mesh, 2), m, 3);
-            out.Floats(At<float>(mesh, 5), m, 2);
+            out.Floats(At<float>(mesh, 3), m, 3);
+            out.Floats(At<float>(mesh, 2), m, 2);
             out.U32(mesh[6]);
             out.Raw(At<int>(mesh, 7), mesh[6] * 4);
         }
@@ -446,7 +456,7 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
     st.dropToBillboard(true);
 
     out.Raw("PTRE", 4);
-    out.U32(5);
+    out.U32(6);
     float box[6] = {};
     st.box(tree, box);
     out.Raw(box, sizeof box);
@@ -547,10 +557,130 @@ std::string Narrow(const std::wstring &s)
     WideCharToMultiByte(CP_UTF8, 0, s.c_str(), -1, out.data(), n, nullptr, nullptr);
     return out;
 }
+
+// ---- The wind table (issue #382) ----
+//
+//     spt_bake --wind <speedtreert.dll> <out_file> <strength> <dx> <dy> <dz> <gust min> <gust max> <frequency> <min
+//     duration> <max duration>
+//
+// The trees' wind is five CSpeedWinds of the DLL, each loaded with a text the exe builds (SpeedTreeLibrary::LoadWinds
+// 0x005369C0) and given the area's strength, direction and gusts, then advanced each frame to the game's time plus
+// k * 0.2 (0x0052ED90); the matrices and the leaves' rock and rustle angles it gives are what the shaders read. The
+// DLL cannot be called from the 64-bit game, so the table is asked of it once, over a minute at 30 Hz, the last
+// seconds blended to the first so that it loops (the gusts are random in the game; here they are one draw).
+//
+// The file, little-endian: "PWND", u32 version (1), u32 winds (5), u32 samples (the loop's), u32 texels (28), then for
+// each wind, each sample, each texel a float4: texels 0..23 the six wind matrices' rows (GetWindMatrix, four rows of
+// four, as the shader's g_amWindMatrices), texels 24..27 the eight leaf angles' (rock, rustle) in radians, two to a
+// texel.
+using WindLoad = bool(__thiscall *)(void *, char *, unsigned int);
+using WindDirection = void(__thiscall *)(void *, float, float, float, float);
+using WindGusting = void(__thiscall *)(void *, float, float, float, float, float);
+using WindAdvance = void(__thiscall *)(void *, float, bool, bool, float, float, float);
+using WindMatrix = const float *(__thiscall *)(const void *, unsigned int);
+using WindAngles = bool(__thiscall *)(const void *, float *);
+
+constexpr int kWinds = 5;
+constexpr int kWindSamples = 1800; // the loop: 60 s at 30 Hz
+constexpr int kWindBlend = 60;     // the seconds blended: the raw samples run this far past the loop
+constexpr int kWindTexels = 28;
+
+bool BakeWind(HMODULE dll, const std::wstring &path, const float v[9])
+{
+    auto get = [&](const char *name) { return reinterpret_cast<void *>(GetProcAddress(dll, name)); };
+    auto construct = reinterpret_cast<Construct>(get("??0CSpeedWind@@QAE@XZ"));
+    auto load = reinterpret_cast<WindLoad>(get("?Load@CSpeedWind@@QAE_NPADI@Z"));
+    auto direction = reinterpret_cast<WindDirection>(get("?SetWindStrengthAndDirection@CSpeedWind@@QAEXMMMM@Z"));
+    auto gusting = reinterpret_cast<WindGusting>(get("?SetGusting@CSpeedWind@@QAEXMMMMM@Z"));
+    auto advance = reinterpret_cast<WindAdvance>(get("?Advance@CSpeedWind@@QAEXM_N0MMM@Z"));
+    auto matrix = reinterpret_cast<WindMatrix>(get("?GetWindMatrix@CSpeedWind@@QBEPAMI@Z"));
+    auto rock = reinterpret_cast<WindAngles>(get("?GetRockAngles@CSpeedWind@@QBE_NPAM@Z"));
+    auto rustle = reinterpret_cast<WindAngles>(get("?GetRustleAngles@CSpeedWind@@QBE_NPAM@Z"));
+    if (!construct || !load || !direction || !gusting || !advance || !matrix || !rock || !rustle)
+        return false;
+    // The exe's text (0x005369C0), line for line.
+    char text[] = "NumWindMatricesAndLeafAngles 6 8 \n"
+                  "WindResponseAndLimit 0.4 0.01\n"
+                  "MaxBendAngle 35\n"
+                  "BranchExponent 2\n"
+                  "LeafExponent 2\n"
+                  "GustStrengthMinMax 0.25 1\n"
+                  "GustDurationMinMax 2 5\n"
+                  "GustFrequency 0.00166667\n"
+                  "BranchOscillationX_LaLsHaHs 0.3 3 6 3\n"
+                  "BranchOscillationY_LaLsHaHs 0.1 4 8 4\n"
+                  "LeafRocking_LaLsHaHs 1 2 2 10\n"
+                  "LeafRustling_LaLsHaHs 3 1 2 20\n";
+    const float strength = v[0], dx = v[1], dy = v[2], dz = v[3], gustMin = v[4], gustMax = v[5], frequency = v[6],
+                durMin = v[7], durMax = v[8];
+    const int samples = kWindSamples + kWindBlend;
+    // raw[wind][sample][texel][4]
+    std::vector<float> raw(static_cast<size_t>(kWinds) * samples * kWindTexels * 4, 0.0F);
+    for (int k = 0; k < kWinds; ++k)
+    {
+        auto *wind = static_cast<char *>(std::calloc(1, 64));
+        construct(wind);
+        if (!load(wind, text, static_cast<unsigned>(std::strlen(text))))
+            return false;
+        direction(wind, strength, dx, dy, dz);
+        gusting(wind, gustMin, gustMax > gustMin ? gustMax : gustMin, frequency, durMin, durMax > durMin ? durMax : durMin);
+        for (int i = 0; i < samples; ++i)
+        {
+            advance(wind, static_cast<float>(k) * 0.2F + static_cast<float>(i) / 30.0F, true, false, 0.0F, 0.0F, 0.0F);
+            float *at = &raw[(static_cast<size_t>(k) * samples + i) * kWindTexels * 4];
+            for (unsigned m = 0; m < 6; ++m)
+            {
+                const float *mat = matrix(wind, m);
+                if (mat)
+                    std::memcpy(at + m * 16, mat, 16 * sizeof(float));
+            }
+            float rocks[20] = {}, rustles[20] = {};
+            rock(wind, rocks);
+            rustle(wind, rustles);
+            for (int a = 0; a < 8; ++a)
+            {
+                at[24 * 4 + a * 2] = rocks[a] * 0.0174533F;
+                at[24 * 4 + a * 2 + 1] = rustles[a] * 0.0174533F;
+            }
+        }
+    }
+    Out out;
+    out.Raw("PWND", 4);
+    out.U32(1);
+    out.U32(kWinds);
+    out.U32(kWindSamples);
+    out.U32(kWindTexels);
+    const size_t per = static_cast<size_t>(kWindTexels) * 4;
+    for (int k = 0; k < kWinds; ++k)
+        for (int i = 0; i < kWindSamples; ++i)
+        {
+            const float *a = &raw[(static_cast<size_t>(k) * samples + i) * per];
+            const float *b = &raw[(static_cast<size_t>(k) * samples + i + kWindSamples) * per];
+            // The first seconds run toward what the raw samples do past the loop's end, so the end meets the start.
+            const float t = i < kWindBlend ? static_cast<float>(i) / static_cast<float>(kWindBlend) : 1.0F;
+            for (size_t j = 0; j < per; ++j)
+                out.F32(i < kWindBlend ? b[j] + (a[j] - b[j]) * t : a[j]);
+        }
+    return WriteFile(path, out.bytes);
+}
 } // namespace
 
 int wmain(int argc, wchar_t **argv)
 {
+    if (argc == 13 && std::wstring(argv[1]) == L"--wind")
+    {
+        HMODULE dll = LoadLibraryW(argv[2]);
+        float v[9];
+        for (int i = 0; i < 9; ++i)
+            v[i] = static_cast<float>(std::wcstod(argv[4 + i], nullptr));
+        if (!dll || !BakeWind(dll, argv[3], v))
+        {
+            std::printf("failed wind\n");
+            return 1;
+        }
+        std::printf("ok wind\n");
+        return 0;
+    }
     if (argc < 4)
     {
         std::fprintf(stderr, "usage: spt_bake <speedtreert.dll> <out_dir> <tree.spt>...\n");

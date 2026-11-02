@@ -20,16 +20,21 @@
 //! (0x0052CD60), which the baker asked the DLL for: the geometry's level per part, the fronds' and
 //! leaves' alpha reference and the billboard's fade. An instance's size is its box's scaled half-diagonal
 //! (0x0052E360), scaled by the graphics detail's factor (0x0052E8F0). `_bsh_` and `_gra_` models have no billboards
-//! (0x00533F18). Not yet: the wind
-//! (needs SpeedWind's matrices from the DLL), leaf meshes, the sun's shadows.
+//! (0x00533F18). The wind is the DLL's own CSpeedWind, baked into a table by tools/spt_bake (`--wind`) and read by
+//! time in dao_tree.wesl ([`wind_table`]; issue #382). Not yet: leaf meshes, the sun's shadows.
 
-use crate::render::material::{BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart};
+use crate::render::material::{
+    ATTRIBUTE_TREE_LEAF, ATTRIBUTE_TREE_WIND, BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart,
+};
 use crate::render::render_path::{AreaLook, PathCamera, PathMaterials, Vanilla};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::VisibilitySystems;
 use bevy::mesh::{Indices, MeshTag, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy::render::render_resource::{
+    Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+};
 use daolib_sys::{Index, LevelLayout, Room};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -69,7 +74,7 @@ const OPAQUE_ALPHA: f32 = 84.0 / 255.0;
 
 /// What the baker makes, by revision: a change to what it writes (the format, or the calls it makes
 /// before the DLL computes) makes new cache entries.
-const BAKE_REVISION: &[u8] = b"PTRE5";
+const BAKE_REVISION: &[u8] = b"PTRE6";
 
 /// A tree's cache key: its name and FNV-1a of its bytes and of the baker's revision, so a changed
 /// file or baker makes a new entry.
@@ -174,6 +179,8 @@ struct Indexed {
     binormals: Vec<[f32; 3]>,
     tangents: Vec<[f32; 3]>,
     uv: Vec<[f32; 2]>,
+    /// The wind per vertex, as the exe's TEXCOORD0 gives it (0x005340D6): the two matrices' indices and weights.
+    wind: Vec<[f32; 4]>,
     /// Triangle lists, a level of detail each.
     lods: Vec<Vec<u32>>,
 }
@@ -182,8 +189,10 @@ struct Indexed {
 #[derive(Default)]
 struct Leaves {
     centres: Vec<[f32; 3]>,
+    /// Four corners a leaf.
     normals: Vec<[f32; 3]>,
     cards: Vec<u8>,
+    wind: Vec<[f32; 4]>,
 }
 
 /// A leaf card: its texture coordinates and its corners about the leaf's centre (x toward the
@@ -191,6 +200,8 @@ struct Leaves {
 struct Card {
     uv: [[f32; 2]; 4],
     corners: [[f32; 3]; 4],
+    /// The offsets of the card's turn to the eye, in radians (TEXCOORD2.xy, 0x0052C79A..0x0052C819).
+    angles: [f32; 2],
 }
 
 /// A tree as tools/spt_bake made it.
@@ -207,6 +218,8 @@ struct Baked {
     branches: Indexed,
     fronds: Indexed,
     leaves: Vec<Leaves>,
+    /// SLeaf[0]'s rock and rustle scalars (g_vLeafAngleScalars, 0x00531316).
+    leaf_scalars: [f32; 2],
     cards: Vec<Card>,
     billboard: Option<Billboard>,
     /// What GetLodValues gives at L = (i + 1)/n, i < n.
@@ -339,9 +352,10 @@ impl Reader<'_> {
         let tangents = self.floats::<3>(n)?;
         let uv = self.floats::<2>(n)?;
         self.floats::<2>(n)?; // the detail layer's coordinates
-        self.floats::<2>(n)?; // the wind's weights
-        self.take(n * 2)?; // the wind's matrices
+        let weights = self.floats::<2>(n)?;
+        let matrices = self.take(n * 2)?.to_vec();
         self.pad();
+        let wind = wind_vertices(&weights, &matrices);
         let lods = (0..self.count()?)
             .map(|_| {
                 let count = self.count()?;
@@ -363,15 +377,25 @@ impl Reader<'_> {
             binormals,
             tangents,
             uv,
+            wind,
             lods,
         })
     }
 }
 
+/// The wind's float4 a vertex carries: (matrix index, weight, matrix index, weight).
+fn wind_vertices(weights: &[[f32; 2]], matrices: &[u8]) -> Vec<[f32; 4]> {
+    weights
+        .iter()
+        .zip(matrices.as_chunks::<2>().0)
+        .map(|(w, m)| [f32::from(m[0]), w[0], f32::from(m[1]), w[1]])
+        .collect()
+}
+
 impl Baked {
     fn read(bytes: &[u8]) -> Result<Self, String> {
         let mut r = Reader { bytes, at: 0 };
-        if r.take(4)? != b"PTRE" || r.u32()? != 5 {
+        if r.take(4)? != b"PTRE" || r.u32()? != 6 {
             return Err("not a baked tree of this version".into());
         }
         let [min, max] = r.floats::<3>(2)?.try_into().map_err(|_| "the box")?;
@@ -389,25 +413,27 @@ impl Baked {
         for _ in 0..r.count()? {
             let n = r.count()?;
             let centres = r.floats::<3>(n)?;
-            let normals = r.floats::<3>(n)?;
-            r.floats::<3>(n)?; // binormals
-            r.floats::<3>(n)?; // tangents
-            r.floats::<1>(n)?; // dimming
-            r.floats::<2>(n)?; // the wind's weights
+            let normals = r.floats::<3>(n * 4)?;
+            r.floats::<3>(n)?; // binormals (corner 0)
+            r.floats::<3>(n)?; // tangents (corner 0)
+            r.floats::<1>(n)?; // dimming: spt_leafcards.psh does not read it (v1.w)
+            let weights = r.floats::<2>(n)?;
             r.take(n * 4)?; // colours
             r.take(n)?; // maps
             let cards = r.take(n)?.to_vec();
-            r.take(n * 2)?; // the wind's matrices
+            let matrices = r.take(n * 2)?.to_vec();
             r.pad();
             leaves.push(Leaves {
                 centres,
                 normals,
                 cards,
+                wind: wind_vertices(&weights, &matrices),
             });
         }
+        let leaf_scalars = [r.f32()?, r.f32()?];
         let mut cards = Vec::new();
         for _ in 0..r.count()? {
-            r.floats::<6>(1)?; // width, height, pivot, angles
+            let [.., a0, a1] = r.floats::<6>(1)?[0];
             let uv = r.floats::<2>(4)?;
             let corners = r.floats::<3>(4)?;
             let mesh = r.count()?;
@@ -420,6 +446,8 @@ impl Baked {
             cards.push(Card {
                 uv: [uv[0], uv[1], uv[2], uv[3]],
                 corners: [corners[0], corners[1], corners[2], corners[3]],
+                // degrees to radians, 0xAF14C0
+                angles: [a0 * 0.017_453_3, a1 * 0.017_453_3],
             });
         }
         let (width, height) = (r.f32()?, r.f32()?);
@@ -462,6 +490,7 @@ impl Baked {
             branches,
             fronds,
             leaves,
+            leaf_scalars,
             cards,
             billboard,
             lods,
@@ -492,6 +521,8 @@ fn indexed_mesh(set: &Indexed, level: usize) -> Option<Mesh> {
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, set.uv.clone())
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32, 0.0]; set.positions.len()])
             .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
+            .with_inserted_attribute(ATTRIBUTE_TREE_WIND, set.wind.clone())
+            .with_inserted_attribute(ATTRIBUTE_TREE_LEAF, vec![[0.0f32; 4]; set.positions.len()])
             .with_inserted_indices(Indices::U32(triangles.clone())),
     )
 }
@@ -513,7 +544,9 @@ fn card_right(normal: Vec3) -> Vec3 {
 fn leaf_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
     let leaves = baked.leaves.get(level).filter(|l| !l.centres.is_empty())?;
     let n = leaves.centres.len();
-    let (mut positions, mut normals, mut uv, mut corners, mut tangents) = (
+    let (mut positions, mut normals, mut uv, mut corners, mut tangents, mut winds, mut turns) = (
+        Vec::with_capacity(n * 4),
+        Vec::with_capacity(n * 4),
         Vec::with_capacity(n * 4),
         Vec::with_capacity(n * 4),
         Vec::with_capacity(n * 4),
@@ -526,16 +559,21 @@ fn leaf_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
             continue;
         };
         let centre = Vec3::from_array(leaves.centres[i]);
-        let normal = Vec3::from_array(leaves.normals[i]).normalize_or(Vec3::Z);
-        let right = card_right(normal);
+        // The card's own corner-0 normal places the stand-in; each corner is lit by its own (0x0052C5B0).
+        let placed = Vec3::from_array(leaves.normals[i * 4]).normalize_or(Vec3::Z);
+        let right = card_right(placed);
         let first = positions.len() as u32;
         for k in 0..4 {
             let [_, r, u] = card.corners[k];
             positions.push((centre + right * r + Vec3::Z * u).to_array());
-            normals.push(normal.to_array());
+            normals.push(leaves.normals[i * 4 + k]);
             uv.push(card.uv[k]);
             corners.push([r, u]);
             tangents.push(right.extend(1.0).to_array());
+            winds.push(leaves.wind[i]);
+            // TEXCOORD2: the angle offsets, the leaf's angle index (leaf % GetNumLeafAngleMatrices(), 8 for the
+            // exe's wind text), the dimming (unread by spt_leafcards.psh).
+            turns.push([card.angles[0], card.angles[1], (i % WIND_LEAF_ANGLES) as f32, 1.0]);
         }
         indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
     }
@@ -546,6 +584,8 @@ fn leaf_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, corners)
             .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
+            .with_inserted_attribute(ATTRIBUTE_TREE_WIND, winds)
+            .with_inserted_attribute(ATTRIBUTE_TREE_LEAF, turns)
             .with_inserted_indices(Indices::U32(indices)),
     )
 }
@@ -558,6 +598,8 @@ pub struct TreeAssets<'a> {
     /// A texture as stored (`false`) or decoded as sRGB (`true`), by name.
     pub image: &'a mut dyn FnMut(&str, bool) -> Option<Handle<Image>>,
     pub flat_normal: Handle<Image>,
+    /// The area's wind ([`wind_table`]).
+    pub wind: Handle<Image>,
 }
 
 /// The billboard as a mesh: a quad from the tree's foot, its corners' right and up in UV_1 for the
@@ -581,12 +623,15 @@ fn billboard_mesh(billboard: &Billboard) -> Mesh {
         }
         indices.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
     }
+    let count = positions.len();
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, corner)
         .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
+        .with_inserted_attribute(ATTRIBUTE_TREE_WIND, vec![[0.0f32; 4]; count])
+        .with_inserted_attribute(ATTRIBUTE_TREE_LEAF, vec![[0.0f32; 4]; count])
         .with_inserted_indices(Indices::U32(indices))
 }
 
@@ -653,6 +698,8 @@ impl TreeLevels {
 pub struct TreeLod {
     near2: f32,
     far2: f32,
+    /// The instance's wind in the MeshTag's high bits ([`wind_tag`]).
+    wind: u32,
     slot: LodSlot,
     levels: Arc<TreeLevels>,
 }
@@ -687,8 +734,9 @@ fn tree_levels(
                     mesh.0 = handle.clone();
                 }
                 visibility.set_if_neq(Visibility::Inherited);
-                if tag.value != value.to_bits() {
-                    tag.value = value.to_bits();
+                let packed = lod_tag(value) | lod.wind;
+                if tag.value != packed {
+                    tag.value = packed;
                 }
             }
             None => {
@@ -696,6 +744,148 @@ fn tree_levels(
             }
         }
     }
+}
+
+/// The MeshTag's low 16 bits: the alpha reference or billboard fade, 0 to 1, in 1/65535 (a byte's alpha is whole
+/// there: 65535 = 255 x 257).
+fn lod_tag(value: f32) -> u32 {
+    (value.clamp(0.0, 1.0) * 65535.0).round() as u32
+}
+
+/// The MeshTag's bits 16 to 21 for an instance's wind: which of the five winds it takes (`k` = the counter 0x00C31868
+/// post-incremented, mod 5, in the constructor 0x00531D00 at 0x00531DEE) and the offset g_fWindMatrixOffset (the
+/// instance's `rand() % 100`, +0x68, 0x005CBFB7; the matrix is picked by (index + offset) mod 6, so only its remainder
+/// is kept).
+fn wind_tag(k: u32, offset: u32) -> u32 {
+    ((k % 5) << 16) | ((offset % 6) << 19)
+}
+
+/// MSVC's `rand()` after `srand(seed)`, the `n`th value (1-based): the generator 0x00531E33 seeds with the time.
+fn msvc_rand(seed: u32, n: u32) -> u32 {
+    let mut state = seed;
+    let mut value = 0;
+    for _ in 0..n {
+        state = state.wrapping_mul(214_013).wrapping_add(2_531_011);
+        value = (state >> 16) & 0x7fff;
+    }
+    value
+}
+
+/// The offset every instance of an area takes (DAOLib dev/TREES.md 5): each constructor calls `srand(time)` and draws
+/// once, and `BuildTreeForests` (0x005CBFB7) draws the next, `% 100`, so it is the second value of the generator seeded
+/// by the second, one for all instances made in it.
+fn wind_offset(seconds: u32) -> u32 {
+    msvc_rand(seconds, 2) % 100
+}
+
+/// The wind matrices' counter, never reset (0x00C31868).
+static WIND_COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The leaf angles of the exe's wind text (`NumWindMatricesAndLeafAngles 6 8`, 0x005369C0).
+const WIND_LEAF_ANGLES: usize = 8;
+
+/// A wind table's texels a sample: six matrices of four rows, then the eight leaf angles two to a texel.
+const WIND_TEXELS: u32 = 28;
+
+/// The wind table the baker made for the area's wind (tools/spt_bake's `--wind`), as an array of five winds, each a
+/// texture of one sample a row at 30 Hz: dao_tree.wesl reads it by Bevy's time. With no wind file, or no baker, the
+/// matrices are the identity and the leaves still.
+pub fn wind_table(install: &Index, game: &Path, layout: &LevelLayout) -> Image {
+    let values = (!layout.wind.is_empty())
+        .then(|| {
+            let name = layout.wind.to_ascii_lowercase();
+            let name = if name.ends_with(".wnd") {
+                name
+            } else {
+                format!("{name}.wnd")
+            };
+            install.read(&name).ok()
+        })
+        .flatten()
+        .and_then(|bytes| daolib_sys::wind_read(&bytes));
+    let table = values.and_then(|values| {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in BAKE_REVISION
+            .iter()
+            .copied()
+            .chain(values.iter().flat_map(|v| v.to_bits().to_le_bytes()))
+        {
+            hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        let dir = cache_dir();
+        let path = dir.join(format!("wind-{hash:016x}.pwnd"));
+        if !path.exists() {
+            let _phase = daolib_sys::profile::phase("trees: wind baker process");
+            let baker = baker()?;
+            std::fs::create_dir_all(&dir).ok()?;
+            let dll = game.join("bin_ship").join("speedtreert.dll");
+            let output = Command::new(baker)
+                .arg("--wind")
+                .arg(&dll)
+                .arg(&path)
+                .args(values.iter().map(|v| v.to_string()))
+                .output()
+                .map_err(|e| warn!("wind baker: {e}"))
+                .ok()?;
+            if !output.status.success() {
+                warn!("wind baker: {}", String::from_utf8_lossy(&output.stdout).trim());
+            }
+        }
+        wind_image(&std::fs::read(&path).ok()?)
+    });
+    table.unwrap_or_else(still_wind)
+}
+
+/// A baked wind file ("PWND", version 1, winds, samples, texels, then float4 texels) as the array texture.
+fn wind_image(bytes: &[u8]) -> Option<Image> {
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let (winds, samples, texels) = (word(8)?, word(12)?, word(16)?);
+    let data = bytes.get(20..)?;
+    if bytes.get(..4)? != b"PWND" || word(4)? != 1 || winds != 5 || texels != WIND_TEXELS || samples == 0 {
+        return None;
+    }
+    if data.len() != (winds * samples * texels) as usize * 16 {
+        return None;
+    }
+    Some(wind_array(samples, data.to_vec()))
+}
+
+fn wind_array(samples: u32, data: Vec<u8>) -> Image {
+    let mut image = Image::new(
+        Extent3d {
+            width: WIND_TEXELS,
+            height: samples,
+            depth_or_array_layers: 5,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba32Float,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_view_descriptor = Some(TextureViewDescriptor {
+        dimension: Some(TextureViewDimension::D2Array),
+        ..default()
+    });
+    image
+}
+
+/// No wind: the identity for every matrix, the leaves at rest.
+fn still_wind() -> Image {
+    let mut texels = Vec::new();
+    for _ in 0..5 {
+        for texel in 0..WIND_TEXELS {
+            let mut v = [0f32; 4];
+            if texel < 24 {
+                v[(texel % 4) as usize] = 1.0;
+            }
+            texels.extend(v.iter().flat_map(|f| f.to_le_bytes()));
+        }
+    }
+    wind_array(1, texels)
 }
 
 /// The billboards' light-versus-camera weight, g_vLightDiffuse.w (`UpdateShaderConstants` 0x00530DB0,
@@ -807,6 +997,7 @@ struct Parts {
     composite: String,
     billboard_maps: (String, String),
     billboard: Option<Billboard>,
+    leaf_scalars: [f32; 2],
 }
 
 /// An instance's size for its levels of detail: the length of half its box times its scale
@@ -937,6 +1128,7 @@ pub fn spawn(
                 composite: tree.composite.clone(),
                 billboard_maps: tree.billboard_maps.clone(),
                 billboard: tree.billboard.clone(),
+                leaf_scalars: tree.leaf_scalars,
             },
         );
     }
@@ -948,6 +1140,11 @@ pub fn spawn(
     };
     let mut materials: HashMap<(String, TreePart, [u32; 4]), PathMaterials> = HashMap::default();
     let mut drawn = 0usize;
+    let offset = wind_offset(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as u32),
+    );
     for (room_at, room_turn, tree) in &placed {
         let Some(name) = file(tree.tree) else { continue };
         let Some(tree_parts) = parts.get(&name) else { continue };
@@ -967,6 +1164,7 @@ pub fn spawn(
         let tint = Vec4::from_array(tree.tint);
         let (near, far) = lod_distances(lod_size(tree_parts.half_extent, tree.scale), tree.draw_distance, detail);
         let levels = &tree_parts.levels;
+        let wind = wind_tag(WIND_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed), offset);
         for (part, slot) in &tree_parts.slots {
             let first = match slot {
                 LodSlot::Branch => levels.branches.iter().flatten().next(),
@@ -985,7 +1183,16 @@ pub fn spawn(
                         _ => (stem(&tree_parts.composite), String::new()),
                     };
                     let billboard = tree_parts.billboard.as_ref().filter(|_| *part == TreePart::Billboard);
-                    tree_materials(*part, &diffuse, &normal, tint, billboard, look, &mut assets)
+                    tree_materials(
+                        *part,
+                        &diffuse,
+                        &normal,
+                        tint,
+                        billboard,
+                        tree_parts.leaf_scalars,
+                        look,
+                        &mut assets,
+                    )
                 })
                 .clone();
             // Hidden until tree_levels gives it its level, in this frame's PostUpdate.
@@ -999,6 +1206,7 @@ pub fn spawn(
                 TreeLod {
                     near2: near * near,
                     far2: far * far,
+                    wind,
                     slot: *slot,
                     levels: levels.clone(),
                 },
@@ -1024,6 +1232,7 @@ fn tree_materials(
     normal: &str,
     tint: Vec4,
     billboard: Option<&Billboard>,
+    leaf_scalars: [f32; 2],
     look: &AreaLook,
     assets: &mut TreeAssets,
 ) -> PathMaterials {
@@ -1036,6 +1245,7 @@ fn tree_materials(
     let mut params = DaoTreeParams {
         color_multiplier: tint,
         variant: Vec4::new(part as u8 as f32, cut, OPAQUE_ALPHA, 1.0),
+        leaf_scalars: Vec4::new(leaf_scalars[0], leaf_scalars[1], 0.0, 0.0),
         ..default()
     };
     if let Some((direction, colour)) = look.sun {
@@ -1062,6 +1272,7 @@ fn tree_materials(
         params,
         diffuse: stored,
         normal_map: normal_stored.clone(),
+        wind: assets.wind.clone(),
     });
     // The enhanced path: the same textures in Bevy's conventions, the tint as the base colour.
     let two_sided = part != TreePart::Branch;
@@ -1127,6 +1338,29 @@ mod tests {
         assert_eq!(billboard_weight(sun, sun), 0.0);
         assert_eq!(billboard_weight(sun, -sun), 1.0);
         assert_eq!(billboard_weight(sun, Vec3::Y), 0.5);
+    }
+
+    #[test]
+    fn wind_tag_offset_and_table() {
+        use super::{lod_tag, msvc_rand, still_wind, wind_image, wind_offset, wind_tag, wind_vertices};
+        // MSVC's generator after srand(1): 41, 18467, 6334.
+        assert_eq!(msvc_rand(1, 1), 41);
+        assert_eq!(msvc_rand(1, 2), 18467);
+        assert_eq!(msvc_rand(1, 3), 6334);
+        assert_eq!(wind_offset(1), 18467 % 100);
+        // A byte's alpha survives the tag's 16 bits whole; the wind's bits sit above them.
+        for byte in 0..=255u32 {
+            let tag = lod_tag(byte as f32 / 255.0) | wind_tag(7, 13);
+            assert_eq!((tag & 0xffff) as f32 / 65535.0 * 255.0, byte as f32);
+            assert_eq!((tag >> 16) & 7, 2); // 7 % 5
+            assert_eq!((tag >> 19) & 7, 1); // 13 % 6
+        }
+        let wind = wind_vertices(&[[0.25, 0.5]], &[3, 5]);
+        assert_eq!(wind, vec![[3.0, 0.25, 5.0, 0.5]]);
+        // A file of the wrong size or version is no table.
+        assert!(wind_image(b"PWND").is_none());
+        let still = still_wind();
+        assert_eq!(still.texture_descriptor.size.depth_or_array_layers, 5);
     }
 
     fn sample(branch: i32, alpha: f32, fade: f32) -> LodValues {

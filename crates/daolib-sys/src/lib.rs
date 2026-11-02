@@ -540,6 +540,8 @@ pub mod ffi {
         pub fn dl_level_tree_count(level: *const Level) -> u32;
         pub fn dl_level_tree(level: *const Level, at: u32) -> *const c_char;
         pub fn dl_level_tree_tint(level: *const Level, tint: *mut f32);
+        pub fn dl_level_wind(level: *const Level) -> *const c_char;
+        pub fn dl_wind_read(bytes: *const u8, size: u32, out: *mut f32) -> i32;
 
         pub fn dl_grid_parse(arl: *const u8, len: usize) -> *mut Grid;
         pub fn dl_grid_free(grid: *mut Grid);
@@ -2443,6 +2445,8 @@ impl FrameEffect {
 #[derive(Clone, Debug, Default)]
 pub struct LevelLayout {
     pub sky_dome: String,
+    /// The area's wind file (a .wnd, EnvAreaGlobalwindResRef); empty for none.
+    pub wind: String,
     /// The way the sun's light travels, in the level's space; zero where there is no sun.
     pub sun_direction: [f32; 3],
     /// rgba, all 0 where the level has no sun.
@@ -2533,6 +2537,7 @@ impl LevelLayout {
                 (unsafe { ffi::dl_level_cutoff_enabled(raw, &mut e) } != 0).then_some(e != 0)
             },
             sky_dome: text(unsafe { ffi::dl_level_sky_dome(raw) }),
+            wind: text(unsafe { ffi::dl_level_wind(raw) }),
             sun_direction,
             sun_colour,
             sun_colour_char: {
@@ -3191,6 +3196,14 @@ impl Index {
         };
         cell_of(kind, number, &buffer).ok_or_else(last_error)
     }
+}
+
+/// The wind a `.wnd` gives the trees (core's wind::WindOf; DAOLib dev/TREES.md 5): what the exe hands each tree
+/// CSpeedWind (`LoadWinds` 0x005369C0): strength, direction, the gusts' strengths and durations, the frequency a second.
+pub fn wind_read(bytes: &[u8]) -> Option<[f32; 9]> {
+    let mut out = [0f32; 9];
+    let n = u32::try_from(bytes.len()).ok()?;
+    (unsafe { ffi::dl_wind_read(bytes.as_ptr(), n, out.as_mut_ptr()) } != 0).then_some(out)
 }
 
 /// A data table's column as the game names it (core's GdaColumnHash): the CRC32 of the name in lower

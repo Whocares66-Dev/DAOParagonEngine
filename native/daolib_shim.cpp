@@ -41,6 +41,7 @@
 #include "dao/core/MorphConfig.h"
 #include "dao/core/Ncs.h"
 #include "dao/core/Gff4.h"
+#include "dao/core/Wind.h"
 #include "dao/core/HeadPreset.h"
 #include "dao/core/Grid.h"
 #include "dao/core/Install.h"
@@ -414,6 +415,7 @@ struct dl_level
     };
     std::vector<Effect> effects;
     std::vector<std::string> trees;
+    std::string globalWind;
 };
 
 struct dl_gff4
@@ -2301,6 +2303,7 @@ extern "C"
             }
             out->layout = std::move(*layout);
             out->skyDome = Utf8(out->layout.skyDome);
+            out->globalWind = Utf8(out->layout.globalWind);
             for (const auto &room : out->layout.rooms)
                 out->roomFiles.push_back(Utf8(room.file));
             for (const auto &tree : out->layout.trees)
@@ -2419,6 +2422,29 @@ extern "C"
     const char *dl_level_tree(const dl_level *level, uint32_t at)
     {
         return at < level->trees.size() ? level->trees[at].c_str() : "";
+    }
+
+    const char *dl_level_wind(const dl_level *level)
+    {
+        return level->globalWind.c_str();
+    }
+
+    int dl_wind_read(const uint8_t *bytes, uint32_t size, float out[9])
+    {
+        const auto file = core::gff4::File::Parse(std::span<const std::byte>(reinterpret_cast<const std::byte *>(bytes), size));
+        const auto wind = file ? core::wind::WindOf(*file) : std::nullopt;
+        if (!wind)
+            return 0;
+        // The values SpeedTreeLibrary::LoadWinds (0x005369C0) hands each CSpeedWind: strength, direction, the gusts'
+        // strengths and durations, and the frequency per second (the file's is per minute).
+        out[0] = wind->strength;
+        std::memcpy(out + 1, wind->direction.data(), sizeof(float) * 3);
+        out[4] = wind->gustMinStrength;
+        out[5] = wind->gustMaxStrength;
+        out[6] = wind->gustFrequency / 60.0F;
+        out[7] = wind->gustMinDuration;
+        out[8] = wind->gustMaxDuration;
+        return 1;
     }
 
     void dl_level_tree_tint(const dl_level *level, float tint[4])

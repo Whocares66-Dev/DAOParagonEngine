@@ -20,12 +20,18 @@
 // the reference (SPT_Billboards.sta's CMP_GREATER; the fronds' and leaves' states name no function,
 // so theirs is inferred the same).
 //
-// Not yet: the wind (g_amWindMatrices, the vertex's two matrices and weights, and the leaves'
-// rocking, g_vLeafAngles), the branches' fade near the eye (oC0.w), the depth for depth of field
-// (oC1), the billboards' own normals per image (g_amBBNormals).
+// The wind (issue #382) is the DLL's CSpeedWind, baked into a table (trees.rs's wind_table, tools/spt_bake --wind):
+// the matrix rows and leaf angles of g_amWindMatrices and g_vLeafAngles, read here by time. The vertex's two
+// matrices and weights move a branch or frond point as the vsh does (lrp of p and p M by the weight, twice), in the
+// game's axes (Z up) about the tree's foot; a leaf card's centre the same, and its corner is turned by the eye's
+// azimuth and pitch plus the card's offsets and the leaf's rustle, with the rock about the card's axis
+// (spt_leafcards.vsh).
+//
+// Not yet: the branches' fade near the eye (oC0.w), the depth for depth of field
+// (oC1), the billboards' own normals per image (g_amBBNormals), leaf meshes (spt_leafmeshes).
 
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
-import bevy_pbr::render::mesh_view_bindings::{view, lights};
+import bevy_pbr::render::mesh_view_bindings::{view, lights, globals};
 import paragon::render::shaders::dao_shadow::sun_shadow;
 
 struct DaoTree {
@@ -37,6 +43,7 @@ struct DaoTree {
     variant: vec4<f32>,          // x 0 branch, 1 frond, 2 leaf card, 3 billboard; y > 0 alpha tested; z the billboards' alpha reference (trees.rs's OPAQUE_ALPHA, SPT_Billboards.sta)
     billboard_size: vec4<f32>,   // the billboard's width, height, number of images and their cross-fade
     billboard_light: vec4<f32>,  // the billboards' lighting scalars, v6.x and v6.y of spt_billboards0.psh
+    leaf_scalars: vec4<f32>,     // g_vLeafAngleScalars: x rock, y rustle
     billboard: array<vec4<f32>, 32>, // g_v360TexCoords: per image right top, left top; left bottom, right bottom
 };
 
@@ -47,6 +54,10 @@ const TAU: f32 = 6.28318548;
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var diffuse_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var normal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var normal_sampler: sampler;
+// The wind table: layer = which of the five winds, x = texel (24 matrix rows, 4 of leaf angles), y = sample at 30 Hz.
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var wind_table: texture_2d_array<f32>;
+
+const WIND_RATE: f32 = 30.0;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -58,6 +69,10 @@ struct Vertex {
     // A billboard's corner about the tree's foot: right of the eye and up.
     @location(3) corner: vec2<f32>,
     @location(4) tangent: vec4<f32>,
+    // The vertex's wind: the two matrices' indices and weights (spt_branch.vsh v3, spt_leafcards.vsh v5).
+    @location(5) wind: vec4<f32>,
+    // A leaf card's angle offsets (radians), leaf angle index and dimming (spt_leafcards.vsh v4).
+    @location(6) leaf: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -96,6 +111,97 @@ fn billboard_uv(image: u32, uv: vec2<f32>) -> vec2<f32> {
     return mix(bottom, top, uv.y);
 }
 
+// The wind table's sample for now: its two rows and the blend between them.
+struct WindFrame {
+    a: i32,
+    b: i32,
+    t: f32,
+};
+
+fn wind_frame() -> WindFrame {
+    let samples = f32(textureDimensions(wind_table).y);
+    let s = globals.time * WIND_RATE;
+    let at = s - floor(s / samples) * samples;
+    let a = i32(floor(at));
+    return WindFrame(a, (a + 1) % i32(samples), fract(at));
+}
+
+fn wind_texel(frame: WindFrame, wind: u32, texel: i32) -> vec4<f32> {
+    return mix(
+        textureLoad(wind_table, vec2<i32>(texel, frame.a), i32(wind), 0),
+        textureLoad(wind_table, vec2<i32>(texel, frame.b), i32(wind), 0),
+        frame.t,
+    );
+}
+
+// p M for the matrix `m` of the wind: the row vector times the rows c(4m) to c(4m + 3).
+fn wind_apply(frame: WindFrame, wind: u32, m: u32, p: vec4<f32>) -> vec4<f32> {
+    let row = i32(m) * 4;
+    return p.x * wind_texel(frame, wind, row) + p.y * wind_texel(frame, wind, row + 1)
+        + p.z * wind_texel(frame, wind, row + 2) + p.w * wind_texel(frame, wind, row + 3);
+}
+
+// The vertex shaders' two lerps: p toward p M[idx0] by weight0, then that toward its M[idx1] by weight1. The matrix is
+// 4 fmod(idx + g_fWindMatrixOffset, 6); the instance's wind and offset are in the MeshTag's bits 16 to 21.
+fn wind_move(p: vec3<f32>, vertex_wind: vec4<f32>, tag: u32) -> vec3<f32> {
+    if (vertex_wind.y == 0.0 && vertex_wind.w == 0.0) {
+        return p;
+    }
+    let wind = (tag >> 16u) & 7u;
+    let offset = (tag >> 19u) & 7u;
+    let frame = wind_frame();
+    let p0 = vec4<f32>(p, 1.0);
+    let p1 = mix(p0, wind_apply(frame, wind, (u32(vertex_wind.x) + offset) % 6u, p0), vertex_wind.y);
+    let p2 = mix(p1, wind_apply(frame, wind, (u32(vertex_wind.z) + offset) % 6u, p1), vertex_wind.w);
+    return p2.xyz;
+}
+
+// Bevy's axes (Y up) in the game's (Z up) and back, for the wind matrices are the game's.
+fn to_game(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(v.x, -v.z, v.y);
+}
+
+fn from_game(v: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(v.x, v.z, -v.y);
+}
+
+// A leaf angle (rock, rustle) in radians at the sample.
+fn leaf_angles(tag: u32, index: u32) -> vec2<f32> {
+    let texel = wind_texel(wind_frame(), (tag >> 16u) & 7u, 24 + i32(index / 2u));
+    return select(texel.xy, texel.zw, (index & 1u) == 1u);
+}
+
+// The eye's azimuth and pitch as spt_leafcards.vsh takes them (g_vCameraAngles): the card's right is (-sin a, cos a, 0)
+// and its up (cos a sin t, sin a sin t, cos t), in the game's axes; INFERRED (#169) from the cards having faced the eye
+// by its right and up before the angles (0x0052D810 fills the constant; its convention is not read).
+fn eye_angles() -> vec2<f32> {
+    let right = to_game(view.world_from_view[0].xyz);
+    let up = to_game(view.world_from_view[1].xyz);
+    let a = atan2(-right.x, right.y);
+    let pitch = atan2(dot(up.xy, vec2<f32>(cos(a), sin(a))), up.z);
+    return vec2<f32>(a, pitch);
+}
+
+// A leaf card's corner (right, up) about its centre, in the game's axes: spt_leafcards.vsh's rotation by the eye's
+// azimuth and pitch plus the card's offsets (v4.xy), the rustle added to the azimuth, and the rock about the card's
+// axis.
+fn card_corner(corner: vec2<f32>, leaf: vec4<f32>, tag: u32) -> vec3<f32> {
+    let angles = leaf_angles(tag, u32(leaf.z));
+    let rock = material.leaf_scalars.x * angles.x;
+    let rustle = material.leaf_scalars.y * angles.y;
+    let eye = eye_angles();
+    let phi = eye.x + leaf.x + rustle;
+    let theta = eye.y + leaf.y;
+    let cr = cos(rock); let sr = sin(rock);
+    let cp = cos(phi); let sp = sin(phi);
+    let ct = cos(theta); let st = sin(theta);
+    let ra = vec3<f32>(cp * ct, -sp * cr + cp * st * sr, sp * sr + cp * st * cr);
+    let rb = vec3<f32>(sp * ct, cp * cr + sp * st * sr, -cp * sr + sp * st * cr);
+    let rc = vec3<f32>(-st, sr * ct, cr * ct);
+    let o = vec3<f32>(0.0, corner.x, corner.y);
+    return vec3<f32>(dot(ra, o), dot(rb, o), dot(rc, o));
+}
+
 @vertex
 fn vertex(in: Vertex) -> VertexOutput {
     var out: VertexOutput;
@@ -104,8 +210,8 @@ fn vertex(in: Vertex) -> VertexOutput {
     var world: vec4<f32>;
     out.uv = in.uv;
     out.images = vec2<u32>(0u);
-    // The instance's alpha reference or billboard fade (trees.rs's tree_levels).
-    let lod = bitcast<f32>(get_tag(in.instance_index));
+    // The instance's alpha reference or billboard fade (trees.rs's tree_levels), in the tag's low 16 bits.
+    let lod = f32(get_tag(in.instance_index) & 0xffffu) / 65535.0;
     out.alpha = vec2<f32>(lod);
     let part = u32(material.variant.x);
     if (part == 3u) {
@@ -141,13 +247,18 @@ fn vertex(in: Vertex) -> VertexOutput {
         // spt_leafcards.vsh: the card's corner, turned by the eye's azimuth and pitch
         // (g_vCameraAngles), added to its centre. Here the eye's own right and up.
         let centre = in.position - (in.corner.x * in.tangent.xyz + vec3<f32>(0.0, 0.0, in.corner.y));
-        let right = normalize(view.world_from_view[0].xyz);
-        let up = normalize(view.world_from_view[1].xyz);
-        world = world_from_local * vec4<f32>(centre, 1.0);
-        world = vec4<f32>(world.xyz + (right * in.corner.x + up * in.corner.y) * scale, 1.0);
+        let foot = world_from_local[3].xyz;
+        let at = world_from_local * vec4<f32>(centre, 1.0);
+        // The centre is moved by the wind before the scale and the corner added to it (the vsh's r1, then r0 * c55).
+        let moved = wind_move(to_game(at.xyz - foot) / scale, in.wind, get_tag(in.instance_index));
+        let game = moved + card_corner(in.corner, in.leaf, get_tag(in.instance_index));
+        world = vec4<f32>(foot + from_game(game * scale), 1.0);
         out.height = (centre.z + in.corner.y) * scale;
     } else {
         world = world_from_local * vec4<f32>(in.position, 1.0);
+        // The branch and frond vsh scale, turn and then move the point by the wind, about the foot.
+        let foot = world_from_local[3].xyz;
+        world = vec4<f32>(foot + from_game(wind_move(to_game(world.xyz - foot), in.wind, get_tag(in.instance_index))), 1.0);
         out.height = in.position.z * scale;
     }
     out.world_position = world.xyz;
