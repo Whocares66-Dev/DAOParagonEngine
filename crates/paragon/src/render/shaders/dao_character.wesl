@@ -540,7 +540,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Ch2 (ch2armtnt.psh.asm line 69, `nrm r1.xyz, v2`): the vertex's normal. Face2 (face2.psh.asm: `dp3 r2.w, v2, r5`)
     // takes it as it was interpolated.
     let lower = select(geometric, in.world_normal, face);
-    let cloth = material.variant.x > 8.5;
+    let cloth = material.variant.x > 8.5 && material.variant.x < 9.5;
     let n = select(normalize(nz * geometric + nx * t + ny * b), lower, material.family.x > 0.5 || cloth);
 
     let mask = textureSample(specular_texture, specular_sampler, in.uv);
@@ -599,6 +599,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let s = tint.rgb * tm[1].rgb;                           // r5
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b;
         highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b);
+    } else if (material.variant.x > 9.5) {
+        // Ch1MulTnt.psh (variant 10; ch1multnt.psh from the install, read against ch1notnt.psh and ch1.psh): the skin and
+        // the three tinted colours of Ch1ArmTnt, but multiplied on the texture, decal x skin x ((tinted - 1) x (w.r + w.g
+        // + w.b) + 1), and Ch1's highlight over all four channels.
+        let tm = material.tint_mask;
+        let tint = textureSample(tint_texture, tint_sampler, in.uv);
+        let w = tint * tm[0];
+        let skin = (tm[8].rgb - vec3<f32>(1.0)) * w.a + vec3<f32>(1.0);
+        let tinted = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b;
+        colour_of = decal.rgb * skin * ((tinted - vec3<f32>(1.0)) * (w.r + w.g + w.b) + vec3<f32>(1.0));
+        let s = tint * tm[1];
+        let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b + tm[9].rgb * s.a;
+        highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b + s.a);
     } else if (material.variant.x > 4.5) {
         // Ch1 (LerpedTint, and Cloth1.psh's, the same lines; ch1.psh.asm lines 219-232): the mask's alpha is a fourth tint like the others (C8, C9),
         // its colour put in the texture's place by the four channels' sum rather than multiplying it as

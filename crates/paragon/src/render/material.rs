@@ -1220,22 +1220,34 @@ pub const HAIR2_VARIANT: u8 = 8;
 /// DAMshOpqe2S.sta and, for the Blend semantic, DAMshNorm2S.sta: both cull nothing.
 pub const CLOTH_VARIANT: u8 = 9;
 
-/// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt,
-/// 1 Ch1NoTnt, 5 Ch1 (LerpedTint: helmets, weapons), each also as its Ch1Alph twin, which differs only in taking the decal's alpha
-/// times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), blended. Each Ch2 shader is its Ch1 one's
-/// (`character_ch2`).
+/// [`DaoCharacterParams::variant`]'s x for the `multnt` shaders (Ch1MulTnt.psh and its Ch2, Alph and Em twins; listing of
+/// ch1multnt.psh from the install's shaders.erf, read against ch1notnt.psh and ch1.psh): Ch1ArmTnt's skin and tinted colours
+/// multiplied on the texture, `decal x skin x (1 + (tinted - 1) x (w.r + w.g + w.b))`, and Ch1's four-channel tinted highlight.
+pub const MULTNT_VARIANT: u8 = 10;
+
+/// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt, 1 Ch1NoTnt, 5 Ch1
+/// (LerpedTint: helmets, weapons), 10 Ch1MulTnt. Each comes also as its Ch1Alph twin, which differs only in taking the
+/// decal's alpha times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), and as its Em twin, which adds the
+/// emissive mask as light (`character_emissive`); the four tints with `em`, `alph`, and both (`ch1alphemmultnt.psh`) are
+/// the install's. Each Ch2 shader is its Ch1 one's (`character_ch2`).
 pub fn character_variant(pixel_shader: &str) -> Option<u8> {
-    let pixel_shader = pixel_shader
-        .strip_prefix("ch2")
-        .map_or(pixel_shader.to_owned(), |rest| format!("ch1{rest}"));
-    match pixel_shader.as_str() {
-        "ch1armtnt.psh" | "ch1alpharmtnt.psh" | "ch1emarmtnt.psh" => Some(0),
-        "ch1notnt.psh" | "ch1alphnotnt.psh" | "ch1emnotnt.psh" => Some(1),
+    match pixel_shader {
         // Weapon1 (Weapon.mat) is Ch1 with a heraldry texture under the albedo (lerped to it by its alpha, the
         // highlight by the same) and an emissive mask added to the lit colour (weapon1.psh.asm lines 188-196):
         // the emissive mask by `character_emissive`, the heraldry in the noise slot (`dao_character.wesl`).
-        "ch1.psh" | "ch1alph.psh" | "weapon1.psh" => Some(5),
-        "cloth1.psh" => Some(CLOTH_VARIANT),
+        "weapon1.psh" => return Some(5),
+        "cloth1.psh" => return Some(CLOTH_VARIANT),
+        _ => {}
+    }
+    let name = pixel_shader.strip_suffix(".psh")?;
+    let rest = name.strip_prefix("ch1").or_else(|| name.strip_prefix("ch2"))?;
+    let rest = rest.strip_prefix("alph").unwrap_or(rest);
+    let rest = rest.strip_prefix("em").unwrap_or(rest);
+    match rest {
+        "armtnt" => Some(0),
+        "notnt" => Some(1),
+        "" => Some(5),
+        "multnt" => Some(MULTNT_VARIANT),
         _ => None,
     }
 }
@@ -1244,7 +1256,10 @@ pub fn character_variant(pixel_shader: &str) -> Option<u8> {
 /// the `em` variants of Ch1, Ch2 and Weapon1 (DAOElgaraShaders' survey of Character.mat: `D * albedo + emissive`, then the
 /// highlights).
 pub fn character_emissive(pixel_shader: &str) -> bool {
-    pixel_shader.starts_with("ch1em") || pixel_shader.starts_with("ch2em") || pixel_shader == "weapon1.psh"
+    ["ch1em", "ch2em", "ch1alphem", "ch2alphem"]
+        .iter()
+        .any(|prefix| pixel_shader.starts_with(prefix))
+        || pixel_shader == "weapon1.psh"
 }
 
 /// Whether a character pixel shader writes the decal's alpha times the opacity (a Ch1Alph or Ch2Alph one), where the
@@ -1918,5 +1933,34 @@ mod order_tests {
         assert_eq!(order_bias(&groups, Some(3)), GROUP_STEP);
         assert_eq!(order_bias(&groups, None), 0.0);
         assert_eq!(order_bias(&[], Some(0)), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod character_shader_tests {
+    use super::*;
+
+    /// The install's character pixel shaders by family: every Ch1 and Ch2 name with its tint, `alph` and `em` parts.
+    #[test]
+    fn the_character_shaders_are_told_apart() {
+        for (name, variant, emissive, alpha) in [
+            ("ch1armtnt.psh", 0, false, false),
+            ("ch2alphemarmtnt.psh", 0, true, true),
+            ("ch1notnt.psh", 1, false, false),
+            ("ch1alphemnotnt.psh", 1, true, true),
+            ("ch1.psh", 5, false, false),
+            ("ch1em.psh", 5, true, false),
+            ("ch2alphem.psh", 5, true, true),
+            ("ch1multnt.psh", MULTNT_VARIANT, false, false),
+            ("ch1alphmultnt.psh", MULTNT_VARIANT, false, true),
+            ("ch2emmultnt.psh", MULTNT_VARIANT, true, false),
+            ("ch1alphemmultnt.psh", MULTNT_VARIANT, true, true),
+        ] {
+            assert_eq!(character_variant(name), Some(variant), "{name}");
+            assert_eq!(character_emissive(name), emissive, "{name}");
+            assert_eq!(writes_decal_alpha(name), alpha, "{name}");
+        }
+        assert_eq!(character_variant("ch1multnt_vl.psh"), None);
+        assert_eq!(character_variant("eye0.psh"), None);
     }
 }
