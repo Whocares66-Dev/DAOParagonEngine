@@ -2,6 +2,7 @@
 //! conversation begun, a placeable used, a command a load put back resumed; and the creature's combat or exploring
 //! stance and its being drawn as active.
 
+use super::approach::Approach;
 use super::attack::{AttackState, Attacking, Body, TIMEOUT, approach_timeout, fighting};
 use super::install_data::InstallData;
 use super::interact;
@@ -748,12 +749,7 @@ pub(crate) fn carry_out(
             performer.attack = Some(AttackState {
                 command: command.id,
                 target,
-                started: now,
-                timeout: approach_timeout(&command),
-                goal: None,
-                search: None,
-                stall: Default::default(),
-                band: None,
+                approach: Approach::new(now, approach_timeout(&command)),
                 swing: None,
             });
             let mut attack = Attacking {

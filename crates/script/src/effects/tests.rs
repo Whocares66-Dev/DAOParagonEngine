@@ -932,7 +932,7 @@ fn effects_without_an_animation_priority_queue_nothing() {
     let o = world.get(target).unwrap();
     assert_eq!(o.current.as_ref().map(|c| c.kind), Some(crate::commands::WAIT));
     assert!(o.commands.is_empty());
-    // A placeable queues none (only a creature is taken to have the list at +0xE8) [I].
+    // A placeable queues none (only a creature is taken to have the list at +0xE8) inferred.
     let p = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
     world.get_mut(p).unwrap().script = "keeper".into();
     apply_with_data(&mut world, p, p, OVERWHELMING, DURATION_TEMPORARY, 2.0, Some(&rows));
@@ -1272,7 +1272,14 @@ fn death_kills_and_hands_the_death_on() {
     );
     // Made a death effect, and kept.
     assert_eq!((o.effects.len(), o.effects[0].duration_type), (1, DURATION_DEATH));
-    assert_eq!(world.dying, [(victim, killer, 1.0)]);
+    assert_eq!(
+        world.dying,
+        [crate::world::Dying {
+            creature: victim,
+            killer,
+            due: 1.0 + DEATH_DELAY
+        }]
+    );
     // An unsync death (int 1 is 0): Die, 0x005CA740's fallback with no table.
     assert_eq!(death_shown(&world, victim), Some((250, false)));
     // Left to the default: DEATH runs on the creature's script after DEATH_DELAY, the killer
@@ -1338,14 +1345,23 @@ fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
     f.deathblow_death(attacker, plain, 0);
     let o = world.get(target).unwrap();
     assert!(world.is_dead(target));
-    assert_eq!(o.effects.len(), 1);
+    // The second death effect is refused (0x007A1920, duration type 6 held already): kept in the list, marked invalid.
+    assert_eq!(o.effects.len(), 2);
+    assert!(!o.effects[0].invalid && o.effects[1].invalid);
     let e = &o.effects[0];
     assert_eq!(
         (e.kind, e.duration_type, e.creator, e.ints.clone(), e.animation),
         (TYPE_DEATH, DURATION_DEATH, attacker, vec![3, 1], 321)
     );
     assert_eq!(death_shown(&world, target), Some((321, true)));
-    assert_eq!(world.dying[0], (target, attacker, 5.0));
+    assert_eq!(
+        world.dying[0],
+        crate::world::Dying {
+            creature: target,
+            killer: attacker,
+            due: 5.0 + DEATH_DELAY
+        }
+    );
     let e = &world.get(plain).unwrap().effects[0];
     assert_eq!(
         (e.ints.clone(), e.animation, e.engine.ints.get(3)),
@@ -1397,7 +1413,7 @@ fn creatures_placed_dead_or_playing_dead() {
     }
     // Dead the ordinary way: its own death effect, so it dies as a death in play does.
     assert!(world.creature_dead(corpse) && !world.creature_dead(faker));
-    assert!(world.dying.iter().any(|d| d.0 == corpse));
+    assert!(world.dying.iter().any(|d| d.creature == corpse));
     let simulated = |w: &World| {
         w.get(faker)
             .unwrap()

@@ -1311,3 +1311,37 @@ fn floaty_requests_queue_for_the_layer() {
         ]
     );
 }
+
+/// SetTrainingMode (0x00692E90): dropped with `ShowTutorials` off or a completed session; a begun one pauses in explore;
+/// leaving it marks it completed.
+#[test]
+fn a_training_session_begins_pauses_and_is_completed_on_leaving() {
+    let set = |world: &mut World, mode| {
+        run(world, vec![int(mode), Op::Action { command: 842, args: 1 }, Op::Retn]);
+    };
+    let mut world = World::default();
+    world.interface.tutorials.show = false;
+    set(&mut world, 1);
+    assert_eq!(world.interface.training_mode, 0);
+    world.interface.tutorials.show = true;
+    set(&mut world, 33);
+    assert_eq!(world.interface.training_mode, 0);
+    assert!(!world.interface.paused);
+    set(&mut world, 3);
+    assert_eq!(world.interface.training_mode, 3);
+    assert!(world.interface.paused);
+    // Changing to another session marks the old one done.
+    set(&mut world, 1);
+    assert_eq!(
+        (world.interface.training_mode, world.interface.completed_training),
+        (1, 1 << 2)
+    );
+    set(&mut world, 0);
+    assert_eq!(
+        (world.interface.training_mode, world.interface.completed_training),
+        (0, 0b101)
+    );
+    // A completed session is dropped.
+    set(&mut world, 3);
+    assert_eq!(world.interface.training_mode, 0);
+}

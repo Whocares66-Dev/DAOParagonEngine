@@ -102,6 +102,9 @@ pub struct Interface {
     pub movies: Vec<String>,
     /// `SetTrainingMode`'s mode, 0 for off.
     pub training_mode: i32,
+    /// The options' `CompletedTraining` (ClientOptions +0x1C8): bit n - 1 set once session n has been begun and left. Kept in
+    /// the options, not the save; the host may load and keep it.
+    pub completed_training: u32,
     /// The plot `SetStoryPlot` named the story's, empty for none.
     pub story_plot: String,
     /// The highest level a creature reaches (`GetMaxLevel`). The exe reads it off the module
@@ -259,6 +262,7 @@ impl Default for Interface {
             previous_game_mode: GameMode::Invalid,
             movies: Vec::new(),
             training_mode: 0,
+            completed_training: 0,
             story_plot: String::new(),
             max_level: 25,
             party_picker: 0,

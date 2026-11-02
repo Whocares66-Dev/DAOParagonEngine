@@ -33,12 +33,12 @@ pub(crate) fn has_loot(world: &World, o: &crate::world::Object) -> bool {
 }
 
 /// SpawnBodyBag, as `CCCreature::ForScript_SpawnBodyBag` (`0x006A91E0`, read here): unless forced, only for a creature
-/// dead and with loot or a bag already, and with its +0xB60 zero (what sets that is not read; INFERRED zero here,
+/// dead and with loot or a bag already, and with its +0xB60 zero (what sets that is not read; inferred zero here,
 /// #169). Made ammunition is no loot (#320, `default_ammo`). The bag is the placeable `gen_ip_bodybag` at the
 /// creature's place and facing, active, made once and moved there again after; the creature keeps its body bag and the
 /// bag its creature (+0x664 on the placeable: kept as "body_bag_of"). Nothing moves into it here (the bag's slot 0x130
 /// only copies the creature's name, lib-agent-2's reading): the creature's droppable items, backpack then worn, and its
-/// money go into the bag when it is opened or the corpse decays (0x006B9620), which is not played yet. Nothing for a
+/// money go into the bag when it is opened or the corpse decays (0x006B9620; decay.rs). Nothing for a
 /// creature in no area. The bag is the script world's: drawing it is the host's.
 pub(super) fn spawn_body_bag(world: &mut World, creature: u32, force: bool) {
     let Some(o) = world.get(creature) else { return };

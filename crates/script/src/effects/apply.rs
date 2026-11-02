@@ -3,7 +3,7 @@
 
 use super::death::death_animation;
 use super::{
-    DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, LAST_NATIVE,
+    DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData,
     TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put, removable,
 };
 use crate::vm::events::EventData;
@@ -21,15 +21,19 @@ const DEPTH: u32 = 32;
 /// effect_modify_property_h's `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL`: the six attributes, 1 to 6.
 pub(super) const ALL_ATTRIBUTES: i32 = -1000;
 
-/// An effect list's index as the exe's `CDataArrays::Set*` takes it (effect_access.md): -1 empties
-/// the list and loses the write; any other negative index asks for a resize past memory (effect_access.md:92, 0x00C2A8D4
-/// the static dummy [C]; that it is a crash is [I]), and here changes nothing.
 /// The native visual effect's start (0x007A00A0, effect_access.md): its row (int 0) also in engine int 2, its holder (an
 /// area for one at a location) in object 0.
 fn start_visual(e: &mut EffectData, holder: u32) {
     let row = e.ints.first().copied().unwrap_or(0);
     put(&mut e.engine.ints, 2, 0, row);
     put(&mut e.objects, 0, OBJECT_INVALID, holder);
+}
+
+/// Whether the effects manager has handlers for a type (`InitHandlerTables` 0x007A1820: apply and remove entries for 1, 2 and
+/// 4 to 11; 0 and 3 have none, and a type above 11 is a script's). A type with a handler is applied by it (RaiseApplyEffect
+/// is that handler's own business) and removed by it alone; one without raises APPLY_EFFECT and REMOVE_EFFECT.
+pub(super) fn has_handler(kind: i32) -> bool {
+    matches!(kind, 1 | 2 | 4..=11)
 }
 
 impl Functions<'_> {
@@ -92,6 +96,21 @@ impl Functions<'_> {
         if self.world.get(target).is_none() {
             return;
         }
+        // AddEffect (0x007A1920, at 0x007A197B-0x007A19C0): an effect of duration type 6 is refused when the holder has one
+        // already (the matcher walk 0x00A64950 over duration type 6): it is marked invalid (0x00424030), not applied, and
+        // still put in the list (0x00A64900). Before the type-7 rewrite below: the type is the duration the caller gave.
+        if e.duration_type == DURATION_DEATH
+            && self
+                .world
+                .get(target)
+                .is_some_and(|o| o.effects.iter().any(|x| x.duration_type == DURATION_DEATH))
+        {
+            e.invalid = true;
+            if let Some(o) = self.world.get_mut(target) {
+                o.effects.push(e);
+            }
+            return;
+        }
         if e.kind == TYPE_DEATH {
             // The exe's native death handler (0x007A12E0) makes it a death effect first, then
             // raises its APPLY_EFFECT itself, so the scripts' Effects_HandleApplyEffectDeath runs.
@@ -112,7 +131,7 @@ impl Functions<'_> {
         if e.duration_type == DURATION_TEMPORARY {
             e.ends = Some(now + f64::from(e.duration));
         }
-        let scripted = !(1..=LAST_NATIVE).contains(&e.kind) || e.kind == TYPE_DEATH;
+        let scripted = !has_handler(e.kind) || e.kind == TYPE_DEATH;
         if scripted && self.sync_refused(target, &e) {
             return;
         }
@@ -127,7 +146,7 @@ impl Functions<'_> {
         }
         // The apply's last step for an effect still valid (0x007A0E30: +0x48 tested at 0x007A1260, the call at 0x007A129E), and
         // the death handler's (0x007A12E0, at 0x007A13EC): the holder's slot 0x1C, which may queue ExecuteEffect. It comes
-        // before the effect is listed (0x0079F180 at 0x007A12A2, taken to be the list's add [I]), so the top effect it compares
+        // before the effect is listed (0x0079F180 at 0x007A12A2, taken to be the list's add inferred), so the top effect it compares
         // with is another.
         self.execute_effect(target, &e);
         // EFFECT_TYPE_AOE's native handler (0x007A0230): its area of effect made, its id in the effect's object 0 (aoe.rs).
@@ -184,9 +203,17 @@ impl Functions<'_> {
                 x.invalid = true;
             }
         }
-        self.world.effect_events.removing.push((holder, id));
-        self.raise_effect_event(EVENT_REMOVE, holder, &e);
-        self.world.effect_events.removing.retain(|&r| r != (holder, id));
+        // RemoveEffect (0x007A08E0, at 0x007A0950-0x007A096C): a type with a handler in the manager's table (1, 2, 4 to 11) is
+        // removed by that handler alone and raises nothing (the stubs of 1 and 6 answer 1; 2, 4 and 8 stop the visual,
+        // 0x007A0150; 5 asks its area of effect to end, below; 9 to 11 recompute the movement rate or the alpha without
+        // the effect, 0x007A0690, 0x0079FA30, whose holder slots are the host's here). The death effect's handler
+        // (0x007A1410) raises REMOVE_EFFECT itself, first. Any other type, type 3 included, has the event raised
+        // (RaiseRemoveEffect 0x007A0840, at 0x007A0975).
+        if !has_handler(e.kind) || e.kind == TYPE_DEATH {
+            self.world.effect_events.removing.push((holder, id));
+            self.raise_effect_event(EVENT_REMOVE, holder, &e);
+            self.world.effect_events.removing.retain(|&r| r != (holder, id));
+        }
         if let Some(o) = self.world.get_mut(holder) {
             o.effects.retain(|x| x.id != id);
         }
@@ -194,8 +221,8 @@ impl Functions<'_> {
         // The death effect's remove handler (0x007A1410, table entry 7) walks the three matchers (duration type 5, type 4,
         // not invalid) with the apply 0x007A0E30 as callback: each innate visual effect applied again, its start
         // (0x007A00A0, since +0x74 is -1) making a new visual. The removal 0x007A0A90 marked the death effect invalid
-        // first (above), so the "dead" refusal 0x0079F4A0 does not hold. [I] "applied again" is `start_visual` and a new
-        // `applied_visuals` entry for the host; the handler's order against REMOVE_EFFECT is not read.
+        // first (above), so the "dead" refusal 0x0079F4A0 does not hold. The handler raises REMOVE_EFFECT first, then
+        // restarts the visuals. Inferred: "applied again" is `start_visual` and a new `applied_visuals` entry for the host.
         if e.kind == TYPE_DEATH {
             self.restart_innate_visuals(holder);
         }
@@ -304,7 +331,7 @@ impl Functions<'_> {
     /// RemoveItemVisualEffect (0x006747F0) by an effect's id (not a row: the ids
     /// GetItemVisualEffectsIDs gives), or RemoveAllItemVisualEffects (0x006748E0) with none: the
     /// item's visual effects of duration 1 to 3, each with its REMOVE_EFFECT; the walk starts from the item's one record
-    /// (+0x158), so an effect stored while unequipped goes too ([I]: effect_access.md, the filter walk not stepped
+    /// (+0x158), so an effect stored while unequipped goes too (inferred: effect_access.md, the filter walk not stepped
     /// through). Not an item: nothing.
     pub(crate) fn remove_item_visual_effects(&mut self, item: u32, id: Option<i32>) {
         if self.world.get(item).is_some_and(|o| o.item.is_some()) {

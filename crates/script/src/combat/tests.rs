@@ -169,11 +169,11 @@ fn abilities_available_counted_removed_and_conditioned() {
     assert_eq!(can(&mut w, 101, -1), [I(1)]);
     // The mode's modal ability on.
     assert_eq!(can(&mut w, 102, -1), [I(0)]);
-    w.get_mut(c).unwrap().creature.modal.insert(200);
+    w.get_mut(c).unwrap().creature.modal.push(200);
     assert_eq!(can(&mut w, 102, -1), [I(1)]);
     assert_eq!(call_abi(&mut w, 819, &[O(OBJECT_INVALID), I(103), I(-1)]), [I(0)]);
     // GetConditionedAbilities: the modes on whose asked conditions fail now; 200 has no row, so none.
-    w.get_mut(c).unwrap().creature.modal.insert(115);
+    w.get_mut(c).unwrap().creature.modal.push(115);
     let off = |w: &mut World, o, asked| call_abi(w, 816, &[O(o), I(asked)]);
     assert_eq!(
         off(&mut w, c, 0xC7),
@@ -186,7 +186,7 @@ fn abilities_available_counted_removed_and_conditioned() {
         "the ranged bit not asked"
     );
     assert_eq!(off(&mut w, OBJECT_INVALID, 0xC7), [Value::Array(INTS, vec![])]);
-    w.get_mut(c).unwrap().creature.modal.remove(&115);
+    w.get_mut(c).unwrap().creature.modal.retain(|&a| a != 115);
     // The combat-training rank: skills 100100 to 100103 give 1 to 4; a talent of depth d (a root 1) needs a rank of at least d.
     let mut w2 = World::default();
     let t = creature(&mut w2);
@@ -1091,7 +1091,7 @@ fn rank_strength_permanent_death_and_the_cast_record() {
     // SetAbilityResult: nothing with no command under way; else the record, which the impact
     // gives back in its int 1.
     call(&mut w, c, 715, &[O(c), I(3), I(1)]);
-    assert!(w.get(c).unwrap().creature.cast.is_none());
+    assert_eq!(w.get(c).unwrap().creature.cast, CastRecord::RESET);
     w.get_mut(c).unwrap().current = Some(crate::commands::CommandData {
         ints: vec![10500],
         ..Default::default()
@@ -1100,14 +1100,14 @@ fn rank_strength_permanent_death_and_the_cast_record() {
     let record = w.get(c).unwrap().creature.cast;
     assert_eq!(
         record,
-        Some(CastRecord {
+        CastRecord {
             ability: 10500,
             target: OBJECT_INVALID,
             resistance: 3,
             hits: 1,
             projectile_target: 1,
             ..CastRecord::RESET
-        })
+        }
     );
     crate::combat::ability::cast_impact(&mut w, c, 10500, c, OBJECT_INVALID, [0.0; 3], &[]);
     let (_, q) = w.next_due_to().unwrap();

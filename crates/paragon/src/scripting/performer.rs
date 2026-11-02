@@ -602,6 +602,31 @@ pub(super) fn deathblow(
         // The row: the script's type, else table 102's exact match (paragon_script::deathblow_row, lib-agent-2 cbt-db: the start handler
         // 0x00745E10), the gore option taken as on (the game's default; its byte, 0x00838210, is not identified). None: the attacker
         // plays animation 107 and the target dies the plain table-103 row 1 death.
+        // The start's first gate (0x00745EAF: ForScript_IsHumanoid 0x006A25A0 on the attacker, else the handler answers 0 and
+        // does nothing): the attacker's apr_base CombatModelTree has "combat_humanoid". It holds for every row, a script's
+        // included: the main-hand weapon class test (0x00745F29, PiercingType 1 or 2) is in the type-0 choice alone, so a
+        // row the script gives skips it (settled in the disassembly: the jump at 0x00745F00 passes over it).
+        // Inferred: that the command then ends FAILED (what the answer 0 does to a command is unread).
+        let attacker_look = creatures.iter().find(|c| c.0.0 == attacker).map(|c| c.7.appearance);
+        let humanoid = {
+            let row = world
+                .0
+                .get(attacker)
+                .map(|o| o.appearance)
+                .filter(|a| *a != 0)
+                .or(attacker_look)
+                .unwrap_or(0);
+            let mut functions = paragon_script::Functions::new(&mut world.0);
+            functions.data = Some(&data);
+            paragon_script::combat_humanoid_look(&functions, row)
+        };
+        if !humanoid {
+            world.0.complete(attacker, FAILED);
+            info!(
+                "{now:.2} s: object {attacker}'s deathblow on {target} is refused: the attacker is no combat humanoid"
+            );
+            continue;
+        }
         let row = {
             let mut rand = || {
                 creatures
@@ -621,6 +646,12 @@ pub(super) fn deathblow(
             info!("{now:.2} s: object {attacker}'s deathblow row {row} ({why})");
             row
         };
+        if row == paragon_script::DEATHBLOW_REFUSED {
+            // The weapon class test refused it (0x00745F3D): the handler answers 0 and has done nothing. Inferred: the
+            // command then ends FAILED.
+            world.0.complete(attacker, FAILED);
+            continue;
+        }
         if target_ok {
             // The kill, at the start (0x007461C3-0x00746234): the target's death effect, its APPLY_EFFECT run on its script.
             with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {

@@ -1,7 +1,7 @@
 //! Areas of effect (#322): `CCAreaOfEffectObject`, made by an EFFECT_TYPE_AOE's apply, its shape from `persistent.gda`,
 //! its scan listing the creatures inside (their +0xBA8) and sending ENTER and EXIT to its own script, its first
 //! heartbeat and its end. Read in the GOG exe with Ghidra's decompiler (DAOLib dev/script_commands/aoe.md has the
-//! layout and the first reading; the addresses below are GOG's). "[I]" marks what is inferred (#169); the eight #322
+//! layout and the first reading; the addresses below are GOG's). "inferred" marks what is inferred (#169); the eight #322
 //! left were read on 2026-10-30 (DAOParagonEngine #169) and are marked "read".
 
 use crate::effects::EffectData;
@@ -445,15 +445,7 @@ impl Functions<'_> {
     /// dev/script_commands/aoe.md): +0x49C set to -1 and its destroy asked (slot +0x198, 0x00696A60: `DestroyObject(0)`,
     /// nothing where one is pending), whose event then ends it ([`update_areas_of_effect`]).
     pub(crate) fn area_of_effect_effect_removed(&mut self, aoe: u32) {
-        let now = self.world.now;
-        if let Some(o) = self.world.get_mut(aoe)
-            && let Some(a) = o.aoe.as_mut()
-        {
-            a.effect = -1;
-            if o.destroy_at.is_none() {
-                o.destroy_at = Some(now);
-            }
-        }
+        area_of_effect_effect_ended(self.world, aoe);
     }
 
     /// Its removal from its area (slot 64, 0x007E5670, from `CCObject::EventHandler`'s destroy at 0x00698B41): the EXITs
@@ -507,6 +499,21 @@ impl Functions<'_> {
             self.destroy_area_of_effect(aoe);
         } else if let Some(o) = self.world.get_mut(aoe) {
             o.destroy_at = Some(f64::INFINITY);
+        }
+    }
+}
+
+/// [`Functions::area_of_effect_effect_removed`] on the world alone: the removal of EFFECT_TYPE_AOE's native handler
+/// (0x007A0520) raises no script event, so a holder destroyed (`World::destroy`: its effects ended with the script events off,
+/// 0x007A16F0) ends it the same way.
+pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
+    let now = world.now;
+    if let Some(o) = world.get_mut(aoe)
+        && let Some(a) = o.aoe.as_mut()
+    {
+        a.effect = -1;
+        if o.destroy_at.is_none() {
+            o.destroy_at = Some(now);
         }
     }
 }
@@ -997,6 +1004,23 @@ mod tests {
         assert!(w.get(aoe).is_none());
         assert!(w.get(c).unwrap().creature.regions.is_empty());
         assert!(frame(&mut w, 16).is_empty());
+    }
+
+    /// A holder destroyed ends its effects with the script events off (0x007A16F0): the area of effect its
+    /// EFFECT_TYPE_AOE effect made is asked to be destroyed (the remove handler 0x007A0520) and goes with its next update.
+    #[test]
+    fn a_destroyed_holder_ends_its_area_of_effect() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, [10.0, 10.0, 0.0]);
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        assert!(apply_on(&mut w, plate, plate, 10, 3, 0.0).is_empty());
+        let aoe = the_aoe(&w).expect("an area of effect made");
+        w.destroy(plate);
+        assert!(w.get(plate).is_none() && w.get(aoe).is_some());
+        assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().effect, -1);
+        frame(&mut w, 16);
+        assert!(w.get(aoe).is_none());
     }
 
     /// A sphere at a location (ApplyEffectAtLocation): its join sends ENTER to a creature already inside, not to one

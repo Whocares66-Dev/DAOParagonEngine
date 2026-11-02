@@ -13,7 +13,7 @@ impl Functions<'_> {
     /// when it has flown from its source to the target point, or to the homing target where it
     /// stands now (the exe homes: the destination is re-read each update, COMBAT.md:149-158, 0x007E7120;
     /// the port flies straight, the target's later moves not followed: the arrow sweep's and the visuals' to
-    /// bring in, not this port step's; the wide angle's arc is [I], objects.md:163). With no tables at hand it lands
+    /// bring in, not this port step's; the wide angle's arc is inferred, objects.md:163). With no tables at hand it lands
     /// at once. It is put in no area (objects.md, "A projectile is put in no area", read 2026-10-29 by lib-agent-2): the
     /// handler discards the area it looks up and the projectile manager's add (0x00679EA0) takes none; its flight's wall
     /// sweep (0x007E8C10) meets the current area's scene, the host's to draw and sweep.
@@ -86,7 +86,7 @@ pub struct Projectile {
 /// creator the projectile, object 0 the event target, ints 0 to 2 the attack record's result and
 /// damage effect and the projectile's +0x4B0, location 0 where it is and location 1 an
 /// orientation. A script projectile hits nothing and has no attack record, so object 0 stands
-/// alone and the ints are [0, -1, 0] (the record's born values, 0x00697254; [I] that FireProjectile's handler
+/// alone and the ints are [0, -1, 0] (the record's born values, 0x00697254; inferred that FireProjectile's handler
 /// leaves the record alone), int 2 being 0 for it, not nType; location 1's orientation
 /// (0x007E6D80) is not read: none. A result of 0 (COMBAT_RESULT_INVALID) sends it to no one else.
 /// Both are queued due now, as `AIMaster::AddEventDeltaTime(0, 0, ...)` queues them.
@@ -122,7 +122,7 @@ pub(crate) fn land_projectiles(world: &mut World) {
                     e.objects = vec![p.event_target];
                     // A script projectile writes none of the attack record, which is born {0, -1, -1}
                     // (0x00697254-0x00697264): int 0 its [0], int 1 its [8] (-1), int 2 the
-                    // projectile's +0x4B0, 0 (0x007E8838-0x007E886C). [I] that 0x00661C70 touches none.
+                    // projectile's +0x4B0, 0 (0x007E8838-0x007E886C). inferred that 0x00661C70 touches none.
                     e.ints = vec![0, -1, 0];
                     e.locations = vec![
                         crate::commands::Location {

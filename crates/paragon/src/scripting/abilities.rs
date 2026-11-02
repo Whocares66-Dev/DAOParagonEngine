@@ -17,17 +17,17 @@
 //! dev/ANIMATION.md:1132, dev/COMBAT.md:161 and dev/ABILITIES.md:91). An aimed ability (abi_base Flags
 //! & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw (`CastPhase::Aimed`).
 
+use super::approach::{Approach, Cx, Walk};
 use super::attack::{
-    AIM, AIM_LOOP, FIRE, IMPACT_AT, NO_SIGHT, NO_SPACE, TIMEOUT, WITHDRAW, aim_wait_failure, approach_timeout,
-    fighting, goal_moved, melee_place, ring_walls_refresh, shot_sight,
+    AIM, AIM_LOOP, FIRE, IMPACT_AT, NO_SPACE, WITHDRAW, aim_wait_failure, approach_timeout, melee_place,
+    ring_walls_refresh, shot_sight,
 };
 use super::install_data::InstallData;
 use super::performer::effects::ability_impacts_of;
 use super::performer::{
     BLEND, MOVE_BLEND, Performer, TABLE_ANIMATIONS, TABLE_APPEARANCE_ROWS, TRANSITION_BLEND, overlay_stance,
-    play_stance, runs,
+    play_stance,
 };
-use super::route::{PathAnswer, request_path};
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use bevy::prelude::*;
 use paragon_script::{ATTACK, CommandData, SUCCESSFUL, USE_ABILITY, World};
@@ -166,16 +166,8 @@ pub struct Casting {
     /// 0x007AA200, past its within-band return).
     stance: Option<bool>,
     walked_off: bool,
-    started: f32,
-    /// The approach's timeout, the command's float 5 ([`approach_timeout`]).
-    timeout: Option<f32>,
-    goal: Option<Vec2>,
-    /// A ranged approach's band, as an attack's (`AttackState::band`): the target's place stored at the first run and float 2.
-    band: Option<(Vec2, f32)>,
-    /// A path search still answering 4, as an attack's (`AttackState::search`): its goal and the calls it has had.
-    search: Option<(Vec2, usize)>,
-    /// How long the walker has stood in the approach (`paragon_script::Stall`).
-    stall: paragon_script::Stall,
+    /// The walk into range, the same as an attack's (approach.rs); its timeout is the command's float 5 ([`approach_timeout`]).
+    approach: Approach,
     phase: CastPhase,
 }
 
@@ -498,13 +490,13 @@ impl Abilities<'_> {
             }
         ));
         let checked = self.with(|f| {
-            let (mut row, item) = paragon_script::can_use_item(f, object, ability, &tag, given)?;
+            let (mut row, item) = paragon_script::check_use_why(f.world, f.data, object, ability, &tag, given)?;
             // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).
             row.projectile = paragon_script::ability_projectile(f, object, &row);
             // The engine's target test (0x00742E00), for every use (0x00744191-0x007441D4): a neutral target is no hostile
             // ability's, and no target only a ground ability's; the command ends at once with no mana spent.
             if !paragon_script::target_valid(f.world, object, target, row.target_type) {
-                return Err(-1);
+                return Err((-1, "the target is not valid for the ability's target type".to_owned()));
             }
             let reach = if target == object {
                 None
@@ -529,20 +521,12 @@ impl Abilities<'_> {
         });
         let (row, item, reach, loops, loop_anim, flight, stance) = match checked {
             Ok(c) => c,
-            Err(status) => {
+            Err((status, why)) => {
                 // A refusal queues no sub-action (`Commands::UseAbilityStart` 0x00743F50), and a command with none ends in
                 // success at the next step (`CCObject::StepCommands` 0x0073D320). Eluvian: Deadly Strike ordered at a neutral
                 // creature ended `success` one frame after it began.
                 self.world.0.complete(object, SUCCESSFUL);
                 // Why: the checks' own reason, else the target's validity for the ability's TargetType.
-                let why = self.with(|f| {
-                    paragon_script::check_use_why(f.world, f.data, object, ability, &tag, given)
-                        .err()
-                        .map_or_else(
-                            || "the target is not valid for the ability's target type".to_owned(),
-                            |e| e.1,
-                        )
-                });
                 self.say(format!(
                     "{now:.2} s: object {object} may not use ability {ability}: {status} ({why})"
                 ));
@@ -566,12 +550,7 @@ impl Abilities<'_> {
             flight,
             stance,
             walked_off: false,
-            started: now,
-            timeout: approach_timeout(command),
-            goal: None,
-            band: None,
-            search: None,
-            stall: Default::default(),
+            approach: Approach::new(now, approach_timeout(command)),
             phase: CastPhase::Approach,
         })
     }
@@ -839,15 +818,12 @@ impl Abilities<'_> {
                 || state.target == paragon_script::OBJECT_INVALID
                 || shot_sight(self.ground, &self.world.0, object, state.target, ends);
             let spaces = self.with(|f| paragon_script::ranged_spaces(f, object, state.target));
-            // The least distance of an ability's approach is 0, so float 2 starts as the range.
-            let (vec1, float2) = *state.band.get_or_insert((there.truncate(), reach));
-            let within = paragon_script::within_band(here.truncate().to_array(), vec1.to_array(), float2, 0.0);
-            let (arrived, new_float2, gave_up) = paragon_script::ranged_run(within, sees, float2, spaces);
-            state.band = Some((vec1, new_float2));
-            if gave_up {
-                self.end(object, &state, NO_SIGHT, body);
-                return (None, None);
-            }
+            // The least distance of an ability's approach is 0, so float 2 starts as the range. An approach that gives up for
+            // want of a sight is an arrival too (sub-action 15 with flags 7 into the move update; DAOLib dev/ABILITIES.md, "An
+            // ability's approach that gives up for want of a sight is an arrival too"), as an attack's is.
+            let arrived = state
+                .approach
+                .band_over(here.truncate(), there.truncate(), reach, sees, spaces);
             (arrived, there.truncate())
         } else {
             (true, there.truncate())
@@ -859,63 +835,33 @@ impl Abilities<'_> {
                     body.overlay_stance(&mut self.world.0, object, drawn, now);
                 }
             }
-            if state.timeout.is_some_and(|t| now - state.started > t) {
-                self.end(object, &state, TIMEOUT, body);
-                return (None, None);
-            }
-            let walked = body.walker.next >= body.walker.path.len();
-            let moved = goal_moved(state.goal, here.truncate(), goal, state.melee);
-            if state.search.is_some() || walked || moved {
-                // The ability's approach (sub-action 4, 15 or 14: 0x00743F50, DAOLib dev/ABILITIES.md) runs the move update
-                // 0x007A9130 as an attack's does: a search under way keeps its goal and has one call more each update,
-                // answering 4 (the walker standing, its standing not counted) until its answer is due ([`PathAnswer::call`]:
-                // a path's first leg, a door's leg), so a door opened meanwhile is open to it (#263).
-                let (goal, calls) = state.search.map_or((goal, 1), |(g, c)| (g, c + 1));
-                let answer = self.grid.map_or(PathAnswer::NoPath, |g| {
-                    request_path(&mut self.world.0, self.install, g, object, here.truncate(), goal)
-                });
-                if !answer.due(calls) {
-                    state.search = Some((goal, calls));
-                    body.walker.path.clear();
-                    body.walker.next = 0;
-                    return (Some(state), None);
+            // The ability's approach (sub-action 4, 15 or 14: 0x00743F50) runs the move update 0x007A9130 as an attack's does,
+            // with each approach's flag 1 set, so it runs on a long path (#277; approach.rs).
+            let cx = Cx {
+                object,
+                now,
+                ms: self.ms,
+                here: here.truncate(),
+                world: &mut self.world.0,
+                install: self.install,
+                grid: self.grid,
+                walker: &mut *body.walker,
+            };
+            match state.approach.walk(cx, goal, state.melee, true) {
+                Walk::Ended(status) => {
+                    self.end(object, &state, status, body);
+                    return (None, None);
                 }
-                state.search = None;
-                match answer {
-                    PathAnswer::Path { points: path, .. } if path.len() >= 2 => {
-                        // #277: each approach of an ability has flag 1 set (0x00743F50), so it runs on a long path; decided
-                        // where the walk starts, kept while walking (as the attack's approach, INFERRED there too).
-                        if walked {
-                            body.walker.running = runs(true, fighting(&self.world.0, object), &path);
-                        }
-                        let running = body.walker.running;
-                        if state.goal.is_none()
-                            && let Some((walk, rate)) = body.performer.as_ref().and_then(|p| p.cycle(running))
-                            && let (Some(player), Some(transitions)) =
-                                (body.player.as_deref_mut(), body.transitions.as_deref_mut())
-                        {
-                            transitions.play(player, walk, MOVE_BLEND).repeat().set_speed(rate);
-                        }
-                        state.goal = Some(goal);
-                        state.stall.restart(here.truncate().to_array());
-                        body.walker.path = path;
-                        body.walker.next = 1;
-                    }
-                    _ => {
-                        self.end(object, &state, self.world.0.no_path_status(object), body);
-                        return (None, None);
+                Walk::Going(Some(started)) => {
+                    if started.first
+                        && let Some((walk, rate)) = body.performer.as_ref().and_then(|p| p.cycle(started.running))
+                        && let (Some(player), Some(transitions)) =
+                            (body.player.as_deref_mut(), body.transitions.as_deref_mut())
+                    {
+                        transitions.play(player, walk, MOVE_BLEND).repeat().set_speed(rate);
                     }
                 }
-            }
-            // Standing too long fails the approach (0x007A9130): -4 as no path does.
-            if state.stall.stood(
-                here.truncate().to_array(),
-                self.ms,
-                fighting(&self.world.0, object),
-                paragon_script::ai_level(&self.world.0, object),
-            ) {
-                self.end(object, &state, -4, body);
-                return (None, None);
+                Walk::Going(None) => {}
             }
             return (Some(state), None);
         }
@@ -1695,12 +1641,7 @@ mod cast_end_tests {
             flight: None,
             stance: None,
             walked_off: false,
-            started: 0.0,
-            timeout: None,
-            goal: None,
-            band: None,
-            search: None,
-            stall: Default::default(),
+            approach: Approach::default(),
             // CastAnim 0: no clip, so the impact and the end of the sub-actions come at once (0x007A7440).
             phase: CastPhase::Cast {
                 impacts: Impacts::at([0.0]),

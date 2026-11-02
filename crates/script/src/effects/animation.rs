@@ -35,7 +35,7 @@ pub fn animation_priority(data: Option<&dyn crate::world::game::Data>, e: &Effec
 
 /// The creature's top effect as its `EffectList` keeps it (at creature +0x158, 0x004621C0): the effect of the highest
 /// animation priority above 0, the latest of equals (`EffectList::FindTopAnimationEffect` 0xA64640 scans from the back and
-/// keeps the first it met; a new effect takes the top at a priority no lower). Which effects that list holds is not read [I].
+/// keeps the first it met; a new effect takes the top at a priority no lower). Which effects that list holds is not read inferred.
 pub fn top_animation_effect<'a>(
     data: Option<&dyn crate::world::game::Data>,
     o: &'a crate::world::Object,
@@ -95,15 +95,6 @@ pub fn update_execute_effect(world: &mut World, data: Option<&dyn crate::world::
 }
 
 impl Functions<'_> {
-    /// What the apply (0x007A0E30, at 0x007A11DC..0x007A1225, after the APPLY_EFFECT script has run; DAOLib dev/COMBAT.md, "An
-    /// instant effect with an animation becomes temporary") does to an effect of a creature that shows an animation (its row's
-    /// priority above 0): an INSTANT one becomes TEMPORARY, its duration the animation's clip in the target's own tree (the
-    /// script's is ignored), and is dropped as invalid when the target already holds an effect of its type. Returns false for
-    /// the dropped. A TEMPORARY effect is lengthened by its clip too, unless the clip loops (the script's 0.5 s knockdown played
-    /// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the engine's test is 0x00695390 (the creature's animation set, 0x00A5E940, or else table 0's Type & 1,
-    /// ANIMATION.md:356 [C], its meaning a loop [I], :1449); the port reads only the Type bit 0:
-    /// anim_base's Type bit 0, so a stun's 'dazed' or a root adds nothing; DAOLib ANIMATION.md, #132). Where the host gives no
-    /// clip lengths the clip is 0.
     /// Whether an animation row loops (anim_base's or anim_combat's `Type`, bit 0), as ANIMATION.md has a loop.
     fn animation_loops(&self, row: i32) -> bool {
         const ANIM_BASE: i32 = 0;
@@ -120,7 +111,7 @@ impl Functions<'_> {
     /// ([`animation_priority`]) is above 0 queues ExecuteEffect (`CCObject::QueueExecuteEffect` 0x00695F20) where the creature
     /// has none current or queued (0x0073C650(0x20)), or where the effect is INSTANT (+0x28 == 1) and ranks with or above the
     /// creature's top effect (creature +0x158 through 0x004621C0, compared at 0x006977E9-0x006977FA). An object with no
-    /// effects list at +0xE8 queues nothing; that only a creature has one is taken [I]. QueueExecuteEffect fills the
+    /// effects list at +0xE8 queues nothing; that only a creature has one is taken inferred. QueueExecuteEffect fills the
     /// command's data only for an INSTANT effect (0x00695F71): int 1 its animation (0x00A53690), int 2 its priority, object 1
     /// its creator (+0x40). It queues by `QueueNewCommand(0x20, data, 1, 1, 0, -1, 1)` (0x0073D000): at the front, static,
     /// not the player's, by commands.gda's add behaviour (2), so `ClearAllCommands(1, 0)` first: the queued commands not
@@ -144,6 +135,15 @@ impl Functions<'_> {
         queue_execute_effect(self.world, self.data, target, e);
     }
 
+    /// What the apply (0x007A0E30, at 0x007A11DC..0x007A1225, after the APPLY_EFFECT script has run; DAOLib dev/COMBAT.md, "An
+    /// instant effect with an animation becomes temporary") does to an effect of a creature that shows an animation (its row's
+    /// priority above 0): an INSTANT one becomes TEMPORARY, its duration the animation's clip in the target's own tree (the
+    /// script's is ignored), and is dropped as invalid when the target already holds an effect of its type. Returns false for
+    /// the dropped. A TEMPORARY effect is lengthened by its clip too, unless the clip loops (the script's 0.5 s knockdown played
+    /// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the engine's test is 0x00695390 (the creature's animation set, 0x00A5E940, or else table 0's Type & 1,
+    /// ANIMATION.md:356 [C], its meaning a loop inferred, :1449); the port reads only the Type bit 0:
+    /// anim_base's Type bit 0, so a stun's 'dazed' or a root adds nothing; DAOLib ANIMATION.md, #132). Where the host gives no
+    /// clip lengths the clip is 0.
     pub(super) fn animate_effect(&mut self, target: u32, e: &mut EffectData) -> bool {
         let Some(o) = self.world.get(target) else { return true };
         if o.kind != ObjectType::Creature || e.animation <= 0 {

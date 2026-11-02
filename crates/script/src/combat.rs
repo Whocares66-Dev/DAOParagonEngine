@@ -1,8 +1,7 @@
 //! Script functions of a creature in a fight (dev/plan.md, workstream 3): its health, mana and
 //! stamina and its other properties, its threat table, what it perceives, its cooldowns and
-//! abilities, its tactics, its weapons and its body. Combat itself is not played yet: no attack is
-//! made, no ring of melee kept, no body bag dropped, and the functions that would read them answer
-//! as for a creature out of a fight.
+//! abilities, its tactics, its weapons and its body. The fight itself is played by the host (attack.rs, ability.rs,
+//! melee_ring.rs, aoe.rs, decay.rs and body_bag.rs are its rules); the functions here answer from that state.
 
 pub(crate) mod abilities;
 pub(crate) mod ability;
@@ -153,12 +152,13 @@ pub struct CreatureData {
     pub weapon_trail: bool,
     /// The milliseconds counted toward its next regeneration step (properties.rs).
     pub regenerate_ms: f32,
-    /// Its cast record, as `SetAbilityResult` last filled it.
-    pub cast: Option<CastRecord>,
+    /// Its cast record, as `SetAbilityResult` last filled it: the record exists from the creature's construction
+    /// (0x00696690), in its reset state until something fills it ([`CastRecord::RESET`]).
+    pub cast: CastRecord,
     /// Its modal (sustained) abilities switched on, as `Engine_SetModalAbilityGUI` set them
     /// (effect_upkeep_h's upkeep effect does on its apply and its removal); read by
-    /// `IsModalAbilityActive`.
-    pub modal: std::collections::HashSet<i32>,
+    /// `IsModalAbilityActive`. In the order they were switched on, which the modal checks walk (0x0071DEE0).
+    pub modal: Vec<i32>,
     /// The passives applied to its property modifiers, by ability, what each added
     /// (properties.rs, `sync_passives`).
     pub passives: BTreeMap<i32, Vec<(i32, f32)>>,
@@ -323,58 +323,106 @@ impl Functions<'_> {
     /// An object's property as the engine answers it (properties.rs); 0 for no object.
     pub(crate) fn property(&mut self, o: u32, p: i32, kind: i32) -> Option<f32> {
         let rows = self.property_rows();
+        if p >= crate::world::properties::PARTY_FIRST {
+            return self
+                .world
+                .get(o)
+                .map(|_| crate::world::properties::party_get(&rows, &self.world.party_properties, p, kind));
+        }
         self.world
             .get(o)
             .map(|o| crate::world::properties::get(&rows, o, p, kind))
     }
 
-    /// Sets an object's property as `SetCreatureProperty` does.
+    /// Sets an object's property as `SetCreatureProperty` does: its flag 1 (`PUSH 1` before `SetCurrent` 0x0071B320 at
+    /// 0x00669970 and `SetBase` 0x0071B230 at 0x0066994A), so a health that reaches 0 kills.
     pub(crate) fn set_property(&mut self, o: u32, p: i32, kind: i32, value: f32) {
         let rows = self.property_rows();
+        if p >= crate::world::properties::PARTY_FIRST {
+            if self.world.get(o).is_some() {
+                crate::world::properties::party_set(&mut self.world.party_properties, p, kind, value);
+            }
+            return;
+        }
         let was_dead = self.world.creature_dead(o);
         if let Some(x) = self.world.get_mut(o) {
             crate::world::properties::set(&rows, x, p, kind, value);
         }
-        self.revived(o, was_dead);
-        self.party_health_edge(o, was_dead);
+        self.health_changed(o, was_dead, true);
     }
 
-    /// Adds to an object's property as `UpdateCreatureProperty` does.
+    /// Adds to an object's property as the engine's own callers do (the passives', the effects', the equipment's): the health
+    /// handler's flag 0 (`apply_passive` cites it).
     pub(crate) fn update_property(&mut self, o: u32, p: i32, kind: i32, delta: f32) {
+        self.update_property_flagged(o, p, kind, delta, false);
+    }
+
+    /// `UpdateCreatureProperty` (0x006699C0): the same with the flag 1 (`PUSH 1` before `UpdateCurrent` 0x0071B370 at
+    /// 0x00669A63 and `AddModifier` 0x0071B2D0 at 0x00669A95).
+    pub(crate) fn update_property_flagged(&mut self, o: u32, p: i32, kind: i32, delta: f32, flag: bool) {
         let rows = self.property_rows();
+        if p >= crate::world::properties::PARTY_FIRST {
+            // A simple property takes no update of a base or total, as the creature's own (properties::update).
+            return;
+        }
         let was_dead = self.world.creature_dead(o);
         if let Some(x) = self.world.get_mut(o) {
             crate::world::properties::update(&rows, x, p, kind, delta);
         }
-        self.revived(o, was_dead);
-        self.party_health_edge(o, was_dead);
+        self.health_changed(o, was_dead, flag);
     }
 
-    /// The health-change handler's (`0x006BC4B0`) recompute of the party's tracking after a death (0x006BC533) and a
-    /// revive (0x006BC5C5), only for a creature whose `IsInParty` byte (+0x504) is set (DAOLib dev/PARTY.md, 4d425e0;
-    /// COMBAT.md, "When 0x00631F30 runs"): [`crate::party::in_party`].
-    pub(crate) fn party_health_edge(&mut self, o: u32, was_dead: bool) {
-        if was_dead != self.world.creature_dead(o) && crate::party::in_party(self.world, o) {
+    /// `CCCreature::OnHealthChanged` (0x006BC4B0), run by every write of a health's current (`NotifyPropertyChanged`
+    /// 0x00719A00, from `SetCurrent` at 0x00719A25): `flag` is the writer's.
+    /// - Old health above 0 and new at or below (0x006BC4EC): with the flag and not immortal, `ApplyDeathEffect`
+    ///   (slot 0x50, 0x007A1A40: a death effect of duration type 6, the creature its own creator, int 0 = 1);
+    ///   `ClearPerceptionList` (0x006B8D20); the party's tracking again for a member (0x006BC533); slot 0x1B8(0) and, unless a
+    ///   SimulateDeath effect is held, slot 0x78 (the death shown: the host's).
+    /// - Old at or below 0 and new above (0x006BC586): the work of 0x0073C930 (unread); with the flag the death effects
+    ///   removed (slot 0x54: each effect of duration type 6, with its REMOVE_EFFECT); the dead timer (+0xC88) back to 0
+    ///   (decay.rs); the party's tracking for a member (0x006BC5C5); `CREATURE_SPAWN_DEAD` 1 made 0 (0x006BC603-0x006BC631);
+    ///   and, unless a SimulateDeath effect is held, slot 0x7C (0x006B3690: the host's, from state).
+    ///
+    /// Inferred: the flag of `SetMaxHealth`'s write (taken as 1); the rest of 0x0073C930, 0x006B2F70 and 0x0069B830, unread.
+    pub(crate) fn health_changed(&mut self, o: u32, was_dead: bool, flag: bool) {
+        let dead = self.world.creature_dead(o);
+        if dead == was_dead {
+            return;
+        }
+        let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
+        if dead {
+            if creature && flag && crate::world::creature::is_immortal(self.world, o) == 0 {
+                self.apply_death_effect(o);
+            }
+            self.clear_perception_list(o);
+        } else {
+            if flag {
+                self.remove_death_effects(o);
+            }
+            if let Some(x) = self.world.get_mut(o)
+                && x.locals.ints.get(crate::effects::death::SPAWN_DEAD) == Some(&1)
+            {
+                x.locals.ints.insert(crate::effects::death::SPAWN_DEAD.to_owned(), 0);
+            }
+        }
+        if creature && crate::party::in_party(self.world, o) {
             self.refresh_survival();
         }
     }
 
-    /// A creature whose health went from 0 or less to above 0 has its death effects taken off: the
-    /// health-change handler's revive branch (0x006BC4B0, old <= 0 and new > 0) calls the effects
-    /// holder's slot 0x54 (SEffectsHolder::vfunction22), which removes every effect of duration
-    /// type DEATH (matcher 0x00695400, 6), each with its REMOVE_EFFECT (read in Ghidra, 2026-10-19).
-    /// Without it a resurrected creature stayed `IsDying` and its COMMAND_COMPLETE was discarded.
-    /// The same branch (0x006BC603-0x006BC631) makes a creature that started dead
-    /// (CREATURE_SPAWN_DEAD 1) so no longer (lib-agent-2-spawndead.md, DAOLib dev/COMBAT.md).
-    fn revived(&mut self, o: u32, was_dead: bool) {
-        if !was_dead || self.world.creature_dead(o) {
-            return;
+    /// `ClearPerceptionList` (0x006B8D20): the perception list (+0xC18) and the pending list (+0xC28) emptied.
+    pub(crate) fn clear_perception_list(&mut self, o: u32) {
+        if let Some(c) = self.creature_data_mut(o) {
+            c.perceived.clear();
+            c.announced.clear();
+            c.pending.clear();
         }
-        if let Some(x) = self.world.get_mut(o)
-            && x.locals.ints.get(crate::effects::death::SPAWN_DEAD) == Some(&1)
-        {
-            x.locals.ints.insert(crate::effects::death::SPAWN_DEAD.to_owned(), 0);
-        }
+    }
+
+    /// The effects holder's slot 0x54 (SEffectsHolder::vfunction22): every effect of duration type DEATH (matcher 0x00695400,
+    /// 6) removed, each with its REMOVE_EFFECT (read in Ghidra, 2026-10-19). Without it a resurrected creature stayed `IsDying`
+    /// and its COMMAND_COMPLETE was discarded.
+    fn remove_death_effects(&mut self, o: u32) {
         let ids: Vec<i32> = self
             .world
             .get(o)

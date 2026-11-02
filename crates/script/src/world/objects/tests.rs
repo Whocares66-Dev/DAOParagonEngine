@@ -75,8 +75,13 @@ fn deactivating_ends_a_death_under_way() {
     let area = area_with(&mut world);
     let ghost = world.add(ObjectType::Creature, "ghost", "g", area, [0.0; 3]);
     let other = world.add(ObjectType::Creature, "other", "o", area, [0.0; 3]);
-    world.dying.push((ghost, other, 0.0));
-    world.dying.push((other, ghost, 0.0));
+    let dying = |creature, killer| crate::world::Dying {
+        creature,
+        killer,
+        due: 0.0,
+    };
+    world.dying.push(dying(ghost, other));
+    world.dying.push(dying(other, ghost));
     let ops = vec![
         int(0),
         int(0),
@@ -87,7 +92,7 @@ fn deactivating_ends_a_death_under_way() {
     ];
     run(&mut world, ghost, ops);
     assert!(!world.get(ghost).unwrap().active);
-    assert_eq!(world.dying, [(other, ghost, 0.0)]);
+    assert_eq!(world.dying, [dying(other, ghost)]);
     // In the active party: the death goes on.
     world.get_mut(other).unwrap().state.insert("follower_state", 1);
     let ops = vec![
@@ -99,7 +104,7 @@ fn deactivating_ends_a_death_under_way() {
         Op::Retn,
     ];
     run(&mut world, other, ops);
-    assert_eq!(world.dying, [(other, ghost, 0.0)]);
+    assert_eq!(world.dying, [dying(other, ghost)]);
     // And it stays active with its commands (0x006B5D90 only clears +0x421).
     let o = world.get(other).unwrap();
     assert!(o.active && !o.deactivating);

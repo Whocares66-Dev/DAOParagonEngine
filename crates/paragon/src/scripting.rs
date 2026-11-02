@@ -10,6 +10,7 @@
 
 pub(crate) mod abilities;
 pub(crate) mod ambient;
+pub(crate) mod approach;
 pub(crate) mod attack;
 pub(crate) mod chargen;
 pub(crate) mod commands;
@@ -513,14 +514,14 @@ pub(crate) fn run_scripts(
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
     // The deaths it finishes are DEATH (4) delivered by the host, not through the queue: traced as the queued ones are.
-    let dying: Vec<u32> = functions.world.dying.iter().map(|d| d.0).collect();
+    let dying: Vec<u32> = functions.world.dying.iter().map(|d| d.creature).collect();
     paragon_script::expire_effects(&mut functions);
     // The areas of effect's update: their first heartbeat and their end (paragon_script's aoe.rs; the creatures' own
     // crossings are interact.rs's).
     paragon_script::update_areas_of_effect(&mut functions, (time.delta_secs() * 1000.0) as u32);
     let finished: Vec<u32> = dying
         .into_iter()
-        .filter(|d| !functions.world.dying.iter().any(|x| x.0 == *d))
+        .filter(|d| !functions.world.dying.iter().any(|x| x.creature == *d))
         .collect();
     // Health and mana or stamina regenerating, as the engine's creature update does.
     paragon_script::regenerate(&mut functions, time.delta_secs());

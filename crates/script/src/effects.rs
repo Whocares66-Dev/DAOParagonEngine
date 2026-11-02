@@ -3,12 +3,13 @@
 //! and its setters and kept on the object it is applied to.
 //!
 //! Applying and removing, as the exe does it (DAOLib's dev/COMBAT.md, "Effects"): an effect of the
-//! engine's own types (1 to 11) is handled natively and raises no event; any other type raises
+//! engine's own types with a handler in the manager's table (1, 2 and 4 to 11; `apply::has_handler`) is handled natively and
+//! raises no event (the death effect, 7, raises its own); any other type, 3 included, raises
 //! `EVENT_TYPE_APPLY_EFFECT` (33) at once on the target's own event script, the effect as the
 //! event's effect 0 (`GetCurrentEffect`), and is kept on the target's list after it unless the
 //! script said it does not hold (`SetIsCurrentEffectValid(FALSE)`): during the event the effect is
-//! not yet in `GetEffects`. Removing one (`RemoveEffect` and kin, or its time running out) raises
-//! `EVENT_TYPE_REMOVE_EFFECT` (34) at once the same way, then takes it out. An instant effect runs
+//! not yet in `GetEffects`. Removing one of those (`RemoveEffect` and kin, or its time running out) raises
+//! `EVENT_TYPE_REMOVE_EFFECT` (34) at once the same way, then takes it out; a native type's removal raises none. An instant effect runs
 //! its APPLY and is never kept; a temporary one ends at its duration, when the host calls
 //! [`expire_effects`].
 
@@ -41,8 +42,7 @@ const LAST_NATIVE: i32 = 11;
 /// effects.gda's number among the m2da tables.
 const TABLE_EFFECTS: i32 = 136;
 
-/// apr_base, the appearances.
-const TABLE_APPEARANCE: i32 = 2;
+use crate::tables::TABLE_APPEARANCE;
 
 /// script.ldf's `EFFECT_FLAG_*`: what an effect disables in its holder (`GetEffectsFlags`; effects.gda's `Flags`).
 pub const FLAG_DISABLE_TALENTS: i32 = 8;
@@ -167,7 +167,7 @@ impl EffectData {
     /// CONE_OF_COLD_FROZEN_VFX); type 4's start writes its row there itself (0x007A00A0); and by type 7's, the death
     /// (0x007A12E0 calls RaiseApplyEffect 0x0079FE90 at 0x007A1371 for any non-null effect, and 0x0079FE90 always ends in
     /// 0x0079FC10 at 0x007A0078; its only callers are 0x007A110F, no handler, and 0x007A1371; lib-agent-2), though a death
-    /// draws nothing unless a script set its engine int 2 [I], as EffectDeath() and a deathblow's death set only script
+    /// draws nothing unless a script set its engine int 2 inferred, as EffectDeath() and a deathblow's death set only script
     /// ints. Types 2, 6, 9, 10 and 11 never reach it (so a movement rate's, type 9, spell_cone's SLOW_VFX, shows nothing); type 1's handler is not
     /// read and shows none here. 0x007C4A60's refusal (an INSTANT effect on a
     /// target whose slot 0x64 answers above 2) is not modelled, as for type 4.
@@ -276,14 +276,17 @@ pub fn expire_effects(functions: &mut Functions<'_>) {
         .world
         .dying
         .iter()
-        .filter(|d| now - d.2 >= DEATH_DELAY)
-        .map(|d| d.0)
+        .filter(|d| now >= d.due)
+        .map(|d| d.creature)
         .collect();
     for creature in finished {
         finish_death(functions, creature);
     }
 }
 
+/// An effect list's index as the exe's `CDataArrays::Set*` takes it (effect_access.md): -1 empties the list and loses the
+/// write; any other negative index asks for a resize past memory (effect_access.md:92, 0x00C2A8D4 the static dummy [C]; that
+/// it is a crash is inferred), and here changes nothing.
 fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
     if list.len() <= index {
         list.resize(index + 1, zero);

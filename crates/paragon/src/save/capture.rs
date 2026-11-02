@@ -260,8 +260,8 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
     let (commands, current_command) = crate::save::savecommand::commands_of(world, id);
     let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
     abilities.sort_unstable();
-    let mut modal: Vec<i32> = o.creature.modal.iter().copied().collect();
-    modal.sort_unstable();
+    // In the order switched on, as the exe keeps and saves them.
+    let modal: Vec<i32> = o.creature.modal.clone();
     Some(SavedCreature {
         plot_giver: state("plot_giver").unwrap_or(0) != 0,
         id,

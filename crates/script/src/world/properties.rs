@@ -23,6 +23,15 @@ pub(crate) const MODIFIER: i32 = 4;
 /// properties.gda's number among the m2da tables.
 const TABLE: i32 = 98;
 
+/// HeroicStats (table 269), whose rows are the creature's own statistics, ids 1000 and up, and HeroicPartyStats (table 270), the
+/// party-wide ones, ids 2000 and up (`CreatureProperties::LoadHeroicDefinitions` 0x007966D0, 0x00796817-0x00796844).
+const TABLE_HEROIC: i32 = 269;
+const TABLE_HEROIC_PARTY: i32 = 270;
+const HEROIC_FIRST: i32 = 1000;
+/// An id of this or more goes to the one party-wide set, at index id - 2000 (`s_partyProperties` 0x00C3896C, in GetTotal,
+/// GetBase, GetCurrent, GetModifier and the setters: 0x00643746-0x0064377D).
+pub(crate) const PARTY_FIRST: i32 = 2000;
+
 /// The milliseconds between two regeneration steps, out of combat and in it (`UpdateRegeneration`,
 /// 0x0071B0E0).
 const REGENERATE_EVERY: f32 = 3000.0;
@@ -140,6 +149,26 @@ pub(crate) fn get(rows: &Rows, o: &Object, property: i32, kind: i32) -> f32 {
         }
         CURRENT => -1.0,
         _ => (base + modifier + engine_share(rows, o, r.link)).clamp(r.min, r.max),
+    }
+}
+
+/// A party-wide property (`s_partyProperties`: one set for the whole party, not per creature) as `GetCreatureProperty` answers
+/// it. Its rows are table 270's, all SIMPLE, so the total is the base within Min and Max; a base never set holds the default.
+pub(crate) fn party_get(rows: &Rows, shared: &HashMap<(i32, i32), f32>, property: i32, kind: i32) -> f32 {
+    let r = row(rows, property);
+    let base = shared.get(&(property, BASE)).copied().unwrap_or_else(|| default(&r));
+    match kind {
+        BASE => base,
+        MODIFIER => 0.0,
+        CURRENT => -1.0,
+        _ => base.clamp(r.min, r.max),
+    }
+}
+
+/// `SetCreatureProperty` on a party-wide property: TOTAL and BASE set the base; a simple property keeps no modifier or current.
+pub(crate) fn party_set(shared: &mut HashMap<(i32, i32), f32>, property: i32, kind: i32, value: f32) {
+    if matches!(kind, TOTAL | BASE) {
+        shared.insert((property, BASE), value);
     }
 }
 
@@ -291,6 +320,25 @@ impl Functions<'_> {
                     regen_combat: int("CombatEffect"),
                 },
             );
+        }
+        // The heroic definitions' rows (ids 1000 and 2000 up, by row of their tables): all SIMPLE, no engine link.
+        for (table, first) in [(TABLE_HEROIC, HEROIC_FIRST), (TABLE_HEROIC_PARTY, PARTY_FIRST)] {
+            for i in 0..256 {
+                if data.m2da_string(table, "Type", i, "").is_none() {
+                    break;
+                }
+                rows.insert(
+                    first + i,
+                    Row {
+                        kind: Kind::Simple,
+                        min: data.m2da_float(table, "Min", i, "").unwrap_or(f32::MIN),
+                        max: data.m2da_float(table, "Max", i, "").unwrap_or(f32::MAX),
+                        link: 0,
+                        regen: 0,
+                        regen_combat: 0,
+                    },
+                );
+            }
         }
         let rows = Arc::new(rows);
         self.world.property_rows = Some(rows.clone());
@@ -478,11 +526,10 @@ pub fn restore_passives(f: &mut Functions<'_>, creature: u32) {
 /// The weapon condition of no hands that count (`0x0071A0C0`'s 0xFF).
 const NO_CONDITION: i32 = 0xFF;
 
-/// script.ldf's `PROPERTY_DEPLETABLE_HEALTH`.
-const HEALTH: i32 = 7;
+use crate::combat::HEALTH;
+use crate::tables::TABLE_ABILITIES;
 
-/// abi_base's and passive_abilities' numbers among the m2da tables.
-const TABLE_ABILITIES: i32 = 1;
+/// passive_abilities' number among the m2da tables.
 const TABLE_PASSIVES: i32 = 117;
 
 /// The engine's regeneration (`CCCreatureStats::UpdateRegeneration`, `RegenerateAll`): each
@@ -1112,5 +1159,33 @@ mod tests {
         // Under 1 truncates to 0: dead.
         set(&rows, w.get_mut(c).unwrap(), 7, CURRENT, 0.4);
         assert!(w.is_dead(c));
+    }
+
+    /// An id of 2000 or more is the party's one set (0x00643746-0x0064377D), the same whichever creature asks.
+    #[test]
+    fn party_wide_properties_are_one_shared_set() {
+        let mut rows = rows();
+        rows.insert(
+            2001,
+            Row {
+                kind: Kind::Simple,
+                min: 0.0,
+                max: 99999.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        let (a, b) = (creature(&mut w), creature(&mut w));
+        w.property_rows = Some(Arc::new(rows));
+        let mut f = Functions::new(&mut w);
+        f.set_property(a, 2001, TOTAL, 7.0);
+        assert_eq!(f.property(b, 2001, TOTAL), Some(7.0));
+        f.set_property(b, 2001, BASE, 100000.0);
+        assert_eq!(f.property(a, 2001, BASE), Some(100000.0));
+        assert_eq!(f.property(a, 2001, TOTAL), Some(99999.0));
+        // No object, no answer.
+        assert_eq!(f.property(crate::vm::value::OBJECT_INVALID, 2001, TOTAL), None);
     }
 }

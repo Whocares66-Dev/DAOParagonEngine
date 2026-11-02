@@ -279,7 +279,7 @@ impl Functions<'_> {
         match int(141, "UseType", command) {
             0 => true,
             4 if int(141, "UseItem", command) != 0 => {
-                // 0x007AF6C0: the party inventory's items (party +0x20C; [I] that it walks the backpack without the
+                // 0x007AF6C0: the party inventory's items (party +0x20C; inferred that it walks the backpack without the
                 // equipped items, Party.md) whose ability (item +0x660) shows in tactics and has the target type's
                 // bit (0x007AC000: Self 1, Enemy 4, any other 2) in its TargetType.
                 let bit = match target {

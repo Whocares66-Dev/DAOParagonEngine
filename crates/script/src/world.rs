@@ -276,6 +276,16 @@ pub struct ConversationGlobals {
     pub ambient: bool,
 }
 
+/// A creature a death effect took, whose death is not finished yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dying {
+    pub creature: u32,
+    /// The death effect's creator, the killer EVENT_TYPE_DEATH carries.
+    pub killer: u32,
+    /// When the death is finished (the world's time).
+    pub due: f64,
+}
+
 #[derive(Debug)]
 pub struct World {
     objects: HashMap<u32, Object>,
@@ -392,10 +402,11 @@ pub struct World {
     pub(crate) effect_events: crate::effects::Running,
     /// properties.gda's rows, read once (properties.rs).
     pub(crate) property_rows: Option<std::sync::Arc<crate::world::properties::Rows>>,
-    /// Creatures a death effect took, for the host to play their death (effects.rs): the
-    /// creature, its killer and when. `expire_effects` finishes each `effects::DEATH_DELAY` after
-    /// that; a host playing the death animation moves the time with `play_death`.
-    pub dying: Vec<(u32, u32, f64)>,
+    /// The party-wide properties (ids 2000 and up, `s_partyProperties`): one shared set, by (property, value kind).
+    pub(crate) party_properties: HashMap<(i32, i32), f32>,
+    /// Creatures a death effect took, for the host to play their death (effects.rs). `expire_effects` finishes each
+    /// `effects::DEATH_DELAY` after it was taken; a host playing the death animation moves the time with `play_death`.
+    pub dying: Vec<Dying>,
     /// The corpses' decay globals and the corpses waiting to fade (decay.rs).
     pub decay: crate::combat::decay::Decays,
     /// Objects whose update the engine skips while a conversation plays: its owner and the
@@ -504,6 +515,7 @@ impl Default for World {
             survival_tables: None,
             effect_events: Default::default(),
             property_rows: None,
+            party_properties: HashMap::new(),
             dying: Vec::new(),
             decay: crate::combat::decay::Decays::default(),
             frozen: Default::default(),
@@ -1430,6 +1442,21 @@ impl World {
             .is_some_and(|o| o.kind == ObjectType::Creature && !o.creature.regions.is_empty())
         {
             crate::combat::aoe::enter_regions(self, id, Vec::new());
+        }
+        // An object's destructor ends all its effects with the script events off (the effects holder's 0x007A16F0, called
+        // from the object destructors at 0x0069A297 and 0x0068AADF: each valid effect through EndEffect 0x007A0A90): no
+        // REMOVE_EFFECT is raised, but a native type's remove handler runs. The area of effect an EFFECT_TYPE_AOE effect
+        // made (0x007A0520) is asked to be destroyed. The other native handlers (visuals, movement rate, alpha) leave
+        // nothing in this world once their holder is gone.
+        let areas: Vec<u32> = self.objects.get(&id).map_or_else(Vec::new, |o| {
+            o.effects
+                .iter()
+                .filter(|e| e.kind == crate::effects::TYPE_AOE && !e.invalid)
+                .filter_map(|e| e.objects.first().copied())
+                .collect()
+        });
+        for aoe in areas {
+            crate::combat::aoe::area_of_effect_effect_ended(self, aoe);
         }
         let o = self.objects.remove(&id)?;
         self.destroyed.push(id);

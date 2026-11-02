@@ -67,6 +67,9 @@ const GUIS: &[(u16, u8, &str)] = &[
     (790, 0, "tournament scoreboard"),   // ShowTournamentScoreboardGUI
 ];
 
+/// script.ldf's `EVENT_TYPE_TRAINING_BEGIN`.
+const TRAINING_BEGIN: i32 = 1059;
+
 impl Functions<'_> {
     /// The objects of a kind and a tag in the controlled creature's area, as the exe walks that
     /// area's object list for ActivateSoundByTag and SetMusicVolumeStateByTag (sounds.md); the
@@ -85,6 +88,58 @@ impl Functions<'_> {
                     .is_some_and(|o| o.kind == kind && o.area == area && o.tag == tag)
             })
             .collect()
+    }
+
+    /// SetTrainingMode (`ForScript_SetTrainingMode` 0x00692E90 on the module's tutorial control; DAOLib dev/CAMERA.md and
+    /// dev/script_commands/inventory.md, read again here for the details):
+    /// - a session is dropped (0) when `ShowTutorials` is off, above 32, or its bit is set in `CompletedTraining`
+    ///   (0x00692EBF..0x00692EF8);
+    /// - a change from the session under way marks that one completed (its bit, 0x00692F30..0x00692F4F; the options are then
+    ///   saved, the host's) and resets the step and expected event (no reader here yet: BeginTrainingStep keeps none);
+    /// - a session begun pauses in explore or combat (game mode 0 or 1: `SetPaused(1, 0)`, 0x00692F7B..0x00692F9B), is
+    ///   kept, and raises EVENT_TYPE_TRAINING_BEGIN (0x423, 1059) with the session as int 0, delivered at once to the
+    ///   controlled creature (0x00692FD6..0x0069304D: GetControlledCreature then DeliverEventScript; none, nothing), the
+    ///   script engineevents.gda names (genev_tutorial);
+    /// - 0 ends the session: kept 0, the GUI highlights cleared (0x0060EAE0) and the tutorial's input mode popped, the host's.
+    ///
+    /// Inferred: that the mode pushed for the tutorial (INPUT.md, TrainingTutorialMode) is the host's input, not here.
+    pub(crate) fn set_training_mode(&mut self, requested: i32) -> Result<(), String> {
+        let ui = &mut self.world.interface;
+        let mut mode = requested;
+        if mode != 0 {
+            let bit = if ui.tutorials.show && mode <= 32 {
+                ((mode - 1) & 31) as u32
+            } else {
+                mode = 0;
+                31
+            };
+            // With the option off the bit tested is 31 (a shift by -1): a set one only drops a session already 0.
+            if ui.completed_training & (1u32 << bit) != 0 {
+                mode = 0;
+            }
+        }
+        if mode == ui.training_mode {
+            return Ok(());
+        }
+        let old = ui.training_mode;
+        if old != 0 {
+            ui.completed_training |= 1u32 << (old - 1);
+        }
+        if mode == 0 {
+            ui.training_mode = 0;
+            return Ok(());
+        }
+        if ui.game_mode.is_explore_or_combat() {
+            ui.paused = true;
+        }
+        ui.training_mode = mode;
+        let controlled = crate::party::controlled(self.world);
+        if self.world.get(controlled).is_some() {
+            let mut event = crate::vm::events::EventData::new(TRAINING_BEGIN);
+            event.ints = vec![mode];
+            self.run_on_object(controlled, event)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn interface_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
@@ -432,7 +487,7 @@ impl Functions<'_> {
             // ShowPartyPickerGUI (0x006635E0, DAOLib dev/script_commands/inventory.md "Which modes take it", corrected
             // 2026-10-23): ShowPartyPickerMessage always goes to the mode at index 0 (explore), whatever the mode, whose
             // handler (0x007183A0) only asks SetGameMode(12, 0, 0), with no test of the mode: taken at once from explore,
-            // combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end [I].
+            // combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end inferred.
             // Asked for here; the host's party picker (GameModePartyPicker) opens it when it may, keeping the request.
             self.world.interface.party_picker_asked = true;
             self.log.push("gui: party picker".into());
@@ -579,7 +634,10 @@ impl Functions<'_> {
                 m.pop_string()?;
                 m.push(Value::String(Arc::from("")));
             }
-            842 => ui.training_mode = m.pop_int()?,
+            842 => {
+                let mode = m.pop_int()?;
+                self.set_training_mode(mode)?;
+            }
             760 => {
                 let o = m.pop_object()?;
                 if m.pop_int()? != 0 {

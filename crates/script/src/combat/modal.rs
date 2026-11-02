@@ -28,8 +28,9 @@
 //!   - `CCCreature::SetAppearance` (0x006C1591): a changed appearance (another row or gender) unless its skip flag
 //!     ([esp+0x38], 0 from SetAppearanceType) is set, `(0, 0, 1)`.
 //!   - The combat sub-actions at 0x007A8E06, 0x007A9B96, 0x007AA4AB and 0x007AA786, `(1, 0, 0)`, after `0x007A4F90`:
-//!     starting to move or attack switches off every AutoCancel mode (9611394); not ported here (0x007A4F90 and the
-//!     sub-actions are not read).
+//!     starting to move or attack switches off every AutoCancel mode (9611394); not ported here (the call sites are
+//!     the host's sub-actions, which cite 0x007A4F90; no readable abi_base row has AutoCancel 1, add-ins' tables could not
+//!     be read).
 
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
@@ -38,8 +39,7 @@ use crate::world::ObjectType;
 /// script.ldf's `EFFECT_TYPE_SHAPECHANGE`.
 pub const TYPE_SHAPECHANGE: i32 = 1004;
 
-/// abi_* (Abilities), m2da_base's table 1.
-const TABLE_ABILITIES: i32 = 1;
+use crate::tables::TABLE_ABILITIES;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`.
 const DURATION_INSTANT: i32 = 1;
@@ -81,18 +81,13 @@ impl Functions<'_> {
 
     /// The creature's `i`th mode switched on now, in the order the check walks them.
     fn nth_mode(&self, creature: u32, i: usize) -> Option<i32> {
-        self.world.get(creature).and_then(|o| {
-            let mut live: Vec<i32> = o.creature.modal.iter().copied().collect();
-            live.sort_unstable();
-            live.get(i).copied()
-        })
+        self.world.get(creature).and_then(|o| o.creature.modal.get(i).copied())
     }
 
     /// `0x0071DEE0`: the creature's modal abilities switched off by the rules of the module's head.
     ///
-    /// [I] The exe walks the modal abilities in the order they were switched on; Paragon keeps them as a set, so they
-    /// are walked here in the order of their ids, the list read again at each step (a switch-off during the walk moves
-    /// the later ones up and the next is passed over, as the exe's index walk does).
+    /// The modal abilities are walked in the order they were switched on, the list read again at each step (a switch-off
+    /// during the walk moves the later ones up and the next is passed over, as the exe's index walk does).
     pub(crate) fn check_modal_abilities(&mut self, creature: u32, auto_cancel: bool, ability: i32, shapechange: bool) {
         if !self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
             return;
@@ -143,7 +138,7 @@ impl Functions<'_> {
 }
 
 /// QueueCommand's modal check for the use-ability commands queued outside a script (the host's orders), run with the
-/// scripts at hand: `events::dispatch` runs it first. [I] The exe runs it inside the queueing, at once; a command the
+/// scripts at hand: `events::dispatch` runs it first. inferred The exe runs it inside the queueing, at once; a command the
 /// host queues has it at the next dispatch, before any event of that dispatch.
 pub(crate) fn run_queued_ability_checks(
     world: &mut crate::world::World,
@@ -280,7 +275,7 @@ mod tests {
     }
 
     fn modes(world: &World, c: u32) -> Vec<i32> {
-        let mut v: Vec<i32> = world.get(c).unwrap().creature.modal.iter().copied().collect();
+        let mut v: Vec<i32> = world.get(c).unwrap().creature.modal.to_vec();
         v.sort_unstable();
         v
     }
@@ -367,7 +362,7 @@ mod tests {
         assert_eq!(world.get(c).unwrap().appearance, 9);
         assert_eq!(modes(&world, c), [BEAR]);
         // Back to itself (-1) with the effect invalid, as during its removal: no shape is found, nothing goes off.
-        world.get_mut(c).unwrap().creature.modal.insert(OTHER);
+        world.get_mut(c).unwrap().creature.modal.push(OTHER);
         world.get_mut(c).unwrap().effects[0].invalid = true;
         run(&mut world, &mut scripts, -1);
         assert_eq!(world.get(c).unwrap().appearance, 3);

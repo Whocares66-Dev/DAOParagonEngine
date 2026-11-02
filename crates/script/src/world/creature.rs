@@ -438,10 +438,13 @@ impl Functions<'_> {
                 let ability = m.pop_int()?;
                 let on = m.pop_int()? != 0;
                 if let Some(o) = self.world.get_mut(o) {
+                    // Inferred: an ability already on is not listed twice.
                     if on {
-                        o.creature.modal.insert(ability);
+                        if !o.creature.modal.contains(&ability) {
+                            o.creature.modal.push(ability);
+                        }
                     } else {
-                        o.creature.modal.remove(&ability);
+                        o.creature.modal.retain(|&a| a != ability);
                     }
                 }
             }

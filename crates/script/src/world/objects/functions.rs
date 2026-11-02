@@ -956,7 +956,7 @@ impl World {
             }
         }
         if !active && !kept {
-            self.dying.retain(|d| d.0 != o);
+            self.dying.retain(|d| d.creature != o);
         }
     }
 

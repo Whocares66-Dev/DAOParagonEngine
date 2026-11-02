@@ -15,8 +15,8 @@ const EVENT_DEATH: i32 = 4;
 /// A creature not dying is left alone.
 pub fn play_death(world: &mut World, creature: u32, seconds: f32) {
     let now = world.now;
-    if let Some(d) = world.dying.iter_mut().find(|d| d.0 == creature) {
-        d.2 = now + f64::from(seconds) - DEATH_DELAY;
+    if let Some(d) = world.dying.iter_mut().find(|d| d.creature == creature) {
+        d.due = now + f64::from(seconds);
     }
 }
 
@@ -28,8 +28,11 @@ pub fn play_death(world: &mut World, creature: u32, seconds: f32) {
 /// killer. What the engine does for a party member besides (the party's state) is not read.
 pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
     let dying = &mut functions.world.dying;
-    let killer = dying.iter().find(|d| d.0 == creature).map_or(OBJECT_INVALID, |d| d.1);
-    dying.retain(|d| d.0 != creature);
+    let killer = dying
+        .iter()
+        .find(|d| d.creature == creature)
+        .map_or(OBJECT_INVALID, |d| d.killer);
+    dying.retain(|d| d.creature != creature);
     let mut event = EventData::new(EVENT_DEATH);
     event.creator = killer;
     event.target = creature;
@@ -101,20 +104,17 @@ impl Functions<'_> {
     /// - anything else: nothing.
     ///
     /// Not modelled: the reader's save and restore of the active bytes around it, and the obstacle
-    /// and physics controller dropped (Paragon keeps neither); nor the corpse decay the variable
-    /// refuses (0x006A3AD0), as Paragon decays no corpse yet. A save's load does not run it (#20).
+    /// and physics controller dropped (Paragon keeps neither). The corpse decay the variable refuses (0x006A3AD0) is
+    /// decay.rs's, which reads it. A save's load does not run it (#20).
     pub fn spawn_dead(&mut self, o: u32) {
         let Some(c) = self.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
             return;
         };
         match c.locals.ints.get(SPAWN_DEAD).copied().unwrap_or(0) {
             1 => {
+                // The health written 0 runs the health handler (flag 1), whose death branch applies the death effect unless the
+                // creature is immortal (combat.rs `health_changed`).
                 self.set_property(o, crate::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
-                if crate::world::creature::is_immortal(self.world, o) == 0 {
-                    let mut death = self.new_effect(TYPE_DEATH, o);
-                    death.duration_type = DURATION_DEATH;
-                    self.hold_effect(o, death);
-                }
             }
             2 => {
                 let has = c
@@ -133,17 +133,25 @@ impl Functions<'_> {
         }
     }
 
+    /// `SEffectsHolder::ApplyDeathEffect` (slot 0x50, 0x007A1A40): a death effect (type 7) of duration type 6, the holder its own
+    /// creator, int 0 = 1 (table 103's plain death), added through 0x007A1A20.
+    pub(crate) fn apply_death_effect(&mut self, o: u32) {
+        let mut death = self.new_effect(TYPE_DEATH, o);
+        death.duration_type = DURATION_DEATH;
+        death.ints = vec![1];
+        self.hold_effect(o, death);
+    }
+
     /// A deathblow's kill, as CommandDeathBlow's start (0x00745E10) makes it when the attacker's command 38 begins
     /// (0x007461A6-0x00746234; DAOLib dev/ANIMATION.md, "The deathblow"): a death effect (type 7, `0xA652A0(7)` at
     /// 0x007461C3), duration type 6, the attacker its creator, its ints the table-102 row and 1 (a sync death), or 1 and 0
     /// where there is no row (a plain death, table 103's row 1), added to the target through 0x007A1A20 (at 0x00746234).
-    /// That add goes to 0x007A1920, which passes over a type-7 effect when the target holds a death effect already
-    /// (0x007A1983-0x007A19A3), and else to the native handler 0x007A12E0: APPLY_EFFECT on the target's script, then
+    /// That add goes to 0x007A1920, which refuses an effect of duration type 6 (marked invalid, listed, not applied) when the
+    /// target holds one already (0x007A1983-0x007A19A3; `hold_effect` tests it), and else to the native handler 0x007A12E0: APPLY_EFFECT on the target's script, then
     /// ExecuteEffect (command 32), whose sub-action plays the death's animation (here the host's, from [`death_shown`]).
     /// Not ApplyEffectOnObject (0x0065CA20), so the immortal flag is neither read nor cleared. No scripted damage is dealt.
     pub fn deathblow_death(&mut self, attacker: u32, target: u32, row: i32) {
-        let Some(o) = self.world.get(target) else { return };
-        if o.effects.iter().any(|e| e.kind == TYPE_DEATH && !e.invalid) {
+        if self.world.get(target).is_none() {
             return;
         }
         let mut death = self.new_effect(TYPE_DEATH, attacker);
@@ -199,15 +207,19 @@ impl Functions<'_> {
         // loses the entry on deactivation (objects.rs). A ghost in the active party is not deactivated (CCCreature
         // 0x006B5D90 only clears +0x421), so it gets both DEATHs, the script's and the engine's.
         let creature = o.kind == ObjectType::Creature;
-        if creature && !self.world.dying.iter().any(|d| d.0 == target) {
-            self.world.dying.push((target, killer, now));
+        if creature && !self.world.dying.iter().any(|d| d.creature == target) {
+            self.world.dying.push(crate::world::Dying {
+                creature: target,
+                killer,
+                due: now + DEATH_DELAY,
+            });
         }
         // #34: a selected creature dying is deselected (0x00639DB0, DAOLib dev/PARTY.md), so
         // control passes on where it was the only one.
         if creature {
             crate::party::on_death(self.world, target);
             // The health handler's death branch (0x006BC51B-0x006BC533): the party's tracking again for a party member.
-            self.party_health_edge(target, was_dead);
+            self.health_changed(target, was_dead, false);
         }
     }
 }

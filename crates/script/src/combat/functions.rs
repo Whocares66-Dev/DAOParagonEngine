@@ -3,7 +3,7 @@
 use super::body_bag::{body_bag, spawn_body_bag};
 use super::tactics::{LOAD_TACTICS_PRESET, Tactic};
 use super::threat::{threat_total, update_threat};
-use super::{CastRecord, HEALTH, INTS, MANA_STAMINA, OBJECTS, hostile_to};
+use super::{HEALTH, INTS, MANA_STAMINA, OBJECTS, hostile_to};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -95,7 +95,7 @@ impl Functions<'_> {
                 let p = m.pop_int()?;
                 let delta = m.pop_float()?;
                 let kind = m.pop_int()?;
-                self.update_property(o, p, kind, delta);
+                self.update_property_flagged(o, p, kind, delta, true);
             }
             248 => {
                 // GetCreatureAttribute (0x0066D0A0 over GetCreatureProperty's helper 0x0066CF60,
@@ -260,10 +260,7 @@ impl Functions<'_> {
             }
             446 => {
                 let o = m.pop_object()?;
-                if let Some(c) = self.creature_data_mut(o) {
-                    c.perceived.clear();
-                    c.announced.clear();
-                }
+                self.clear_perception_list(o);
             }
 
             // GetAttackTarget (0x00655000): the combat data's +4; none for a non-creature or a creature that has
@@ -400,7 +397,7 @@ impl Functions<'_> {
                 // 0x0071DD10): the creature's modal abilities switched on (the stats' +0xF8 list) whose asked
                 // conditions fail now (`ForScript_CanUseConditionedAbility` 0x0071C310 not 1); empty for an invalid
                 // or non-creature. player_core's UNEQUIP asks 0xC7 and removes their upkeep (#321).
-                // [I] The exe walks the list in the order the modes were switched on; Paragon keeps a set, so in
+                // inferred The exe walks the list in the order the modes were switched on; Paragon keeps a set, so in
                 // the order of their ids, as modal.rs's walk does (#169).
                 let o = m.pop_object()?;
                 let conditions = m.pop_int()?;
@@ -408,7 +405,7 @@ impl Functions<'_> {
                     .world
                     .get(o)
                     .filter(|o| o.kind == ObjectType::Creature)
-                    .map_or(Vec::new(), |o| o.creature.modal.iter().copied().collect());
+                    .map_or(Vec::new(), |o| o.creature.modal.to_vec());
                 modes.sort_unstable();
                 modes.retain(|&a| !self.conditions_met(o, a, conditions));
                 m.push(Value::Array(INTS, modes.into_iter().map(Value::Int).collect()));
@@ -451,7 +448,7 @@ impl Functions<'_> {
                 // SetNumTactics (0x0066D600, Party.md): a creature's tactics resized to n, those past
                 // it deleted, no clamp; bSendNotification's notice of new slots is the interface's.
                 // A negative n changes nothing: the exe's compare is unsigned (0x007AF31F). What a huge n
-                // does there (a resize past memory) is [I]: not ported.
+                // does there (a resize past memory) is inferred: not ported.
                 let o = m.pop_object()?;
                 let n = m.pop_int()?;
                 m.pop_int()?;
@@ -663,7 +660,7 @@ impl Functions<'_> {
                     self.appearance_changed(o);
                     // A changed row (not forced: SetAppearanceType passes force 0) has the stats' modal check
                     // 0x0071DEE0(0, 0, 1) at 0x006C1591 (modal.rs): while shapechanged, every mode but the shape's
-                    // own is switched off. [I] Taken as the model being loaded (+0x7B4): without it the exe sets the
+                    // own is switched off. inferred Taken as the model being loaded (+0x7B4): without it the exe sets the
                     // row with no SetAppearance, so no check.
                     if changed {
                         self.check_modal_abilities(o, false, 0, true);
@@ -739,7 +736,7 @@ impl Functions<'_> {
                     let target = current.objects.first().copied().unwrap_or(OBJECT_INVALID);
                     let item = current.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
                     let point = current.location.map_or([0.0; 3], |l| l.position);
-                    let record = x.creature.cast.get_or_insert(CastRecord::RESET);
+                    let record = &mut x.creature.cast;
                     record.ability = ability;
                     record.target = target;
                     record.point = point;

@@ -3,18 +3,18 @@
 //! of its target, turns to face it, the scripts resolve the blow in COMMAND_PENDING
 //! (`paragon_script::attack_pending`), the swing plays, its impact sends the attacker
 //! ATTACK_IMPACT per hand (`paragon_script::attack_impact`), and the command ends with
-//! COMMAND_SUCCESSFUL, after which the AI queues the next. Stand-ins, each marked below: every
-//! attacker is melee (a ranged weapon's bitm_base Range needs items, which Paragon does not equip
-//! yet); the approach walks to the attacker's place on the target's melee ring (melee_ring.rs;
-//! the places' layout is read, DAOLib dev/TURN_BASED.md:201-247); the turn to face is at
+//! COMMAND_SUCCESSFUL, after which the AI queues the next. A ranged weapon's attacker (Type 5 or 6, a
+//! bow or a staff) approaches into its band and shoots (sub-action 15); a melee one walks to its place on
+//! the target's melee ring (melee_ring.rs; the places' layout is read, DAOLib dev/TURN_BASED.md:201-247). Stand-ins, each
+//! marked below: the turn to face is at
 //! once (the engine turns to within a degree); the swing is anim_combat's Attack v1 or Miss v1 (the
 //! engine's pick by the results, 0x0069F530, is not read); and the impact comes at a fixed
 //! fraction of the swing where the clip's file cannot be read (the engine's is the clip's animation event 1).
 
 use super::abilities::PROJECTILE_HEIGHT;
+use super::approach::{Approach, Cx, Walk};
 use super::install_data::InstallData;
-use super::performer::{BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND, runs};
-use super::route::{PathAnswer, request_path};
+use super::performer::{BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND};
 use super::{ScriptCache, ScriptTrace, ScriptWorld, with_functions};
 use bevy::prelude::*;
 use paragon_script::{CommandData, SUCCESSFUL, USE_ABILITY, World};
@@ -82,8 +82,6 @@ const PLACE_FAR_MOVE: f32 = 1.5;
 const PLACE_NOISE: f32 = 0.05;
 /// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
 pub(super) const NO_SPACE: i32 = -5;
-/// COMMAND_FAILED_NO_LINE_OF_SIGHT: a ranged approach given up for want of a sight (DAOLib dev/ABILITIES.md).
-pub(super) const NO_SIGHT: i32 = -6;
 // A melee approach's arrival is `paragon_script::on_place` (the move update's WithinBand of the place, 0x007A9130);
 // InMeleeReach is only its early way out (0x007AA749 on the first run, 0x007AA8CF before each re-path): a wolf's
 // place (its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by design, and the swing's
@@ -98,7 +96,7 @@ pub(super) const NO_SIGHT: i32 = -6;
 /// apr_base row 14 (`+0x58`: Wisp), or the visual effect whose id is at `+0xA08` (the selection ring `0x006A5F90` places,
 /// `vfx_base` 30002 and up, from `0x006AAC50`) has that bit. The byte also lets the creature skip the update throttle
 /// (`0x006A5200`). That bit 0x20 is the model drawn (as an emitter's `UpdateOnlyWhenVisible` reads it, DAOLib
-/// dev/EFFECTS.md) is [I]; every creature here is taken as drawn, so the byte is set and the combat state decides.
+/// dev/EFFECTS.md) is inferred; every creature here is taken as drawn, so the byte is set and the combat state decides.
 pub(super) fn fighting(world: &paragon_script::World, object: u32) -> bool {
     world
         .get(object)
@@ -179,19 +177,8 @@ pub(super) struct AttackState {
     /// The command's id, to see it has not been cleared under the attack.
     pub(super) command: u64,
     pub(super) target: u32,
-    pub(super) started: f32,
-    /// The approach's timeout, the command's float 5 ([`approach_timeout`]).
-    pub(super) timeout: Option<f32>,
-    /// Where the approach is walking to (its place on the target's melee ring when the path was found).
-    pub(super) goal: Option<Vec2>,
-    /// A path search still answering 4 (RequestPath 0x0073EA80 called once an update by the move update 0x007A9130):
-    /// the goal it keeps (new ends only when the walker is idle) and the calls it has had ([`request_path`]).
-    pub(super) search: Option<(Vec2, usize)>,
-    /// How long the walker has stood (the approach's counter, `paragon_script::Stall`).
-    pub(super) stall: paragon_script::Stall,
-    /// A ranged approach's band (sub-action 15, DAOLib dev/TURN_BASED.md:194; the AIMaster time slice :209): the target's place stored at the first run (vec 1)
-    /// and the sub-action's float 2, written then as range - least and after that only by the cut, never by a re-path.
-    pub(super) band: Option<(Vec2, f32)>,
+    /// The walk into reach (approach.rs; the AIMaster time slice, DAOLib dev/TURN_BASED.md:209).
+    pub(super) approach: Approach,
     pub(super) swing: Option<SwingState>,
 }
 
@@ -386,7 +373,21 @@ impl Attacking<'_> {
         if command.is_some() && command == current {
             self.world.0.complete(object, status);
         }
-        body.stand();
+        // The attack's end (AttackEnd 0x00746B30, DAOLib dev/COMBAT.md): a creature with a ranged weapon (HasRangedWeapon
+        // 0x006A2AD0: humanoid, main hand Type 5 or 6) plays row 1, the pause, through its slot 44 at speed 1.0 with the
+        // blend code -2.0 (0x00AFF63C), a fade over a fifth of the clip, before the shared end. Inferred: a melee
+        // attacker's pause comes from its animation tree and is `stand`'s stand-in here; the handler's skip when its
+        // field +0x50 is 1 is not modelled (its meaning unread). ClearRootMotionFlags (0x006A3CD0) has no per-command
+        // flags in creature/root_motion.rs to clear.
+        let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+            paragon_script::ranged_range(f, object)
+        })
+        .is_some();
+        if ranged {
+            body.stand_blended(PAUSE_ROW);
+        } else {
+            body.stand();
+        }
         let now = self.now;
         self.say(format!("{now:.2} s: object {object} ends its attack: {status}"));
     }
@@ -700,13 +701,10 @@ impl Attacking<'_> {
             let spaces = with_functions(self.world, self.install, self.cache, self.talks, |f| {
                 paragon_script::ranged_spaces(f, object, target)
             });
-            // The first run stores the target's place (vec 1) and sets float 2 = range - least (0x007AA2B4..0x007AA3D5); the
-            // band test measures to that stored place, not the moving target, and float 2 is only ever cut after that.
-            let (vec1, float2) = *state.band.get_or_insert((there.truncate(), range - spaces));
-            let within = paragon_script::within_band(here.truncate().to_array(), vec1.to_array(), float2, 0.0);
-            let (arrived, new_float2, gave_up) = paragon_script::ranged_run(within, sight, float2, spaces);
-            state.band = Some((vec1, new_float2));
-            (arrived || gave_up, there.truncate())
+            let arrived = state
+                .approach
+                .band_over(here.truncate(), there.truncate(), range - spaces, sight, spaces);
+            (arrived, there.truncate())
         } else {
             let Some(place) = melee_place(
                 self.world,
@@ -727,83 +725,46 @@ impl Attacking<'_> {
             (arrived, place)
         };
         if !arrived {
-            if state.timeout.is_some_and(|t| now - state.started > t) {
-                self.end(object, TIMEOUT, body);
-                return;
-            }
-            let walked = body.walker.next >= body.walker.path.len();
-            let moved = goal_moved(state.goal, here.truncate(), goal, ranged.is_none());
-            if state.search.is_some() || walked || moved {
-                // A search under way keeps its goal (RequestPath 0x0073EA80: new ends only when the walker is idle) and
-                // has one call more each update. Its answer 6 comes from the leg that ends on the door (0x00A4D1F0), on
-                // the call `Route::call` says, and a path's first walk on its first leg's call (after the setup's calls,
-                // 0x00A4D8E0; a straight walk's on the first); until then it answers 4, and the move update (0x007A9130) neither walks nor
-                // counts the standing (it returns before 0x007A93D5) and asks again on the next update. So a door opened
-                // meanwhile is not in the way: the use before the attack (AI_DeterminePathBlockedAction,
-                // ai_main_h_2.nss:240, puts CommandUseObject and then the previous command) ends as EVENT_TYPE_USE is
-                // queued (sub-action 21, DAOLib dev/PLACEABLES.md (b)), and the door's script opens it at the next update's
-                // event pass (AIMaster::Update before the objects' updates, 0x0064B010), before the search's next call.
-                let (goal, calls) = state.search.map_or((goal, 1), |(g, c)| (g, c + 1));
-                let answer = self.grid.map_or(PathAnswer::NoPath, |g| {
-                    request_path(&mut self.world.0, self.install, g, object, here.truncate(), goal)
-                });
-                if !answer.due(calls) {
-                    state.search = Some((goal, calls));
-                    body.walker.path.clear();
-                    body.walker.next = 0;
-                    return;
-                }
-                state.search = None;
-                match answer {
-                    PathAnswer::Path { points: path, .. } if path.len() >= 2 => {
-                        // #277: run or walk, decided where the walk starts (the move update's SetMoving, 0x007A93D0, is
-                        // called when NextWaypoint answers 0 or the controller is not moving, 0x00A630E0): the melee
-                        // approach's flag 1 is set, the ranged one's not (`Commands::AttackStep` 0x00742FD0), so a ranged
-                        // approach runs only in combat. A path found again while walking keeps the walk's state
-                        // (INFERRED: 0x00A630E0's flags +0x75/+0x76 read as "moving").
-                        if walked {
-                            body.walker.running = runs(ranged.is_none(), fighting(&self.world.0, object), &path);
-                            self.say(format!(
-                                "{now:.2} s: object {object} {} its approach ({} points, ranged {}, speeds {:.2}/{:.2})",
-                                if body.walker.running { "runs" } else { "walks" },
-                                path.len(),
-                                ranged.is_some(),
-                                body.walker.walk_speed,
-                                body.walker.run_speed,
-                            ));
-                        }
-                        if state.goal.is_none()
-                            // `Performer::cycle`, its fields apart (the attack's state is borrowed).
-                            && let Some((walk, rate)) = if body.walker.running {
-                                body.performer.run.or(body.performer.walk)
-                            } else {
-                                body.performer.walk
-                            }
-                        {
-                            body.transitions
-                                .play(body.player, walk, MOVE_BLEND)
-                                .repeat()
-                                .set_speed(rate);
-                        }
-                        state.goal = Some(goal);
-                        state.stall.restart(here.truncate().to_array());
-                        body.walker.path = path;
-                        body.walker.next = 1;
+            // The approach's walk (approach.rs): a melee approach runs on a long path (flag 1 set), a ranged one only in combat
+            // (`Commands::AttackStep` 0x00742FD0).
+            let cx = Cx {
+                object,
+                now,
+                ms: self.ms,
+                here: here.truncate(),
+                world: &mut self.world.0,
+                install: self.install,
+                grid: self.grid,
+                walker: &mut *body.walker,
+            };
+            match state.approach.walk(cx, goal, ranged.is_none(), ranged.is_none()) {
+                Walk::Ended(status) => self.end(object, status, body),
+                Walk::Going(Some(started)) => {
+                    if started.fresh {
+                        self.say(format!(
+                            "{now:.2} s: object {object} {} its approach ({} points, ranged {}, speeds {:.2}/{:.2})",
+                            if started.running { "runs" } else { "walks" },
+                            started.points,
+                            ranged.is_some(),
+                            body.walker.walk_speed,
+                            body.walker.run_speed,
+                        ));
                     }
-                    _ => {
-                        self.end(object, self.world.0.no_path_status(object), body);
-                        return;
+                    if started.first
+                        // `Performer::cycle`, its fields apart (the attack's state is borrowed).
+                        && let Some((walk, rate)) = if started.running {
+                            body.performer.run.or(body.performer.walk)
+                        } else {
+                            body.performer.walk
+                        }
+                    {
+                        body.transitions
+                            .play(body.player, walk, MOVE_BLEND)
+                            .repeat()
+                            .set_speed(rate);
                     }
                 }
-            }
-            // Standing too long fails the approach (0x007A9130): -4 as no path does.
-            if state.stall.stood(
-                here.truncate().to_array(),
-                self.ms,
-                fighting(&self.world.0, object),
-                paragon_script::ai_level(&self.world.0, object),
-            ) {
-                self.end(object, -4, body);
+                Walk::Going(None) => {}
             }
             return;
         }
@@ -1045,16 +1006,35 @@ impl Body<'_> {
         let pause = self.performer.pause;
         self.transitions.play(self.player, pause, BLEND).repeat();
     }
+
+    /// Stopped where it is, the clip of row `row` played with the blend code -2.0: a fade over a fifth of the clip's
+    /// length (CCCreature::Play 0x006AA7E0 through slot 44); the usual blend where the creature has no such clip.
+    fn stand_blended(&mut self, row: i32) {
+        self.walker.path.clear();
+        self.walker.next = 0;
+        let (node, length) = self
+            .performer
+            .clips
+            .get(&row)
+            .copied()
+            .unwrap_or((self.performer.pause, 0.0));
+        let blend = if length > 0.0 {
+            Duration::from_secs_f32(length * 0.2)
+        } else {
+            BLEND
+        };
+        self.transitions.play(self.player, node, blend).repeat();
+    }
 }
+
+/// The animation row of a creature's pause (anim_base row 1).
+const PAUSE_ROW: i32 = 1;
 
 /// CCCreature::Update's validation of the combat data's +4 (0x006BE7FF to 0x007C3490), once a frame.
 pub(super) fn validate_attack_targets(mut world: ResMut<ScriptWorld>) {
     world.0.validate_attack_targets();
 }
 
-/// The rage demon's swing clips, with the events the game's files give them (c_ragedemon.atk_v*.evt, read through ghilana
-/// 2026-10-21): only a plain event 1 strikes with the main hand, so a demon swings five clips and strikes with two of
-/// them (Eluvian, the Harrowing: 13 of 25 swings with an impact, at 0.78 to 0.81 s and 1.17 to 1.20 s).
 #[cfg(test)]
 mod aim_tests {
     use super::*;

@@ -58,7 +58,7 @@ impl Functions<'_> {
     }
 
     /// An effect popped; the null handle as a default (type-0) effect, for the functions that have not been read for it.
-    fn pop_effect(&mut self, m: &mut Machine) -> Result<EffectData, String> {
+    pub(crate) fn pop_effect(&mut self, m: &mut Machine) -> Result<EffectData, String> {
         Ok(self.pop_effect_or_null(m)?.unwrap_or_default())
     }
 
@@ -221,8 +221,8 @@ impl Functions<'_> {
                 // Engine_ApplyEffectAtLocation (0x0065C830, effect_access.md): on the location's
                 // area, the effect prepared, its vector 0 the position and 1 the orientation. The
                 // creator none makes the area the creator; any other must be the area or an object
-                // in it, else the effect is dropped. What a native type does there (an area of
-                // effect, a visual effect) is not played yet: it is kept on the area.
+                // in it, else the effect is dropped. An area of effect made there is the world's (aoe.rs); a visual
+                // effect is kept on the area for the host to draw.
                 let duration_type = m.pop_int()?;
                 let e = self.pop_effect_or_null(m)?;
                 let l = self.pop_location(m)?;
@@ -392,7 +392,7 @@ impl Functions<'_> {
                 // 4) made and put on any object (not an area or the module): the row in int 0,
                 // the duration type as its low byte, no Prepare. Its native start: the row also in
                 // engine int 2, the holder in object 0 (GetVisualEffectLocation reads it); an
-                // innate one (5) on a creature with its death effect is refused. Not drawn yet.
+                // innate one (5) on a creature with its death effect is refused. The host draws it from the list.
                 let creator = m.pop_object()?;
                 let target = m.pop_object()?;
                 let vfx = m.pop_int()?;
@@ -630,7 +630,7 @@ impl Functions<'_> {
                 // negative milliseconds: the compare 0x00A35BE0 answers -2 for it, so AddEventLater, which walks the queue
                 // from its end for an entry it answers -1 to, puts it last, and every event queued after goes before it;
                 // EventPending (0x0064A850) delivers it only once it is first, every other event delivered. With events
-                // always waiting in play that is never [I]: none queued here.
+                // always waiting in play that is never inferred: none queued here.
                 // Here the delivery is a DelayEvent's with a script, so the object's switched-off types and its listeners
                 // count, which the exe's AI event 0x1D does not consult [I: not modelled, see #169]: neither the queue
                 // (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its handler, slot 0xC8)

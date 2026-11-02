@@ -40,8 +40,7 @@ pub const MELEE_REACH: f32 = 1.2;
 /// The most a ranged attack's range is (`0x0069F330`, DAOLib dev/TURN_BASED.md), metres.
 pub const RANGED_CAP: f32 = 60.0;
 
-/// m2da_base's number of apr_base (the scripts' `TABLE_APPEARANCE`).
-pub(crate) const TABLE_APPEARANCE: i32 = 2;
+pub(crate) use crate::tables::TABLE_APPEARANCE;
 
 /// script.ldf's `COMBAT_RESULT_BLOCKED`: the only writer is an arrow's sweep (0x007E94AB).
 pub const RESULT_BLOCKED: i32 = 5;
@@ -360,9 +359,7 @@ pub fn ranged_flight_seconds(f: &Functions<'_>, attacker: u32, target: u32) -> f
         return 0.0;
     };
     let d = (a.position[0] - t.position[0]).hypot(a.position[1] - t.position[1]);
-    f.weapon_projectile(attacker)
-        .and_then(|row| f.data.and_then(|data| crate::combat::ability::Flight::read(data, row)))
-        .map_or(0.0, |flight| flight.seconds_to(d))
+    ranged_flight(f, attacker).map_or(0.0, |flight| flight.seconds_to(d))
 }
 
 /// The prj_base `Flight` of a ranged attacker's projectile: none without a projectile row or tables.
@@ -684,11 +681,14 @@ pub fn combat_humanoid(f: &Functions<'_>, creature: u32) -> bool {
 }
 
 /// [`combat_humanoid`] of an apr_base row.
-fn combat_humanoid_look(f: &Functions<'_>, appearance: i32) -> bool {
+pub fn combat_humanoid_look(f: &Functions<'_>, appearance: i32) -> bool {
     f.data
         .and_then(|d| d.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, ""))
         .is_some_and(|tree| tree.contains("combat_humanoid"))
 }
+
+/// What [`deathblow_row`] answers where the start handler refuses (the weapon class test): no kill, no clip.
+pub const DEATHBLOW_REFUSED: i32 = -1;
 
 /// The row of table 102 a deathblow plays (the start handler `0x00745E10`, read by lib-agent-2, cbt-db; the pseudo-code there): a
 /// non-zero `kind` from the script is the row itself; otherwise an exact match of `Partsbased`, `PiercingType`, `Position`,
@@ -735,7 +735,9 @@ pub fn deathblow_row(
     let piercing = match f.main_hand_piercing(attacker).or(standin.map(|s| s.0)) {
         Some(2) => 0,
         Some(1) => 1,
-        other => return (0, format!("main-hand PiercingType {other:?}")),
+        // The class test (0x00745F29..0x00745F3D): a main hand with no item, or one whose PiercingType (0x007532A0) is neither
+        // 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip. Only this path tests it.
+        other => return (DEATHBLOW_REFUSED, format!("main-hand PiercingType {other:?}")),
     };
     let (mut position, mut look) = (0, 0);
     if !combat_humanoid_look(f, appearance) {
@@ -790,16 +792,6 @@ pub fn positional_row(row: i32) -> bool {
 }
 
 impl Functions<'_> {
-    fn pop_attack_effect(&mut self, m: &mut Machine) -> Result<EffectData, String> {
-        match m.pop()? {
-            Value::Engine(Engine { kind: EFFECT, id }) => Ok(match self.world.engine(id) {
-                Some(EngineData::Effect(e)) => e.clone(),
-                _ => EffectData::default(),
-            }),
-            v => Err(format!("an effect wanted, {v:?} found")),
-        }
-    }
-
     /// An attack function by its number (one `arity` lists).
     pub(crate) fn attack_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
@@ -808,9 +800,9 @@ impl Functions<'_> {
                 // command's object 0) and, but for a miss, the effect kept under a new id.
                 let attacker = m.pop_object()?;
                 let result1 = m.pop_int()?;
-                let effect1 = self.pop_attack_effect(m)?;
+                let effect1 = self.pop_effect(m)?;
                 let result2 = m.pop_int()?;
-                let effect2 = self.pop_attack_effect(m)?;
+                let effect2 = self.pop_effect(m)?;
                 let Some(o) = self.world.get_mut(attacker) else {
                     return Ok(());
                 };

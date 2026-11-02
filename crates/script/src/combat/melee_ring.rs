@@ -78,8 +78,7 @@ pub fn on_place(here: [f32; 2], place: [f32; 2]) -> bool {
     within_band(here, place, 0.0, 0.0)
 }
 
-/// apr_base's number in m2da_base.
-const TABLE_APPEARANCE: i32 = 2;
+use crate::tables::TABLE_APPEARANCE;
 /// `meleering1` to `meleering9` are tables 125 to 133 (the dword table at `0x00B230FC`).
 const TABLE_MELEERING: i32 = 124;
 const MOST_RINGS: i32 = 9;

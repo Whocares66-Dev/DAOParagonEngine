@@ -248,7 +248,7 @@ impl crate::vm::functions::Functions<'_> {
 /// creature (+0xB94, default 1) whose Level, `Attributes[15]` (the float of element 15 of the vector at +0x534, read by
 /// 0x00478290 and truncated by `_ftol` 0x008E34F0), is at most the stored threshold (+0x428), or a darkspawn (race 7)
 /// with Sense Darkspawn (flag 0x20). That the float equals property 15's total, which is read here and truncated
-/// (`as i32` truncates), is [I]: the Attributes vector is the interface's mirror and its refresh was not read.
+/// (`as i32` truncates), is inferred: the Attributes vector is the interface's mirror and its refresh was not read.
 fn tracked(world: &World, s: &Survival, o: u32) -> bool {
     let Some(x) = world.get(o) else { return false };
     let trackable = x.state.get("can_be_tracked").copied().unwrap_or(1) != 0;

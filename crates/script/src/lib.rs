@@ -26,6 +26,7 @@ pub use items::runes;
 pub mod screens;
 pub mod store;
 pub mod sync;
+mod tables;
 pub mod traps;
 pub mod tutorials;
 mod vm;
@@ -37,18 +38,18 @@ pub use combat::ability::{
     ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, ANIMATION_EVENT_ABILITY_IMPACT, AbilityRow, DISABLED,
     Flight, ITEM_TYPE, ItemFrom, MAX_RANGE, PROJECTILE_LAUNCHED, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM,
     REASON_NO_MANA, REASON_NO_STAMINA, RESULT_SUCCESS, Refusal, ability_pending, ability_stance, animation_impact,
-    can_use, can_use_ability, can_use_item, cast_impact, cast_impact_with, cast_start, check_use, check_use_why,
-    conjure_seconds, effect_shown, item_for_use, launch_record, projectile_launched, reset_cast_record, target_valid,
-    usable, use_item, uses_mana,
+    can_use_ability, cast_impact, cast_impact_with, cast_start, check_use_why, conjure_seconds, effect_shown,
+    item_for_use, launch_record, projectile_launched, reset_cast_record, target_valid, usable, use_item, uses_mana,
 };
 pub use combat::aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_areas_of_effect};
 pub use combat::attack::{
-    ARROW_MASK, ATTACK_IMPACT, Arrow, ArrowStop, AttackRecord, COMMAND_PENDING, DEFAULT_HEAD, DEFAULT_PER_SPACE,
-    FAILED, Hand, MELEE_REACH, RESULT_BLOCKED, RESULT_DEATHBLOW, RESULT_MISS, Struck, Swing, SwingTiming,
-    TARGET_DESTROYED, ability_projectile, arrow_stopped_by, arrow_sweep_skip, attack_impact, attack_pending,
-    attack_sight_ends, block_arrow, combat_humanoid, deathblow_row, impact_hand, in_ranged_reach, in_striking_reach,
-    miss_destination, per_space, per_space_of, positional_row, ranged_flight, ranged_flight_seconds, ranged_projectile,
-    ranged_projectile_crust, ranged_range, ranged_run, ranged_spaces, reach, sight_cut, swing_timing,
+    ARROW_MASK, ATTACK_IMPACT, Arrow, ArrowStop, AttackRecord, COMMAND_PENDING, DEATHBLOW_REFUSED, DEFAULT_HEAD,
+    DEFAULT_PER_SPACE, FAILED, Hand, MELEE_REACH, RESULT_BLOCKED, RESULT_DEATHBLOW, RESULT_MISS, Struck, Swing,
+    SwingTiming, TARGET_DESTROYED, ability_projectile, arrow_stopped_by, arrow_sweep_skip, attack_impact,
+    attack_pending, attack_sight_ends, block_arrow, combat_humanoid, combat_humanoid_look, deathblow_row, impact_hand,
+    in_ranged_reach, in_striking_reach, miss_destination, per_space, per_space_of, positional_row, ranged_flight,
+    ranged_flight_seconds, ranged_projectile, ranged_projectile_crust, ranged_range, ranged_run, ranged_spaces, reach,
+    sight_cut, swing_timing,
 };
 pub use combat::decay::{CorpseDecay, Decays, decay_corpses};
 pub use combat::melee_ring::{
