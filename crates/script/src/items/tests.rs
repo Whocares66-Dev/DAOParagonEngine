@@ -548,8 +548,8 @@ fn stack_sizes_ratings_and_abilities() {
     // GetItemAttackRating: bitm_base's CombatRating.
     assert_eq!(call(&mut w, &data, c, 134, &[O(sword)]), [F(2.0)]);
     assert_eq!(call(&mut w, &data, c, 134, &[O(c)]), [F(0.0)]);
-    // SetItemAbilityId: the ability set, its three arguments taken (the exe leaves nPower).
-    assert_eq!(call(&mut w, &data, c, 191, &[O(sword), I(300), I(1)]), []);
+    // SetItemAbilityId: the ability set, two of its three arguments taken (the exe leaves nPower).
+    assert_eq!(call(&mut w, &data, c, 191, &[O(sword), I(300), I(1)]), [I(1)]);
     assert_eq!(call(&mut w, &data, c, 190, &[O(sword)]), [I(300)]);
 }
 
@@ -1453,10 +1453,11 @@ fn a_stow_raises_removed_and_added_and_unequips_the_active_sets_items_only() {
     f.log.clear();
     let before = f.log.len();
     assert_eq!(before, 0);
-    f.stow(active, chest);
+    let stow = |f: &mut Functions<'_>, item| f.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
+    stow(&mut f, active);
     assert_eq!(sent(&f.log, 12, c), 1);
-    f.stow(waiting, chest);
-    f.stow(carried, chest);
+    stow(&mut f, waiting);
+    stow(&mut f, carried);
     assert_eq!(sent(&f.log, 12, c), 1);
     let mut kinds = Vec::new();
     while let Some((to, q)) = f.world.next_due_to() {
@@ -1520,6 +1521,8 @@ fn a_corpse_with_loot_in_its_bag_keeps_its_weapon_style_through_an_unequip() {
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
     let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), [0.0; 3]);
+    // A spawned bag is interactive (the one test of 0x006AB100 here, `lootable_body_bag`).
+    w.get_mut(bag).unwrap().state.insert("interactive", 1);
     let sword = made(&mut w, 2);
     w.get_mut(sword).unwrap().item.as_mut().unwrap().droppable = false;
     let mut f = Functions::new(&mut w);
@@ -1694,6 +1697,51 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
     assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
     f.set_material(sword, 61);
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID]);
+    assert!(f.world.get(rune).is_none());
+}
+
+/// An item's Cost is counted again by a material change and a rune's attach and detach (0x00755430 from 0x007566DC,
+/// 0x00759BF3 and 0x00759DCE): its base cost times its material's multiplier, the runes' own values added.
+#[test]
+fn a_cost_is_counted_again_when_the_material_or_a_rune_changes() {
+    let mut data = Tables::new();
+    // Material type 60 is materialrules row 5, a multiplier of 3 and two rune slots; type 61 is row 6, a multiplier of 10.
+    data.ints.insert((MATERIAL_TYPES, "material".into(), 60), 5);
+    data.ints.insert((MATERIAL_TYPES, "material".into(), 61), 6);
+    data.ints.insert((MATERIAL_RULES, "runecount".into(), 5), 2);
+    data.floats.insert((MATERIAL_RULES, "costmultiplier".into(), 5), 3.0);
+    data.floats.insert((MATERIAL_RULES, "costmultiplier".into(), 6), 10.0);
+    let mut w = World::default();
+    let hero = w.hero();
+    let sword = w.add(ObjectType::Item, "sword", "sword", OBJECT_INVALID, [0.0; 3]);
+    let rune = w.add(ObjectType::Item, "rune", "rune", OBJECT_INVALID, [0.0; 3]);
+    for (id, base, cost) in [(sword, 2, 100), (rune, 102, 0)] {
+        w.get_mut(id).unwrap().item = Some(ItemData::of(&ItemTemplate {
+            base_item: base,
+            material: 60,
+            cost,
+            ..ItemTemplate::default()
+        }));
+    }
+    w.get_mut(rune).unwrap().item.as_mut().unwrap().value = 50;
+    w.get_mut(sword)
+        .unwrap()
+        .locals
+        .ints
+        .insert(crate::runes::RUNE_ENABLED.into(), 1);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.set_material(sword, 60);
+    assert_eq!(f.item(sword).unwrap().value, 300);
+    f.put_in(hero, rune);
+    assert!(crate::runes::attach_rune(&mut f, sword, rune, 0));
+    assert_eq!(f.item(sword).unwrap().value, 350);
+    f.set_material(sword, 61);
+    assert_eq!(
+        f.item(sword).unwrap().value,
+        1000,
+        "no rune slots at the new material: the rune is gone"
+    );
     assert!(f.world.get(rune).is_none());
 }
 

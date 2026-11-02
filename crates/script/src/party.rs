@@ -774,26 +774,16 @@ impl Functions<'_> {
             Some(c) => (std::mem::take(&mut c.inventory), c.state.remove("money").unwrap_or(0)),
             None => return,
         };
-        let mut kept = Vec::new();
-        for item in items {
-            if self.merge_onto_stacks(party, item) {
-                self.world.destroy(item);
-                continue;
-            }
-            if self.in_backpack(item) && (self.entries(party) as i32) >= self.world.max_slots(party) {
-                kept.push(item);
-                continue;
-            }
-            if let Some(p) = self.world.get_mut(party) {
-                p.inventory.push(item);
-            }
-            if let Some(i) = self.item_mut(item) {
-                i.owner = party;
-            }
-        }
+        // The move of every other take, under 0x2 (the creature is in the pool already: its own list is walked, each
+        // item still held by it); a refused item is left in that list.
         if let Some(c) = self.world.get_mut(o) {
-            c.inventory = kept;
+            c.inventory = items.clone();
         }
+        self.with_flags(crate::items::NO_EVENTS, |f| {
+            for item in items {
+                f.move_into(item, party);
+            }
+        });
         let purse = self.state(party, "money", 0).saturating_add(money);
         self.set_state(party, "money", purse);
     }

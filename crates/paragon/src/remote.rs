@@ -40,6 +40,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/command", command)
             .with_method_main("paragon/event", event)
             .with_method_main("paragon/run", run)
+            .with_method_main("paragon/script", script_command)
             .with_method_main("paragon/talk", talk)
             .with_method_main("paragon/dialogue", dialogue)
             .with_method_main("paragon/choose", choose)
@@ -1265,6 +1266,63 @@ fn run(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     match result {
         Ok(value) => Ok(json!({ "script": name, "caller": caller, "result": value })),
         Err(e) => Err(bad(e)),
+    }
+}
+
+/// Debug: one script command called as a script would, for comparing with Eluvian's `script` over the same arguments: `command`
+/// its number, `args` in the command's own order, each `{"int": 1}`, `{"float": 1.0}`, `{"string": "a"}` or `{"object": 130}`.
+/// The cells it leaves on the stack, as text.
+fn script_command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    use paragon_script::{Machine, Op, Script, Value as Cell};
+    let command = param(&params, "command")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| bad("script wants a command number"))? as u16;
+    let args = param(&params, "args")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    // The compiler pushes the last argument first, so the first is on top.
+    let mut ops = Vec::with_capacity(args.len() + 2);
+    for arg in args.iter().rev() {
+        let cell = if let Some(i) = arg.get("int").and_then(Value::as_i64) {
+            Cell::Int(i as i32)
+        } else if let Some(f) = arg.get("float").and_then(Value::as_f64) {
+            Cell::Float(f as f32)
+        } else if let Some(s) = arg.get("string").and_then(Value::as_str) {
+            Cell::String(s.into())
+        } else if let Some(o) = arg.get("object").and_then(Value::as_u64) {
+            Cell::Object(o as u32)
+        } else {
+            return Err(bad(format!("script: an argument of no kind: {arg}")));
+        };
+        ops.push(Op::Const(cell));
+    }
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = std::sync::Arc::new(Script::assemble("remote", ops));
+    let caller = world
+        .get_resource::<ScriptWorld>()
+        .map(|w| paragon_script::controlled(&w.0))
+        .unwrap_or(0);
+    let install = world.resource::<crate::world::level::Install>().0.clone();
+    let result = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut scripts = world.resource_mut::<ScriptWorld>();
+            crate::scripting::with_functions(&mut scripts, &install, &mut cache, Some(&talks), |f| {
+                let mut machine = Machine::default();
+                machine.caller = caller;
+                machine
+                    .run(&script, f)
+                    .map(|()| machine.stack().iter().map(|c| format!("{c:?}")).collect::<Vec<_>>())
+            })
+        })
+    });
+    match result {
+        Ok(stack) => Ok(json!({ "stack": stack })),
+        Err(e) => Err(bad(e.to_string())),
     }
 }
 

@@ -399,13 +399,6 @@ impl paragon_script::Data for InstallData<'_> {
             .collect();
         let base_item = int(ItemInt::BaseItem).unwrap_or(0);
         let material = int(ItemInt::Material).unwrap_or(0);
-        let value = item_value(
-            self.install,
-            int(ItemInt::Cost).unwrap_or(0),
-            material,
-            base_item,
-            &properties,
-        );
         Some(paragon_script::ItemTemplate {
             base_item,
             variation: int(ItemInt::ModelVariation).unwrap_or(0),
@@ -414,7 +407,7 @@ impl paragon_script::Data for InstallData<'_> {
             // No item template of the install has a StackSize: one.
             stack: 1,
             tag: file.text(ItemText::Tag).unwrap_or_default(),
-            value,
+            cost: int(ItemInt::Cost).unwrap_or(0),
             plot: int(ItemInt::Plot).unwrap_or(0) != 0,
             unique: int(ItemInt::Unique).unwrap_or(0) != 0,
             damaged: int(ItemInt::Damaged).unwrap_or(0) != 0,
@@ -474,57 +467,6 @@ fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_script
             })
         })
         .collect()
-}
-
-/// An item's value (`ItemCost`, +0x5A8) as its template load computes it (0x00755430, read by lib-agent-2): the
-/// template's `Cost` times materialrules' `CostMultiplier` for the material type's `Material` (1.0 where none), truncated,
-/// plus itemprps' `BaseCost` times the power for each property, then for ammunition (bitm_base `Type` 7) `max(1, trunc(v *
-/// 0.33))`. The runes' own values are added too in the exe; no template names a rune here. It is a per-unit value, the
-/// stack no factor. A saved item keeps the value the save gave (the loader copies field 1001 as it is).
-fn item_value(
-    install: &daolib_sys::Index,
-    cost: i32,
-    material_type: i32,
-    base_item: i32,
-    properties: &[(i32, i32)],
-) -> i32 {
-    let number =
-        |table: i32, row: i32, column: &str| install.worksheet_cell(table, row, column).ok().and_then(|c| c.number());
-    let multiplier = number(89, material_type, "Material")
-        .and_then(|m| number(159, m as i32, "CostMultiplier"))
-        .unwrap_or(1.0);
-    let costs: Vec<(i32, i32)> = properties
-        .iter()
-        .map(|&(id, power)| (number(107, id, "BaseCost").unwrap_or(0.0) as i32, power))
-        .collect();
-    value_of(cost, multiplier, &costs, number(6, base_item, "Type") == Some(7.0))
-}
-
-/// The arithmetic of [`item_value`]: `costs` are (BaseCost, power) of the properties.
-fn value_of(cost: i32, multiplier: f64, costs: &[(i32, i32)], ammunition: bool) -> i32 {
-    let mut value = (f64::from(cost) * multiplier) as i32;
-    for &(base, power) in costs {
-        value = value.saturating_add(base.saturating_mul(power));
-    }
-    if ammunition && value > 0 {
-        value = ((f64::from(value) * 0.33) as i32).max(1);
-    }
-    value
-}
-
-#[cfg(test)]
-mod item_value_tests {
-    use super::value_of;
-
-    #[test]
-    fn an_items_value_follows_the_template_loads_formula() {
-        // lib-agent-2's check: Cost 3000, Drakeskin x18, one property of BaseCost 2500 at power 5.
-        assert_eq!(value_of(3000, 18.0, &[(2500, 5)], false), 66500);
-        // 34 arrows in a save: 4000 x 0.33 = 1320; the stack is no factor. A cheap arrow is worth at least 1.
-        assert_eq!(value_of(0, 1.0, &[(4000, 1)], true), 1320);
-        assert_eq!(value_of(1, 1.0, &[], true), 1);
-        assert_eq!(value_of(0, 1.0, &[], true), 0);
-    }
 }
 
 #[cfg(test)]

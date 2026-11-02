@@ -22,6 +22,8 @@ pub struct SavedItem {
     pub material: i32,
     pub ability: i32,
     pub value: i32,
+    /// The template's Cost as saved (`BaseCost`); 0 for none.
+    pub base_cost: i32,
     pub locals: Locals,
     pub props: ItemProps,
     /// The item's effect record as saved (SavegameEffectList, #318), put back unapplied.
@@ -62,7 +64,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
         resref = saved.resref.to_ascii_lowercase();
         ItemTemplate {
             stack: saved.stack,
-            value: saved.value,
+            cost: saved.value,
             ..ItemTemplate::default()
         }
     });
@@ -96,6 +98,11 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
         data.ability = saved.ability;
     }
     data.value = saved.value;
+    // The loader reads BaseCost over the template's where the save has it (0x007586B0); a save without it (0 here) is
+    // taken to leave the template's, which is inferred.
+    if saved.base_cost != 0 {
+        data.base_cost = saved.base_cost;
+    }
     data.props = saved.props.clone();
     let mut locals = t.locals;
     for (k, v) in &saved.locals.ints {

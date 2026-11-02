@@ -28,7 +28,7 @@
 //! and the controlled creature; only 0x2 stops them) and not the "Items received" alert (0x4 stops it); that an item only in a
 //! backpack or the other weapon set has no effects to take off or put on (0x00759A40 is taken as the worn item's).
 
-use crate::items::EVENT_INVENTORY_REMOVED;
+use crate::items::{NO_ALERT, NO_CAN_ADD};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::ObjectType;
@@ -113,6 +113,8 @@ impl Functions<'_> {
         if let Some(w) = wearer {
             self.apply_item_properties(w, item);
         }
+        // The value counted again, the runes' with it (0x00755430 at 0x00759BF3 and 0x00759DCE).
+        self.recalculate_cost(item);
     }
 }
 
@@ -126,14 +128,7 @@ pub fn attach_rune(f: &mut Functions<'_>, item: u32, rune: u32, slot: usize) -> 
         return false;
     }
     // ForScript_RemoveItem(rune, -1): out of its holder, the holder told.
-    let holder = f.item(rune).map_or(OBJECT_INVALID, |i| i.owner);
-    let (owner, _) = f.detach(rune);
-    if owner == OBJECT_INVALID && holder != OBJECT_INVALID {
-        return false;
-    }
-    if owner != OBJECT_INVALID {
-        f.inventory_event(EVENT_INVENTORY_REMOVED, owner, rune);
-    }
+    f.take_item(rune);
     f.set_rune(item, slot, rune);
     true
 }
@@ -152,10 +147,7 @@ pub fn detach_rune(f: &mut Functions<'_>, item: u32, slot: usize) -> bool {
     // OnItemAdded (0x006313A0, 0x0063141A); its INVENTORY_ADDED to the party and the controlled creature are tested
     // on 0x2 alone (0x006313AA: ItemPossessor::OnItemAdded 0x00763390 -> 0x00763100, which returns at 0x00763123; 0x00631415), so they are raised, queued
     // (no 0x400). That 0x00762010 reaches `Inventory::Add` and the Backpack's OnItemAdded is [I] (not followed).
-    let flags = f.world.inventory_flags;
-    f.world.inventory_flags |= 0x14;
-    f.add_item(rune, party, false);
-    f.world.inventory_flags = flags;
+    f.with_flags(NO_CAN_ADD | NO_ALERT, |f| f.add_item(rune, party));
     f.set_rune(item, slot, OBJECT_INVALID);
     true
 }

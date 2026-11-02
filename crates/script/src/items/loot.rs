@@ -12,9 +12,13 @@
 //! does). A body bag's fill (0x006B9620) is the same move without them, the events queued.
 
 use crate::interface::GameMode;
-use crate::items::{EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP};
-use crate::vm::events::EventData;
+use crate::items::{
+    DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP, NO_ALERT, NO_CAN_ADD, NO_EVENTS,
+    NO_WRAPPER_CHECK,
+};
+use crate::vm::events::{EventData, Queued, gated};
 use crate::vm::functions::Functions;
+use crate::vm::value::OBJECT_INVALID;
 use crate::world::ObjectType;
 
 /// A backpack's most entries by default, stacks counting one each: the base constructor `ListItemLocation`
@@ -25,7 +29,9 @@ pub const BACKPACK_MAX: usize = 96;
 
 /// bitm_base row 17, "Money - Copper": an item of StackSize 1,000,000, which an `Inventory` keeps in its
 /// money location, not its backpack (0x0073F600, 0x00740300).
-const COPPER: i32 = 17;
+pub(crate) const COPPER: i32 = 17;
+/// The flags a creature's takes run under (`CCCreature::HandleMessage` 0x006A1FD0, 0x006A7184): at once, no alert.
+const CREATURE_TAKE: u32 = DELIVER_NOW | NO_ALERT | 0x20;
 /// The body bag's money: the template `gen_im_copper.uti`.
 const COPPER_ITEM: &str = "gen_im_copper";
 
@@ -42,7 +48,7 @@ const TABLE_APPEARANCE: i32 = 2;
 const COIN_BAG_MODEL: &str = "plc_bagcoin03_0";
 
 /// What a take did: the items it moved (the item as it was, one that merged into a stack too), and whether
-/// any failed, for which the exe tells the GUI `Inventory.FlashFullOverlay`.
+/// any failed, for which the creature's takes tell the GUI `Inventory.FlashFullOverlay` (the host's).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Loot {
     pub moved: Vec<u32>,
@@ -63,17 +69,15 @@ pub fn acquire_all_items(f: &mut Functions<'_>, receiver: u32, container: u32) -
     let items = f.world.backpack(container).to_vec();
     // Under the flags 0x424 (CCCreature::HandleMessage 0x006A1FD0, DAOLib dev/ITEMS.md "Taking loot"): 0x4 no "Items
     // received" alert.
-    let flags = f.world.inventory_flags;
-    f.world.inventory_flags |= 0x424;
-    for item in items {
-        if f.move_into(item, receiver, true) {
-            loot.moved.push(item);
-        } else {
-            loot.failed = true;
+    f.with_flags(CREATURE_TAKE, |f| {
+        for item in items {
+            if f.move_into(item, receiver) {
+                loot.moved.push(item);
+            } else {
+                loot.failed = true;
+            }
         }
-    }
-    f.world.inventory_flags = flags;
-    f.flash_if_failed(&loot);
+    });
     loot
 }
 
@@ -86,11 +90,7 @@ pub fn create_items_in(f: &mut Functions<'_>, owner: u32, resref: &str, count: i
 /// it, into the receiver's backpack. The flags 0x424 are or'd in at 0x006A7184 (restored at 0x006A729B), so the
 /// events are delivered at once. The exe's rollback of what a failed move had moved (0x00762FB0) has nothing to undo for one item.
 pub fn acquire_item(f: &mut Functions<'_>, receiver: u32, item: u32) -> Loot {
-    let flags = f.world.inventory_flags;
-    f.world.inventory_flags |= 0x424;
-    let loot = take_one(f, receiver, item);
-    f.world.inventory_flags = flags;
-    loot
+    f.with_flags(CREATURE_TAKE, |f| take_one(f, receiver, item))
 }
 
 /// `Container.AcquireItem <item>` (`CCPlaceable::HandleMessage` 0x0074FCC0): one item, a pack item dropped on
@@ -99,11 +99,7 @@ pub fn acquire_item(f: &mut Functions<'_>, receiver: u32, item: u32) -> Loot {
 /// 0x20 (REMOVED's flag 0, which no script reads) nor the 0x4 (no new-item notice) bit is set. The creature's single
 /// take (`acquire_item`) runs under 0x424.
 pub fn container_acquire_item(f: &mut Functions<'_>, container: u32, item: u32) -> Loot {
-    let flags = f.world.inventory_flags;
-    f.world.inventory_flags |= 0x400;
-    let loot = take_one(f, container, item);
-    f.world.inventory_flags = flags;
-    loot
+    f.with_flags(DELIVER_NOW, |f| take_one(f, container, item))
 }
 
 /// `Container.InventoryClosedMessage` (`CCPlaceable::HandleMessage` 0x0074E8D0, DAOLib dev/PLACEABLES.md): the
@@ -118,12 +114,11 @@ fn take_one(f: &mut Functions<'_>, to: u32, item: u32) -> Loot {
     if !f.possessor(to) || f.item(item).is_none() {
         return loot;
     }
-    if f.move_into(item, to, true) {
+    if f.move_into(item, to) {
         loot.moved.push(item);
     } else {
         loot.failed = true;
     }
-    f.flash_if_failed(&loot);
     loot
 }
 
@@ -134,8 +129,8 @@ fn take_one(f: &mut Functions<'_>, to: u32, item: u32) -> Loot {
 /// queued. Then the money (0x006B9620; COMBAT.md "The body bag", read 2026-10-22): when the creature's count
 /// (+0xBF0 -> +0x28 -> +0x90) is above 0 a new `gen_im_copper` item of that stack is made (0x007595A0), put into the
 /// bag (0x007634B0), and the count lowered by the same amount (`Money::Subtract`, 0x007CA020, lowered). The order is
-/// the backpack, the equipment, the money. The creature's equipped items flagged +0x5D0 (being destroyed) are destroyed
-/// first (0x006A5CD0), which has no counterpart here. Nothing for anything else.
+/// the backpack, the equipment, the money. The creature's equipped items flagged +0x5D0 (made ammunition, DefaultAmmo)
+/// are destroyed first, for each weapon set (0x006A5CD0, `destroy_made_ammo`). Nothing for anything else.
 pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     let Some(creature) = f
         .world
@@ -148,6 +143,9 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     if f.world.get(creature).is_none_or(|c| c.kind != ObjectType::Creature) {
         return;
     }
+    for set in 0..2 {
+        f.destroy_made_ammo(creature, set);
+    }
     let Some(c) = f.world.get(creature) else { return };
     let droppable = |f: &Functions<'_>, i: &u32| f.item(*i).is_some_and(|i| i.droppable);
     // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here).
@@ -155,7 +153,7 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     let worn: Vec<u32> = c.equipped.values().chain(c.weapon_sets.values()).copied().collect();
     for item in carried.into_iter().chain(worn) {
         if droppable(f, &item) {
-            f.move_into(item, bag, false);
+            f.move_into(item, bag);
         }
     }
     let purse = f.world.pack_of(creature);
@@ -187,22 +185,12 @@ pub fn lootable_body_bag(world: &crate::world::World, creature: u32) -> Option<u
     if !world.creature_dead(creature) {
         return None;
     }
-    let bag = c.state.get("body_bag").map(|&b| b as u32)?;
+    let bag = crate::combat::body_bag::body_bag(world, creature);
     let b = world.get(bag).filter(|b| b.kind == ObjectType::Placeable)?;
     if b.state.get("interactive").copied().unwrap_or(0) == 0 {
         return None;
     }
-    let droppable = |i: &u32| world.get(*i).and_then(|o| o.item.as_ref()).is_some_and(|i| i.droppable);
-    let money = world
-        .get(world.pack_of(creature))
-        .and_then(|p| p.state.get("money"))
-        .copied()
-        .unwrap_or(0);
-    let things = money > 0
-        || world.backpack(creature).iter().any(droppable)
-        || c.equipped.values().chain(c.weapon_sets.values()).any(droppable)
-        || !world.backpack(bag).is_empty();
-    things.then_some(bag)
+    (crate::combat::body_bag::has_loot(world, c) || !b.inventory.is_empty()).then_some(bag)
 }
 
 /// 0x00755A70's property-list test: lists of the same size, each id of one found in the other with the same power.
@@ -218,26 +206,10 @@ fn same_properties(a: &crate::items::ItemProps, b: &crate::items::ItemProps) -> 
 }
 
 impl Functions<'_> {
-    fn flash_if_failed(&mut self, loot: &Loot) {
-        if loot.failed {
-            // The GUI call (string 0xB0F4C8 to the "inventory" movie); the movie is the host's.
-            self.log.push("gui: inventory Inventory.FlashFullOverlay".to_owned());
-        }
-    }
-
     /// Whether an item takes a place in the backpack: not a plot item (the `Inventory` keeps those apart,
     /// +0x18) nor copper (the money location, +0x28).
     pub(crate) fn in_backpack(&self, item: u32) -> bool {
         self.item(item).is_some_and(|i| !i.plot && i.base_item != COPPER)
-    }
-
-    /// The entries of an object's backpack that count against the limit.
-    pub(crate) fn entries(&self, owner: u32) -> usize {
-        self.world
-            .backpack(owner)
-            .iter()
-            .filter(|&&i| self.in_backpack(i))
-            .count()
     }
 
     /// The stack in `to`'s backpack an item merges onto (`FindLocationFor`, 0x00761340, through
@@ -311,56 +283,80 @@ impl Functions<'_> {
         false
     }
 
-    /// `Backpack::CanAdd` (0x007CA890), under the `Inventory`'s (0x0073F600): a plot item or copper is let
-    /// through; a stack that merges fits; else the entries must be under the limit. (Scripted adds, which
-    /// set the flag 0x10 and skip all this, do not come here.)
+    /// The destination's `CanAdd` (the wrapper 0x007611A0 over `Backpack::CanAdd` 0x007CA890, under the `Inventory`'s
+    /// 0x0073F600): passed by the global flags 0x100 (the wrapper) and 0x10 (the backpack); else, in an `Inventory`, a
+    /// plot item or copper is let through (their locations are apart); a stack that merges fits; else the entries must
+    /// be under the limit, which a store's repository has none of (-1). A placeable's repository exempts nothing.
     fn can_add(&self, to: u32, item: u32) -> bool {
-        // A store keeps its items in its own container (+0x444, stores.md), not a Backpack: the backpack's 96 slots
-        // are not its limit (#157). No store limit is read (a MaxItems of the .utm is not in DAOLib's notes).
-        self.world
-            .get(to)
-            .is_some_and(|o| o.kind == crate::world::ObjectType::Store)
-            || !self.in_backpack(item)
+        if self.world.inventory_flags & (NO_CAN_ADD | NO_WRAPPER_CHECK) != 0 {
+            return true;
+        }
+        let max = self.world.max_slots(to);
+        max < 0
+            || (self.world.is_inventory(to) && !self.in_backpack(item))
             || self.stack_for(to, item).is_some()
-            || (self.entries(to) as i32) < self.world.max_slots(to)
+            || (self.world.backpack_entries(to) as i32) < max
     }
 
-    /// INVENTORY_ADDED or INVENTORY_REMOVED to an inventory's owner, as 0x00763100 and 0x00763240 raise
-    /// them: nothing for an item being destroyed; object 0 the item, int 0 1 where delivered at once (the
-    /// flag 0x400) and 0 where queued. REMOVED also has flag 0 = bit 5 of the global flags, which the
-    /// scripts do not read and nothing here keeps. Delivered through the owner's script as the engine's
-    /// `DeliverNow` (0x0064AD80) does.
-    fn raise_inventory(&mut self, kind: i32, owner: u32, item: u32, now: bool) {
-        if !now {
-            self.inventory_event(kind, owner, item);
+    /// INVENTORY_ADDED or INVENTORY_REMOVED to an inventory's owner, as `RaiseItemAdded` 0x00763100 and
+    /// `RaiseItemRemoved` 0x00763240 raise them: none under the global flag 0x2, for made ammunition (item +0x5D0,
+    /// DefaultAmmo), or to an owner that has switched the event off (the gate 0x00698490); object 0 the item, int 0 1
+    /// where the flag 0x400 delivers it at once (as the engine's `DeliverNow`, 0x0064AD80, does) and 0 where it is
+    /// queued (handler 10, 0x0064ACE0). REMOVED also has flag 0 = bit 5 of the global flags, which the scripts do not
+    /// read and nothing here keeps.
+    pub(crate) fn inventory_event(&mut self, kind: i32, owner: u32, item: u32) {
+        let flags = self.world.inventory_flags;
+        if flags & NO_EVENTS != 0 || self.is_made(item) {
             return;
         }
+        let now = flags & DELIVER_NOW != 0;
         for owner in self.world.inventory_recipients(owner) {
-            if self.world.get(owner).is_none() || self.world.get(item).is_none_or(|i| i.destroy_at.is_some()) {
+            if self.world.get(owner).is_none() || gated(self.world, owner, kind) {
                 continue;
             }
             let mut e = EventData::new(kind);
             e.creator = owner;
             e.target = owner;
             e.objects = vec![item];
-            e.ints = vec![1];
-            if let Err(error) = self.run_on_object(owner, e) {
-                self.log.push(format!("event {kind} of {owner}: {error}"));
+            e.ints = vec![i32::from(now)];
+            if now {
+                if let Err(error) = self.run_on_object(owner, e) {
+                    self.log.push(format!("event {kind} of {owner}: {error}"));
+                }
+            } else {
+                let at = self.world.now;
+                self.world.queue(Queued {
+                    at,
+                    event: e,
+                    script: None,
+                });
             }
         }
     }
 
-    /// One item moved into `to` (`MoveItem`, 0x00762C40): nothing if the item is already there; refused if
-    /// `to` cannot add it (the holder's `CanRemove` lets everything through that is read). Else it leaves
-    /// its holder (UNEQUIP where it was worn, INVENTORY_REMOVED to the holder, then the emptied-container
-    /// check, 0x0074FC60), and goes to `to`, merged onto a stack where one takes it, INVENTORY_ADDED to `to`
-    /// after (0x00762990: remove, then add; the ADDED event at the end of the add, 0x00762558). Copper going to a
-    /// pool member is added to the party's purse and the item deleted (`Inventory::Add` 0x00740950, 0x007409FA to
-    /// 0x00740AAB: base item 0x11 and the Inventory's owner the party object); going to any other creature it stays
-    /// a copper stack in its backpack and its own money is untouched (`add_item`); the item's own event runs and it is
-    /// gone. An item merged into a stack is gone the same way, its size in the stack when the event runs.
-    /// `now`: the events delivered at once (the takes) or queued (the body bag's fill).
-    pub(crate) fn move_into(&mut self, item: u32, to: u32, now: bool) -> bool {
+    /// One item taken off whoever holds it (`ForScript_RemoveItem` 0x00762100 and the holder's `Remove` 0x007619E0):
+    /// out of its slot or backpack, UNEQUIP where it was worn, INVENTORY_REMOVED to the holder's owner, then the
+    /// emptied-container check (0x0074FC60, run after every removal from a placeable). The item is left with no
+    /// holder, for the caller to place or destroy. Answers the holder; nothing is done for an item held by no one.
+    pub(crate) fn take_item(&mut self, item: u32) -> u32 {
+        if self.item(item).is_none_or(|i| i.owner == OBJECT_INVALID) {
+            return OBJECT_INVALID;
+        }
+        let (from, slot) = self.detach(item);
+        if let Some(slot) = slot {
+            self.equip_event(EVENT_UNEQUIP, from, item, slot);
+        }
+        self.inventory_event(EVENT_INVENTORY_REMOVED, from, item);
+        self.emptied(from);
+        from
+    }
+
+    /// One item moved into `to` (`MoveItem`, 0x00762C40 over 0x00762990: remove, then add): nothing if the item is
+    /// already there; refused if `to` cannot add it (`can_add`; the holder's `CanRemove` lets everything through that
+    /// is read). Else it leaves its holder (`take_item`) and goes to `to` (`add_item`), merged onto a stack where one
+    /// takes it, INVENTORY_ADDED to `to` after (the ADDED event at the end of the add, 0x00762558). The global flags
+    /// say how: 0x2 no events, 0x400 delivered at once, 0x10 and 0x100 no limit, 0x4 no alert (`inventory_flags`).
+    pub(crate) fn move_into(&mut self, item: u32, to: u32) -> bool {
         let Some(holder) = self.item(item).map(|i| i.owner) else {
             return false;
         };
@@ -371,37 +367,37 @@ impl Functions<'_> {
         if !self.can_add(to, item) {
             return false;
         }
-        let (from, slot) = self.detach(item);
-        if let Some(slot) = slot {
-            self.equip_event(EVENT_UNEQUIP, from, item, slot);
-        }
-        self.raise_inventory(EVENT_INVENTORY_REMOVED, from, item, now);
-        self.emptied(from);
-        self.add_item(item, to, now);
+        self.take_item(item);
+        self.add_item(item, to);
         true
     }
 
+    /// `body` run with the bits `bits` or'd into the global item flags, which are put back after.
+    pub(crate) fn with_flags<R>(&mut self, bits: u32, body: impl FnOnce(&mut Self) -> R) -> R {
+        let flags = self.world.inventory_flags;
+        self.world.inventory_flags |= bits;
+        let out = body(self);
+        self.world.inventory_flags = flags;
+        out
+    }
+
     /// The add of one item with no holder into `to` (`Inventory::Add` 0x00740950 and `Backpack::Add` 0x00762240):
-    /// copper into a pool member's Inventory is added whole to the party's purse and the item deleted, with no
-    /// INVENTORY_ADDED (the branch 0x00740A01-0x00740A56 makes no call to 0x00763390, ItemPossessor::OnItemAdded, which
-    /// raises it; DAOLib dev/ITEMS.md,
+    /// copper into the party's Inventory (the party object's, or a pool member's, which is the same) is added whole to
+    /// the party's purse and the item deleted, with no INVENTORY_ADDED (the branch 0x00740A01-0x00740A56 makes no call
+    /// to 0x00763390, ItemPossessor::OnItemAdded, which raises it; DAOLib dev/ITEMS.md,
     /// "Copper made by it"; the absence of the raise is [I]); an item merging whole onto stacks is gone the same way
-    /// with the event raised (what does not fit is placed); a recipe into a creature's Inventory is learnt and deleted (`learn_recipe`); else it is
-    /// placed, the event raised. Answers whether an item was placed or merged (true), false when it was consumed as
-    /// money or a recipe.
-    pub(crate) fn add_item(&mut self, item: u32, to: u32, now: bool) -> bool {
+    /// with the event raised (what does not fit is placed); a recipe into an Inventory is learnt and deleted
+    /// (`learn_recipe`); else it is placed, the event raised. Answers whether an item was placed or merged (true),
+    /// false when it was consumed as money or a recipe.
+    pub(crate) fn add_item(&mut self, item: u32, to: u32) -> bool {
         if self.learn_recipe(item, to) {
             return false;
         }
         let stack = self.item(item).map_or(0, |i| i.stack);
         let copper = self.item(item).is_some_and(|i| i.base_item == COPPER);
-        let purse = self
-            .world
-            .get(to)
-            .filter(|o| o.kind == ObjectType::Creature && copper && crate::party::in_pool(self.world, to))
-            .and_then(|_| self.purse(to));
-        if let Some(purse) = purse {
-            if let Some(p) = self.world.get_mut(purse) {
+        let party = self.world.party();
+        if copper && self.world.pack_of(to) == party {
+            if let Some(p) = self.world.get_mut(party) {
                 let v = p.state.get("money").copied().unwrap_or(0).saturating_add(stack);
                 p.state.insert("money", v);
             }
@@ -412,15 +408,14 @@ impl Functions<'_> {
         if !consumed {
             self.put_in(to, item);
         }
-        self.raise_inventory(EVENT_INVENTORY_ADDED, to, item, now);
+        self.inventory_event(EVENT_INVENTORY_ADDED, to, item);
         // Into the party's inventory (a pool member's, which is the party's): `CCParty`'s OnItemAdded (0x006313A0, its
         // possessor's slot 7; DAOLib dev/ITEMS.md) raises the "Items received" alert after INVENTORY_ADDED unless the
         // global flags hold 0x2 or 0x4 (the 0x4 test inside the 0x2 branch, 0x006313E8), and 0x00629620 makes it only
         // outside the loading mode (GM_LOADING 9) and when none is up (0x00628500(3)). That a merge onto a stack goes
         // through the same slot is [I].
-        if self.world.inventory_flags & 0x6 == 0
-            && self.world.get(to).is_some_and(|o| o.kind == ObjectType::Creature)
-            && crate::party::in_pool(self.world, to)
+        if self.world.inventory_flags & (NO_EVENTS | NO_ALERT) == 0
+            && self.world.pack_of(to) == party
             && self.world.interface.game_mode != GameMode::Loading
         {
             self.world.interface.items_alert = true;
@@ -447,10 +442,7 @@ impl Functions<'_> {
         let Some((base, plot, id)) = self.item(item).map(|i| (i.base_item, i.plot, i.props.crafting_recipe)) else {
             return false;
         };
-        if base != crate::crafting::BASE_ITEM_RECIPE
-            || plot
-            || self.world.get(to).is_none_or(|o| o.kind != ObjectType::Creature)
-        {
+        if base != crate::crafting::BASE_ITEM_RECIPE || plot || !self.world.is_inventory(to) {
             return false;
         }
         let holder = self.world.pack_of(to);
@@ -755,7 +747,7 @@ mod tests {
         let vial = s.give(chest, "vial", 1);
         let copper = s.give(chest, "gen_im_copper", 250);
         let sword2 = s.give(chest, "sword", 1);
-        let (loot, log) = s.with(|f| acquire_all_items(f, hero, chest));
+        let (loot, _log) = s.with(|f| acquire_all_items(f, hero, chest));
         // The arrows merged, the plot vial and the copper are not counted against the limit, both swords stay. The
         // hero here is no pool member, so its Inventory's owner is not the party and the copper stays a stack.
         assert_eq!(
@@ -769,7 +761,6 @@ mod tests {
         assert!(s.world.get(arrows).is_none());
         assert_eq!(s.world.get(hero).unwrap().inventory.len(), BACKPACK_MAX + 2);
         assert_eq!(s.world.get(chest).unwrap().inventory, [sword, sword2]);
-        assert!(log.iter().any(|l| l.contains("FlashFullOverlay")), "{log:?}");
         // Copper taken by a creature outside the party stays a copper stack (`Inventory::Add` 0x00740950).
         assert!(s.world.get(hero).unwrap().state.get("money").is_none_or(|&m| m == 0));
         assert_eq!(s.stack(copper), 250);

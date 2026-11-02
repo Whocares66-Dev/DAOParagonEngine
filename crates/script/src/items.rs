@@ -47,6 +47,7 @@ const MATERIAL_TYPES: i32 = 89;
 const ITEM_STAT_DEFINES: i32 = 109;
 const ITEM_STATS: i32 = 110;
 const MATERIAL_RULES: i32 = 159;
+const ITEM_PROPERTIES: i32 = 107;
 /// TS_Material: the materials of each material progression, by level (`ScaleEquippedItems`).
 const TS_MATERIAL: i32 = 199;
 /// apr_base, the appearances.
@@ -59,6 +60,18 @@ pub(crate) const EVENT_INVENTORY_ADDED: i32 = 6;
 pub(crate) const EVENT_INVENTORY_REMOVED: i32 = 7;
 const EVENT_EQUIP: i32 = 11;
 pub(crate) const EVENT_UNEQUIP: i32 = 12;
+
+/// The bits of the engine's global item flags (0x00C371B4) the item code reads (DAOLib dev/ITEMS.md, "Taking loot"):
+/// no inventory events, no "Items received" alert, `Backpack::CanAdd` skipped, the `CanAdd` and `CanRemove` wrappers
+/// skipped, and the events delivered at once.
+pub(crate) const NO_EVENTS: u32 = 0x2;
+pub(crate) const NO_ALERT: u32 = 0x4;
+pub(crate) const NO_CAN_ADD: u32 = 0x10;
+pub(crate) const NO_WRAPPER_CHECK: u32 = 0x100;
+pub(crate) const DELIVER_NOW: u32 = 0x400;
+/// No ammunition is made (`MakeAmmunition` 0x006A0750 returns at once, test at 0x006A0780); the weapon-set switch sets
+/// 0x202 (DAOLib dev/ITEMS.md).
+pub(crate) const NO_AMMO: u32 = 0x200;
 
 /// script.ldf's `GET_ITEMS_OPTION_*`.
 const OPTION_BACKPACK: i32 = 0;
@@ -77,8 +90,8 @@ pub struct ItemTemplate {
     /// Its StackSize, 1 where it has none.
     pub stack: i32,
     pub tag: String,
-    /// Its Cost.
-    pub value: i32,
+    /// Its Cost, the field the template load reads into the item's +0x5B8 (0x007572D0).
+    pub cost: i32,
     pub plot: bool,
     pub unique: bool,
     pub damaged: bool,
@@ -99,7 +112,7 @@ pub struct ItemTemplate {
 /// One of a creature template's items: its `.uti`, its slot (the entry's GFF3 struct ID, an
 /// `INVENTORY_SLOT_*`; 255 in the backpack's list), its weapon set (SetNumber, -1 where absent),
 /// the entry's StackSize and its Droppable and Stealable, which go over the template's.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TemplateItem {
     pub resref: String,
     /// The entry's StackSize (1 where it has none).
@@ -140,7 +153,11 @@ pub struct ItemData {
     /// events, is never used up by a shot, is destroyed (not packed) where it is taken off, and is never saved.
     pub made: bool,
     pub heraldry: i32,
+    /// Its Cost (+0x5A8, per unit): counted by `recalculate_cost` (0x00755430) from `base_cost`, the material, the
+    /// properties and the runes, and kept as it is by a save's load.
     pub value: i32,
+    /// The Cost of its template (+0x5B8, `BaseCost` in a save): what `value` is counted from.
+    pub base_cost: i32,
     pub ability: i32,
     /// What its stats added to its wearer's property modifiers while equipped: (property,
     /// amount), taken off as they were put on.
@@ -190,7 +207,8 @@ impl ItemData {
             damaged: t.damaged,
             made: false,
             heraldry: t.heraldry,
-            value: t.value,
+            value: t.cost,
+            base_cost: t.cost,
             ability: t.ability,
             applied: Vec::new(),
             props: ItemProps {
@@ -234,7 +252,6 @@ fn active_set(world: &World, creature: u32) -> i32 {
 /// tables, so the switch's UNEQUIP and EQUIP reach the creature's script: player_core's handlers take a
 /// conditioned mode off and put the item set's bonus on (#321).
 pub fn switch_weapon_set(f: &mut Functions<'_>, creature: u32, set: i32) {
-    const SETS: i32 = 2;
     let next = if set == -1 {
         (active_set(f.world, creature) + 1) % SETS
     } else {
@@ -245,10 +262,23 @@ pub fn switch_weapon_set(f: &mut Functions<'_>, creature: u32, set: i32) {
     }
 }
 
-/// What an object holds in a slot of a weapon set (-1 the active one).
+/// How many weapon sets a creature has.
+const SETS: i32 = 2;
+
+/// The set a set number names: a number not below the count (-1 included) is the active set (the lookup 0x00797C00,
+/// `Equipment` 0x00797AA0).
+fn resolve_set(world: &World, creature: u32, set: i32) -> i32 {
+    if (0..SETS).contains(&set) {
+        set
+    } else {
+        active_set(world, creature)
+    }
+}
+
+/// What an object holds in a slot of a weapon set (a number not below the count the active one).
 fn in_slot(world: &World, creature: u32, slot: i32, set: i32) -> Option<u32> {
     let o = world.get(creature)?;
-    if set < 0 || set == active_set(world, creature) || !WEAPON_SLOTS.contains(&slot) {
+    if set == active_set(world, creature) || !(0..SETS).contains(&set) || !WEAPON_SLOTS.contains(&slot) {
         o.equipped.get(&slot).copied()
     } else {
         o.weapon_sets.get(&(set, slot)).copied()

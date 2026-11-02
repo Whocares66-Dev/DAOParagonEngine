@@ -2,10 +2,9 @@
 //! destroyed, and an owner's template items loaded.
 
 use super::{
-    BITM_BASE, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP, ItemData, OPTION_BACKPACK,
-    OPTION_EQUIPPED, STORED_FOR, TemplateItem,
+    BITM_BASE, ITEM_PROPERTIES, ItemData, MATERIAL_RULES, MATERIAL_TYPES, OPTION_BACKPACK, OPTION_EQUIPPED, STORED_FOR,
+    TemplateItem,
 };
-use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::ObjectType;
@@ -30,10 +29,10 @@ impl Functions<'_> {
         self.base_column(item, "StackSize").unwrap_or(0)
     }
 
-    /// Whether an item stacks (0x00753C60, DAOLib dev/script_commands/items.md): not being
-    /// destroyed, and its StackSize above 1.
+    /// Whether an item stacks (`IsStackable`, 0x00753C60, DAOLib dev/script_commands/items.md): not the engine's
+    /// made ammunition (item +0x5D0, registered as DefaultAmmo), and its StackSize above 1.
     pub(crate) fn stacks(&self, item: u32) -> bool {
-        self.world.get(item).is_some_and(|o| o.destroy_at.is_none()) && self.max_stack(item) > 1
+        self.world.get(item).is_some() && !self.is_made(item) && self.max_stack(item) > 1
     }
 
     /// An item's count where items are counted: its stack for one that stacks, else 1.
@@ -56,25 +55,6 @@ impl Functions<'_> {
         })
     }
 
-    /// An item out of whoever holds it into a placeable's inventory, as `StorePartyInventory` and
-    /// `StoreFollowerInventory` (`0x00638D10`, `0x00638EB0`) move it: they set the global flag 0x100
-    /// alone (`0x00638E2E`, `0x00638FF3`), which only makes the CanAdd and CanRemove wrappers pass
-    /// (ITEMS.md); the inventory events are silenced by 0x2 alone, so INVENTORY_REMOVED (to the
-    /// holder) and INVENTORY_ADDED (to the placeable) are raised for each item, as a script's
-    /// MoveItem raises them. UNEQUIP only where the item was in the active set's slots (the
-    /// Equipment remove callback, `0x00797E20`, acts for the active set alone); an item of another
-    /// set is carried out with no UNEQUIP and no change of stats (DAOLib dev/ITEMS.md, "Read for
-    /// DAOParagonEngine #169 (items)").
-    pub(super) fn stow(&mut self, item: u32, placeable: u32) {
-        let (from, slot) = self.detach(item);
-        self.put_in(placeable, item);
-        if let Some(slot) = slot {
-            self.equip_event(EVENT_UNEQUIP, from, item, slot);
-        }
-        self.inventory_event(EVENT_INVENTORY_REMOVED, from, item);
-        self.inventory_event(EVENT_INVENTORY_ADDED, placeable, item);
-    }
-
     /// A bitm_base float of an item's base item.
     pub(super) fn base_float(&self, item: u32, column: &str) -> Option<f32> {
         let base = self.item(item)?.base_item;
@@ -95,7 +75,45 @@ impl Functions<'_> {
         // The template load sets the material through SetItemMaterialType (0x007572D0 calls 0x00756540 at 0x00757558),
         // which sizes the rune slots.
         self.fit_runes(id);
+        // The template load's last step counts the Cost (0x0075795C).
+        self.recalculate_cost(id);
         Some(id)
+    }
+
+    /// An item's Cost counted again (`CCItem::RecalculateCost`, 0x00755430; DAOLib dev/ITEMS.md "Item value"): its
+    /// base cost times the CostMultiplier of the materialrules row its material's `Material` names (the row 1 and the
+    /// multiplier 1.0 where the tables give none), truncated; with as many powers as properties, each property's
+    /// itemprps `BaseCost` times its power added, then for ammunition (bitm_base `Type` 7) a positive sum cut to 0.33 of
+    /// it, at least 1; then the Cost of each rune in its slots. Called at the template load, by a material change and
+    /// by a rune's attach and detach (0x007566DC, 0x00759BF3, 0x00759DCE), and by no property command. Nothing where
+    /// the host has no tables.
+    pub(crate) fn recalculate_cost(&mut self, item: u32) {
+        let (Some(data), Some(i)) = (self.data, self.item(item)) else {
+            return;
+        };
+        let row = data.m2da_int(MATERIAL_TYPES, "Material", i.material, "").unwrap_or(1);
+        let multiplier = data
+            .m2da_float(MATERIAL_RULES, "CostMultiplier", row, "")
+            .unwrap_or(1.0);
+        let costs: Option<Vec<(i32, i32)>> = (i.props.properties.len() == i.props.powers.len()).then(|| {
+            i.props
+                .properties
+                .iter()
+                .zip(&i.props.powers)
+                .map(|(&id, &power)| (data.m2da_int(ITEM_PROPERTIES, "BaseCost", id, "").unwrap_or(0), power))
+                .collect()
+        });
+        let ammunition = data.m2da_int(BITM_BASE, "Type", i.base_item, "") == Some(7);
+        let runes = i
+            .runes
+            .iter()
+            .filter_map(|&r| self.item(r))
+            .map(|r| r.value)
+            .fold(0, i32::saturating_add);
+        let value = cost_of(i.base_cost, f64::from(multiplier), costs.as_deref(), ammunition).saturating_add(runes);
+        if let Some(i) = self.item_mut(item) {
+            i.value = value;
+        }
     }
 
     /// Puts an item in an object's inventory (the backpack): the party's for a pool member, which then
@@ -152,57 +170,40 @@ impl Functions<'_> {
         (owner, slot)
     }
 
-    /// INVENTORY_ADDED or INVENTORY_REMOVED to an inventory's owner, queued: object 0 the item,
-    /// int 0 0 (1 when delivered at once, which nothing here does).
-    pub(crate) fn inventory_event(&mut self, kind: i32, owner: u32, item: u32) {
-        // Made ammunition raises none (item +0x5D0).
-        if self.is_made(item) {
-            return;
-        }
-        for owner in self.world.inventory_recipients(owner) {
-            if self.world.get(owner).is_none() {
-                continue;
-            }
-            let mut e = EventData::new(kind);
-            e.creator = owner;
-            e.target = owner;
-            e.objects = vec![item];
-            e.ints = vec![0];
-            let at = self.world.now;
-            self.world.queue(Queued {
-                at,
-                event: e,
-                script: None,
-            });
-        }
-    }
-
-    /// An item out of whoever holds it, not destroyed: `ScriptBackend::ForScript_RemoveItem(item,
-    /// -1)`'s take (0x00762100) as `DestroyObject` with no delay makes it (objects.rs), UNEQUIP
-    /// where it was equipped and INVENTORY_REMOVED to the holder, as `remove_item` sends them.
-    pub(crate) fn take_item(&mut self, item: u32) {
-        let (owner, slot) = self.detach(item);
-        if owner == OBJECT_INVALID {
-            return;
-        }
-        if let Some(slot) = slot {
-            self.equip_event(EVENT_UNEQUIP, owner, item, slot);
-        }
-        self.inventory_event(EVENT_INVENTORY_REMOVED, owner, item);
-    }
-
-    /// An item out of whoever holds it (UNEQUIP where it was equipped) and destroyed.
+    /// An item taken off whoever holds it (`take_item`: UNEQUIP, INVENTORY_REMOVED) and destroyed (the item's
+    /// slot 0x198, which goes through `ForScript_RemoveItem` 0x00762100).
     pub(crate) fn remove_and_destroy(&mut self, item: u32) {
-        let (owner, slot) = self.detach(item);
-        if let Some(slot) = slot {
-            self.equip_event(EVENT_UNEQUIP, owner, item, slot);
-        }
+        self.take_item(item);
         self.world.destroy(item);
     }
 
-    /// A placeable's template `ItemList` made into its inventory: each entry's item as made from its
-    /// `.uti`, with the entry's StackSize, Droppable and Stealable over it. Nothing is cleared first (the
-    /// list loader only appends), and no INVENTORY_ADDED is raised, as for a creature's backpack.
+    /// One entry of a template's item list made and added (the list loader 0x00761EC0, which a creature's backpack
+    /// and a placeable's inventory share): the item as made from its `.uti`, with the entry's StackSize, Droppable and
+    /// Stealable over it and, for a store's stock, its infinite flag set before the add; added through
+    /// `Backpack::Add` (0x00762240), which merges it onto a stack that takes it (a template's three poultices are one
+    /// stack of three). No INVENTORY_ADDED is raised: the loads run under the flag 0x2 (DAOLib dev/ITEMS.md, "A
+    /// store's load"). The item made, or none where there is no such template; the item is gone where it merged.
+    pub(crate) fn add_listed(&mut self, to: u32, entry: &TemplateItem, infinite: bool) -> Option<u32> {
+        let Some(item) = self.make_item(&entry.resref) else {
+            self.log.push(format!("no item {}", entry.resref));
+            return None;
+        };
+        if let Some(i) = self.item_mut(item) {
+            i.stack = entry.stack.max(1);
+            i.droppable = entry.droppable;
+            i.stealable = entry.stealable;
+            i.props.infinite = infinite;
+        }
+        if self.merge_onto_stacks(to, item) {
+            self.world.destroy(item);
+        } else {
+            self.put_in(to, item);
+        }
+        Some(item)
+    }
+
+    /// A placeable's template `ItemList` made into its inventory (`add_listed`). Nothing is cleared first (the
+    /// list loader only appends).
     pub(crate) fn load_placeable_items(&mut self, placeable: u32, template: &str) {
         let template = template.to_ascii_lowercase();
         let template = template.strip_suffix(".utp").unwrap_or(&template);
@@ -214,16 +215,7 @@ impl Functions<'_> {
             return;
         }
         for entry in self.data.map_or_else(Vec::new, |d| d.placeable_items(template)) {
-            let Some(item) = self.make_item(&entry.resref) else {
-                self.log.push(format!("{template}: no item {}", entry.resref));
-                continue;
-            };
-            if let Some(i) = self.item_mut(item) {
-                i.stack = entry.stack.max(1);
-                i.droppable = entry.droppable;
-                i.stealable = entry.stealable;
-            }
-            self.put_in(placeable, item);
+            self.add_listed(placeable, &entry, false);
         }
     }
 
@@ -255,36 +247,26 @@ impl Functions<'_> {
                 self.remove_and_destroy(item);
             }
         }
-        let made = |f: &mut Self, entry: &TemplateItem| {
-            let item = f.make_item(&entry.resref);
-            match item.and_then(|i| f.item_mut(i)) {
-                Some(i) => {
+        for entry in &items.equipped {
+            // An item the slot refuses goes into the backpack. The exe does so only for the refusal reasons 0 and 2 of
+            // 0x006AF630 and loses it for any other (ITEMS.md:18; the reason is not kept here, so every refusal
+            // stores it: inferred).
+            if let Some(item) = self.make_item(&entry.resref) {
+                if let Some(i) = self.item_mut(item) {
                     i.stack = entry.stack.max(1);
                     i.droppable = entry.droppable;
                     i.stealable = entry.stealable;
                 }
-                None => f.log.push(format!("{template}: no item {}", entry.resref)),
-            }
-            item
-        };
-        for entry in &items.equipped {
-            if let Some(item) = made(self, entry)
-                && !self.equip(creature, item, entry.slot, entry.set)
-            {
-                self.put_in(creature, item);
+                if !self.equip(creature, item, entry.slot, entry.set) {
+                    self.put_in(creature, item);
+                }
+            } else {
+                self.log.push(format!("{template}: no item {}", entry.resref));
             }
         }
         if replace {
             for entry in &items.backpack {
-                if let Some(item) = made(self, entry) {
-                    // The list loader adds through `Backpack::Add` (0x00762240), which merges an item onto a stack
-                    // that takes it: a template's three poultices are one stack of three.
-                    if self.merge_onto_stacks(creature, item) {
-                        self.world.destroy(item);
-                    } else {
-                        self.put_in(creature, item);
-                    }
-                }
+                self.add_listed(creature, entry, false);
             }
         }
     }
@@ -294,11 +276,7 @@ impl Functions<'_> {
     /// each tagged if a tag is given, and droppable as asked; each added as loot is (`add_item`), INVENTORY_ADDED
     /// queued for each placed one (copper onto the party becomes money, no item). The first item's id, or none.
     pub(crate) fn create_items(&mut self, resref: &str, target: u32, count: i32, tag: &str, droppable: bool) -> u32 {
-        let holds = self
-            .world
-            .get(target)
-            .is_some_and(|o| matches!(o.kind, ObjectType::Creature | ObjectType::Placeable | ObjectType::Store));
-        if count <= 0 || !holds {
+        if count <= 0 || !self.possessor(target) {
             return OBJECT_INVALID;
         }
         let Some(first) = self.make_item(resref) else {
@@ -334,7 +312,7 @@ impl Functions<'_> {
             // 0x00740950; DAOLib dev/ITEMS.md "Copper made by it"): copper onto a pool member goes whole to the
             // party's money, the item deleted and no INVENTORY_ADDED raised; the others are placed (or merged) and
             // INVENTORY_ADDED is queued. The flag 0x10 skips `CanAdd`, so no capacity test.
-            self.add_item(item, target, false);
+            self.add_item(item, target);
         }
         // The id the handler reads after the add (0x0067385E): for copper a freed item's, [I] its old id.
         first
@@ -396,25 +374,21 @@ impl Functions<'_> {
     /// that many off as a copy (`split_off`, 0x00759740), which is taken (its holder's owner told: INVENTORY_REMOVED of the
     /// copy, as for a whole item, the common "taking" of inventory.md) and destroyed; any other n (-1, 0, -2, its stack or
     /// more) takes the whole item, which leaves its holder (INVENTORY_REMOVED queued) and is destroyed. Nothing for an
-    /// item being destroyed. Answers how many were removed.
+    /// item that is made ammunition (item +0x5D0, skipped by 0x00762100). Answers how many were removed.
     pub(crate) fn remove_item(&mut self, item: u32, n: i32) -> i32 {
         let Some(stack) = self.item(item).map(|i| i.stack) else {
             return 0;
         };
-        if self.world.get(item).is_some_and(|o| o.destroy_at.is_some()) {
+        if self.is_made(item) {
             return 0;
         }
         if n > 0 && n < stack {
-            let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
             if let Some(copy) = self.split_off(item, n) {
                 self.remove_and_destroy(copy);
-                self.inventory_event(EVENT_INVENTORY_REMOVED, owner, copy);
             }
             return n;
         }
-        let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
         self.remove_and_destroy(item);
-        self.inventory_event(EVENT_INVENTORY_REMOVED, owner, item);
         stack
     }
 
@@ -424,7 +398,7 @@ impl Functions<'_> {
     /// original left untouched; otherwise only for 0 < n < the stack a copy is made and the original's stack lowered by
     /// `n`, else None (the caller takes the whole item). The copy (0x007589D0) keeps the tag, names, droppable and
     /// stealable, base item, material, value, trade state, script variables, abilities, property lists and the infinite
-    /// flag (the buy clears it), but not the wearer or the being-destroyed flag. The copy is put where the original is,
+    /// flag (the buy clears it), but not the wearer or the made-ammunition flag. The copy is put where the original is,
     /// silently, for the caller to move on.
     pub(crate) fn split_off(&mut self, item: u32, n: i32) -> Option<u32> {
         let o = self.world.get(item)?;
@@ -433,18 +407,22 @@ impl Functions<'_> {
         if !keep && !(0 < n && n < data.stack) {
             return None;
         }
-        let (tag, resref, script, locals, strings) = (
+        let (tag, resref, script, locals, strings, effects) = (
             o.tag.clone(),
             o.resref.clone(),
             o.script.clone(),
             o.locals.clone(),
             o.strings.clone(),
+            o.effects.clone(),
         );
         let trade = o.state.get(crate::store::TRADE).copied();
         let holder = data.owner;
         data.stack = n;
         data.owner = OBJECT_INVALID;
         data.applied.clear();
+        // The copy's rune slots are new and empty, sized by its material (`CopyFrom` 0x007589D0 sets the material,
+        // which sizes them, and copies no rune: 0x00756540); the runes stay with the original.
+        data.runes.clear();
         let id = self
             .world
             .add(ObjectType::Item, &tag, &resref, OBJECT_INVALID, [0.0; 3]);
@@ -453,9 +431,13 @@ impl Functions<'_> {
         c.script = script;
         c.locals = locals;
         c.strings = strings;
+        // The effect record's effects are copied (`CopyFrom` 0x007589D0, the item visual effects among them); the
+        // exe copies only those whose +0x48 is 0, which is not read: every one is copied here (inferred).
+        c.effects = effects;
         if let Some(t) = trade {
             c.state.insert(crate::store::TRADE, t);
         }
+        self.fit_runes(id);
         if !keep && let Some(i) = self.item_mut(item) {
             i.stack -= n;
         }
@@ -463,28 +445,6 @@ impl Functions<'_> {
             self.put_in(holder, id);
         }
         Some(id)
-    }
-
-    /// An item from one object's inventory into another's (out of its slot if equipped).
-    pub(super) fn move_item(&mut self, item: u32, to: u32) {
-        if self.world.get(to).is_none() {
-            return;
-        }
-        // Already in the inventory it goes to (the party's, for two members): the exe's check is
-        // `item+0x4E8 == destination` (`0x00762990`), then the location's slot +0x20 with the item's key there
-        // (`0x00761340`: slot +0x50 of the item) and the key asked, which `MoveItem`'s `0x00762C40` made by the same
-        // `0x00761340`: a Backpack's +0x20 (`Inventory` `0x0073F5C0` forwarding to `ListItemLocation` `0x007CA5C0`)
-        // answers the keys' first words equal, so the move ends there (`0x00762A86`): no remove, no add, no event.
-        if self.item(item).is_some_and(|i| i.owner == self.world.pack_of(to)) {
-            return;
-        }
-        let (from, slot) = self.detach(item);
-        self.put_in(to, item);
-        if let Some(slot) = slot {
-            self.equip_event(EVENT_UNEQUIP, from, item, slot);
-        }
-        self.inventory_event(EVENT_INVENTORY_REMOVED, from, item);
-        self.inventory_event(EVENT_INVENTORY_ADDED, to, item);
     }
 
     /// `SetItemMaterialType`: on a wearer, the old material's stats off and the new one's on.
@@ -508,5 +468,38 @@ impl Functions<'_> {
         }
         // 0x00756540 step 5: the rune slots sized to the new count (runes.rs).
         self.fit_runes(item);
+        // Then the Cost counted again (0x007566DC).
+        self.recalculate_cost(item);
+    }
+}
+
+/// The arithmetic of [`Functions::recalculate_cost`] before the runes: `costs` are the (BaseCost, power) of the
+/// properties, none where the lists differ in length (the exe then skips the sum and the ammunition cut alike).
+fn cost_of(base_cost: i32, multiplier: f64, costs: Option<&[(i32, i32)]>, ammunition: bool) -> i32 {
+    let mut value = (f64::from(base_cost) * multiplier) as i32;
+    let Some(costs) = costs else { return value };
+    for &(base, power) in costs {
+        value = value.saturating_add(base.saturating_mul(power));
+    }
+    if ammunition && value > 0 {
+        value = ((f64::from(value) * 0.33) as i32).max(1);
+    }
+    value
+}
+
+#[cfg(test)]
+mod cost_tests {
+    use super::cost_of;
+
+    #[test]
+    fn a_cost_follows_the_exes_arithmetic() {
+        // DAOLib dev/ITEMS.md's check: Cost 3000, Drakeskin x18, one property of BaseCost 2500 at power 5.
+        assert_eq!(cost_of(3000, 18.0, Some(&[(2500, 5)]), false), 66500);
+        // 34 arrows in a save: 4000 x 0.33 = 1320; the stack is no factor. A cheap arrow is worth at least 1.
+        assert_eq!(cost_of(0, 1.0, Some(&[(4000, 1)]), true), 1320);
+        assert_eq!(cost_of(1, 1.0, Some(&[]), true), 1);
+        assert_eq!(cost_of(0, 1.0, Some(&[]), true), 0);
+        // Lists of different lengths: the cost and the material alone.
+        assert_eq!(cost_of(10, 2.0, None, true), 20);
     }
 }

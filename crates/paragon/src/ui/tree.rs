@@ -309,6 +309,12 @@ pub struct ItemView {
     pub runes: Vec<Option<ItemView>>,
     /// Its item properties (item +0x680, rows of itemprps).
     pub properties: Vec<i32>,
+    /// Their powers (item +0x69C), one for each of `properties`.
+    pub powers: Vec<i32>,
+    /// Item +0x640, `Indestructible`.
+    pub indestructible: bool,
+    /// Item +0x5D0, `DefaultAmmo`: the engine's made ammunition.
+    pub default_ammo: bool,
 }
 
 /// An ability listed for the level-up screen: its place in the list and what the screen reads of its abi_base row.
@@ -842,8 +848,16 @@ impl ItemView {
             ["InfiniteStock"] => flag(self.infinite),
             ["RuneSlotMask"] => Some(self.rune_mask.to_string()),
             ["RecipeID"] => Some("0".into()),
-            ["NewlyAcquired"] | ["Indestructible"] | ["DefaultAmmo"] => Some("0".into()),
-            ["Properties"] => Some("0".into()),
+            // Item +0x620: nothing here keeps it (the inventory's clear of it does nothing, gui.rs).
+            ["NewlyAcquired"] => Some("0".into()),
+            ["Indestructible"] => flag(self.indestructible),
+            ["DefaultAmmo"] => flag(self.default_ammo),
+            // The two lists as the movies read them (ItemUtils.as: `GetNumMembers` of the list, then each member by its
+            // index): the count, then a property's itemprps row or its power.
+            ["Properties"] => Some(self.properties.len().to_string()),
+            ["Properties", k] => self.properties.get(k.parse::<usize>().ok()?).map(i32::to_string),
+            ["PropertyPowers"] => Some(self.powers.len().to_string()),
+            ["PropertyPowers", k] => self.powers.get(k.parse::<usize>().ok()?).map(i32::to_string),
             ["RuneSlots"] => Some(self.runes.len().to_string()),
             // A slot: the rune's id, nothing for an empty one (the movie reads it as null).
             ["RuneSlots", k] => self

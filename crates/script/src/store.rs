@@ -94,6 +94,12 @@ fn trade_of(world: &World, item: u32) -> i32 {
     world.get(item).and_then(|o| o.state.get(TRADE).copied()).unwrap_or(0)
 }
 
+fn set_trade(world: &mut World, item: u32, state: i32) {
+    if let Some(o) = world.get_mut(item) {
+        o.state.insert(TRADE, state);
+    }
+}
+
 fn value(world: &World, item: u32) -> i32 {
     world.get(item).and_then(|o| o.item.as_ref()).map_or(0, |i| i.value)
 }
@@ -179,13 +185,16 @@ pub fn stock(f: &mut Functions<'_>, store: u32, template: &StoreTemplate) {
     if let Some(s) = f.world.get_mut(store) {
         s.store = Some(template.data.clone());
     }
+    // The store's StoreList through the list loader, under the flag 0x2 (no INVENTORY_ADDED), the infinite flag set
+    // before the add (`Store::ReadFields` 0x007EBDD0 -> `Backpack::LoadItemsFromTemplate` 0x00761EC0).
     for it in &template.items {
-        let item = f.create_items(&it.resref, store, it.stack.max(1), "", true);
-        if it.infinite
-            && let Some(i) = f.item_mut(item)
-        {
-            i.props.infinite = true;
-        }
+        let entry = crate::items::TemplateItem {
+            resref: it.resref.clone(),
+            stack: it.stack,
+            droppable: true,
+            ..crate::items::TemplateItem::default()
+        };
+        f.add_listed(store, &entry, it.infinite);
     }
 }
 
@@ -209,11 +218,15 @@ pub fn sell(f: &mut Functions<'_>, store: u32, item: u32, n: i32) -> Result<i32,
     } else {
         f.split_off(item, n).ok_or(Refused::NotHeld)?
     };
+    // The state is set before the move (0x007EC2C0, before MoveItemToSlot): CanStack compares it, so a part sold back
+    // at state 1 becomes 0 and merges into the store's stock.
     let was = trade_of(f.world, sold);
+    set_trade(f.world, sold, if was == 1 { 0 } else { 2 });
     if crate::items::loot::container_acquire_item(f, store, sold)
         .moved
         .is_empty()
     {
+        set_trade(f.world, sold, was);
         // Back where it was: a part merged into its stack again.
         if sold != item {
             crate::items::destroy_item(f, sold);
@@ -222,10 +235,6 @@ pub fn sell(f: &mut Functions<'_>, store: u32, item: u32, n: i32) -> Result<i32,
             }
         }
         return Err(Refused::NoRoom);
-    }
-    // (A stack merged into one of the store's is gone; the state is on what remains, as the engine's attribute is.)
-    if let Some(o) = f.world.get_mut(sold) {
-        o.state.insert(TRADE, if was == 1 { 0 } else { 2 });
     }
     add_store_money(f.world, store, -price);
     add_money(f.world, holder, price);
@@ -257,6 +266,8 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
     if let Some(i) = f.item_mut(bought) {
         i.props.infinite = false;
     }
+    // The state is set before the move too (0x007ECF00, before MoveItemToSlot).
+    set_trade(f.world, bought, if was == 2 { 0 } else { 1 });
     if crate::items::loot::acquire_item(f, buyer, bought).moved.is_empty() {
         // The failure (0x007ECF00): if the ORIGINAL in the store is infinite the taken copy is destroyed; otherwise its
         // trade state is put back to the one read at the start and it is moved back into the store's location (where
@@ -272,9 +283,6 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
             }
         }
         return Err(Refused::NoRoom);
-    }
-    if let Some(o) = f.world.get_mut(bought) {
-        o.state.insert(TRADE, if was == 2 { 0 } else { 1 });
     }
     add_store_money(f.world, store, price);
     add_money(f.world, buyer, -price);
@@ -310,7 +318,7 @@ mod tests {
             Some(ItemTemplate {
                 base_item: base,
                 stack: 1,
-                value,
+                cost: value,
                 tag: resref.into(),
                 ability: -1,
                 ..Default::default()
@@ -442,12 +450,12 @@ mod tests {
         assert_ne!(bought, arrows);
         let i = s.world.get(bought).unwrap().item.as_ref().unwrap();
         assert_eq!((i.stack, i.props.properties.clone()), (8, vec![5]));
-        // Sold back 3: they were bought from a store, so they go back at the mark-up; the copy of 3 arrives with the trade
-        // state 1, which `CanStack` (0x00755A70) compares, so it does not merge into the store's stack (the state is set
-        // after the move, stores.md [I] for the order); the buyer's stack is 5.
+        // Sold back 3: they were bought from a store, so they go back at the mark-up; the copy of 3 has its state set to 0
+        // before the move (0x007EC2C0), which `CanStack` (0x00755A70) compares, so it merges into the store's 12; the
+        // buyer's stack is 5.
         assert_eq!(s.with(|f| sell(f, store, bought, 3)), Ok(3 * 16));
         assert_eq!(s.world.get(bought).unwrap().item.as_ref().unwrap().stack, 5);
-        assert_eq!(s.held(store), [("arrows".to_owned(), 12), ("arrows".to_owned(), 3)]);
+        assert_eq!(s.held(store), [("arrows".to_owned(), 15)]);
     }
 
     #[test]

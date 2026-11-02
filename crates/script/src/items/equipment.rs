@@ -2,9 +2,9 @@
 //! and the hands, and the weapons' ammunition and projectiles.
 
 use super::{
-    EVENT_EQUIP, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP, ItemData, ItemTemplate, SLOT_BITE, SLOT_INVALID, SLOT_MAIN,
+    EVENT_EQUIP, EVENT_UNEQUIP, ItemData, ItemTemplate, NO_AMMO, NO_EVENTS, SLOT_BITE, SLOT_INVALID, SLOT_MAIN,
     SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, in_slot,
-    stat_of, stats_of,
+    resolve_set, stat_of, stats_of,
 };
 use crate::combat::attack::RANGED_CAP;
 use crate::vm::events::EventData;
@@ -84,7 +84,10 @@ impl Functions<'_> {
     /// a load (made ammunition is never saved). Not run on a weapon set's switch: each set keeps its own. Another
     /// base item's ammunition already there is taken off first (a real one goes to the pack, a made one is destroyed).
     pub(crate) fn default_ammo(&mut self, creature: u32, set: i32) {
-        let set = if set < 0 { active_set(self.world, creature) } else { set };
+        if self.world.inventory_flags & NO_AMMO != 0 {
+            return;
+        }
+        let set = resolve_set(self.world, creature, set);
         let Some(main) = in_slot(self.world, creature, SLOT_MAIN, set) else {
             return;
         };
@@ -146,7 +149,6 @@ impl Functions<'_> {
                     i.stack = left;
                 }
             } else {
-                self.inventory_event(EVENT_INVENTORY_REMOVED, creature, ammo);
                 self.remove_and_destroy(ammo);
             }
         }
@@ -305,6 +307,10 @@ impl Functions<'_> {
             self.recompute_weapon_style(creature);
         }
         self.weapons_changed(creature);
+        // The event is gated on the item's +0x5D0 (DAOLib dev/ITEMS.md, "EVENT_TYPE_EQUIP"): made ammunition raises none.
+        if self.is_made(item) {
+            return;
+        }
         let mut e = EventData::new(kind);
         e.creator = creature;
         e.target = creature;
@@ -404,20 +410,10 @@ impl Functions<'_> {
     /// answers non-zero, and either the creature has loot (`0x006A90D0`, whose item test `0x006A4440` is
     /// the item's byte +0x4B0, bDroppable: see `has_loot`) or the bag's inventory (`+0x678`) has items.
     /// The `+0x100` (`CCPlaceable` `0x0074C720`) is column 0 of the bag's state (+0x658) in its state
-    /// controller (+0x654, `0x00A3BAE0`), 0 with no controller, and 0 for a 4 when +0x2C4 is set; that a
-    /// body bag's answers non-zero is [I]: it is taken as so.
+    /// controller (+0x654, `0x00A3BAE0`), 0 with no controller, and 0 for a 4 when +0x2C4 is set; that it is the bag
+    /// being interactive is [I], as `lootable_body_bag` takes it (the one test of 0x006AB100).
     fn keeps_style_on_unequip(&self, creature: u32) -> bool {
-        if !self.world.creature_dead(creature) {
-            return false;
-        }
-        let bag = crate::combat::body_bag::body_bag(self.world, creature);
-        let Some(b) = self.world.get(bag).filter(|b| b.kind == ObjectType::Placeable) else {
-            return false;
-        };
-        self.world
-            .get(creature)
-            .is_some_and(|o| crate::combat::body_bag::has_loot(self.world, o))
-            || !b.inventory.is_empty()
+        crate::items::loot::lootable_body_bag(self.world, creature).is_some()
     }
 
     /// `CCCreature::Equip`: an item into a slot of a weapon set (255 lets the item choose: its
@@ -436,7 +432,7 @@ impl Functions<'_> {
         let mask = self.base_column(item, "EquippableSlots");
         let kind = self.base_column(item, "Type").unwrap_or(0);
         let active = active_set(self.world, creature);
-        let set = if set < 0 { active } else { set };
+        let set = resolve_set(self.world, creature, set);
         let slot = if slot == SLOT_INVALID {
             let slots: Vec<i32> = (0..32).filter(|s| mask.unwrap_or(0) & (1 << s) != 0).collect();
             let free = slots.iter().find(|s| in_slot(self.world, creature, **s, set).is_none());
@@ -480,7 +476,7 @@ impl Functions<'_> {
         {
             self.unequip_in(ammo, false);
         }
-        // Ammunition the main hand does not shoot clears the hands (read in outline).
+        // Ammunition the main hand does not shoot clears the hands (read in outline, so inferred: #169).
         if kind == TYPE_AMMO {
             let base = self.item(item).map_or(0, |i| i.base_item);
             let shoots = main.and_then(|m| self.base_column(m, "Ammo")).unwrap_or(0);
@@ -566,6 +562,11 @@ impl Functions<'_> {
     /// the weapon style (`0x006B8D40`) and EQUIP. Only then is the active-set attribute set (`0x00797A6B`), so an EQUIP
     /// handler still reads the old set as active.
     pub(crate) fn switch_weapon_set(&mut self, creature: u32, next: i32) {
+        // The switch sets the global flags 0x202: no inventory events, and no ammunition made (0x006A0780).
+        self.with_flags(NO_EVENTS | NO_AMMO, |f| f.switch_sets(creature, next));
+    }
+
+    fn switch_sets(&mut self, creature: u32, next: i32) {
         let now = active_set(self.world, creature);
         if now == next || self.world.get(creature).is_none() {
             return;
@@ -600,8 +601,8 @@ impl Functions<'_> {
         self.weapons_changed(creature);
     }
 
-    /// `GetItemInEquipSlot`: for the main hand a natural weapon (BITE) first; an item being
-    /// destroyed is none.
+    /// `GetItemInEquipSlot`: for the main hand a natural weapon (BITE) first; the engine's made ammunition (item
+    /// +0x5D0) is none (DAOLib dev/script_commands/inventory.md).
     pub(crate) fn item_in_equip_slot(&self, creature: u32, slot: i32, set: i32) -> u32 {
         let bite = (slot == SLOT_MAIN)
             .then(|| {
@@ -611,7 +612,7 @@ impl Functions<'_> {
             })
             .flatten();
         bite.or_else(|| in_slot(self.world, creature, slot, set))
-            .filter(|i| self.world.get(*i).is_some_and(|o| o.destroy_at.is_none()))
+            .filter(|i| self.world.get(*i).is_some() && !self.is_made(*i))
             .unwrap_or(OBJECT_INVALID)
     }
 }

@@ -234,6 +234,7 @@ fn item_of(i: &SavedItem, now: f64) -> paragon_script::SavedItem {
         material: i.material,
         ability: i.ability,
         value: i.cost,
+        base_cost: i.base_cost,
         locals: locals_of(&i.vars),
         props: paragon_script::ItemProps {
             properties: i.properties.clone(),

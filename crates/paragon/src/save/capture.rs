@@ -162,7 +162,7 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         tag: o.tag.clone(),
         position,
         cost: i.value,
-        base_cost: i.value,
+        base_cost: i.base_cost,
         stack: i.stack,
         ability: i.ability,
         properties: i.props.properties.clone(),
@@ -194,6 +194,9 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
     })
 }
 
+/// A container's or backpack's items, each at Position (0, 0, 0): the list writer (0x00761D10) overwrites each Position
+/// with `LocationToPosition` (slot 25, 0x007615A0), which the backpack inherits from `ItemLocation` and which answers a
+/// static zero vector whatever the location; only the equipment's override (0x00797490) writes a place ({0, 0, x, y}).
 fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
     ids.iter().filter_map(|id| item_of(world, *id, [0.0; 3])).collect()
 }

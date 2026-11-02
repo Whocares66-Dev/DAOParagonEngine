@@ -176,7 +176,7 @@ impl Functions<'_> {
             }
         }
         let party = self.world.party();
-        self.add_item(product, party, false);
+        self.add_item(product, party);
         true
     }
 }

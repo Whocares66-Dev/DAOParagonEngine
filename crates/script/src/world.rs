@@ -806,9 +806,39 @@ impl World {
     /// The backpack's most slots (`GetMaxInventorySize`; the `ListItemLocation` constructor 0x007CAAE0
     /// gives 0x60 = 96, which a script's `SetMaxInventorySize` changes).
     pub fn max_slots(&self, o: u32) -> i32 {
+        let Some(p) = self.get(self.pack_of(o)) else {
+            return crate::items::loot::BACKPACK_MAX as i32;
+        };
+        // A store's template load sets its repository's limit to -1, unlimited (`Store::ReadFields` 0x007EBDD0, ITEMS.md).
+        let default = if p.kind == ObjectType::Store {
+            -1
+        } else {
+            crate::items::loot::BACKPACK_MAX as i32
+        };
+        p.state.get(MAX_SLOTS).copied().unwrap_or(default)
+    }
+
+    /// Whether an object's items are kept in an `Inventory` (a creature's, the party's: with the plot items' and the
+    /// money's locations apart, and recipes) rather than a plain `ItemRepository` (a placeable's, a store's).
+    pub fn is_inventory(&self, o: u32) -> bool {
         self.get(self.pack_of(o))
-            .and_then(|p| p.state.get(MAX_SLOTS).copied())
-            .unwrap_or(crate::items::loot::BACKPACK_MAX as i32)
+            .is_some_and(|p| matches!(p.kind, ObjectType::Creature | ObjectType::Party))
+    }
+
+    /// The entries of an object's backpack that count against the limit: an `Inventory` keeps plot items and copper in
+    /// locations of their own (+0x18, +0x28), a repository has none.
+    pub fn backpack_entries(&self, o: u32) -> usize {
+        let inventory = self.is_inventory(o);
+        self.backpack(o)
+            .iter()
+            .filter(|&&i| {
+                !inventory
+                    || self
+                        .get(i)
+                        .and_then(|o| o.item.as_ref())
+                        .is_some_and(|i| !i.plot && i.base_item != crate::items::loot::COPPER)
+            })
+            .count()
     }
 
     /// Who an inventory's events (INVENTORY_ADDED, INVENTORY_REMOVED) go to. An object's own inventory:
@@ -1388,12 +1418,19 @@ impl World {
         if let Some(item) = &o.item {
             crate::items::release(self, id, item);
         }
+        // An item's destructor (CCItem 0x00755F60) deletes each rune in its slots (+0x4BC) with it.
+        let runes = o
+            .item
+            .iter()
+            .flat_map(|i| i.runes.iter().copied())
+            .filter(|&r| r != crate::vm::value::OBJECT_INVALID);
         let held: Vec<u32> = o
             .equipped
             .values()
             .chain(o.weapon_sets.values())
             .chain(&o.inventory)
             .copied()
+            .chain(runes)
             .collect();
         for item in held {
             self.destroy(item);

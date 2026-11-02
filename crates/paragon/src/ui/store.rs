@@ -87,7 +87,19 @@ pub(crate) fn message(
             });
             match done {
                 Ok(price) => info!("gui: {name} {item} x{count}: {price} copper"),
-                Err(why) => info!("gui: {name} {item} x{count} refused: {why:?}"),
+                Err(why) => {
+                    info!("gui: {name} {item} x{count} refused: {why:?}");
+                    // A purchase the backpack refused flashes the store's full overlay (`Store.FlashFullOverlay`,
+                    // 0x007ECF00). The message argument the movie takes is unused by `Store.ShowFullOverlay`
+                    // (a sound and a fade), so none is sent: inferred.
+                    if why == paragon_script::store::Refused::NoRoom && name == "Store.BuyItem" {
+                        tree.0.lock().unwrap().invokes.push(crate::ui::tree::Invoke::new(
+                            "store",
+                            "Store",
+                            "FlashFullOverlay",
+                        ));
+                    }
+                }
             }
         }
         "GUIStore.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0) as i32,

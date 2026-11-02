@@ -890,6 +890,7 @@ fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
         made: false,
         heraldry: 0,
         value: 0,
+        base_cost: 0,
         ability: 0,
         applied: Vec::new(),
         props: Default::default(),

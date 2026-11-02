@@ -1007,7 +1007,12 @@ fn refresh_tree(
     if tree.achievements != w.interface.achievement_names {
         tree.achievements.clone_from(&w.interface.achievement_names);
     }
-    tree.backpack = (w.backpack(w.party()).len(), paragon_script::BACKPACK_MAX);
+    // The backpack's entries against its limit (Party.BackpackSize and BackpackMaxSize, 0x0063AEA8, 0x0063AF2B): the
+    // plot items and copper are in locations of their own, and SetMaxInventorySize moves the limit.
+    tree.backpack = (
+        w.backpack_entries(w.party()),
+        usize::try_from(w.max_slots(w.party())).unwrap_or(0),
+    );
     tree.backpack_items = if std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some() {
         (0..9)
             .map(|i| crate::ui::tree::ItemView {
@@ -1443,6 +1448,9 @@ fn item_view(
         panel: base("StorePanel").and_then(|c| c.number()).map_or(0, |n| n as i32),
         material: data.material,
         properties: data.props.properties.clone(),
+        powers: data.props.powers.clone(),
+        indestructible: data.indestructible,
+        default_ammo: data.made,
         ability: data.ability,
         irremovable: data.irremovable,
         icon,
@@ -1499,6 +1507,19 @@ fn gone_item_view(
         stack: 0,
         ability: -1,
         ..Default::default()
+    }
+}
+
+/// A take that did not fit tells the inventory movie to flash its full overlay (`Inventory.FlashFullOverlay`, the
+/// strings 0xB0F4C8 and 0xB0F4B4 sent by 0x004D20C0 from `CCCreature::HandleMessage` 0x006A1FD0 and 0x006A70E0; the
+/// movie ignores the message argument). The container's own take (0x0074FCC0) sends none.
+fn flash_if_full(tree: &SharedTree, failed: bool) {
+    if failed {
+        tree.0
+            .lock()
+            .unwrap()
+            .invokes
+            .push(Invoke::new("inventory", "Inventory", "FlashFullOverlay"));
     }
 }
 
@@ -4080,18 +4101,20 @@ fn actions(
         {
             // The loot panel's Take All: everything the container holds into the controlled creature's backpack.
             let to = paragon_script::controlled(&world.0);
-            crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+            let loot = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
                 paragon_script::acquire_all_items(f, to, id)
             });
+            flash_if_full(&tree, loot.failed);
         } else if let Some(id) = message
             .strip_prefix("GUI.SelectedChar.AcquireItem ")
             .or_else(|| message.strip_prefix("SelectedChar.AcquireItem "))
             .and_then(|n| n.trim().parse::<u32>().ok())
         {
             let to = paragon_script::controlled(&world.0);
-            crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+            let loot = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
                 paragon_script::acquire_item(f, to, id)
             });
+            flash_if_full(&tree, loot.failed);
         } else if let Some(id) = message
             .strip_prefix("Container.AcquireItem ")
             .and_then(|n| n.trim().parse::<u32>().ok())

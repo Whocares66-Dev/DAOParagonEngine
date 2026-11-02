@@ -16,8 +16,8 @@
 //!   power; on a worn item the new property is applied at once (0x006AC9A0, 0x00759190). `RemoveItemProperty` (304,
 //!   0x00665370) takes a worn item's effect off by its stored id (0x00757CF0). `GetItemPropertyPower` (784) sums the
 //!   powers of the entries with the id; `GetItemProperties` (316, 0x00674260) lists the ids, without duplicates, no
-//!   powers. Their bIncludeSubItems does not add the runes' yet (runes.rs keeps them), nor do the on-hit events
-//!   recurse over the runes (0x00758180 does). C.
+//!   powers. With their bIncludeSubItems the runes' are added (0x007556D0 and 0x00674260 recurse), and the on-hit events
+//!   recurse over the runes (0x00758180). C.
 //! - On hit: the engine only raises EVENT_TYPE_ITEM_ONHIT (65) per landed blow and per IPType-2 property (0x00757FC0,
 //!   queued by 0x00758180 from the impact 0x006A6080 and, for a shot, the projectile's 0x007E87C0): addressed to the item
 //!   (receiver and sender), int 0 the id, int 1 the power, object 0 the creator, object 1 the item. rules_core.nss:241-283
@@ -28,7 +28,7 @@
 //!   dropped (`ItemData::of`). C.
 //!
 //! Not done: the item visual effect an IPType-1 or -2 row's `VFX` adds to the item (item visual effects are
-//! kept but not drawn), `CanUseItem`'s restrictions, and how a loaded save restores worn items' effects (a save keeps
+//! kept but not drawn), and how a loaded save restores worn items' effects (a save keeps
 //! the effects and their creators; the engine's is not read).
 
 use crate::effects::{DURATION_EQUIPPED, EffectData};
@@ -80,12 +80,41 @@ impl Functions<'_> {
     }
 
     /// `GetItemPropertyPower`: the sum of the powers of the entries with the id.
-    pub(crate) fn item_property_power(&self, item: u32, id: i32) -> i32 {
-        self.item_properties(item)
+    /// `GetItemPropertyPower` (0x007556D0): the sum of the powers of the entries with the id, and with `sub_items` the
+    /// runes' too, each rune's own runes included (the recursion always asks for them).
+    pub(crate) fn item_property_power(&self, item: u32, id: i32, sub_items: bool) -> i32 {
+        let own: i32 = self
+            .item_properties(item)
             .iter()
             .filter(|p| p.0 == id)
             .map(|p| p.1)
-            .sum()
+            .sum();
+        if !sub_items {
+            return own;
+        }
+        self.runes_of(item).into_iter().fold(own, |sum, rune| {
+            sum.saturating_add(self.item_property_power(rune, id, true))
+        })
+    }
+
+    /// `GetItemProperties` (0x00674260): the ids without duplicates, with `sub_items` the runes' too.
+    fn item_property_ids(&self, item: u32, sub_items: bool) -> Vec<i32> {
+        let mut ids: Vec<i32> = Vec::new();
+        for (id, _) in self.item_properties(item) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        if sub_items {
+            for rune in self.runes_of(item) {
+                for id in self.item_property_ids(rune, true) {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+        }
+        ids
     }
 
     /// The effect a passive property puts on its wearer (0x00759190): none for a row with no `Effect` or one that
@@ -224,6 +253,10 @@ impl Functions<'_> {
     /// the power, no int 2 in the engine (here 0). The script that runs is engineevents.gda's row 65, `rules_core`
     /// (`CCObject::EventHandler` 0x00698A50 takes the event's engine script first; `events::event_script`).
     pub(crate) fn item_on_hit(&mut self, creator: u32, target: u32, item: u32) {
+        // The raise recurses over the runes (+0x4BC) after the item's own (0x00758180).
+        for rune in self.runes_of(item) {
+            self.item_on_hit(creator, target, rune);
+        }
         for (id, power) in self.item_properties(item) {
             if self.property_int(id, "IPType") != IP_ON_HIT {
                 continue;
@@ -259,16 +292,16 @@ impl Functions<'_> {
             }
             784 => {
                 let id = m.pop_int()?;
-                m.pop_int()?; // bIncludeSubItems: the runes' not added yet
-                let power = self.item_property_power(item, id);
+                let sub_items = m.pop_int()? != 0;
+                let power = self.item_property_power(item, id, sub_items);
                 m.push(Value::Int(power));
             }
             _ => {
-                m.pop_int()?; // bIncludeSubItems
+                let sub_items = m.pop_int()? != 0;
                 let ids = self
-                    .item_properties(item)
+                    .item_property_ids(item, sub_items)
                     .into_iter()
-                    .map(|p| Value::Int(p.0))
+                    .map(Value::Int)
                     .collect();
                 m.push(Value::Array(0x40, ids));
             }

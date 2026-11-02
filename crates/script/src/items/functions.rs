@@ -1,7 +1,8 @@
 //! The script functions of items, by their numbers in script.ldf.
 
 use super::{
-    BITM_BASE, OPTION_BACKPACK, OPTION_EQUIPPED, SLOT_INVALID, STORED_FOR, STORED_SET, STORED_SLOT, active_set,
+    BITM_BASE, NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, SLOT_INVALID, STORED_FOR,
+    STORED_SET, STORED_SLOT, active_set,
 };
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -42,6 +43,16 @@ pub(super) const ITEMS_IN_INVENTORY: u16 = 180;
 impl Functions<'_> {
     pub(crate) fn item_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
+            821 => {
+                // GetItemSubItems (0x00670BE0, DAOLib dev/script_commands/items.md): the item's rune vector as it is,
+                // an empty slot included; an empty object[] for no item.
+                let item = m.pop_object()?;
+                let runes = self
+                    .item(item)
+                    .map_or_else(Vec::new, |i| i.runes.iter().map(|&r| Value::Object(r)).collect());
+                m.push(Value::Array(0x43, runes));
+                return Ok(());
+            }
             780 => {
                 let item = m.pop_object()?;
                 let vfx = m.pop_int()?;
@@ -64,7 +75,7 @@ impl Functions<'_> {
             let v = if command == 299 || command == 300 {
                 // GetMaxItemStackSize, GetItemStackSize (0x0066A810, DAOLib
                 // dev/script_commands/items.md): for an item that stacks its StackSize or its
-                // stack, else 1 (runes, an item being destroyed); 0 for no item.
+                // stack, else 1 (runes, made ammunition); 0 for no item.
                 match self.item(item) {
                     None => 0,
                     Some(_) if !self.stacks(item) => 1,
@@ -75,14 +86,13 @@ impl Functions<'_> {
                 let o = self.item(item).map(|i| i.owner);
                 o.and_then(|o| self.world.get(o))
                     .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
-                    .unwrap_or(if self.item(item).is_some() { SLOT_INVALID } else { 0 })
+                    .unwrap_or(SLOT_INVALID)
             } else {
                 self.item(item).map_or(0, |i| match command {
                     135 => i.base_item,
                     378 => i.indestructible.into(),
                     136 => i.material,
-                    // GetItemValue: the template's Cost (what material and properties add is not
-                    // read).
+                    // GetItemValue: the item's Cost (+0x5A8), counted by `recalculate_cost`.
                     291 => i.value,
                     368 => i.unique.into(),
                     641 => i.stealable.into(),
@@ -101,7 +111,14 @@ impl Functions<'_> {
             let item = m.pop_object()?;
             let v = m.pop_int()?;
             if command == 137 {
-                self.set_material(item, v);
+                // SetItemMaterialType's handler does nothing while any rune slot is filled (0x0066A013-0x0066A048,
+                // DAOLib dev/script_commands/items.md).
+                if self
+                    .item(item)
+                    .is_some_and(|i| i.runes.iter().all(|r| *r == OBJECT_INVALID))
+                {
+                    self.set_material(item, v);
+                }
             } else if command == 301 {
                 // SetItemStackSize (0x0066A8A0, items.md): an item that stacks alone; the size
                 // at most its StackSize and at least 0 (not 1, as script.ldf says); asked 0 or less,
@@ -258,10 +275,8 @@ impl Functions<'_> {
                 let droppable = m.pop_int()? != 0;
                 // The global inventory flags 0x10, or 0x14 with bSuppressNotification, around the adds (0x00673630,
                 // DAOLib dev/ITEMS.md): 0x4 keeps the party's "Items received" alert back (OnItemAdded 0x006313A0).
-                let flags = self.world.inventory_flags;
-                self.world.inventory_flags |= if suppress { 0x14 } else { 0x10 };
-                let first = self.create_items(&resref, target, count, &tag, droppable);
-                self.world.inventory_flags = flags;
+                let bits = if suppress { NO_CAN_ADD | NO_ALERT } else { NO_CAN_ADD };
+                let first = self.with_flags(bits, |f| f.create_items(&resref, target, count, &tag, droppable));
                 m.push(Value::Object(first));
             }
             340 => {
@@ -327,18 +342,16 @@ impl Functions<'_> {
                 let to = m.pop_object()?;
                 let item = m.pop_object()?;
                 if self.possessor(from) && self.possessor(to) && self.item(item).is_some() {
-                    self.move_item(item, to);
+                    self.move_into(item, to);
                 }
             }
             191 => {
                 // SetItemAbilityId (0x00752D80, items.md): the item's ability. The exe pops only the
-                // item and nAbilityId, leaving nPower on the stack (no shipped script calls it);
-                // here nPower is popped too, so the stack stays sound. An equipped item's ability
-                // is not given again: the tail call, the item's vtable +0x64 (0x005BDCF0), is a bare
-                // ret (items.md).
+                // item and nAbilityId, leaving nPower on the stack, as here (no shipped script calls it).
+                // An equipped item's ability is not given again: the tail call, the item's vtable +0x64
+                // (0x005BDCF0), is a bare ret (items.md).
                 let item = m.pop_object()?;
                 let ability = m.pop_int()?;
-                m.pop_int()?;
                 if let Some(i) = self.item_mut(item) {
                     i.ability = ability;
                 }
@@ -361,7 +374,7 @@ impl Functions<'_> {
                     if let Some(o) = self.world.get_mut(item) {
                         o.state.insert(STORED_FOR, party as i32);
                     }
-                    self.stow(item, chest);
+                    self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
                 }
                 self.set_interactive(chest);
             }
@@ -392,7 +405,7 @@ impl Functions<'_> {
                         o.state.insert(STORED_SLOT, slot);
                         o.state.insert(STORED_SET, set);
                     }
-                    self.stow(item, chest);
+                    self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest));
                 }
                 self.set_interactive(chest);
             }
@@ -406,8 +419,7 @@ impl Functions<'_> {
                 }
                 let party = self.world.party();
                 for item in self.stored_in(chest, party as i32) {
-                    self.detach(item);
-                    self.put_in(party, item);
+                    self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, party));
                 }
             }
             348 => {
@@ -438,7 +450,7 @@ impl Functions<'_> {
                 let to = m.pop_object()?;
                 if from != to {
                     for item in self.held(from, OPTION_BACKPACK) {
-                        self.move_item(item, to);
+                        self.move_into(item, to);
                     }
                 }
             }
@@ -495,9 +507,6 @@ impl Functions<'_> {
                     m.pop()?;
                 }
                 match command {
-                    // GetItemSubItems: an empty object[], "no slots available to attach items"
-                    // (runes are not kept yet).
-                    821 => m.push(Value::Array(0x43, Vec::new())),
                     c if NOTHING_YET.iter().any(|n| n.0 == c) => {}
                     _ => unreachable!("arity() lists only these"),
                 }
@@ -530,7 +539,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         212 => 6,
         340 => 3,       // LoadItemsFromTemplate
         403 => 2,       // RemoveItem
-        191 => 3,       // SetItemAbilityId
+        191 => 3,       // SetItemAbilityId (the script's three; the handler pops two)
         345 | 347 => 1, // StorePartyInventory, RestorePartyInventory
         346 | 348 => 2, // StoreFollowerInventory, RestoreFollowerInventory
         379 => 3,       // RemoveItemsByTag

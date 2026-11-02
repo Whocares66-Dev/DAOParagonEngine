@@ -1692,6 +1692,7 @@ mod item_tests {
             made: false,
             heraldry: 0,
             value: 0,
+            base_cost: 0,
             ability: POULTICE,
             applied: Vec::new(),
             props: Default::default(),
