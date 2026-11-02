@@ -903,6 +903,13 @@ fn live(action: &CutsceneAction, t: f32) -> bool {
     action.start - NEAR <= t && t <= action.stop + NEAR
 }
 
+/// Whether an actor's recorded clip is live at a time: from its start up to, not including, its end. The actor drops each
+/// clip with `time < start || end <= time` (`RemoveAnimationsNotCovering`, 0x007D6080), so a seek into the middle of a
+/// scene leaves no earlier clip's pose applied.
+fn covers(action: &CutsceneAction, t: f32) -> bool {
+    action.start <= t && t < action.stop
+}
+
 impl Playing {
     /// Whether a speak-line action of this cut has a voice to ask for.
     fn has_voice_action(&self) -> bool {
@@ -1291,7 +1298,7 @@ impl Playing {
         let t = self.t;
         let mut out = Vec::new();
         for (i, x) in self.cut.actors[actor].actions.iter().enumerate() {
-            if x.kind_type != ANIMATION || !live(x, t) {
+            if x.kind_type != ANIMATION || !covers(x, t) {
                 continue;
             }
             let local = (t - x.start).min(x.stop - x.start - 0.001).max(0.0);
@@ -2785,6 +2792,23 @@ mod tests {
         playing.t = 2.0;
         playing.pose_all();
         assert_eq!(playing.actors[0].position, Some(Vec3::ZERO));
+    }
+
+    /// An animation is live from its start up to, not including, its end (0x007D6080): a seek into the middle of a scene
+    /// leaves no earlier clip's pose.
+    #[test]
+    fn an_animation_covers_its_start_but_not_its_end() {
+        let clip = CutsceneAction {
+            kind_type: ANIMATION,
+            start: 1.0,
+            stop: 2.0,
+            ..default()
+        };
+        assert!(!covers(&clip, 0.999));
+        assert!(covers(&clip, 1.0));
+        assert!(covers(&clip, 1.999));
+        assert!(!covers(&clip, 2.0));
+        assert!(!covers(&clip, 5.0));
     }
 
     #[test]

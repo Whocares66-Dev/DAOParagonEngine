@@ -10,5 +10,7 @@ pub(crate) mod lean;
 pub(crate) mod lookat;
 pub(crate) mod model_lod;
 pub(crate) mod model_parts;
+pub(crate) mod motion;
 pub(crate) mod root_motion;
 pub(crate) mod tilt;
+pub(crate) mod tree_set;

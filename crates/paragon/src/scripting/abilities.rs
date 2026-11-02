@@ -73,11 +73,11 @@ pub(super) const MISSING_NODE_MS: i32 = -1000;
 /// hurlocks' talents lasted -0.8 s and struck at once, where vanilla's last 1.25 s and 2.75 s.
 pub(super) fn has_own_node(install: &daolib_sys::Index, tree: &crate::world::level::ClipTree, row: i32) -> bool {
     let (appearance, gender) = (tree.appearance, tree.gender);
-    if tree
-        .style
-        .is_some_and(|style| install.anim_clip_in_tree(style, row).is_some())
-    {
-        return true;
+    // The creature's trees in the order the animation set searches them (creature/tree_set.rs): the weapon set's, then
+    // the explore trees, the combat set marked last (0x7FFFFFFF, MoveTree 0x00A60810).
+    let mut trees = crate::creature::tree_set::TreeSet::default();
+    if let Some(style) = tree.style {
+        trees.add(style);
     }
     const TREES: [&str; 7] = [
         "OverrideTree",
@@ -88,24 +88,25 @@ pub(super) fn has_own_node(install: &daolib_sys::Index, tree: &crate::world::lev
         "CombatModelTree",
         "CombatMoveTree",
     ];
-    TREES.iter().any(|column| {
+    for (i, column) in TREES.iter().enumerate() {
         let Some(name) = install
             .worksheet_cell(TABLE_APPEARANCE_ROWS, appearance, column)
             .ok()
             .and_then(|c| c.text().map(str::to_owned))
             .filter(|n| !n.is_empty())
         else {
-            return false;
+            continue;
         };
-        let female = (gender == 2).then(|| {
+        if gender == 2 {
             let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
-            format!("{stem}_fem.anb")
-        });
-        female
-            .and_then(|f| install.anim_clip_in_tree(&f, row))
-            .or_else(|| install.anim_clip_in_tree(&name, row))
-            .is_some()
-    })
+            trees.add(&format!("{stem}_fem.anb"));
+        }
+        trees.add(&name);
+        if i >= 5 {
+            trees.move_tree(&name, crate::creature::tree_set::LAST);
+        }
+    }
+    trees.ask("", |t| install.anim_clip_in_tree(t, row)).is_some()
 }
 
 /// `CCCreature::AnimationStepLength` (0x006957A0), in integer ms: a looping row's own node length (`node`); else the

@@ -5,14 +5,52 @@ use super::{CommandData, INVALID_DATA, LOOPING, SUCCESSFUL};
 /// The animation tables' number among the m2da tables (anim_base and the anim_ files).
 pub(super) const TABLE_ANIMATIONS: i32 = 0;
 
+/// The blend of a play call (`CCCreature::Play`, 0x006AA7E0, its third argument; DAOLib dev/ANIMATION.md, "The play call"):
+/// a rate in weight a second, so a fade from 0 to 1 lasts 1 / rate, or one of the codes the call resolves first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Blend {
+    /// A rate: 2.5 by default (0xB03B08, 0.4 s), 3.0 for a clip the animation player follows on to (0xAE7130, 1/3 s),
+    /// 1000 / the lead time for a chain's next clip (0x007A47CB).
+    Rate(f32),
+    /// -1.0 (0xAE2E00): the weight jumps at once, bBlendIn = FALSE (0x00815100).
+    Instant,
+    /// -2.0 (0xAFF63C): 20 % of the clip's step length, the exit clip of a play-next chain (0x007A4748; 0x0069B3D0 turns
+    /// the code into the rate 1000 / (0.20 x the length in ms)).
+    ExitClip,
+}
+
+impl Blend {
+    /// A script PlayAnimation's, 2.5.
+    pub const DEFAULT: Blend = Blend::Rate(2.5);
+    /// A clip's TransitionTo taken up on its end (the Done handler, 0x00696C50), 3.0.
+    pub const TRANSITION: Blend = Blend::Rate(3.0);
+
+    /// The fade's seconds for a clip whose step is `step_length` seconds long.
+    pub fn seconds(self, step_length: f32) -> f32 {
+        match self {
+            Blend::Rate(rate) if rate > 0.0 => 1.0 / rate,
+            Blend::Rate(_) | Blend::Instant => 0.0,
+            Blend::ExitClip => 0.2 * step_length.max(0.0),
+        }
+    }
+}
+
 /// What a PlayAnimation's step asks of the host: to go on, showing an animation from now (none:
-/// what shows goes on) and stepping it again in so many seconds (0: the next frame); or to end the
-/// command with a status, having asked for an animation first where its first step was untimed (a
-/// loop with nLoops -1 is played and ended in one step).
+/// what shows goes on) at a blend and stepping it again in so many seconds (0: the next frame); or to
+/// end the command with a status, having asked for an animation first where its first step was untimed
+/// (a loop with nLoops -1 is played and ended in one step).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AnimationStep {
-    Run { play: Option<i32>, seconds: f32 },
-    End { status: i32, play: Option<i32> },
+    Run {
+        play: Option<i32>,
+        seconds: f32,
+        blend: Blend,
+    },
+    End {
+        status: i32,
+        play: Option<i32>,
+        blend: Blend,
+    },
 }
 
 /// A PlayAnimation under way, as its sub-action (37, `0x007A4390`) runs it, read in the exe by
@@ -28,31 +66,45 @@ pub enum AnimationStep {
 /// exit) is played and timed, else it ends with 1; the play-next tail ended, 1. A creature that
 /// lacks a clip has its length 0 in the exe, so the step is untimed. A one-shot with bPlayNext whose
 /// row has no TransitionTo plays, then takes up animation 0 and fails the next step's test: -3
-/// (the exe's quirk, from the code, not seen in play). Departures: the exe's length with no
-/// bPlayNext is `AnimationStepLength`, the clip and what it runs on into up to its first loop
-/// (`0x006957A0`), here the clip's own (`length`); and the exe leaves a one-shot's TransitionTo to
-/// its animation player, where here the host is asked to play it. Not modelled: the speed (float
-/// 3), flag 3's cut, an explicit next animation (int 4) and lead time (int 5), none of which a
-/// script gives; the pending deactivation's end (+0x421).
+/// (the exe's quirk, from the code, not seen in play).
+///
+/// The blends: the first clip at 2.5, or at once where bBlendIn is FALSE (the constructor's int 7 = 2, 0x0066FC20); the
+/// loop's exit at -2.0, a fifth of its length (0x007A4748); a chain's next clip, taken up by the sub-action (an explicit
+/// next animation, int 4, or a lead time, int 5), at 1000 / the lead (0x007A47CB), the step ending the lead before the
+/// clip does (0x007A1AE0), the lead 100 ms at least for an explicit next that is not the TransitionTo (0x007A4530);
+/// the TransitionTo itself, which the exe leaves to its animation player, at 3.0 (the Done handler).
+///
+/// Departures: the exe's length with no bPlayNext is `AnimationStepLength`, the clip and what it runs on into up to its
+/// first loop (`0x006957A0`), here the clip's own (`length`); and the exe leaves a one-shot's TransitionTo to its
+/// animation player, where here the host is asked to play it. Not modelled: the speed (float 3), flag 3's cut and
+/// flag 6, which no script gives; the pending deactivation's end (+0x421).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayingAnimation {
     pub animation: i32,
     loops: i32,
     next: bool,
+    /// bBlendIn (the constructor's int 7 = 2 where it is FALSE).
+    blend_in: bool,
+    /// The explicit next animation (int 4) and the lead time in ms (int 5).
+    explicit: i32,
+    lead: i32,
     /// The sub-action's int 3: 0 a one-shot playing, 1 a loop, 2 the play-next tail; none before
     /// the first step.
     phase: Option<u8>,
 }
 
 impl PlayingAnimation {
-    /// A PlayAnimation command's: its animation, nLoops and bPlayNext (the constructor's ints 0 to
-    /// 2 as kept here).
+    /// A PlayAnimation command's: its animation, nLoops, bPlayNext and bBlendIn (the constructor's ints 0 to 2 and 7,
+    /// kept here as ints 0 to 3); ints 4 and 5 are the sub-action's explicit next and lead, which no script gives.
     pub fn new(c: &CommandData) -> Self {
         let int = |i: usize| c.ints.get(i).copied().unwrap_or(0);
         Self {
             animation: int(0),
             loops: int(1),
             next: int(2) != 0,
+            blend_in: c.ints.get(3).is_none_or(|&b| b != 0),
+            explicit: int(4),
+            lead: int(5),
             phase: None,
         }
     }
@@ -73,6 +125,16 @@ impl PlayingAnimation {
         self.phase
     }
 
+    /// When the step is next due for a clip of `duration` seconds: it runs until the time left is the lead; a
+    /// duration of 0 or less is untimed (0x007A1AE0).
+    fn wake(&self, duration: f32) -> f32 {
+        if duration > 0.0 {
+            (duration - self.lead as f32 / 1000.0).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     /// One step, at the command's start and each time the last one's time is up; `length` the
     /// seconds of the creature's clip of an animation (0 for one it lacks).
     pub fn step(&mut self, data: &dyn crate::world::game::Data, length: &dyn Fn(i32) -> f32) -> AnimationStep {
@@ -88,10 +150,16 @@ impl PlayingAnimation {
             return AnimationStep::End {
                 status: INVALID_DATA,
                 play: None,
+                blend: Blend::DEFAULT,
             };
         }
+        let next = self.next || self.explicit != 0;
         let mut play = None;
+        let mut first = Blend::DEFAULT;
         if self.phase.is_none() {
+            if self.explicit != 0 && self.explicit != transition(self.animation) {
+                self.lead = self.lead.max(100);
+            }
             let (phase, seconds) = if looping(self.animation) {
                 (1, length(self.animation) * self.loops as f32)
             } else {
@@ -99,36 +167,61 @@ impl PlayingAnimation {
             };
             self.phase = Some(phase);
             play = Some(self.animation);
-            if seconds > 0.0 {
-                return AnimationStep::Run { play, seconds };
+            if !self.blend_in {
+                first = Blend::Instant;
+            }
+            let wake = self.wake(seconds);
+            if wake > 0.0 {
+                return AnimationStep::Run {
+                    play,
+                    seconds: wake,
+                    blend: first,
+                };
             }
         }
-        let (phase, seconds) = match self.phase {
-            Some(0) if self.next => {
-                let t = transition(self.animation);
+        let (phase, seconds, blend) = match self.phase {
+            Some(0) if next => {
+                let own = transition(self.animation);
+                let t = if self.explicit != 0 { self.explicit } else { own };
+                let blend = if self.lead > 0 {
+                    Blend::Rate(1000.0 / self.lead as f32)
+                } else if t != own {
+                    Blend::Instant
+                } else {
+                    Blend::TRANSITION
+                };
                 self.animation = t;
                 if looping(t) {
-                    (1, length(t) * self.loops as f32)
+                    (1, length(t) * self.loops as f32, blend)
                 } else {
-                    (2, length(t))
+                    (2, length(t), blend)
                 }
             }
-            Some(1) if self.loops < 0 => return AnimationStep::End { status: LOOPING, play },
-            Some(1) if self.next => {
+            Some(1) if self.loops < 0 => {
+                return AnimationStep::End {
+                    status: LOOPING,
+                    play,
+                    blend: first,
+                };
+            }
+            Some(1) if next => {
+                self.lead = 0;
                 self.animation = transition(self.animation);
-                (2, length(self.animation))
+                (2, length(self.animation), Blend::ExitClip)
             }
             _ => {
                 return AnimationStep::End {
                     status: SUCCESSFUL,
                     play,
+                    blend: first,
                 };
             }
         };
         self.phase = Some(phase);
         AnimationStep::Run {
             play: (self.animation != 0).then_some(self.animation),
-            seconds: seconds.max(0.0),
+            seconds: self.wake(seconds),
+            blend,
         }
     }
 }

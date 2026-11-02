@@ -766,8 +766,8 @@ fn steps(ints: [i32; 4], length: &dyn Fn(i32) -> f32) -> (Vec<(Option<i32>, f32)
     let mut runs = Vec::new();
     loop {
         match p.step(&Tables, length) {
-            AnimationStep::Run { play, seconds } => runs.push((play, seconds)),
-            AnimationStep::End { status, play } => return (runs, status, play),
+            AnimationStep::Run { play, seconds, .. } => runs.push((play, seconds)),
+            AnimationStep::End { status, play, .. } => return (runs, status, play),
         }
         assert!(runs.len() < 10);
     }
@@ -824,6 +824,55 @@ fn play_animation_steps_as_its_sub_action() {
         steps([640, 1, 1, 1], &length),
         (vec![(Some(640), 1.0), (None, 0.0)], INVALID_DATA, None)
     );
+}
+
+/// The blend of each step (CCCreature::Play's third argument, sub-action 37): 2.5 first, at once where bBlendIn is
+/// FALSE, the TransitionTo taken up at 3.0, a loop's exit at -2.0 (a fifth of its length), a chain's next clip at
+/// 1000 / the lead.
+#[test]
+fn play_animation_blends_as_its_sub_action() {
+    use super::animation::Blend;
+    let length = |a: i32| match a {
+        650 => 1.5,
+        652 => 2.0,
+        654 => 1.0,
+        _ => 0.0,
+    };
+    let blends = |ints: Vec<i32>| {
+        let mut p = PlayingAnimation::new(&CommandData {
+            kind: PLAY_ANIMATION,
+            ints,
+            ..CommandData::default()
+        });
+        let mut out = Vec::new();
+        loop {
+            match p.step(&Tables, &length) {
+                AnimationStep::Run { play, seconds, blend } => out.push((play, seconds, blend)),
+                AnimationStep::End { .. } => return out,
+            }
+        }
+    };
+    assert_eq!(
+        blends(vec![650, 1, 1, 1]),
+        [
+            (Some(650), 1.5, Blend::DEFAULT),
+            (Some(652), 2.0, Blend::TRANSITION),
+            (Some(654), 1.0, Blend::ExitClip)
+        ]
+    );
+    // bBlendIn FALSE: the first clip at once.
+    assert_eq!(blends(vec![650, 1, 0, 0])[0], (Some(650), 1.5, Blend::Instant));
+    // An explicit next that is not the TransitionTo: the lead 100 ms, the step ending that much early, the next clip at
+    // 1000 / 100 = 10.
+    let chain = blends(vec![650, 1, 0, 1, 654, 0]);
+    assert_eq!(chain[0].0, Some(650));
+    assert!((chain[0].1 - 1.4).abs() < 1e-5);
+    assert_eq!(chain[1].0, Some(654));
+    assert_eq!(chain[1].2, Blend::Rate(10.0));
+    // The seconds each makes: 1 / rate, none at once, a fifth of the clip.
+    assert!((Blend::DEFAULT.seconds(0.0) - 0.4).abs() < 1e-6);
+    assert_eq!(Blend::Instant.seconds(3.0), 0.0);
+    assert!((Blend::ExitClip.seconds(1.0) - 0.2).abs() < 1e-6);
 }
 
 /// A saved game's load puts the commands back as a queue with new ids, none begun: the host's first step takes the

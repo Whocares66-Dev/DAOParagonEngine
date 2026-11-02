@@ -839,14 +839,14 @@ fn walk(
                 walker.speed += (pace - walker.speed).clamp(-change, change);
             }
         }
-        // Whether its run weighs at least its walk (`OnAnimEvent`'s test, the tree's Run and Walk weights: Run =
-        // speed / Game_RunSpeed past the walk speed, Walk the rest).
-        let run_weight = if walker.speed > walker.walk_speed {
-            walker.speed / walker.run_speed.max(0.01)
-        } else {
-            0.0
-        };
-        walker.run_dominant = run_weight >= 1.0 - run_weight;
+        // Whether its run weighs more than its walk (`OnAnimEvent`'s test, the motion class running: the blend above 0.5,
+        // 0x00A6A7E0; the blend is Run = speed / Game_RunSpeed past the walk speed, 1 in combat, 0x00A69B50).
+        let combat =
+            performer.is_some_and(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) != walker.run);
+        let blend =
+            crate::creature::motion::run_blend(walker.speed, walker.walk_speed, walker.run_speed, combat, false);
+        walker.run_dominant =
+            crate::creature::motion::motion_class(moving, false, blend) == crate::creature::motion::MotionClass::Run;
 
         // The step along the way, toward its next waypoint: the movement controller's target for the frame, which the
         // creature's controller then moves it toward (0x006B6880); the stop's band tested first (`FollowPath`), against
@@ -955,21 +955,14 @@ fn walk(
                 (walker.run_speed, walker.run_clip_speed),
             );
             let blended = run && walker.walk.is_some() && walker.walk != walker.run;
-            let run_weight = if run && walker.speed > walker.walk_speed {
-                (walker.speed / walker.run_speed.max(0.01)).min(1.0)
-            } else if run {
-                0.0
-            } else {
-                1.0
-            };
+            let run_weight = if run { blend } else { 1.0 };
             // The run's lean into a turn (creature/lean.rs; 0x00A6A9A0, 0x00A6B7A0): while running forward, out of combat
             // and unstrafed, at the run's speed, its weights `runf` 1 - |lean| and the lean's side |lean|, under the run's
             // own weight (the tree's `Run` over them: inferred, #169); not turning, the controller reset. The walk is
             // weighed by 1 - |lean| too.
             let heading = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
             // Out of combat: its run is its exploring stance's (a creature with no commands has no combat).
-            let exploring =
-                performer.is_none_or(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) == walker.run);
+            let exploring = !combat;
             let leaning = run && exploring && walker.run_lean.is_some() && walker.speed >= walker.run_speed - 1e-6;
             // The controller is asked only while leaning (0x00A6A9A0; the move flags' strafe bits it also tests are
             // set only in combat, 0x00A6A0B0); otherwise the lean is 0 and the controller keeps its state. It is

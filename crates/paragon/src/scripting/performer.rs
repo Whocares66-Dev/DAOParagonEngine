@@ -1264,8 +1264,11 @@ pub(super) const BLEND: Duration = Duration::from_millis(400);
 /// at 2.5.
 pub(super) const TRANSITION_BLEND: Duration = Duration::from_nanos(333_333_333);
 
-/// The movement tree's blend (rate 4.0, 0.25 s: animmove, MovementAnimController's [+0x50]), for its
-/// cycles and the pause it goes back to.
+/// The movement tree's blend (rate 4.0, 0.25 s: animmove, MovementAnimController's [+0x50] = the float at 0x00ADEF1C), for its
+/// cycles and the pause it goes back to. The controller sets it entering idle from the modes 2, 4, 8 and 0x10 (the byte table at
+/// 0x00A6B700, read in the exe: 0 at those, 1 at the others; 0x00A6B6C0), entering a start from 1, 4, 8 and 0x10 (the table at
+/// 0x00A6B750; 0x00A6B710), and entering motion from 1, 4 and 8 (0x00A6A865, inferred from the reconciled reading); a play
+/// through the pause from the tree's own weights is not a mode change.
 pub(crate) const MOVE_BLEND: Duration = Duration::from_millis(250);
 
 /// The LodManager's band pass (0x006184E0, tick 0x00619060; DAOLib dev/PARTY.md:529 on), every 1/3 s of game time
@@ -1715,17 +1718,22 @@ pub(super) fn step_animation(
         Some(&(_, seconds)) if own(a) => seconds,
         _ => MISSING_NODE_MS as f32 / 1000.0,
     };
+    // A blend as the play call makes it (paragon_script::Blend): the fade's time, the exit clip's a fifth of its length.
+    let fade = |blend: paragon_script::Blend, row: Option<i32>| {
+        let step = row.and_then(|a| clips.get(&a)).map_or(0.0, |&(_, seconds)| seconds);
+        Duration::from_secs_f32(blend.seconds(step))
+    };
     match playing.step(&data, &length) {
-        AnimationStep::Run { play, seconds } => {
+        AnimationStep::Run { play, seconds, blend } => {
             if let Some(&(node, _)) = play.and_then(|a| body.performer.clips.get(&a)) {
-                body.transitions.play(body.player, node, BLEND).repeat();
+                body.transitions.play(body.player, node, fade(blend, play)).repeat();
             }
             body.performer.until = Some(now + seconds);
             body.performer.step = Some((now, seconds));
             body.performer.animation = Some(playing);
             false
         }
-        AnimationStep::End { status, play } => {
+        AnimationStep::End { status, play, blend } => {
             world.complete(object, status);
             trace_lines.push(format!("{now:.2} s: object {object} completes its animation, {status}"));
             if trace {
@@ -1733,7 +1741,9 @@ pub(super) fn step_animation(
             }
             let looped = play.and_then(|a| body.performer.clips.get(&a)).map(|&(node, _)| node);
             match looped {
-                Some(node) if status == LOOPING => _ = body.transitions.play(body.player, node, BLEND).repeat(),
+                Some(node) if status == LOOPING => {
+                    _ = body.transitions.play(body.player, node, fade(blend, play)).repeat()
+                }
                 _ if status == LOOPING => {}
                 _ => {
                     let pause = body.performer.pause;
