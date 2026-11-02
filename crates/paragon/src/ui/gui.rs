@@ -63,9 +63,77 @@ pub(crate) struct InterfaceFrame {
 #[derive(Resource, Default)]
 pub struct GuiCalls(pub Arc<Mutex<Vec<String>>>);
 
-/// The messages the movies send the engine (`SendMessage GameModeController.PerformAbility ...`), taken by `actions`.
+/// The messages the movies send the engine (`SendMessage GameModeController.PerformAbility ...`) that no one answered as they
+/// were sent, taken by `actions`.
 #[derive(Resource, Default, Clone)]
 struct Messages(Arc<Mutex<Vec<String>>>);
+
+/// What a movie's call may reach while the movies run. The engine's `SendMessage` is `Messages::Send`, synchronous, inside the
+/// ActionScript call (`GuiExternal::SendMessage` 0x0051C83B → 0x004D20C0; DAOLib dev/GUI.md), and the movies are written for it:
+/// they send, and read back on the next line. `drive` lends the script world and what the handlers write to its hooks for the
+/// time it steps the movies ([`Lending`]); a hook then answers a message at once ([`dispatch`]), and queues it for `actions`
+/// only where nothing is lent or the message needs the Bevy side.
+#[derive(Clone, Default)]
+struct Lend(std::rc::Rc<std::cell::RefCell<Option<Lent>>>);
+
+/// The parts lent: the script world and its scripts, the save screens' job and character creation's state.
+struct Lent {
+    world: ScriptWorld,
+    cache: crate::scripting::ScriptCache,
+    job: crate::ui::saves::SaveJob,
+    chargen: CharGenState,
+}
+
+impl Lend {
+    /// `call` over the lent parts, none where nothing is lent (or the lend is in use: a handler does not call a movie).
+    fn with<R>(&self, call: impl FnOnce(&mut Lent) -> R) -> Option<R> {
+        self.0.try_borrow_mut().ok()?.as_mut().map(call)
+    }
+}
+
+/// The parts lent for as long as it lives, and put back when it goes.
+struct Lending<'a> {
+    lend: &'a Lend,
+    world: &'a mut ScriptWorld,
+    cache: &'a mut crate::scripting::ScriptCache,
+    job: &'a mut crate::ui::saves::SaveJob,
+    chargen: &'a mut CharGenState,
+}
+
+impl<'a> Lending<'a> {
+    fn new(
+        lend: &'a Lend,
+        world: &'a mut ScriptWorld,
+        cache: &'a mut crate::scripting::ScriptCache,
+        job: &'a mut crate::ui::saves::SaveJob,
+        chargen: &'a mut CharGenState,
+    ) -> Self {
+        *lend.0.borrow_mut() = Some(Lent {
+            world: std::mem::take(world),
+            cache: std::mem::take(cache),
+            job: std::mem::take(job),
+            chargen: std::mem::take(chargen),
+        });
+        Self {
+            lend,
+            world,
+            cache,
+            job,
+            chargen,
+        }
+    }
+}
+
+impl Drop for Lending<'_> {
+    fn drop(&mut self) {
+        if let Some(lent) = self.lend.0.borrow_mut().take() {
+            *self.world = lent.world;
+            *self.cache = lent.cache;
+            *self.job = lent.job;
+            *self.chargen = lent.chargen;
+        }
+    }
+}
 
 /// What the remote control gives the movies in place of a person at the window (paragon/gui).
 #[derive(Resource, Default)]
@@ -187,6 +255,7 @@ impl Plugin for GuiPlugin {
             convert_ahead(install.0.clone(), self.0.clone());
         }
         app.init_non_send::<Movies>()
+            .init_non_send::<Lend>()
             .insert_resource(shared.clone())
             .insert_resource(MovieNames(self.0.clone()))
             .init_resource::<GuiCalls>()
@@ -783,6 +852,8 @@ struct Movie {
     /// The movie's own stage size, which its layout code is told (`_root.OriginalStageWidth`).
     own: (u32, u32),
     elapsed: f32,
+    /// When the minimap's batch was last given (`elapsed`).
+    minimap_at: f32,
     started: bool,
     /// The last press of each button: when (the movie's clock), where; and whether the press under way was a double click.
     last_press: [Option<(f32, (f64, f64))>; 3],
@@ -885,6 +956,7 @@ fn spawn_nodes(
             size,
             own: size,
             elapsed: 0.0,
+            minimap_at: 0.0,
             started: false,
             last_press: [None; 3],
             double: [false; 3],
@@ -1321,6 +1393,7 @@ fn refresh_tree(
         .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
         .collect();
     let controlled = paragon_script::controlled(w);
+    tree.in_camp = paragon_script::in_camp(w);
     // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220 →
     // `SetSelectedChar`).
     if tree.last_controlled != controlled {
@@ -1683,6 +1756,8 @@ struct Hook {
     tags: Vec<(String, String)>,
     /// The tactics tables the tactics screen's lists are made from, read on its first ask.
     tactics: crate::ui::tactics::Tables,
+    /// What the movie's call may reach (see [`Lend`]).
+    lend: Lend,
 }
 
 impl Hook {
@@ -2002,11 +2077,6 @@ impl Host for Hook {
             }
             "SendMessage" => {
                 info!("gui {}: SendMessage {args}", self.movie);
-                crate::ui::chanters::accepted_now(&mut self.tree.lock().unwrap(), args);
-                crate::ui::crafting::crafted_now(&mut self.tree.lock().unwrap(), args);
-                crate::ui::upgrade::changed_now(&mut self.tree.lock().unwrap(), args);
-                crate::ui::saves::hero_selected_now(&mut self.tree.lock().unwrap(), args);
-                crate::ui::floaty::stage_size_now(&mut self.tree.lock().unwrap(), args);
                 // The tactics screen's own messages, taken as they are sent: the movie reads the rows straight after.
                 self.tactics.make(&self.install);
                 if crate::ui::tactics::hook_message(
@@ -2017,7 +2087,32 @@ impl Host for Hook {
                 ) {
                     return None;
                 }
-                self.messages.lock().unwrap().push(args.to_owned());
+                // The screen's copy of what the handler changes in the world, edited as it is sent: the movie reads the copy on its next
+                // line, and the copy is made again from the world once a frame (until the movies read the world itself).
+                crate::ui::chanters::accepted_now(&mut self.tree.lock().unwrap(), args);
+                crate::ui::crafting::crafted_now(&mut self.tree.lock().unwrap(), args);
+                crate::ui::upgrade::changed_now(&mut self.tree.lock().unwrap(), args);
+                crate::ui::saves::hero_selected_now(&mut self.tree.lock().unwrap(), args);
+                crate::ui::floaty::stage_size_now(&mut self.tree.lock().unwrap(), args);
+                // Answered as it is sent, as the engine's `Messages::Send` is: the movie reads the result on its next line.
+                let tree = SharedTree(self.tree.clone());
+                let handled = self.lend.with(|lent| {
+                    dispatch(
+                        &mut Cx {
+                            tree: &tree,
+                            world: &mut lent.world,
+                            install: &self.install,
+                            cache: &mut lent.cache,
+                            talks: &self.talks,
+                            job: &mut lent.job,
+                            chargen: &mut lent.chargen,
+                        },
+                        args,
+                    )
+                });
+                if handled != Some(true) {
+                    self.messages.lock().unwrap().push(args.to_owned());
+                }
                 None
             }
             // "<row of sound_gui> <column>": the interface's sound (gamesound.rs plays it).
@@ -2238,6 +2333,10 @@ struct Shares<'w> {
     contexts: Res<'w, crate::input::contexts::ContextCommands>,
     registered: Res<'w, crate::ui::portrait::Registered>,
     world: ResMut<'w, ScriptWorld>,
+    cache: ResMut<'w, crate::scripting::ScriptCache>,
+    job: ResMut<'w, crate::ui::saves::SaveJob>,
+    chargen: ResMut<'w, CharGenState>,
+    lend: NonSend<'w, Lend>,
     paperdoll: Option<Res<'w, crate::ui::paperdoll::FigureTarget>>,
     pillarbox: Res<'w, crate::render::pillarbox::Pillarbox>,
 }
@@ -2269,9 +2368,15 @@ fn drive(
         contexts,
         registered,
         mut world,
+        mut cache,
+        mut job,
+        mut chargen,
+        lend,
         paperdoll,
         pillarbox,
     } = shares;
+    // From here to the end of the movies' step the world is theirs to answer with.
+    let lending = Lending::new(&lend, &mut world, &mut cache, &mut job, &mut chargen);
     // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
     // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
     // selects it (Party::Select, Shift adds).
@@ -2388,6 +2493,36 @@ fn drive(
         .unwrap()
         .finishing
         .retain(|s| names_have(&movie_names, s.movie()));
+    // The movie a press or a release is for: the topmost one with something under the pointer (the manager's hit list is the
+    // movies whose view hit-tests true at the point, in draw order, and the back of it is the front: `SendMouseMoves` 0x00515680
+    // fills it through `MoviesUnderPoint` 0x00515560, `DispatchMouseDown` 0x00512340 and `DispatchMouseUp` 0x00512480 take
+    // its last). Made only when a button changed, from where the pointer is now.
+    let topmost = match cursor.filter(|_| !button_events.is_empty()) {
+        Some((x, y)) => {
+            let open: Vec<bool> = {
+                let t = tree.0.lock().unwrap();
+                movies
+                    .0
+                    .iter()
+                    .map(|m| !m.hid && screen_open(&m.name, &t) && (!popup || m.name == "popuplayer"))
+                    .collect()
+            };
+            let mut top = None;
+            for (i, movie) in movies.0.iter_mut().enumerate() {
+                if let Some(gui) = movie.gui.as_mut().filter(|_| open[i]) {
+                    gui.mouse_move(x, y);
+                    // The view's hit test (`MoviesUnderPoint`'s `HitTest(x, y, 3)`, 0x00515560): any clip with something drawn at the
+                    // point, as `top_entity(true)` finds, and not only a clip that takes the mouse (`over`): the navbar's and the
+                    // menus' buttons are Ruffle's hit areas, which `over` does not count, and a press that skipped them reached no one.
+                    if !gui.top_entity(true).is_empty() {
+                        top = Some(i);
+                    }
+                }
+            }
+            top
+        }
+        None => None,
+    };
     for (i, movie) in movies.0.iter_mut().enumerate() {
         // A screen being closed is told so first, as `GUISystem::CloseScreen` tells it (0x00511940 → 0x00518CD0,
         // `_root.FinishSceneFromGame`): the movie's `SceneManager.EndMovie` runs its scene's `FinishScene_<label>`, where
@@ -2520,6 +2655,7 @@ fn drive(
                     contexts: contexts.clone(),
                     movie: movie.name.clone(),
                     tags: crate::conversation::dialogue::dialog_tags(&index),
+                    lend: lend.clone(),
                 };
                 // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie is told its
                 // authored size (`_root.OriginalStageWidth`, from its header); the layouts are made against the window.
@@ -2726,15 +2862,31 @@ fn drive(
             batch.deliver(gui);
         }
         // The area map's batch of creatures, as the engine pushes it (`SharedMap.Batch*`), then the movie's update.
-        if matches!(movie.name.as_str(), "minimap" | "map") && movie.elapsed > 0.5 {
+        //
+        // The minimap's is built at most 15 times a second (`UpdateSharedMapCreatures` 0x00610D50 lets the Minimap scene's through once
+        // 1/15 s has gathered, 0x00B01EEC), with the rim's rule on its creatures (map.rs `rim`).
+        let minimap_due = movie.name != "minimap" || movie.elapsed - movie.minimap_at >= 1.0 / 15.0;
+        if matches!(movie.name.as_str(), "minimap" | "map") && movie.elapsed > 0.5 && minimap_due {
+            if movie.name == "minimap" {
+                movie.minimap_at = movie.elapsed;
+            }
             let (ids, positions, flags, fogged) = {
                 let t = tree.0.lock().unwrap();
-                (
-                    t.mapview.ids.clone(),
-                    t.mapview.positions.clone(),
-                    t.mapview.flags.clone(),
-                    t.mapview.fogged,
-                )
+                if movie.name == "minimap" {
+                    (
+                        t.mapview.ids.clone(),
+                        t.mapview.minimap_positions.clone(),
+                        t.mapview.minimap_flags.clone(),
+                        t.mapview.fogged,
+                    )
+                } else {
+                    (
+                        t.mapview.ids.clone(),
+                        t.mapview.positions.clone(),
+                        t.mapview.flags.clone(),
+                        t.mapview.fogged,
+                    )
+                }
             };
             // The area map's fog: the clip for `mapmask` holds the picture through the explored ground (gui_map.rs, fog.rs), shown
             // as it is, in the place of the three layers' `alpha` and `erase` blends, which Ruffle does not make of them what the
@@ -2813,6 +2965,9 @@ fn drive(
             movie.over = gui.over();
             for &(id, down) in &button_events {
                 let slot = usize::from(id);
+                if !press_goes_to(topmost == Some(i), movie.held) {
+                    continue;
+                }
                 if down {
                     // The engine's: a second press near the first within 0.4 s is a double click, button + 4.
                     let double = movie.last_press[slot].is_some_and(|(at, (px, py))| {
@@ -2894,6 +3049,7 @@ fn drive(
         let own = gui.texture().filter(|_| !shared.0.layers.is_on());
         shared.0.frames.lock().unwrap()[i] = own.map(|texture| (texture, movie.image.id()));
     }
+    drop(lending);
     // For the cursor's pick (controls.rs `update_cursor`): MouseOverInterface (0x00511420) and GUITargetedPlayer.
     pointer_over.over = movies.0.iter().any(|m| m.over && m.gui.is_some());
     pointer_over.targeted_player = tree
@@ -3624,13 +3780,19 @@ fn screen_message(
         // active party from the one selected, wrapping, and the controlled creature stays who it is (`SetSelectedChar`
         // 0x0060C830). With the record up the module is told at once: event 95, CHAR_RECORD_OPENED, object 0 the new one.
         //
-        // INFERRED (#169): the party's +0x2E0, which walks the pool instead, and its +0x100 list of ids skipped, taken as
-        // off and empty: neither's writer is read.
+        // In camp (`IsInCamp` 0x0062F250, the controlled area's AREA_PARTY_CAMP) the walk is the party's pool (+0x244), else the
+        // active party's (+0x234).
+        //
+        // INFERRED (#169): the party's +0x100 list of ids skipped, taken as empty: its writer is not read.
         "SelectNextCharacterMessage"
         | "SelectPreviousCharacterMessage"
         | "SelectNextCharacter"
         | "SelectPreviousCharacter" => {
-            let members = paragon_script::members_in_order(&world.0);
+            let members = if tree.0.lock().unwrap().in_camp {
+                paragon_script::party_pool(&world.0)
+            } else {
+                paragon_script::members_in_order(&world.0)
+            };
             if let Some(next) = adjacent_member(&members, who, name.starts_with("SelectNext")) {
                 let record_up = {
                     let mut t = tree.0.lock().unwrap();
@@ -4263,6 +4425,139 @@ pub fn send(world: &mut World, text: &str) {
     world.resource::<Messages>().0.lock().unwrap().push(text.to_owned());
 }
 
+/// What the handlers of a message reach: the interface's data, the script world and its scripts, the talk table, and the two
+/// pieces of state the save screens and character creation keep.
+struct Cx<'a> {
+    tree: &'a SharedTree,
+    world: &'a mut ScriptWorld,
+    install: &'a daolib_sys::Index,
+    cache: &'a mut crate::scripting::ScriptCache,
+    talks: &'a Talks,
+    job: &'a mut crate::ui::saves::SaveJob,
+    chargen: &'a mut CharGenState,
+}
+
+/// A message a movie sent (`<path>.<name> <arguments>`) answered by the handler that has it, True where one did. Run as the movie
+/// sends it (a hook, [`Lend`]) or, for one sent where nothing was lent, with the frame's messages (`actions`). What needs the
+/// Bevy side (the paperdoll's stage, the aim, the dialogue's input) is not here and is queued.
+fn dispatch(cx: &mut Cx, message: &str) -> bool {
+    let Cx {
+        tree,
+        world,
+        install,
+        cache,
+        talks,
+        job,
+        chargen,
+    } = cx;
+    // The paperdoll's, which `actions` takes with the stage.
+    if message.starts_with("Paperdoll.") {
+        return false;
+    }
+    if crate::ui::options_menu::message(message, tree)
+        || crate::ui::map::message(message, tree, world)
+        || crate::ui::popup::message(message, tree, world, install, cache, talks)
+        || crate::ui::store::message(message, tree, world, install, cache, talks)
+        || crate::ui::party::message(message, tree, world)
+        || crate::ui::credits::message(message, tree)
+        || crate::ui::chanters::message(message, tree, world, install, cache, talks)
+        || crate::ui::tactics::message(message, tree, world, install, cache, talks)
+        || crate::ui::crafting::message(message, tree, world, install, cache, talks)
+        || crate::ui::upgrade::message(message, tree, world, install, cache, talks)
+        || crate::ui::army::message(message, world, install, cache, talks)
+        || crate::ui::death::message(message, world)
+        || book_message(message, tree)
+        || crate::ui::journal::message(message, world, tree)
+        || crate::ui::saves::message(message, tree, world, install, talks, job)
+        || screen_message(message, tree, world, install, cache, talks)
+    {
+        return true;
+    }
+    if chargen_message(message, chargen, tree, world, install, cache, talks) {
+        // The pages read the hero's lists in the same call that asks for them (SkillsScene's list, and
+        // AlmightyContainer.LoadAbilityContainers, read `CharGenCreature.Stats.*Chains` straight after their
+        // FindAbilityChains), which the engine answers at once: the lists are made again as each of the screen's events
+        // changes the hero.
+        if changes_hero(message) && tree.0.lock().unwrap().front_end == 1 {
+            let hero = world.0.hero();
+            // FindAbilityChains' types (3 skills, 1 talents, 2 spells) in DISPLAYMODE_CHARGEN (1).
+            for kind in [3, 1, 2] {
+                make_chains(tree, world, install, cache, talks, hero, kind, 1);
+            }
+        }
+        return true;
+    }
+    if let Some(id) = message
+        .strip_prefix("GUI.SelectedChar.AcquireAllItems ")
+        .or_else(|| message.strip_prefix("SelectedChar.AcquireAllItems "))
+        .and_then(|n| n.trim().parse::<u32>().ok())
+    {
+        // The loot panel's Take All: everything the container holds into the selected creature's backpack.
+        let to = tree
+            .0
+            .lock()
+            .unwrap()
+            .selected_char
+            .unwrap_or_else(|| paragon_script::controlled(&world.0));
+        let loot = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+            paragon_script::acquire_all_items(f, to, id)
+        });
+        flash_if_full(tree, loot.failed);
+    } else if let Some(id) = message
+        .strip_prefix("GUI.SelectedChar.AcquireItem ")
+        .or_else(|| message.strip_prefix("SelectedChar.AcquireItem "))
+        .and_then(|n| n.trim().parse::<u32>().ok())
+    {
+        let to = tree
+            .0
+            .lock()
+            .unwrap()
+            .selected_char
+            .unwrap_or_else(|| paragon_script::controlled(&world.0));
+        let loot = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+            paragon_script::acquire_item(f, to, id)
+        });
+        flash_if_full(tree, loot.failed);
+    } else if let Some(id) = message
+        .strip_prefix("Container.AcquireItem ")
+        .and_then(|n| n.trim().parse::<u32>().ok())
+    {
+        if let Some(container) = world.0.interface.open_container {
+            crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                paragon_script::container_acquire_item(f, container, id)
+            });
+        }
+    } else if message == "Container.InventoryClosedMessage" || message == "GUI.HideFullScreenGUI" {
+        // The panel closed runs the container's emptied check (an empty body bag is no more interactive).
+        if let Some(container) = world.0.interface.open_container.take() {
+            crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                paragon_script::close_container(f, container)
+            });
+        }
+        // The screen is told it is closing (its `FinishScene`, where a level-up sends its end) before it is taken away.
+        let mut tree = tree.0.lock().unwrap();
+        if tree.any_screen() {
+            tree.closing = true;
+        }
+    } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
+        // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the creature's
+        // SetQuickslotMessage, whose handler (0x006A74B0) runs SetQuickslot's rule (0x0071F230: ability 0 empties the
+        // slot, the item found by its tag) and rebuilds the bar shown (0x00719AB0).
+        let mut p = args.split_whitespace();
+        let creature = p.next().and_then(|a| a.parse::<u32>().ok());
+        let slot = p.next().and_then(|a| a.parse::<i32>().ok());
+        let ability = p.next().and_then(|a| a.parse::<i32>().ok());
+        let tag = p.next().unwrap_or_default();
+        if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
+            let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
+            paragon_script::set_quickslot(&mut world.0, Some(&data), creature, slot, ability, tag);
+        }
+    } else {
+        return false;
+    }
+    true
+}
+
 /// What the movies asked the engine to do. A click on a quickbar slot is `GameModeController.PerformAbility <ability>
 /// <creature> <item>`: aim.rs `perform_ability`, as the engine's `PerformAbilityMessage` handler (0x00711B50).
 fn actions(
@@ -4290,74 +4585,19 @@ fn actions(
         if stage.message(&message, time.delta_secs()) {
             continue;
         }
-        if crate::ui::options_menu::message(&message, &tree) {
-            continue;
-        }
-        if crate::ui::map::message(&message, &tree, &mut world) {
-            continue;
-        }
-        if crate::ui::popup::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
-            continue;
-        }
-        if crate::ui::store::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
-            continue;
-        }
-        if crate::ui::party::message(&message, &tree, &mut world) {
-            continue;
-        }
-        if crate::ui::credits::message(&message, &tree) {
-            continue;
-        }
-        if crate::ui::chanters::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
-            continue;
-        }
-        if crate::ui::tactics::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
-            continue;
-        }
-        if crate::ui::crafting::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
-            continue;
-        }
-        if crate::ui::upgrade::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
-            continue;
-        }
-        if crate::ui::army::message(&message, &mut world, &install.0, &mut cache, &talks) {
-            continue;
-        }
-        if crate::ui::death::message(&message, &mut world) {
-            continue;
-        }
-        if book_message(&message, &tree) {
-            continue;
-        }
-        if crate::ui::journal::message(&message, &mut world, &tree) {
-            continue;
-        }
-        if crate::ui::saves::message(&message, &tree, &world, &install.0, &talks, &mut job) {
-            continue;
-        }
-        if screen_message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
-            continue;
-        }
-        if chargen_message(
+        let handled = dispatch(
+            &mut Cx {
+                tree: &tree,
+                world: &mut world,
+                install: &install.0,
+                cache: &mut cache,
+                talks: &talks,
+                job: &mut job,
+                chargen: &mut chargen,
+            },
             &message,
-            &mut chargen,
-            &tree,
-            &mut world,
-            &install.0,
-            &mut cache,
-            &talks,
-        ) {
-            // The pages read the hero's lists in the same call that asks for them (SkillsScene's list, and
-            // AlmightyContainer.LoadAbilityContainers, read `CharGenCreature.Stats.*Chains` straight after their
-            // FindAbilityChains), which the engine answers at once; Paragon takes the movie's messages a frame later, so the
-            // lists are made again as each of the screen's events changes the hero, ready before the page reads them.
-            if changes_hero(&message) && tree.0.lock().unwrap().front_end == 1 {
-                let hero = world.0.hero();
-                // FindAbilityChains' types (3 skills, 1 talents, 2 spells) in DISPLAYMODE_CHARGEN (1).
-                for kind in [3, 1, 2] {
-                    make_chains(&tree, &mut world, &install.0, &mut cache, &talks, hero, kind, 1);
-                }
-            }
+        );
+        if handled {
             continue;
         }
         if let Some(args) = message.strip_prefix("GameModeController.PerformAbility ")
@@ -4394,71 +4634,6 @@ fn actions(
         {
             // A reply by its index, or the continue (0) of a line that has none: a skip as Space is.
             input.0 = Some(if dialogue.reply_count() == 0 { 0 } else { n + 1 });
-        } else if let Some(id) = message
-            .strip_prefix("GUI.SelectedChar.AcquireAllItems ")
-            .or_else(|| message.strip_prefix("SelectedChar.AcquireAllItems "))
-            .and_then(|n| n.trim().parse::<u32>().ok())
-        {
-            // The loot panel's Take All: everything the container holds into the selected creature's backpack.
-            let to = tree
-                .0
-                .lock()
-                .unwrap()
-                .selected_char
-                .unwrap_or_else(|| paragon_script::controlled(&world.0));
-            let loot = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-                paragon_script::acquire_all_items(f, to, id)
-            });
-            flash_if_full(&tree, loot.failed);
-        } else if let Some(id) = message
-            .strip_prefix("GUI.SelectedChar.AcquireItem ")
-            .or_else(|| message.strip_prefix("SelectedChar.AcquireItem "))
-            .and_then(|n| n.trim().parse::<u32>().ok())
-        {
-            let to = tree
-                .0
-                .lock()
-                .unwrap()
-                .selected_char
-                .unwrap_or_else(|| paragon_script::controlled(&world.0));
-            let loot = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-                paragon_script::acquire_item(f, to, id)
-            });
-            flash_if_full(&tree, loot.failed);
-        } else if let Some(id) = message
-            .strip_prefix("Container.AcquireItem ")
-            .and_then(|n| n.trim().parse::<u32>().ok())
-        {
-            if let Some(container) = world.0.interface.open_container {
-                crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-                    paragon_script::container_acquire_item(f, container, id)
-                });
-            }
-        } else if message == "Container.InventoryClosedMessage" || message == "GUI.HideFullScreenGUI" {
-            // The panel closed runs the container's emptied check (an empty body bag is no more interactive).
-            if let Some(container) = world.0.interface.open_container.take() {
-                crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-                    paragon_script::close_container(f, container)
-                });
-            }
-            // The screen is told it is closing (its `FinishScene`, where a level-up sends its end) before it is taken away.
-            let mut tree = tree.0.lock().unwrap();
-            if tree.any_screen() {
-                tree.closing = true;
-            }
-        } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
-            // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the creature's
-            // SetQuickslotMessage, whose handler (0x006A74B0) runs SetQuickslot's rule (0x0071F230: ability 0 empties the
-            // slot, the item found by its tag) and rebuilds the bar shown (0x00719AB0).
-            let mut p = args.split_whitespace();
-            let creature = p.next().and_then(|a| a.parse::<u32>().ok());
-            let slot = p.next().and_then(|a| a.parse::<i32>().ok());
-            let ability = p.next().and_then(|a| a.parse::<i32>().ok());
-            let tag = p.next().unwrap_or_default();
-            if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
-                let data = crate::scripting::install_data::InstallData::new(&install.0, Some(&talks));
-                paragon_script::set_quickslot(&mut world.0, Some(&data), creature, slot, ability, tag);
-            }
         } else {
             // As the exe a message it has no class or receiver for comes to nothing; the log says which, once each.
             let name = crate::ui::messages::name_of(&message).to_owned();
@@ -4481,6 +4656,14 @@ fn actions(
         tree.closing = false;
         tree.finished = false;
     }
+}
+
+/// Whether a movie takes a press or a release: it is the topmost under the pointer, or it holds a button from an earlier press
+/// (the manager's capture movie, which is sent the up until none is held: `DispatchMouseDown` 0x00512340 sets it to the front,
+/// `DispatchMouseUp` 0x00512480 sends it the up). The drag list (0x005159A0) is not kept: a drop reaches the movie under the
+/// pointer in any case.
+fn press_goes_to(topmost: bool, held: [bool; 3]) -> bool {
+    topmost || held.iter().any(|h| *h)
 }
 
 /// What each movie's `Mouse.getTopMostEntity` answers at the pointer: (movie, any clip, a clip that takes the mouse), as
@@ -4622,6 +4805,34 @@ mod tests {
         assert_eq!(levelup_target(1, false, true, Some(2), yes), Some(2));
         assert_eq!(levelup_target(1, true, false, Some(2), no), None);
         assert_eq!(levelup_target(1, false, false, None, yes), None);
+    }
+
+    #[test]
+    fn the_lend_gives_the_world_while_it_lasts_and_takes_it_back() {
+        let lend = Lend::default();
+        let mut world = ScriptWorld::default();
+        let mut cache = crate::scripting::ScriptCache::default();
+        let mut job = crate::ui::saves::SaveJob::default();
+        let mut chargen = CharGenState::default();
+        let hero = world.0.hero();
+        // Nothing lent: a hook queues the message for the frame.
+        assert!(lend.with(|_| ()).is_none());
+        {
+            let _lending = Lending::new(&lend, &mut world, &mut cache, &mut job, &mut chargen);
+            assert_eq!(lend.with(|l| l.world.0.hero()), Some(hero));
+            // A handler is not in a handler: the lend in use is none.
+            assert_eq!(lend.with(|_| lend.with(|_| ()).is_none()), Some(true));
+        }
+        assert!(lend.with(|_| ()).is_none());
+        assert_eq!(world.0.hero(), hero);
+    }
+
+    #[test]
+    fn a_press_goes_to_the_topmost_and_the_capture_only() {
+        assert!(press_goes_to(true, [false; 3]));
+        assert!(!press_goes_to(false, [false; 3]));
+        // The movie that took a press is sent the release wherever the pointer went.
+        assert!(press_goes_to(false, [true, false, false]));
     }
 
     #[test]

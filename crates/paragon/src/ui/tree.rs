@@ -609,6 +609,9 @@ pub struct Tree {
     pub floaty_stage: Option<(f32, f32)>,
     /// The area map's and the world map's data (gui_map.rs).
     pub mapview: crate::ui::map::MapView,
+    /// The scale the minimap told the area (`Area.OnMinimapScaleChanged`, CCArea +0x574, 0x0067A370): the distance a creature is
+    /// from the centre is multiplied by it before the rim's test. 0 until told.
+    pub minimap_scale: f32,
     pub worldmap: crate::ui::map::WorldMapView,
     /// The world map's movie is among those played (else the screen's travel is done without it, gui_map.rs's `travel`).
     pub map_movie: bool,
@@ -773,6 +776,8 @@ pub struct Tree {
     pub selected_char: Option<u32>,
     /// The creature controlled when the tree was last made, for that change.
     pub last_controlled: u32,
+    /// `CCParty::IsInCamp` (0x0062F250): the controlled area is the party's camp (`paragon_script::in_camp`).
+    pub in_camp: bool,
     /// The follower the next GUI mode opens on (`SetFollowerForGui` 0x00606C60, +0x1F4; taken by `SelectDefaultCharacter`
     /// 0x0060C890 as the mode enters).
     pub gui_follower: Option<u32>,
@@ -1744,7 +1749,7 @@ impl Tree {
             ["Hero", "ID"] => Some(self.hero.to_string()),
             ["CapturedOnDeath"] => Some(u8::from(self.captured).to_string()),
             ["BackpackSort"] => Some(self.sort.to_string()),
-            ["InCamp"] => Some("0".into()),
+            ["InCamp"] => Some(u8::from(self.in_camp).to_string()),
             ["MemberSelected", n] => {
                 let m = self.members.get(n.parse::<usize>().ok()?)?;
                 Some(u8::from(self.selection.contains(&m.id)).to_string())

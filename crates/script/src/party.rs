@@ -216,6 +216,18 @@ pub fn controlled(world: &World) -> u32 {
     selection(world).first().copied().unwrap_or(OBJECT_INVALID)
 }
 
+/// Whether the party is in camp (`CCParty::IsInCamp` 0x0062F250, the attribute `InCamp` at +0x2E0): `UpdatePortraitsForArea`
+/// (0x00631EB0) sets it to the controlled area's local int `AREA_PARTY_CAMP` being non-zero (the well-known variable id 5,
+/// 0x004E8654 → "AREA_PARTY_CAMP"; read through 0x00702E90), and clears it where there is no area. It is set when the portraits
+/// are updated for an area; here it follows the controlled creature's area.
+pub fn in_camp(world: &World) -> bool {
+    world
+        .get(controlled(world))
+        .and_then(|c| world.get(c.area))
+        .and_then(|a| a.locals.ints.get("AREA_PARTY_CAMP"))
+        .is_some_and(|v| *v != 0)
+}
+
 /// A new game's join: chargen's end makes the hero ACTIVE (0x0069DF10 -> 0x0069E015 ->
 /// 0x00637560), and into the empty active party the first member to join becomes the leader and
 /// the selection (0x006376A3, SetSelection 0x006376BB). Paragon's hero is ACTIVE from its creation (`follower_state`'s

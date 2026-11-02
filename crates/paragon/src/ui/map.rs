@@ -50,6 +50,32 @@ pub struct AreaMap {
     pub pixels: (f32, f32),
 }
 
+/// The minimap's rim radius (the float 0x00B03724, passed for the Minimap scene by 0x00610D50; the full map passes 0).
+const MINIMAP_RADIUS: f32 = 73.0;
+
+/// `DragonAgeGUISystem::ClampToMapRadius` (0x0060BDE0): a creature at `p` against the centre `c`. The distance is multiplied by
+/// the area's scale (+0x574) and, if it is under the radius plus 5, the creature is where it is and inside. Else it is put on the
+/// rim, `c + (p - c) * radius / distance`, with the heading `atan2(dy, dx)` in degrees plus 90 for its arrow, and not inside. A
+/// radius of 0 or less (or NaN) keeps the place, inside, with the heading 0.
+pub(crate) fn rim(p: (f32, f32), c: (f32, f32), scale: f32, radius: f32) -> ((f32, f32, f32), bool) {
+    if radius.is_nan() || radius <= 0.0 {
+        return ((p.0, p.1, 0.0), true);
+    }
+    let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+    let distance = dx.hypot(dy) * scale;
+    if distance < radius + 5.0 {
+        return ((p.0, p.1, 0.0), true);
+    }
+    (
+        (
+            c.0 + dx * radius / distance,
+            c.1 + dy * radius / distance,
+            dy.atan2(dx).to_degrees() + 90.0,
+        ),
+        false,
+    )
+}
+
 /// What the map movies read of the area.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MapView {
@@ -61,6 +87,9 @@ pub struct MapView {
     pub ids: Vec<i32>,
     pub positions: Vec<f32>,
     pub flags: Vec<i32>,
+    /// The minimap's batch: the same creatures with those beyond its rim put on it (`rim`), when the minimap has told the area its scale.
+    pub minimap_positions: Vec<f32>,
+    pub minimap_flags: Vec<i32>,
     /// The plot givers, the plot destinations and the map notes of the player's area (`Journal.PlotGivers`,
     /// `Journal.PlotDestinations`, `MapNoteList.MapNotes`), as the engine rebuilds them (exe 0x006F1FE0, 0x006F20E0, 0x007C4370).
     pub givers: Vec<MapObject>,
@@ -406,6 +435,9 @@ pub fn map_view(
     let (cx, cy) = to_pixels(hx, hy);
     let mut positions = vec![cx, cy, hero.map_or(0.0, |h| turn(h.facing))];
     let mut flags = vec![0];
+    let scale = tree.0.lock().unwrap().minimap_scale;
+    let mut minimap_positions = positions.clone();
+    let mut minimap_flags = flags.clone();
     let members = paragon_script::party_members(w);
     let controlled = paragon_script::controlled(w);
     for id in w.ids() {
@@ -423,13 +455,19 @@ pub fn map_view(
         let (x, y) = to_pixels(o.position[0], o.position[1]);
         ids.push(id as i32);
         positions.extend([x, y, turn(o.facing)]);
-        flags.push(
-            i32::from(hostile)
-                | (i32::from(in_party) << 1)
-                | (i32::from(id == controlled) << 3)
-                // Within the map's radius: the others are drawn as the rim's arrows.
-                | (i32::from(near) << 4),
-        );
+        let base = i32::from(hostile) | (i32::from(in_party) << 1) | (i32::from(id == controlled) << 3);
+        // Within the map's radius: the others are drawn as the rim's arrows.
+        flags.push(base | (i32::from(near) << 4));
+        // The minimap's own: the rim's rule once it has been told its scale, else the same.
+        if scale > 0.0 {
+            let ((rx, ry, heading), inside) = rim((o.position[0], o.position[1]), (hx, hy), scale, MINIMAP_RADIUS);
+            let (px, py) = to_pixels(rx, ry);
+            minimap_positions.extend([px, py, if inside { turn(o.facing) } else { heading }]);
+            minimap_flags.push(base | (i32::from(inside) << 4));
+        } else {
+            minimap_positions.extend([x, y, turn(o.facing)]);
+            minimap_flags.push(base | (i32::from(near) << 4));
+        }
     }
     let Fog { grid, names, .. } = &mut *fog;
     let (givers, destinations, notes) = pins(w, area, &install.0, &talks, plot_assist, grid.as_ref(), names);
@@ -440,6 +478,8 @@ pub fn map_view(
         ids,
         positions,
         flags,
+        minimap_positions,
+        minimap_flags,
         givers,
         destinations,
         notes,
@@ -683,7 +723,12 @@ pub fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> boo
                 info!("world map: the primary and secondary maps swapped");
             }
         }
-        "Area.OnMinimapScaleChanged" => {}
+        // `CCArea::HandleMessage_OnMinimapScaleChangedMessage` (0x0067A370): the float is kept at the area's +0x574.
+        "Area.OnMinimapScaleChanged" => {
+            if let Some(scale) = args.split_whitespace().next().and_then(|a| a.parse::<f32>().ok()) {
+                tree.0.lock().unwrap().minimap_scale = scale;
+            }
+        }
         _ => return false,
     }
     true
@@ -818,5 +863,36 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
         if t.front_end == 2 && t.screen == Screen::WorldMap && !t.closing {
             t.closing = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod rim_tests {
+    use super::*;
+
+    #[test]
+    fn a_creature_within_the_radius_and_its_margin_is_where_it_is() {
+        // 10 m at 7 px a metre is 70 px, under 73 + 5.
+        let ((x, y, _), inside) = rim((10.0, 0.0), (0.0, 0.0), 7.0, 73.0);
+        assert!(inside);
+        assert_eq!((x, y), (10.0, 0.0));
+    }
+
+    #[test]
+    fn one_beyond_goes_onto_the_rim_with_its_arrows_heading() {
+        // 20 m at 7 px a metre is 140 px: put 73 px out along the line (73 / 7 m), heading atan2 + 90.
+        let ((x, y, heading), inside) = rim((0.0, 20.0), (0.0, 0.0), 7.0, 73.0);
+        assert!(!inside);
+        assert!(x.abs() < 1e-4 && (y - 73.0 / 7.0).abs() < 1e-4);
+        assert!((heading - 180.0).abs() < 1e-3);
+        // The margin: 78 px is the first outside.
+        assert!(!rim((78.0, 0.0), (0.0, 0.0), 1.0, 73.0).1);
+        assert!(rim((77.9, 0.0), (0.0, 0.0), 1.0, 73.0).1);
+    }
+
+    #[test]
+    fn no_radius_keeps_everything_inside() {
+        assert!(rim((900.0, 0.0), (0.0, 0.0), 7.0, 0.0).1);
+        assert!(rim((900.0, 0.0), (0.0, 0.0), 7.0, f32::NAN).1);
     }
 }
