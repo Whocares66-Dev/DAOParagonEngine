@@ -33,9 +33,9 @@ pub fn animation_priority(data: Option<&dyn crate::world::game::Data>, e: &Effec
         .unwrap_or(0)
 }
 
-/// The creature's top effect as the holder's list at creature +0x158 answers it (0x004621C0): the valid effect of the highest
-/// animation priority above 0. Which effects that list holds, and its order among equal priorities, are not read [I]; the
-/// first of the highest is taken.
+/// The creature's top effect as its `EffectList` keeps it (at creature +0x158, 0x004621C0): the effect of the highest
+/// animation priority above 0, the latest of equals (`EffectList::FindTopAnimationEffect` 0xA64640 scans from the back and
+/// keeps the first it met; a new effect takes the top at a priority no lower). Which effects that list holds is not read [I].
 pub fn top_animation_effect<'a>(
     data: Option<&dyn crate::world::game::Data>,
     o: &'a crate::world::Object,
@@ -43,7 +43,7 @@ pub fn top_animation_effect<'a>(
     let mut top: Option<(&EffectData, i32)> = None;
     for e in o.effects.iter().filter(|e| !e.invalid) {
         let p = animation_priority(data, e);
-        if p > 0 && top.is_none_or(|(_, q)| p > q) {
+        if p > 0 && top.is_none_or(|(_, q)| p >= q) {
             top = Some((e, p));
         }
     }
