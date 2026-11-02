@@ -462,7 +462,8 @@ impl WalkGrid {
             let kind = self.kind(r, c);
             kind >= 8 || kind == 7 || (kind == 6 && m.class == 0) || (kind == 5 && m.class != 0)
         };
-        let to_cell = |v: f32, base: f32| ((v - self.cell * 0.5 - base) / self.cell + 0.5).trunc() as i32;
+        // A negative cell is taken as 0 (0x00A49410, 0x00A49440: DAOLib LY08, two readings).
+        let to_cell = |v: f32, base: f32| (((v - self.cell * 0.5 - base) / self.cell + 0.5).trunc() as i32).max(0);
         let length = (to - from).length();
         let step = if length > 0.0 { self.cell * 0.5 / length } else { 2.0 };
         let mut counts = [0u32; 9];

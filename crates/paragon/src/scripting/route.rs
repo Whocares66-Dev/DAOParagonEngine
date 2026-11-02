@@ -2,10 +2,11 @@
 //! frames, and its answer.
 
 use super::attack::{Body, TIMEOUT, fighting};
-use super::commands::{speak_to, use_placeable, within};
+use super::commands::{speak_to, use_placeable};
 use super::install_data::InstallData;
+use super::move_update::Band;
 use super::performer::{run_flag, runs};
-use super::{ScriptCache, ScriptWorld};
+use super::{ScriptCache, ScriptWorld, with_functions};
 use bevy::prelude::*;
 use paragon_script::SUCCESSFUL;
 
@@ -108,24 +109,16 @@ pub(super) enum Then {
         personal_space: f32,
         retried: bool,
     },
-    /// A conversation's walk (sub-action 15, or 14 to a placeable), then sub-action 12's EVENT_TYPE_DIALOGUE; `reach`
-    /// ends a walk to a creature within its reach.
-    Talk {
-        target: u32,
-        file: String,
-        reach: Option<(Vec2, f32)>,
-    },
-    /// A move to an object (sub-action 4 to a placeable, 15 to anything else), `within` its range of a creature, with
-    /// its approach's `deadline`.
-    Object {
-        within: Option<(Vec2, f32)>,
-        deadline: Option<f32>,
-    },
+    /// A conversation's walk (sub-action 15, or 14 to a placeable), then sub-action 12's EVENT_TYPE_DIALOGUE; the band
+    /// ([`Searching::range`]) ends a walk to a creature within its reach.
+    Talk { target: u32, file: String },
+    /// A move to an object (sub-action 4 to a placeable, 15 to anything else), with its approach's `deadline`.
+    Object { deadline: Option<f32> },
     /// A move through several points (sub-action 52): the points after the first.
     Points { rest: Vec<Vec2> },
-    /// An interaction's reposition (sub-action 14 to the spot, 15 to the partner, within `range` of it): the command
-    /// goes on to the turn and the animation once the walk is done (`super::interact`), not ending with it.
-    Interact { range: Option<(Vec2, f32)> },
+    /// An interaction's reposition (sub-action 14 to the spot, 15 to the partner, each with range 0.1): the command goes on
+    /// to the turn and the animation once the walk is done (`super::interact`), not ending with it.
+    Interact,
     /// A walk under way searched afresh to its goal for a creature in its way (state 2, the move update 0x007A9190): the
     /// same sub-action walks on along the new path, its standing count kept.
     Repath,
@@ -138,6 +131,9 @@ pub(super) struct Searching {
     /// The search's goal (its ends are kept while it answers 4: RequestPath 0x0073EA80 takes the controller's own
     /// start and goal while 0x0073D6E0 says a search is under way).
     pub(super) goal: Vec3,
+    /// Floats 0 and 1 of the move (the most and the least), as given: the walk's goal and band come of them
+    /// ([`super::move_update`]); (0, 0) for a move to a place.
+    pub(super) range: (f32, f32),
     /// The calls it has had.
     pub(super) calls: usize,
     pub(super) then: Then,
@@ -194,6 +190,27 @@ pub(super) fn step_search(
         return;
     }
     search.calls += 1;
+    // The first run of sub-action 14 or 15 chooses the walk's goal, vector 1 (SetApproachGoal 0x007A6CA0, PlainApproachGoal
+    // 0x007A31C0): the place made safe. A use's spot (4) is the place itself; a follow's retarget writes vectors 0 and 1
+    // itself and skips it (DAOLib dev/PARTY.md).
+    if search.calls == 1
+        && matches!(
+            search.then,
+            Then::Move { retarget: false, .. } | Then::Object { .. } | Then::Talk { .. } | Then::Interact
+        )
+        && let Some(g) = grid
+    {
+        let probe = with_functions(world, install, cache, talks, |f| f.safe_probe(object, false));
+        search.goal = super::move_update::plain_goal(
+            &g.0,
+            &probe,
+            mover_of(install, &world.0, object),
+            search.goal,
+            body.at.translation.truncate(),
+            search.range.0,
+            search.range.1,
+        );
+    }
     // A fresh search (flag 3, or state 2) settles the blocked state for 200 ms (0x007A92A1-0x007A92A7). INFERRED for the
     // walks whose first run sets no flag 3 (the goal choosers of sub-actions 4 and 15 are taken to set it as 0x007A6CA0
     // does for 14).
@@ -214,8 +231,7 @@ pub(super) fn step_search(
     let retarget = matches!(search.then, Then::Move { retarget: true, .. });
     if !answer.due(search.calls) {
         if !retarget {
-            body.walker.path.clear();
-            body.walker.next = 0;
+            body.walker.stop(true);
         }
         body.performer.searching = Some(search);
         return;
@@ -255,6 +271,7 @@ pub(super) fn step_search(
                 body.performer.searching = Some(Searching {
                     command: search.command,
                     goal: spot.extend(0.0),
+                    range: (0.0, 0.0),
                     calls: 0,
                     then: Then::Use {
                         target,
@@ -304,6 +321,7 @@ pub(super) fn step_search(
             walker.path = points;
             walker.next = 1;
             performer.moving = true;
+            performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
             // #34: kept for a retarget in place.
             performer.goal = location.then_some(search.goal);
             // A new path starts the standing count again (0x007A9130).
@@ -322,17 +340,15 @@ pub(super) fn step_search(
             walker.path = points;
             walker.next = 1;
             performer.moving = true;
+            // ApproachMelee sets float 2 to 0 (0x007AA7B0): the band is the spot's alone.
+            performer.band = Some(Band::ranged(spot, 0.0, 0.0));
             performer.using = Some((target, spot));
             performer.begin_move(walker, body.player, body.transitions);
         }
-        Then::Talk { target, file, reach } => {
-            // #277: decided on the path to the goal, before it is cut where the range is reached (the engine's goal,
-            // MovementPath +0x30, is the chooser's, the band stopping the walk short of it).
+        Then::Talk { target, file } => {
+            // #277: decided on the path to the goal; the band, not a cut path, stops the walk (the engine's goal,
+            // MovementPath +0x30, is the chooser's).
             walker.running = runs(flag, fighting, &points);
-            let points = match reach {
-                Some((there, range)) => within(points, there, range),
-                None => points,
-            };
             if points.len() < 2 {
                 speak_to(&mut world.0, target, object, file);
                 return;
@@ -340,19 +356,13 @@ pub(super) fn step_search(
             walker.path = points;
             walker.next = 1;
             performer.moving = true;
+            performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
             performer.talking = Some((target, file));
             performer.begin_move(walker, body.player, body.transitions);
         }
-        Then::Object {
-            within: range,
-            deadline,
-        } => {
-            // #277: decided on the path to the goal, before it is cut where the range is reached.
+        Then::Object { deadline } => {
+            // #277: decided on the path to the goal; the band stops the walk.
             walker.running = runs(flag, fighting, &points);
-            let points = match range {
-                Some((there, range)) => within(points, there, range),
-                None => points,
-            };
             if points.len() < 2 {
                 world.0.complete(object, SUCCESSFUL);
                 return;
@@ -360,20 +370,27 @@ pub(super) fn step_search(
             walker.path = points;
             walker.next = 1;
             performer.moving = true;
+            // Sub-action 4 (a placeable) sets float 2 to 0, 15 to float 0 - float 1.
+            performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
             performer.deadline = deadline;
             performer.begin_move(walker, body.player, body.transitions);
         }
-        Then::Interact { range } => {
+        Then::Interact => {
             walker.running = runs(flag, fighting, &points);
-            let points = match range {
-                Some((there, range)) => within(points, there, range),
-                None => points,
-            };
+            // Debug: the path's end against the spot (#376, the 0.25 m question).
+            debug!(
+                "interaction path: object {object} from {:?}, goal {:?}, path end {:?}, {} points",
+                here,
+                search.goal,
+                points.last(),
+                points.len()
+            );
             // Already there: no walk, and `interact` goes on to the turn.
             if points.len() >= 2 {
                 walker.path = points;
                 walker.next = 1;
                 performer.moving = true;
+                performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
                 performer.begin_move(walker, body.player, body.transitions);
             }
         }

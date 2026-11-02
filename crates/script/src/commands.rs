@@ -83,6 +83,25 @@ impl Location {
             orientation: Some([0.0; 3]),
         }
     }
+
+    /// The same place with no orientation: a move `QueueMoveToLocation` (0x0069EF30) builds, a click's, a follow's or a push
+    /// aside's, sets vector 0 alone, as real saves show.
+    pub fn unoriented(self) -> Self {
+        Self {
+            orientation: Some([0.0; 3]),
+            ..self
+        }
+    }
+
+    /// The engine angle in radians sub-action 42 turns to (`Turn` 0x007A6BA0 toward the command's vector 1,
+    /// `MoveToLocationStart` 0x00745630); none for a zero vector, which `TurnToward` 0x007A51F0 answers 1 at once.
+    pub fn turn(&self) -> Option<f32> {
+        match self.orientation {
+            None => Some(self.facing.to_radians()),
+            Some(v) if v[0] == 0.0 && v[1] == 0.0 => None,
+            Some(v) => Some((-v[0]).atan2(v[1])),
+        }
+    }
 }
 
 /// A sub-action of the command under way as a save keeps it (`SAC1`; the exe's sub-action record, 0x00744FC0): its type,

@@ -326,8 +326,8 @@ pub(in crate::scripting) fn effect_poses(
                 p.animation = None;
                 p.start_at = None;
                 p.searching = None;
-                walker.path.clear();
-                walker.next = 0;
+                walker.stop(true);
+                walker.stop_pending = false;
                 walker.speed = 0.0;
                 walker.running = false;
                 walker.turning = None;

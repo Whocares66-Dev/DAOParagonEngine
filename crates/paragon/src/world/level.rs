@@ -174,9 +174,37 @@ pub struct Walker {
     /// it belongs to: after a step that found no ground the creature keeps its z and the capsule is snapped (0x006B2220,
     /// 0x006B1790); the next step starts from the capsule while the creature is still there.
     pub capsule: Option<(Vec3, Vec3)>,
+    /// A stop asked of a walk under way ([`Walker::stop`]) whose stop clip the walk system has yet to play (`FollowPath`'s
+    /// `EnterStop` 0x00A6AD50 is the engine's, run in the controller's update).
+    pub stop_pending: bool,
 }
 
 impl Walker {
+    /// `CCCreature::StopMovement` (0x006A9430): the path dropped (`MovementPath::Reset`) and, with `request_stop`
+    /// (StopMovement(true)), `MovementController::RequestStop` (0x00A63AC0): a state 1 or 2 goes to 3, a 4 to 0. A
+    /// walk's stop clip is then played by the walk system (`stop_pending`), a standing turn simply ends. Every place that
+    /// drops a walk calls this one, so the controller never keeps a state with no path (`Motion::Moving` forever).
+    pub fn stop(&mut self, request_stop: bool) {
+        self.path.clear();
+        self.next = 0;
+        if !request_stop {
+            return;
+        }
+        match self.motion {
+            crate::movement::transition::Motion::Moving => {
+                self.motion = crate::movement::transition::Motion::Stopping;
+                self.speed = 0.0;
+                self.heading = None;
+                self.stop_pending = self.held.is_none();
+            }
+            crate::movement::transition::Motion::Turning => {
+                self.motion = crate::movement::transition::Motion::Idle;
+                self.turning = None;
+            }
+            _ => {}
+        }
+    }
+
     /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its path, its
     /// facing, its speed now); a transition clip of the old graph's is dropped.
     fn refigure(&mut self, figure: Walker) {

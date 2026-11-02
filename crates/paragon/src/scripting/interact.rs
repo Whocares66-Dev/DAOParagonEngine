@@ -53,6 +53,8 @@ pub(super) enum Stage {
 pub(super) struct Interacting {
     pub(super) command: u64,
     partner: u32,
+    /// The walk's goal, kept for the debug line saying where the walk ended against it.
+    spot: Option<Vec3>,
     pub(super) stage: Stage,
     turn: Option<Turn>,
     sequence: Interaction,
@@ -63,7 +65,6 @@ pub(super) struct Interacting {
 /// The walk a start asks for: its goal, and the range of the partner it stops within (sub-actions 14 and 15, 0.1 m).
 pub(super) struct Walk {
     pub(super) goal: Vec3,
-    pub(super) range: Option<(Vec2, f32)>,
 }
 
 /// A facing vector (the game's x and y) as the walker's angle: its model looks along +y at 0, as a use takes a front.
@@ -118,7 +119,6 @@ pub(super) fn begin(
             Some(Turn::Facing(angle_of(Vec2::from_array(facing)))),
             Some(Walk {
                 goal: Vec3::from_array(spot),
-                range: None,
             }),
         ),
         Reposition::Approach => {
@@ -128,7 +128,6 @@ pub(super) fn begin(
                 Some(Turn::Partner),
                 Some(Walk {
                     goal: there.extend(p.position[2]),
-                    range: Some((there, interact::REPOSITION_RANGE)),
                 }),
             )
         }
@@ -136,6 +135,7 @@ pub(super) fn begin(
     let st = Interacting {
         command: command.id,
         partner,
+        spot: walk.as_ref().map(|w| w.goal),
         stage,
         turn,
         sequence: Interaction::default(),
@@ -166,6 +166,16 @@ pub(super) fn after_walk(
     let Some(st) = performer.interact.as_mut() else { return };
     match st.stage {
         Stage::Walking => {
+            // Debug: where the interaction's walk ended against its spot (the 0.25 m against vanilla's 0.15 m, #376).
+            if let Some(spot) = st.spot {
+                debug!(
+                    "interaction walk ended: object {object} at {:?}, spot {:?}, flat distance {:.3} m, path end {:?}",
+                    here,
+                    spot,
+                    here.truncate().distance(spot.truncate()),
+                    walker.path.last()
+                );
+            }
             let angle = match st.turn {
                 None => None,
                 Some(Turn::Facing(a)) => Some(a),

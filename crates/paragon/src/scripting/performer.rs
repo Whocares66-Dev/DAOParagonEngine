@@ -68,6 +68,11 @@ pub struct Performer {
     /// How long its move has stood (the move update's counter, `paragon_script::Stall`): a walker its controller holds
     /// against a wall or a creature fails its move as the engine's does (#72).
     pub(super) stall: paragon_script::Stall,
+    /// The band that ends its walk (`move_update::Band`: vector 1 and float 2 of the move update 0x007A9130), where the walk
+    /// has one; a turn or a walk with none ends with its path.
+    pub(super) band: Option<super::move_update::Band>,
+    /// A move to a location's turn to its orientation (sub-action 42) begun: the command ends after it.
+    pub(super) turned: bool,
     /// Its movement controller's blocked state, a creature in its way (`[creature+0xA40]`'s +0 and +4, 0x007A3A20): ticked
     /// each frame (0x006BB890), read by its walks' move update (`paragon_script::in_way`).
     pub(super) blocked: paragon_script::in_way::Blocked,
@@ -719,8 +724,7 @@ pub(super) fn deathblow(
                 until: now + cast_len,
                 followed: paragon_script::positional_row(row),
             });
-            c.4.path.clear();
-            c.4.next = 0;
+            c.4.stop(true);
             c.4.speed = 0.0;
             c.4.running = false;
             c.3.play(&mut c.2, cast_node, BLEND);
@@ -1095,6 +1099,8 @@ impl Performer {
             start_at: None,
             searching: None,
             stall: paragon_script::Stall::default(),
+            band: None,
+            turned: false,
             blocked: paragon_script::in_way::Blocked::Clear,
             held: None,
             exploring: None,

@@ -315,12 +315,15 @@ fn push(
             kind: MOVE_TO_LOCATION,
             // Int 0, the click's delay: 0 (0x006AC1F6).
             ints: vec![1, 0, 0],
-            location: Some(Location {
-                area,
-                position: found,
-                facing,
-                orientation: None,
-            }),
+            location: Some(
+                Location {
+                    area,
+                    position: found,
+                    facing,
+                    orientation: None,
+                }
+                .unoriented(),
+            ),
             flags,
             ..CommandData::default()
         },

@@ -6,6 +6,7 @@ use super::approach::Approach;
 use super::attack::{AttackState, Attacking, Body, TIMEOUT, approach_timeout, fighting};
 use super::install_data::InstallData;
 use super::interact;
+use super::move_update;
 use super::performer::effects::executing_effect;
 use super::performer::{BLEND, MOVE_BLEND, Performer, overlay_stance, run_flag, runs, sheathing, step_animation};
 use super::route::{Searching, Then, mover_of, step_search};
@@ -226,8 +227,7 @@ pub(crate) fn carry_out(
                 "{now:.2} s: object {} waits for a creature in its way",
                 object.0
             ));
-            walker.path.clear();
-            walker.next = 0;
+            walker.stop(true);
             let pause = performer.pause;
             transitions.play(&mut player, pause, BLEND).repeat();
         }
@@ -276,8 +276,7 @@ pub(crate) fn carry_out(
                 performer.moving = false;
                 performer.searching = None;
                 performer.goal = None;
-                walker.path.clear();
-                walker.next = 0;
+                walker.stop(true);
                 walker.turning = None;
                 if world.0.get(object.0).is_some_and(|o| o.current.is_none()) {
                     let pause = performer.pause;
@@ -319,8 +318,7 @@ pub(crate) fn carry_out(
             performer.held = None;
             walker.turning = None;
             performer.goal = None;
-            walker.path.clear();
-            walker.next = 0;
+            walker.stop(true);
             // An ability in its place plays its own clips (`use_abilities`: its approach's walk or stand, then its conjure or
             // cast), which may have begun this frame already: a pause here would take the cast clip's place (Wynne's Arcane
             // Bolt ordered over her AI's Wait played Cast Direct end 290 and never Cast Direct 246).
@@ -398,6 +396,7 @@ pub(crate) fn carry_out(
             performer.searching = id.map(|command| Searching {
                 command,
                 goal: to,
+                range: (0.0, 0.0),
                 calls: 0,
                 then: Then::Move {
                     location: true,
@@ -433,8 +432,7 @@ pub(crate) fn carry_out(
                 performer.deadline = None;
                 performer.moving = false;
                 performer.goal = None;
-                walker.path.clear();
-                walker.next = 0;
+                walker.stop(true);
                 world.0.complete(object.0, TIMEOUT);
                 let pause = performer.pause;
                 transitions.play(&mut player, pause, BLEND).repeat();
@@ -459,6 +457,7 @@ pub(crate) fn carry_out(
                 performer.searching = Some(Searching {
                     command,
                     goal,
+                    range: (0.0, 0.0),
                     calls: 0,
                     then: Then::Repath,
                 });
@@ -481,6 +480,7 @@ pub(crate) fn carry_out(
                 );
                 continue;
             }
+            let mut met_controlled = false;
             // The walk part's look at who is in its way (0x007A95DF: out of combat 0x007A3810, then 0x007A3A20 on 1; in
             // combat 0x007A8FF0), from the walker's place toward its next waypoint. A follow move (flag 12) the controlled
             // creature blocks is stopped and done (0x006A9430(1), the move update's 1): its path dropped, it ends below as
@@ -509,8 +509,9 @@ pub(crate) fn carry_out(
                 );
                 match verdict {
                     paragon_script::in_way::Verdict::Done => {
-                        walker.path.clear();
-                        walker.next = 0;
+                        walker.stop(true);
+                        performer.band = None;
+                        met_controlled = true;
                         trace_lines.push(format!("{now:.2} s: object {} met the controlled creature", object.0));
                     }
                     paragon_script::in_way::Verdict::Blocked => {
@@ -522,83 +523,92 @@ pub(crate) fn carry_out(
                     _ => {}
                 }
             }
-            // Standing too long fails the move with -4 (#72): sub-action 14, a move to a location (0x007A99B0), ends in
-            // the move update 0x007A9130, whose counter fails a walker that has stood under 2 cm for 1 s of updates under
-            // 300 ms (2 s out of combat) (DAOLib dev/TURN_BASED.md, `Stall`); a use's walk is ApproachMelee's, the same
-            // update. INFERRED: a move to an object's update (sub-action 52's 0x007A9BD0 also calls 0x007A9130; the
-            // command's sub-action for a move to an object is not read) counts the same way.
-            if walker.next < walker.path.len()
-                && performer.stall.stood(
-                    at.translation.truncate().to_array(),
-                    time.delta_secs() * 1000.0,
-                    fighting(&world.0, object.0),
-                    paragon_script::ai_level(&world.0, object.0),
-                )
-            {
-                performer.deadline = None;
-                performer.moving = false;
-                performer.goal = None;
-                // A use's walk held short of its spot (the creature's capsule against the placeable's collision: the
-                // Fade's jump portals at the end of a narrow bridge) but in slot 33's arrival (0x0074D0A0: within 1.0 of
-                // the placeable's centre, or no farther from it than the spot is) has arrived: the use goes ahead rather
-                // than the stuck counter's -4. INFERRED: that the engine tests arrival on each update of the approach, not
-                // only at the walk's end (DAOLib dev/PLACEABLES.md (a) gives the test and "the walk itself ends within
-                // 0.05 of the spot"; the update that applies it is not read).
-                let arrived = performer.using.is_some_and(|(target, spot)| {
-                    let here = at.translation.truncate();
-                    world.0.get(target).is_some_and(|o| {
-                        let c = Vec2::new(o.position[0], o.position[1]);
-                        here.distance(c) <= 1.0 || here.distance(c) <= spot.distance(c)
-                    })
-                });
-                if arrived && let Some((target, _)) = performer.using.take() {
+            // A walk with a band ends in the band and nowhere else (the move update 0x007A9130, after the controller's update
+            // each frame: WithinBand(position, vector 1, float 2, 0) at 0x007A964C, then StopMovement(true) and the answer 1,
+            // 0x007A9770): not on the path's end, not on the speed. Slot 33's arrival of a use (0x0074D0A0) answers 1 before
+            // the update on the later runs of ApproachMelee, for a placeable that is no door (0x007AA893). A walk with no
+            // band (a turn, a move through points) ends with its path, as before.
+            let here = at.translation.truncate();
+            let in_band = performer.band.is_some_and(|b| b.holds(here))
+                || performer
+                    .using
+                    .is_some_and(|(target, spot)| move_update::use_arrived(&world, target, here, spot));
+            if in_band {
+                walker.stop(true);
+            }
+            if !in_band && !met_controlled {
+                // Standing too long fails the move with -4 (#72): sub-action 14, a move to a location (0x007A99B0), ends in
+                // the move update 0x007A9130, whose counter fails a walker that has stood under 2 cm for 1 s of updates under
+                // 300 ms (2 s out of combat) (DAOLib dev/TURN_BASED.md, `Stall`); a use's walk is ApproachMelee's, the same
+                // update. INFERRED: a move to an object's update (sub-action 52's 0x007A9BD0 also calls 0x007A9130; the
+                // command's sub-action for a move to an object is not read) counts the same way.
+                if (performer.band.is_some() || walker.next < walker.path.len())
+                    && performer.stall.stood(
+                        at.translation.truncate().to_array(),
+                        time.delta_secs() * 1000.0,
+                        fighting(&world.0, object.0),
+                        paragon_script::ai_level(&world.0, object.0),
+                    )
+                {
+                    performer.deadline = None;
+                    performer.moving = false;
+                    performer.goal = None;
+                    // Slot 33's arrival is tested above, each update, so a use held short of its spot (the Fade's jump portals)
+                    // has arrived before this.
+                    performer.band = None;
+                    performer.using = None;
                     performer.talking = None;
-                    walker.path.clear();
-                    walker.next = 0;
-                    use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
-                    world.0.complete(object.0, SUCCESSFUL);
+                    walker.stop(true);
+                    world.0.complete(object.0, -4);
                     let pause = performer.pause;
                     transitions.play(&mut player, pause, BLEND).repeat();
-                    trace_lines.push(format!("{now:.2} s: object {} arrives (held short)", object.0));
+                    trace_lines.push(format!("{now:.2} s: object {} stood too long", object.0));
                     continue;
                 }
-                performer.using = None;
-                performer.talking = None;
-                walker.path.clear();
-                walker.next = 0;
-                world.0.complete(object.0, -4);
-                let pause = performer.pause;
-                transitions.play(&mut player, pause, BLEND).repeat();
-                trace_lines.push(format!("{now:.2} s: object {} stood too long", object.0));
-                continue;
-            }
-            if walker.next < walker.path.len() || walker.speed > 0.01 || walker.turning.is_some() {
-                continue;
+                if performer.band.is_some()
+                    || walker.next < walker.path.len()
+                    || walker.speed > 0.01
+                    || walker.turning.is_some()
+                {
+                    continue;
+                }
             }
             performer.deadline = None;
             performer.moving = false;
             performer.goal = None;
+            performer.band = None;
             // A use's walk ended: ApproachMelee (0x007AA560) is done only on arrival (the spot within 0.05 m, or slot 33's
             // test, 0x0074D0A0: within 1.0 of the placeable's centre, or no farther from it than the spot is); a walk
             // that stops short (a path to the nearest point of an unreachable place: the answer 1 with a path that
             // stops short, DAOLib dev/PATHFINDING.md section 8) leaves the user standing, and the move update's stuck
             // counter ends the command with -4, INVALID_PATH (dev/PLACEABLES.md (c); dev/TURN_BASED.md "When the approach
             // would not arrive"), with no use sent. The counter's 1 s of standing is not waited out here.
-            let mut status = SUCCESSFUL;
-            if let Some((target, spot)) = performer.using.take() {
-                let here = at.translation.truncate();
-                let centre = world.0.get(target).map(|o| Vec2::new(o.position[0], o.position[1]));
-                let arrived = centre.is_none_or(|c| {
-                    here.distance(c) <= 1.0 || here.distance(c) <= spot.distance(c) || here.distance(spot) < 0.05
-                });
-                if arrived {
-                    use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
-                } else {
-                    status = -4;
-                }
+            let status = SUCCESSFUL;
+            if let Some((target, _)) = performer.using.take() {
+                // Arrived: the band holds or slot 33 answered (above); the path's end outside both is the stall's -4.
+                use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
             }
             if let Some((target, file)) = performer.talking.take() {
                 speak_to(&mut world.0, target, object.0, file);
+            }
+            // MoveToLocation is 36, 14, then 42 (0x00745630): the move done, the creature turns to the location's orientation
+            // (TurnToward 0x007A51F0, done within 1 degree) and the command ends after the turn, not with the move. A walk
+            // with no band (the turn itself) ends as before; a zero orientation, a click's or a follow's, turns not at all.
+            if !performer.turned
+                && performer.interact.is_none()
+                && let Some(location) = world
+                    .0
+                    .get(object.0)
+                    .and_then(|o| o.current.as_ref())
+                    .filter(|c| c.kind == MOVE_TO_LOCATION)
+                    .and_then(|c| c.location)
+                    .and_then(|l| l.turn())
+            {
+                performer.turned = true;
+                performer.moving = true;
+                walker.running = false;
+                walker.turning = Some(location);
+                continue;
             }
             // An interaction's walk or turn done goes on to its next step (`interact::after_walk`), the command not ended.
             if performer.interact.is_none() {
@@ -707,6 +717,8 @@ pub(crate) fn carry_out(
         }
         // #34, #277: run or walked is decided as each walk's path comes (`runs`); until then it walks.
         walker.running = false;
+        performer.band = None;
+        performer.turned = false;
         // S5: a use-ability command is carried out by `use_abilities`, from the next frame.
         if command.kind == USE_ABILITY {
             continue;
@@ -802,12 +814,9 @@ pub(crate) fn carry_out(
             performer.searching = Some(Searching {
                 command: command.id,
                 goal: there.0,
+                range: if placeable { (0.0, 0.0) } else { (TALK_REACH, 0.0) },
                 calls: 0,
-                then: Then::Talk {
-                    target,
-                    file,
-                    reach: (!placeable).then_some((there.0.truncate(), TALK_REACH)),
-                },
+                then: Then::Talk { target, file },
             });
             let mut body = Body {
                 performer: &mut performer,
@@ -840,8 +849,9 @@ pub(crate) fn carry_out(
                         performer.searching = Some(Searching {
                             command: command.id,
                             goal: walk.goal,
+                            range: (paragon_script::interact::REPOSITION_RANGE, 0.0),
                             calls: 0,
-                            then: Then::Interact { range: walk.range },
+                            then: Then::Interact,
                         });
                         let mut body = Body {
                             performer: &mut performer,
@@ -910,8 +920,7 @@ pub(crate) fn carry_out(
                 at.translation = Vec3::from_array(l.position);
                 walker.facing = l.facing.to_radians();
                 at.rotation = Quat::from_rotation_z(walker.facing);
-                walker.path.clear();
-                walker.next = 0;
+                walker.stop(true);
             }
             world.0.complete(object.0, SUCCESSFUL);
             continue;
@@ -941,6 +950,7 @@ pub(crate) fn carry_out(
             performer.searching = Some(Searching {
                 command: command.id,
                 goal: first.extend(0.0),
+                range: (0.0, 0.0),
                 calls: 0,
                 then: Then::Points { rest: rest.to_vec() },
             });
@@ -1024,6 +1034,7 @@ pub(crate) fn carry_out(
             performer.searching = Some(Searching {
                 command: command.id,
                 goal: spot.extend(0.0),
+                range: (0.0, 0.0),
                 calls: 0,
                 then: Then::Use {
                     target,
@@ -1060,8 +1071,27 @@ pub(crate) fn carry_out(
             let there = Vec3::from_array(target.position).truncate();
             let placeable = target.kind == paragon_script::ObjectType::Placeable;
             let here = at.translation.truncate();
-            let range = command.floats.first().copied().unwrap_or(0.0);
+            // ApproachRanged (0x007AA200) clamps floats 0 and 1 first (ClampRangeFloats 0x007A2270), tests the band
+            // (WithinBand 0x007A3090) and walks to a goal float 1 from the target (`move_update::plain_goal`).
+            let (range, least) = move_update::clamp_range(
+                command.floats.first().copied().unwrap_or(0.0),
+                command.floats.get(1).copied().unwrap_or(0.0),
+            );
             let away = command.floats.get(4).copied().unwrap_or(0.0);
+            // ApproachTargetValid (0x007A59C0, the -7 exit of 0x007AA28B): a dead target, unless flag 13 allows it, or the
+            // creature itself with no away distance, is a target gone. (Tested at the start only; the engine tests it on
+            // every update of the approach.)
+            if !placeable
+                && (move_update::target_gone(
+                    world.0.is_dead(target.id),
+                    command.flag(13),
+                    command.objects[0] == object.0,
+                    away,
+                ))
+            {
+                world.0.complete(object.0, paragon_script::TARGET_DESTROYED);
+                continue;
+            }
             // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
             let flee = (!placeable && away != 0.0).then(|| {
                 with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
@@ -1072,15 +1102,15 @@ pub(crate) fn carry_out(
             // from its first run (0x007AA7BA, 0x007AA200): a search, as a move's ([`step_search`]), unless the creature
             // is in range already or flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once).
             let deadline = command.floats.get(5).copied().filter(|t| *t > 0.0).map(|t| now + t);
-            if placeable || (flee.is_none() && here.distance(there) > range) {
+            if placeable
+                || (flee.is_none() && !paragon_script::within_band(here.to_array(), there.to_array(), range, least))
+            {
                 performer.searching = Some(Searching {
                     command: command.id,
                     goal: there.extend(0.0),
+                    range: if placeable { (0.0, 0.0) } else { (range, least) },
                     calls: 0,
-                    then: Then::Object {
-                        within: (!placeable).then_some((there, range)),
-                        deadline,
-                    },
+                    then: Then::Object { deadline },
                 });
                 let mut body = Body {
                     performer: &mut performer,
@@ -1129,6 +1159,10 @@ pub(crate) fn carry_out(
             match path {
                 Some(path) if path.len() >= 2 => {
                     walker.running = runs(run_flag(&command), fighting(&world.0, object.0), &path);
+                    // Away from the target: the away goal is vector 1, float 2 = float 0 - float 1 (0x007A99E5's twin, 0x007AA2B5).
+                    performer.band = path
+                        .last()
+                        .map(|g| move_update::Band::ranged(g.truncate(), range, least));
                     walker.path = path;
                     walker.next = 1;
                     performer.moving = true;
@@ -1156,7 +1190,16 @@ pub(crate) fn carry_out(
                     .map(|o| o.position),
             };
             let Some(target) = target.map(Vec3::from_array) else {
-                world.0.complete(object.0, FAILED);
+                // CommandMoveToObject's start (0x00746F00) with an id that names no object adds no sub-action, and a
+                // command with none ends in success (DAOLib dev/script_commands/commands.md); the others fail.
+                world.0.complete(
+                    object.0,
+                    if command.kind == MOVE_TO_OBJECT {
+                        SUCCESSFUL
+                    } else {
+                        FAILED
+                    },
+                );
                 continue;
             };
             // A jump (0x007A4100 to a location, 20 m; JumpToObject's, 5 m; lib-agent-2-jumpz.md): to
@@ -1217,8 +1260,7 @@ pub(crate) fn carry_out(
                 with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                     f.carry_attached(object.0);
                 });
-                walker.path.clear();
-                walker.next = 0;
+                walker.stop(true);
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
             }
@@ -1233,6 +1275,7 @@ pub(crate) fn carry_out(
             performer.searching = Some(Searching {
                 command: command.id,
                 goal: target,
+                range: (0.0, 0.0),
                 calls: 0,
                 then: Then::Move {
                     location: command.kind == MOVE_TO_LOCATION,
@@ -1346,7 +1389,7 @@ pub(super) fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut don
                 area,
                 position: [x, y, 0.0],
                 facing: 0.0,
-                orientation: None,
+                orientation: Some([0.0; 3]),
             }),
             ..CommandData::default()
         },
@@ -1357,27 +1400,6 @@ pub(super) fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut don
 /// How near a creature the one who starts a conversation with it walks: max(3, PerSpace + 1), the
 /// creatures' PerSpace being under 2 (commands.md, CommandStartConversation).
 const TALK_REACH: f32 = 3.0;
-
-/// A path cut where it first comes within `range` of `target`: a move that stops in reach.
-pub(super) fn within(path: Vec<Vec3>, target: Vec2, range: f32) -> Vec<Vec3> {
-    let mut out: Vec<Vec3> = Vec::with_capacity(path.len());
-    for p in path {
-        if let Some(&from) = out.last()
-            && p.truncate().distance(target) <= range
-        {
-            // Into the last leg as far as the edge of reach.
-            let (a, b) = (from.truncate(), p.truncate());
-            let t = (1..=16)
-                .map(|step| step as f32 / 16.0)
-                .find(|&s| a.lerp(b, s).distance(target) <= range)
-                .unwrap_or(1.0);
-            out.push(from.lerp(p, t));
-            return out;
-        }
-        out.push(p);
-    }
-    out
-}
 
 /// EVENT_TYPE_DIALOGUE (18) run on a creature's or placeable's script, as a start-conversation
 /// command's sub-action 12 runs it: its creator the speaker, resource 0 the dialog named; the

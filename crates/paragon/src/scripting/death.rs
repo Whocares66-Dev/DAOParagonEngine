@@ -150,8 +150,8 @@ pub(super) fn die(
                 performer.until = None;
                 performer.moving = false;
                 performer.attack = None;
-                walker.path.clear();
-                walker.next = 0;
+                walker.stop(true);
+                walker.stop_pending = false;
                 walker.speed = 0.0;
                 // The death effect's animation and whether it is a sync death; a creature dead with none (its health
                 // set to 0 alone) plays Die.

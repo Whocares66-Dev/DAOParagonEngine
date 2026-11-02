@@ -319,6 +319,7 @@ pub const MOVE_DELAY: usize = 2;
 /// new one queued after a hard clear (commands.gda row 20), its start put off `delay_ms`. `run` its
 /// flag 1, `player` its flag 6.
 pub fn issue_move(world: &mut World, o: u32, spot: Location, run: bool, player: bool, delay_ms: i32) {
+    let spot = spot.unoriented();
     let Some(obj) = world.get_mut(o) else { return };
     // A move under way retargeted in place (0x006ADF70; the follow's own at 0x00761042): the click's also sets the
     // command's player flag to 1 (its +0x10), the follow's writes flag 6 = 0.

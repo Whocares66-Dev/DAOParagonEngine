@@ -48,7 +48,7 @@ pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandDa
         area,
         position,
         facing: toward.map_or(facing, |v| paragon_script::mirror_facing(facing_of_direction(*v))),
-        orientation: None,
+        orientation: toward.is_none_or(|v| v[0] == 0.0 && v[1] == 0.0).then_some([0.0; 3]),
     };
     let mut out = CommandData {
         kind: i32::from(c.kind),
@@ -135,7 +135,13 @@ pub fn saved_from_command(c: &CommandData) -> SavedCommand {
     };
     let int = |i: usize| c.ints.get(i).copied().unwrap_or(0);
     let float = |i: usize| c.floats.get(i).copied().unwrap_or(0.0);
-    let place = |l: &Location| [l.position, direction(paragon_script::mirror_facing(l.facing))];
+    let place = |l: &Location| {
+        let toward = l
+            .turn()
+            .is_some()
+            .then(|| direction(paragon_script::mirror_facing(l.facing)));
+        std::iter::once(l.position).chain(toward)
+    };
     match c.kind {
         WAIT => {
             d.ints = vec![(float(0).max(0.0) * 1000.0).round() as i32];
@@ -479,7 +485,9 @@ mod tests {
             ..SavedCommand::default()
         };
         let c = command_from_saved(&original, AREA, FACING);
-        assert_eq!(c.location, Some(at([16.25, 233.3, 31.0], FACING)));
+        assert_eq!(c.location, Some(at([16.25, 233.3, 31.0], FACING).unoriented()));
+        assert_eq!(c.location.and_then(|l| l.turn()), None);
+        assert_eq!(saved_from_command(&c).data.vectors, vec![[16.25, 233.3, 31.0]]);
         assert!(c.flag(paragon_script::FLAG_RUN));
         assert!(c.flag(12));
     }

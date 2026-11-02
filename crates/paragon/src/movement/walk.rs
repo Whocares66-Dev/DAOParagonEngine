@@ -97,8 +97,29 @@ pub fn safe_spot(
     toward: Option<Vec2>,
     probe: &paragon_script::SafeProbe,
 ) -> Option<[f32; 3]> {
+    safe_spot_of(
+        grid,
+        at,
+        max_radius,
+        reachable,
+        toward,
+        probe,
+        crate::movement::walkgrid::Mover::default(),
+    )
+}
+
+/// [`safe_spot`] for a creature whose mover is known: IsLocationSafe's IsFree (0x0073DEA1) is its own controller's, with its
+/// personal space (`PlainApproachGoal` 0x007A31C0 passes `CCCreature::Movement`).
+pub fn safe_spot_of(
+    grid: &WalkGrid,
+    at: [f32; 3],
+    max_radius: f32,
+    reachable: bool,
+    toward: Option<Vec2>,
+    probe: &paragon_script::SafeProbe,
+    mover: crate::movement::walkgrid::Mover,
+) -> Option<[f32; 3]> {
     let centre = Vec2::new(at[0], at[1]);
-    let mover = crate::movement::walkgrid::Mover::default();
     let ground = crate::movement::ground::current();
     let ray = |p: Vec2| {
         let z = if p == centre { at[2] } else { grid.ground(p) };
@@ -682,6 +703,21 @@ fn walk(
                     }
                 }
             }
+        }
+
+        // A stop asked from outside ([`Walker::stop`]): the stop clip the last Update named plays now, its distance the -1 of
+        // Update's head and so its scale 1 (the controller's remaining distance is not read to reach the anim: INFERRED, #169).
+        if std::mem::take(&mut walker.stop_pending) && walker.motion == Motion::Stopping && walker.held.is_none() {
+            let stop = clip_of(stop_row_of(&walker)).map(|s| (s, -1.0));
+            began |= enter_stop(
+                &mut commands,
+                entity,
+                &mut walker,
+                &at,
+                stop,
+                player.as_deref_mut(),
+                transitions.as_deref_mut(),
+            );
         }
 
         // A new move cuts a stop or a turn at once: its clip and its root motion (`UpdateMotion` from mode 8 or 0x10 to
