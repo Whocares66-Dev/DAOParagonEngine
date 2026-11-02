@@ -9,7 +9,7 @@ use super::attack::{ATTACK_SWING, AttackState, Body, HIT_ROWS, MISS_ROWS, SwingE
 use super::install_data::InstallData;
 use super::route::Searching;
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
-use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
+use crate::creature::clipset::{ClipSet, PAUSE_ROW};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use effects::{Pose, executing_effect};
@@ -444,6 +444,14 @@ pub(super) fn additive_animations(
                     performer.flinch = None;
                 } else {
                     performer.upper = None;
+                    // The override row's end is `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0): for the unequip row
+                    // 109, out of combat with the weapons not drawn, the combat trees go (SetCombatTrees(0)).
+                    if let Some(o) = world.0.get(object.0)
+                        && o.state.get("weapons_unsheathed").copied().unwrap_or(0) == 0
+                        && o.state.get("combat_state").copied().unwrap_or(0) == 0
+                    {
+                        performer.stance_wanted = false;
+                    }
                 }
             } else if let Some(active) = player.animation_mut(node) {
                 let rise = (t / if slot == 0 { OVERRIDE_RISE } else { UPPER_RISE }).min(1.0);
@@ -726,7 +734,27 @@ pub(super) fn deathblow(
             c.3.play(&mut c.2, cast_node, BLEND);
             // The cast clip hands back to the pause when it is done (0x00696C50, at 3.0), the command ending with it.
             let pause = c.1.pause;
-            c.3.then(Next::looping(pause, Some(PAUSE_ROW)));
+            let (graph, rest, tree) = (c.5, c.6, c.7);
+            let (performer, clips) = (&mut c.1, &mut c.3);
+            clips.follow(
+                cast,
+                pause,
+                |r| row_transition(&data, r),
+                |r| row_loops(&data, r),
+                |r| {
+                    load_row(
+                        &install.0,
+                        &mut graphs,
+                        &mut clip_assets,
+                        graph,
+                        rest,
+                        tree,
+                        performer,
+                        r,
+                    )
+                    .map(|c| c.0)
+                },
+            );
             // Turned to the target from where it stands.
             c.4.facing = f32::atan2(-(to.x - from.x), to.y - from.y);
         }
@@ -759,17 +787,42 @@ pub(super) fn deathblow(
 /// (0x0069E590: `SoundEmitter::StopAllInstances` on the emitters at +0x870 and +0x8D0, which Paragon's creature voices do not
 /// map to yet) and the physics controller's destruction.
 pub(super) fn bound_to_cut(
-    mut bound: Query<(&mut Performer, &mut crate::world::level::Walker), Added<crate::conversation::cutscene::Acting>>,
+    mut commands: Commands,
+    mut bound: Query<
+        (Entity, &mut Performer, &mut crate::world::level::Walker),
+        Added<crate::conversation::cutscene::Acting>,
+    >,
 ) {
-    for (mut performer, mut walker) in &mut bound {
+    for (entity, mut performer, mut walker) in &mut bound {
         performer.stance_wanted = false;
-        performer.moving = false;
-        walker.stop(true);
-        walker.stop_pending = false;
-        walker.speed = 0.0;
-        walker.running = false;
-        walker.turning = None;
+        hard_stop(&mut commands, entity, &mut performer, &mut walker);
     }
+}
+
+/// The movement controller to idle at once, with no clip left: `MovementController::HardStop` 0x00A63AF0 (`SetState(0)`, then
+/// `MovementAnimController::HardStop` 0x00A6BE10: `SetMode(1, 0)`, tree weights zeroed, leaf clips stopped). Here: the path
+/// dropped, the motion idle, the start or stop clip let go (`held`, `stop_row`) and the clip's root motion ended. Inferred
+/// (#169): that HardStop ends the root motion (the stopped leaf clip implies it), and that a creature's death does the same
+/// (what a death does to the controller is unread).
+pub(crate) fn hard_stop(
+    commands: &mut Commands,
+    entity: Entity,
+    performer: &mut Performer,
+    walker: &mut crate::world::level::Walker,
+) {
+    performer.moving = false;
+    walker.stop(false);
+    walker.motion = crate::movement::transition::Motion::Idle;
+    walker.held = None;
+    walker.stop_row = 0;
+    walker.stop_pending = false;
+    walker.speed = 0.0;
+    walker.running = false;
+    walker.turning = None;
+    walker.heading = None;
+    commands
+        .entity(entity)
+        .remove::<crate::creature::root_motion::RootMotion>();
 }
 
 /// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
@@ -828,13 +881,23 @@ pub struct PlayRow {
     pub row: i32,
 }
 
-/// The animation tables' Type of a one-shot row (anim_base: the gestures 808 to 814, 823 to 843; the talk loops are 5).
-const ROW_TYPE_ONE_SHOT: i32 = 4;
+/// Whether a row's clip loops: the tree node's flag decides (`AnimBase::IsAnimationLooping` 0x00A5E940, asked by 0x00695390),
+/// the animation table's Type bit 0 only for a clip no tree has. The two agree on every row of humanoid.anb (lib-agent-2,
+/// the review of #385); monster trees were not compared. Row 1, the pause, loops.
+pub(crate) fn row_loops(data: &InstallData, row: i32) -> bool {
+    use paragon_script::Data;
+    row == 1 || data.m2da_int(TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1 != 0
+}
+
+/// A row's TransitionTo (the next clip, AnimBase +0x140 when the creature's trees have the row, 0x00A5FCC0); 0 for none.
+pub(crate) fn row_transition(data: &InstallData, row: i32) -> i32 {
+    use paragon_script::Data;
+    data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0)
+}
 
 /// The rows asked by `PlayRow` played, and a one-shot of them, done, handed to its TransitionTo as the animation set's Done
 /// does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture back to the pause, an enter clip on to its loop (800 to 802).
-/// A row of Type 4 is a one-shot, any other loops (inferred from the rows: the talk loops are 5, and the trees' nodes'
-/// Flags agree, lib-agent-2).
+/// A row loops by its Type bit 0 (`row_loops`), any other is a one-shot.
 #[allow(clippy::type_complexity)]
 pub(super) fn play_rows(
     install: Res<crate::world::level::Install>,
@@ -851,7 +914,6 @@ pub(super) fn play_rows(
         &crate::world::level::ClipTree,
     )>,
 ) {
-    use paragon_script::Data;
     let asked: Vec<PlayRow> = asked.read().copied().collect();
     let data = InstallData::new(&install.0, None);
     for (object, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
@@ -884,19 +946,20 @@ pub(super) fn play_rows(
             continue;
         }
         let blend = Duration::from_secs_f32(0.2 * length);
-        let is_one_shot = |r: i32| r != 1 && data.m2da_int(TABLE_ANIMATIONS, "Type", r, "") == Some(ROW_TYPE_ONE_SHOT);
-        let one_shot = is_one_shot(row);
+        let one_shot = !row_loops(&data, row);
         let playing = transitions.play_row(&mut player, row, node, blend);
-        if one_shot {
+        if !one_shot {
+            playing.repeat();
+        } else {
             // The clip's TransitionTo when it is done (Done, 0x00696C50), and on from a one-shot of its own: a gesture
             // back to the pause, an enter clip on to its loop (800 to 802).
-            let mut from = row;
-            for _ in 0..4 {
-                let next = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", from, "").unwrap_or(1);
-                let next = if next > 0 { next } else { 1 };
-                let found = if next == 1 {
-                    Some(performer.pause)
-                } else {
+            let pause = performer.pause;
+            transitions.follow(
+                row,
+                pause,
+                |r| row_transition(&data, r),
+                |r| row_loops(&data, r),
+                |r| {
                     load_row(
                         &install.0,
                         &mut graphs,
@@ -905,29 +968,11 @@ pub(super) fn play_rows(
                         rest,
                         tree,
                         &mut performer,
-                        next,
+                        r,
                     )
                     .map(|c| c.0)
-                };
-                let Some(node) = found else { break };
-                let again = is_one_shot(next);
-                let step = Next {
-                    node,
-                    row: Some(next),
-                    repeat: !again,
-                };
-                if from == row {
-                    transitions.then(step);
-                } else {
-                    transitions.and_then(step);
-                }
-                if !again {
-                    break;
-                }
-                from = next;
-            }
-        } else {
-            playing.repeat();
+                },
+            );
         }
         debug!("object {} plays row {row} ({length:.2} s)", object.0);
     }
@@ -1752,12 +1797,9 @@ pub(super) fn step_animation(
     match playing.step(&data, &length) {
         AnimationStep::Run { play, seconds, blend } => {
             if let (Some(row), Some(&(node, _))) = (play, play.and_then(|a| body.performer.clips.get(&a))) {
-                // A row of the tables' Type with bit 1 loops; any other is a one-shot, which holds its last pose until
-                // the step ends (an unknown Type loops, as every step's clip did).
-                use paragon_script::Data;
-                let looping = data
-                    .m2da_int(TABLE_ANIMATIONS, "Type", row, "")
-                    .is_none_or(|t| t & 1 != 0);
+                // A looping row loops (the tree node's flag first, 0x00695390, 0x00A5E940; the table's Type bit 0 where no
+                // tree has the clip); any other is a one-shot, which holds its last pose until the step ends.
+                let looping = row_loops(&data, row);
                 let active = body.transitions.play_row(body.player, row, node, fade(blend, play));
                 if looping {
                     active.repeat();
@@ -1781,8 +1823,8 @@ pub(super) fn step_animation(
                 }
                 _ if status == LOOPING => {}
                 _ => {
-                    // The step's clip hands on to the pause when it is done (0x00696C50, at 3.0); one that loops has no end,
-                    // and goes at once.
+                    // The step's clip hands on to its TransitionTo when it is done (0x00696C50, at 3.0), to the first
+                    // loop, the pause where there is none; one that loops has no end, and goes to the pause at once.
                     let pause = body.performer.pause;
                     let ends = body
                         .transitions
@@ -1790,7 +1832,14 @@ pub(super) fn step_animation(
                         .and_then(|m| body.player.animation(m))
                         .is_some_and(|a| a.repeat_mode() == bevy::animation::RepeatAnimation::Never);
                     if ends {
-                        body.transitions.then(Next::looping(pause, Some(PAUSE_ROW)));
+                        let clips = &body.performer.clips;
+                        body.transitions.follow(
+                            play.unwrap_or(PAUSE_ROW),
+                            pause,
+                            |r| row_transition(&data, r),
+                            |r| row_loops(&data, r),
+                            |r| clips.get(&r).map(|c| c.0),
+                        );
                     } else {
                         body.transitions.play(body.player, pause, BLEND).repeat();
                     }

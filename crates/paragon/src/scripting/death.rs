@@ -13,7 +13,7 @@
 
 use super::abilities::Casting;
 use super::install_data::InstallData;
-use super::performer::{BLEND, Performer, TABLE_ANIMATIONS, TRANSITION_BLEND, load_row};
+use super::performer::{BLEND, Performer, TRANSITION_BLEND, load_row, row_loops, row_transition};
 use super::{ScriptObject, ScriptWorld, creature_clock};
 use crate::creature::clipset::{ClipSet, Next};
 use bevy::prelude::*;
@@ -122,7 +122,6 @@ pub(super) fn die(
         )>,
     )>,
 ) {
-    use paragon_script::Data;
     let now = creature_clock(&world);
     let data = InstallData::new(&install.0, None);
     for (entity, object, mut performer, mut player, mut transitions, mut walker, dying, figure) in &mut creatures {
@@ -139,14 +138,14 @@ pub(super) fn die(
             (None, true) => {
                 commands.entity(entity).remove::<Casting>();
                 performer.until = None;
-                performer.moving = false;
                 performer.attack = None;
-                walker.stop(true);
-                walker.stop_pending = false;
-                walker.speed = 0.0;
+                // A death in a start clip must not become a stop clip over the corpse (inferred, #169: the controller's
+                // answer to a death is unread; HardStop 0x00A63AF0 is the idle-at-once it is taken as).
+                super::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker);
                 // The death effect's animation and whether it is a sync death; a creature dead with none (its health
                 // set to 0 alone) plays Die.
                 let (row, sync) = paragon_script::death_shown(&world.0, object.0).unwrap_or((DIE, false));
+                let pause = performer.pause;
                 let mut clip_of = |row: i32| match figure {
                     Some((graph, rest, tree)) => load_row(
                         &install.0,
@@ -164,16 +163,25 @@ pub(super) fn die(
                     Some(c) => (row, Some(c)),
                     None => (DIE, clip_of(DIE)),
                 };
-                let after = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", shown, "").unwrap_or(0);
-                let then = (after != 0)
-                    .then(|| (after, clip_of(after)))
-                    .and_then(|(row, c)| c.map(|c| (row, c.0)))
-                    .or_else(|| clip_of(DEAD).map(|c| (DEAD, c.0)));
                 if let Some((node, seconds)) = clip {
                     transitions.play_row(&mut player, shown, node, if sync { TRANSITION_BLEND } else { BLEND });
-                    // Done (0x00696C50): the death's clip on to its TransitionTo, a loop held.
-                    if let Some((row, then)) = then {
-                        transitions.then(Next::looping(then, Some(row)));
+                    // The death's clip on to its TransitionTo and the first loop, the dead loop (3) where there is none.
+                    // Not Done's own: a death row is State 1, which 0x00696C50 sends to FadeOutFinishedAnimation (0x006AA8F0,
+                    // 0x00694E90: weight 0, the clip stopped, nothing played). The dead loop comes from the ExecuteEffect
+                    // sub-action (`(3, 1.0, -2.0, loop)` at 0x007AB368, DAOLib COMBAT.md); this hand over at 1/3 s is
+                    // inferred (#169).
+                    let ended_in_loop = transitions.follow(
+                        shown,
+                        pause,
+                        |r| match row_transition(&data, r) {
+                            0 => DEAD,
+                            n => n,
+                        },
+                        |r| row_loops(&data, r),
+                        |r| clip_of(r).map(|c| c.0),
+                    );
+                    if !ended_in_loop && let Some((dead, _)) = clip_of(DEAD) {
+                        transitions.and_then(Next::looping(dead, Some(DEAD)));
                     }
                     paragon_script::play_death(&mut world.0, object.0, seconds);
                     info!(
@@ -181,8 +189,8 @@ pub(super) fn die(
                         object.0,
                         if sync { ", a sync death" } else { "" }
                     );
-                } else if let Some((row, node)) = then {
-                    transitions.play_row(&mut player, row, node, BLEND).repeat();
+                } else if let Some((dead, _)) = clip_of(DEAD) {
+                    transitions.play_row(&mut player, DEAD, dead, BLEND).repeat();
                 }
                 commands.entity(entity).insert(Dying);
             }

@@ -622,7 +622,28 @@ impl Abilities<'_> {
                     clips.then(Next::looping(performer.pause, Some(PAUSE_ROW)));
                 }
             }
-            _ => body.stand(),
+            _ => {
+                // A use that ended in success with no end clip (a talent with no end row) lets its cast clip play on to its
+                // own end, where Done hands to the pause (0x00696C50), rather than cutting it at four fifths.
+                let playing = matches!(state.phase, CastPhase::Done { .. })
+                    && body.performer.is_some()
+                    && match (body.player.as_deref(), body.transitions.as_deref()) {
+                        (Some(player), Some(clips)) => {
+                            clips.main().and_then(|m| player.animation(m)).is_some_and(|a| {
+                                a.repeat_mode() == bevy::animation::RepeatAnimation::Never && !a.is_finished()
+                            })
+                        }
+                        _ => false,
+                    };
+                if playing {
+                    body.walker.path.clear();
+                    body.walker.next = 0;
+                    let pause = body.performer.as_ref().map_or_else(|| unreachable!(), |p| p.pause);
+                    body.then(Next::looping(pause, Some(PAUSE_ROW)));
+                } else {
+                    body.stand();
+                }
+            }
         }
     }
 

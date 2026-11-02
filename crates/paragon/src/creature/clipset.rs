@@ -6,9 +6,14 @@
 //! per-node weight target and rate), the shares of the clips played together under the main one, and the one Done rule.
 //!
 //! Done: `CCObject::OnAnimEventAnimationDone` 0x00696C50, for a clip that is not looping and still current, plays the next
-//! (its TransitionTo) at speed 1 and blend 3.0 (a third of a second, [`DONE_BLEND`]). In Bevy that is "the main clip is not
-//! repeating and `is_finished()`", clip time, so it follows the play rate; [`advance`] applies it to what a caller asked of
-//! [`ClipSet::then`]. A clip's play clears what was asked for the clip before it.
+//! (its TransitionTo, +0x140) at speed 1 and blend 3.0 (a third of a second, [`DONE_BLEND`]), unless the row's State is 1 or 2
+//! (the override rows: flinch, the equip overlays), which go to `FadeOutFinishedAnimation` (0x006AA8F0, 0x00694E90: weight 0
+//! at -1.0, the clip stopped, nothing played; for the unequip row 109 out of combat with weapons sheathed it also takes the
+//! combat trees off), and unless a deactivation is pending (+0x41D). In Bevy that is "the main clip is not repeating and
+//! `is_finished()`", clip time, so it follows the play rate; [`advance`] applies it to what a caller asked of
+//! [`ClipSet::then`]. A clip's play clears what was asked for the clip before it. A death row is State 1: the dead loop is
+//! not Done's but the ExecuteEffect sub-action's (`(3, 1.0, -2.0, loop)` at 0x007AB368), so a death's hand to the loop at
+//! 1/3 s is inferred (#169).
 //!
 //! The play codes of the exe's blend argument (3.0 a third of a second, 2 instant, -2.0 a fifth of the clip's length) reach
 //! [`ClipSet::play`] as the duration they come to: the callers say which.
@@ -97,6 +102,7 @@ impl ClipSet {
                 .animation(node)
                 .is_some_and(|a| !a.is_paused() && a.repeat_mode() == RepeatAnimation::Forever);
         if looping_again {
+            self.next.clear();
             return player.animation_mut(node).expect("checked above");
         }
         if let Some(old) = self.main.replace(node)
@@ -112,7 +118,10 @@ impl ClipSet {
         // Fading away from this clip is cancelled: the end of the fade would stop the clip played.
         self.fades.retain(|f| f.node != node);
         self.next.clear();
-        player.start(node)
+        // A node played again keeps no repeat mode nor speed of its last play.
+        let active = player.start(node);
+        active.set_repeat(RepeatAnimation::Never).set_speed(1.0);
+        active
     }
 
     /// [`play`](Self::play) a clip of the animation table's `row`: the current row becomes that, the previous the one it was.
@@ -169,11 +178,44 @@ impl ClipSet {
         !self.next.is_empty()
     }
 
-    /// Whether the main clip is done: not looping, and played to its end (the Done rule's test).
+    /// Whether the main clip is done: not looping, and played to its end, or gone from the player (the Done rule's test).
     pub fn done(&self, player: &AnimationPlayer) -> bool {
         self.main
-            .and_then(|m| player.animation(m))
-            .is_some_and(|a| a.is_finished())
+            .is_some_and(|m| player.animation(m).is_none_or(|a| a.is_finished()))
+    }
+
+    /// Asks the main clip to hand on through the TransitionTo of `from` to the first loop, as Done does clip by clip
+    /// (0x00696C50): a row whose TransitionTo is 0 goes to the pause (row 1); `loops` is the rows' loop test and `node_of`
+    /// finds the clip of a row (none ends the chain there). Whether the chain ends in a loop.
+    pub fn follow(
+        &mut self,
+        from: i32,
+        pause: AnimationNodeIndex,
+        transition: impl Fn(i32) -> i32,
+        loops: impl Fn(i32) -> bool,
+        mut node_of: impl FnMut(i32) -> Option<AnimationNodeIndex>,
+    ) -> bool {
+        self.next.clear();
+        let mut row = from;
+        for _ in 0..4 {
+            let next = match transition(row) {
+                n if n > 0 => n,
+                _ => PAUSE_ROW,
+            };
+            let node = if next == PAUSE_ROW { Some(pause) } else { node_of(next) };
+            let Some(node) = node else { return false };
+            let repeat = next == PAUSE_ROW || loops(next);
+            self.next.push(Next {
+                node,
+                row: Some(next),
+                repeat,
+            });
+            if repeat {
+                return true;
+            }
+            row = next;
+        }
+        false
     }
 
     /// The shares of the clips played together under the main one, for this frame ([`ClipSet`]'s `shares`).
@@ -312,5 +354,72 @@ mod tests {
         set.set_shares(&[(a, 0.5), (b, 0.25)]);
         advance_weights(&mut set, &mut player, 0.0);
         assert!((player.animation(b).unwrap().weight() - 0.5).abs() < 1e-5);
+    }
+
+    /// Done: a one-shot that is finished hands to what was asked, and what follows it queues behind; a looping clip is
+    /// never done.
+    #[test]
+    fn done_hands_a_finished_one_shot_on() {
+        let (a, b) = nodes();
+        let c = AnimationNodeIndex::new(3);
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, a, Duration::ZERO);
+        set.then(Next::once(b, Some(5)));
+        set.and_then(Next::looping(c, Some(1)));
+        assert!(!set.done(&player));
+        player.animation_mut(a).unwrap().set_repeat(RepeatAnimation::Count(0));
+        assert!(set.done(&player));
+        let mut queue = std::mem::take(&mut set.next);
+        let next = queue.remove(0);
+        set.play(&mut player, next.node, DONE_BLEND);
+        set.next = queue;
+        assert_eq!((set.main(), set.handing_on()), (Some(b), true));
+        set.play(&mut player, c, Duration::ZERO).repeat();
+        set.then(Next::once(a, None));
+        player.animation_mut(c).unwrap().set_seek_time(9.0);
+        assert!(!set.done(&player));
+    }
+
+    /// A looping clip asked for again is not restarted; a one-shot is.
+    #[test]
+    fn a_loop_asked_again_is_a_no_op() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, a, Duration::ZERO).repeat();
+        player.animation_mut(a).unwrap().set_seek_time(0.5);
+        let at = player.animation(a).unwrap().seek_time();
+        set.play(&mut player, a, Duration::ZERO);
+        assert_eq!(player.animation(a).unwrap().seek_time(), at);
+        assert!(set.fades.is_empty());
+        set.play(&mut player, b, Duration::ZERO);
+        player.animation_mut(b).unwrap().set_seek_time(0.5);
+        set.play(&mut player, b, Duration::ZERO);
+        assert_eq!(player.animation(b).unwrap().seek_time(), 0.0);
+    }
+
+    /// The chain follows TransitionTo to the first loop: 650 to its loop 652; a row with none goes to the pause; a row with
+    /// no clip ends it.
+    #[test]
+    fn follow_walks_transition_to_the_first_loop() {
+        let (pause, a) = nodes();
+        let b = AnimationNodeIndex::new(3);
+        let mut set = ClipSet::new();
+        let transition = |r: i32| match r {
+            650 => 651,
+            651 => 652,
+            _ => 0,
+        };
+        let loops = |r: i32| r == 652;
+        let node_of = |r: i32| match r {
+            651 => Some(a),
+            652 => Some(b),
+            _ => None,
+        };
+        assert!(set.follow(650, pause, transition, loops, node_of));
+        let rows: Vec<_> = set.next.iter().map(|n| (n.row, n.repeat)).collect();
+        assert_eq!(rows, [(Some(651), false), (Some(652), true)]);
+        assert!(set.follow(7, pause, transition, loops, node_of));
+        assert_eq!(set.next, [Next::looping(pause, Some(1))]);
+        assert!(!set.follow(650, pause, transition, loops, |_| None));
     }
 }
