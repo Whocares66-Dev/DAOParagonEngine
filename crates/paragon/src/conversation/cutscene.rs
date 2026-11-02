@@ -651,12 +651,14 @@ struct PlayerState {
 }
 
 /// A clip's last keys left on its actor by ExtendGad (a record of 0x24 bytes at +0x548): the position (rotated when it was
-/// stored), the orientation and, for a clip with BlendGad, the weight it had (a stored word of 0 or more).
+/// stored), the orientation, for a clip with BlendGad the weight it had (a stored word of 0 or more), and the clip's
+/// ApplyFutureGads byte (+0x20, `AddExtendedGadAtEnd` 0x007D9450): only an entry that sets it turns the clips after it.
 #[derive(Clone, Copy)]
 struct Extended {
     position: Vec3,
     orientation: Quat,
     weight: Option<f32>,
+    future: bool,
 }
 
 /// A stage jump's pose, found by its first update (`+0x46`, `+0x60`) and applied again by every one after.
@@ -702,9 +704,10 @@ fn advance_actor(ctx: &Ctx, a: usize, time: f32, acted: &mut Acted, player: &mut
 
 /// A clip's delta turned as the engine turns it before it is added or stored (`RotateGadDelta` 0x007D3C80): by the actor's own
 /// orientation when it is the cut's henchman, then by the product of the extended GADs' orientations that were applied directly
-/// (`GetExtendedGadOrientation` 0x007D3A90: the entries whose stored word is negative). Inferred, #169: that the string at the
-/// player's +0x210 is CutsceneHenchmanTag, that the orientation is the stage-local one, and the order within the function (the
-/// reading did not settle it).
+/// (`GetExtendedGadOrientation` 0x007D3A90, read: an entry counts only if its ApplyFutureGads byte is set and its word is negative,
+/// and each goes on the left of the product, `entry x product`). The henchman's own turn is `GetStageLocalOrientation` applied
+/// to the vector first (0x007D3C80, read). Inferred, #169: only that the actor the player holds at +0x22C is the one the cut's
+/// CutsceneHenchmanTag names.
 fn rotate_gad_delta(ctx: &Ctx, a: usize, acted: &Acted, delta: Vec3) -> Vec3 {
     let mut delta = delta;
     if ctx.henchman == Some(a)
@@ -715,12 +718,14 @@ fn rotate_gad_delta(ctx: &Ctx, a: usize, acted: &Acted, delta: Vec3) -> Vec3 {
     extended_orientation(&acted.extended) * delta
 }
 
-/// The product of the extended GADs' orientations that are applied directly (0x007D3A90).
+/// `GetExtendedGadOrientation` (0x007D3A90): the product of the extended entries that are direct (a negative word) and set
+/// ApplyFutureGads (+0x20, 0x007D3B65), each new one on the left: `entry x product` (`Quaternion::Multiply(out, entry, product)`,
+/// 0x007D3B80). An entry that does not set it still turns the actor itself (`ApplyExtendedGads`), but not the clips after it.
 fn extended_orientation(extended: &[Extended]) -> Quat {
     extended
         .iter()
-        .filter(|e| e.weight.is_none())
-        .fold(Quat::IDENTITY, |product, e| product * e.orientation)
+        .filter(|e| e.weight.is_none() && e.future)
+        .fold(Quat::IDENTITY, |product, e| e.orientation * product)
 }
 
 /// An AANI with PlayGad (`AnimatedAction::Update` 0x007DB400, normally category 20): the clip's travel.
@@ -729,6 +734,11 @@ fn extended_orientation(extended: &[Extended]) -> Quat {
 /// (`ApplyGadStep` 0x007D92E0). Without BlendGad the position goes on the actor's stage-local place and the orientation is
 /// `cur x gad` (0x007D93D1); with BlendGad it goes on the actor's blend list with the weight `clamp(curve 0 at the cut's time /
 /// 100, 0, 1)` (0x007DB45A..0x007DB486, `AddBlendGad` 0x007D8180), resolved after category 20.
+///
+/// The step adds the sampled key whole to the actor's stage-local place (`GetStageLocalPosition` + key, `SetStagePlace`, 0x007D92E0, read): the
+/// keys are the clip's travel from its start, read at the time since its start (no StartOffset, no speed), so over a track, which
+/// sets the place afresh each step, the sum is the track plus the key; with no track under it the place climbs by the key at every
+/// update, as in the engine.
 ///
 /// A clip with ExtendGad that has reached its end (`tLocal > (stop - start) - 1e-5`, strict, 0x007DB77B) does not run its live step:
 /// once (the flag at +0x84) its last keys are stored on the actor's extended list (`AddExtendedGadAtEnd` 0x007D9450), the position
@@ -749,6 +759,7 @@ fn gad_update(ctx: &Ctx, a: usize, n: usize, x: &CutsceneAction, t: f32, acted: 
                 position,
                 orientation: orientation.map_or(Quat::IDENTITY, self::quat),
                 weight: x.blend_gad.then_some(weight),
+                future: x.apply_future_gads,
             });
         }
         return;
@@ -3152,6 +3163,7 @@ mod tests {
             category: 20,
             play_gad: true,
             extend_gad: extend,
+            apply_future_gads: extend,
             gad_positions: vec![0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 4.0, 0.0],
             gad_orientations: ori,
             ..Default::default()
@@ -3319,10 +3331,106 @@ mod tests {
         ));
     }
 
+    /// `GetExtendedGadOrientation` (0x007D3A90): an extended entry turns the clips after it only if it sets ApplyFutureGads, and the
+    /// later entry goes on the left, `entry x product`; an entry that does not still turns the actor itself.
+    #[test]
+    fn an_extended_turn_turns_later_clips_only_with_apply_future_gads_and_later_on_the_left() {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let entry = |turn: [f32; 3], future: bool| Extended {
+            position: Vec3::ZERO,
+            orientation: Quat::from_xyzw(turn[0] * s, turn[1] * s, turn[2] * s, s),
+            weight: None,
+            future,
+        };
+        let yaw = entry([0.0, 0.0, 1.0], true); // 90 degrees about z
+        let roll = entry([1.0, 0.0, 0.0], true); // 90 degrees about x
+        let v = Vec3::X;
+        let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-5;
+        // Yaw then roll: roll x yaw, so yaw turns x to y, then roll turns y to z.
+        assert!(close(extended_orientation(&[yaw, roll]) * v, Vec3::Z));
+        // Roll then yaw: yaw x roll: roll leaves x, then yaw turns it to y.
+        assert!(close(extended_orientation(&[roll, yaw]) * v, Vec3::Y));
+        // An entry without ApplyFutureGads, or a blend one, is left out of the product.
+        let yaw_without = Extended { future: false, ..yaw };
+        assert!(close(extended_orientation(&[yaw_without, roll]) * v, Vec3::X));
+        let blended = Extended {
+            weight: Some(0.5),
+            ..yaw
+        };
+        assert!(close(extended_orientation(&[blended]) * v, Vec3::X));
+    }
+
+    /// A turn clip that does not set ApplyFutureGads turns the actor but not the next clip's travel (OWNER's `mh.dg_tn_90_r`).
+    #[test]
+    fn a_turn_without_apply_future_gads_does_not_turn_the_next_clip() {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let clip = |start: f32, stop: f32, future: bool, positions: Vec<f32>, orientations: Vec<f32>| CutsceneAction {
+            kind_type: ANIMATION,
+            start,
+            stop,
+            category: 20,
+            play_gad: true,
+            extend_gad: true,
+            apply_future_gads: future,
+            gad_positions: positions,
+            gad_orientations: orientations,
+            ..Default::default()
+        };
+        let place = |future: bool| {
+            let cut = Cutscene {
+                run_time: 30.0,
+                actors: vec![CutsceneActor {
+                    actions: vec![
+                        CutsceneAction {
+                            kind_type: POSITION,
+                            stop: 100.0,
+                            ..Default::default()
+                        },
+                        CutsceneAction {
+                            kind_type: ORIENTATION,
+                            stop: 100.0,
+                            ..Default::default()
+                        },
+                        clip(
+                            1.0,
+                            3.0,
+                            future,
+                            Vec::new(),
+                            vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, -s, s],
+                        ),
+                        clip(
+                            10.0,
+                            12.0,
+                            false,
+                            vec![0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 6.0, 0.0],
+                            Vec::new(),
+                        ),
+                    ],
+                    origin_orientation: [0.0, 0.0, 0.0, 1.0],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+            playing.run_to(13.0);
+            let a = &playing.actors[0];
+            (a.position.unwrap(), a.orientation.unwrap() * Vec3::Y)
+        };
+        let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-4;
+        // With the flag the 6 m (+y) is turned -90 degrees to +x; without it the travel stays on +y.
+        let (with, facing) = place(true);
+        assert!(close(with, Vec3::new(6.0, 0.0, 0.0)));
+        // Either way the actor itself is turned: +y to +x.
+        assert!(close(facing, Vec3::X));
+        let (without, facing) = place(false);
+        assert!(close(without, Vec3::new(0.0, 6.0, 0.0)));
+        assert!(close(facing, Vec3::X));
+    }
+
     /// jowan_attacks' OWNER (the shapes of #367's check): a turn clip ended with ExtendGad (-90 degrees), then a lone blend clip
     /// whose keys walk and then jump far away and sink (the animation's own root motion, cs_duncan.hn_frwll01.gad, has the same
     /// jump at 27.52 s of it). The clip applies whole, its keys turned by the extended turn: the place is the track's plus the key
-    /// rotated by -90 degrees, which is what 51.01 s of the cut gives (-40.50, -39.83, -2.20) by hand.
+    /// rotated by -90 degrees (the turn clip sets ApplyFutureGads, 0x007D3B65: without it the blend clip is not turned).
     #[test]
     fn a_blend_clips_jump_is_the_clips_own_and_turned_by_the_extended_turn() {
         let s = std::f32::consts::FRAC_1_SQRT_2;
@@ -3339,6 +3447,7 @@ mod tests {
             category: 20,
             play_gad: true,
             extend_gad: true,
+            apply_future_gads: true,
             gad_orientations: vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 0.0, 0.0, -s, s],
             ..Default::default()
         };
