@@ -1434,6 +1434,14 @@ pub struct DaoVfxMesh {
 
 draw_state!(DaoVfxMesh);
 
+impl DaoVfxMesh {
+    /// A selection ring (Reticle.psh, ReticleTint.psh: GeneralGui.mat, the `3dGUI` group): drawn in the opaque pass between
+    /// the world and the figures (draw_order.rs), under its own blend and no depth test.
+    pub fn is_ring(&self) -> bool {
+        self.params.family.y > 0.5
+    }
+}
+
 impl Material for DaoVfxMesh {
     fn vertex_shader() -> ShaderRef {
         "embedded://paragon/render/shaders/dao_vfx_mesh.wesl".into()
@@ -1443,8 +1451,14 @@ impl Material for DaoVfxMesh {
         "embedded://paragon/render/shaders/dao_vfx_mesh.wesl".into()
     }
 
+    /// A ring is queued in the opaque phase (its blend is the pipeline's, from the state), where draw_order.rs puts the `3dGUI`
+    /// group after the world and before the figures; the other meshes sort with the transparent geometry.
     fn alpha_mode(&self) -> AlphaMode {
-        self.state.alpha_mode()
+        if self.is_ring() {
+            AlphaMode::Opaque
+        } else {
+            self.state.alpha_mode()
+        }
     }
 
     fn enable_prepass() -> bool {

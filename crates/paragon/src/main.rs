@@ -314,6 +314,7 @@ fn main() -> AppExit {
         audio::audio_device::AudioDevicePlugin,
         render::material::DaoMaterialPlugin,
         render::render_path::RenderPathPlugin,
+        render::draw_order::DrawOrderPlugin,
         render::frame::FramePlugin,
         movement::walk::WalkPlugin,
         scripting::ScriptPlugin,

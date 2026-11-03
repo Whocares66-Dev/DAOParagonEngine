@@ -3,6 +3,7 @@
 pub(crate) mod arrows;
 pub(crate) mod display_gamma;
 pub(crate) mod dof;
+pub(crate) mod draw_order;
 pub(crate) mod figure_light;
 pub(crate) mod frame;
 pub(crate) mod frame_draw;

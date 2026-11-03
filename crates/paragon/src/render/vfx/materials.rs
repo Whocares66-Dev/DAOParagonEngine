@@ -334,7 +334,7 @@ impl EffectLibrary {
                     .and_then(|v| v.trim().trim_end_matches(['f', 'F']).parse::<f32>().ok())
                     .unwrap_or(default)
             };
-            let mut state = crate::render::material::pass_draw(definitions, &pass.state);
+            let state = crate::render::material::pass_draw(definitions, &pass.state);
             let family = match pixel.as_str() {
                 "vfxchunky0.psh" => 0.0,
                 "reticle.psh" => 1.0,
@@ -345,14 +345,8 @@ impl EffectLibrary {
                     ));
                 }
             };
-            if family > 0.5 {
-                // GeneralGui.mat's pass has no depth test (Reticle.sta) because the game draws its group (3dGUI) before
-                // the characters, which then cover the ring; Bevy draws a blended mesh after the opaque ones, so the ring
-                // is depth tested instead (the shader pulls it toward the eye), written nowhere.
-                state.depth_test = true;
-                state.depth_write = false;
-                state.depth_compare = bevy::render::render_resource::CompareFunction::GreaterEqual;
-            }
+            // GeneralGui.mat's pass has no depth test (Reticle.sta), as drawn: the game draws its group (3dGUI) after the
+            // world and before the characters, which cover the ring (draw_order.rs).
             let texture = mao
                 .textures()
                 .into_iter()
