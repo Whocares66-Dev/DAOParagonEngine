@@ -573,6 +573,13 @@ pub(crate) fn spawn_effect(
                 domain: light.affect_domain,
                 tint: asset.tint.filter(|_| light.use_variation_tint).unwrap_or(Vec4::ONE),
                 enhanced,
+                wave: (
+                    light.intensity_variation,
+                    light.intensity_period,
+                    light.intensity_period_delta,
+                ),
+                flicker: None,
+                intensity: 1.0,
             })
         })
         .collect();

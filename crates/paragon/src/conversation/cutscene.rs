@@ -63,7 +63,7 @@
 //!   clears type-2 effects' visuals in the area (0x007F2FF0): nothing to do here, for no type-2 effect exists (effects.gda
 //!   has no row 2, script.ldf no constant).
 //!
-//! Not yet: a stage camera's LookingFrom and LookingAt targets; links to another actor (27), the lights (33-35),
+//! Not yet: a stage camera's LookingFrom and LookingAt targets; links to another actor (27),
 //! cloth physics (36) (carried from core, with nothing to act on); a BlendGad clip's travel
 //! (the blend list, 0x007D8240); effects'
 //! models (fxm_, fxa_: #28); the clips' events.
@@ -123,10 +123,14 @@ const CHANGE_VISIBILITY: u8 = 32;
 /// drawn node (WearR/WearL when sheathed) by the base item's column (table 6), every live update; fields 5730 and 5731.
 const DRAW_WEAPON: u8 = 41;
 /// ActionShake (`ASHK`, constructor 0x007DA990, update 0x007D0ED0), ActionSnapToWalkmesh (update 0x007CCD50), ActionSetGore (update
-/// 0x007CFCA0) and ActionSetFog (update 0x007CE6F0). LinkToActor (27, 0x007D3CF0), the lights (33 to 35: a track's curves on the
-/// actor's light components) and TogglePhysics (36, 0x007CFC90) are carried by core and the shim but have nothing here to act on
-/// (no attachment of one actor's model to another's bone, no lights of an actor's own, no cloth switch).
+/// 0x007CFCA0) and ActionSetFog (update 0x007CE6F0). LinkToActor (27, 0x007D3CF0) and TogglePhysics (36, 0x007CFC90) are carried by core and the shim but have nothing here to act
+/// on (no attachment of one actor's model to another's bone, no cloth switch).
 const SHAKE: u8 = 20;
+/// The light actions, each `Actor::SetLight*` on the point lights of the actor's model every live update (DAOLib
+/// dev/CUTSCENES.md): radius (update 0x007D3520), intensity (0x007D3550), colour (0x007D3580).
+const LIGHT_RADIUS: u8 = 33;
+const LIGHT_INTENSITY: u8 = 34;
+const LIGHT_COLOUR: u8 = 35;
 const SNAP_TO_WALKMESH: u8 = 38;
 const SET_GORE: u8 = 45;
 const SET_FOG: u8 = 46;
@@ -476,6 +480,8 @@ struct Acted {
     velocity: Vec3,
     /// Hidden by its latest ChangeVisibility (32).
     hidden: bool,
+    /// What its light actions (33 to 35) last wrote, given to its entity (render/vfx/lights.rs).
+    light: crate::render::vfx::lights::CutLight,
     /// What its latest DrawWeapon (41) asks: the main hand's weapon drawn, the off hand's.
     weapons: Option<(bool, bool)>,
     /// Each stage jump's pose, found by its first update.
@@ -942,6 +948,9 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
             }
         }
         SET_GORE => acted.gore = x.gore,
+        LIGHT_RADIUS => acted.light.radius = Some(sample(x, 0, t)),
+        LIGHT_INTENSITY => acted.light.intensity = Some(sample(x, 0, t)),
+        LIGHT_COLOUR => acted.light.colour = Some(Vec3::new(sample(x, 0, t), sample(x, 1, t), sample(x, 2, t))),
         SET_FOG => player.fog = x.fog.filter(|f| f.enabled),
         // ActionDrawWeapon (0x007D1210): each hand's weapon on its drawn or sheathed node, every live update.
         DRAW_WEAPON => acted.weapons = Some((x.draw_main, x.draw_off)),
@@ -2557,6 +2566,8 @@ fn advance(
                 });
             }
         }
+        // The actor's model's lights are marked priority when the model is set, and take the light actions' writes.
+        commands.entity(entity).try_insert(acted.light);
         if let Some(p) = acted.position {
             at.translation = p;
         }

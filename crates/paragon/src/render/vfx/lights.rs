@@ -1,6 +1,7 @@
 //! The effects' lights: a node's point light ("nplt") as it runs, the enhanced path's light for it, and the best
 //! effect light each mesh takes as its dynamic light.
 
+use crate::render::lamp_flicker::{RandomWave, RandomWaveSeed};
 use crate::render::vfx::playing::VisualEffect;
 use bevy::prelude::*;
 
@@ -15,6 +16,57 @@ pub(crate) struct LightSim {
     /// The effect's tint where the light takes it (`ObjectNodeLight::Color`, 0x0053CD90), else 1.
     pub(crate) tint: Vec4,
     pub(crate) enhanced: Option<Entity>,
+    /// IntensityVariation, period and period delta (bp+0x148, +0x14C, +0x150), and the flicker (+0x1BC) with its
+    /// controller, made on the first tick (`Instantiate`, 0x0055FAC0-0x0055FC5B; the layout lamps' maker too).
+    pub(crate) wave: (f32, f32, f32),
+    pub(crate) flicker: Option<(RandomWave, f32)>,
+    /// The node's intensity (+0x1B4), which a cutscene's SetLightIntensity writes (0x0053C880) and the register multiplies
+    /// by. INFERRED: 1.0 until then (the colour already holds the blueprint's).
+    pub(crate) intensity: f32,
+}
+
+/// What a cutscene's light actions (33 radius, 34 intensity, 35 colour: `EC::Cutscene::Actor::SetLightRadius` 0x007D0B80,
+/// `SetLightIntensity` 0x007D0C80, `SetLightColor` 0x007D0C00) last wrote to the lights of an actor's model, on the
+/// actor's entity; nothing restores them (the reading of the cut's destructors). Its presence is also the priority mark:
+/// `Actor::SetModel` (call 0x007DEAA4) marks every light of the model (`MarkPriority`, 0x0053CC30, node +0x194), and
+/// nothing clears the mark.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct CutLight {
+    pub(crate) radius: Option<f32>,
+    pub(crate) intensity: Option<f32>,
+    pub(crate) colour: Option<Vec3>,
+}
+
+impl LightSim {
+    /// A cutscene's writes to this point light (the actions gate on `ILight` kind 1, 0x007D0BCE): the radius always
+    /// (`SetRadius` 0x0053D0E0 writes the cell, or the bound row's, which is the same float), the intensity, and the colour
+    /// unless a clip's channel is bound to it (`SetColor` 0x0053CE10 skips the store with a track row, 0x0053CE28).
+    /// INFERRED: a radius channel bound by a clip keeps the clip's value, as its next key overwrites the cutscene's.
+    pub(crate) fn apply_cut(&mut self, cut: &CutLight, bound: &[(usize, u32)]) {
+        let has = |tag: u32| bound.contains(&(self.item, tag));
+        if let Some(r) = cut.radius.filter(|_| !has(25)) {
+            self.radius = r;
+        }
+        if let Some(i) = cut.intensity {
+            self.intensity = i;
+        }
+        if let Some(c) = cut.colour.filter(|_| !has(24)) {
+            self.colour = c.extend(1.0);
+        }
+    }
+
+    /// One `Update` of the controller (0x008156E0), made first if the variation is above 0 (0x0055FC08), then the
+    /// factor the colour register is multiplied by (1.0 for a steady light).
+    pub(crate) fn tick(&mut self, dt: f64, seed: &mut RandomWaveSeed) -> f32 {
+        let (variation, period, delta) = self.wave;
+        if self.flicker.is_none() && variation > 0.0 {
+            self.flicker = Some((RandomWave::new(1.0, variation, period, delta, seed), 1.0));
+        }
+        if let Some((wave, factor)) = &mut self.flicker {
+            *factor = wave.update(dt, seed);
+        }
+        self.flicker.as_ref().map_or(1.0, |f| f.1)
+    }
 }
 
 /// An effect light as the enhanced path's: the level lamps' conversion (level.rs), the colour's
@@ -44,6 +96,8 @@ pub struct EffectLit<M: Material> {
 /// An effect light as a mesh's dynamic light takes it: its place (Bevy's space), radius, colour.
 #[derive(Clone, Copy)]
 struct Lamp {
+    /// A cutscene actor's model's light: chosen before any other whatever the score (`LightList::LightBefore`, 0x00461EB0).
+    marked: bool,
     at: Vec3,
     radius: f32,
     colour: Vec3,
@@ -54,12 +108,16 @@ struct Lamp {
 /// domain (the figures' for a character, the level's for a level mesh or prop), the best by
 /// version 0's score, |intensity| (reach - d) with reach the light's radius plus the object's
 /// bounding radius, none past its reach. The shaders read the one ([9]/[11]). The enhanced path's
-/// lights follow the live colour and radius. Not yet: the 0.25 s fade in and out, the flicker
-/// (IntensityVariation), CanBeOccluded's room test.
+/// lights follow the live colour and radius, times the flicker factor (`flicker * intensity * fade`,
+/// 0x0046B482-0x0046B4E2; the choice reads the intensity alone, so does not flicker). Not yet: the 0.25 s fade in and
+/// out, CanBeOccluded's room test.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn light_meshes(
     mut commands: Commands,
-    effects: Query<&VisualEffect>,
+    time: Res<Time>,
+    mut seed: ResMut<RandomWaveSeed>,
+    mut effects: Query<&mut VisualEffect>,
+    cut: Query<&CutLight>,
     globals: Query<&GlobalTransform>,
     mut enhanced: Query<&mut PointLight>,
     statics: Query<(
@@ -80,15 +138,23 @@ pub(crate) fn light_meshes(
     mut character_materials: ResMut<Assets<crate::render::material::DaoCharacter>>,
 ) {
     let (mut level, mut figures) = (Vec::new(), Vec::new());
-    for effect in &effects {
-        for l in &effect.lights {
+    let dt = time.delta_secs_f64();
+    for mut effect in &mut effects {
+        let effect = &mut *effect;
+        for l in &mut effect.lights {
+            // Every controller is updated each frame whatever the node (inferred, as for the layout's lamps).
+            if let Ok(cut) = cut.get(effect.owner) {
+                l.apply_cut(cut, &effect.bound);
+            }
+            let factor = l.tick(dt, &mut seed) * l.intensity;
             let Some(at) = effect.nodes.get(l.item).and_then(|n| globals.get(*n).ok()) else {
                 continue;
             };
             let lamp = Lamp {
+                marked: cut.contains(effect.owner),
                 at: at.translation(),
                 radius: l.radius,
-                colour: (l.colour * l.tint).truncate(),
+                colour: (l.colour * l.tint).truncate() * factor,
             };
             if l.domain == 1 {
                 figures.push(lamp);
@@ -96,7 +162,7 @@ pub(crate) fn light_meshes(
                 level.push(lamp);
             }
             if let Some(mut light) = l.enhanced.and_then(|e| enhanced.get_mut(e).ok()) {
-                let made = enhanced_light(l.colour, l.radius);
+                let made = enhanced_light(l.colour * Vec4::new(factor, factor, factor, 1.0), l.radius);
                 if light.intensity != made.intensity || light.range != made.range || light.color != made.color {
                     *light = made;
                 }
@@ -142,9 +208,9 @@ fn light_kind<M: crate::render::material::TakesDynamicLight>(
             .filter_map(|l| {
                 let reach = l.radius + size;
                 let d = l.at.distance(centre);
-                (d < reach).then_some((reach - d, l))
+                (d < reach).then_some(((l.marked, reach - d), l))
             })
-            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .max_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)))
             .map(|(_, l)| [l.at.extend(l.radius), l.colour.extend(1.0)]);
         match (best, lit) {
             (Some(light), Some(lit)) => {
@@ -177,5 +243,57 @@ fn light_kind<M: crate::render::material::TakesDynamicLight>(
             }
             (None, None) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sim(variation: f32) -> LightSim {
+        LightSim {
+            item: 0,
+            colour: Vec4::ONE,
+            radius: 5.0,
+            domain: 0,
+            tint: Vec4::ONE,
+            enhanced: None,
+            wave: (variation, 0.075, 0.025),
+            flicker: None,
+            intensity: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_light_without_variation_is_steady() {
+        let mut seed = RandomWaveSeed(0);
+        let mut light = sim(0.0);
+        assert_eq!(light.tick(0.016, &mut seed), 1.0);
+        assert!(light.flicker.is_none());
+    }
+
+    #[test]
+    fn a_cutscene_writes_radius_and_intensity_and_colour_unless_a_clip_holds_it() {
+        let mut light = sim(0.0);
+        let cut = CutLight {
+            radius: Some(9.0),
+            intensity: Some(2.0),
+            colour: Some(Vec3::new(1.0, 0.5, 0.0)),
+        };
+        light.apply_cut(&cut, &[(0, 24), (0, 25)]);
+        assert_eq!((light.radius, light.intensity), (5.0, 2.0));
+        assert_eq!(light.colour, Vec4::ONE);
+        light.apply_cut(&cut, &[]);
+        assert_eq!(light.radius, 9.0);
+        assert_eq!(light.colour, Vec4::new(1.0, 0.5, 0.0, 1.0));
+    }
+
+    #[test]
+    fn a_light_with_variation_flickers_within_it() {
+        let mut seed = RandomWaveSeed(0);
+        let mut light = sim(0.3);
+        let seen: Vec<f32> = (0..200).map(|_| light.tick(0.016, &mut seed)).collect();
+        assert!(seen.iter().all(|v| (0.7 - 1e-4..=1.3 + 1e-4).contains(v)));
+        assert!(seen.windows(2).any(|w| w[0] != w[1]));
     }
 }
