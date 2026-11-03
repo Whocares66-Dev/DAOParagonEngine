@@ -417,6 +417,7 @@ pub(crate) fn carry_out(
                 then: Then::Move {
                     location: true,
                     retarget: true,
+                    asked: to,
                 },
             });
             let mut body = Body {
@@ -1377,6 +1378,7 @@ pub(crate) fn carry_out(
                 then: Then::Move {
                     location: command.kind == MOVE_TO_LOCATION,
                     retarget: false,
+                    asked: target,
                 },
             });
             let mut body = Body {

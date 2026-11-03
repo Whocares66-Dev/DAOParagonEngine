@@ -101,7 +101,11 @@ pub(super) enum Then {
     /// A move to a location (`location`, its goal kept for a retarget in place) or to a creature: sub-action 14 or 15.
     /// `retarget`: a move under way given a new goal in place, its walker going on along the old path while the new
     /// search answers 4, the new path swapped in when due.
-    Move { location: bool, retarget: bool },
+    Move {
+        location: bool,
+        retarget: bool,
+        asked: Vec3,
+    },
     /// A use's walk to its spot (ApproachMelee 0x007AA560), then sub-action 21's use; `retried` once the spot was asked
     /// again for a barred path whose blocker is the target.
     Use {
@@ -173,10 +177,15 @@ pub(super) fn step_search(
     let (flag, fighting) = (run_flag(command), fighting(&world.0, object));
     // A move to a location retargeted while its search runs (the follow's, flag 3) starts a new search (0x007A9240:
     // MovementController::Free 0x00A625B0, then RequestPath afresh).
-    if let Then::Move { location: true, .. } = search.then
+    // The place is compared with the one the search was asked for, not its goal: the first run makes that goal safe, and
+    // a goal that differs from the command's place by the safe point is no retarget.
+    if let Then::Move {
+        location: true, asked, ..
+    } = &mut search.then
         && let Some(to) = command.location.map(|l| Vec3::from_array(l.position))
-        && to.truncate().distance(search.goal.truncate()) > 0.01
+        && to.truncate().distance(asked.truncate()) > 0.01
     {
+        *asked = to;
         search.goal = to;
         search.calls = 0;
     }
@@ -306,7 +315,11 @@ pub(super) fn step_search(
     let performer = &mut *body.performer;
     let walker = &mut *body.walker;
     match search.then {
-        Then::Move { location, retarget } => {
+        Then::Move {
+            location,
+            retarget,
+            asked,
+        } => {
             if retarget {
                 // The new path in place of the old, the walk going on (the clip as it plays); none to walk, the move
                 // ends as it arrives (its stop as a move's arrival plays it).
@@ -336,8 +349,8 @@ pub(super) fn step_search(
             walker.next = 1;
             performer.moving = true;
             performer.band = Some(Band::ranged(search.goal.truncate(), search.range.0, search.range.1));
-            // #34: kept for a retarget in place.
-            performer.goal = location.then_some(search.goal);
+            // #34: kept for a retarget in place, as asked: the command's place is what a retarget is compared with.
+            performer.goal = location.then_some(asked);
             // A new path starts the standing count again (0x007A9130).
             performer.stall.restart(here.truncate().to_array());
             performer.begin_move(walker, body.player, body.transitions);
