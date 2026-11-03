@@ -2,8 +2,8 @@
 //! `AnimationTransitions` (review of #368, finding 3; #385).
 //!
 //! It owns which clip is the main one, the rows (the animation table's, AnimBase +0x13C the current, +0x144 the previous,
-//! +0x140 the next, the clip's TransitionTo), the fades of the clips let go (a weight tweened to 0 at a rate: the exe's
-//! per-node weight target and rate), the shares of the clips played together under the main one, and the one Done rule.
+//! +0x140 the next, the clip's TransitionTo), every node's weight tween (the exe's `WeightTween`, kept in the node's entry
+//! between plays: [`WeightTween`]), the shares of the clips played together under the main one, and the one Done rule.
 //!
 //! Done: `CCObject::OnAnimEventAnimationDone` 0x00696C50, for a clip that is not looping and still current, plays the next
 //! (its TransitionTo, +0x140) at speed 1 and blend 3.0 (a third of a second, [`DONE_BLEND`]), unless the row's State is 1 or 2
@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use bevy::animation::{ActiveAnimation, AnimationPlayer, RepeatAnimation, graph::AnimationNodeIndex};
 use bevy::app::{AnimationSystems, PostUpdate};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
 /// The blend the animation set's Done plays the next clip at: the blend code 3.0, a third of a second
@@ -59,27 +60,95 @@ impl Next {
     }
 }
 
-/// A clip being let go: its weight, which goes to 0 at `rate` a second.
-#[derive(Clone, Copy, Debug)]
-struct Fade {
+/// A node's weight and where it is going: the exe's `WeightTween` (0x008150F0 starts a node's entry at weight 0, kept in the
+/// entry; `SetLinear` 0x00815130 starts from the weight it has and goes to the target at `blend` a second, a straight line
+/// whose time is the distance over the rate; `SetImmediate` 0x00815100; `Update` 0x008151F0). The node's play does not
+/// reset it (`ModelAnimationTree::PlayNode` 0x00813D70 touches the clip's time only), so a node played again starts at the
+/// weight it was left at.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WeightTween {
     weight: f32,
+    target: f32,
+    /// Units a second; zero when the weight is where it is going.
     rate: f32,
-    node: AnimationNodeIndex,
 }
+
+impl WeightTween {
+    /// The weight a node has at its entry's making.
+    pub const START: f32 = 0.0;
+
+    pub fn at(weight: f32) -> Self {
+        Self {
+            weight,
+            target: weight,
+            rate: 0.0,
+        }
+    }
+
+    /// `SetImmediate`.
+    pub fn set_immediate(&mut self, value: f32) {
+        *self = Self::at(value);
+    }
+
+    /// `SetLinear`: a target already reached is `SetImmediate`; a zero length (blend code -1.0 in the callers, which choose
+    /// `SetImmediate` over it: `ModelAnimationTree::SetWeight` 0x00813750) is immediate too.
+    pub fn set_linear(&mut self, target: f32, blend: Duration) {
+        if self.weight == target || blend.is_zero() {
+            self.set_immediate(target);
+            return;
+        }
+        self.target = target;
+        self.rate = 1.0 / blend.as_secs_f32();
+    }
+
+    /// `Update`: the weight a frame on.
+    pub fn update(&mut self, dt: f32) -> f32 {
+        if self.rate > 0.0 {
+            let step = self.rate * dt;
+            if (self.target - self.weight).abs() <= step {
+                self.set_immediate(self.target);
+            } else {
+                self.weight += step.copysign(self.target - self.weight);
+            }
+        }
+        self.weight
+    }
+
+    #[cfg(test)]
+    pub fn weight(&self) -> f32 {
+        self.weight
+    }
+
+    /// Whether it is gone to nothing: at 0 and staying there.
+    pub fn is_out(&self) -> bool {
+        self.weight <= 0.0 && self.target <= 0.0
+    }
+}
+
+/// The least weight a clip is given in Bevy's blend, which weighs by a ratio: a first clip fading in from the 0 of its entry
+/// is the whole of the blend, as the exe's is (a lone node's weight divides out of its own total).
+const MIN_WEIGHT: f32 = 1e-5;
 
 /// A creature's clip set; on the entity of its [`AnimationPlayer`].
 #[derive(Component, Default, Clone, Debug)]
 pub struct ClipSet {
     main: Option<AnimationNodeIndex>,
-    fades: Vec<Fade>,
+    /// The weight tween of each node played through the set, kept for good (the exe keeps it in the node's entry).
+    tweens: HashMap<AnimationNodeIndex, WeightTween>,
+    /// The clips being let go, stopped when their weight is out.
+    releasing: Vec<AnimationNodeIndex>,
+    /// The clips whose weight was set to 0 by a play since the sounds attached to them were last released (`take_released`).
+    released: Vec<AnimationNodeIndex>,
     /// The current row (AnimBase +0x13C) and the previous (+0x144).
     row: Option<i32>,
     previous: Option<i32>,
     /// The next clip (+0x140, the TransitionTo), taken when the main clip is done.
     next: Vec<Next>,
     /// The shares of the clips played together under the main one (a walk and a run, the run's lean), by node: each is
-    /// weighed relative to the main clip's share so that all total what the fades leave. Set every frame by the movement.
+    /// weighed relative to the main clip's share. Set every frame by the movement.
     shares: Vec<(AnimationNodeIndex, f32)>,
+    /// The override clips (the flinch, the equip overlays) and their weights this frame, each a share of the whole.
+    overrides: Vec<(AnimationNodeIndex, f32)>,
 }
 
 impl ClipSet {
@@ -105,18 +174,27 @@ impl ClipSet {
             self.next.clear();
             return player.animation_mut(node).expect("checked above");
         }
+        // The clip before it is let go and this one taken up, both over the blend, from the weights they have
+        // (0x00A5F9C0: `SetWeightById(previous, 0, blend)`, the node's own `SetLinear(1, blend)`).
         if let Some(old) = self.main.replace(node)
-            && let Some(active) = player.animation_mut(old)
+            && old != node
+            && let Some(active) = player.animation(old)
             && !active.is_paused()
         {
-            self.fades.push(Fade {
-                weight: active.weight(),
-                rate: 1.0 / blend.as_secs_f32().max(1e-6),
-                node: old,
-            });
+            let weight = active.weight();
+            self.tweens
+                .entry(old)
+                .or_insert_with(|| WeightTween::at(weight))
+                .set_linear(0.0, blend);
+            self.releasing.push(old);
+            // `AnimBase::SetWeight` 0x00A605E0 with weight 0 lets go the sounds a clip's events kept (0x00A603C0).
+            self.released.push(old);
         }
-        // Fading away from this clip is cancelled: the end of the fade would stop the clip played.
-        self.fades.retain(|f| f.node != node);
+        self.releasing.retain(|&n| n != node);
+        self.tweens
+            .entry(node)
+            .or_insert_with(|| WeightTween::at(WeightTween::START))
+            .set_linear(1.0, blend);
         self.next.clear();
         // A node played again keeps no repeat mode nor speed of its last play.
         let active = player.start(node);
@@ -154,6 +232,12 @@ impl ClipSet {
     #[allow(dead_code)]
     pub fn previous_row(&self) -> Option<i32> {
         self.previous
+    }
+
+    /// The clips let go since the last call, whose attached sounds are to be released (`AnimBase::ReleaseClipAttachments`
+    /// 0x00A603C0: each kept event stopped, with the 400 ms fade of `StopEvent` 0x005BE650).
+    pub fn take_released(&mut self) -> Vec<AnimationNodeIndex> {
+        std::mem::take(&mut self.released)
     }
 
     /// The main clip.
@@ -218,6 +302,14 @@ impl ClipSet {
         false
     }
 
+    /// An override clip's weight for this frame (set every frame). The exe blends an override over the base clips as a lerp
+    /// by its weight, and gives a weight of 1 or more the override alone (the sampler 0x00549E30; the reading is DAOLib's,
+    /// ANIMATION.md "layer2"). Hung flat beside the base clips in Bevy's ratio blend, its share is `w / (w + total)`, so it is
+    /// given `w / (1 - w)` of the total the base clips have.
+    pub fn set_override(&mut self, node: AnimationNodeIndex, weight: f32) {
+        self.overrides.push((node, weight));
+    }
+
     /// The shares of the clips played together under the main one, for this frame ([`ClipSet`]'s `shares`).
     pub fn set_shares(&mut self, shares: &[(AnimationNodeIndex, f32)]) {
         self.shares.clear();
@@ -225,31 +317,57 @@ impl ClipSet {
     }
 }
 
-/// The weights of a set's clips from its fades, as Bevy's greedy layers give them: the newest fade takes what it wants and
-/// the rest is shared down to the main clip, which has what is left, so the weights total 1.
+/// The weights of a set's clips from their tweens, advanced a frame (`WeightTween::Update`). Bevy's blend weighs by a ratio,
+/// as the exe's does, so the weights need not total anything.
 fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, dt: f32) {
-    let mut remaining = 1.0;
-    for fade in set.fades.iter_mut().rev() {
-        fade.weight = (fade.weight - fade.rate * dt).max(0.0);
-        let Some(active) = player.animation_mut(fade.node) else {
-            continue;
-        };
-        active.set_weight(fade.weight * remaining);
-        remaining -= active.weight();
+    let main = set.main;
+    let mut main_weight = 1.0;
+    for (&node, tween) in set.tweens.iter_mut() {
+        let weight = tween.update(dt);
+        if Some(node) == main {
+            main_weight = weight;
+        }
+        if let Some(active) = player.animation_mut(node) {
+            active.set_weight(weight.max(MIN_WEIGHT));
+        }
     }
-    let Some(main) = set.main else { return };
-    if let Some(active) = player.animation_mut(main) {
-        active.set_weight(remaining);
-    }
+    let Some(main) = main else {
+        apply_overrides(set, player);
+        return;
+    };
     // The clips played with the main one are weighed against its share, to total what it has.
     // With the main clip not among them, their shares are their weights.
     let main_share = set.shares.iter().find(|(n, _)| *n == main).map(|&(_, s)| s);
     for &(node, share) in set.shares.iter().filter(|(n, _)| *n != main) {
         if let Some(active) = player.animation_mut(node) {
             active.set_weight(match main_share {
-                Some(ms) => (share / ms.max(1e-4)).min(1e4) * remaining,
+                Some(ms) => ((share / ms.max(1e-4)).min(1e4) * main_weight).max(MIN_WEIGHT),
                 None => share,
             });
+        }
+    }
+    apply_overrides(set, player);
+}
+
+/// The override clips' weights against what the base clips total (their tweens' nodes and shares).
+fn apply_overrides(set: &mut ClipSet, player: &mut AnimationPlayer) {
+    if set.overrides.is_empty() {
+        return;
+    }
+    let total: f32 = set
+        .tweens
+        .keys()
+        .copied()
+        .chain(set.shares.iter().map(|&(n, _)| n))
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .filter(|n| !set.overrides.iter().any(|&(o, _)| o == *n))
+        .filter_map(|n| player.animation(n).map(ActiveAnimation::weight))
+        .sum();
+    for &(node, weight) in &set.overrides {
+        let w = weight.clamp(0.0, 0.9999);
+        if let Some(active) = player.animation_mut(node) {
+            active.set_weight(w / (1.0 - w) * total.max(MIN_WEIGHT));
         }
     }
 }
@@ -271,20 +389,23 @@ pub fn advance(mut sets: Query<(&mut ClipSet, &mut AnimationPlayer)>, time: Res<
             set.next = queue;
         }
         advance_weights(&mut set, &mut player, time.delta_secs());
-        // The shares are asked for every frame.
+        // The shares and the overrides are asked for every frame.
         set.shares.clear();
+        set.overrides.clear();
     }
 }
 
-/// The fades that ended are stopped (their clips leave the player).
+/// The clips whose weight has gone to nothing are stopped (they leave the player); their tweens stay, at 0.
 pub fn expire(mut sets: Query<(&mut ClipSet, &mut AnimationPlayer)>) {
     for (mut set, mut player) in &mut sets {
-        set.fades.retain(|f| {
-            let over = f.weight <= 0.0;
-            if over {
-                player.stop(f.node);
+        let set = &mut *set;
+        let tweens = &set.tweens;
+        set.releasing.retain(|&node| {
+            let out = tweens.get(&node).is_none_or(WeightTween::is_out);
+            if out {
+                player.stop(node);
             }
-            !over
+            !out
         });
     }
 }
@@ -314,7 +435,7 @@ mod tests {
     }
 
     /// A clip played over another fades the first out as the second comes in, the weights totalling 1, and the first
-    /// leaves the set when it has no weight.
+    /// is let go when it has no weight.
     #[test]
     fn a_play_fades_the_clip_before_it() {
         let (a, b) = nodes();
@@ -329,8 +450,8 @@ mod tests {
         );
         assert!((wa - 0.75).abs() < 1e-5 && (wb - 0.25).abs() < 1e-5, "{wa} {wb}");
         advance_weights(&mut set, &mut player, 1.0);
-        assert_eq!(player.animation(a).unwrap().weight(), 0.0);
-        assert_eq!(set.fades.len(), 1);
+        assert!(player.animation(a).unwrap().weight() <= MIN_WEIGHT);
+        assert_eq!(set.releasing, [a]);
     }
 
     /// The rows follow the plays: the previous is the one before the current, also when it is asked again (0x00A5FCC0).
@@ -390,7 +511,7 @@ mod tests {
         let at = player.animation(a).unwrap().seek_time();
         set.play(&mut player, a, Duration::ZERO);
         assert_eq!(player.animation(a).unwrap().seek_time(), at);
-        assert!(set.fades.is_empty());
+        assert!(set.releasing.is_empty());
         set.play(&mut player, b, Duration::ZERO);
         player.animation_mut(b).unwrap().set_seek_time(0.5);
         set.play(&mut player, b, Duration::ZERO);
@@ -449,5 +570,65 @@ mod tests {
             );
         }
         assert_eq!(seen[3].1, 1.0);
+    }
+
+    /// A node keeps its weight between plays (`WeightTween` 0x008150F0, 0x00815130): one let go half way and played again
+    /// starts at the half, not at what the others leave; one never played starts at 0.
+    #[test]
+    fn a_node_played_again_starts_at_the_weight_it_was_left_at() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, a, Duration::ZERO).repeat();
+        advance_weights(&mut set, &mut player, 0.0);
+        set.play(&mut player, b, Duration::from_secs(1)).repeat();
+        advance_weights(&mut set, &mut player, 0.5);
+        // a is at 0.5 and b at 0.5; a is asked for again over a third of a second.
+        set.play(&mut player, a, DONE_BLEND).repeat();
+        assert!((set.tweens[&a].weight() - 0.5).abs() < 1e-5);
+        advance_weights(&mut set, &mut player, 1.0 / 6.0);
+        assert!((set.tweens[&a].weight() - 1.0).abs() < 1e-5, "{:?}", set.tweens[&a]);
+        // b, let go, went the same way down from its half.
+        assert!(set.tweens[&b].is_out());
+    }
+
+    /// `SetLinear`: the time is the distance over the rate, so a node at 0.5 reaches 0 in half the blend; a target already
+    /// reached is immediate.
+    #[test]
+    fn a_tween_goes_at_its_rate_from_where_it_is() {
+        let mut t = WeightTween::at(0.5);
+        t.set_linear(0.0, Duration::from_secs(1));
+        assert!((t.update(0.25) - 0.25).abs() < 1e-6);
+        assert_eq!(t.update(0.25), 0.0);
+        assert!(t.is_out());
+        let mut u = WeightTween::at(1.0);
+        u.set_linear(1.0, Duration::from_secs(1));
+        assert_eq!(u.update(0.1), 1.0);
+        let mut v = WeightTween::default();
+        v.set_linear(1.0, Duration::ZERO);
+        assert_eq!(v.weight(), 1.0);
+    }
+
+    /// An override clip takes its weight as a share of the whole whatever the base clips total: at 0.5 against a base of 1 it
+    /// has the weight of the base; at 1 it has all of it.
+    #[test]
+    fn an_override_is_its_weight_of_the_whole() {
+        let (a, o) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, a, Duration::ZERO).repeat();
+        player.start(o).repeat();
+        for (base, weight, share) in [(1.0, 0.5, 0.5), (1.0, 0.0, 0.0), (0.4, 0.25, 0.25)] {
+            set.tweens.get_mut(&a).unwrap().set_immediate(base);
+            set.set_override(o, weight);
+            advance_weights(&mut set, &mut player, 0.0);
+            let (wa, wo) = (
+                player.animation(a).unwrap().weight(),
+                player.animation(o).unwrap().weight(),
+            );
+            assert!((wo / (wa + wo) - share).abs() < 1e-3, "{base} {weight}: {wa} {wo}");
+            set.overrides.clear();
+        }
+        set.set_override(o, 1.0);
+        advance_weights(&mut set, &mut player, 0.0);
+        assert!(player.animation(o).unwrap().weight() > 1000.0 * player.animation(a).unwrap().weight());
     }
 }

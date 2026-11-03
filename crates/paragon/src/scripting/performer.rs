@@ -399,14 +399,13 @@ const EVADE_FACING: f32 = 30.0;
 
 /// An override layer (the hit's flinch, row 103) rises linearly from 0 to weight 1 over 0.20 s (blend rate 5.0, `0x00659300` to
 /// `0x00696B50`; lib-agent-2, layer2) and then holds the clip's pose on the bones it keys. No fade-out was found in the exe (the sampler
-/// `0x00549E30` gives W >= 1 the override alone): the layer is let go when the clip ends, its fall unresolved.
+/// `0x00549E30` gives W >= 1 the override alone): the layer is let go when the clip ends, where Done's
+/// `FadeOutFinishedAnimation` (0x00694E90, State 1 and 2 rows) takes its weight to 0 at once and stops the clip.
 const OVERRIDE_WEIGHT: f32 = 1.0;
 const OVERRIDE_RISE: f32 = 0.20;
 /// The equip overlay's (rows 108, 109) rise: they are played at a 3.0 blend, 1/3 s (inferred, #169: the flinch's 5.0 is the
 /// only rise read).
 const UPPER_RISE: f32 = 1.0 / 3.0;
-/// The equip overlay's (rows 108, 109) fall: a stand-in (inferred, #169).
-const UPPER_FALL: f32 = 0.35;
 
 /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`,
 /// lib-agent-2 anim2-hits: the hit reaction, row 103, an override clip that keys only the body and
@@ -414,11 +413,11 @@ const UPPER_FALL: f32 = 0.35;
 /// and out over the base clips.
 pub(super) fn additive_animations(
     mut world: ResMut<ScriptWorld>,
-    mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer)>,
+    mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer, &mut ClipSet)>,
 ) {
     let now = creature_clock(&world);
     let asked = std::mem::take(&mut world.0.additive_animations);
-    for (object, mut performer, mut player) in &mut creatures {
+    for (object, mut performer, mut player, mut set) in &mut creatures {
         for (_, row) in asked.iter().filter(|(o, _)| *o == object.0) {
             if let Some(&(node, length)) = performer.clips.get(row) {
                 if let Some((old, ..)) = performer.flinch.take() {
@@ -455,20 +454,12 @@ pub(super) fn additive_animations(
                         performer.stance_wanted = false;
                     }
                 }
-            } else if let Some(active) = player.animation_mut(node) {
+            } else {
+                // The weight rises over the blend it was played at, and holds to the clip's end: an override row is State 1
+                // or 2, whose Done is `FadeOutFinishedAnimation` (0x00694E90): weight 0 at once (blend -1.0, `SetImmediate`)
+                // and the clip stopped, so there is no fall (the clip stopping above).
                 let rise = (t / if slot == 0 { OVERRIDE_RISE } else { UPPER_RISE }).min(1.0);
-                // The flinch holds to the clip's end, its fall unresolved (inferred, #169); the equip overlay (`upper`)
-                // keeps its stand-in fall.
-                let fall = if slot == 0 {
-                    1.0
-                } else {
-                    ((length - t) / UPPER_FALL).min(1.0)
-                };
-                // The exe's share is the weight itself; hung flat under the graph's root beside the base clips, whose
-                // weights total 1, Bevy's share is w / (1 + w), so the weight is w / (1 - w) (capped near 1: the
-                // sampler gives W >= 1 the override alone, 0x00549E30).
-                let w = (OVERRIDE_WEIGHT * rise.min(fall)).clamp(0.0, 0.9999);
-                active.set_weight(w / (1.0 - w));
+                set.set_override(node, OVERRIDE_WEIGHT * rise);
             }
         }
     }
