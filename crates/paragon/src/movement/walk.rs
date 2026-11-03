@@ -824,10 +824,15 @@ fn walk(
         }
 
         // The speed: toward the walking (or running) speed while there is a way to go; at once while a start clip plays;
-        // 0 at once when it stops or stands.
+        // 0 at once when it stops or stands. A mover in state 1 whose path was dropped by a retarget (`StopMovement(false)`,
+        // 0x006A9430, flag 3 of the move update 0x007A9130) has no way to go for the updates its new search takes: the
+        // controller's Update (0x00A644E0) calls FollowPath, which calls UpdateSpeed (0x00A635D0), only with a path
+        // point, so the speed it had is kept and the new path goes on from it, not from a standstill.
         let starting = walker.held.is_some_and(|h| h.kind == Kind::Start);
-        if !moving || walker.motion != Motion::Moving {
+        if walker.motion != Motion::Moving {
             walker.speed = 0.0;
+        } else if !moving {
+            // Kept.
         } else if starting {
             walker.speed = pace;
         } else {
