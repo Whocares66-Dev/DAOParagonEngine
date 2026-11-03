@@ -408,6 +408,7 @@ fn main() -> AppExit {
     .add_plugins(creature::pose_gate::PoseGatePlugin)
     .add_plugins((
         render::trails::TrailsPlugin,
+        render::cloth::ClothPlugin,
         render::trees::TreesPlugin,
         camera::CameraFadePlugin,
         render::figure_light::FigureLightPlugin,

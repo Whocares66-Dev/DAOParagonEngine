@@ -94,6 +94,30 @@ pub mod ffi {
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_cloth {
+        pub thickness: f32,
+        pub density: f32,
+        pub bending_stiffness: f32,
+        pub stretching_stiffness: f32,
+        pub damping: f32,
+        pub friction: f32,
+        pub pressure: f32,
+        pub tear_factor: f32,
+        pub collision_response: f32,
+        pub attachment_response: f32,
+        pub attachment_tear_factor: f32,
+        pub solver_iterations: u32,
+        pub external_acceleration: [f32; 3],
+        pub wake_up_counter: f32,
+        pub sleep_linear_velocity: f32,
+        pub flags: u32,
+        pub vertex_count: u32,
+        pub index_count: u32,
+        pub attachment_count: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
     pub struct dl_placed {
         pub at: [f32; 3],
         pub turn: [f32; 4],
@@ -433,6 +457,16 @@ pub mod ffi {
         pub fn dl_model_node_bones_used(model: *const Model, node: u32, out: *mut *const i32) -> u32;
         pub fn dl_model_bone_count(model: *const Model) -> u32;
         pub fn dl_model_bone_node(model: *const Model, bone: u32) -> i32;
+        pub fn dl_model_node_cloth(model: *const Model, node: u32, out: *mut dl_cloth) -> i32;
+        pub fn dl_model_node_cloth_rest(
+            model: *const Model,
+            node: u32,
+            positions: *mut f32,
+            uvs: *mut f32,
+            indices: *mut u32,
+        ) -> i32;
+        pub fn dl_model_node_cloth_attachment(model: *const Model, node: u32, at: u32, out: *mut u32) -> i32;
+        pub fn dl_wind_cloth_read(bytes: *const u8, size: u32, out: *mut f32) -> i32;
 
         pub fn dl_room_parse(data: *const u8, len: usize) -> *mut Room;
         pub fn dl_room_free(room: *mut Room);
@@ -1801,6 +1835,42 @@ impl Mesh {
     }
 }
 
+/// A cloth's attachment (core's model::ClothAttachment).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClothAttachment {
+    /// MMHClothAttachmentType: 1 in the banners.
+    pub kind: u32,
+    /// MMHClothAttachmentVertexID, None for the file's null.
+    pub vertex: Option<u32>,
+    pub two_way: bool,
+}
+
+/// A cloth node's cloth (core's model::Cloth): the parts of PhysX 2.x's NxClothDesc the simulation uses, with the mesh
+/// at rest in the node's frame.
+#[derive(Clone, Debug)]
+pub struct Cloth {
+    /// MMHMaterialObject, the .mao with no extension.
+    pub material: String,
+    pub stretching_stiffness: f32,
+    pub bending_stiffness: f32,
+    pub damping: f32,
+    pub density: f32,
+    pub solver_iterations: u32,
+    pub external_acceleration: [f32; 3],
+    /// The flag fields as bits, see [`Cloth::GRAVITY`] and the others.
+    pub flags: u32,
+    pub positions: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
+    pub attachments: Vec<ClothAttachment>,
+}
+
+impl Cloth {
+    pub const GRAVITY: u32 = 1 << 5;
+    pub const BENDING: u32 = 1 << 6;
+    pub const DAMPING: u32 = 1 << 8;
+}
+
 /// A node of a model's tree.
 #[derive(Clone, Debug)]
 pub struct Node {
@@ -1904,6 +1974,57 @@ impl Model {
                 }
             })
             .collect()
+    }
+
+    /// A cloth node's (nclt) cloth: its NxClothDesc, its attachments and its mesh at rest, in the node's frame. None
+    /// for a node that is no cloth or whose mesh is not whole.
+    pub fn cloth(&self, node: usize) -> Option<Cloth> {
+        let at = u32::try_from(node).ok()?;
+        let mut raw = ffi::dl_cloth::default();
+        if unsafe { ffi::dl_model_node_cloth(self.0, at, &mut raw) } == 0 {
+            return None;
+        }
+        let mut positions = vec![0f32; raw.vertex_count as usize * 3];
+        let mut uvs = vec![0f32; raw.vertex_count as usize * 2];
+        let mut indices = vec![0u32; raw.index_count as usize];
+        let read = unsafe {
+            ffi::dl_model_node_cloth_rest(
+                self.0,
+                at,
+                positions.as_mut_ptr(),
+                uvs.as_mut_ptr(),
+                indices.as_mut_ptr(),
+            )
+        };
+        if read == 0 {
+            return None;
+        }
+        let attachments = (0..raw.attachment_count)
+            .filter_map(|i| {
+                let mut out = [0u32; 3];
+                (unsafe { ffi::dl_model_node_cloth_attachment(self.0, at, i, out.as_mut_ptr()) } != 0).then_some(
+                    ClothAttachment {
+                        kind: out[0],
+                        vertex: (out[1] != u32::MAX).then_some(out[1]),
+                        two_way: out[2] != 0,
+                    },
+                )
+            })
+            .collect();
+        Some(Cloth {
+            material: text(unsafe { ffi::dl_model_node_material(self.0, at) }),
+            stretching_stiffness: raw.stretching_stiffness,
+            bending_stiffness: raw.bending_stiffness,
+            damping: raw.damping,
+            density: raw.density,
+            solver_iterations: raw.solver_iterations,
+            external_acceleration: raw.external_acceleration,
+            flags: raw.flags,
+            positions: positions.as_chunks::<3>().0.to_vec(),
+            uvs: uvs.as_chunks::<2>().0.to_vec(),
+            indices,
+            attachments,
+        })
     }
 
     /// Each bone's node, None for a bone no node carries.
@@ -3287,6 +3408,40 @@ pub fn wind_read(bytes: &[u8]) -> Option<[f32; 9]> {
     let mut out = [0f32; 9];
     let n = u32::try_from(bytes.len()).ok()?;
     (unsafe { ffi::dl_wind_read(bytes.as_ptr(), n, out.as_mut_ptr()) } != 0).then_some(out)
+}
+
+/// A `.wnd`'s cloth block and the wind's own strength and direction (core's wind::Wind), the numbers a cloth's first
+/// update takes from the level (`SampleWorldWind` 0x005865F0).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ClothWindBlock {
+    pub response: f32,
+    pub response_limit: f32,
+    pub strength: f32,
+    pub gust_strength: [f32; 2],
+    pub gust_duration: [f32; 2],
+    pub gust_interval: [f32; 2],
+    pub gust_direction_change: f32,
+    pub gust_axis_ratio: [f32; 3],
+    /// The wind's own strength (WndStrength) and direction.
+    pub world_strength: f32,
+    pub world_direction: [f32; 3],
+}
+
+pub fn wind_cloth_read(bytes: &[u8]) -> Option<ClothWindBlock> {
+    let mut o = [0f32; 17];
+    let n = u32::try_from(bytes.len()).ok()?;
+    (unsafe { ffi::dl_wind_cloth_read(bytes.as_ptr(), n, o.as_mut_ptr()) } != 0).then_some(ClothWindBlock {
+        response: o[0],
+        response_limit: o[1],
+        strength: o[2],
+        gust_strength: [o[3], o[4]],
+        gust_duration: [o[5], o[6]],
+        gust_interval: [o[7], o[8]],
+        gust_direction_change: o[9],
+        gust_axis_ratio: [o[10], o[11], o[12]],
+        world_strength: o[13],
+        world_direction: [o[14], o[15], o[16]],
+    })
 }
 
 /// A data table's column as the game names it (core's GdaColumnHash): the CRC32 of the name in lower

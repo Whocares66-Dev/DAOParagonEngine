@@ -1414,6 +1414,10 @@ extern "C"
                 {
                     text.material = Utf8(node.trail->material);
                 }
+                else if (node.cloth)
+                {
+                    text.material = Utf8(node.cloth->material);
+                }
                 out->text.push_back(std::move(text));
             }
             return out.release();
@@ -1483,6 +1487,85 @@ extern "C"
     const char *dl_model_node_part(const dl_model *model, uint32_t node)
     {
         return node < model->text.size() ? model->text[node].part.c_str() : "";
+    }
+
+    int dl_model_node_cloth(const dl_model *model, uint32_t node, dl_cloth *out)
+    {
+        if (node >= model->hierarchy.nodes.size())
+            return 0;
+        const auto &cloth = model->hierarchy.nodes[node].cloth;
+        if (!cloth || !cloth->rest)
+            return 0;
+        out->thickness = cloth->thickness;
+        out->density = cloth->density;
+        out->bending_stiffness = cloth->bendingStiffness;
+        out->stretching_stiffness = cloth->stretchingStiffness;
+        out->damping = cloth->dampingCoefficient;
+        out->friction = cloth->friction;
+        out->pressure = cloth->pressure;
+        out->tear_factor = cloth->tearFactor;
+        out->collision_response = cloth->collisionResponseCoefficient;
+        out->attachment_response = cloth->attachmentResponseCoefficient;
+        out->attachment_tear_factor = cloth->attachmentTearFactor;
+        out->solver_iterations = cloth->solverIterations;
+        std::memcpy(out->external_acceleration, cloth->externalAcceleration.data(), sizeof(out->external_acceleration));
+        out->wake_up_counter = cloth->wakeUpCounter;
+        out->sleep_linear_velocity = cloth->sleepLinearVelocity;
+        const auto &f = cloth->flags;
+        const bool bits[14] = {f.pressure,       f.isStatic,        f.disableCollision, f.selfCollision,
+                               f.visualization,  f.gravity,         f.bending,          f.bendingOrtho,
+                               f.damping,        f.collisionTwoWay, f.triangleCollision, f.tearable,
+                               f.hardware,       f.comDamping};
+        out->flags = 0;
+        for (int i = 0; i < 14; ++i)
+            out->flags |= bits[i] ? (1u << i) : 0u;
+        out->vertex_count = cloth->rest->vertexCount;
+        out->index_count = cloth->rest->indexCount;
+        out->attachment_count = static_cast<uint32_t>(cloth->attachments.size());
+        return 1;
+    }
+
+    int dl_model_node_cloth_rest(const dl_model *model, uint32_t node, float *positions, float *uvs, uint32_t *indices)
+    {
+        return Guard([&]() -> int {
+            if (node >= model->hierarchy.nodes.size())
+                return 0;
+            const auto &cloth = model->hierarchy.nodes[node].cloth;
+            if (!cloth || !cloth->rest)
+                return 0;
+            const auto &c = *cloth->rest;
+            const auto *place = c.Find(core::model::Usage::Position, 0);
+            const auto *coord = c.Find(core::model::Usage::TexCoord, 0);
+            if (!place)
+                return 0;
+            const auto where = core::model::Floats(c, *place);
+            const auto tex = coord ? core::model::Floats(c, *coord) : decltype(where){};
+            const auto index = core::model::Indices(c);
+            if (where.size() != c.vertexCount || index.size() != c.indexCount)
+                return 0;
+            for (std::size_t i = 0; i < where.size(); ++i)
+            {
+                for (int k = 0; k < 3; ++k)
+                    positions[i * 3 + k] = where[i][k];
+                uvs[i * 2] = i < tex.size() ? tex[i][0] : 0.0F;
+                uvs[i * 2 + 1] = i < tex.size() ? tex[i][1] : 0.0F;
+            }
+            std::memcpy(indices, index.data(), index.size() * sizeof(index[0]));
+            return 1;
+        });
+    }
+
+    int dl_model_node_cloth_attachment(const dl_model *model, uint32_t node, uint32_t at, uint32_t out[3])
+    {
+        if (node >= model->hierarchy.nodes.size())
+            return 0;
+        const auto &cloth = model->hierarchy.nodes[node].cloth;
+        if (!cloth || at >= cloth->attachments.size())
+            return 0;
+        out[0] = cloth->attachments[at].type;
+        out[1] = cloth->attachments[at].vertex;
+        out[2] = cloth->attachments[at].twoWay ? 1 : 0;
+        return 1;
     }
 
     uint32_t dl_model_node_bones_used(const dl_model *model, uint32_t node, const int32_t **out)
@@ -2484,6 +2567,28 @@ extern "C"
         out[6] = wind->gustFrequency / 60.0F;
         out[7] = wind->gustMinDuration;
         out[8] = wind->gustMaxDuration;
+        return 1;
+    }
+
+    int dl_wind_cloth_read(const uint8_t *bytes, uint32_t size, float out[17])
+    {
+        const auto file = core::gff4::File::Parse(std::span<const std::byte>(reinterpret_cast<const std::byte *>(bytes), size));
+        const auto wind = file ? core::wind::WindOf(*file) : std::nullopt;
+        if (!wind)
+            return 0;
+        out[0] = wind->clothResponse;
+        out[1] = wind->clothResponseLimit;
+        out[2] = wind->clothStrength;
+        out[3] = wind->clothGustStrengthMin;
+        out[4] = wind->clothGustStrengthMax;
+        out[5] = wind->clothGustDurationMin;
+        out[6] = wind->clothGustDurationMax;
+        out[7] = wind->clothGustIntervalMin;
+        out[8] = wind->clothGustIntervalMax;
+        out[9] = wind->clothGustDirChange;
+        std::memcpy(out + 10, wind->clothGustAxisRatio.data(), sizeof(float) * 3);
+        out[13] = wind->strength;
+        std::memcpy(out + 14, wind->direction.data(), sizeof(float) * 3);
         return 1;
     }
 

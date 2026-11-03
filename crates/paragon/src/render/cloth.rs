@@ -1,0 +1,616 @@
+//! Cloth (issue #363; DAOLib dev/SCENE.md section 8, the exe read as `ObjectNodeCloth` 0x00563950 and `ClothWind` 0x00586850):
+//! the banners, flags and tent cloth of a level, a model's `nclt` nodes.
+//!
+//! - **The game**: PhysX 2.x cloth (a cooked mesh, `PhysicsCloth::CreateNxCloth` 0x008308B0) under the node, drawn from
+//!   the simulated vertices every frame with an identity world matrix (the vertices are PhysX's, in world space; only the
+//!   texture coordinates come from the rest mesh, 0x005651F0). Collision is always off (0x00830C30), the file's flags
+//!   set gravity, bending and damping, the attachments (type 1, 0x008304F0) hold the cloth to the physics shapes of the
+//!   object. The wind is the level's: each cloth takes the `.wnd`'s cloth block once, at its first update (the sample
+//!   interval is 10000 s, 0x00AFB900), and runs [`GustTrain`] (`ClothWind::Update`) from then on, handing the cloth
+//!   `direction * strength` as its wind acceleration (0x005865B0, 0x00563CA3).
+//! - **The run gate** (0x00563A3A-0x00563B93): the cloth steps only while its centre is within 100 m of the camera
+//!   (`d^2 <= 10000.0`, 0x00BF87B0) and its object is shown; otherwise it is made static and keeps its last pose, and
+//!   steps again when the test passes.
+//! - **Here**: a position-based sheet (stretch along every edge, bending across every shared edge, the top row held)
+//!   stands for PhysX's solver, which Paragon does not step (its scene only answers queries). The mesh is rewritten
+//!   from it each frame in the node's own frame, which is the game's world frame turned back by the node's matrix:
+//!   the same picture as an identity matrix, with the node's place in the scene graph kept.
+//!
+//! Inferred (#169): which vertices the attachments hold (the game attaches to the physics shapes of the object,
+//! 0x008304F0, and PhysX takes the vertices the shapes overlap: here the top row of the sheet in the game's z); the
+//! solver (stiffness per iteration, damping per step); the wind acceleration applied along each vertex normal; the wind
+//! instance's strength read as the `.wnd`'s `WndStrength`; the generator's seed.
+
+use crate::world::level::LevelRoot;
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::prelude::*;
+use bevy::transform::TransformSystems;
+use daolib_sys::{Cloth, ClothWindBlock};
+
+/// A cloth farther than this from the camera (centre to eye, squared; 0x00BF87B0 is 10000.0) is made static.
+pub const RUN_DISTANCE_SQUARED: f32 = 10000.0;
+
+/// `ClothWindChannel::Advance`'s clamp on dt (0x00AF70B0, 0x00AFAFF8).
+const MOST_STEP: f32 = 0.05;
+
+/// The time step the sheet is solved at.
+const STEP: f32 = 1.0 / 60.0;
+
+/// The steps one frame may take.
+const MOST_STEPS: usize = 4;
+
+/// The world sample interval the cloth's blueprint gives (0x00AFB900): the level's wind is read once per cloth.
+const SAMPLE_INTERVAL: f32 = 10000.0;
+
+/// How near the top of the sheet a vertex must be to be held, in metres.
+const HELD_BAND: f32 = 0.02;
+
+/// The generator of `RandomFloatInRange` and the gust directions: MSVC's `rand` on its own stream ([0x00C32238],
+/// 0x00586770), never seeded in the game; the seed is inferred.
+#[derive(Resource, Debug, Clone)]
+pub struct ClothRandom(u32);
+
+impl Default for ClothRandom {
+    fn default() -> Self {
+        Self(1)
+    }
+}
+
+impl ClothRandom {
+    fn raw(&mut self) -> f32 {
+        self.0 = self.0.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
+        ((self.0 >> 16) & 0x7FFF) as f32
+    }
+
+    /// `RandomFloatInRange` (0x00586770): `r * 3.0518509e-5` (0x00AF7EB0), lerped between the two.
+    fn range(&mut self, [least, most]: [f32; 2]) -> f32 {
+        least + (most - least) * self.raw() * 3.051_851e-5
+    }
+
+    /// A direction component `r * 6.1037019e-5 - 1` (0x00AF7EB8).
+    fn signed(&mut self) -> f32 {
+        self.raw() * 6.103_702e-5 - 1.0
+    }
+}
+
+/// One of the wind's four channels (`ClothWindChannel`): a value chasing its target.
+#[derive(Debug, Clone, Copy, Default)]
+struct Channel {
+    target: f32,
+    current: f32,
+    last_step: f32,
+    last_dt: f32,
+}
+
+impl Channel {
+    fn set(&mut self, value: f32) {
+        self.target = value;
+    }
+
+    /// `ClothWindChannel::Advance` (0x00586270): the current value goes `(target - current) * dt * response` nearer, dt
+    /// at most 0.05 s; with a limit, a step no smaller than the last is held to `limit` per second (and only once there
+    /// has been a positive dt), and the step and dt are kept.
+    fn advance(&mut self, dt: f32, response: f32, limit: f32) {
+        let dt = dt.min(MOST_STEP);
+        let mut step = (self.target - self.current) * dt * response;
+        if limit != 0.0 {
+            if step.abs() >= self.last_step.abs() && dt > 0.0 && self.last_dt > 0.0 {
+                step = (step / dt).clamp(-limit, limit) * dt;
+            }
+            self.last_step = step;
+            self.last_dt = dt;
+        }
+        self.current += step;
+    }
+}
+
+/// A cloth's wind (`GraphicsStructures::ClothWind`, 0x005867C0 and 0x00586850): a base wind taken from the level once,
+/// and a train of gusts and calms over it, smoothed by four channels (strength and the direction's three).
+#[derive(Debug, Clone)]
+pub struct GustTrain {
+    block: ClothWindBlock,
+    /// Seconds to the next sample of the level (+0x5C): 0 at the start, so the first update samples.
+    sample_in: f32,
+    /// The base direction (+0x00) and strength (+0x60).
+    direction: Vec3,
+    base_strength: f32,
+    /// The current gust's extra strength (+0x64), the seconds left of the gust or calm (+0x68), whether in a gust
+    /// (+0x6C) and its direction offset (+0x70).
+    extra: f32,
+    left: f32,
+    in_gust: bool,
+    offset: Vec3,
+    strength: Channel,
+    axes: [Channel; 3],
+}
+
+impl GustTrain {
+    /// A train over the level's `.wnd` (flags +0x50, +0x51 and +0x52 on, as every cloth's blueprint leaves them
+    /// 0x0058E581-0x0058E599). With no wind file, nothing blows.
+    pub fn new(block: ClothWindBlock) -> Self {
+        Self {
+            block,
+            sample_in: 0.0,
+            direction: Vec3::X,
+            base_strength: 0.0,
+            extra: 0.0,
+            left: 0.0,
+            in_gust: false,
+            offset: Vec3::ZERO,
+            strength: Channel::default(),
+            axes: [Channel::default(); 3],
+        }
+    }
+
+    /// `SampleWorldWind` (0x005865F0): the base direction is the level's plus the gust offset, normalised, and the base
+    /// strength the level's times the block's.
+    fn sample(&mut self) {
+        let world = Vec3::from_array(self.block.world_direction);
+        self.direction = (world + self.offset).normalize_or_zero();
+        self.base_strength = self.block.world_strength * self.block.strength;
+        for (channel, value) in self.axes.iter_mut().zip(self.direction.to_array()) {
+            channel.set(value);
+        }
+    }
+
+    /// `ClothWind::Update` (0x00586850).
+    pub fn update(&mut self, dt: f32, random: &mut ClothRandom) {
+        self.left -= dt;
+        self.sample_in -= dt;
+        if self.sample_in < 0.0 {
+            self.sample();
+            self.sample_in = SAMPLE_INTERVAL;
+        }
+        if self.left < 0.0 {
+            if self.in_gust {
+                // A calm: no extra strength, the base direction again.
+                self.extra = 0.0;
+                for (channel, value) in self.axes.iter_mut().zip(self.direction.to_array()) {
+                    channel.set(value);
+                }
+                self.offset = Vec3::ZERO;
+                self.left = random.range(self.block.gust_interval);
+                self.in_gust = false;
+            } else {
+                self.extra = random.range(self.block.gust_strength);
+                self.left = random.range(self.block.gust_duration);
+                // The draws r1, r2, r3 go to z, y, x of the axis ratio's vector.
+                let (r1, r2, r3) = (random.signed(), random.signed(), random.signed());
+                let ratio = Vec3::from_array(self.block.gust_axis_ratio);
+                self.offset = (Vec3::new(r3, r2, r1) * ratio).normalize_or_zero();
+                let turned = (self.direction + self.offset * self.block.gust_direction_change).normalize_or_zero();
+                for (channel, value) in self.axes.iter_mut().zip(turned.to_array()) {
+                    channel.set(value);
+                }
+                self.in_gust = true;
+            }
+        }
+        self.strength.set(self.extra + self.base_strength);
+        let (response, limit) = (self.block.response, self.block.response_limit);
+        self.strength.advance(dt, response, limit);
+        for channel in &mut self.axes {
+            channel.advance(dt, response, limit);
+        }
+    }
+
+    /// `GetWindVector` (0x005865B0): the direction channels each times the strength channel; the direction is not
+    /// renormalised after the smoothing.
+    pub fn wind(&self) -> Vec3 {
+        Vec3::new(self.axes[0].current, self.axes[1].current, self.axes[2].current) * self.strength.current
+    }
+}
+
+/// What a cloth's file gives its solver, `NxClothDesc`'s parts that act with collision off.
+#[derive(Debug, Clone, Copy)]
+pub struct Solver {
+    pub stretch: f32,
+    pub bend: f32,
+    pub damping: f32,
+    pub iterations: u32,
+    pub gravity: bool,
+    pub bending: bool,
+    pub damped: bool,
+    pub external: Vec3,
+}
+
+impl Solver {
+    pub fn of(cloth: &Cloth) -> Self {
+        Self {
+            stretch: cloth.stretching_stiffness.clamp(0.0, 1.0),
+            bend: cloth.bending_stiffness.clamp(0.0, 1.0),
+            damping: cloth.damping.clamp(0.0, 1.0),
+            // The description's constructor gives 5 (0x0058E4B5); a file with none keeps it.
+            iterations: if cloth.solver_iterations == 0 {
+                5
+            } else {
+                cloth.solver_iterations
+            },
+            gravity: cloth.flags & Cloth::GRAVITY != 0,
+            bending: cloth.flags & Cloth::BENDING != 0,
+            damped: cloth.flags & Cloth::DAMPING != 0,
+            external: Vec3::from_array(cloth.external_acceleration),
+        }
+    }
+}
+
+/// The sheet: particles joined along the mesh's edges, the top row held.
+#[derive(Debug, Clone)]
+pub struct Sheet {
+    pub places: Vec<Vec3>,
+    before: Vec<Vec3>,
+    held: Vec<Option<Vec3>>,
+    /// Edges as (a, b, rest length) for stretch, and the opposite corners of each shared edge for bending.
+    stretch: Vec<(usize, usize, f32)>,
+    bend: Vec<(usize, usize, f32)>,
+    indices: Vec<u32>,
+}
+
+/// The vertices to hold: those within [`HELD_BAND`] of the highest in the game's z (inferred, see the module).
+pub fn top_row(rest: &[Vec3]) -> Vec<usize> {
+    let top = rest.iter().map(|p| p.z).fold(f32::MIN, f32::max);
+    (0..rest.len()).filter(|&i| rest[i].z >= top - HELD_BAND).collect()
+}
+
+impl Sheet {
+    /// A sheet at rest over a mesh's places (the game's frame) and triangle indices, holding `held`.
+    pub fn new(rest: &[Vec3], indices: &[u32], held: &[usize]) -> Self {
+        use std::collections::HashMap;
+        let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for triangle in indices.as_chunks::<3>().0 {
+            let t = [triangle[0] as usize, triangle[1] as usize, triangle[2] as usize];
+            for k in 0..3 {
+                let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                edges.entry((a.min(b), a.max(b))).or_default().push(c);
+            }
+        }
+        let mut keys: Vec<_> = edges.keys().copied().collect();
+        keys.sort_unstable();
+        let length = |a: usize, b: usize| rest[a].distance(rest[b]);
+        let stretch = keys.iter().map(|&(a, b)| (a, b, length(a, b))).collect();
+        let bend = keys
+            .iter()
+            .filter_map(|key| match edges[key].as_slice() {
+                [c, d] if c != d => Some((*c, *d, length(*c, *d))),
+                _ => None,
+            })
+            .collect();
+        Self {
+            places: rest.to_vec(),
+            before: rest.to_vec(),
+            held: (0..rest.len()).map(|i| held.contains(&i).then_some(rest[i])).collect(),
+            stretch,
+            bend,
+            indices: indices.to_vec(),
+        }
+    }
+
+    /// The vertex normals of the sheet as it lies, area weighted.
+    pub fn normals(&self) -> Vec<Vec3> {
+        let mut normals = vec![Vec3::ZERO; self.places.len()];
+        for t in self.indices.as_chunks::<3>().0 {
+            let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
+            let n = (self.places[b] - self.places[a]).cross(self.places[c] - self.places[a]);
+            normals[a] += n;
+            normals[b] += n;
+            normals[c] += n;
+        }
+        normals.into_iter().map(|n| n.normalize_or(Vec3::Z)).collect()
+    }
+
+    /// One step: verlet over gravity, the file's external acceleration and the wind (along each vertex's normal,
+    /// either side), damping per step, then the constraints `iterations` times with the held vertices fixed.
+    pub fn step(&mut self, dt: f32, solver: &Solver, wind: Vec3) {
+        let normals = if wind == Vec3::ZERO { Vec::new() } else { self.normals() };
+        let mut accel = solver.external;
+        if solver.gravity {
+            accel += Vec3::new(0.0, 0.0, -9.81);
+        }
+        let keep = if solver.damped { 1.0 - solver.damping } else { 1.0 };
+        for i in 0..self.places.len() {
+            if let Some(at) = self.held[i] {
+                self.places[i] = at;
+                self.before[i] = at;
+                continue;
+            }
+            let a = accel + normals.get(i).map_or(Vec3::ZERO, |n| *n * n.dot(wind));
+            let now = self.places[i];
+            self.places[i] = now + (now - self.before[i]) * keep + a * dt * dt;
+            self.before[i] = now;
+        }
+        for _ in 0..solver.iterations {
+            self.relax(solver.stretch, false);
+            if solver.bending {
+                self.relax(solver.bend, true);
+            }
+        }
+    }
+
+    fn relax(&mut self, stiffness: f32, bending: bool) {
+        let list = if bending { &self.bend } else { &self.stretch };
+        for &(a, b, length) in list.clone().iter() {
+            let delta = self.places[b] - self.places[a];
+            let distance = delta.length();
+            if distance < 1e-6 {
+                continue;
+            }
+            let correction = delta * ((distance - length) / distance * stiffness);
+            let (wa, wb) = (self.held[a].is_none(), self.held[b].is_none());
+            match (wa, wb) {
+                (true, true) => {
+                    self.places[a] += correction * 0.5;
+                    self.places[b] -= correction * 0.5;
+                }
+                (true, false) => self.places[a] += correction,
+                (false, true) => self.places[b] -= correction,
+                (false, false) => {}
+            }
+        }
+    }
+}
+
+/// A cloth node in play: its rest mesh, its solver and wind, and its sheet once it has first run.
+#[derive(Component)]
+pub struct ClothNode {
+    rest: Vec<Vec3>,
+    indices: Vec<u32>,
+    solver: Solver,
+    mesh: Handle<Mesh>,
+    wind: Option<GustTrain>,
+    sheet: Option<Sheet>,
+    owed: f32,
+}
+
+/// The level's `.wnd` cloth block, when the area has a wind file.
+#[derive(Resource, Default, Clone, Copy)]
+pub struct LevelClothWind(pub Option<ClothWindBlock>);
+
+impl ClothNode {
+    pub fn new(cloth: &Cloth, mesh: Handle<Mesh>) -> Self {
+        Self {
+            rest: cloth.positions.iter().map(|p| Vec3::from_array(*p)).collect(),
+            indices: cloth.indices.clone(),
+            solver: Solver::of(cloth),
+            mesh,
+            wind: None,
+            sheet: None,
+            owed: 0.0,
+        }
+    }
+}
+
+/// The cloth's mesh at rest, in the node's frame: positions, normals, texture coordinates twice (the second the
+/// lightmap set the shaders' layout has) and a tangent frame the Cloth1 shader does not read (the game leaves it zero).
+pub fn rest_mesh(cloth: &Cloth) -> Mesh {
+    let places: Vec<[f32; 3]> = cloth.positions.clone();
+    let rest: Vec<Vec3> = places.iter().map(|p| Vec3::from_array(*p)).collect();
+    let sheet = Sheet::new(&rest, &cloth.indices, &[]);
+    let normals: Vec<[f32; 3]> = sheet.normals().iter().map(|n| n.to_array()).collect();
+    let tangents: Vec<[f32; 4]> = sheet
+        .normals()
+        .iter()
+        .map(|n| n.any_orthonormal_vector().extend(1.0).to_array())
+        .collect();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, places)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, cloth.uvs.clone())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, cloth.uvs.clone())
+        .with_inserted_indices(Indices::U32(cloth.indices.clone()))
+}
+
+/// `ObjectNodeCloth::Update` (0x00563950) for every cloth: the run gate, the wind, the sheet's steps, the mesh.
+fn simulate_cloth(
+    time: Res<Time>,
+    wind: Res<LevelClothWind>,
+    mut random: ResMut<ClothRandom>,
+    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    roots: Query<&GlobalTransform, With<LevelRoot>>,
+    mut cloths: Query<(&mut ClothNode, &GlobalTransform, &InheritedVisibility)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    let (Ok(root), Some(eye)) = (roots.single(), cameras.iter().next()) else {
+        return;
+    };
+    let dt = time.delta_secs();
+    let to_game = root.affine().inverse();
+    for (mut cloth, node, shown) in &mut cloths {
+        let world_from_node = Mat4::from(to_game) * node.to_matrix();
+        let sheet_born = cloth.sheet.is_none();
+        if sheet_born {
+            let rest: Vec<Vec3> = cloth
+                .rest
+                .iter()
+                .map(|p| world_from_node.transform_point3(*p))
+                .collect();
+            let held = top_row(&rest);
+            cloth.sheet = Some(Sheet::new(&rest, &cloth.indices.clone(), &held));
+            cloth.wind = wind.0.map(GustTrain::new);
+        }
+        // The camera in the game's frame against the sheet's centre (0x00563A3A-0x00563A73).
+        let eye_game = to_game.transform_point3(eye.translation());
+        let centre = {
+            let places = &cloth.sheet.as_ref().expect("sheet").places;
+            let (low, high) = places
+                .iter()
+                .fold((Vec3::MAX, Vec3::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
+            (low + high) * 0.5
+        };
+        let runs = shown.get() && eye_game.distance_squared(centre) <= RUN_DISTANCE_SQUARED;
+        let mut moved = sheet_born;
+        if runs {
+            cloth.owed = (cloth.owed + dt).min(STEP * MOST_STEPS as f32);
+            while cloth.owed >= STEP {
+                cloth.owed -= STEP;
+                let blow = cloth.wind.as_mut().map_or(Vec3::ZERO, |train| {
+                    train.update(STEP, &mut random);
+                    train.wind()
+                });
+                let solver = cloth.solver;
+                cloth.sheet.as_mut().expect("sheet").step(STEP, &solver, blow);
+                moved = true;
+            }
+        }
+        if !moved {
+            continue;
+        }
+        let local_from_game = node.to_matrix().inverse() * root.to_matrix();
+        let sheet = cloth.sheet.as_ref().expect("sheet");
+        let places: Vec<[f32; 3]> = sheet
+            .places
+            .iter()
+            .map(|p| local_from_game.transform_point3(*p).to_array())
+            .collect();
+        let normals: Vec<[f32; 3]> = {
+            let local = Mat3::from_mat4(local_from_game);
+            sheet
+                .normals()
+                .iter()
+                .map(|n| (local * *n).normalize_or(Vec3::Y).to_array())
+                .collect()
+        };
+        if let Some(mut mesh) = meshes.get_mut(&cloth.mesh) {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, places);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+        }
+    }
+}
+
+pub struct ClothPlugin;
+
+impl Plugin for ClothPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ClothRandom>()
+            .init_resource::<LevelClothWind>()
+            .add_systems(PostUpdate, simulate_cloth.after(TransformSystems::Propagate));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block() -> ClothWindBlock {
+        // Redcliffe's (lak200d_13380.wnd, read with ghilana): response 10, limit 7, strength 0, gusts of 2 for 0.1 to
+        // 0.2 s every 0.1 to 0.2 s, direction change 0.15, axis ratio (1, 1, 0.2), the wind (-0.877, -0.481, 0).
+        ClothWindBlock {
+            response: 10.0,
+            response_limit: 7.0,
+            strength: 0.0,
+            gust_strength: [2.0, 2.0],
+            gust_duration: [0.1, 0.2],
+            gust_interval: [0.1, 0.2],
+            gust_direction_change: 0.15,
+            gust_axis_ratio: [1.0, 1.0, 0.2],
+            world_strength: 1.0,
+            world_direction: [-0.877, -0.481, 0.0],
+        }
+    }
+
+    #[test]
+    fn a_channel_chases_its_target_and_clamps_dt() {
+        let mut c = Channel::default();
+        c.set(1.0);
+        c.advance(1.0, 2.0, 0.0);
+        // dt is held to 0.05: a step of 1 * 0.05 * 2.
+        assert!((c.current - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_limit_holds_a_growing_step_to_its_rate() {
+        let mut c = Channel::default();
+        c.set(100.0);
+        c.advance(0.05, 10.0, 7.0);
+        // The first step has no earlier dt to compare with; it is kept whole and recorded.
+        assert!((c.current - 50.0).abs() < 1e-4);
+        c.target = 1000.0;
+        c.advance(0.05, 10.0, 7.0);
+        // The step grew: held to limit * dt.
+        assert!((c.current - 50.35).abs() < 1e-3);
+    }
+
+    #[test]
+    fn redcliffe_blows_only_in_gusts() {
+        let mut train = GustTrain::new(block());
+        let mut random = ClothRandom::default();
+        let mut most = 0.0f32;
+        for _ in 0..600 {
+            train.update(1.0 / 60.0, &mut random);
+            most = most.max(train.wind().length());
+        }
+        // The base is the level's strength times the block's, 0: only the gusts move it, and the smoothing keeps them
+        // below the gust's own strength.
+        assert!(most > 0.1 && most <= 2.05, "{most}");
+        assert_eq!(train.base_strength, 0.0);
+    }
+
+    #[test]
+    fn the_level_is_sampled_once() {
+        let mut train = GustTrain::new(block());
+        let mut random = ClothRandom::default();
+        train.update(0.016, &mut random);
+        assert!((train.sample_in - SAMPLE_INTERVAL).abs() < 1.0);
+        assert!((train.direction - Vec3::new(-0.877, -0.481, 0.0).normalize()).length() < 1e-5);
+    }
+
+    fn banner() -> (Vec<Vec3>, Vec<u32>) {
+        // 4 columns by 4 rows, 0.4 m apart, hanging down from z 0.
+        let mut places = Vec::new();
+        for row in 0..4 {
+            for column in 0..4 {
+                places.push(Vec3::new(0.0, column as f32 * 0.4 - 0.6, -(row as f32) * 0.4));
+            }
+        }
+        let mut indices = Vec::new();
+        for row in 0..3u32 {
+            for column in 0..3u32 {
+                let a = row * 4 + column;
+                indices.extend([a, a + 1, a + 4, a + 1, a + 5, a + 4]);
+            }
+        }
+        (places, indices)
+    }
+
+    fn solver() -> Solver {
+        Solver {
+            stretch: 1.0,
+            bend: 0.1,
+            damping: 0.001,
+            iterations: 5,
+            gravity: true,
+            bending: true,
+            damped: true,
+            external: Vec3::ZERO,
+        }
+    }
+
+    #[test]
+    fn the_top_row_is_held() {
+        let (places, _) = banner();
+        assert_eq!(top_row(&places), vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_banner_hangs_from_its_top_and_keeps_its_length() {
+        let (places, indices) = banner();
+        let mut sheet = Sheet::new(&places, &indices, &top_row(&places));
+        for _ in 0..600 {
+            sheet.step(STEP, &solver(), Vec3::ZERO);
+        }
+        assert_eq!(sheet.places[..4], places[..4]);
+        // The bottom row hangs about 1.2 m below, stretched at most a little.
+        let bottom = sheet.places[12].z;
+        assert!(bottom < -1.1 && bottom > -1.4, "{bottom}");
+    }
+
+    #[test]
+    fn a_wind_along_the_normal_swings_it_out() {
+        let (places, indices) = banner();
+        let mut sheet = Sheet::new(&places, &indices, &top_row(&places));
+        for _ in 0..30 {
+            sheet.step(STEP, &solver(), Vec3::new(8.0, 0.0, 0.0));
+        }
+        assert!(sheet.places[15].x > 0.05, "{}", sheet.places[15].x);
+    }
+}

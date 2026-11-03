@@ -123,6 +123,38 @@ fn a_swords_weapon_trail() {
 }
 
 #[test]
+fn a_banners_cloth_and_a_levels_cloth_wind() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+
+    // Redcliffe's banner (DAOLib dev/SCENE.md section 8): 16 vertices and 42 indices at rest, one attachment of type 1,
+    // gravity, bending and damping set.
+    let model = Model::parse(&index.read("prp_bannerred_04_0.mmh").expect("mmh")).expect("parse mmh");
+    let at = model
+        .nodes()
+        .iter()
+        .position(|n| n.kind == "nclt")
+        .expect("an nclt node");
+    let cloth = model.cloth(at).expect("its cloth");
+    assert_eq!(cloth.positions.len(), 16);
+    assert_eq!(cloth.uvs.len(), 16);
+    assert_eq!(cloth.indices.len(), 42);
+    assert_eq!(cloth.solver_iterations, 5);
+    assert_eq!(cloth.attachments.len(), 1);
+    assert_eq!(cloth.attachments[0].kind, 1);
+    assert!(cloth.flags & daolib_sys::Cloth::GRAVITY != 0 && cloth.flags & daolib_sys::Cloth::BENDING != 0);
+    assert!(model.cloth(0).is_none() || model.nodes()[0].kind == "nclt");
+
+    // Redcliffe's wind (lak200d_13380.wnd, render-49): response 10, limit 7, strength 0, gusts of 2 for 0.1 to 0.2 s
+    // every 0.1 to 0.2 s.
+    let wind = daolib_sys::wind_cloth_read(&index.read("lak200d_13380.wnd").expect("wnd")).expect("wind");
+    assert_eq!((wind.response, wind.response_limit, wind.strength), (10.0, 7.0, 0.0));
+    assert_eq!(wind.gust_strength, [2.0, 2.0]);
+    assert!((wind.gust_duration[0] - 0.1).abs() < 1e-6 && (wind.gust_duration[1] - 0.2).abs() < 1e-6);
+}
+
+#[test]
 fn a_material_objects_pass_and_defaults() {
     let Some(game) = game() else { return };
     let materials = daolib_sys::Materials::open(&game).expect("materials.erf");

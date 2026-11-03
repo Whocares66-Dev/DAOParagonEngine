@@ -201,6 +201,27 @@ extern "C"
     // A mesh node's blend index → the model's bone index; returns the count.
     uint32_t dl_model_node_bones_used(const dl_model *model, uint32_t node, const int32_t **out);
     uint32_t dl_model_bone_count(const dl_model *model);
+
+    // -- A cloth node (nclt, core's Node::cloth): a banner's or a flag's NxClothDesc, its attachments and its mesh at rest.
+    typedef struct dl_cloth
+    {
+        float thickness, density, bending_stiffness, stretching_stiffness, damping, friction, pressure, tear_factor;
+        float collision_response, attachment_response, attachment_tear_factor;
+        uint32_t solver_iterations;
+        float external_acceleration[3];
+        float wake_up_counter, sleep_linear_velocity;
+        // The flag fields as bits: 0 pressure, 1 static, 2 disable collision, 3 self collision, 4 visualization,
+        // 5 gravity, 6 bending, 7 bending ortho, 8 damping, 9 two-way collision, 10 triangle collision, 11 tearable,
+        // 12 hardware, 13 comdamping.
+        uint32_t flags;
+        uint32_t vertex_count, index_count, attachment_count;
+    } dl_cloth;
+    // 1 for a cloth node whose mesh at rest is whole; its material is dl_model_node_material.
+    int dl_model_node_cloth(const dl_model *model, uint32_t node, dl_cloth *out);
+    // The rest mesh in the node's frame: positions (3 floats a vertex), texture coordinates (2) and indices.
+    int dl_model_node_cloth_rest(const dl_model *model, uint32_t node, float *positions, float *uvs, uint32_t *indices);
+    // An attachment's type (MMHClothAttachmentType), vertex id (0xFFFFFFFF none) and two-way bit.
+    int dl_model_node_cloth_attachment(const dl_model *model, uint32_t node, uint32_t at, uint32_t out[3]);
     // A bone's node, or -1 for a bone no node carries.
     int32_t dl_model_bone_node(const dl_model *model, uint32_t bone);
 
@@ -412,6 +433,10 @@ extern "C"
     // A .wnd read (core's wind::WindOf): strength, direction x y z, gust minimum and maximum strength, gust
     // frequency a second, gust minimum and maximum duration; 0 where it is not one.
     int dl_wind_read(const uint8_t *bytes, uint32_t size, float out[9]);
+    // A .wnd's cloth block (core's Wind::cloth*): response, response limit, strength, gust strength min and max, gust
+    // duration min and max, gust interval min and max, direction change, axis ratio x y z, then the wind's strength and
+    // direction x y z (17 floats).
+    int dl_wind_cloth_read(const uint8_t *bytes, uint32_t size, float out[17]);
 
     // -- A level's walk grid (core's navigation::GridOf, from its .arl): cells row by row, each a
     // byte (its kind the low four bits) and a height (in dl_grid_height_unit metres); and the

@@ -1353,6 +1353,29 @@ impl Loader<'_> {
 
     /// Whether the engine draws a material object at all: its definition has a technique it can draw with (a definition
     /// the install lacks is drawn by the stand-in, inferred). A mesh with none is not spawned.
+    /// A cloth node's draw (render/cloth.rs): its rest mesh under the material object it names, and the simulation that
+    /// rewrites the mesh each frame. False where the material is not spawned.
+    fn spawn_cloth(
+        &mut self,
+        entity: &mut EntityCommands,
+        cloth: &daolib_sys::Cloth,
+        lighting: &ObjectLighting,
+    ) -> bool {
+        if !self.is_drawn(&cloth.material) {
+            return false;
+        }
+        let materials = self.materials(&cloth.material, None, lighting);
+        // Its own mesh: nothing else shares it, the simulation rewrites it.
+        let mesh = self.meshes.add(crate::render::cloth::rest_mesh(cloth));
+        entity.insert((
+            Mesh3d(mesh.clone()),
+            materials,
+            crate::render::cloth::ClothNode::new(cloth, mesh),
+            bevy::camera::visibility::NoFrustumCulling,
+        ));
+        true
+    }
+
     fn is_drawn(&mut self, name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
@@ -3338,6 +3361,20 @@ pub fn spawn_level(
         Err(e) => warn!("{}.arl: {e}", level.0),
     }
     *look = loader.look;
+    // The area's wind file's cloth block, which each cloth takes at its first update (render/cloth.rs).
+    commands.insert_resource(crate::render::cloth::LevelClothWind(
+        level_layout
+            .as_ref()
+            .map(|l| l.wind.to_ascii_lowercase())
+            .filter(|w| !w.is_empty())
+            .and_then(|w| {
+                install
+                    .0
+                    .read(&if w.ends_with(".wnd") { w } else { format!("{w}.wnd") })
+                    .ok()
+            })
+            .and_then(|bytes| daolib_sys::wind_cloth_read(&bytes)),
+    ));
     commands.insert_resource(crate::render::frame::AreaFrameEffects(area_effects));
     commands.insert_resource(crate::camera::cutoff::Cutoff::of(level_layout.as_ref()));
     let world = commands
@@ -3716,6 +3753,26 @@ pub fn spawn_level(
                             uv_rect: Rect::new(u, v, u + su, v + sv),
                             bicubic_sampling: false,
                         }));
+                    }
+                } else if node.kind == "nclt"
+                    && let Some(cloth) = model.cloth(entities.len())
+                {
+                    // A banner or flag: the centre of its rest mesh in the level for the lamps it is given.
+                    let (low, high) = cloth.positions.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| {
+                        (l.min(Vec3::from_array(*p)), h.max(Vec3::from_array(*p)))
+                    });
+                    let centre = matrix.transform_point3((low + high) * 0.5);
+                    let lighting = ObjectLighting {
+                        lamps: lamps_for(&loader.lamps, &light_vis, centre, (high - low).length() * 0.5, room_id),
+                        ambient: if owner_prop { prop_ambient } else { Vec3::ZERO },
+                        probe: crate::render::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
+                        owner_prop,
+                    };
+                    if loader.spawn_cloth(&mut entity, &cloth, &lighting) {
+                        drawn += 1;
+                        if let Some(id) = room_id {
+                            entity.insert(crate::world::rooms::RoomMember(id));
+                        }
                     }
                 }
                 entities.push(entity.id());
@@ -4301,6 +4358,14 @@ fn spawn_model_tree(
     }
     let mut drawn = 0;
     for (i, node) in nodes.iter().enumerate() {
+        if node.kind == "nclt"
+            && let Some(cloth) = model.cloth(i)
+        {
+            if loader.spawn_cloth(&mut commands.entity(entities[i]), &cloth, lighting) {
+                drawn += 1;
+            }
+            continue;
+        }
         let Some(mesh) = &node.mesh else { continue };
         let Some((mut handle, _, _)) = loader.chunk(&mesh_file, &mesh.chunk, false) else {
             continue;
