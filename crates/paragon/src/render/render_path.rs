@@ -121,24 +121,30 @@ fn flip_on_key(keys: Res<ButtonInput<KeyCode>>, mut path: ResMut<RenderPath>) {
     }
 }
 
-/// What lights the figures on each path, as an irradiance volume's voxels (irradiance.rs): on the
-/// vanilla path the game's figure lighting, the nearest probe and the area's fills; on the enhanced
-/// path the probes alone, the level's own light as photographed, and no fills (the user,
-/// 2026-10-17: "Fills & tone mapping are hacks that the OG game relies on too hard").
+/// The probes' irradiance volume (irradiance.rs), for the enhanced path's lit figures alone: the vanilla path's materials
+/// are the game's own shaders (figure_light.rs's registers), which never sample Bevy's volume, so the volume is on the
+/// entity only while the path is enhanced.
 #[derive(Component)]
-pub struct PathVolumes {
-    pub vanilla: Handle<Image>,
-    pub enhanced: Handle<Image>,
-}
+pub struct PathVolume(pub Handle<Image>);
 
-fn swap_volumes(path: Res<RenderPath>, mut volumes: Query<(&PathVolumes, &mut bevy::light::IrradianceVolume)>) {
-    for (choice, mut volume) in &mut volumes {
-        let voxels = match *path {
-            RenderPath::Vanilla => &choice.vanilla,
-            RenderPath::Enhanced => &choice.enhanced,
-        };
-        if volume.voxels != *voxels {
-            volume.voxels = voxels.clone();
+fn swap_volumes(
+    path: Res<RenderPath>,
+    volumes: Query<(Entity, &PathVolume, Has<bevy::light::IrradianceVolume>)>,
+    mut commands: Commands,
+) {
+    for (entity, volume, has) in &volumes {
+        match (*path, has) {
+            (RenderPath::Enhanced, false) => {
+                commands.entity(entity).insert(bevy::light::IrradianceVolume {
+                    voxels: volume.0.clone(),
+                    intensity: 1.0,
+                    affects_lightmapped_meshes: false,
+                });
+            }
+            (RenderPath::Vanilla, true) => {
+                commands.entity(entity).remove::<bevy::light::IrradianceVolume>();
+            }
+            _ => {}
         }
     }
 }

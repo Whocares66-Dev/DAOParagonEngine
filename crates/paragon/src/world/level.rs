@@ -3552,9 +3552,8 @@ pub fn spawn_level(
     if placed_count > 0 {
         *bounds = LevelBounds { min: low, max: high };
     }
-    // The probes and the figures' fills as an irradiance volume, over the placed models and the
-    // probes, for what has no lightmap (irradiance.rs); the lightmapped level is left to its
-    // lightmaps.
+    // The probes as an irradiance volume, over the placed models and the probes, for what has no lightmap
+    // (irradiance.rs); the lightmapped level is left to its lightmaps.
     // Not the probes never baked (all zero): the volume is for what the vanilla choice's rule does not reach, and a black
     // probe would darken the voxels round it (the vanilla choice keeps them, 0x0058E725).
     let baked = |p: &&LevelProbe| p.irradiance.iter().any(|v| *v != 0.0);
@@ -3564,41 +3563,25 @@ pub fn spawn_level(
         .filter(baked)
         .map(|p| Vec3::new(p.at.x, p.at.z, -p.at.y));
     let (box_low, box_high) = probe_points.fold((low, high), |(l, h), p| (l.min(p), h.max(p)));
-    let volume = |fills: &[(Vec3, Vec3, f32)]| {
+    // The enhanced path's volume, the probes alone (irradiance.rs); the vanilla path's figures take the game's registers.
+    let volume = {
         let _phase = daolib_sys::profile::phase("irradiance::volume");
         crate::render::irradiance::volume(
             loader.probes.iter().filter(baked).map(|p| (p.at, &p.irradiance)),
-            fills,
             box_low - Vec3::splat(2.0),
             box_high + Vec3::splat(2.0),
         )
     };
-    // The two volumes (with the fills, and without) are each a few hundred thousand voxels: one on a thread of its own.
-    let fill_list = fills.iter().map(|f| (f.at, f.colour, f.radius)).collect::<Vec<_>>();
-    let (with_fills, without) = std::thread::scope(|scope| {
-        let with_fills = scope.spawn(|| daolib_sys::profile::on_pool(|| volume(&fill_list)));
-        let without = volume(&[]);
-        (with_fills.join().unwrap_or(None), without)
-    });
-    if let (Some((with_fills, place)), Some((without, _))) = (with_fills, without) {
+    if let Some((volume, place)) = volume {
         info!(
-            "irradiance volume from {} probes and {} fills over {:?}",
+            "irradiance volume from {} probes over {:?}",
             loader.probes.len(),
-            fills.len(),
             place.scale
         );
         commands.spawn((
             Name::new("Probes"),
             place,
-            bevy::light::IrradianceVolume {
-                intensity: 1.0,
-                affects_lightmapped_meshes: false,
-                ..default()
-            },
-            crate::render::render_path::PathVolumes {
-                vanilla: loader.images.add(with_fills),
-                enhanced: loader.images.add(without),
-            },
+            crate::render::render_path::PathVolume(loader.images.add(volume)),
         ));
     }
     let probe_cubes = (0..loader.probes.len())
@@ -7132,6 +7115,23 @@ mod held_picture_tests {
             HeldWork {
                 ids: vec![dropped_id],
                 work: Box::new(|| Ok(vec![picture(9)])),
+            },
+        ]);
+        world.run_system_once(show_held).unwrap();
+        assert_eq!(
+            world.resource::<Assets<Image>>().get(&kept).unwrap().data,
+            Image::default().data
+        );
+        assert_eq!(HELD.lock().unwrap().len(), 2, "held while the vanilla path is shown");
+
+        *world.resource_mut::<RenderPath>() = RenderPath::Enhanced;
+        world.run_system_once(show_held).unwrap();
+        let images = world.resource::<Assets<Image>>();
+        assert_eq!(images.get(&kept).unwrap().data, Some(vec![7; 4]));
+        assert!(!images.contains(dropped_id));
+        assert!(HELD.lock().unwrap().is_empty());
+    }
+}
 
 #[cfg(test)]
 mod ambient_tests {
@@ -7150,22 +7150,5 @@ mod ambient_tests {
         assert_eq!(best_ambient([Vec3::ZERO]), None);
         let (a, b) = (Vec3::new(0.3, 0.0, 0.0), Vec3::new(0.0, 0.3, 0.0));
         assert_eq!(best_ambient([a, b]), Some(a));
-    }
-}
-            },
-        ]);
-        world.run_system_once(show_held).unwrap();
-        assert_eq!(
-            world.resource::<Assets<Image>>().get(&kept).unwrap().data,
-            Image::default().data
-        );
-        assert_eq!(HELD.lock().unwrap().len(), 2, "held while the vanilla path is shown");
-
-        *world.resource_mut::<RenderPath>() = RenderPath::Enhanced;
-        world.run_system_once(show_held).unwrap();
-        let images = world.resource::<Assets<Image>>();
-        assert_eq!(images.get(&kept).unwrap().data, Some(vec![7; 4]));
-        assert!(!images.contains(dropped_id));
-        assert!(HELD.lock().unwrap().is_empty());
     }
 }

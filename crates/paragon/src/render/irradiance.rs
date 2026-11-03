@@ -1,14 +1,13 @@
-//! What lights the figures, as one of Bevy's irradiance volumes, which lights only what has no
-//! lightmap: the characters and creatures. The game lights a figure (elgara-agent's dev/NOTES.md,
-//! read from the light manager) from the nearest probe of its room, with no blending (Prop1.vsh's
-//! g_mLightParams, as the vanilla path's prop port does), and from the area's three fills, lights
-//! far off that light figures alone; the level's lamps never light figures. Bevy's volume is a
+//! What lights the enhanced path's figures, as one of Bevy's irradiance volumes, which lights only what has no
+//! lightmap: the characters and creatures. The vanilla path does not use it: its figures take the game's own registers
+//! (figure_light.rs: the nearest probe's cube and the chosen fills), and no Dao shader samples Bevy's volume. The
+//! volume is the level's probes alone, as photographed (the user, 2026-10-17: fills are a hack the original leans on).
+//! The game lights a figure from the nearest probe of its room, with no blending (Prop1.vsh's
+//! g_mLightParams). Bevy's volume is a
 //! grid of ambient cubes, one colour for each of the six directions of Bevy's world axes (the
 //! shader takes the normal in world space), so the grid is laid out in Bevy's space, not under
 //! the level's root. Each voxel side is the nearest probe's n^T M n for that direction in the game's
-//! space, plus each fill's colour by the level shader's falloff (cos^2 of a quarter turn times the
-//! distance over the reach) times the side's N.L, the sum turned linear from the game's gamma
-//! space. The probe nearest the voxel stands for the figure's room's (rooms are not told apart
+//! space, turned linear from the game's gamma space. The probe nearest the voxel stands for the figure's room's (rooms are not told apart
 //! yet), the voxels' blending softening the switch the game makes in a frame.
 //!
 //! Bevy's packing (bevy_pbr light_probe/irradiance_volume.wesl at 0.20): a grid of (x, y, z) is a
@@ -68,10 +67,8 @@ fn rgb9e5(c: Vec3) -> u32 {
 
 /// The volume over `min` to `max` (Bevy's space) from the probes (`at` in the game's space): its
 /// texture, and its transform, the unit cube scaled and moved over the box.
-/// `fills` are (place, colour, reach), in the game's space.
 pub fn volume<'a>(
     probes: impl Iterator<Item = (Vec3, &'a [f32; 48])>,
-    fills: &[(Vec3, Vec3, f32)],
     min: Vec3,
     max: Vec3,
 ) -> Option<(Image, Transform)> {
@@ -98,20 +95,7 @@ pub fn volume<'a>(
                 let (_, probe) = probes
                     .iter()
                     .min_by(|a, b| a.0.distance_squared(centre).total_cmp(&b.0.distance_squared(centre)))?;
-                // The voxel's centre in the game's space, for the fills' directions and falloff.
-                let here = Vec3::new(centre.x, -centre.z, centre.y);
-                let light = |n: Vec3| {
-                    let mut sum = evaluate(probe, n);
-                    for &(at, colour, reach) in fills {
-                        let to = at - here;
-                        let distance = to.length().max(0.001);
-                        let falloff = (std::f32::consts::FRAC_PI_2 * (distance / reach).min(1.0))
-                            .cos()
-                            .powi(2);
-                        sum += colour * falloff * n.dot(to / distance).max(0.0);
-                    }
-                    gamma_to_linear(sum)
-                };
+                let light = |n: Vec3| gamma_to_linear(evaluate(probe, n));
                 for (axis, (positive, negative)) in sides.iter().enumerate() {
                     for (half, n) in [(0, positive), (1, negative)] {
                         planes[axis][(y as usize + half * h) * w + x as usize] = rgb9e5(light(*n));
@@ -169,7 +153,7 @@ mod tests {
     use super::*;
 
     /// The grid as it was first written, a voxel at a time on one thread, as texels.
-    fn plainly(probes: &[(Vec3, [f32; 48])], fills: &[(Vec3, Vec3, f32)], min: Vec3, max: Vec3) -> Vec<u32> {
+    fn plainly(probes: &[(Vec3, [f32; 48])], min: Vec3, max: Vec3) -> Vec<u32> {
         let probes: Vec<(Vec3, &[f32; 48])> = probes.iter().map(|(at, m)| (Vec3::new(at.x, at.z, -at.y), m)).collect();
         let size = (max - min).max(Vec3::splat(SPACING));
         let count = (size / SPACING).ceil().as_uvec3().clamp(UVec3::ONE, UVec3::splat(MOST));
@@ -187,19 +171,7 @@ mod tests {
                         .iter()
                         .min_by(|a, b| a.0.distance_squared(centre).total_cmp(&b.0.distance_squared(centre)))
                         .unwrap();
-                    let here = Vec3::new(centre.x, -centre.z, centre.y);
-                    let light = |n: Vec3| {
-                        let mut sum = evaluate(probe, n);
-                        for &(at, colour, reach) in fills {
-                            let to = at - here;
-                            let distance = to.length().max(0.001);
-                            let falloff = (std::f32::consts::FRAC_PI_2 * (distance / reach).min(1.0))
-                                .cos()
-                                .powi(2);
-                            sum += colour * falloff * n.dot(to / distance).max(0.0);
-                        }
-                        gamma_to_linear(sum)
-                    };
+                    let light = |n: Vec3| gamma_to_linear(evaluate(probe, n));
                     for (axis, (positive, negative)) in sides.iter().enumerate() {
                         for (half, n) in [(0, positive), (1, negative)] {
                             let t = y as usize + half * h;
@@ -226,10 +198,9 @@ mod tests {
                 (at, std::array::from_fn(|_| next() * 0.5))
             })
             .collect();
-        let fills = [(Vec3::new(5.0, 5.0, 3.0), Vec3::new(0.3, 0.2, 0.1), 12.0)];
         let (min, max) = (Vec3::new(-2.0, -1.0, -20.0), Vec3::new(22.0, 7.0, 2.0));
-        let (image, _) = volume(probes.iter().map(|(at, m)| (*at, m)), &fills, min, max).unwrap();
-        let wanted: Vec<u8> = plainly(&probes, &fills, min, max)
+        let (image, _) = volume(probes.iter().map(|(at, m)| (*at, m)), min, max).unwrap();
+        let wanted: Vec<u8> = plainly(&probes, min, max)
             .iter()
             .flat_map(|t| t.to_le_bytes())
             .collect();
