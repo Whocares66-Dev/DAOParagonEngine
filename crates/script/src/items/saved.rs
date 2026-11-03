@@ -106,6 +106,10 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
         data.base_cost = saved.base_cost;
     }
     data.props = saved.props.clone();
+    // The Position's y is a stacking group only in a container's list; in equipment it is the weapon set.
+    if !matches!(holding, Holding::Pack) {
+        data.props.stacking_group = 0.0;
+    }
     let mut locals = t.locals;
     for (k, v) in &saved.locals.ints {
         locals.ints.insert(k.clone(), *v);

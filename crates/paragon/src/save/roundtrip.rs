@@ -272,6 +272,50 @@ fn a_save_written_over_the_blank_is_listed_against_the_save() {
     }
 }
 
+/// The lists #373 asks of the switch to `.das`: a save written over core's blank and read again keeps, of what the JSON
+/// writer keeps (the same capture through serde, read again), the journal, the plot actions, the world map's lists, the
+/// explored map, the command lists and the AOEs. Every difference is printed; one under these prefixes fails the test.
+#[test]
+fn a_das_reloads_with_what_the_json_keeps() {
+    // The lists the switch must not lose. (The story so far has no field in the model, so neither format keeps it.)
+    const LISTS: &[&str] = &[
+        ".campaign.journal_",
+        ".campaign.plot_actions",
+        ".campaign.world_map",
+        ".campaign.plot_destinations",
+        ".areas[].explored",
+        ".areas[].aoe_objects",
+        ".hero.commands",
+        ".hero.current_command",
+        ".party.pool[].commands",
+        ".party.pool[].current_command",
+        ".areas[].creatures[].commands",
+        ".areas[].creatures[].current_command",
+    ];
+    // Left out: an area's `aoes`, the count of its AOE objects, which the file derives; and `current_subactions`, none in the
+    // JSON where the file has an empty list, which both say as no command under way.
+    let mut lost = Vec::new();
+    for name in names() {
+        let Some((again, _)) = captured(&name) else {
+            continue;
+        };
+        // The JSON writer's file, read as a load reads it.
+        let json = serde_json::to_vec(&again).expect("json");
+        let from_json: Save = serde_json::from_slice(&json).expect("json reads");
+        let written = again
+            .write_original(&daolib_sys::save::blank().expect("blank"))
+            .expect("written");
+        eprintln!("{name}");
+        let out = report(&from_json, &Save::parse(&written.bytes).expect("reads"));
+        lost.extend(
+            out.keys()
+                .filter(|p| LISTS.iter().any(|l| p.starts_with(l)) && !KNOWN.iter().any(|k| p.starts_with(k)))
+                .map(|p| format!("{name}: {p}")),
+        );
+    }
+    assert!(lost.is_empty(), "the .das loses what the JSON keeps: {lost:#?}");
+}
+
 /// What a capture is known to give differently from the file, by path prefix, with the reason (each a gap, listed on #373).
 const KNOWN: &[&str] = &[
     // A map whose player pin names an area no pin of the game's data has is saved with none (the pin is looked up by its area

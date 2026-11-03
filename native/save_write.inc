@@ -84,6 +84,10 @@ struct WriteCtx
     uint32_t claimedMax = 0;
     int32_t lastEffect = 0;
     uint32_t created = 0, removed = 0, renumbered = 0;
+    // The original is core's blank: a new write, not a rewrite of a file.
+    bool fresh = false;
+    // The campaign's resource, the module the party is playing under.
+    std::wstring module;
     std::vector<std::string> notes;
 
     void Use(const sv::Opt<uint32_t> &id)
@@ -391,7 +395,8 @@ void PutItem(WriteCtx &ctx, sv::Item &it, const dl_sv_item &v, bool make)
 
 // A list of items: the views', each the file's item of that id (wherever it was) with Paragon's fields laid over, or
 // a new one. Equipment is placed by the view (slot, weapon set); a container's own place is kept for an item the
-// container had, and a new one takes the next place.
+// container had, and a new one takes the next place. A container item's Position y is its StackingGroupID (item +0x600,
+// ItemContainer::Save 0x00761D10): the view's, kept as read, 0 for an item made in play.
 void SyncItems(WriteCtx &ctx, std::vector<sv::Item> &list, std::span<const dl_sv_item> views, bool equipment)
 {
     std::unordered_set<uint32_t> here;
@@ -420,8 +425,13 @@ void SyncItems(WriteCtx &ctx, std::vector<sv::Item> &list, std::span<const dl_sv
         PutItem(ctx, it, v, make);
         if (equipment)
             it.position = V3(v.position);
-        else if (make || !own)
-            it.position = sv::Vec3{next++, 0, 0};
+        else
+        {
+            if (make || !own)
+                it.position = sv::Vec3{next++, 0, 0};
+            if (it.position)
+                it.position->y = v.position[1];
+        }
         if (make)
             ++ctx.created;
         out.push_back(std::move(it));
@@ -457,11 +467,30 @@ void PutStats(std::vector<sv::Stat> &stats, std::span<const dl_sv_stat> views)
     }
 }
 
+// The party creature's two module lists (16339, 16340; DAOLib dev/SAVES.md, "The module lists"; the writers are
+// GetModuleListWithCurrent 0x0062A3B0 and GetModuleOverrideListWithCurrent 0x0062A560). The first, a ";"-ended list of the
+// module names the character has played under, gets the current one if it lacks it. The second gets the module's tag ("SP")
+// appended on every write of the engine; here only on a new write (a blank's), as a rewrite of a file leaves it as it is.
+void PutModuleLists(const WriteCtx &ctx, sv::Stats &s)
+{
+    const std::wstring tag = L"SP;";
+    // The current module is the campaign's resource ("single player", or an add-in's name).
+    if (!ctx.module.empty())
+    {
+        const std::wstring module = ctx.module + L";";
+        std::wstring &names = s.field16339.emplace(s.field16339.value_or(L""));
+        if (names.find(module) == std::wstring::npos)
+            names += module;
+    }
+    if (ctx.fresh)
+        s.field16340 = s.field16340.value_or(L"") + tag;
+}
+
 // The quick bars Paragon holds laid on a party member's stats (a CPS1): the five lists (SavegameQuickslots, then 1 to 4),
 // each slot with its ability, its item's tag and template (the slot's copies, kept when the item is gone) and its number,
 // which the writer 0x0062B1E0 always writes; the bar shown and the lock (DAOLib dev/GUI.md, "The quickbar"). Each list
 // keeps the file's elements by place. An element that is not a CPS1 has no quick bar lists: left, with a note.
-void PutQuickbars(WriteCtx &ctx, sv::Stats &s, const dl_sv_creature &v, const std::wstring &templ)
+void PutQuickbars(WriteCtx &ctx, sv::Stats &s, const dl_sv_creature &v, const std::wstring &templ, bool hero)
 {
     if (!v.has_quickbar)
         return;
@@ -488,6 +517,8 @@ void PutQuickbars(WriteCtx &ctx, sv::Stats &s, const dl_sv_creature &v, const st
         to.push_back(std::move(slot));
     }
     s.quickslots = std::move(bars);
+    if (hero)
+        PutModuleLists(ctx, s);
     s.currentQbar = static_cast<uint32_t>(v.current_quickbar);
     s.lockQbar = static_cast<int8_t>(v.quickbar_locked != 0);
 }
@@ -605,7 +636,7 @@ void BuildStats(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v)
         if (known.insert(static_cast<uint32_t>(a)).second)
             s.skills.push_back(static_cast<uint32_t>(a));
     Assign(s.modalAbilities, v.modal_abilities, v.modal_ability_count);
-    PutQuickbars(ctx, s, v, templ);
+    PutQuickbars(ctx, s, v, templ, c.kind == sv::Creature::Kind::Hero);
     c.stats = std::move(s);
     ctx.notes.push_back("stats written in full for " + Utf8(templ) + " (" + std::to_string(v.stat_count) +
                         " properties of Paragon's, " +
@@ -803,7 +834,7 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
             if (known.insert(static_cast<uint32_t>(a)).second)
                 s.talents.push_back(static_cast<uint32_t>(a));
         Assign(s.modalAbilities, v.modal_abilities, v.modal_ability_count);
-        PutQuickbars(ctx, s, v, c.templateResRef.value_or(L""));
+        PutQuickbars(ctx, s, v, c.templateResRef.value_or(L""), c.kind == sv::Creature::Kind::Hero);
     }
     else if (!c.stats && v.has_stats && v.stat_count)
         BuildStats(ctx, c, v);
@@ -1203,6 +1234,16 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
             made.tag = tag;
             c.worldMap.maps.push_back(std::move(made));
         }
+        // A map the file lacks but whose route Paragon holds is made too: the load clears a matched map's two lists and
+        // rebuilds them from the save (MapObject::LoadFromSave 0x007C7DD0), so a map left out, or written with empty
+        // lists, loses its points.
+        if (!fresh_maps && (w.before_count || w.after_count) &&
+            std::none_of(c.worldMap.maps.begin(), c.worldMap.maps.end(), [&](const auto &m) { return SameText(m.tag, tag); }))
+        {
+            sv::WorldMapMap made;
+            made.tag = tag;
+            c.worldMap.maps.push_back(std::move(made));
+        }
         for (auto &m : c.worldMap.maps)
             if (SameText(m.tag, tag))
             {
@@ -1372,6 +1413,7 @@ extern "C"
             }
             WriteCtx ctx;
             ctx.before = *read;
+            ctx.fresh = fresh;
             ctx.Collect();
             if (const auto dups = read->DuplicateIds(); !dups.empty())
                 ctx.notes.push_back("the original holds " + std::to_string(dups.size()) + " object ids more than once");
@@ -1389,6 +1431,7 @@ extern "C"
             if (fresh)
                 save.party.id = ctx.Claim(top->party.id);
             PutCampaign(save.campaign, top->campaign);
+            ctx.module = save.campaign.resource;
             PutCreature(ctx, *save.hero, top->hero, fresh);
             PutParty(ctx, save.party, top->party);
             save.timePlayedSeconds = top->seconds_played;

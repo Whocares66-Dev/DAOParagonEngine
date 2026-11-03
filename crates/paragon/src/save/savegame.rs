@@ -235,6 +235,7 @@ fn item_of(i: &SavedItem, now: f64) -> paragon_script::SavedItem {
             property_effects: i.property_effects.clone(),
             crafting_recipe: i.crafting_recipe,
             infinite: i.infinite,
+            stacking_group: i.position[1],
         },
         // The item loader's base (0x00758340 -> 0x00698ED0) reads SavegameEffectList back (0x0079F220 -> 0x00A64B10):
         // the effects made with their saved ids and put in the record (0x00A64900), not applied (#318).

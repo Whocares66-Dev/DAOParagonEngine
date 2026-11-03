@@ -195,6 +195,10 @@ pub struct ItemProps {
     pub property_effects: Vec<i32>,
     pub crafting_recipe: i32,
     pub infinite: bool,
+    /// The item's `StackingGroupID` (+0x600), the y of its Position in a container's list (`ItemContainer::Save` 0x00761D10
+    /// writes it, `InsertItem` 0x007CAC30 sets it back): kept as a save has it, 0 for an item made in play. What assigns
+    /// it in play is not found (DAOLib dev/SAVES.md).
+    pub stacking_group: f32,
 }
 
 impl ItemData {

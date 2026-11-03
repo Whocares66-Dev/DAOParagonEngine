@@ -1626,6 +1626,44 @@ fn a_load_works_the_style_out_as_the_on_equip_of_the_active_sets_items() {
 }
 
 #[test]
+fn a_restored_items_stacking_group_is_kept_in_a_pack_and_not_in_equipment() {
+    // A container item's Position y is its StackingGroupID (+0x600; DAOLib dev/SAVES.md): kept as read in a backpack; in
+    // equipment the y is the weapon set, so it is not a group.
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let saved = SavedItem {
+        resref: "sword".into(),
+        stack: 1,
+        props: ItemProps {
+            stacking_group: 3.0,
+            ..ItemProps::default()
+        },
+        ..SavedItem::default()
+    };
+    let packed = restore_item(&mut f, c, &saved, Holding::Pack).unwrap();
+    let worn = restore_item(
+        &mut f,
+        c,
+        &saved,
+        Holding::Slot {
+            slot: SLOT_MAIN,
+            set: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        f.world.get(packed).unwrap().item.as_ref().unwrap().props.stacking_group,
+        3.0
+    );
+    assert_eq!(
+        f.world.get(worn).unwrap().item.as_ref().unwrap().props.stacking_group,
+        0.0
+    );
+}
+
+#[test]
 fn every_appearance_change_works_the_style_out_again() {
     // SetAppearance 0x006C1400 -> 0x006BDC70 -> 0x006B8D40 (ITEMS.md:578): a creature whose appearance failed the
     // gate while its sword was equipped has the sword's style once the appearance is a humanoid's.
