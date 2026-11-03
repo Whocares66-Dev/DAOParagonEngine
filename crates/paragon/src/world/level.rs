@@ -3007,6 +3007,21 @@ fn point_light(lamp: &LevelLamp) -> PointLight {
     }
 }
 
+/// The ambient light a flagged object takes, from the level's ambient lights (one per room layout): `ChooseForLevel`
+/// (0x00464310) asks the whole list, which scores each by the mean of |r|, |g|, |b| (`ObjectNodeAmbientLight::Score`,
+/// 0x0053D040; alpha left out), drops the scores not above 0 and keeps the best up to the group's capacity, 1
+/// (`ApplyQuality`, 0x00462210). INFERRED: of equal scores the first in the list's order stays (the sort's stability).
+pub(crate) fn best_ambient(lights: impl IntoIterator<Item = Vec3>) -> Option<Vec3> {
+    let mut best: Option<(f32, Vec3)> = None;
+    for colour in lights {
+        let score = (colour.x.abs() + colour.y.abs() + colour.z.abs()) / 3.0;
+        if score > 0.0 && best.is_none_or(|(b, _)| score > b) {
+            best = Some((score, colour));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
 /// PARAGON_AMBIENT="r,g,b": the ambient colour in place of the room layouts' own.
 pub fn ambient_override() -> Vec3 {
     std::env::var("PARAGON_AMBIENT")
@@ -3207,6 +3222,12 @@ pub fn spawn_level(
     }
     let commonest = counted.values().max_by_key(|(n, _)| *n).map_or(Vec3::ZERO, |(_, a)| *a);
     let override_ambient = std::env::var_os("PARAGON_AMBIENT").is_some();
+    // What a flagged object's ambient group holds: the level's one best ambient light (below), whatever its room.
+    let prop_ambient = if override_ambient {
+        area.ambient
+    } else {
+        best_ambient(ambients.iter().flatten().copied()).unwrap_or(Vec3::ZERO)
+    };
     info!("level ambient (the commonest of the room layouts'): {commonest:?}");
     if !override_ambient {
         area.ambient = commonest;
@@ -3247,16 +3268,10 @@ pub fn spawn_level(
     }
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    for (room_index, (room_name, room)) in rooms.iter().enumerate() {
+    for (room_name, room) in &rooms {
         // Each of its models' default animation, in the file's order (room_anim.rs).
         let animations = crate::world::room_anim::room_animations(&install.0, room_name);
         let (at, turn) = room.transform();
-        // The ambient light the room's layout gives (the level's commonest where it has none, or PARAGON_AMBIENT).
-        let room_ambient = if override_ambient {
-            area.ambient
-        } else {
-            ambients.get(room_index).copied().flatten().unwrap_or(area.ambient)
-        };
         let room_matrix = Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
         let room_id = room_ids
             .get(
@@ -3409,9 +3424,10 @@ pub fn spawn_level(
                         // with no prop.mat mesh whatever its shaders (Prop1 and PropAlpha1 of a room's own lamp under
                         // DistortionMaskDiffuse.mat included: its class is Distortion_Diffuse). Seen in play: the hut's
                         // hanging lamp's bowl (PropAlpha1, prp_icicle) matches the game's to 3 of 255 with no ambient, and
-                        // was neutral grey and twice as bright with the room's (#260). Inferred: the ambient group a
-                        // flagged object takes is its room's layout's ambient light.
-                        ambient: if owner_prop { room_ambient } else { Vec3::ZERO },
+                        // was neutral grey and twice as bright with the room's (#260). The group is the level's whole
+                        // ambient list scored by `ObjectNodeAmbientLight::Score` (0x0053D040: no room, distance or size
+                        // test), capacity 1 (`ApplyQuality`, 0x00462210): [`best_ambient`].
+                        ambient: if owner_prop { prop_ambient } else { Vec3::ZERO },
                         probe: crate::render::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
                         owner_prop,
                     };
@@ -7116,6 +7132,26 @@ mod held_picture_tests {
             HeldWork {
                 ids: vec![dropped_id],
                 work: Box::new(|| Ok(vec![picture(9)])),
+
+#[cfg(test)]
+mod ambient_tests {
+    use super::best_ambient;
+    use bevy::prelude::*;
+
+    #[test]
+    fn the_brightest_ambient_light_is_the_levels_whatever_its_room() {
+        let dim = Vec3::new(0.1, 0.1, 0.1);
+        let bright = Vec3::new(0.3, 0.2, 0.1);
+        assert_eq!(best_ambient([dim, bright, dim]), Some(bright));
+    }
+
+    #[test]
+    fn a_black_light_is_never_chosen_and_a_tie_keeps_the_first() {
+        assert_eq!(best_ambient([Vec3::ZERO]), None);
+        let (a, b) = (Vec3::new(0.3, 0.0, 0.0), Vec3::new(0.0, 0.3, 0.0));
+        assert_eq!(best_ambient([a, b]), Some(a));
+    }
+}
             },
         ]);
         world.run_system_once(show_held).unwrap();
