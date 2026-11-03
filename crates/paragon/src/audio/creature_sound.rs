@@ -15,8 +15,10 @@
 
 use crate::audio::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec, to_game};
 use crate::audio::soundbank::parts;
+use crate::creature::clipset::ClipSet;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::Install;
+use bevy::animation::graph::AnimationNodeIndex;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Index;
@@ -280,6 +282,17 @@ struct Voice {
     /// The last step of each foot (right, left), wall-clock seconds.
     last_foot: [f32; 2],
     last_foley: f32,
+    /// The sound instances the footsteps and the foley keep, a slot each (CCCreature +0x948 and +0x94C the left and right
+    /// foot, +0x95C and +0x960 the foley's two, 0x006B6290): a sound started in a slot stops the one that was in it
+    /// (`PlayMovementSoundInstance` 0x006AA940, `SoundEventInstance::Stop`).
+    feet: [Vec<VoiceId>; 2],
+    foley: [Vec<VoiceId>; 2],
+    /// Which foley slot the next sound takes (+0x968, flipped after each one that played).
+    foley_flip: bool,
+    /// The sounds kept by the clip that raised them, released with it (`AnimBase::KeepClipEventHandle` 0x00A60260): the
+    /// clip is the creature's main node at the event [inferred: the exe keys by the clip's name, and the event does not
+    /// carry the node].
+    attached: Vec<(AnimationNodeIndex, VoiceId)>,
     /// The walk/run parameter, 0 to 1, and where the creature was.
     gait: f32,
     was: Option<Vec3>,
@@ -290,6 +303,10 @@ struct Voice {
 
 #[derive(Resource, Default)]
 struct Voices(HashMap<Entity, Voice>);
+
+/// The fade of a sound stopped by its clip (`StopEvent` 0x005BE650: event property 0x25, the fade-out, set to 400 ms before
+/// `Event::stop`; `sound_settings` row 6).
+const CLIP_RELEASE_FADE: f32 = 0.4;
 
 /// The speed above which a creature is running (the walks are 1.5 to 2 m/s, the runs 3.6 and up).
 const RUN_SPEED: f32 = 2.6;
@@ -305,7 +322,7 @@ impl Plugin for CreatureSoundPlugin {
         app.init_resource::<Voices>()
             .init_resource::<Flights>()
             .add_message::<ProjectileSound>()
-            .add_systems(Update, (gait_and_vegetation, clip_sounds).chain())
+            .add_systems(Update, (gait_and_vegetation, release_clip_sounds, clip_sounds).chain())
             // In the frame the scripts launch or land a projectile (use_abilities, then carry_out).
             .add_systems(Update, projectile_sounds.after(crate::scripting::commands::carry_out));
     }
@@ -400,6 +417,27 @@ pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationCli
     }
 }
 
+/// A clip let go lets go the sounds its events kept: each fades out over 0.4 s (`AnimBase::ReleaseClipAttachments`
+/// 0x00A603C0, called from `SetWeight` 0x00A605E0 with weight 0 and from `StopClipGroup` 0x00A60740).
+fn release_clip_sounds(mut mixer: ResMut<Mixer>, mut voices: ResMut<Voices>, mut sets: Query<(Entity, &mut ClipSet)>) {
+    for (entity, mut set) in &mut sets {
+        let released = set.take_released();
+        if released.is_empty() {
+            continue;
+        }
+        let Some(voice) = voices.0.get_mut(&entity) else {
+            continue;
+        };
+        voice.attached.retain(|&(node, id)| {
+            let go = released.contains(&node);
+            if go {
+                mixer.fade_out(id, CLIP_RELEASE_FADE);
+            }
+            !go
+        });
+    }
+}
+
 /// The creature's sounds for each sound event its clips raised (0x006B6290).
 #[allow(clippy::too_many_arguments)]
 fn clip_sounds(
@@ -411,7 +449,7 @@ fn clip_sounds(
     listener: Res<Listener>,
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
-    creatures: Query<(&GlobalTransform, &ScriptObject)>,
+    creatures: Query<(&GlobalTransform, &ScriptObject, Option<&ClipSet>)>,
     names: Query<&Name>,
 ) {
     let _phase = daolib_sys::profile::phase("sys creature_sound::clip_sounds");
@@ -429,7 +467,7 @@ fn clip_sounds(
             names.get(ev.entity).ok(),
             ev.weight
         );
-        let Ok((g, so)) = creatures.get(ev.entity) else {
+        let Ok((g, so, clip_set)) = creatures.get(ev.entity) else {
             continue;
         };
         let w = &world.0;
@@ -451,9 +489,28 @@ fn clip_sounds(
         let left = ev.text.contains("|Left");
         let surface = i32::from(surface_byte(grid.as_deref(), ground) & 0xF);
         let state = voices.0.entry(ev.entity).or_default();
+        // The voices the last play started, for the sounds that are kept.
+        let started = std::cell::RefCell::new(Vec::new());
         let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| match path {
-            Some(p) => play_event(&mut mixer, &listener, &p, at, !controlled, values, what),
+            Some(p) => {
+                *started.borrow_mut() = start_event(&mut mixer, &listener, &p, at, !controlled, false, values, what)
+            }
             None => debug!("sound: {what} of {} has no event (surface {surface}, {:?})", so.0, m),
+        };
+        // A sound kept in a slot stops the one before it, and is attached to the clip that played it
+        // (`PlayMovementSoundInstance` 0x006AA940, `KeepClipEventHandle` 0x00A60260; only ids 14 and 17 fill the handle).
+        let mut to_stop = Vec::new();
+        let mut keep = |slot: &mut Vec<VoiceId>, attached: &mut Vec<(AnimationNodeIndex, VoiceId)>| {
+            let new = std::mem::take(&mut *started.borrow_mut());
+            if new.is_empty() {
+                return false;
+            }
+            to_stop.append(slot);
+            if let Some(node) = clip_set.and_then(ClipSet::main) {
+                attached.extend(new.iter().map(|&v| (node, v)));
+            }
+            *slot = new;
+            true
         };
         let hand_material = |left: bool| if left { m.left } else { m.right };
         let weapon_action =
@@ -471,7 +528,9 @@ fn clip_sounds(
                     cell_text(install, "sound_movement_footsteps.gda", surface, &m.footstep)
                 };
                 let walk_run = state.gait;
+                started.borrow_mut().clear();
                 play(path, &[("walk/run", walk_run)], "footstep");
+                keep(&mut state.feet[foot], &mut state.attached);
             }
             17 => {
                 if now - state.last_foley < FOLEY_GAP || ev.text.trim().is_empty() {
@@ -479,11 +538,17 @@ fn clip_sounds(
                 }
                 state.last_foley = now;
                 let walk_run = state.gait;
+                started.borrow_mut().clear();
                 play(
                     cell_text(install, "sound_movement_foley.gda", m.armour, ev.text.trim()),
                     &[("walk/run", walk_run)],
                     "foley",
                 );
+                // The two slots take it in turn, the turn passing when the sound played (0x006B6290).
+                let slot = usize::from(state.foley_flip);
+                if keep(&mut state.foley[slot], &mut state.attached) {
+                    state.foley_flip = !state.foley_flip;
+                }
             }
             18 => {
                 play(
@@ -540,6 +605,9 @@ fn clip_sounds(
                 play(path, &[], "hit");
             }
             _ => {}
+        }
+        for old in to_stop {
+            mixer.stop_event(old);
         }
     }
 }

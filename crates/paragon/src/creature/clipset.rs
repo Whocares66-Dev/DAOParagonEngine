@@ -91,7 +91,7 @@ impl WeightTween {
     }
 
     /// `SetLinear`: a target already reached is `SetImmediate`; a zero length (blend code -1.0 in the callers, which choose
-    /// `SetImmediate` over it: `ModelAnimationTree::SetWeight` 0x00813750) is immediate too.
+    /// `SetImmediate` over it: `ModelAnimationTree::SetWeight` 0x00813740) is immediate too.
     pub fn set_linear(&mut self, target: f32, blend: Duration) {
         if self.weight == target || blend.is_zero() {
             self.set_immediate(target);
