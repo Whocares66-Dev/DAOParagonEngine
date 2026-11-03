@@ -7,7 +7,7 @@ use super::attack::{AttackState, Attacking, Body, TIMEOUT, approach_timeout, fig
 use super::install_data::InstallData;
 use super::interact;
 use super::move_update;
-use super::performer::effects::executing_effect;
+use super::performer::effects::{execute_effect_subaction, executing_effect};
 use super::performer::{BLEND, MOVE_BLEND, Performer, overlay_stance, run_flag, runs, sheathing, step_animation};
 use super::route::{Searching, Then, mover_of, step_search};
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
@@ -1703,12 +1703,35 @@ pub(crate) fn live_subactions(
     }
 }
 
+/// The sub-action 51 of a creature's ExecuteEffect under way. The handler keeps its record while the same effect shows (it
+/// writes the record only for an effect of another type than int 0: 0x007AAC10), so a record a load put back and the
+/// performer has not taken up stands; else it is made of the effect shown (`execute_effect_subaction`).
+fn executing_effect_subactions(
+    world: &paragon_script::World,
+    object: u32,
+    data: &dyn paragon_script::Data,
+) -> Option<Vec<paragon_script::Subaction>> {
+    // An inactive creature's update and steps do not run (0x006BE6FF; INFERRED, #169): its 32 stands queued, as the
+    // game's file has it, and is not begun here.
+    if !world.get(object)?.active {
+        return None;
+    }
+    let shown = execute_effect_subaction(world, object, data)?;
+    let kept = world.get(object)?.resumed.as_ref().filter(|subs| {
+        subs.iter()
+            .any(|s| s.kind == shown.kind && s.ints.first() == shown.ints.first())
+    });
+    Some(kept.cloned().unwrap_or_else(|| vec![shown]))
+}
+
 /// The running game's commands' sub-actions for a save, derived from the performers when it is taken (no per-frame copy:
 /// `live_subactions`): what `capture` asks of an object and its command under way.
 pub(crate) fn live_of(
     world: &bevy::ecs::world::World,
-) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_script::Subaction>> {
-    let now = world.get_resource::<ScriptWorld>().map_or(0.0, creature_clock);
+) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_script::Subaction>> + '_ {
+    let script = world.get_resource::<ScriptWorld>();
+    let install = world.get_resource::<crate::world::level::Install>();
+    let now = script.map_or(0.0, creature_clock);
     let mut held = std::collections::HashMap::new();
     for entity in world.iter_entities() {
         if let (Some(object), Some(performer)) = (entity.get::<ScriptObject>(), entity.get::<Performer>()) {
@@ -1717,6 +1740,9 @@ pub(crate) fn live_of(
         }
     }
     move |object, command| {
+        if command.kind == paragon_script::EXECUTE_EFFECT {
+            return executing_effect_subactions(&script?.0, object, &InstallData::new(&install?.0, None));
+        }
         let (until, animating, kept) = held.get(&object)?;
         live_subactions(
             command,

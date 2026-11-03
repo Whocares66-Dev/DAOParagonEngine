@@ -496,6 +496,30 @@ fn shows_an_effect(world: &paragon_script::World, object: u32, data: &dyn parago
         .is_some_and(|o| paragon_script::top_animation_effect(Some(data), o).is_some())
 }
 
+/// The sub-action 51 of a creature's ExecuteEffect as a save keeps it (`SubAction::Write` 0x00743C70), made of the effect
+/// it shows: the handler takes a new effect when its type differs from int 0 and then writes int 5 the effect's ability
+/// and object 3 its creator (0x007AAC10; DAOLib dev/ANIMATION.md, "Each tick"). Read in a vanilla save of the dead
+/// skeletons of the elven ruins (effect 1045, its creator the creature): ints [type, 0, 0, 0, 0, ability], objects [none,
+/// none, partner, creator], four flags clear, core and interruptible bytes 0, no time. INFERRED: the flags that other
+/// effects set (a vanilla save has [0, 1, 0, 1] for another), the partner (a sync effect's) always none. None for a
+/// creature with no effect to show.
+pub(in crate::scripting) fn execute_effect_subaction(
+    world: &paragon_script::World,
+    object: u32,
+    data: &dyn paragon_script::Data,
+) -> Option<paragon_script::Subaction> {
+    let shown = paragon_script::top_animation_effect(Some(data), world.get(object)?)?;
+    // A save's none (the engine's invalid id), not the script world's.
+    let none = u32::MAX;
+    Some(paragon_script::Subaction {
+        kind: paragon_script::SUBACTION_EXECUTE_EFFECT,
+        ints: vec![shown.kind, 0, 0, 0, 0, shown.ability],
+        flags: vec![false; 4],
+        objects: vec![none, none, none, shown.creator],
+        ..paragon_script::Subaction::default()
+    })
+}
+
 /// Whether the creature's command under way is ExecuteEffect (32), its sub-action 51 still on the list (a finished 32
 /// waits for its next step's end: `World::under_way`).
 pub(in crate::scripting) fn executing_effect(world: &paragon_script::World, object: u32) -> bool {
@@ -568,6 +592,25 @@ mod execute_effect_tests {
             duration_type: paragon_script::DURATION_TEMPORARY,
             ..EffectData::default()
         }
+    }
+
+    /// A save keeps a 32's sub-action 51 made of the effect it shows (type, ability, creator), and none for a creature with
+    /// nothing to show.
+    #[test]
+    fn a_32_is_saved_with_its_sub_action_51() {
+        let mut world = paragon_script::World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        assert!(execute_effect_subaction(&world, c, &Rows).is_none());
+        let mut shown = effect(1, 1041, 250);
+        shown.ability = 13002;
+        shown.creator = c;
+        world.get_mut(c).unwrap().effects.push(shown);
+        let sub = execute_effect_subaction(&world, c, &Rows).expect("a feign death shows");
+        assert_eq!(sub.kind, 51);
+        assert_eq!(sub.ints, [1041, 0, 0, 0, 0, 13002]);
+        assert_eq!(sub.flags, [false; 4]);
+        assert_eq!(sub.objects[3], c);
     }
 
     /// #240: a 32 is begun once. The update queues it for a standing effect (0x006BE6FF) and it is begun; while it is under

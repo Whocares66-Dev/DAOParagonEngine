@@ -138,6 +138,8 @@ pub const SUBACTION_SWING: u32 = 1;
 pub const SUBACTION_CONJURE: u32 = 7;
 pub const SUBACTION_MOVE_POINTS: u32 = 52;
 pub const SUBACTION_PENDING: u32 = 50;
+/// ExecuteEffect's, which shows a creature's top effect (0x007AAC10).
+pub const SUBACTION_EXECUTE_EFFECT: u32 = 51;
 
 /// A command: its type and its arguments, each kind by index as the constructor took them (an
 /// animation's id, loops, play-next and blend-in; a wait's seconds; a move's location and run).
