@@ -461,6 +461,14 @@ fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
 /// the frame's milliseconds times 0.001 times 8, up or down).
 const ACCELERATION: f32 = 8.0;
 
+/// A mover's speed after a frame of `dt` seconds (`UpdateSpeed` 0x00A635D0): toward the speed it wants by at most
+/// [`ACCELERATION`] x `dt`, never past it. The set-off of a run with no start clip (a fight, or a row with no node) is this
+/// alone: 0 to a human's run speed in about 0.44 s; a start clip's, which the rule below skips, is its root motion's.
+fn eased_speed(speed: f32, pace: f32, dt: f32) -> f32 {
+    let change = ACCELERATION * dt;
+    speed + (pace - speed).clamp(-change, change)
+}
+
 /// The rate every leaf of the movement tree plays at for a speed (animmove, 0xA6AA70): below the walk
 /// speed over what the walk cycle covers, between the walk and run speeds a line from walk speed over
 /// walk cover to run speed over run cover, above the run speed over what the run covers. Each pair
@@ -840,8 +848,7 @@ fn walk(
             if way.length_squared() > 1e-6 && previous.dot(way) < 0.0 && walker.speed > 0.0 {
                 walker.speed = pace;
             } else {
-                let change = ACCELERATION * dt;
-                walker.speed += (pace - walker.speed).clamp(-change, change);
+                walker.speed = eased_speed(walker.speed, pace, dt);
             }
         }
         // Whether its run weighs more than its walk (`OnAnimEvent`'s test, the motion class running: the blend above 0.5,
@@ -1158,6 +1165,28 @@ fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker, With<crate
 #[cfg(test)]
 mod physics_tests {
     use super::*;
+
+    /// The speed eases at 8 m/s a second (`UpdateSpeed`): from rest to a 3.5 m/s run in 0.44 s, covering 0.77 m, not 3.5 m/s
+    /// at once; and it never passes the speed wanted, up or down.
+    #[test]
+    fn the_set_off_eases_at_eight_metres_a_second_squared() {
+        let dt = 1.0 / 100.0;
+        let (mut speed, mut covered) = (0.0_f32, 0.0_f32);
+        for frame in 1..=20 {
+            speed = eased_speed(speed, 3.5, dt);
+            covered += speed * dt;
+            if frame == 10 {
+                assert!((speed - 0.8).abs() < 1e-5, "{speed}");
+            }
+        }
+        assert!((speed - 1.6).abs() < 1e-5 && covered < 0.2, "{speed} {covered}");
+        for _ in 0..100 {
+            speed = eased_speed(speed, 3.5, dt);
+        }
+        assert_eq!(speed, 3.5);
+        assert_eq!(eased_speed(0.2, 0.0, 1.0), 0.0);
+        assert!((eased_speed(3.5, 0.0, dt) - 3.42).abs() < 1e-5);
+    }
 
     #[test]
     fn safety_rays_meet_controllers_at_the_correct_height() {

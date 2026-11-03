@@ -573,6 +573,13 @@ fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }))
 }
 
+/// A facing as Eluvian reads it, `GetFacing`'s default (bMirrorYAxis TRUE, 0x00655090): the script facing, 180 minus the
+/// engine angle `Object::facing` holds (0 along +y, as `Vector::ToAngle` 0x004EE570 gives it), in (-180, 180]; the
+/// object keeps the engine angle and a script's `GetFacing` mirrors it itself (DAOLib dev/script_commands/posorient.md).
+fn script_facing(engine: f32) -> f32 {
+    paragon_script::mirror_facing(engine)
+}
+
 /// Every creature of the script world placed in the area: id, tag, place, facing, its command
 /// under way and how many wait, its ambient state, whether it has a conversation.
 fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -599,7 +606,7 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             "id": id,
             "tag": o.tag,
             "position": o.position,
-            "facing": o.facing,
+            "facing": script_facing(o.facing),
             "active": o.active,
             "script": o.script,
             "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
@@ -926,7 +933,7 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 "tag": o.tag,
                 "slot": (m != controlled).then(|| paragon_script::slot_of(script, m, controlled)).flatten(),
                 "position": o.position,
-                "facing": o.facing,
+                "facing": script_facing(o.facing),
                 "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints,
                     "to": c.location.map(|l| l.position), "player": c.flag(paragon_script::FLAG_PLAYER) })),
                 "queued": o.commands.len(),
@@ -1822,7 +1829,7 @@ fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 "position": { "x": o.position[0], "y": o.position[1], "z": o.position[2] },
                 // As Eluvian reads it, GetFacing's default (bMirrorYAxis TRUE): script facing, 180 minus the engine angle
                 // that Object::facing holds, in (-180, 180] (DAOLib dev/script_commands/posorient.md, GetFacing).
-                "facingDegrees": 180.0 - o.facing.rem_euclid(360.0),
+                "facingDegrees": script_facing(o.facing),
                 // PROPERTY_DEPLETABLE_HEALTH 7 and PROPERTY_DEPLETABLE_MANA_STAMINA 8.
                 "health": depletable(o.id, 7),
                 "stamina": depletable(o.id, 8),
@@ -2426,4 +2433,20 @@ fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         )
         .map_err(bad)?;
     Ok(json!({ "ok": true }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::script_facing;
+
+    /// The report mirrors the engine angle as `GetFacing` does: a creature walking +y (engine angle 0) reads 180 and one
+    /// walking -y (180) reads 0, as Eluvian's do; along x the two angles agree (#376).
+    #[test]
+    fn the_facing_reported_is_the_script_facing() {
+        assert_eq!(script_facing(0.0).abs(), 180.0);
+        assert_eq!(script_facing(180.0), 0.0);
+        assert_eq!(script_facing(-90.0), -90.0);
+        assert_eq!(script_facing(90.0), 90.0);
+        assert!((script_facing(30.0) - 150.0).abs() < 1e-4);
+    }
 }
