@@ -40,6 +40,8 @@ pub struct Performer {
     /// When its animation's step in hand began and how many seconds it lasts (`step_animation`), for the sub-action a save
     /// keeps of it (`commands::live_subactions`).
     pub(super) step: Option<(f32, f32)>,
+    /// The sub-action record a load put back for its animation, whose bytes a save taken now keeps as read.
+    pub(super) kept: Option<paragon_script::Subaction>,
     /// Whether what it is doing is a move along its walker's path, done when the path is.
     pub(super) moving: bool,
     /// Its attack command under way (S5, `Attacking::carry_out`).
@@ -1161,6 +1163,7 @@ impl Performer {
             until: None,
             animation: None,
             step: None,
+            kept: None,
             moving: false,
             attack: None,
             using: None,

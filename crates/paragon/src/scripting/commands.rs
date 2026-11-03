@@ -783,7 +783,11 @@ pub(crate) fn carry_out(
                     ));
                     continue;
                 }
-                Resume::Animation { animation, phase, left } => resumed_animation = Some((animation, phase, left)),
+                Resume::Animation {
+                    animation,
+                    phase,
+                    saved,
+                } => resumed_animation = Some((animation, phase, saved)),
                 Resume::Waypoint(index) => {
                     if let Some(first) = command.ints.get_mut(1) {
                         *first = index;
@@ -1400,15 +1404,24 @@ pub(crate) fn carry_out(
             // Resumed (flag 0 set): at the animation and the phase the record names, for what is left of its step; the exe's
             // handler makes no play call then (0x007A4390), the clip is shown again from its start so the creature is not
             // left standing (inferred).
-            if let Some((animation, phase, left)) = resumed_animation {
+            if let Some((animation, phase, saved)) = resumed_animation {
+                // The step is where the record puts it: TimeIndex gone of Length, the clip at that time (a loop's modulo its
+                // length), and the record's other fields as read (a save taken now keeps them).
+                let length = saved.length_ms.max(0) as f32 / 1000.0;
+                let elapsed = (saved.elapsed_ms.max(0) as f32 / 1000.0).min(length);
                 performer.animation = Some(PlayingAnimation::resumed(&command, animation, phase));
-                if let Some(&(node, _)) = performer.clips.get(&animation) {
-                    transitions.play(&mut player, node, BLEND).repeat();
+                if let Some(&(node, clip)) = performer.clips.get(&animation) {
+                    transitions
+                        .play(&mut player, node, BLEND)
+                        .repeat()
+                        .seek_to(clip_time(elapsed, clip, phase == 1));
                 }
-                performer.until = Some(now + left);
-                performer.step = Some((now, left));
+                performer.until = Some(now + length - elapsed);
+                performer.step = Some((now - elapsed, length));
+                performer.kept = Some(saved);
                 continue;
             }
+            performer.kept = None;
             performer.animation = Some(PlayingAnimation::new(&command));
             let mut body = Body {
                 performer: &mut performer,
@@ -1565,8 +1578,12 @@ enum Resume {
     /// dev/SAVES.md :98); the creature stands in its pause for that time, the command then ending with success.
     Timed(f32),
     /// An animation set up (flag 0): the animation now playing (the record's int 0), its phase (int 3: 0 a one-shot, 1 a
-    /// loop, 2 the play-next tail) and the seconds left of the step (Length - TimeIndex), 0x007A4390.
-    Animation { animation: i32, phase: u8, left: f32 },
+    /// loop, 2 the play-next tail) and the record itself, whose TimeIndex and Length say where the step is (0x007A4390).
+    Animation {
+        animation: i32,
+        phase: u8,
+        saved: paragon_script::Subaction,
+    },
     /// A move through points (52): the waypoint index it was at; the route is made again from where the creature stands.
     Waypoint(i32),
     /// The handler's first step as for a new command: the moves 4, 14 and 15 and the turn (the route made again from
@@ -1609,13 +1626,10 @@ fn resume_of(command: &CommandData, subs: &[paragon_script::Subaction]) -> Resum
         // Flag 0 clear: the set-up has not run, the handler plays the clip from its top.
         PLAY_ANIMATION => find(SUBACTION_ANIMATION)
             .filter(|s| s.flags.first().copied().unwrap_or(false))
-            .map_or(Resume::Begin, |s| {
-                let left = if s.length_ms > 0 { s.length_ms - s.elapsed_ms } else { 0 };
-                Resume::Animation {
-                    animation: s.ints.first().copied().unwrap_or(0),
-                    phase: s.ints.get(3).copied().unwrap_or(0).clamp(0, 2) as u8,
-                    left: left.max(0) as f32 / 1000.0,
-                }
+            .map_or(Resume::Begin, |s| Resume::Animation {
+                animation: s.ints.first().copied().unwrap_or(0),
+                phase: s.ints.get(3).copied().unwrap_or(0).clamp(0, 2) as u8,
+                saved: s.clone(),
             }),
         _ => Resume::Begin,
     }
@@ -1632,6 +1646,7 @@ pub(crate) fn live_subactions(
     command: &CommandData,
     until: Option<f32>,
     animating: Option<(&PlayingAnimation, (f32, f32))>,
+    kept: Option<&paragon_script::Subaction>,
     now: f32,
 ) -> Option<Vec<paragon_script::Subaction>> {
     use paragon_script::{SUBACTION_ANIMATION, SUBACTION_WAIT, Subaction};
@@ -1664,11 +1679,22 @@ pub(crate) fn live_subactions(
             Some(vec![Subaction {
                 kind: SUBACTION_ANIMATION,
                 elapsed_ms: elapsed,
-                last_ms: elapsed,
                 length_ms: length,
                 ints,
                 flags,
-                ..Subaction::default()
+                // What a load put back stands as read, the sub-action's own bytes (CoreSubaction, the interruptible byte,
+                // LastTimeIndex, the delay): nothing in the exe's runner (0x0073CB60) moves them.
+                // A new one has CoreSubaction set (inferred: every animation sub-action of the late-game save has it).
+                flag: kept.is_none_or(|k| k.flag),
+                interruptable: kept.map_or(0, |k| k.interruptable),
+                last_ms: kept.map_or(0, |k| k.last_ms),
+                delay_ms: kept.map_or(0, |k| k.delay_ms),
+                // The data's other arrays (the four floats of an animation) as read.
+                floats: kept.map(|k| k.floats.clone()).unwrap_or_default(),
+                objects: kept.map(|k| k.objects.clone()).unwrap_or_default(),
+                strings: kept.map(|k| k.strings.clone()).unwrap_or_default(),
+                vectors: kept.map(|k| k.vectors.clone()).unwrap_or_default(),
+                quaternions: kept.map(|k| k.quaternions.clone()).unwrap_or_default(),
             }])
         }
         _ => None,
@@ -1685,12 +1711,30 @@ pub(crate) fn live_of(
     for entity in world.iter_entities() {
         if let (Some(object), Some(performer)) = (entity.get::<ScriptObject>(), entity.get::<Performer>()) {
             let animating = performer.animation.clone().zip(performer.step);
-            held.insert(object.0, (performer.until, animating));
+            held.insert(object.0, (performer.until, animating, performer.kept.clone()));
         }
     }
     move |object, command| {
-        let (until, animating) = held.get(&object)?;
-        live_subactions(command, *until, animating.as_ref().map(|(p, s)| (p, *s)), now)
+        let (until, animating, kept) = held.get(&object)?;
+        live_subactions(
+            command,
+            *until,
+            animating.as_ref().map(|(p, s)| (p, *s)),
+            kept.as_ref(),
+            now,
+        )
+    }
+}
+
+/// Where a clip of `clip` seconds is when its step has run `elapsed` seconds: a loop's step runs over its repeats, so the time is
+/// the remainder; any other holds its end.
+fn clip_time(elapsed: f32, clip: f32, looping: bool) -> f32 {
+    if clip <= 0.0 {
+        0.0
+    } else if looping {
+        elapsed % clip
+    } else {
+        elapsed.min(clip)
     }
 }
 
@@ -1739,14 +1783,14 @@ mod resume_tests {
             ..CommandData::default()
         };
         // 2 s from t = 10 s, now 10.5: 500 ms gone.
-        let subs = live_subactions(&wait, Some(12.0), None, 10.5).expect("a wait is kept");
+        let subs = live_subactions(&wait, Some(12.0), None, None, 10.5).expect("a wait is kept");
         assert_eq!(
             (subs[0].kind, subs[0].length_ms, subs[0].elapsed_ms),
             (SUBACTION_WAIT, 2000, 500)
         );
         assert_eq!(resume_of(&wait, &subs), Resume::Timed(1.5));
         // A wait with no end set (not yet begun) is none: it begins again.
-        assert_eq!(live_subactions(&wait, None, None, 1.0), None);
+        assert_eq!(live_subactions(&wait, None, None, None, 1.0), None);
         let play = CommandData {
             kind: PLAY_ANIMATION,
             ints: vec![5, 1, 0, 1],
@@ -1755,8 +1799,8 @@ mod resume_tests {
         // The tail (phase 2) of animation 9, its step began at 11 s and lasts 2 s, now 12.25 s: the record keeps the
         // animation now playing (int 0) and the phase (int 3), flag 0 set and the play-next flag (4) as it was.
         let playing = PlayingAnimation::resumed(&play, 9, 2);
-        let subs =
-            live_subactions(&play, Some(13.0), Some((&playing, (11.0, 2.0))), 12.25).expect("an animation is kept");
+        let subs = live_subactions(&play, Some(13.0), Some((&playing, (11.0, 2.0))), None, 12.25)
+            .expect("an animation is kept");
         assert_eq!(
             (subs[0].kind, subs[0].length_ms, subs[0].elapsed_ms),
             (SUBACTION_ANIMATION, 2000, 1250)
@@ -1768,10 +1812,51 @@ mod resume_tests {
             Resume::Animation {
                 animation: 9,
                 phase: 2,
-                left: 0.75
+                saved: subs[0].clone()
             }
         );
-        assert_eq!(live_subactions(&of(ATTACK), None, None, 0.0), None);
+        assert_eq!(live_subactions(&of(ATTACK), None, None, None, 0.0), None);
+    }
+
+    /// A resumed animation is saved again as it was read but for the time that has passed: its Length stays, its TimeIndex
+    /// goes on from the record's, and the other fields stand (the file kept CoreSubaction 1 and LastTimeIndex 0).
+    #[test]
+    fn a_resumed_animation_is_kept_whole_for_the_next_save() {
+        let play = CommandData {
+            kind: PLAY_ANIMATION,
+            ints: vec![5, 1, 0, 1],
+            ..CommandData::default()
+        };
+        let saved = Subaction {
+            flag: true,
+            interruptable: 1,
+            last_ms: 0,
+            delay_ms: 0,
+            ints: vec![9, 0, 0, 1],
+            floats: vec![1.0, 0.0, 0.0, 0.5],
+            ..flagged(sub(SUBACTION_ANIMATION, 10_888, 13_299))
+        };
+        let playing = PlayingAnimation::resumed(&play, 9, 1);
+        // Resumed at t = 100 s: the step began 10.888 s before, and 2 s later 12 888 ms of 13 299 have gone.
+        let kept = live_subactions(
+            &play,
+            None,
+            Some((&playing, (100.0 - 10.888, 13.299))),
+            Some(&saved),
+            102.0,
+        )
+        .expect("an animation is kept");
+        let back = &kept[0];
+        assert_eq!((back.length_ms, back.elapsed_ms), (13_299, 12_888));
+        assert_eq!((back.flag, back.interruptable, back.last_ms), (true, 1, 0));
+        assert_eq!(back.floats, saved.floats);
+    }
+
+    #[test]
+    fn a_clip_is_shown_at_the_steps_time() {
+        assert_eq!(clip_time(5.5, 2.0, true), 1.5);
+        assert_eq!(clip_time(5.5, 2.0, false), 2.0);
+        assert_eq!(clip_time(1.0, 0.0, true), 0.0);
     }
 
     /// A command put back by a load resumes from its saved sub-actions (DAOLib dev/SAVES.md :92): an empty list ends it
@@ -1795,18 +1880,16 @@ mod resume_tests {
             Resume::Timed(1.5),
             "the duration from the data where none is kept, none of it spent (the runner counts only a timed one)"
         );
+        let saved = Subaction {
+            ints: vec![7, 0, 0, 1],
+            ..flagged(sub(SUBACTION_ANIMATION, 1250, 3000))
+        };
         assert_eq!(
-            resume_of(
-                &of(PLAY_ANIMATION),
-                &[Subaction {
-                    ints: vec![7, 0, 0, 1],
-                    ..flagged(sub(SUBACTION_ANIMATION, 1250, 3000))
-                }]
-            ),
+            resume_of(&of(PLAY_ANIMATION), std::slice::from_ref(&saved)),
             Resume::Animation {
                 animation: 7,
                 phase: 1,
-                left: 1.75
+                saved
             }
         );
         assert_eq!(
