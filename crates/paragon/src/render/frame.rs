@@ -21,7 +21,24 @@
 //!
 //! Only the `EndFrame` stages are driven. The other events fall inside Bevy's main pass: da_copybackbuffer's StaticGeomEnd
 //! copy, da_distortion and da_depth belong to the draw-order program (#293) and Paragon's distortion family keeps its
-//! own way.
+//! own way (#395, #369). What the files say they do, for the port of each:
+//!
+//! - **StaticGeomEnd** is the program's `StaticEnd` group (`trigger staticgeomend`), after the opaque groups, the water and
+//!   the fading trees, before `Distortion` and `TransparentGeometry`: in Bevy's schedule between `main_opaque_pass_3d` and
+//!   `main_transparent_pass_3d`. Its stages: da_copybackbuffer copies the back buffer to BackBufferCopy (`copy BACKBUFFER
+//!   to BackBufferCopy filter NONE`, a StretchRect, which resolves multisampling), and da_distortion binds null at 1 and
+//!   DistortionMask at 0 (cleared to 0.5, 0.5, 0.5, 0.705, with the back buffer's depth).
+//! - **da_distortion** then has the `Distortion` and `Distortion_Diffuse` groups draw their meshes into DistortionMask,
+//!   and at DistortionMaskEnd draws DADistortion.mat's ApplyDistortion over the back buffer from BackBufferCopy and the mask,
+//!   copies the back buffer to BackBufferCopy and rebinds the back buffer. Paragon's family instead draws each particle
+//!   with the frame behind it offset (dao_distortion.wesl, Bevy's transmission copy): the mask, the composite and the
+//!   copies are not made. The mask's target would be drawn by a pass of its own over the main pass's depth, with the pipelines
+//!   of the draws made for that target's format and sample count; that is the port still to do.
+//! - **da_depth** (enabled when antialiasing is off, 0x00459230) binds the second target "Depth" (backbuffer index 1,
+//!   autoclear 0.34464, 0.99609, 0.996084, 0.705) at BeginFrame, rebinds it after DistortionMaskEnd and unbinds it at EndFrame:
+//!   the scene shaders' oC1 is the distance over the focal plane. Paragon's depth of field reads Bevy's depth texture and
+//!   works the distance out from it (frame_draw.rs, dao_dof.wesl), so nothing of da_depth is driven; the clear colour matters only to a pixel no
+//!   shader wrote.
 //!
 //! INFERRED (#169): an effect required stays on once loaded (nothing Paragon runs disables its dependents, 0x0045FAE0);
 //! a target's size follows the window where the game bakes `.width` at parse (whether a resize parses again is unread;
