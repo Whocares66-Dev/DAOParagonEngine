@@ -212,27 +212,14 @@ fn change_area(world: &mut World) {
             o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
         }
     }
-    // The party's other members come along (followers outside it too), each at its slot of the
-    // engine's formation about the waypoint (lib-agent-2's reading of 0x006C73C0): slot k is the
-    // member's place in the party less one, its offset (x right, y forward, metres) turned to the
+    // The party's other members come along (followers outside it too), each at its slot of the engine's arrival
+    // formation about the waypoint (PlaceParty 0x006C73C0, which asks PartyFollow::SlotLocation 0x007605B0): the slot
+    // GetFollowerSlot counts from the controlled creature (0x00631D90, `slot_of`), its offset (x right, y forward, metres)
+    // on the sides the party has (the byte +0x450, flipped by a turn against the leader's facing, 0x0062EB50), turned to the
     // waypoint's facing, at the nearest safe place within 20 m (GetSafeLocation 0x0073E370 as 0x006C73C0 calls it: the spot
     // if it is free, else square rings about it by half a cell, a line from the spot to the place asked; the creature
     // check and the physics rays are not ported); all facing the waypoint's way;
-    // their commands dropped (draw_made draws them in the new area). Not yet: the side swap by the
-    // party's flag and the walk test to the leader.
-    const FORMATION: [(f32, f32); 11] = [
-        (-1.0, -0.5),
-        (1.0, -0.5),
-        (0.0, -1.0),
-        (-2.0, -1.0),
-        (2.0, -1.0),
-        (-3.0, -1.0),
-        (3.0, -1.0),
-        (-1.0, -2.0),
-        (1.0, -2.0),
-        (-3.0, -2.0),
-        (3.0, -2.0),
-    ];
+    // their commands dropped (draw_made draws them in the new area). Not yet: the walk test to the leader.
     let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
     let install = world
         .get_resource::<crate::world::level::Install>()
@@ -270,8 +257,18 @@ fn change_area(world: &mut World) {
             let right = turn * Vec3::X;
             let ahead = turn * Vec3::Y;
             let facing = turn.to_euler(EulerRot::ZYX).0.to_degrees();
-            for (slot, member) in members.into_iter().enumerate() {
-                let (x, y) = FORMATION[slot.min(FORMATION.len() - 1)];
+            let controlled = paragon_script::controlled(&script.0);
+            let swapped = script.0.party_state.follow.swapped;
+            for member in members {
+                // A creature in neither list counts as the last (-1 past the table: slot_raw's), which the table's last
+                // slot takes as a slot past it does.
+                let slot = paragon_script::slot_of(&script.0, member, controlled).unwrap_or(paragon_script::SLOTS);
+                // The controlled creature is put at the arrival point itself (0x006C74B8).
+                let (x, y) = if member == controlled {
+                    (0.0, 0.0)
+                } else {
+                    paragon_script::slot_offset(slot, true, swapped)
+                };
                 let mut spot = at + right * x + ahead * y;
                 if let Some(grid) = &grid
                     && let Some(found) = grid.get_safe_location(

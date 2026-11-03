@@ -137,6 +137,15 @@ fn swap(slot: usize) -> usize {
     }
 }
 
+/// A slot's offset about the leader, x to its right and y ahead, metres (SlotLocation 0x007605B0 and on): the walking
+/// formation's, or the arrival's (0x00C0D2F0), the slot taking its neighbour's side while the party's sides are swapped
+/// (the byte +0x450 being 0). A slot past the table takes the last.
+pub fn slot_offset(slot: usize, arrival: bool, swapped: bool) -> (f32, f32) {
+    let slot = if swapped { swap(slot) } else { slot };
+    let table = if arrival { ARRIVAL } else { WALKING };
+    table[slot.min(SLOTS - 1)]
+}
+
 /// A facing (the game's degrees, as `GetFacing`) as a way in x and y: a model looks along its +y at
 /// 0, turned anticlockwise (Paragon's walk.rs).
 pub fn forward(facing: f32) -> [f32; 2] {
@@ -205,12 +214,7 @@ pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: 
     let way = moving
         .filter(|d| d[0].hypot(d[1]) >= UNIT)
         .unwrap_or_else(|| forward(l.facing));
-    let slot = if world.party_state.follow.swapped {
-        swap(slot)
-    } else {
-        slot
-    };
-    let (x, y) = if arrival { ARRIVAL } else { WALKING }[slot.min(SLOTS - 1)];
+    let (x, y) = slot_offset(slot, arrival, world.party_state.follow.swapped);
     let right = [way[1], -way[0]];
     let spot = [
         l.position[0] + x * right[0] + y * way[0],
@@ -750,6 +754,19 @@ mod tests {
         // At most once in 0.26 s.
         flip_sides(&mut w);
         assert!(w.party_state.follow.swapped);
+    }
+
+    #[test]
+    fn a_slots_offset_takes_the_sides_the_party_has() {
+        // PlaceParty's arrival (0x006C73C0 -> SlotLocation 0x007605B0): slot 0 on the left, slot 1 on the right; swapped
+        // (the byte +0x450 being 0) they trade, as do 3 and 4; the middle slot stays; past the table the last slot.
+        assert_eq!(slot_offset(0, true, false), (-1.0, -0.5));
+        assert_eq!(slot_offset(0, true, true), (1.0, -0.5));
+        assert_eq!(slot_offset(1, true, true), (-1.0, -0.5));
+        assert_eq!(slot_offset(2, true, true), (0.0, -1.0));
+        assert_eq!(slot_offset(3, true, true), slot_offset(4, true, false));
+        assert_eq!(slot_offset(0, false, false), WALKING[0]);
+        assert_eq!(slot_offset(40, true, false), ARRIVAL[SLOTS - 1]);
     }
 
     #[test]

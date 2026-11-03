@@ -115,7 +115,7 @@ pub use party::flee::{fan_step, flee_goal};
 pub use party::follow::{
     ARRIVAL, FollowState, Ground, MOVE_DELAY, Motion, SLOTS, WALKING, flip_sides, follow_update, group_move,
     issue_move, jump_spot, party_after_conversation, party_attack, party_follow, replan, should_move, slot_of,
-    would_be, would_be_location,
+    slot_offset, would_be, would_be_location,
 };
 pub use party::{
     BAND_PERIOD, GIFT_ITEM, ON_SELECT, ai_level, band, band_of, controlled, deselect, in_camp, in_pool, join_new_game,
