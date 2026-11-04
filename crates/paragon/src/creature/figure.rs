@@ -11,7 +11,7 @@
 //! creature does (its commands, its walk, its pose) stays on the creature and names animations by row, never entities.
 //!
 //! The components of a figure: `level::Weapons` (the holders), `model_lod::ModelLods` (the meshes), `lookat::LookAt` and
-//! `face::FaceRig` (the bones they move), `body_shapes::BodyShapes` (the nodes of its physics shapes). A new one that holds
+//! `face::FaceRig` (the bones they move), `body_shapes::BodyShapes` (the nodes of its physics shapes), `pose_gate::PoseGate` (the bones it holds). A new one that holds
 //! an entity goes on the figure the same way; `tests::nothing_holds_an_entity_of_a_figure_taken_away` scans for the ones
 //! that do not.
 
@@ -313,6 +313,7 @@ mod tests {
         ("LookAt", Home::Figure),
         ("FaceRig", Home::Figure),
         ("BodyShapes", Home::Figure),
+        ("PoseGate", Home::Figure),
         ("FaceHead", Home::Part),
         ("WeaponTrail", Home::Part),
         ("PhysicsPart", Home::Part),
