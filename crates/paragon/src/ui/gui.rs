@@ -33,7 +33,7 @@ use bevy::window::PrimaryWindow;
 use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Store};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
-use paragon_gui::layers::Layers;
+use paragon_gui::layers::{Layer, Layers};
 use paragon_gui::player::{Control, Device, ExternalValue, Gui, Host, InitValue, Reply};
 use paragon_script::GameMode;
 use std::cell::RefCell;
@@ -534,6 +534,16 @@ fn interface_over_frame(
     {
         return;
     }
+    // The kept pictures' command buffers draw into their movies' own textures, nothing of the picture: all go first, so
+    // that the blends after them share one encoder (a command buffer costs its finish and its place in the submission).
+    let mut over = over;
+    for (_, layer) in &mut over.buffers {
+        if let Layer::Kept { buffer, .. } = layer
+            && let Some(buffer) = buffer.take()
+        {
+            ctx.add_command_buffer(buffer);
+        }
+    }
     // The interface's rectangle of the frame: all of it unless pillarboxed (0x005273B0).
     let mut place = frame.as_image_copy();
     place.origin.x = over.origin;
@@ -556,8 +566,11 @@ fn interface_over_frame(
     } else {
         encoder.copy_texture_to_texture(place, over.picture.as_image_copy(), size);
     }
-    for (_, buffer) in over.buffers {
-        ctx.add_command_buffer(buffer);
+    for (_, layer) in over.buffers {
+        match layer {
+            Layer::Replay(buffer) => ctx.add_command_buffer(buffer),
+            Layer::Kept { picture, .. } => over.blend.lay(ctx.command_encoder(), &over.picture, &picture),
+        }
     }
     let encoder = ctx.command_encoder();
     encoder.copy_texture_to_texture(over.picture.as_image_copy(), place, size);
@@ -845,6 +858,8 @@ struct Movie {
     picture_bound: bool,
     /// The movie has been drawn once, so its picture holds something to keep while nothing changes.
     drawn: bool,
+    /// Whether the movies were drawn over the frame when it was (its picture is made for one or the other).
+    drawn_over: bool,
     /// The loading screen's Outro has been played.
     outro_played: bool,
     /// The movie was told `_root.FinishSceneFromGame` (a screen closed): not told again as it is dropped.
@@ -941,6 +956,7 @@ fn spawn_nodes(
             art_hidden: false,
             picture_bound: false,
             drawn: false,
+            drawn_over: false,
             outro_played: false,
             finished: false,
             hid: false,
@@ -2658,7 +2674,10 @@ fn drive(
         }
         let Some(gui) = movie.gui.as_mut() else { continue };
         movie.elapsed += dt;
-        gui.tick(f64::from(dt) * 1000.0);
+        {
+            let _span = bevy::log::info_span!("gui tick").entered();
+            gui.tick(f64::from(dt) * 1000.0);
+        }
         if !gui.is_ready() {
             continue;
         }
@@ -2992,13 +3011,21 @@ fn drive(
         // movies of the HUD did that every frame (5 ms of a 13 ms update). A movie with a picture of the engine's own
         // (the paperdoll's figure, drawn by the world) changes without the movie knowing.
         //
-        // Over the frame (the vanilla path's layers, paragon-gui layers.rs) a movie has no picture of its own: its recorded
-        // commands are laid over the scene again each frame, so a movie not drawn is missing from that frame (the
-        // conversation's bars and text alternated with the bare scene). Only a movie in a texture of its own keeps its picture.
+        // Over the frame (the vanilla path's layers, paragon-gui layers.rs) a movie that blends with nothing under it keeps
+        // its picture in a texture of its own, laid over the scene each frame, and is drawn again only when it changes. One
+        // whose blend modes act on the scene (the death screen's) is replayed over it, so drawn each frame: a command buffer
+        // can be submitted once, and a movie not drawn would be missing from that frame (the conversation's bars and text
+        // alternated with the bare scene, #400).
         let outside = PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name);
-        if !movie.drawn || outside || shared.0.layers.is_on() || gui.needs_render() {
+        let over = shared.0.layers.is_on();
+        if !movie.drawn || outside || movie.drawn_over != over || gui.needs_render() || (over && gui.replays()) {
+            let _span = bevy::log::info_span!("gui render").entered();
             gui.render();
             movie.drawn = true;
+            movie.drawn_over = over;
+        }
+        if over {
+            gui.show_kept();
         }
         // Drawn over the frame, the movie has no picture of its own.
         let own = gui.texture().filter(|_| !shared.0.layers.is_on());

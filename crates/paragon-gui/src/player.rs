@@ -566,6 +566,18 @@ impl Gui {
         self.player.lock().unwrap().needs_render()
     }
 
+    /// While the movies are drawn over the frame: the last frame was drawn to be replayed each frame (its blend modes act on
+    /// the scene), so it must be drawn again for each.
+    pub fn replays(&mut self) -> bool {
+        self.with_backend(|b| b.target().replays()).unwrap_or(false)
+    }
+
+    /// While the movies are drawn over the frame: the movie's kept picture is laid over this frame (layers.rs), drawn again
+    /// or not. False when the last frame was not drawn to be kept.
+    pub fn show_kept(&mut self) -> bool {
+        self.with_backend(|b| b.target().show_kept()).unwrap_or(false)
+    }
+
     pub fn render(&mut self) {
         // The staging belts of the frames the render world has submitted since, free again (layers.rs).
         self.with_backend(|b| {

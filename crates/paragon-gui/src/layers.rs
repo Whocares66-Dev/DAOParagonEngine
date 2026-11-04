@@ -14,6 +14,12 @@
 //! the render world after the vanilla view's frame effects and grade, in the movies' order, with the frame copied into
 //! the picture first and the picture copied back into the frame after. A movie's staging belt is held until the render
 //! world says its frame was submitted.
+//!
+//! A movie whose frame blends with nothing under it (no blend mode but normal: the fork's
+//! `RenderTarget::frame_needs_backdrop`) is not replayed: it is drawn into a texture of its own, over transparent, only
+//! when it has changed, and that picture is kept and laid over the picture in its place with the same premultiplied
+//! blend the replay's draws give, as Scaleform's surfaces persist. A movie whose blend modes act on the scene (the death
+//! screen's blood) is replayed each frame as before. PARAGON_GUI_REPLAY=1 replays them all.
 
 use ruffle_render_wgpu::target::{RenderTarget, RenderTargetFrame};
 use std::collections::HashMap;
@@ -46,10 +52,14 @@ struct Inner {
     /// Where in the frame the picture sits, from the left.
     origin: u32,
     /// This frame's command buffers, by the movie's place in the order (main world), with the player's id.
-    recorded: Vec<Option<(u64, wgpu::CommandBuffer)>>,
+    recorded: Vec<Option<(u64, Layer)>>,
     /// The last frame's, taken at extraction: the picture, whether it starts black, the buffers in the movies' order
     /// with their places.
     extracted: Option<Extracted>,
+    /// The blend that lays a kept picture over the picture.
+    blend: Option<Arc<Blend>>,
+    /// Movies are all replayed (PARAGON_GUI_REPLAY), as before the pictures were kept.
+    replay_all: bool,
     /// The players' frames handed on, extracted, not yet submitted or dropped.
     in_flight: Vec<u64>,
     /// By player: frames handed on that have since been submitted or dropped, for its staging belts.
@@ -60,7 +70,24 @@ struct Extracted {
     picture: Option<wgpu::Texture>,
     origin: u32,
     blank: bool,
-    buffers: Vec<(usize, wgpu::CommandBuffer)>,
+    buffers: Vec<(usize, Layer)>,
+}
+
+/// A movie's part of the frame: its command buffer to replay over the picture, or its kept picture to lay over it.
+pub enum Layer {
+    Replay(wgpu::CommandBuffer),
+    /// The picture kept (with the command buffer that drew it, when the movie changed this frame).
+    Kept {
+        buffer: Option<wgpu::CommandBuffer>,
+        picture: Kept,
+    },
+}
+
+/// A movie's kept picture: its texture and the bind group the blend reads it by.
+#[derive(Clone, Debug)]
+pub struct Kept {
+    texture: wgpu::Texture,
+    group: wgpu::BindGroup,
 }
 
 /// What the render world draws after a frame: the picture, whether it starts black (else as the frame), and the movies'
@@ -70,7 +97,8 @@ pub struct Over {
     /// Where in the frame the picture sits, from the left.
     pub origin: u32,
     pub blank: bool,
-    pub buffers: Vec<(usize, wgpu::CommandBuffer)>,
+    pub buffers: Vec<(usize, Layer)>,
+    pub blend: Arc<Blend>,
 }
 
 impl Layers {
@@ -79,6 +107,7 @@ impl Layers {
     pub fn set(&self, on: bool, blank: bool, device: &wgpu::Device, size: (u32, u32), origin: u32) {
         let mut inner = self.0.lock().unwrap();
         inner.on = on;
+        inner.replay_all = std::env::var_os("PARAGON_GUI_REPLAY").is_some();
         inner.blank = blank;
         inner.origin = origin;
         let fits = inner.picture.as_ref().is_some_and(|p| (p.width(), p.height()) == size);
@@ -107,6 +136,16 @@ impl Layers {
         self.0.lock().unwrap().on
     }
 
+    /// The blend for the kept pictures, made with the device once.
+    fn blend(&self, device: &wgpu::Device) -> Arc<Blend> {
+        self.0
+            .lock()
+            .unwrap()
+            .blend
+            .get_or_insert_with(|| Arc::new(Blend::new(device)))
+            .clone()
+    }
+
     /// The picture a movie of `size` draws over this frame, when the movies are drawn over the frame.
     fn picture_for(&self, size: wgpu::Extent3d) -> Option<wgpu::Texture> {
         let inner = self.0.lock().unwrap();
@@ -115,7 +154,13 @@ impl Layers {
 
     /// A player's frame, recorded: kept for the render world, in its movie's place. One the render world has not
     /// taken yet is dropped (counted as done).
-    fn record(&self, place: usize, player: u64, buffers: impl IntoIterator<Item = wgpu::CommandBuffer>) {
+    fn record(
+        &self,
+        place: usize,
+        player: u64,
+        kept: Option<&Kept>,
+        buffers: impl IntoIterator<Item = wgpu::CommandBuffer>,
+    ) {
         let mut inner = self.0.lock().unwrap();
         if inner.recorded.len() <= place {
             inner.recorded.resize_with(place + 1, || None);
@@ -127,8 +172,33 @@ impl Layers {
         };
         // `submit_for_target` hands one buffer.
         debug_assert!(buffers.next().is_none());
-        if let Some((old, _)) = inner.recorded[place].replace((player, buffer)) {
+        let layer = match kept {
+            Some(picture) => Layer::Kept {
+                buffer: Some(buffer),
+                picture: picture.clone(),
+            },
+            None => Layer::Replay(buffer),
+        };
+        if let Some((old, _)) = inner.recorded[place].replace((player, layer)) {
             *inner.done.entry(old).or_default() += 1;
+        }
+    }
+
+    /// A movie's kept picture is laid over this frame in its place, whether or not it was drawn again (then its
+    /// command buffer, recorded just before, goes with it).
+    fn show(&self, place: usize, player: u64, kept: &Kept) {
+        let mut inner = self.0.lock().unwrap();
+        if inner.recorded.len() <= place {
+            inner.recorded.resize_with(place + 1, || None);
+        }
+        if inner.recorded[place].is_none() {
+            inner.recorded[place] = Some((
+                player,
+                Layer::Kept {
+                    buffer: None,
+                    picture: kept.clone(),
+                },
+            ));
         }
     }
 
@@ -148,7 +218,10 @@ impl Layers {
             .enumerate()
             .filter_map(|(place, recorded)| recorded.take().map(|r| (place, r)))
         {
-            players.push(player);
+            // A kept picture shown again has no frame handed on: nothing to give back.
+            if !matches!(buffer, Layer::Kept { buffer: None, .. }) {
+                players.push(player);
+            }
             buffers.push((place, buffer));
         }
         inner.in_flight.extend(players);
@@ -172,6 +245,7 @@ impl Layers {
             buffers,
         } = inner.extracted.take()?;
         let picture = picture?;
+        let blend = inner.blend.clone()?;
         if buffers.is_empty() && !blank {
             return None;
         }
@@ -180,6 +254,7 @@ impl Layers {
             origin,
             blank,
             buffers,
+            blend,
         })
     }
 
@@ -191,6 +266,129 @@ impl Layers {
         for player in std::mem::take(&mut inner.in_flight) {
             *inner.done.entry(player).or_default() += 1;
         }
+    }
+}
+
+/// What lays a kept picture over the movies' picture: a triangle over the whole of it, the kept picture's texel at each
+/// pixel (the two are the same size), premultiplied alpha over, as the replayed draws are blended (Ruffle's frame is
+/// premultiplied; both are gamma 8-bit, Rgba8Unorm).
+#[derive(Debug)]
+pub struct Blend {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+const BLEND_SHADER: &str = "
+@group(0) @binding(0) var kept: texture_2d<f32>;
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment
+fn fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureLoad(kept, vec2<i32>(at.xy), 0);
+}
+";
+
+impl Blend {
+    fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("paragon interface: kept pictures"),
+            source: wgpu::ShaderSource::Wgsl(BLEND_SHADER.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("paragon interface: kept picture"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("paragon interface: kept pictures"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let over = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("paragon interface: kept pictures"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    blend: Some(wgpu::BlendState {
+                        color: over,
+                        alpha: over,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self { pipeline, layout }
+    }
+
+    fn kept(&self, device: &wgpu::Device, texture: &wgpu::Texture) -> Kept {
+        let view = texture.create_view(&Default::default());
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("paragon interface: kept picture"),
+            layout: &self.layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        });
+        Kept {
+            texture: texture.clone(),
+            group,
+        }
+    }
+
+    /// Lays the kept picture over `picture`.
+    pub fn lay(&self, encoder: &mut wgpu::CommandEncoder, picture: &wgpu::Texture, layer: &Kept) {
+        if layer.texture.size() != picture.size() {
+            return;
+        }
+        let view = picture.create_view(&Default::default());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("paragon interface: a kept picture"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &layer.group, &[]);
+        pass.draw(0..3, 0..1);
     }
 }
 
@@ -206,6 +404,15 @@ pub struct MovieTarget {
     player: u64,
     /// The picture this frame is drawn over and into, when it is the shared one.
     over: Option<wgpu::Texture>,
+    /// This frame blends with what is under it (told before it is drawn).
+    needs_backdrop: bool,
+    /// The movie's own texture as a kept picture, once one is: this frame is drawn into it, and it is laid over the
+    /// picture until the movie is drawn again.
+    kept: Option<Kept>,
+    /// The last frame was drawn to be kept.
+    keeping: bool,
+    device: wgpu::Device,
+    blend: Arc<Blend>,
 }
 
 #[derive(Debug)]
@@ -243,12 +450,35 @@ fn own_texture(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Text
 impl MovieTarget {
     pub fn new(device: &wgpu::Device, size: (u32, u32), layers: Layers, place: usize) -> Self {
         static PLAYERS: AtomicU64 = AtomicU64::new(0);
+        let blend = layers.blend(device);
         Self {
             texture: own_texture(device, size),
             layers,
             place,
             player: PLAYERS.fetch_add(1, Ordering::Relaxed),
             over: None,
+            needs_backdrop: true,
+            kept: None,
+            keeping: false,
+            device: device.clone(),
+            blend,
+        }
+    }
+
+    /// Whether the last frame was drawn over the frame to be replayed each frame (its blends act on the scene).
+    pub fn replays(&self) -> bool {
+        self.over.is_some()
+    }
+
+    /// The movie's kept picture is laid over this frame in its place, drawn again or not. False when the last frame was
+    /// not drawn to be kept (it was replayed, or drawn into the texture of its own for a node).
+    pub fn show_kept(&self) -> bool {
+        match &self.kept {
+            Some(kept) if self.keeping && self.layers.picture_for(self.texture.size()).is_some() => {
+                self.layers.show(self.place, self.player, kept);
+                true
+            }
+            _ => false,
         }
     }
 
@@ -268,6 +498,8 @@ impl RenderTarget for MovieTarget {
 
     fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         self.texture = own_texture(device, (width, height));
+        self.kept = None;
+        self.keeping = false;
     }
 
     fn format(&self) -> wgpu::TextureFormat {
@@ -283,9 +515,32 @@ impl RenderTarget for MovieTarget {
     }
 
     fn get_next_texture(&mut self) -> Option<Self::Frame> {
-        self.over = self.layers.picture_for(self.texture.size());
+        // Over the frame: replayed if the frame blends with the scene (or all are replayed), else drawn into the texture
+        // of its own to be kept; with the movies not over the frame, into the texture of its own for its node.
+        let over = self.layers.picture_for(self.texture.size());
+        self.over = None;
+        self.keeping = false;
+        if over.is_some() {
+            if self.needs_backdrop || self.layers.0.lock().unwrap().replay_all {
+                self.over = over;
+            } else {
+                self.keeping = true;
+                if self.kept.is_none() {
+                    self.kept = Some(self.blend.kept(&self.device, &self.texture));
+                }
+            }
+        }
         let texture = self.over.as_ref().unwrap_or(&self.texture);
         Some(MovieFrame(texture.create_view(&Default::default())))
+    }
+
+    fn frame_needs_backdrop(&mut self, needs: bool) {
+        self.needs_backdrop = needs;
+    }
+
+    fn keeps_frame(&self) -> bool {
+        // The last frame was kept, its texture is intact and the movies are still drawn over the frame.
+        self.keeping && self.kept.is_some() && self.layers.picture_for(self.texture.size()).is_some()
     }
 
     fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(
@@ -295,10 +550,11 @@ impl RenderTarget for MovieTarget {
         command_buffers: I,
         _frame: Self::Frame,
     ) -> Option<wgpu::SubmissionIndex> {
-        if self.over.is_some() {
+        if self.over.is_some() || self.keeping {
             // Nothing is submitted now, so there is no index (an empty submission for one ran the device's maintenance
             // for every movie every frame, #333).
-            self.layers.record(self.place, self.player, command_buffers);
+            let kept = self.kept.as_ref().filter(|_| self.keeping);
+            self.layers.record(self.place, self.player, kept, command_buffers);
             None
         } else {
             Some(queue.submit(command_buffers))
@@ -310,6 +566,6 @@ impl RenderTarget for MovieTarget {
     }
 
     fn submits_later(&self) -> bool {
-        self.over.is_some()
+        self.over.is_some() || self.keeping
     }
 }

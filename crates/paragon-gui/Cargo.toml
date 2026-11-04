@@ -24,9 +24,9 @@ ruffle = [
 [dependencies]
 flate2 = "1"
 daolib-sys.workspace = true
-ruffle_core = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "6d479fde1005529f4f93318fc757950dba2a696c", optional = true, features = ["default_compatibility_rules"] }
-ruffle_render = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "6d479fde1005529f4f93318fc757950dba2a696c", optional = true }
-ruffle_render_wgpu = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "6d479fde1005529f4f93318fc757950dba2a696c", optional = true }
+ruffle_core = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "9d54b77c56199dc4425c97030c6562c95c95ad0a", optional = true, features = ["default_compatibility_rules"] }
+ruffle_render = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "9d54b77c56199dc4425c97030c6562c95c95ad0a", optional = true }
+ruffle_render_wgpu = { git = "https://github.com/Whocares66-Dev/ruffle", rev = "9d54b77c56199dc4425c97030c6562c95c95ad0a", optional = true }
 wgpu = { version = "30.0.1", optional = true }
 futures = { version = "0.3", optional = true }
 url = { version = "2", optional = true }
