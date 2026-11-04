@@ -16,6 +16,7 @@ fn main() {
     let (mut rooms, mut placed_total, mut atlased, mut variant, mut variant_with_atlas_less_and_id) = (0, 0, 0, 0, 0);
     let (mut nodes, mut found, mut absent) = (0, 0, 0);
     let mut by_level: BTreeMap<String, usize> = BTreeMap::new();
+    let mut files_of: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut shown = 0;
     for name in index.names().filter(|n| n.ends_with(".rml")) {
         let Ok(bytes) = index.read(&name) else { continue };
@@ -65,10 +66,13 @@ fn main() {
                 takes = true;
                 nodes += 1;
                 let file = format!("lm{}{part}.dds", placed.instance_id).to_ascii_lowercase();
+                let level = name.split('_').next().unwrap_or(&name).to_owned();
                 if index.has(&file) {
+                    files_of.entry(level).or_default().0 += 1;
                     found += 1;
                 } else {
                     absent += 1;
+                    files_of.entry(level).or_default().1 += 1;
                     if shown < 5 {
                         shown += 1;
                         println!("{name}: {} -> {file} is in no archive", placed.file);
@@ -87,4 +91,5 @@ fn main() {
          {variant} of those with a mesh whose material requests a lightmap ({nodes} nodes: {found} files found, {absent} in no archive)"
     );
     println!("{} levels: {by_level:?}", by_level.len());
+    println!("nodes by level (files found, in no archive): {files_of:?}");
 }
