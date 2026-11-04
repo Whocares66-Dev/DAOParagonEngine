@@ -1206,3 +1206,20 @@ fn is_conjuring_follows_what_the_host_files() {
     set_conjuring(&mut w, c, false);
     assert_eq!(call(&mut w, c, 731, &[O(c)]), [I(0)]);
 }
+
+/// SetCombatState (0x006AE0A0): a value held is a no-op; only 1 enters, any other value runs the leave (the attack target
+/// back to none); the value is stored raw.
+#[test]
+fn the_combat_state_is_stored_raw_and_only_one_enters() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let state = |w: &World| w.get(c).unwrap().state.get("combat_state").copied().unwrap_or(0);
+    call(&mut w, c, 525, &[O(c), I(1)]);
+    w.get_mut(c).unwrap().creature.attack_target = Some(7);
+    // Held: nothing happens, the target stays.
+    call(&mut w, c, 525, &[O(c), I(1)]);
+    assert_eq!((state(&w), w.get(c).unwrap().creature.attack_target), (1, Some(7)));
+    call(&mut w, c, 525, &[O(c), I(2)]);
+    assert_eq!((state(&w), w.get(c).unwrap().creature.attack_target), (2, None));
+    assert_eq!(call(&mut w, c, 526, &[O(c)]), [I(2)]);
+}

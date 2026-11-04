@@ -161,6 +161,10 @@ pub struct CreatureData {
     /// (effect_upkeep_h's upkeep effect does on its apply and its removal); read by
     /// `IsModalAbilityActive`. In the order they were switched on, which the modal checks walk (0x0071DEE0).
     pub modal: Vec<i32>,
+    /// `AbilityUpkeepCost` (creature+0x754, value +0x760): the sum of float 0 of the held upkeep effects (0x3F8), which the
+    /// effects manager hands holder slot 0x80 (0x0069EB40) after an apply or removal of one (0x007A11BD, 0x007A0A57). The
+    /// scripts pass each cost negative. Not saved; 0 after a load.
+    pub ability_upkeep_cost: f32,
     /// The passives applied to its property modifiers, by ability, what each added
     /// (properties.rs, `sync_passives`).
     pub passives: BTreeMap<i32, Vec<(i32, f32)>>,
@@ -320,6 +324,9 @@ fn class_refusal(class: i32, mask: i32) -> Option<i32> {
     }
 }
 
+/// The effect type `RemoveInnateType2Effects` (0x0069B830) removes on a revive (its matcher 0x00651810's value).
+const INTERACTIVE_EFFECT_TYPE: i32 = 2;
+
 /// Whether `a` and `b` are hostile, as the exe's IsObjectHostile (0x0064B900, DAOLib
 /// dev/script_commands/reaction.md) answers it: never unless both are creatures; of different
 /// groups, where either has a reaction override (SetReactionOverride), hostile if either's is 1
@@ -417,9 +424,7 @@ impl Functions<'_> {
             }
             self.clear_perception_list(o);
         } else {
-            if flag {
-                self.remove_death_effects(o);
-            }
+            self.revive(o, creature, flag);
             if let Some(x) = self.world.get_mut(o)
                 && x.locals.ints.get(crate::effects::death::SPAWN_DEAD) == Some(&1)
             {
@@ -429,6 +434,57 @@ impl Functions<'_> {
         if creature && crate::party::in_party(self.world, o) {
             self.refresh_survival();
         }
+    }
+
+    /// The revive branch of `OnHealthChanged` (0x006BC586), in the exe's order, up to and including the steps the script
+    /// world holds: the hard `ClearAllCommands(1, 0)` (0x0073C930: static commands survive, so the death's ExecuteEffect stays
+    /// current); with the flag the death effects removed (slot 0x54); the dead time (+0xC88) back to 0; then, after the
+    /// caller's party recompute and SPAWN_DEAD clear, `CCObject::RemoveInnateType2Effects` (0x0069B830, ID 14237: the valid innate effects of
+    /// type 2, matchers 0x00651810 = 2, 0x00695400 = 5, 0x006953E0 = 0); and, unless a SimulateDeath effect is held
+    /// (`HasSimulateDeath` 0x0079FD80), `OnRevive` (0x006B3690), whose `UpdateAILevel` tail is run here (the dead level was
+    /// one lower, 0x007C49B0). Its look-at (`LookAt::Enable` 0x006CAB00, ID 15120), obstacle and physics controller are the host's, from state.
+    /// Not here: `RefreshTriggerMembership` (0x006B2F70), which the host's trigger pass derives from position and health
+    /// each frame (aoe.rs `creatures_moved`).
+    fn revive(&mut self, o: u32, creature: bool, flag: bool) {
+        if !creature {
+            if flag {
+                self.remove_death_effects(o);
+            }
+            return;
+        }
+        self.world.clear_all_commands_hard(o);
+        if flag {
+            self.remove_death_effects(o);
+        }
+        if let Some(x) = self.world.get_mut(o) {
+            x.creature.decay.dead_ms = 0.0;
+        }
+        let innate: Vec<i32> = self.world.get(o).map_or(Vec::new(), |x| {
+            x.effects
+                .iter()
+                .filter(|e| {
+                    e.kind == INTERACTIVE_EFFECT_TYPE
+                        && e.duration_type == crate::effects::DURATION_INNATE
+                        && !e.invalid
+                })
+                .map(|e| e.id)
+                .collect()
+        });
+        for id in innate {
+            self.remove_effect(o, id);
+        }
+        if !self.holds_simulate_death(o) {
+            crate::party::update_ai_level(self.world, o);
+        }
+    }
+
+    /// `HasSimulateDeath` (0x0079FD80): a held effect of type 0x415 not removed.
+    fn holds_simulate_death(&self, o: u32) -> bool {
+        self.world.get(o).is_some_and(|x| {
+            x.effects
+                .iter()
+                .any(|e| e.kind == crate::effects::death::TYPE_SIMULATE_DEATH && !e.invalid)
+        })
     }
 
     /// `ClearPerceptionList` (0x006B8D20): the perception list (+0xC18) and the pending list (+0xC28) emptied.

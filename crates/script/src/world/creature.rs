@@ -354,10 +354,20 @@ impl Functions<'_> {
                     x.kind == ObjectType::Creature
                         && x.state.get(key).copied().unwrap_or(i32::from(command == 264)) != v
                 });
+            // SetCombatState (0x006AE0A0) returns at once for the value it holds, and stores the script's int raw.
+            if command == 525
+                && self
+                    .world
+                    .get(o)
+                    .is_some_and(|x| x.kind == ObjectType::Creature && x.state.get(key).copied().unwrap_or(0) == v)
+            {
+                return Ok(());
+            }
             if let Some(x) = self.world.get_mut(o).filter(|o| fits(o)) {
                 x.state.insert(key, v);
-                // Leaving combat puts the attack target back to none (0x006ABBF0, DAOLib dev/ANIMATION.md).
-                if command == 525 && v == 0 && x.kind == ObjectType::Creature {
+                // Only 1 enters combat; any other value runs the leave, which puts the attack target back to none
+                // (0x006ABBF0, DAOLib dev/ANIMATION.md).
+                if command == 525 && v != 1 && x.kind == ObjectType::Creature {
                     x.creature.attack_target = None;
                 }
                 // SetPlot on a creature (0x006AD1A0) also sets its Health's "don't regenerate"

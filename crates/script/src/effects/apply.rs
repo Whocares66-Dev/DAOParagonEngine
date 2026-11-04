@@ -4,7 +4,7 @@
 use super::death::death_animation;
 use super::{
     DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData,
-    TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put, removable,
+    TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put, removable,
 };
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
@@ -136,6 +136,8 @@ impl Functions<'_> {
             return;
         }
         if scripted && !self.raise_effect_event(EVENT_APPLY, target, &e) {
+            // The sum still counts the refused effect (no test of the invalid word after the script, 0x007A1114).
+            self.upkeep_sum(target, e.kind, Some(&e));
             return;
         }
         if e.kind == TYPE_DEATH {
@@ -175,9 +177,30 @@ impl Functions<'_> {
         }
         if let Some(o) = self.world.get_mut(target) {
             let id = e.id;
+            let kind = e.kind;
             o.effects.push(e);
             self.world.effect_poses.push((target, id, true));
+            self.upkeep_sum(target, kind, None);
         }
+    }
+
+    /// After an apply or removal of an upkeep effect (type 0x3F8) the engine sums float 0 of the holder's upkeep effects and
+    /// hands the sum to holder slot 0x80, `AbilityUpkeepCost` (0x007A1114-0x007A11C9 on apply, 0x007A09B2-0x007A0A63 on
+    /// removal; DAOLib CB readings, 2026-11-02). `refused` is an applied effect the script refused: not listed, yet counted.
+    /// An effect whose id is the changed one's is not summed twice.
+    fn upkeep_sum(&mut self, holder: u32, kind: i32, refused: Option<&EffectData>) {
+        if kind != TYPE_UPKEEP {
+            return;
+        }
+        let Some(o) = self.world.get_mut(holder) else { return };
+        let float0 = |e: &EffectData| e.floats.first().copied().unwrap_or(0.0);
+        let sum = refused.map_or(0.0, float0)
+            + o.effects
+                .iter()
+                .filter(|e| e.kind == TYPE_UPKEEP && refused.is_none_or(|r| r.id != e.id))
+                .map(float0)
+                .sum::<f32>();
+        o.creature.ability_upkeep_cost = sum;
     }
 
     /// Takes an effect off its holder by its id, its REMOVE_EFFECT run first on the holder's
@@ -218,6 +241,7 @@ impl Functions<'_> {
             o.effects.retain(|x| x.id != id);
         }
         self.world.effect_poses.push((holder, id, false));
+        self.upkeep_sum(holder, e.kind, None);
         // The death effect's remove handler (0x007A1410, table entry 7) walks the three matchers (duration type 5, type 4,
         // not invalid) with the apply 0x007A0E30 as callback: each innate visual effect applied again, its start
         // (0x007A00A0, since +0x74 is -1) making a new visual. The removal 0x007A0A90 marked the death effect invalid

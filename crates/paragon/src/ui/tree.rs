@@ -32,6 +32,8 @@ pub struct Member {
     pub gender: i32,
     /// Whether the creature is in combat (`InCombat`), and its auto level-up switch (`Stats.AutoLevelUp`).
     pub in_combat: bool,
+    /// `AbilityUpkeepCost` (creature+0x754): minus the reserve of the sustained abilities, which the bar draws.
+    pub ability_upkeep_cost: f32,
     /// `SetCanChangeEquipment(FALSE)` (creature +0x5F4, the attribute `CanChangeEquipment` that `CCCreature::InitMembers` 0x006B4DB4 files
     /// under the creature's token, which the save writer stores as SavegameCreatureCanChangeEquipment): the paperdoll and the
     /// inventory lock their slots.
@@ -1705,6 +1707,7 @@ impl Tree {
             ["CanSwitchWeaponSets"] => Some("1".into()),
             ["ActiveWeaponSet"] => Some(m.weapon_set.to_string()),
             ["InCombat"] => Some(u8::from(m.in_combat).to_string()),
+            ["AbilityUpkeepCost"] => Some(number(m.ability_upkeep_cost)),
             ["Stats", "AutoLevelUp"] => Some(u8::from(m.auto_level).to_string()),
             ["Stats", "Race"] => Some(m.race.to_string()),
             ["HeroicStats", _, "Total"] | ["HeroicPartyStats", _, "Total"] => Some("0".into()),

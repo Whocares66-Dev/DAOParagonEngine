@@ -340,6 +340,13 @@ pub enum ItemFrom<'a> {
     Slot(u32),
 }
 
+/// The cost `CanUseAbility` (0x0071CE90) compares with the current mana or stamina: `cost * (fatigue * 0.01 + 1.0)`, in
+/// doubles (0.00999999977648 at 0x00AE7FF0, 1.0 at 0x00ADE218), with no rounding and no difficulty term; the scripts' own
+/// `Ability_GetAbilityCost` rounds and divides by the difficulty's use modifier, and is the scripts'.
+fn engine_cost(cost: f32, fatigue: f32) -> f32 {
+    (f64::from(cost) * (f64::from(fatigue) * f64::from(0.01_f32) + 1.0)) as f32
+}
+
 /// `CCCreatureStats::CanUseAbility` (`kCCCreatureStats_CanUseAbility`; DAOLib dev/ABILITIES.md, "Why an ability is
 /// greyed", and `dao/Addresses.h`): the one rule the use-ability command's builder (0x00744166), the player's order and
 /// the quickbar's grey (the refresh 0x0071D1B0) ask, in the exe's order:
@@ -425,7 +432,7 @@ pub fn can_use_ability(
     let rows = world.property_rows.clone().unwrap_or_default();
     let property = |p: i32, kind: i32| crate::world::properties::get(&rows, o, p, kind);
     let mana = property(crate::combat::MANA_STAMINA, crate::combat::CURRENT);
-    let cost = row.cost * (1.0 + property(FATIGUE, crate::world::properties::MODIFIER) / 100.0);
+    let cost = engine_cost(row.cost, property(FATIGUE, crate::world::properties::MODIFIER));
     if !o.creature.modal.contains(&BLOOD_MAGIC) && cost > mana {
         let uses_mana = uses_mana(data, property(CURRENT_CLASS, crate::combat::BASE) as i32);
         return Err(no(
@@ -1824,5 +1831,17 @@ mod item_tests {
         )
         .unwrap_err();
         assert!(why.contains("not valid"), "{why}");
+    }
+}
+
+#[cfg(test)]
+mod engine_cost_tests {
+    use super::engine_cost;
+
+    /// CanUseAbility's cost (0x0071CE90): unrounded, `cost * (fatigue * 0.01 + 1.0)`.
+    #[test]
+    fn the_engines_cost_is_not_rounded() {
+        assert_eq!(engine_cost(15.0, 25.0), 18.75);
+        assert_eq!(engine_cost(15.0, 0.0), 15.0);
     }
 }

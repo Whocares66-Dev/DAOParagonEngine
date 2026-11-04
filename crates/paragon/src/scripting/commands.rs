@@ -70,7 +70,8 @@ pub(super) fn stance(
         if world.0.creature_dead(object.0) {
             continue;
         }
-        let fighting = o.state.get("combat_state").copied().unwrap_or(0) != 0;
+        // The draw is SetCombatState's enter, run for the value 1 alone (0x006AE0A0), as IsInCombat (0x006A2580) reads it.
+        let fighting = o.state.get("combat_state").copied().unwrap_or(0) == 1;
         let unsheathed = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
         let template_drawn = o.state.get("weapons_drawn").copied().unwrap_or(0) != 0;
         if !performer.stance_known {

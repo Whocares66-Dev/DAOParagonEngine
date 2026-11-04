@@ -235,7 +235,7 @@ pub(super) fn sheathing(
     let (was, fighting) = world.get(object).map_or((false, false), |o| {
         (
             o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0,
-            o.state.get("combat_state").copied().unwrap_or(0) != 0,
+            o.state.get("combat_state").copied().unwrap_or(0) == 1,
         )
     });
     let drawn = match command.ints.first().copied().unwrap_or(0) {

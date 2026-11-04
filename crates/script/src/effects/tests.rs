@@ -1773,3 +1773,70 @@ fn the_effect_counter_is_kept_across_a_save() {
     restore_effect_counter(&mut loaded, 0);
     assert_eq!(Functions::new(&mut loaded).new_effect(1014, 77).id, 1);
 }
+
+/// The revive branch of the health handler (0x006BC586): the hard clear of the commands (the static ExecuteEffect stays),
+/// the dead time back to 0, the innate type-2 effects removed, the AI level raised; a held SimulateDeath skips the
+/// OnRevive part (the AI level).
+#[test]
+fn a_revive_clears_commands_and_resets_the_dead_time() {
+    use crate::commands::CommandData;
+    let revive = |simulate: bool| {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        let o = world.get_mut(c).unwrap();
+        o.current = Some(CommandData {
+            kind: EXECUTE_EFFECT,
+            is_static: true,
+            ..CommandData::default()
+        });
+        o.commands.push_back(CommandData::default());
+        o.creature.decay.dead_ms = 5000.0;
+        o.effects = vec![
+            held(2, DURATION_INNATE, 0, c, 1),
+            held(2, DURATION_TEMPORARY, 0, c, 2),
+            held(4, DURATION_INNATE, 0, c, 3),
+        ];
+        if simulate {
+            o.effects.push(held(TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0, c, 4));
+        }
+        o.state.insert("ai_level", 7);
+        world.set_dead_for_test(c, true);
+        Functions::new(&mut world).set_property(c, 7, crate::combat::CURRENT, 1.0);
+        (world, c)
+    };
+    let (world, c) = revive(false);
+    let o = world.get(c).unwrap();
+    assert!(!world.creature_dead(c));
+    assert!(o.current.as_ref().is_some_and(|c| c.is_static) && o.commands.is_empty());
+    assert_eq!(o.creature.decay.dead_ms, 0.0);
+    let ids: Vec<_> = o.effects.iter().map(|e| e.id).collect();
+    assert_eq!(ids, [2, 3]);
+    assert_ne!(o.state["ai_level"], 7);
+    let (world, c) = revive(true);
+    assert_eq!(world.get(c).unwrap().state["ai_level"], 7);
+}
+
+/// The upkeep sum (0x007A1114, 0x007A09B2): float 0 of the held upkeep effects, handed to `AbilityUpkeepCost` after an apply
+/// or a removal of one; a refused apply still counts its own.
+#[test]
+fn the_upkeep_cost_is_the_sum_of_the_held_upkeep_effects() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let upkeep = |id: i32, cost: f32| {
+        let mut e = held(TYPE_UPKEEP, DURATION_PERMANENT, 0, c, id);
+        e.floats = vec![cost];
+        e
+    };
+    let cost = |w: &World| w.get(c).unwrap().creature.ability_upkeep_cost;
+    Functions::new(&mut world).hold_effect(c, upkeep(1, -20.0));
+    assert_eq!(cost(&world), -20.0);
+    Functions::new(&mut world).hold_effect(c, upkeep(2, -30.0));
+    assert_eq!(cost(&world), -50.0);
+    // Another type changes nothing.
+    Functions::new(&mut world).hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 3));
+    assert_eq!(cost(&world), -50.0);
+    Functions::new(&mut world).remove_effect(c, 1);
+    assert_eq!(cost(&world), -30.0);
+    Functions::new(&mut world).remove_effect(c, 2);
+    assert_eq!(cost(&world), 0.0);
+}

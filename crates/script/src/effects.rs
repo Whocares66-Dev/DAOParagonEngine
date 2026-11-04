@@ -80,6 +80,8 @@ pub const DEATH_DELAY: f64 = 2.0;
 /// ScriptCommand::EFFECT* give the same numbers).
 const TYPE_DEATH: i32 = 7;
 pub(crate) const TYPE_AOE: i32 = 5;
+/// script.ldf's `EFFECT_TYPE_UPKEEP` (0x3F8, as the effects manager tests it).
+pub(crate) const TYPE_UPKEEP: i32 = 1016;
 const TYPE_MODIFY_PROPERTY: i32 = 1012;
 const TYPE_DAMAGE: i32 = 1013;
 const TYPE_IMPACT: i32 = 1024;

@@ -1317,6 +1317,7 @@ fn refresh_tree(
             // `[[+0xC60]] == 1` (CCCombatData's state) as the floaty layer reads `IsInCombat` (floaty.rs): `combat_state` 1.
             // inferred: that the token `InCombat` (CCCreature::InitMembers 0x006B4DB4) is that state.
             in_combat: o.state.get("combat_state").copied() == Some(1),
+            ability_upkeep_cost: o.creature.ability_upkeep_cost,
             equipment_locked: o.state.get("can_change_equipment").copied() == Some(0),
             auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
             can_level_up,

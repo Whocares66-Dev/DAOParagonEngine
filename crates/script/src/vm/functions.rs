@@ -909,7 +909,8 @@ mod tests {
         world.complete(hurlock, 1);
         world.advance_step();
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(archer)]);
-        // Leaving combat clears it.
+        // Leaving combat clears it (SetCombatState returns at once for a state held, so it was in combat).
+        call(&mut world, area, 525, &[O(hurlock), I(1)]);
         call(&mut world, area, 525, &[O(hurlock), I(0)]);
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
     }
