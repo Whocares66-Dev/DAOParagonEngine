@@ -918,6 +918,17 @@ fn walk(
                 walker.facing = turned;
                 at.rotation = Quat::from_rotation_z(walker.facing);
             }
+        } else if !moving
+            && matches!(walker.motion, Motion::Idle | Motion::Moving)
+            && !held_now
+            && object.is_some_and(|o| !script.0.frozen.contains(&o.0))
+        {
+            // A facing set at once while it stands, or while its walk is done and the state not yet (an attacker's turn to its
+            // target, attack.rs), is drawn too.
+            let drawn = at.rotation.to_euler(EulerRot::ZYX).0;
+            if turn_between(drawn, walker.facing).abs() > 1e-3 {
+                at.rotation = Quat::from_rotation_z(walker.facing);
+            }
         }
         // A standing turn ends once faced, its clip done (`MovementController::Update`, 0x00A645B3..0x00A645FD).
         if walker.motion == Motion::Turning

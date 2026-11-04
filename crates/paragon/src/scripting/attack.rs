@@ -797,6 +797,12 @@ impl Attacking<'_> {
         let way = there.truncate() - here.truncate();
         if way.length_squared() > 1e-6 {
             body.walker.facing = f32::atan2(-way.x, way.y);
+            // The turn is at once, so the scripts that resolve the blow (a flank is the target's facing against the
+            // attacker, Combat_GetFlankingBonus) see the target faced, not the way it last walked; the drawn rotation
+            // follows from the walker (walk.rs).
+            if let Some(o) = self.world.0.get_mut(object) {
+                o.facing = body.walker.facing.to_degrees();
+            }
         }
         let resolved = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_script::attack_pending(f, object, target, ranged.is_some())
