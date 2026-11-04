@@ -91,18 +91,37 @@ fn stage_marks(app: &mut App) {
     use bevy::app::{First, Last, PostUpdate, PreUpdate, Update};
     use bevy::ecs::schedule::ScheduleLabel;
     static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    // The steady state: each stage's average time between marks, and the frame's, logged every 120 frames.
+    static SUMS: std::sync::Mutex<Vec<(&'static str, f64)>> = std::sync::Mutex::new(Vec::new());
+    static FRAMES: std::sync::Mutex<u32> = std::sync::Mutex::new(0);
     fn mark(app: &mut App, after: impl ScheduleLabel + Clone, name: &'static str) {
         app.add_schedule(Schedule::new(Mark(name)));
         app.add_systems(Mark(name), move || {
             let now = std::time::Instant::now();
             let mut last = LAST.lock().unwrap();
-            if let Some(before) = last.replace(now)
-                && now.duration_since(before).as_secs_f32() > 0.25
-            {
-                info!(
-                    "{name} came {:.2} s after the mark before",
-                    now.duration_since(before).as_secs_f32()
-                );
+            if let Some(before) = last.replace(now) {
+                let took = now.duration_since(before).as_secs_f32();
+                if took > 0.25 {
+                    info!("{name} came {took:.2} s after the mark before");
+                }
+                let mut sums = SUMS.lock().unwrap();
+                match sums.iter_mut().find(|(n, _)| *n == name) {
+                    Some(entry) => entry.1 += f64::from(took),
+                    None => sums.push((name, f64::from(took))),
+                }
+                if name == "after Last" {
+                    let mut frames = FRAMES.lock().unwrap();
+                    *frames += 1;
+                    if *frames >= 120 {
+                        let line: Vec<String> = sums
+                            .iter()
+                            .map(|(n, t)| format!("{n} {:.2} ms", t * 1000.0 / f64::from(*frames)))
+                            .collect();
+                        info!("stages, mean of {} frames: {}", *frames, line.join(", "));
+                        sums.clear();
+                        *frames = 0;
+                    }
+                }
             }
         });
         app.world_mut()
