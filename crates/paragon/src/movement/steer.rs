@@ -161,7 +161,6 @@ pub(crate) fn drive_leader(
     clock: Res<Time<Virtual>>,
     game: Res<crate::camera::GameCamera>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
-    grid: Option<Res<crate::movement::walk::Grid>>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
     mut walkers: Query<
         (
@@ -180,12 +179,21 @@ pub(crate) fn drive_leader(
     // Whether the game was paused when the steering last ran (`GameModeExplore::OnPausedChanged`, 0x0070B96F).
     mut was_paused: Local<bool>,
 ) {
-    if !game.is_on() || dialogue.is_playing() {
+    if !game.is_on() {
         return;
     }
-    let (Some(grid), Ok((at, mut walker, object))) = (grid, walkers.single_mut()) else {
+    let Ok((_, mut walker, object)) = walkers.single_mut() else {
         return;
     };
+    // A conversation takes the creature from the keys: the explore mode's steering does not run, and a drive left going would
+    // step on for ever (it has no path to end). INFERRED (#169): stopped as the keys let go (`StopMoving`); what the exe's
+    // conversation start does to a driven mover (its command cancels the drive command, +0xB24 stays) is not read.
+    if dialogue.is_playing() {
+        if walker.driven {
+            stop_drive(&mut walker);
+        }
+        return;
+    }
     // The explore mode updates no steering in a pause; the game going on again, `StopIfNoInput` (0x00763C90).
     let paused = clock.is_paused();
     if paused {
@@ -225,8 +233,7 @@ pub(crate) fn drive_leader(
     let turning = (look && !free_look && motion.delta.x.round() != 0.0)
         || down(NumberedInput::MoveCameraLeft)
         || down(NumberedInput::MoveCameraRight);
-    let moving =
-        way != Vec2::ZERO || walker.next < walker.path.len() || walker.speed >= 0.01 || walker.turning.is_some();
+    let moving = way != Vec2::ZERO || walker.is_walking() || walker.speed >= 0.01 || walker.turning.is_some();
     let past = turns_to_camera(camera, walker.facing.to_degrees());
     let turn = camera_latch(&mut turning_camera, turning, past, moving);
     if turn {
@@ -272,17 +279,16 @@ pub(crate) fn drive_leader(
     }
     // The gait: a length above 0.95 runs, else walks (0x007636A0); the walker's cycle and speed follow it (walk.rs).
     walker.running = runs(length);
-    let here = at.translation.truncate();
-    let ahead = here + way.normalize();
-    let (row, column) = grid.0.cell_of(ahead);
-    if !grid.0.walkable(row, column) {
-        stop_drive(&mut walker);
-        return;
+    // `ApplySteering` (0x007636A0) asks for the drive again only when the steering changed or the creature is not driven (+0xB24);
+    // else the drive goes on as it was given, and `Drive` (0x007A8C20) gives the controller `SetDesiredDirection` (0x007A23C0)
+    // and sets +0xB24 (0x007A8E77). The path of the click or the script the keys cut is dropped (`StopMovement`, 0x006A9430).
+    let direction = way.normalize();
+    if !walker.driven || walker.desired != Some(direction) {
+        walker.path.clear();
+        walker.next = 0;
+        walker.desired = Some(direction);
+        walker.driven = true;
     }
-    walker.path = vec![at.translation, ahead.extend(grid.0.height(row, column))];
-    walker.next = 1;
-    // `Drive` (0x007A8E77) sets +0xB24 as it gives the controller the direction.
-    walker.driven = true;
 }
 
 #[cfg(test)]
@@ -380,6 +386,26 @@ mod tests {
         walking.reset_steering();
         assert_eq!(walking.motion, Motion::Moving);
         assert_eq!(walking.path.len(), 2);
+    }
+
+    /// The drive has no path: it is its desired direction, dropped by the stop (state 3 steps nothing), and the controller with
+    /// it only while driven.
+    #[test]
+    fn the_drive_is_a_direction_and_the_stop_drops_it() {
+        let mut walker = crate::world::level::Walker {
+            driven: true,
+            desired: Some(Vec2::Y),
+            ..Default::default()
+        };
+        assert_eq!(walker.driving(), Some(Vec2::Y));
+        assert!(walker.is_walking());
+        stop_drive(&mut walker);
+        assert_eq!(walker.driving(), None);
+        assert!(!walker.is_walking());
+        // A direction left with no drive (the controller idle) steps nothing.
+        walker.desired = Some(Vec2::Y);
+        walker.driven = false;
+        assert_eq!(walker.driving(), None);
     }
 
     #[test]

@@ -191,6 +191,10 @@ pub struct Walker {
     /// `MovementController::Update` (0x00A644E0) steps along the desired direction where it is set, along the path where it
     /// is not (the steering's one-metre waypoint stands in for that step: movement/steer.rs).
     pub driven: bool,
+    /// The direction the drive gave the controller (`SetDesiredDirection` 0x007A23C0, +0x7C: a unit vector in the game's x and
+    /// y, from `Drive` 0x007A8C20), which `MovementController::StepPosition` (0x00A63D50) steps along while the creature is
+    /// driven and moving: the drive has no path. Dropped with the stop (state 3 steps nothing).
+    pub desired: Option<Vec2>,
 }
 
 impl Walker {
@@ -201,6 +205,17 @@ impl Walker {
         if to == crate::movement::transition::Motion::Idle {
             self.driven = false;
         }
+    }
+
+    /// The direction `MovementController::Update` (0x00A644E0) steps the creature along this frame: its desired direction while
+    /// it is driven (the branch on +0xF4 calls `StepPosition`, not `FollowPath`), else none.
+    pub fn driving(&self) -> Option<Vec2> {
+        self.desired.filter(|_| self.driven)
+    }
+
+    /// Whether it has a way to go: a path left, or a drive.
+    pub fn is_walking(&self) -> bool {
+        self.next < self.path.len() || self.driving().is_some()
     }
 
     /// `PlayerSteering::Reset` (0x00763830, from `CCParty::SetSelection` 0x00636A61 for the creature the selection leaves):
@@ -219,6 +234,7 @@ impl Walker {
     pub fn stop(&mut self, request_stop: bool) {
         self.path.clear();
         self.next = 0;
+        self.desired = None;
         if !request_stop {
             return;
         }

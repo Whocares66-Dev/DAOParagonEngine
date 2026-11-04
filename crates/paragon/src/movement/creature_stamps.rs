@@ -98,7 +98,7 @@ pub fn sync(
             continue;
         }
         // Soft while it walks or runs (state +0xB20 1 or 2, 0x006A3BDA): the walker has a path left to follow.
-        let mut soft = walker.is_some_and(|w| w.next < w.path.len());
+        let mut soft = walker.is_some_and(|w| w.is_walking());
         if soft {
             if let Some(end) = walker.and_then(|w| w.path.last()) {
                 ends.insert(id, (end.truncate(), true));

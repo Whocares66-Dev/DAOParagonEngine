@@ -659,17 +659,22 @@ fn walk(
         .filter_map(|(_, at, _, _, _, _, object, _, _)| object.map(|o| (o.0, at.translation.to_array())))
         .collect();
     for (entity, mut at, mut walker, mut player, mut transitions, performer, object, mut root, tree) in &mut walkers {
-        let mut moving = walker.next < walker.path.len();
+        // A driven controller steps along its desired direction (`MovementController::Update` 0x00A644E0: `StepPosition` where
+        // +0xF4 is set, `FollowPath` where not); the drive has no path.
+        let drive = walker.driving();
+        let mut moving = walker.next < walker.path.len() || drive.is_some();
         // A clip's turn leaves the facing past a half turn: kept in -pi to pi once it is the controller's again.
         if root.is_none() {
             walker.facing = turn_between(0.0, walker.facing);
         }
         let here = at.translation.truncate();
-        let way = walker
-            .path
-            .get(walker.next)
-            .map(|t| t.truncate() - here)
-            .unwrap_or(Vec2::ZERO);
+        let way = drive.unwrap_or_else(|| {
+            walker
+                .path
+                .get(walker.next)
+                .map(|t| t.truncate() - here)
+                .unwrap_or(Vec2::ZERO)
+        });
         // #34: its run (speed and cycle) where its move runs and it has one, else its walk.
         let run = walker.running && walker.run.is_some();
         let pace = if run { walker.run_speed } else { walker.walk_speed };
@@ -901,17 +906,25 @@ fn walk(
                 .as_deref()
                 .and_then(|g| g.probe(at.translation.to_array()))
                 .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal));
-            let heading = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
+            // `FollowPath`'s heading is the creature's facing; `StepPosition`'s the desired direction it steps along.
+            let heading = drive.unwrap_or_else(|| Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2));
             slope_factor(normal, heading.extend(0.0))
         } else {
             1.0
         };
         let (next, reaches) = if moving && walker.motion == Motion::Moving {
-            follow(here, way, walker.speed * dt * slope)
+            match drive {
+                // `StepPosition` (0x00A63D50): the position moves by `StepLength` (0x00A63100: speed x the frame's ms x 0.001)
+                // times `CornerFactor` (0x00A63450, `slope_factor`, called with the desired direction, +0x80, as its heading)
+                // along the desired direction; no waypoint is reached, and what the step meets (a wall, a creature) is the
+                // capsule controller's below.
+                Some(direction) => (step_position(here, direction, walker.speed * slope, dt), false),
+                None => follow(here, way, walker.speed * dt * slope),
+            }
         } else {
             (here, false)
         };
-        if moving && walker.motion == Motion::Moving {
+        if moving && walker.motion == Motion::Moving && drive.is_none() {
             let remaining = distance_to_end(&walker, at.translation);
             let stop = clip_of(stop_row_of(&walker));
             let travel = stop.as_ref().map_or(0.0, |(_, _, t)| t.travel);
@@ -1156,6 +1169,12 @@ fn walk(
     }
 }
 
+/// `MovementController::StepPosition` (0x00A63D50): the frame's target along the desired direction by `StepLength` (0x00A63100,
+/// the speed times the frame's seconds), times the corner factor (1: see the call).
+pub(crate) fn step_position(here: Vec2, direction: Vec2, speed: f32, dt: f32) -> Vec2 {
+    here + direction * (speed * dt)
+}
+
 /// The path follower's frame (#291; `MovementController::AdvanceAlongPath` 0x00A63F40, from `FollowPath` 0x00A64350, which
 /// `MoveUpdate` 0x007A9130 calls with the creature's position before `SetPosition` moves it there by its controller): from
 /// `here`, with `way` to the next waypoint and `step` the frame's distance, the frame's target and whether the waypoint is
@@ -1253,6 +1272,17 @@ mod physics_tests {
         assert!((slope_factor(slope, Vec3::Y) - (1.0 - 0.65 * 0.5)).abs() < 1e-5);
         assert_eq!(slope_factor(slope, Vec3::NEG_Y), 1.0);
         assert_eq!(slope_factor(slope, Vec3::X), 1.0);
+    }
+
+    /// A drive steps along its desired direction by the speed times the frame, with no waypoint to reach or stop at (a one-metre
+    /// path's step was cut at the metre and ended at a cell not walkable).
+    #[test]
+    fn a_drive_steps_along_its_direction_with_no_end() {
+        let mut at = Vec2::new(3.0, 4.0);
+        for _ in 0..1000 {
+            at = step_position(at, Vec2::X, 3.5, 0.01);
+        }
+        assert!((at - Vec2::new(38.0, 4.0)).length() < 1e-2, "{at}");
     }
 
     /// The speed eases at 8 m/s a second (`UpdateSpeed`): from rest to a 3.5 m/s run in 0.44 s, covering 0.77 m, not 3.5 m/s

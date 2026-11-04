@@ -152,6 +152,18 @@ fn follow_party(
     let motion = &mut world.0.party_state.motion;
     motion.clear();
     for (object, at, walker) in &walkers {
+        // A driven leader (the keys) moves along its desired direction: its destination the metre ahead the drive's path
+        // used to give (INFERRED, #169: the exe's follow reads the leader's own movement, not a path).
+        if let Some(direction) = walker.driving() {
+            motion.insert(
+                object.0,
+                paragon_script::Motion {
+                    destination: (at.translation + direction.extend(0.0)).to_array(),
+                    direction: direction.to_array(),
+                },
+            );
+            continue;
+        }
         if walker.path.len() < 2 || walker.next >= walker.path.len() {
             continue;
         }
