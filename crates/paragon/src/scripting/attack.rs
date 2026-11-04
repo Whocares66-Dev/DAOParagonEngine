@@ -551,6 +551,8 @@ impl Attacking<'_> {
                 shot.last = now;
                 let ground = self.ground;
                 let mut ray = |a: [f32; 3], b: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(a, b, m));
+                let world = &mut *self.world;
+                let mut roll = || world.0.random_below(100) as u32;
                 // With a miss's target id -1 the original target is not excluded from the sweep (0x007E8CF9).
                 let ignored = if shot.miss.is_some() {
                     paragon_script::OBJECT_INVALID
@@ -559,9 +561,17 @@ impl Attacking<'_> {
                 };
                 let before = Vec3::from_array(arrow.at);
                 let (stop, arrived) = match shot.flight.as_ref().filter(|_| !due) {
-                    Some(flight) => arrow.update(flight, dt, aim, shot.skip, object, ignored, &mut ray),
+                    Some(flight) => arrow.update(flight, dt, aim, shot.skip, object, ignored, &mut roll, &mut ray),
                     // At the planned impact (or with no row read) the arrow finishes its path in one step.
-                    None => arrow.finish(aim, Some(shot.skip), object, ignored, &mut ray),
+                    None => arrow.finish(
+                        aim,
+                        Some(shot.skip),
+                        shot.flight.map_or(0.0, |f| f.length),
+                        object,
+                        ignored,
+                        &mut roll,
+                        &mut ray,
+                    ),
                 };
                 shot.arrow = Some(arrow);
                 shot.arrived = arrived || due;
@@ -627,8 +637,8 @@ impl Attacking<'_> {
                         i.at = i.at.min(now);
                     }
                     let line = format!(
-                        "{now:.2} s: object {object}'s arrow is stopped at {:?} by {:?}, {:.1} m flown",
-                        stop.point, stop.object, arrow.flown
+                        "{now:.2} s: object {object}'s arrow is stopped at {:?} (sits at {:?}) by {:?}, {:.1} m flown",
+                        stop.point, stop.stuck, stop.object, arrow.flown
                     );
                     self.say(line);
                 }

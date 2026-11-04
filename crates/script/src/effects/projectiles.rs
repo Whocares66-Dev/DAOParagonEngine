@@ -97,8 +97,25 @@ pub fn fly_projectiles(world: &mut World, ray: &mut dyn FnMut([f32; 3], [f32; 3]
         let mut flying = p.flying;
         let dt = (now - p.last).max(0.0) as f32;
         let (stop, arrived) = match &p.flight {
-            Some(flight) => flying.update(flight, dt, aim, 0.0, OBJECT_INVALID, p.target, &mut *ray),
-            None => flying.finish(aim, None, OBJECT_INVALID, p.target, &mut *ray),
+            Some(flight) => flying.update(
+                flight,
+                dt,
+                aim,
+                0.0,
+                OBJECT_INVALID,
+                p.target,
+                &mut || world.random_below(100) as u32,
+                &mut *ray,
+            ),
+            None => flying.finish(
+                aim,
+                None,
+                0.0,
+                OBJECT_INVALID,
+                p.target,
+                &mut || world.random_below(100) as u32,
+                &mut *ray,
+            ),
         };
         let lost = arrived && stop.is_none() && flying.lost();
         if lost {

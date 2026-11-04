@@ -15,6 +15,11 @@ use crate::world::ObjectType;
 /// (with a table file's name for one of a group), its column and its row's id.
 pub trait Data {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32>;
+    /// The length of a prj_base row's model along its forward axis (+0x46C, `CProjectile::LoadModel` 0x007E7390); none where
+    /// the host has no models.
+    fn projectile_length(&self, _projectile: i32) -> Option<f32> {
+        None
+    }
     /// A plot by its GUID or its resref (core's plot::PlotOf over its plt_<resref>.plo); none
     /// where the host has no plots or no such plot.
     fn plot(&self, _plot: &str) -> Option<std::sync::Arc<crate::world::plots::PlotData>> {

@@ -1514,9 +1514,10 @@ pub(super) fn use_abilities(
         let ground = abilities.ground;
         let mut ray = |a: [f32; 3], b: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(a, b, m));
         let (flight, caster, target, skip) = (p.flight, p.caster, p.target, p.skip);
+        let mut roll = || abilities.world.0.random_below(100) as u32;
         let (stop, arrived) = p
             .flying
-            .update(&flight, dt, aim.to_array(), skip, caster, target, &mut ray);
+            .update(&flight, dt, aim.to_array(), skip, caster, target, &mut roll, &mut ray);
         at.translation = Vec3::from_array(p.flying.at);
         let [vx, vy, _] = p.flying.velocity;
         if drawn_as_model && vx.hypot(vy) > 1e-3 {
@@ -1530,7 +1531,7 @@ pub(super) fn use_abilities(
         if arrived || stop.is_some() {
             // It lands where it stopped, else at the target's feet (inferred: the impact's point; a stop's other object is not
             // taken as the target, +0x4C0, and the attack record's result 5 is an attack's alone).
-            let point = stop.map_or(aim - Vec3::Z * PROJECTILE_HEIGHT, |s| Vec3::from_array(s.point));
+            let point = stop.map_or(aim - Vec3::Z * PROJECTILE_HEIGHT, |s| Vec3::from_array(s.stuck));
             let health = current_of(&abilities.world.0, p.target, 7);
             paragon_script::cast_impact_with(
                 &mut abilities.world.0,

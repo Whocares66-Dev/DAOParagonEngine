@@ -172,6 +172,9 @@ pub struct Flight {
     pub mass: f32,
     /// prj_base's `StaticCollisions` (+0x38): whether the flight is swept against the level (0x007E8C10).
     pub static_collisions: bool,
+    /// The row's model's length (+0x46C, `LoadModel` 0x007E7390): a stopped projectile sits that far, in part, into what it
+    /// hit ([`crate::combat::attack::stuck_depth`]). 0 where the host has not read the model.
+    pub length: f32,
 }
 
 impl Flight {
@@ -200,6 +203,7 @@ impl Flight {
             simulation,
             mass,
             static_collisions,
+            length: data.projectile_length(projectile).unwrap_or(0.0),
         })
     }
 

@@ -67,7 +67,10 @@ pub enum Struck {
 /// sound row when it plays one ([`Struck::Wall`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArrowStop {
+    /// Where the ray met the shape: the surface sound's place (0x007E8CCE).
     pub point: [f32; 3],
+    /// Where the projectile sits: the contact moved along its forward axis by part of its model's length ([`stuck_depth`]).
+    pub stuck: [f32; 3],
     pub object: Option<u32>,
     pub surface: Option<i32>,
 }
@@ -118,6 +121,9 @@ pub struct Flying {
     pub flown: f32,
     /// `FireProjectile`'s `bWideAngle` (+0x4B9): a ballistic launch takes the high arc. The constructor clears it (0x007E8550).
     pub wide_angle: bool,
+    /// The model's forward axis (its orientation's Y): the velocity's direction at the launch and after each update that does
+    /// not end the flight (0x007E9170 turns the model along it), zero until launched.
+    heading: [f32; 3],
     launched: bool,
     /// A ballistic launch whose arc cannot reach the aim: marked for removal at the launch (0x007E6850), never flown.
     unreachable: bool,
@@ -145,6 +151,16 @@ pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option
 
 type Ray<'a> = &'a mut dyn FnMut([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>;
 
+/// The game's `rand() % 100`, which a stop draws once (0x007E6A80).
+pub type Roll<'a> = &'a mut dyn FnMut() -> u32;
+
+/// How far into what it hit a stopped projectile sits, along its forward axis (`CProjectile::ComputeStuckPosition`,
+/// 0x007E6A80): `length` (+0x46C, the model's length, `LoadModel` 0x007E7390) x (0.75 - 0.25 x `roll` / 100), `roll` being
+/// `rand() % 100`: half to three quarters of the model, a little different each time.
+pub fn stuck_depth(length: f32, roll: u32) -> f32 {
+    length - (length * 0.25 + length * (roll % 100) as f32 / 100.0 * 0.25)
+}
+
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|i| (b[i] - a[i]).powi(2)).sum::<f32>().sqrt()
 }
@@ -157,6 +173,7 @@ impl Flying {
             velocity: [0.0; 3],
             flown: 0.0,
             wide_angle: false,
+            heading: [0.0; 3],
             launched: false,
             unreachable: false,
         }
@@ -192,6 +209,7 @@ impl Flying {
         skip: f32,
         shooter: u32,
         target: u32,
+        roll: Roll<'_>,
         ray: Ray<'_>,
     ) -> (Option<ArrowStop>, bool) {
         let toward = |from: [f32; 3]| {
@@ -215,6 +233,7 @@ impl Flying {
             } else {
                 self.velocity = toward(self.at).map(|v| v * flight.initial);
             }
+            self.heading = self.velocity.map(|v| v / self.speed().max(1e-6));
             return (None, false);
         }
         if dt <= 0.0 {
@@ -237,9 +256,12 @@ impl Flying {
         let sweep = flight
             .static_collisions
             .then_some(if flight.simulation { 0.0 } else { skip });
-        let (stop, moved) = self.travel(to, sweep, shooter, target, ray);
+        let (stop, moved) = self.travel(to, sweep, flight.length, shooter, target, roll, ray);
         let arrived =
             moved < SHORTEST_STEP || (!flight.simulation && distance(self.at, aim) < ARRIVED_WITHIN) || self.lost();
+        if stop.is_none() && !arrived {
+            self.heading = self.velocity.map(|v| v / self.speed().max(1e-6));
+        }
         (stop, arrived)
     }
 
@@ -249,24 +271,29 @@ impl Flying {
         &mut self,
         aim: [f32; 3],
         sweep: Option<f32>,
+        length: f32,
         shooter: u32,
         target: u32,
+        roll: Roll<'_>,
         ray: Ray<'_>,
     ) -> (Option<ArrowStop>, bool) {
         self.launched = true;
-        let (stop, _) = self.travel(aim, sweep, shooter, target, ray);
+        let (stop, _) = self.travel(aim, sweep, length, shooter, target, roll, ray);
         (stop, true)
     }
 
     /// The position moved to `to`, the step's old to new position swept once the distance flown before it has reached the
-    /// skip (0x007E8C10, the ray under [`ARROW_MASK`]); a stop that counts ([`arrow_stopped_by`]) leaves it at the hit point.
-    /// Answers the stop and the length moved.
+    /// skip (0x007E8C10, the ray under [`ARROW_MASK`]); a stop that counts ([`arrow_stopped_by`]) leaves it at the hit point
+    /// moved forward by [`stuck_depth`] of the model's `length` (0x007E9474). Answers the stop and the length moved.
+    #[allow(clippy::too_many_arguments)]
     fn travel(
         &mut self,
         to: [f32; 3],
         sweep: Option<f32>,
+        length: f32,
         shooter: u32,
         target: u32,
+        roll: Roll<'_>,
         ray: Ray<'_>,
     ) -> (Option<ArrowStop>, f32) {
         let moved = distance(self.at, to);
@@ -275,12 +302,28 @@ impl Flying {
             .and_then(|_| ray(self.at, to, ARROW_MASK))
             .filter(|(_, struck)| arrow_stopped_by(*struck, shooter, target));
         if let Some((point, struck)) = swept {
-            self.at = point;
+            let forward = if self.heading == [0.0; 3] {
+                let d: [f32; 3] = std::array::from_fn(|i| to[i] - self.at[i]);
+                d.map(|v| v / moved)
+            } else {
+                self.heading
+            };
+            let depth = stuck_depth(length, roll());
+            let stuck = std::array::from_fn(|i| point[i] + forward[i] * depth);
+            self.at = stuck;
             let (object, surface) = match struck {
                 Struck::Wall { surface } => (None, surface),
                 Struck::Object(id) => (Some(id), None),
             };
-            return (Some(ArrowStop { point, object, surface }), moved);
+            return (
+                Some(ArrowStop {
+                    point,
+                    stuck,
+                    object,
+                    surface,
+                }),
+                moved,
+            );
         }
         self.at = to;
         self.flown += moved;
@@ -1112,13 +1155,14 @@ mod tests {
         simulation: false,
         mass: 0.0,
         static_collisions: true,
+        length: 0.0,
     };
 
     /// A projectile launched by its first update (nothing moves on it) at `aim`.
     fn launched(at: [f32; 3], flight: &Flight, aim: [f32; 3]) -> Flying {
         let mut flying = Flying::new(at);
         assert_eq!(
-            flying.update(flight, 0.1, aim, 0.0, 1, 2, &mut |_, _, _| panic!("swept")),
+            flying.update(flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept")),
             (None, false)
         );
         assert_eq!(flying.at, at);
@@ -1137,6 +1181,7 @@ mod tests {
             arrow_sweep_skip(0.4),
             1,
             2,
+            &mut || 0,
             &mut |_, _, mask| {
                 assert_eq!(mask, 0x1024);
                 Some(([3.0, 0.0, 0.0], Struck::Wall { surface: Some(5) }))
@@ -1161,24 +1206,45 @@ mod tests {
         for id in [1, 2] {
             let mut arrow = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
             arrow.flown = 5.0;
-            let (stop, _) = arrow.update(&ARROW, 1.0 / 60.0, [10.0, 0.0, 0.0], 1.6, 1, 2, &mut |_, _, _| {
-                Some(([5.0; 3], Struck::Object(id)))
-            });
+            let (stop, _) = arrow.update(
+                &ARROW,
+                1.0 / 60.0,
+                [10.0, 0.0, 0.0],
+                1.6,
+                1,
+                2,
+                &mut || 0,
+                &mut |_, _, _| Some(([5.0; 3], Struck::Object(id))),
+            );
             assert_eq!(stop, None);
             assert!((arrow.flown - 6.0).abs() < 1e-4);
         }
         // Another object blocks and is the one struck.
         let mut arrow = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
         arrow.flown = 5.0;
-        let (stop, _) = arrow.update(&ARROW, 1.0 / 60.0, [10.0, 0.0, 0.0], 1.6, 1, 2, &mut |_, _, _| {
-            Some(([0.5; 3], Struck::Object(9)))
-        });
+        let (stop, _) = arrow.update(
+            &ARROW,
+            1.0 / 60.0,
+            [10.0, 0.0, 0.0],
+            1.6,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| Some(([0.5; 3], Struck::Object(9))),
+        );
         assert_eq!((stop.unwrap().object, stop.unwrap().surface), (Some(9), None));
         // Under the skip nothing is swept at all (the ray is never asked), and the distance flown grows.
         let mut arrow = launched([0.0; 3], &ARROW, [1.0, 0.0, 0.0]);
-        let (stop, arrived) = arrow.update(&ARROW, 5.0 / 60.0, [1.0, 0.0, 0.0], 1.6, 1, 2, &mut |_, _, _| {
-            panic!("swept")
-        });
+        let (stop, arrived) = arrow.update(
+            &ARROW,
+            5.0 / 60.0,
+            [1.0, 0.0, 0.0],
+            1.6,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| panic!("swept"),
+        );
         assert_eq!((stop, arrived, arrow.flown), (None, true, 1.0));
         // A row without StaticCollisions is never swept.
         let spell = Flight {
@@ -1187,9 +1253,16 @@ mod tests {
         };
         let mut bolt = launched([0.0; 3], &spell, [10.0, 0.0, 0.0]);
         bolt.flown = 5.0;
-        let (stop, _) = bolt.update(&spell, 1.0 / 60.0, [10.0, 0.0, 0.0], 1.6, 1, 2, &mut |_, _, _| {
-            panic!("swept")
-        });
+        let (stop, _) = bolt.update(
+            &spell,
+            1.0 / 60.0,
+            [10.0, 0.0, 0.0],
+            1.6,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| panic!("swept"),
+        );
         assert_eq!(stop, None);
     }
 
@@ -1212,7 +1285,7 @@ mod tests {
         let mut stops = 0;
         let mut done = false;
         for _ in 0..40 {
-            let (stop, arrived) = arrow.update(&ARROW, 1.0, dest, 1.6, 1, 2, &mut |_, _, _| None);
+            let (stop, arrived) = arrow.update(&ARROW, 1.0, dest, 1.6, 1, 2, &mut || 0, &mut |_, _, _| None);
             stops += usize::from(stop.is_some());
             if arrived {
                 done = true;
@@ -1223,7 +1296,7 @@ mod tests {
         // A wall behind the target stops it; the swing is not made BLOCKED by it (the host leaves a miss alone: result 3 stays).
         let mut arrow = launched(p, &ARROW, dest);
         arrow.flown = 5.0;
-        let (stop, _) = arrow.update(&ARROW, 1.0, dest, 1.6, 1, 2, &mut |_, _, _| {
+        let (stop, _) = arrow.update(&ARROW, 1.0, dest, 1.6, 1, 2, &mut || 0, &mut |_, _, _| {
             Some(([20.0, 0.0, 1.0], Struck::Wall { surface: Some(5) }))
         });
         assert!(stop.is_some());
@@ -1237,11 +1310,13 @@ mod tests {
     fn a_straight_flight_homes_on_its_moving_aim_and_arrives_within_a_centimetre() {
         let mut bolt = launched([0.0; 3], &ARROW, [10.0, 0.0, 0.0]);
         // The aim moves each update: the velocity turns to it, its length the row's.
-        bolt.update(&ARROW, 0.01, [0.0, 10.0, 0.0], 0.0, 1, 2, &mut |_, _, _| None);
+        bolt.update(&ARROW, 0.01, [0.0, 10.0, 0.0], 0.0, 1, 2, &mut || 0, &mut |_, _, _| {
+            None
+        });
         assert!(bolt.at[0].abs() < 1e-6 && (bolt.at[1] - 0.6).abs() < 1e-5);
         assert!((bolt.speed() - 60.0).abs() < 1e-3);
         // Within a step of the aim it is put there and has arrived.
-        let (_, arrived) = bolt.update(&ARROW, 1.0, [0.0, 10.0, 0.0], 0.0, 1, 2, &mut |_, _, _| None);
+        let (_, arrived) = bolt.update(&ARROW, 1.0, [0.0, 10.0, 0.0], 0.0, 1, 2, &mut || 0, &mut |_, _, _| None);
         assert!(arrived && bolt.at == [0.0, 10.0, 0.0]);
     }
 
@@ -1252,6 +1327,33 @@ mod tests {
             mass: 2.0,
             ..ARROW
         }
+    }
+
+    #[test]
+    fn a_stopped_arrow_sits_part_of_its_length_into_what_it_hit() {
+        // 0.5 to 0.75 of the model's length (0x007E6A80): the arrow's 0.9126 m.
+        assert!((stuck_depth(0.9126, 0) - 0.6845).abs() < 1e-3);
+        assert!((stuck_depth(0.9126, 99) - 0.4584).abs() < 1e-3);
+        let flight = Flight {
+            length: 0.9126,
+            ..ARROW
+        };
+        let mut arrow = launched([0.0; 3], &flight, [10.0, 0.0, 0.0]);
+        arrow.flown = 2.0;
+        let (stop, _) = arrow.update(
+            &flight,
+            5.0 / 60.0,
+            [10.0, 0.0, 0.0],
+            1.6,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| Some(([3.0, 0.0, 0.0], Struck::Wall { surface: None })),
+        );
+        let stop = stop.unwrap();
+        assert_eq!(stop.point, [3.0, 0.0, 0.0]);
+        assert!((stop.stuck[0] - 3.6845).abs() < 1e-3 && stop.stuck[1] == 0.0);
+        assert_eq!(arrow.at, stop.stuck);
     }
 
     #[test]
@@ -1283,13 +1385,13 @@ mod tests {
                 ..Flying::new([0.0; 3])
             };
             assert_eq!(
-                shot.update(&trap(), 0.0, aim, 0.0, 1, 2, &mut |_, _, _| None),
+                shot.update(&trap(), 0.0, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| None),
                 (None, false)
             );
             assert!((shot.speed() - 30.0).abs() < 1e-3);
             let (mut peak, mut ended) = (0.0f32, false);
             for _ in 0..4000 {
-                let (stop, arrived) = shot.update(&trap(), 0.002, aim, 0.0, 1, 2, &mut |_, _, _| None);
+                let (stop, arrived) = shot.update(&trap(), 0.002, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| None);
                 assert_eq!(stop, None);
                 peak = peak.max(shot.at[2]);
                 if arrived {
@@ -1311,21 +1413,23 @@ mod tests {
         let v0 = shot.velocity;
         // The velocity gains Mass x (0, 0, -9.81) x dt each update, and nothing re-aims it.
         for _ in 0..5 {
-            shot.update(&trap(), 0.1, aim, 1.6, 1, 2, &mut |_, _, _| None);
+            shot.update(&trap(), 0.1, aim, 1.6, 1, 2, &mut || 0, &mut |_, _, _| None);
         }
         assert!((shot.velocity[2] - (v0[2] - 9.81)).abs() < 1e-3);
         assert_eq!(shot.velocity[0], v0[0]);
         // The sweep never skips: the first step is swept.
         let mut shot = launched([0.0; 3], &trap(), aim);
         let mut asked = 0;
-        let (stop, _) = shot.update(&trap(), 0.1, aim, 1.6, 1, 2, &mut |_, _, _| {
+        let (stop, _) = shot.update(&trap(), 0.1, aim, 1.6, 1, 2, &mut || 0, &mut |_, _, _| {
             asked += 1;
             Some(([2.0, 0.0, -0.1], Struck::Wall { surface: None }))
         });
         assert!(stop.is_some() && asked == 1);
         // Out of range it is removed at the launch and never flies.
         let mut far = Flying::new([0.0; 3]);
-        let (_, arrived) = far.update(&trap(), 0.1, [80.0, 0.0, 0.0], 0.0, 1, 2, &mut |_, _, _| None);
+        let (_, arrived) = far.update(&trap(), 0.1, [80.0, 0.0, 0.0], 0.0, 1, 2, &mut || 0, &mut |_, _, _| {
+            None
+        });
         assert!(arrived && far.lost() && far.velocity == [0.0; 3]);
     }
 

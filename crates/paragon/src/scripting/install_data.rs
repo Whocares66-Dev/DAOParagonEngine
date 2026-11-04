@@ -279,6 +279,39 @@ impl paragon_script::Data for InstallData<'_> {
         self.cell(table, column, row, file)?.number().map(|n| n as f32)
     }
 
+    /// `CProjectile::LoadModel` (0x007E7390) keeps the model's bounding box's length (+0x46C) and width (+0x470). The
+    /// length is taken as the mesh nodes' vertices' extent along the model's Y, the axis a projectile flies along.
+    /// INFERRED (#169): the corner order of the box (`Object::GetWorldBoundingBoxCorners`, 0x00543010) was not traced; the
+    /// arrow's measured stop depth fits Y (0.91 m) and not X or Z (0.04 m); node transforms are not applied.
+    fn projectile_length(&self, projectile: i32) -> Option<f32> {
+        let name = self
+            .cell(1006, "ModelName", projectile, "")?
+            .text()?
+            .trim()
+            .to_ascii_lowercase();
+        let model = daolib_sys::Model::parse(&self.install.read(&format!("{name}.mmh")).ok()?).ok()?;
+        let mut file = model.mesh_file().trim().to_ascii_lowercase();
+        if !file.ends_with(".msh") {
+            file.push_str(".msh");
+        }
+        let mesh = daolib_sys::Mesh::parse(&self.install.read(&file).ok()?).ok()?;
+        let ys: Vec<f32> = model
+            .nodes()
+            .iter()
+            .filter_map(|n| n.mesh.as_ref())
+            .filter_map(|m| {
+                let chunk = (0..mesh.chunk_count()).find(|&c| mesh.chunk_name(c).eq_ignore_ascii_case(&m.chunk))?;
+                mesh.floats(chunk, daolib_sys::Usage::Position, 0)
+            })
+            .flatten()
+            .map(|p| p[1])
+            .collect();
+        let (low, high) = ys
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(*y), hi.max(*y)));
+        (low <= high).then_some(high - low)
+    }
+
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
         self.cell(table, column, row, file)?.text().map(str::to_owned)
     }
