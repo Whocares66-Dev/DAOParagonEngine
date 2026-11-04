@@ -2995,8 +2995,12 @@ fn drive(
         // The movie's picture is kept while it is unchanged: Ruffle walks and draws the whole stage at each call, and nine
         // movies of the HUD did that every frame (5 ms of a 13 ms update). A movie with a picture of the engine's own
         // (the paperdoll's figure, drawn by the world) changes without the movie knowing.
+        //
+        // Over the frame (the vanilla path's layers, paragon-gui layers.rs) a movie has no picture of its own: its recorded
+        // commands are laid over the scene again each frame, so a movie not drawn is missing from that frame (the
+        // conversation's bars and text alternated with the bare scene). Only a movie in a texture of its own keeps its picture.
         let outside = PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name);
-        if !movie.drawn || outside || gui.needs_render() {
+        if !movie.drawn || outside || shared.0.layers.is_on() || gui.needs_render() {
             gui.render();
             movie.drawn = true;
         }
