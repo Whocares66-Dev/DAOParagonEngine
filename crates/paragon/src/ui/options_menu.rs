@@ -50,6 +50,7 @@ pub fn apply(
     mut world: ResMut<crate::scripting::ScriptWorld>,
     mut volumes: ResMut<Volumes>,
     mut gamma: ResMut<crate::render::display_gamma::GammaOption>,
+    definitions: Res<crate::world::level::MaterialDefinitions>,
 ) {
     let mut t = tree.0.lock().unwrap();
     if !t.options.loaded() {
@@ -75,6 +76,16 @@ pub fn apply(
     ));
     if *gamma != want {
         *gamma = want;
+    }
+    // The graphics detail, chosen again where it changed: `CClientOptions::ApplyChangedOptions` (0x005E1370, GOG; the
+    // option compared with the saved one, then `SetGraphicsDetailLevel` 0x00458EB0 -> `MaterialManager::RebindMaterials`
+    // 0x004F7BF0, which selects every material's technique again by the level). Paragon chooses at each `pass`, so a
+    // material made from now on has the new level's; the meshes already made keep their own until the area is loaded
+    // again (the exe's `MaterialObjectManager::ReloadAll` 0x004F6F60 swaps them in place: not ported, #386).
+    let detail = crate::render::shadow::detail_of(&t.options);
+    if definitions.0.detail() != detail {
+        definitions.0.set_detail(detail);
+        info!("graphics detail {detail}: techniques chosen again");
     }
 }
 

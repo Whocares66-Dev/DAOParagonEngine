@@ -316,6 +316,7 @@ extern "C"
     // Sets the graphics detail level (VideoOptions.GraphicsDetailLevel, 0 to 3; 3 until set) the blocks of a
     // semantic's logic are taken by (core's SelectTechnique, dev/MATERIALS.md).
     void dl_materials_set_detail(dl_materials *materials, int detail);
+    int dl_materials_detail(const dl_materials *materials);
     // Whether the install's materials.erf has the definition ("Static.mat") and it parses. A pass and a draw group of a
     // definition it has not are those of Default_Missing.mat, as the engine draws a missing material.
     int dl_materials_has_definition(const dl_materials *materials, const char *definition);

@@ -258,7 +258,7 @@ pub struct DaoStaticParams {
     pub misc: Vec4,
     pub light_position_reach: [Vec4; 4],
     pub light_color: [Vec4; 4],
-    /// x: the game's shader, as [`StaticVariant`]; y: mml_fReliefAspect (Static1_Relief).
+    /// x: the game's shader, as [`StaticVariant`]; y: mml_fReliefAspect (Static1_Relief); z: [`StaticModel`].
     pub variant: Vec4,
     /// A prop's room probe: the red, green and blue irradiance matrices' rows (g_mLightParams).
     pub irradiance: [Vec4; 12],
@@ -296,6 +296,77 @@ pub enum StaticVariant {
     /// Static3.psh: the far level meshes' vertex-lit shader (static.mat's LOD3): lightmap, the
     /// lamps and sun worked out at the vertices, no normal map or highlight.
     Static3 = 8,
+    /// Static3_Alpha.psh: Static3 with the diffuse texture's alpha times the opacity as its alpha (static.mat's LOD3Punch).
+    Static3Alpha = 9,
+}
+
+/// The pixel shader whose family draws a given one: an SM2_ shader whose listing does the same arithmetic as its
+/// shader model 3 twin (the constants and the instruction kinds compared, 2026-11-03; SM2 spells a `lrp`, an `abs` or a
+/// `mov` where SM3 has another form) is drawn by the twin's family. INFERRED (#169) for the water pair's specular
+/// guard, where SM3 has one `cmp` more than SM2, and for the vertex shaders' sameness, which is not compared.
+pub fn family_shader(pixel_shader: &str) -> &str {
+    const TWINS: &[&str] = &[
+        "black.psh",
+        "vista3.psh",
+        "sky.psh",
+        "clouds.psh",
+        "water0.psh",
+        "water0nospec.psh",
+        "waterflowing0.psh",
+        "lava0.psh",
+        "vfxchunky0.psh",
+        "reticle.psh",
+        "reticletint.psh",
+        "vfx0_addv.psh",
+        "vfx0_addv_alt.psh",
+        "vfx0_alt.psh",
+        "vfx0_atm.psh",
+        "vfx0_dba.psh",
+        "vfx0_volumetexture.psh",
+        "vfx0_vt_addv.psh",
+    ];
+    match pixel_shader.strip_prefix("sm2_") {
+        Some(rest) if TWINS.contains(&rest) => rest,
+        _ => pixel_shader,
+    }
+}
+
+/// Which of the game's lighting models a static shader is, `DaoStaticParams::variant`'s z: the shader model and detail
+/// level it belongs to (Static.mat's Default semantic picks Static1.psh at detail 2 and 3, Static1_Fast.psh at 1 and
+/// SM2_Static3.psh at 0, through `SelectTechnique` 0x005073C0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StaticModel {
+    /// The shader model 3 listings at detail 2 and 3.
+    Full = 0,
+    /// Static1_Fast.psh (detail 1): Static1.psh with the points' and the dynamic light's highlights left out and the
+    /// shadow's maps read once.
+    Fast = 1,
+    /// The SM2_ shaders (detail 0): half-lambert diffuse from the first lamp and the sun, no normal map, no shadow.
+    Sm2 = 2,
+}
+
+/// A static pixel shader of the game's: its [`StaticVariant`] and [`StaticModel`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StaticShader {
+    pub variant: StaticVariant,
+    pub model: StaticModel,
+}
+
+impl StaticShader {
+    /// The shader a pixel shader of the game's is, by its name in lower case.
+    pub fn of(pixel_shader: &str) -> Option<Self> {
+        let (name, model) = match pixel_shader.strip_prefix("sm2_") {
+            Some(rest) => (rest, StaticModel::Sm2),
+            None if pixel_shader == "static1_fast.psh" => ("static1.psh", StaticModel::Fast),
+            None => (pixel_shader, StaticModel::Full),
+        };
+        let variant = match name {
+            "static3_alpha.psh" => StaticVariant::Static3Alpha,
+            // SM2_Static1_Relief.psh's listing is SM2_Static1.psh's to the instruction (the walk is SM3's alone).
+            other => StaticVariant::of(other)?,
+        };
+        Some(Self { variant, model })
+    }
 }
 
 impl StaticVariant {
@@ -430,6 +501,31 @@ pub struct DaoTerrainParams {
     pub fog: Vec4,
     /// mml_vSpecularColor: the eight layers' specular colour, w the power (0 to 1, 255 w + 1).
     pub specular: [Vec4; 8],
+    /// x: which of the game's shaders, [`TerrainModel`].
+    pub model: Vec4,
+}
+
+/// Which of the game's terrain pixel shaders a [`DaoTerrain`] is, `DaoTerrainParams::model`'s x.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerrainModel {
+    /// Terrain1.psh with Terrain2.vsh (detail 2 and 3).
+    Terrain1 = 0,
+    /// Terrain3.psh with Terrain3.vsh (LowLod, and HighLod at detail 1).
+    Terrain3 = 1,
+    /// SM2_Terrain3.psh with SM2_Terrain3.vsh (every semantic at detail 0).
+    Sm2Terrain3 = 2,
+}
+
+impl TerrainModel {
+    /// The model drawing with a pixel shader of the game's, by its name in lower case.
+    pub fn of(pixel_shader: &str) -> Option<Self> {
+        match pixel_shader {
+            "terrain1.psh" => Some(Self::Terrain1),
+            "terrain3.psh" => Some(Self::Terrain3),
+            "sm2_terrain3.psh" => Some(Self::Sm2Terrain3),
+            _ => None,
+        }
+    }
 }
 
 /// Terrain.mat's "HighLod" semantic, Terrain1.vsh and Terrain1.psh: a terrain tile's ground,
@@ -1300,7 +1396,7 @@ pub struct DaoVfxParams {
     pub contact_sheet: Vec4,
     /// mml_vFogParams[0]: rgb, and w the intensity squared (0 where the level has no fog).
     pub fog_colour: Vec4,
-    /// x one less the fog's cap (mml_vFogParams[1].x); y the family: 0 vfx0.psh, 1 vfx0_addv.psh;
+    /// x one less the fog's cap (mml_vFogParams[1].x); y the family: 0 vfx0.psh, 1 vfx0_addv.psh, 2 SM2_VFX0.psh (no fog);
     /// z 1 for a volume texture's (vfx0_volumetexture.psh, vfx0_vt_addv.psh); w 1 where alpha is
     /// tested above 0 (the VolTex families' states).
     pub misc: Vec4,

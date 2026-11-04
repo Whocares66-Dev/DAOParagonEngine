@@ -12,6 +12,7 @@
 #endif
 #include <windows.h>
 #include <shlobj.h>
+#include <atomic>
 
 #include "dao/core/Anb.h"
 #include "dao/core/Area.h"
@@ -376,7 +377,7 @@ struct dl_materials
 {
     core::erf::Archive archive;
     // VideoOptions.GraphicsDetailLevel, 0 to 3: the level SelectTechnique takes its blocks by.
-    int detail = 3;
+    std::atomic<int> detail{3};
     // The draw-order program the camera draws through (dadefaultsub, subqueuefiles.erf; core's SubmissionProgram.h),
     // the fallback where the file is missing or bad.
     core::sub::Program program;
@@ -2082,6 +2083,11 @@ extern "C"
     void dl_materials_set_detail(dl_materials *materials, int detail)
     {
         materials->detail = std::clamp(detail, 0, 3);
+    }
+
+    int dl_materials_detail(const dl_materials *materials)
+    {
+        return materials->detail;
     }
 
     dl_pass *dl_materials_pass(const dl_materials *materials, const char *definition, const char *semantic)

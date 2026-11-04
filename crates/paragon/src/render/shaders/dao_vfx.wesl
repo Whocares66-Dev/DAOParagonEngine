@@ -92,7 +92,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let c = tex * in.colour;
     var out: vec4<f32>;
-    if (material.misc.y > 0.5) {
+    if (material.misc.y > 1.5) {
+        // SM2_VFX0.psh (graphics detail 0): the colour times the multiplier, alpha too, and no fog.
+        out = c * material.user_colour;
+    } else if (material.misc.y > 0.5) {
         // vfx0_addv.psh: the colour times the multiplier, its alpha no more than its brightest
         // channel (min(a, max(r, g, b))); drawn SRCALPHA, ONE.
         let a = c * material.user_colour;

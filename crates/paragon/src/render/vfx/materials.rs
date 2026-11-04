@@ -76,7 +76,10 @@ impl EffectLibrary {
         tint: Option<Vec4>,
     ) -> Option<VfxMaterial> {
         let object = object.to_ascii_lowercase();
-        let key = format!("{object}/{flipbook_columns}x{flipbook_rows}/{tint:?}");
+        let key = format!(
+            "{object}/{flipbook_columns}x{flipbook_rows}/{tint:?}/{}",
+            definitions.detail()
+        );
         if let Some(found) = self.materials.get(&key) {
             return found.clone();
         }
@@ -89,7 +92,7 @@ impl EffectLibrary {
             let pass = definitions
                 .pass(&mao.material(), &semantic)
                 .map_err(|e| format!("{object}.mao's pass: {e}"))?;
-            let pixel = pass.pixel_shader.to_ascii_lowercase();
+            let pixel = crate::render::material::family_shader(&pass.pixel_shader.to_ascii_lowercase()).to_owned();
             let vertex = pass.vertex_shader.to_ascii_lowercase();
             let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters());
             let parameter = |name: &str| values.get(&name.to_ascii_lowercase()).cloned();
@@ -135,7 +138,7 @@ impl EffectLibrary {
             // The pixel shader's family: vfx0.psh (Blend, Blend_Atm, the _DBA's colour) or
             // vfx0_addv.psh; the alternate decals' drawn with their first decal alone.
             let (addv, volume) = match pixel.as_str() {
-                "vfx0.psh" | "vfx0_atm.psh" | "vfx0_dba.psh" | "vfx0_alt.psh" => (false, false),
+                "vfx0.psh" | "vfx0_atm.psh" | "vfx0_dba.psh" | "vfx0_alt.psh" | "sm2_vfx0.psh" => (false, false),
                 "vfx0_addv.psh" | "vfx0_addv_alt.psh" => (true, false),
                 "vfx0_volumetexture.psh" => (false, true),
                 "vfx0_vt_addv.psh" => (true, true),
@@ -171,7 +174,13 @@ impl EffectLibrary {
                 contact_sheet: Vec4::new(columns, rows, columns * rows, if sheet { 1.0 } else { 0.0 }),
                 misc: Vec4::new(
                     0.0,
-                    if addv { 1.0 } else { 0.0 },
+                    if addv {
+                        1.0
+                    } else if pixel == "sm2_vfx0.psh" {
+                        2.0
+                    } else {
+                        0.0
+                    },
                     if volume { 1.0 } else { 0.0 },
                     // Alpha tested above 0 (the VolTex families' states).
                     if state.alpha_test.is_some() { 1.0 } else { 0.0 },
@@ -313,7 +322,7 @@ impl EffectLibrary {
         tint: Option<Vec4>,
     ) -> Option<Handle<DaoVfxMesh>> {
         let object = object.to_ascii_lowercase();
-        let key = format!("{object}/{tint:?}");
+        let key = format!("{object}/{tint:?}/{}", definitions.detail());
         if let Some(found) = self.mesh_materials.get(&key) {
             return found.clone();
         }
@@ -326,7 +335,7 @@ impl EffectLibrary {
             let pass = definitions
                 .pass(&mao.material(), &semantic)
                 .map_err(|e| format!("{object}.mao's pass: {e}"))?;
-            let pixel = pass.pixel_shader.to_ascii_lowercase();
+            let pixel = crate::render::material::family_shader(&pass.pixel_shader.to_ascii_lowercase()).to_owned();
             let values = crate::render::material::parameter_values(&pass.parameters, &mao.parameters());
             let parameter = |name: &str| values.get(&name.to_ascii_lowercase()).cloned();
             let number = |name: &str, default: f32| {

@@ -134,9 +134,14 @@ fn tap_lit(layer: i32, uv: vec2<f32>, depth: f32) -> f32 {
 
 // The near map (smpShadowPartition1, c12 to c15): 1 where the place's own tap is lit, else the
 // mean of the cover (blurred at detail 2 and 3) at the place and its four taps.
-fn near_shadow(layer: i32, at: MapPlace) -> f32 {
+// Static1_Fast.psh (`single`, graphics detail 1) reads the place alone: the cover there, saturated, where the full shader
+// means five.
+fn near_shadow(layer: i32, at: MapPlace, single: bool) -> f32 {
     if (depth_at(layer, at.uv) - at.depth >= 0.0) {
         return 1.0;
+    }
+    if (single) {
+        return saturate(cover_at(layer, at.uv));
     }
     let sum = cover_at(layer, at.uv) + cover_at(layer, at.uv + TAP_0) + cover_at(layer, at.uv + TAP_1)
         + cover_at(layer, at.uv + TAP_2) + cover_at(layer, at.uv + TAP_3);
@@ -145,7 +150,11 @@ fn near_shadow(layer: i32, at: MapPlace) -> f32 {
 
 // The far map (smpShadowPartition2, c16 to c19): the mean of four depth tests, the place and three
 // taps.
-fn far_shadow(layer: i32, at: MapPlace) -> f32 {
+// Static1_Fast.psh (`single`) tests the place alone (its `dp4` of one test by 0.25 is the test itself).
+fn far_shadow(layer: i32, at: MapPlace, single: bool) -> f32 {
+    if (single) {
+        return tap_lit(layer, at.uv, at.depth);
+    }
     return 0.25 * (tap_lit(layer, at.uv, at.depth) + tap_lit(layer, at.uv + TAP_0, at.depth)
         + tap_lit(layer, at.uv + TAP_1, at.depth) + tap_lit(layer, at.uv + TAP_2, at.depth));
 }
@@ -157,6 +166,11 @@ fn far_shadow(layer: i32, at: MapPlace) -> f32 {
 // (0x00452D40): with 10 m and 30 m, whole to 25 m and none at 30. The reaches are the cascades'
 // (shadow.rs: kShadowMaps_SetPartitions').
 fn sun_shadow(p: vec3<f32>) -> f32 {
+    return sun_shadow_taps(p, false);
+}
+
+// The same with `single` the fast shader's one tap of each map (see `near_shadow`).
+fn sun_shadow_taps(p: vec3<f32>, single: bool) -> f32 {
     // No sun, or the maps off by the options (DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT).
     if (lights.n_directional_lights == 0u || (lights.directional_lights[0].flags & 1u) == 0u) {
         return 1.0;
@@ -172,9 +186,9 @@ fn sun_shadow(p: vec3<f32>) -> f32 {
     let base = i32((*sun).depth_texture_base_index);
     let d = near_reach + view_z;
     if (d > 0.0) {
-        return near_shadow(base, map_place(0u, world));
+        return near_shadow(base, map_place(0u, world), single);
     }
     let reach = near_reach - far_reach;
     let fade = saturate((reach - d) / (0.25 * reach));
-    return fade * (far_shadow(base + 1, map_place(1u, world)) - 1.0) + 1.0;
+    return fade * (far_shadow(base + 1, map_place(1u, world), single) - 1.0) + 1.0;
 }

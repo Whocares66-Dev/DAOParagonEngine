@@ -1,3 +1,9 @@
+// Terrain3.psh with Terrain3.vsh (Terrain.mat's LowLod, and HighLod at graphics detail 1) and SM2_Terrain3.psh with
+// SM2_Terrain3.vsh (every terrain semantic at detail 0) are the same painting with the lightmap and one light in its
+// place (`terrain3`, below; DAOElgaraShaders' tools/shader_hlsl.py over the install's shaders.erf, read 2026-11-03): no
+// normal map, no highlight, no ambient (the vertex shader's COLOR, c4 + mml_vTintAddValue, is written and the pixel
+// shader never reads it).
+//
 // The game's ground shader out of doors: Terrain1.psh with Terrain2.vsh (Terrain.mat's "HighLod" draw: the SM3
 // block with Detail="MEDIUM" is Terrain2.vsh with Terrain1.psh, there is no HIGH block; that detail 3 takes it is
 // INFERRED, #169). Ported from the listing elgara-agent's tools made of the game's own pixel shader (DAOElgaraShaders,
@@ -51,6 +57,8 @@ struct DaoTerrain {
     fog_colour: vec4<f32>,            // c21, mml_vFogParams[0]: rgb, w the intensity squared
     fog: vec4<f32>,                   // c22.x one less the cap; y 1 where the level has fog
     specular: array<vec4<f32>, 8>,    // c9 to c16, mml_vSpecularColor: the eight layers' colour, w the power
+    // x: which shader: 0 Terrain1.psh, 1 Terrain3.psh, 2 SM2_Terrain3.psh
+    model: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTerrain;
@@ -147,8 +155,81 @@ fn layer_plain(v: f32, uv: vec2<f32>) -> Layer {
     return out;
 }
 
+// Terrain3.psh's first layer, the diffuse alone (texldd r2, r2, s0, r4, r4.zwzw: the gradients of its own tiling).
+fn colour_first(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> vec4<f32> {
+    let scale = scale_of(pick(v));
+    let inside = material.palette_parameters.zw;
+    let at = layer_at(v, uv);
+    return textureSampleGrad(palette_texture, palette_sampler, clamped(at, textureDimensions(palette_texture)),
+        ddx_uv * inside * scale, ddy_uv * inside * scale);
+}
+
+fn colour_plain(v: f32, uv: vec2<f32>) -> vec4<f32> {
+    return textureSample(palette_texture, palette_sampler, clamped(layer_at(v, uv), textureDimensions(palette_texture)));
+}
+
+// Terrain3.psh (model 1) and SM2_Terrain3.psh (model 2): the three layers, the lightmap, and the sun's diffuse the
+// vertex shader works out (Terrain3.vsh o3: sat(N.-sun) c3; SM2_Terrain3.vsh oT1: the half-lambert squared,
+// min((0.5 N.-sun + 0.5)^2, 1) c3), per pixel here on the interpolated normal. Terrain3 shadows the sun's light by the
+// maps and the lightmap by 15 percent of that (lrp 0.15 + 0.35 sat(g_vCameraPosition.w), whose w is 0); SM2 has no maps.
+fn terrain3(in: VertexOutput, sm2: bool) -> vec4<f32> {
+    let uv = in.uv;
+    let size = vec2<f32>(textureDimensions(mask_v_texture));
+    let texel = clamp(vec2<i32>(uv * size), vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1));
+    let mask_v = textureLoad(mask_v_texture, texel, 0);
+    let mask_a = textureSample(mask_a_texture, mask_a_sampler, clamped(uv, textureDimensions(mask_a_texture)));
+    let mask_a2 = textureSample(mask_a2_texture, mask_a2_sampler, clamped(uv, textureDimensions(mask_a2_texture)));
+    var first: vec4<f32>;
+    if (sm2) {
+        first = colour_plain(mask_v.r, uv);
+    } else {
+        first = colour_first(mask_v.r, uv, dpdx(uv), dpdy(uv));
+    }
+    let second = colour_plain(mask_v.g, uv);
+    let third = colour_plain(mask_v.b, uv);
+    var w = vec3<f32>(
+        weight_of(pick(mask_v.r), mask_a, mask_a2),
+        weight_of(pick(mask_v.g), mask_a, mask_a2),
+        weight_of(pick(mask_v.b), mask_a, mask_a2),
+    );
+    w = w / max(w.x + w.y + w.z, 0.0001);
+    let albedo = first.rgb * w.x + second.rgb * w.y + third.rgb * w.z;
+
+    let p = in.world_position.xyz;
+    let n = normalize(in.world_normal);
+    var sun = vec3<f32>(0.0);
+    if (material.sun_direction.w > 0.0) {
+        let n_dot_l = dot(n, -material.sun_direction.xyz);
+        if (sm2) {
+            let half_lambert = n_dot_l * 0.5 + 0.5;
+            sun = min(half_lambert * half_lambert, 1.0) * material.sun_color.rgb;
+        } else {
+            sun = saturate(n_dot_l) * material.sun_color.rgb;
+        }
+    }
+    let lightmap_uv = uv * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
+    let lightmap = textureSample(lightmap_texture, lightmap_sampler, clamped(lightmap_uv, textureDimensions(lightmap_texture)));
+    var lit: vec3<f32>;
+    if (sm2) {
+        lit = lightmap.rgb + lightmap.a * sun;
+    } else {
+        let shadow = sun_shadow(p);
+        lit = lightmap.rgb * mix(1.0, shadow, 0.15) + sun * shadow * lightmap.a;
+    }
+    var colour = lit * albedo;
+    if (material.fog.y > 0.0) {
+        let to_eye = view.world_position - p;
+        let kept = max(min(exp(-dot(to_eye, to_eye) * material.fog_colour.w), 1.0), material.fog.x);
+        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
+    }
+    return vec4<f32>(colour, 1.0);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    if (material.model.x > 0.5) {
+        return terrain3(in, material.model.x > 1.5);
+    }
     let uv = in.uv;                                     // v2: the tile's one set of coordinates
     let size = vec2<f32>(textureDimensions(mask_v_texture));
     let texel = clamp(vec2<i32>(uv * size), vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1));

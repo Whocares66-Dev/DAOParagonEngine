@@ -480,6 +480,7 @@ pub mod ffi {
         pub fn dl_materials_open(game: *const c_char) -> *mut Materials;
         pub fn dl_materials_free(materials: *mut Materials);
         pub fn dl_materials_set_detail(materials: *mut Materials, detail: i32);
+        pub fn dl_materials_detail(materials: *const Materials) -> i32;
         pub fn dl_materials_has_definition(materials: *const Materials, definition: *const c_char) -> i32;
         pub fn dl_materials_state(
             materials: *const Materials,
@@ -2343,8 +2344,16 @@ impl Materials {
 
     /// Sets the graphics detail level, 0 to 3 (VideoOptions.GraphicsDetailLevel), the technique of a semantic is
     /// chosen by (3 until set). Shader model 3 is the device's.
-    pub fn set_detail(&mut self, detail: i32) {
+    ///
+    /// Takes `&self`: the level is held in an atomic, and the technique is chosen at each `pass` (the engine chooses again
+    /// when the option changes, `SetGraphicsDetailLevel` 0x00458EB0 -> `MaterialManager::RebindMaterials` 0x004F7BF0).
+    pub fn set_detail(&self, detail: i32) {
         unsafe { ffi::dl_materials_set_detail(self.0, detail) };
+    }
+
+    /// The level the techniques are chosen by now.
+    pub fn detail(&self) -> i32 {
+        unsafe { ffi::dl_materials_detail(self.0) }
     }
 
     /// The render state a pass draws under, given its state file's name ("Clouds.sta"): the defaults' values with the

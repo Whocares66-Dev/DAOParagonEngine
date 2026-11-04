@@ -334,7 +334,11 @@ impl MaterialObject {
     /// The ported static shader drawing it, if its pixel shader is one: Static1.psh and its
     /// alpha, punch-through and black variants, so far.
     fn static_variant(&self) -> Option<StaticVariant> {
-        StaticVariant::of(&self.pixel_shader)
+        self.static_shader().map(|s| s.variant)
+    }
+
+    fn static_shader(&self) -> Option<crate::render::material::StaticShader> {
+        crate::render::material::StaticShader::of(&self.pixel_shader)
     }
 
     /// Whether its pass's state tests alpha or blends (a punch-through state, "...Pnch.sta", tests alpha: the lashes'
@@ -1095,6 +1099,7 @@ impl Loader<'_> {
                 let pixel_shader = pass
                     .as_ref()
                     .map_or(String::new(), |p| p.pixel_shader.to_ascii_lowercase());
+                let pixel_shader = crate::render::material::family_shader(&pixel_shader).to_owned();
                 *self.cache.pixel_shaders.entry(pixel_shader.clone()).or_default() += 1;
                 let vertex_shader = pass
                     .as_ref()
@@ -1261,7 +1266,7 @@ impl Loader<'_> {
             Some(object) if matches!(object.pixel_shader.as_str(), "eye0.psh" | "eyelash0.psh") => {
                 Vanilla::Character(self.eye_material(object, &[], None, lighting))
             }
-            Some(object) if object.pixel_shader == "terrain1.psh" => {
+            Some(object) if crate::render::material::TerrainModel::of(&object.pixel_shader).is_some() => {
                 Vanilla::Terrain(self.terrain_material(&key, object, part, lighting))
             }
             Some(object) if object.pixel_shader == "sky.psh" => Vanilla::Sky(self.sky_material(&key, object)),
@@ -1494,6 +1499,7 @@ impl Loader<'_> {
             params.misc.y = reflection;
         }
         params.variant.x = variant as u8 as f32;
+        params.variant.z = object.static_shader().map_or(0, |s| s.model as u8) as f32;
         params.alpha_test = crate::render::state::AlphaTest::uniform(object.draw.alpha_test);
         // mml_fReliefAspect, static.mat's default 1.
         params.variant.y = parameter("mml_freliefaspect")
@@ -2089,6 +2095,12 @@ impl Loader<'_> {
                 let colours = numbers("mml_vspecularcolor");
                 std::array::from_fn(|i| four(&colours, i * 4))
             },
+            model: Vec4::new(
+                crate::render::material::TerrainModel::of(&object.pixel_shader).map_or(0.0, |m| m as u32 as f32),
+                0.0,
+                0.0,
+                0.0,
+            ),
             palette_dimensions: four(&numbers("mml_vpalette_dimensions"), 0),
             palette_parameters: four(&numbers("mml_vpalette_parameters"), 0),
             uv_scale: [four(&scales, 0), four(&scales, 4)],

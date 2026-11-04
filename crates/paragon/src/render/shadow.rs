@@ -136,7 +136,7 @@ pub fn graphics_detail() -> i32 {
     detail_of(&crate::ui::options::Options::load())
 }
 
-fn detail_of(options: &crate::ui::options::Options) -> i32 {
+pub fn detail_of(options: &crate::ui::options::Options) -> i32 {
     (options.number("VideoOptions.GraphicsDetailLevel") as i32).clamp(0, 3)
 }
 

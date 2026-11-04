@@ -1,3 +1,14 @@
+// Graphics detail 1 and 0 (Static.mat's Default semantic, Prop.mat's, by `SelectTechnique` 0x005073C0; listings of the
+// install's shaders.erf made by tools/shader_hlsl.py's fxc /dumpbin, read 2026-11-03):
+//  - model 1, Static1_Fast.psh (detail 1, Default only): Static1.psh with the three lamps' and the dynamic light's
+//    highlights left out (their diffuse stays), and each shadow map read once (dao_shadow.wesl's `single`).
+//  - model 2, the SM2_ shaders (detail 0): the normal is the vertex normal, no normal map, no shadow; the diffuse is
+//    the first lamp's and the sun's half-lambert squared, min((0.5 N.L + 0.5)^2, 1), the lamp by cos^2 of its reach as
+//    before; the lightmap's alpha counts them; the highlight is the room probe's cube alone (read with a bias of
+//    8.49435 - log2(power) where SM3 gives the level), times the mask, the rim and 1.5. SM2_Static1_Relief.psh is
+//    SM2_Static1.psh instruction for instruction. Default and Punch are SM2_Static3.psh and SM2_Static3_Alpha.psh at
+//    this level, whose lighting is SM2_Static3.vsh's (the half-lambert, one lamp), done per pixel as Static3's is.
+//
 // Also, from the same listings of the game's own: Static1_Relief.psh and .vsh (static.mat's
 // "LOD1Relief": the uv is walked through smpReliefMap before anything is read, six steps of a
 // ray down the height map, the walk fading out between 2 and 9 m from the eye), Prop1_Punch.psh
@@ -34,7 +45,7 @@
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import paragon::render::shaders::dao_shadow::sun_shadow;
+import paragon::render::shaders::dao_shadow::sun_shadow_taps;
 
 const PI: f32 = 3.14159274;
 
@@ -53,7 +64,8 @@ struct DaoStatic {
     light_position_reach: array<vec4<f32>, 4>,
     light_color: array<vec4<f32>, 4>,
     // x: which of the game's shaders: 0 Static1, 1 Static1_Alpha, 2 Static1_Punch, 3 Black,
-    // 4 Prop1, 5 PropAlpha1, 6 Prop1_Punch, 7 Static1_Relief, 8 Static3; y: mml_fReliefAspect
+    // 4 Prop1, 5 PropAlpha1, 6 Prop1_Punch, 7 Static1_Relief, 8 Static3, 9 Static3_Alpha; y: mml_fReliefAspect;
+    // z: the model, 0 the SM3 listings, 1 Static1_Fast.psh, 2 the SM2 shaders
     variant: vec4<f32>,
     // The probe's irradiance, rows of the red, then green, then blue matrix (g_mLightParams).
     irradiance: array<vec4<f32>, 12>,
@@ -119,6 +131,32 @@ fn fogged(colour: vec3<f32>, to_eye: vec3<f32>) -> vec3<f32> {
         return material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
     }
     return colour;
+}
+
+// SM2's diffuse term: the half-lambert squared (`mad_pp x, 0.5, 0.5` then `mul_sat_pp x, x`; SM2_Static3.vsh's `min` 1).
+fn half_lambert_squared(n_dot_l: f32) -> f32 {
+    let h = n_dot_l * 0.5 + 0.5;
+    return saturate(h * h);
+}
+
+// The lamp's reach falloff, cos^2 of a quarter turn over it (every listing's sincos).
+fn lamp_fall(i: u32, p: vec3<f32>) -> f32 {
+    let to_light = material.light_position_reach[i].xyz - p;
+    let d = max(length(to_light), 0.001);
+    let fall = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
+    return fall * fall;
+}
+
+// The tint, the fog and the alpha test at the end of every listing: a divide by one less the tint's colour, then its
+// alpha takes away; the fog; the opacity or the texture's alpha as the alpha.
+fn finish(colour_in: vec3<f32>, to_eye: vec3<f32>, out_alpha: f32) -> vec4<f32> {
+    var colour = saturate(colour_in / (vec3<f32>(1.0) - material.tint.rgb));
+    colour = colour * (1.0 - material.tint.a);
+    colour = fogged(colour, to_eye);
+    if (alpha_test_discards(out_alpha)) {
+        discard;
+    }
+    return vec4<f32>(colour, out_alpha);
 }
 
 // Static1_Relief.psh's walk (lines 83-118 of its listing): where the surface is seen through the
@@ -217,24 +255,74 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         discard;
     }
 
-    if (variant == 8u) {
+    let model = u32(material.variant.z);
+    let sm2 = model == 2u;
+    let fast = model == 1u;
+    if (variant == 8u || variant == 9u) {
         // Static3.psh: lightmap, ambient, and the lamps' and sun's diffuse (Static3.vsh's COLOR0) by
-        // the lightmap's alpha, times the diffuse texture; the tint is a lerp towards its colour.
+        // the lightmap's alpha, times the diffuse texture; the tint is a lerp towards its colour. Static3_Alpha.psh
+        // writes the texture's alpha times the opacity, not the opacity.
         let lm = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy);
         var vertex = vec3<f32>(0.0);
-        for (var i = 0u; i < min(u32(material.misc.z), 2u); i++) {
-            let to_light = material.light_position_reach[i].xyz - p;
-            let d = max(length(to_light), 0.001);
-            let fall = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
-            vertex += saturate(dot(geometric, to_light / d)) * fall * fall * material.light_color[i].rgb;
+        let sun_on = select(0.0, 1.0, material.sun_direction.w > 0.0);
+        if (sm2) {
+            // SM2_Static3.vsh: the first lamp and the sun, each by the half-lambert squared.
+            if (material.misc.z >= 1.0) {
+                let to_light = material.light_position_reach[0].xyz - p;
+                vertex += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_fall(0u, p) * material.light_color[0].rgb;
+            }
+            vertex += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb * sun_on;
+        } else {
+            for (var i = 0u; i < min(u32(material.misc.z), 2u); i++) {
+                let to_light = material.light_position_reach[i].xyz - p;
+                vertex += saturate(dot(geometric, normalize(to_light))) * lamp_fall(i, p) * material.light_color[i].rgb;
+            }
+            vertex += saturate(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb * sun_on;
         }
-        vertex += saturate(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb * select(0.0, 1.0, material.sun_direction.w > 0.0);
         var lit = (lm.rgb + material.ambient.rgb + lm.a * vertex) * decal.rgb;
         lit = mix(lit, material.tint.rgb, material.tint.a);
-        if (alpha_test_discards(material.misc.x)) {
+        let out_alpha = select(material.misc.x, alpha, variant == 9u);
+        if (alpha_test_discards(out_alpha)) {
             discard;
         }
-        return vec4<f32>(fogged(lit, to_eye), material.misc.x);
+        return vec4<f32>(fogged(lit, to_eye), out_alpha);
+    }
+
+    if (sm2) {
+        // The SM2 listings of Static1, Static1_Alpha, Static1_Punch, Static1_Relief, Prop1, Prop1_Punch and PropAlpha1.
+        let mask = textureSample(specular_texture, specular_sampler, uv);
+        let power = mask.a * 255.0 + 1.0;
+        var lights = vec3<f32>(0.0);
+        if (material.misc.z >= 1.0) {
+            let to_light = material.light_position_reach[0].xyz - p;
+            lights += half_lambert_squared(dot(geometric, normalize(to_light))) * lamp_fall(0u, p) * material.light_color[0].rgb;
+        }
+        if (material.sun_direction.w > 0.0) {
+            lights += half_lambert_squared(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb;
+        }
+        var lit: vec3<f32>;
+        var emissive = vec3<f32>(0.0);
+        if (prop) {
+            // Prop1.vsh's COLOR (v1): the ambient and the probe's irradiance, no lightmap, the lights whole.
+            let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
+            let probe = vec3<f32>(irradiance(0u, g), irradiance(4u, g), irradiance(8u, g));
+            lit = lights + material.ambient.rgb + probe;
+            emissive = textureSample(emissive_texture, emissive_sampler, in.uv).rgb;
+        } else {
+            let lightmap = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy);
+            lit = lights * lightmap.a + lightmap.rgb + material.ambient.rgb;
+        }
+        let rim_edge = 1.0 - dot(geometric, v);
+        let rim_start = 1.0 - material.falloff.z;
+        let rim_s = saturate((rim_edge - rim_start) / (1.0 - rim_start));
+        let rim_sm2 = rim_s * rim_s * (3.0 - 2.0 * rim_s) * material.falloff.w;
+        let n_game = vec3<f32>(geometric.x, -geometric.z, geometric.y);
+        let v_game = vec3<f32>(v.x, -v.z, v.y);
+        let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
+        let cube = textureSampleBias(reflection_texture, reflection_sampler, r_game, 8.49435329 - log2(power)).rgb * material.misc.y;
+        let colour_sm2 = lit * decal.rgb + emissive + mask.rgb * cube * rim_sm2 * 1.5;
+        let sm2_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
+        return finish(colour_sm2, to_eye, sm2_alpha);
     }
 
     // The normal map keeps x in alpha and y in green (r1.xy = r1.wy * 2 - 1), z made up to length 1;
@@ -258,7 +346,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let fall = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
         let lit = light(n, v, to_light / d, material.light_color[i].rgb, exponent);
         diffuse += fall * fall * lit.diffuse;
-        specular += fall * fall * lit.specular;
+        // Static1_Fast.psh works out no highlight for the lamps.
+        if (!fast) {
+            specular += fall * fall * lit.specular;
+        }
     }
     if (material.sun_direction.w > 0.0) {
         let lit = light(n, v, -material.sun_direction.xyz, material.sun_color.rgb, exponent);
@@ -273,12 +364,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let fall = cos(saturate(d / material.dynamic_light[0].w) * PI * 0.5);
         let lit = light(n, v, to_light / d, material.dynamic_light[1].rgb, exponent);
         dynamic_diffuse = fall * fall * lit.diffuse;
-        dynamic_specular = fall * fall * lit.specular;
+        if (!fast) {
+            dynamic_specular = fall * fall * lit.specular;
+        }
     }
 
     // The dynamic shadow, from the sun's maps, is 1 until they're drawn; the game never shadows a
     // surface facing away from the sun (r2.x = max(shadow, 1 - saturate(N.-sun * 10))).
-    let shadow = max(sun_shadow(p), 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0));
+    let shadow = max(sun_shadow_taps(p, fast), 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0));
     let lightmap_uv = in.uv_b * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
     // colour (Prop1.psh adds them to the ambient straight, and its highlight is not lowered).
