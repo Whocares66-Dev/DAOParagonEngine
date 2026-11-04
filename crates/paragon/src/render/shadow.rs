@@ -12,8 +12,10 @@
 //!   0x00529DD1), so SetDetailLevel only stores it (0x004557A0) and Create takes its size from it and
 //!   always the reaches 10 and 30 (0x004555E6). Only a detail changed while the game runs gives the
 //!   reaches 5 and 15, 7 and 20, 10 and 30 for 1 to 3 (0x004556E0); Paragon reads the options once,
-//!   so its maps are always 10 and 30. The slices move out by up to 10 m as the camera's own factor
-//!   (its vfunction 0x98, 0x00453740) grows: not read, so not done.
+//!   so its maps are always 10 and 30. UpdateSplits (0x00453740) widens the reaches (n' = n + d, f' = f + d, d = a*(20-n))
+//!   only when the camera's float +0x138 `a` is above 0.4; that float is 0 from the camera's constructor (0x00465E71) and its
+//!   only writer, SetFloat138 (0x00465690), has no caller found, so in the shipped game the branch is never taken and the
+//!   reaches stay 10 and 30 (lib-agent-2; DAOLib dev/FRAME_EFFECTS.md, d8800e2, SetLightDirection and UpdateSplits).
 //! - Only figures and what they carry are drawn into them (pssmmesh.vsh, pssmskinmesh.vsh; the
 //!   pssmtree* shaders exist and never draw; a building's shadow is the lightmaps' alpha). The
 //!   level's shaders read them (static1 and its variants, prop1, terrain1 to 3, spt_branch and
