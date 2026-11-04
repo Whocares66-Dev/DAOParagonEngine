@@ -462,3 +462,35 @@ The party was made immortal (`paragon/immortal` on the hero, Alistair and the tw
 1. The ogre's second vanishing (above), then B at the ramp: whether a level-6 mage and Alistair win against the alpha in vanilla (a vanilla new game played to the night camp, or a save of one); the soldiers' fate is settled above, so only the fight's numbers are open (Alistair's 10 damage every 2.5 s against 135 health and the alpha's armour).
 2. The tower's first room (Leg 2's B(1)), which this leg did not reach.
 3. The world map's pins from a camp with the party (the map opened at once after Accept; no travel was tried).
+
+## Leg 7 (from the Lothering camp to Redcliffe's siege night, master 241a8b5, 2026-11-04)
+
+Branch port-leg7. One Paragon (port 15850, instance leg7) on a copy of that worktree's build with the remote control, PARAGON_ADDINS set, PARAGON_SAVES a scratch folder (`scratch/leg7/saves`; new saves `camp_party`, `red_arrive`, `red_chantry_done`, `red_before_siege`, `siege_start`). Start: Leg 6's `camp_arrive` (cam104, hero alone, a level-5 mage: the character record shows level 5 with the XP bar nearly full, Level Up greyed). The party by the picker (real left clicks), the world map by clicks, conversations by `paragon/dialogue` and `paragon/choose` (reply 1 each time, except Owen's door and Murdock's "ready" line, chosen), walks to people by `paragon/talk` (it walks the hero), doors by `paragon/use`. No companion was levelled: nobody had a level-up pending (Alistair 164 health, Morrigan 115, the hero 111).
+
+| chapter | result | how far | at the stop |
+|---|---|---|---|
+| The camp, the picker, the map | plays | the HUD's party button, a click on Morrigan and on Alistair, Accept (the clicks need a pause between them: three in a row left the Accept unclicked), the map opens; the pin at (917,606) is Lothering, not Redcliffe (Redcliffe village is the icon at (726,694)) | none |
+| The road to Redcliffe: `ran300` ambush | the unaided party is wiped in 20 s (13 leghold traps around the arrival point, hurlock alphas and a mage); with the party immortal (skip) it wins in 100 s and combat ends | the exit `wmt_rand_encounter_exit`: the first `paragon/use` ordered nothing, the second walked and left | combat balance, for paragon-agent-2 (Leg 6's B again) |
+| Redcliffe village: Alistair's confession | plays on arrival (`arl100cr_alistair_origin`, about 40 lines) | none | none |
+| Tomas, Teagan in the chantry | plays | `talk` to Tomas, which moves to `arl110ar_chantry`; Teagan's conversation to its end | none |
+| Murdock, Owen, Perth | plays | Owen's door speaks, "Break the locks" needs a second `use` of the door to enter `arl120ar_blacksmith`; Perth's menu loops until "Carry on"; Murdock's "I am ready to make my stand. Let's wait for sundown" appears only after Owen and Perth | none |
+| The siege night | plays much further than Leg 3, not finished | the sunset cutscene, `arl101ar_redcliffe_night`; the first wave; the mid-battle conversation (`arl100cr_militia_1`, fires when the party is at the windmill); `START_WINDMILL_FLANK_ATTACK`, `START_SECOND_WAVE`, `WINDMILL_PATH_UNDEFENDED` set by the script | the siege does not end: Blocker 1 |
+| The castle, Connor, the Circle | not reached | | |
+
+### The blockers, ranked
+
+1. The siege night never reaches `ARL_SIEGE_SIEGE_OVER`. Not settled whether it is a fault or the party's weakness. Seen: with the party left at the windmill the knights, Perth, Murdock, Tomas, the drunks and all militia die in about two minutes (all their `*_DIED_IN_SIEGE` flags set) while the immortal party idles 80 m away; the undead that killed them then stand idle (combat state 0, no command, perception does not reach) until the hero walks to them, and nothing else advances. With the party sent into the village (a `command` move, skip) the first wave dies and the militia live, but the second wave of about nine undead (204 health each, one 400) is replaced as fast as it is killed: the count flips 9, 10, 9, 10 every 10 to 20 s for ten minutes (54 `arl101cr_undead` made in one session), the immortal party at 1 health fighting on. Vanilla's own record of the siege (Lyna's save 111, Eluvian `plot arl100pt_siege`): `SIEGE_OVER`, `PLAYER_RETURNS_FROM_SIEGE`, `START_SECOND_WAVE`, `START_WINDMILL_FLANK_ATTACK` set, `FIRE_TRAP_STARTED` and `INITIATE_LIGHTING_OF_FIRE_TRAP` not set, Murdock, Tomas, Lloyd, militia 2 to 5 dead, Perth and knights 1 and 2 alive. So the vanilla siege ends with losses and without the fire trap; Paragon's does not end. To read: what sets flag 0 (`arl100pt_siege`'s only SetPartyPlotFlag is the wrapper, so it is another script's WR_SetPlot), what makes a wave spawn (`arl101cr_undead` runs `cli000cr_army_ds` for its AI; the plot script's flank and second-wave handlers activate them), and whether the respawn is a script loop or Paragon re-activating. The disassembly of `arl100pt_siege` is at `scratch/leg7/siege.dis` (6661 lines); not read through. The undead's idleness may be vanilla's own (perception range), unchecked. Combat faults in it (a level-5 party against 204-health undead, the militia falling quickly) are paragon-agent-2's.
+2. The random encounter between the camp and Redcliffe wipes the unaided party (Leg 2's B and Leg 6's ramp fight): paragon-agent-2's.
+
+### The World Map tutorial
+
+Asked: does the "World Map" panel re-queue after `paragon/tutorials` consume, and is that the interface's or the harness's? Not reproduced. The save already had `tut_worldmap` flag 0 set, so opening the map adds nothing (SetPlotFlag's tail runs only when the value changes, tutorials.rs). To make it appear the plot was set false then true by `paragon/plot`: one entry, "World Map", `allowPausing` false, shown bottom right with a close cross. A real left click on the cross (1889,903) removed it and it did not return; the harness's `consume head` on an empty list is harmless; opening the world map again (event 1005) did not queue it again. So both ways of dismissing work and nothing re-queues them here. If it re-queues in a run, the likely cause is the flag being set false and true again by something (a save load that restores the plot and a script that sets it), which would add a page each time by the game's rule; vanilla's ConsumeTutorial (0x00693630) is the same removal. Not compared with a running vanilla (Eluvian was on a save past the siege only, and was quit at eluvian-agent's request).
+
+### Skips used
+
+`paragon/immortal` on the three (from the ran300 fight on), `paragon/talk` and `paragon/use` for walks and doors, `command` moves in the siege, `paragon/plot` only for the tutorial test. No plot was written to pass a blocker.
+
+### What to do next
+
+1. Blocker 1: read what sets the siege's end, then play it with a party that can win (levelled; the hero is level 5).
+2. The castle and Connor, then the Circle, were not reached.
