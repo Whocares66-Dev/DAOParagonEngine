@@ -301,12 +301,24 @@ impl Functions<'_> {
     /// The snap (0x006B1790) for a creature put at `at`: the ground's z there, and where its capsule overlaps something
     /// there the nearest safe place (GetSafeLocation, [`SNAP_REACH`]) when the host finds one, else the ground point.
     pub fn snap_placement(&self, object: u32, at: [f32; 3]) -> [f32; 3] {
+        self.snap_to_ground(object, at, false)
+    }
+
+    /// The snap CreatePhysicsController (0x006B1ED0) makes when a creature is put into an area outside the loading mode:
+    /// `SnapToGround(1)` (0x006B1790), whose flag skips the overlap test, so GetSafeLocation always runs and the creature
+    /// is moved from any spot that is not itself safe (the walk grid's IsFree and the ray), as a spot in the void.
+    pub fn snap_placement_forced(&self, object: u32, at: [f32; 3]) -> [f32; 3] {
+        self.snap_to_ground(object, at, true)
+    }
+
+    /// 0x006B1790 with its `forced` flag: unforced the search runs only on an overlap (ControllerOverlaps 0x006B1600).
+    fn snap_to_ground(&self, object: u32, at: [f32; 3], forced: bool) -> [f32; 3] {
         let was = self.world.get(object).map_or(at, |o| o.position);
         let mut ground = at;
         if let Some(z) = self.data.and_then(|d| d.ground_height(at)) {
             ground[2] = z;
         }
-        if self.placement_overlaps(object, ground)
+        if (forced || self.placement_overlaps(object, ground))
             && let Some(Some(spot)) = self.data.and_then(|d| {
                 d.snap_location(
                     ground,
@@ -404,5 +416,44 @@ mod tests {
         assert!(!f.placement_overlaps(hero, [0.0; 3]));
         f.data = Some(&Physics(true));
         assert!(f.placement_overlaps(hero, [20.0; 3]));
+    }
+
+    /// CreatePhysicsController's SnapToGround(1) skips the overlap test: a spot that overlaps nothing but is not safe
+    /// (the void) is left by a forced snap and kept by the unforced one.
+    #[test]
+    fn a_forced_snap_searches_without_an_overlap() {
+        struct Void;
+        impl crate::world::game::Data for Void {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn capsule_overlaps(&self, _: [f32; 3], _: f32, _: f32, _: f32) -> Option<bool> {
+                Some(false)
+            }
+            fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
+                Some(false)
+            }
+            fn snap_location(
+                &self,
+                _: [f32; 3],
+                _: f32,
+                _: Option<[f32; 2]>,
+                _: &SafeProbe,
+            ) -> Option<Option<[f32; 3]>> {
+                Some(Some([1.0, 2.0, 0.0]))
+            }
+        }
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Void);
+        assert_eq!(f.snap_placement(hero, [9.0, 9.0, 0.0]), [9.0, 9.0, 0.0]);
+        assert_eq!(f.snap_placement_forced(hero, [9.0, 9.0, 0.0]), [1.0, 2.0, 0.0]);
     }
 }

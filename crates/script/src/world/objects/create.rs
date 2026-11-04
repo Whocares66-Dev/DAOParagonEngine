@@ -68,11 +68,12 @@ impl Functions<'_> {
                 if k == ObjectType::Creature && self.data.is_some() {
                     self.load_items_from_template(id, &name, true);
                 }
-                // AddToArea ends in the creature's SetPosition, whose snap (0x006B1790) moves it to the nearest safe
-                // place where its capsule overlaps a shape or another creature; not in the loading mode (0x006B5F76)
-                // (DAOLib dev/PATHFINDING.md, "The spawn": CreateObject calls no GetSafeLocation of its own).
+                // AddToArea (SetLocation 0x006B6BC0) makes the physics controller (CreatePhysicsController 0x006B1ED0),
+                // which outside the loading mode calls SnapToGround(1) (0x006B1790): the overlap test skipped, the
+                // nearest safe place (GetSafeLocation within 10 m) always asked for, so a spot that is not safe (in
+                // the void, beyond a wall) moves the creature to one that is. Read 2026-11-04; Eluvian's spawns agree.
                 if k == ObjectType::Creature && self.world.interface.game_mode != GameMode::Loading {
-                    let landed = self.snap_placement(id, position);
+                    let landed = self.snap_placement_forced(id, position);
                     if let Some(o) = self.world.get_mut(id) {
                         o.position = landed;
                     }

@@ -396,8 +396,10 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     assert_eq!(w.get(c).unwrap().position, [5.0, 0.0, 0.0]);
 }
 
-/// CreateObject's creature goes through the same snap as a placement (AddToArea ends in SetPosition, 0x006B5EF0): made
-/// inside a shape it stands at the nearest safe place, and in the loading mode where it was asked.
+/// CreateObject's creature is snapped by AddToArea's CreatePhysicsController (0x006B1ED0), which calls SnapToGround(1)
+/// (0x006B1790) outside the loading mode: the overlap test is skipped and GetSafeLocation always asks. A spot that is safe
+/// (the walk grid's IsFree and the ray) is answered as it is, so a creature made at a clear spot stays; one inside a shape,
+/// and one in the void (no overlap, but no safe place) move to the nearest safe place; in the loading mode none is snapped.
 #[test]
 fn a_created_creature_is_snapped_like_a_placed_one() {
     struct Made;
@@ -424,7 +426,14 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
             toward: Option<[f32; 2]>,
             probe: &crate::SafeProbe,
         ) -> Option<Option<[f32; 3]>> {
-            Crate.snap_location(at, reach, toward, probe)
+            // GetSafeLocation answers a spot that is itself safe as it is; the void from x = 40 is not safe though no
+            // shape overlaps it.
+            let unsafe_spot = at[0] >= 40.0 || Crate.capsule_overlaps(at, 0.3, 0.0, 0.0) == Some(true);
+            if unsafe_spot {
+                Crate.snap_location(at, reach, toward, probe)
+            } else {
+                Some(Some(at))
+            }
         }
         fn object_template(&self, _: &str) -> Option<crate::world::game::ObjectTemplate> {
             Some(Default::default())
@@ -447,6 +456,8 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
     assert_eq!(w.get(inside).unwrap().position, [6.5, 0.0, 7.0]);
     let clear = make(&mut w, 15.0);
     assert_eq!(w.get(clear).unwrap().position, [15.0, 0.0, 7.0]);
+    let void = make(&mut w, 45.0);
+    assert_eq!(w.get(void).unwrap().position, [6.5, 0.0, 7.0]);
     w.interface.game_mode = GameMode::Loading;
     let loading = make(&mut w, 5.0);
     assert_eq!(w.get(loading).unwrap().position, [5.0, 0.0, 7.0]);
