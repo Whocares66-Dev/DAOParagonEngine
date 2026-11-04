@@ -301,6 +301,9 @@ struct MaterialObject {
     /// Whether the engine draws it: its definition has a semantic and a valid technique for it
     /// (`SelectTechnique`, DAOLib #298). One with none draws nothing.
     drawn: bool,
+    /// Whether it has a RequiresID texture in `mml_tLightmap` (`LM.dds` in the shipped objects): a texture request the
+    /// engine fills with a room model's own lightmap (0x004F6310; [`choose_lightmap`]).
+    requests_lightmap: bool,
     textures: HashMap<String, String>,
     parameters: HashMap<String, String>,
 }
@@ -346,6 +349,30 @@ impl MaterialObject {
     fn is_cut_out(&self) -> bool {
         self.draw.alpha_test.is_some() || self.draw.blend.is_some()
     }
+}
+
+/// The lightmap a room model's mesh node takes: `ApplyLightmapsOrTextureVariant` (0x00573380, DAOLib dev/MATERIALS.md,
+/// "The atlas against the variant"). A model whose atlas list is not empty takes the atlas, whatever its variant: the
+/// first record naming the node (0x00548860), the record's file on `mml_tLightmap` with its four floats, and a node no
+/// record names is left alone. Only with the list empty does `EnvModelInstanceID` apply (`SetTextureVariant`
+/// 0x005459E0, name 0x0055AB10): a node whose material has the RequiresID lightmap texture (0x004F6310) gets `lm` +
+/// the id + its MMHID + `.dds`. Never both. The variant sets no offset and scale, so the material's default stands:
+/// INFERRED (#169) as the identity the unlit default has, [0, 0, 1, 1]. An empty id is the empty variant, whose
+/// substitute (Default_Black) is what a node with no lightmap shows already.
+fn choose_lightmap(
+    parts: &[LightmapPart],
+    instance_id: &str,
+    mmhid: &str,
+    requests_lightmap: bool,
+) -> Option<LightmapPart> {
+    if !parts.is_empty() {
+        return parts.iter().find(|p| p.part == mmhid).cloned();
+    }
+    (requests_lightmap && !instance_id.is_empty()).then(|| LightmapPart {
+        part: mmhid.to_owned(),
+        atlas: format!("lm{instance_id}{mmhid}.dds"),
+        offset_scale: [0.0, 0.0, 1.0, 1.0],
+    })
 }
 
 /// What makes one vanilla static material differ from another of the same material object.
@@ -1139,6 +1166,10 @@ impl Loader<'_> {
                     // identified). A definition the archive lacks is Default_Missing.mat's (0x004F8370, 0x004F845A;
                     // the shim does it); the old stand-in draws only if that is missing too.
                     drawn: pass.is_some() || !self.definitions.has_definition("Default_Missing.mat"),
+                    requests_lightmap: mao
+                        .textures()
+                        .iter()
+                        .any(|t| t.requires_id && t.slot.eq_ignore_ascii_case("mml_tLightmap")),
                     textures: mao
                         .textures()
                         .into_iter()
@@ -1240,6 +1271,18 @@ impl Loader<'_> {
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         self.object(&key).is_none_or(|o| o.drawn)
+    }
+
+    /// The lightmap of a room model's mesh node ([`choose_lightmap`]).
+    fn room_lightmap(&mut self, placed: &daolib_sys::Placed, mesh: &daolib_sys::MeshRef) -> Option<LightmapPart> {
+        let requests = if placed.parts.is_empty() && !placed.instance_id.is_empty() {
+            let lower = mesh.material.to_ascii_lowercase();
+            let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+            self.object(&key).is_some_and(|o| o.requests_lightmap)
+        } else {
+            false
+        };
+        choose_lightmap(&placed.parts, &placed.instance_id, &mesh.part, requests)
     }
 
     /// A mesh node's materials, both paths'.
@@ -1448,10 +1491,12 @@ impl Loader<'_> {
         let emissive_mask = texture("mml_temissivemask", &defaults.black);
         // static.mat's default for smpReliefMap is Default_Gray50.
         let relief_map = texture("mml_treliefmap", &defaults.gray50);
+        // A lightmap file in no archive binds default_missing (TextureManager::Load 0x00845D80 retries and caches it
+        // under the missing name); an empty one is a node with no lightmap, the material's default (black).
         let lightmap = if atlas.is_empty() {
             None
         } else {
-            self.image_or_none(&atlas, false, Addressing::Clamp)
+            self.image_addressed(&atlas, false, Addressing::Clamp)
         }
         .unwrap_or_else(|| self.defaults.black.clone());
 
@@ -2060,10 +2105,11 @@ impl Loader<'_> {
         let mask_v = texture("maskv", &defaults.black, Addressing::Clamp);
         let mask_a = texture("maska", &defaults.black, Addressing::Clamp);
         let mask_a2 = texture("maska2", &defaults.black, Addressing::Clamp);
+        // A lightmap file in no archive binds default_missing (TextureManager::Load 0x00845D80).
         let lightmap = if atlas.is_empty() {
             None
         } else {
-            self.image_or_none(&atlas, false, Addressing::Clamp)
+            self.image_addressed(&atlas, false, Addressing::Clamp)
         }
         // Terrain.mat's HighLod smpLightmap default is Default_White.
         .unwrap_or_else(|| self.defaults.white.clone());
@@ -3446,11 +3492,9 @@ pub fn spawn_level(
                     // The first record of the mesh's exact name (0x00548860 compares with 0x004C0DE0, case-sensitive,
                     // in order); a mesh with none keeps its own material. Over the install's 154499 lookups in 6027
                     // rooms the exact and the case-blind find never differ (examples/lightmap_case.rs).
-                    let part = lightmaps
-                        .then(|| placed.parts.iter().find(|p| p.part == mesh.part))
-                        .flatten();
+                    let part = lightmaps.then(|| loader.room_lightmap(&placed, mesh)).flatten();
                     drop(lighting_phase);
-                    let materials = loader.materials(&mesh.material, part, &lighting);
+                    let materials = loader.materials(&mesh.material, part.as_ref(), &lighting);
                     let spawned = loader.is_drawn(&mesh.material);
                     if matches!(materials.vanilla, Vanilla::Static(_)) {
                         ported += 1;
@@ -3501,7 +3545,7 @@ pub fn spawn_level(
                     // Bevy's lightmap, for the stand-ins and the enhanced path; the ported shader
                     // reads its own.
                     let _phase = daolib_sys::profile::phase("mesh node lightmap");
-                    if let Some(part) = part
+                    if let Some(part) = &part
                         && let Some(atlas) = loader.image_or_none(&part.atlas, true, Addressing::Clamp)
                     {
                         let [u, v, su, sv] = part.offset_scale;
@@ -3886,14 +3930,12 @@ pub(crate) fn spawn_stage_set(
                         probe: crate::render::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
                         owner_prop: false,
                     };
-                    let part = lightmaps
-                        .then(|| placed.parts.iter().find(|p| p.part == mesh.part))
-                        .flatten();
-                    let materials = loader.materials(&mesh.material, part, &lighting);
+                    let part = lightmaps.then(|| loader.room_lightmap(&placed, mesh)).flatten();
+                    let materials = loader.materials(&mesh.material, part.as_ref(), &lighting);
                     if loader.is_drawn(&mesh.material) {
                         entity.insert((Mesh3d(handle), materials));
                     }
-                    if let Some(part) = part
+                    if let Some(part) = &part
                         && let Some(atlas) = loader.image_or_none(&part.atlas, true, Addressing::Clamp)
                     {
                         let [u, v, su, sv] = part.offset_scale;
@@ -7162,5 +7204,45 @@ mod ambient_tests {
         assert_eq!(best_ambient([Vec3::ZERO]), None);
         let (a, b) = (Vec3::new(0.3, 0.0, 0.0), Vec3::new(0.0, 0.3, 0.0));
         assert_eq!(best_ambient([a, b]), Some(a));
+    }
+}
+
+#[cfg(test)]
+mod lightmap_choice_tests {
+    use super::choose_lightmap;
+    use daolib_sys::LightmapPart;
+
+    fn atlas(part: &str) -> LightmapPart {
+        LightmapPart {
+            part: part.to_owned(),
+            atlas: "lm_atlas.dds".to_owned(),
+            offset_scale: [0.25, 0.5, 0.125, 0.25],
+        }
+    }
+
+    #[test]
+    fn a_models_atlas_wins_over_its_variant() {
+        let parts = [atlas("a"), atlas("b")];
+        let got = choose_lightmap(&parts, "Inst_0", "b", true).unwrap();
+        assert_eq!(got.atlas, "lm_atlas.dds");
+        assert_eq!(got.offset_scale, [0.25, 0.5, 0.125, 0.25]);
+    }
+
+    #[test]
+    fn a_node_no_atlas_record_names_is_left_alone_even_with_a_variant() {
+        assert!(choose_lightmap(&[atlas("a")], "Inst_0", "other", true).is_none());
+    }
+
+    #[test]
+    fn the_variant_names_its_file_from_the_id_and_the_node() {
+        let got = choose_lightmap(&[], "Brc201d_ri_0", "_z", true).unwrap();
+        assert_eq!(got.atlas, "lmBrc201d_ri_0_z.dds");
+        assert_eq!(got.offset_scale, [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn the_variant_needs_an_id_and_a_material_that_requests_a_lightmap() {
+        assert!(choose_lightmap(&[], "", "_z", true).is_none());
+        assert!(choose_lightmap(&[], "Brc201d_ri_0", "_z", false).is_none());
     }
 }

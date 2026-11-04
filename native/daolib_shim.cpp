@@ -349,6 +349,7 @@ struct dl_room
         std::string name, atlas;
     };
     std::vector<std::string> files;
+    std::vector<std::string> instanceIds; // each placed model's EnvModelInstanceID
     std::vector<std::vector<PartText>> parts;
     std::vector<std::vector<std::string>> paramNames; // each placed model's user params' names
 };
@@ -1508,6 +1509,7 @@ extern "C"
             for (const auto &placed : out->room.models)
             {
                 out->files.push_back(Utf8(placed.file));
+                out->instanceIds.push_back(Utf8(placed.instanceId));
                 auto &parts = out->parts.emplace_back();
                 for (const auto &part : placed.parts)
                     parts.push_back({Utf8(part.part), Utf8(part.atlas)});
@@ -1583,6 +1585,11 @@ extern "C"
     const char *dl_room_model_file(const dl_room *room, uint32_t model)
     {
         return model < room->files.size() ? room->files[model].c_str() : "";
+    }
+
+    const char *dl_room_model_instance_id(const dl_room *room, uint32_t model)
+    {
+        return model < room->instanceIds.size() ? room->instanceIds[model].c_str() : "";
     }
 
     const char *dl_room_part_name(const dl_room *room, uint32_t model, uint32_t part)
@@ -1669,6 +1676,11 @@ extern "C"
     const char *dl_mao_texture_resource(const dl_mao *mao, uint32_t at)
     {
         return at < mao->mao.textures.size() ? mao->mao.textures[at].resource.c_str() : "";
+    }
+
+    int dl_mao_texture_requires_id(const dl_mao *mao, uint32_t at)
+    {
+        return at < mao->mao.textures.size() && mao->mao.textures[at].requiresId ? 1 : 0;
     }
 
     uint32_t dl_mao_parameter_count(const dl_mao *mao)

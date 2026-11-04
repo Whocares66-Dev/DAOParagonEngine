@@ -230,6 +230,9 @@ extern "C"
     // emitters take by name, as "fire" = (1, 1, 1, 1), in the file's order. Null past the last.
     uint32_t dl_room_model_param_count(const dl_room *room, uint32_t model);
     const char *dl_room_model_param(const dl_room *room, uint32_t model, uint32_t param, float value[4]);
+    // EnvModelInstanceID (3320, core's level::Placed::instanceId, DAOLib ccbd42e): the name part of a room model's own
+    // lightmap, `lm` + this + a mesh node's MMHID + `.dds`, used only where it has no atlas (DAOLib dev/MATERIALS.md).
+    const char *dl_room_model_instance_id(const dl_room *room, uint32_t model);
     const char *dl_room_part_name(const dl_room *room, uint32_t model, uint32_t part);
     const char *dl_room_part_atlas(const dl_room *room, uint32_t model, uint32_t part);
     // u and v offset, u and v scale into the atlas.
@@ -259,6 +262,8 @@ extern "C"
     uint32_t dl_mao_texture_count(const dl_mao *mao);
     const char *dl_mao_texture_slot(const dl_mao *mao, uint32_t at); // "mml_tDiffuse"
     const char *dl_mao_texture_resource(const dl_mao *mao, uint32_t at);
+    // RequiresID="true" on the texture (core mao::Texture::requiresId).
+    int dl_mao_texture_requires_id(const dl_mao *mao, uint32_t at);
     uint32_t dl_mao_parameter_count(const dl_mao *mao);
     const char *dl_mao_parameter_type(const dl_mao *mao, uint32_t at);
     const char *dl_mao_parameter_name(const dl_mao *mao, uint32_t at);

@@ -441,6 +441,7 @@ pub mod ffi {
         pub fn dl_room_light_vis(room: *const Room, out: *mut *const i32) -> u32;
         pub fn dl_room_model_count(room: *const Room) -> u32;
         pub fn dl_room_model(room: *const Room, model: u32, out: *mut dl_placed) -> i32;
+        pub fn dl_room_model_instance_id(room: *const Room, model: u32) -> *const c_char;
         pub fn dl_room_model_file(room: *const Room, model: u32) -> *const c_char;
         pub fn dl_room_model_param_count(room: *const Room, model: u32) -> u32;
         pub fn dl_room_model_param(room: *const Room, model: u32, param: u32, value: *mut f32) -> *const c_char;
@@ -457,6 +458,7 @@ pub mod ffi {
         pub fn dl_mao_texture_count(mao: *const Mao) -> u32;
         pub fn dl_mao_texture_slot(mao: *const Mao, at: u32) -> *const c_char;
         pub fn dl_mao_texture_resource(mao: *const Mao, at: u32) -> *const c_char;
+        pub fn dl_mao_texture_requires_id(mao: *const Mao, at: u32) -> i32;
         pub fn dl_mao_parameter_count(mao: *const Mao) -> u32;
         pub fn dl_mao_parameter_type(mao: *const Mao, at: u32) -> *const c_char;
         pub fn dl_mao_parameter_name(mao: *const Mao, at: u32) -> *const c_char;
@@ -1918,6 +1920,9 @@ pub struct Placed {
     pub turn: [f32; 4],
     pub scale: f32,
     pub parts: Vec<LightmapPart>,
+    /// EnvModelInstanceID (3320, core's level::Placed::instanceId): the name part of its own lightmap where it has no
+    /// atlas (DAOLib dev/MATERIALS.md, "The texture variant"); empty where the file gives none.
+    pub instance_id: String,
     /// The values its emitters take by name (core's level::Placed::userParams, DAOLib #212), as
     /// "fire" = (1, 1, 1, 1), in the file's order; a name not given is (0, 0, 0, 1).
     pub user_params: Vec<(String, [f32; 4])>,
@@ -2023,6 +2028,7 @@ impl Room {
                     turn: raw.turn,
                     scale: raw.scale,
                     parts,
+                    instance_id: text(unsafe { ffi::dl_room_model_instance_id(self.0, m) }),
                     user_params,
                     cut_away_override: raw.cut_away_override,
                 }
@@ -2055,6 +2061,8 @@ impl Room {
 pub struct MaoTexture {
     pub slot: String,
     pub resource: String,
+    /// RequiresID="true": a texture request the engine can substitute (AddTextureRequest 0x00500DF0).
+    pub requires_id: bool,
 }
 
 /// A material's parameter, as written.
@@ -2091,6 +2099,7 @@ impl Mao {
             .map(|i| MaoTexture {
                 slot: text(unsafe { ffi::dl_mao_texture_slot(self.0, i) }),
                 resource: text(unsafe { ffi::dl_mao_texture_resource(self.0, i) }),
+                requires_id: unsafe { ffi::dl_mao_texture_requires_id(self.0, i) } != 0,
             })
             .collect()
     }
