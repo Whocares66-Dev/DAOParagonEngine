@@ -144,6 +144,18 @@ fn dress_body_bag(world: &mut World, bag: u32, creature: u32) {
 /// The corpses' update (0x006BC670), `seconds` after the last: each dead creature that may decay counts its
 /// time; a living one starts again. Creatures frozen by a conversation are not updated.
 pub fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
+    // An object destroyed (a corpse's end, an area let go) leaves the engine's list with its destructor: ids of objects
+    // that are gone must not count toward the limit, or every corpse made after an area change is cut to delay 0 at once
+    // (a sync-dying ogre of the tower's top was destroyed before its DEATH, which lights the beacon).
+    let world = &*f.world;
+    let stale: Vec<u32> = world
+        .decay
+        .pending
+        .iter()
+        .copied()
+        .filter(|&p| world.get(p).is_none())
+        .collect();
+    f.world.decay.pending.retain(|p| !stale.contains(p));
     let mut ids: Vec<u32> = f
         .world
         .ids()
@@ -248,6 +260,23 @@ mod tests {
         run(&mut w, 1.0, 2);
         assert!(w.get(c).is_none());
         assert!(w.destroyed.contains(&c));
+    }
+
+    #[test]
+    fn a_corpse_of_a_gone_object_does_not_count_toward_the_limit() {
+        let mut w = World::default();
+        let gone: Vec<u32> = (0..5).map(|_| corpse(&mut w, 0)).collect();
+        run(&mut w, 1.0, 1);
+        assert_eq!(w.decay.pending.len(), 5);
+        for &g in &gone {
+            w.destroy(g);
+        }
+        w.decay.limit = 2;
+        let fresh = corpse(&mut w, 0);
+        run(&mut w, 1.0, 1);
+        // Only the fresh corpse waits; it is not cut to delay 0 and nothing is queued for its destroy.
+        assert_eq!(w.decay.pending, [fresh]);
+        assert!(!w.get(fresh).unwrap().creature.decay.delay_set);
     }
 
     #[test]
