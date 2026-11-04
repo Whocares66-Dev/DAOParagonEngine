@@ -890,8 +890,24 @@ fn walk(
         // The step along the way, toward its next waypoint: the movement controller's target for the frame, which the
         // creature's controller then moves it toward (0x006B6880); the stop's band tested first (`FollowPath`), against
         // the straight distance left before the step.
+        // A run out of combat climbs slower: `MovementController::CornerFactor` 0x00A63450 (from `FollowPath` 0x00A64350) is
+        // the ground's slope under its facing, its step and the speed the animation is given times it.
+        let slope = if moving
+            && walker.motion == Motion::Moving
+            && walker.running
+            && performer.is_none_or(|p| !p.in_combat())
+        {
+            let normal = ground
+                .as_deref()
+                .and_then(|g| g.probe(at.translation.to_array()))
+                .map_or(Vec3::Z, |hit| Vec3::from_array(hit.normal));
+            let heading = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
+            slope_factor(normal, heading.extend(0.0))
+        } else {
+            1.0
+        };
         let (next, reaches) = if moving && walker.motion == Motion::Moving {
-            follow(here, way, walker.speed * dt)
+            follow(here, way, walker.speed * dt * slope)
         } else {
             (here, false)
         };
@@ -1013,7 +1029,7 @@ fn walk(
         if let Some(mut player) = player.filter(|_| !walker.held.is_some_and(|h| h.kind == Kind::Start)) {
             let walking = walker.speed > 0.01 && cycle.is_some();
             let rate = move_rate(
-                walker.speed,
+                walker.speed * slope,
                 (walker.walk_speed, walker.clip_speed),
                 (walker.run_speed, walker.run_clip_speed),
             );
@@ -1213,9 +1229,31 @@ fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker, With<crate
     }
 }
 
+/// `MovementController::CornerFactor` (0x00A63450, from `FollowPath` 0x00A64350; the name misleads: it reads the ground's
+/// slope): the share of a step a run out of combat takes, `d = -dot(ground normal, facing) * 0.65` (0.65, double 0x00B596D8),
+/// none cut where `d` is not above 0 (level ground, or downhill), else `max(0, 1 - d)`. The normal is the creature's cached
+/// ground (`RefreshGroundCache` 0x006954C0, +0x1B0, which the controller's input holds at +0x20), the facing its forward vector
+/// (+0x130, the input's +0x10): running straight up a slope of 30 degrees takes 0.675 of the step.
+pub(crate) fn slope_factor(normal: Vec3, facing: Vec3) -> f32 {
+    let d = -normal.dot(facing.normalize_or_zero()) * 0.65;
+    if d > 0.0 { (1.0 - d).max(0.0) } else { 1.0 }
+}
+
 #[cfg(test)]
 mod physics_tests {
     use super::*;
+
+    /// A run's step is cut climbing a slope only: level ground and downhill take all of it, straight up 30 degrees 0.675, and
+    /// across the slope all of it.
+    #[test]
+    fn a_run_is_cut_climbing_a_slope() {
+        let level = Vec3::Z;
+        assert_eq!(slope_factor(level, Vec3::Y), 1.0);
+        let slope = Vec3::new(0.0, -0.5, 0.866_025_4).normalize();
+        assert!((slope_factor(slope, Vec3::Y) - (1.0 - 0.65 * 0.5)).abs() < 1e-5);
+        assert_eq!(slope_factor(slope, Vec3::NEG_Y), 1.0);
+        assert_eq!(slope_factor(slope, Vec3::X), 1.0);
+    }
 
     /// The speed eases at 8 m/s a second (`UpdateSpeed`): from rest to a 3.5 m/s run in 0.44 s, covering 0.77 m, not 3.5 m/s
     /// at once; and it never passes the speed wanted, up or down.

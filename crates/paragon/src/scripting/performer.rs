@@ -1884,6 +1884,13 @@ pub(super) fn step_animation(
                 // A looping row loops (the tree node's flag first, 0x00695390, 0x00A5E940; the table's Type bit 0 where no
                 // tree has the clip); any other is a one-shot, which holds its last pose until the step ends.
                 let looping = row_loops(&data, row);
+                // `CCCreature::Play` (0x006AA7E0) asks 0x006A7F30 for the combat trees with the enter rows 100 and 110 (on) and
+                // the exit rows 101 and 111 (off), when the creature has the clip.
+                match row {
+                    100 | 110 => body.performer.stance_wanted = true,
+                    101 | 111 => body.performer.stance_wanted = false,
+                    _ => {}
+                }
                 let active = body.transitions.play_row(body.player, row, node, fade(blend, play));
                 if looping {
                     active.repeat();
