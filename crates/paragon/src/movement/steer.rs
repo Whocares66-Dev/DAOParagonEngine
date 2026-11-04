@@ -116,9 +116,22 @@ pub fn camera_latch(latch: &mut bool, turning: bool, past: bool, moving: bool) -
 /// KeyBindings.ini can. The latch (0x00763CD0, +0x3E) is set while the act button is down without 25 and the mouse's x
 /// (input 11) has moved this frame, or while A or D is down; once neither holds, it is cleared, and past 90 degrees the
 /// creature turns if it stands with no command. While it is moving (+0xB20 not 0) the latch stays, to ask again.
-/// Inferred (#169): the run's start and stop clips, and the drive itself: `ApplySteering` ends in `CCCreature::SteerDrive`
-/// to sub-action 16 (0x007A8C20), which is not read; the one-metre waypoint ahead every frame, which stops dead at a cell
-/// that cannot be walked, stands in for it, and is where the keys' and the mouse's feel at walls may differ from vanilla's.
+/// The drive (`ApplySteering` 0x007636A0 to `CCCreature::SteerDrive` 0x006ADCF0, which queues or refreshes the drive command,
+/// sub-action 16, `CSSubActionHandler::Drive` 0x007A8C20: each frame it gives the controller the desired direction and
+/// facing and `SetMoving(run)`, and ends when the controller is idle again) is stood in for here by the one-metre waypoint
+/// ahead every frame; the keys let go is `StopMoving` ([`stop_drive`]). Inferred (#169): that stand-in, which stops at a cell
+/// that cannot be walked, where the keys' and the mouse's feel at walls may differ from vanilla's.
+/// The keys let go: `PlayerSteering::Update` (0x00764150), its steering gone to nothing while the creature is driven (+0xB24),
+/// calls `StopMoving` (0x00763810), which asks the movement controller for state 3 (`SetState(3)` when it is neither 0 nor
+/// 3): the controller's own stop, with the stop clip a run names and the pause to follow, the drive's sub-action (0x007A8C20)
+/// ending when the controller is idle again. Here that is [`Walker::stop`], the one place that drops a walk and asks for the
+/// stop, so the controller never keeps a state with no path. A way ahead that cannot be walked ends the drive the same
+/// way: INFERRED (#169), the exe's drive pushes on against the wall by its capsule (`SetDesiredDirection`, `HandleCreaturesInTheWay`)
+/// where this one's one-metre waypoint stands in for it.
+fn stop_drive(walker: &mut crate::world::level::Walker) {
+    walker.stop(true);
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn drive_leader(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -223,9 +236,7 @@ pub(crate) fn drive_leader(
     }
     if way == Vec2::ZERO {
         if ended {
-            walker.path.clear();
-            walker.next = 0;
-            walker.running = false;
+            stop_drive(&mut walker);
         }
         return;
     }
@@ -235,8 +246,7 @@ pub(crate) fn drive_leader(
     let ahead = here + way.normalize();
     let (row, column) = grid.0.cell_of(ahead);
     if !grid.0.walkable(row, column) {
-        walker.path.clear();
-        walker.next = 0;
+        stop_drive(&mut walker);
         return;
     }
     walker.path = vec![at.translation, ahead.extend(grid.0.height(row, column))];
@@ -246,6 +256,24 @@ pub(crate) fn drive_leader(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drive let go, or blocked, leaves the controller stopping with no path (state 3), not `Moving` with nothing to follow.
+    #[test]
+    fn a_drive_let_go_stops_through_the_controller() {
+        use crate::movement::transition::Motion;
+        let mut walker = crate::world::level::Walker {
+            motion: Motion::Moving,
+            speed: 4.0,
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            ..Default::default()
+        };
+        stop_drive(&mut walker);
+        assert!(walker.path.is_empty());
+        assert_eq!(walker.motion, Motion::Stopping);
+        assert_eq!(walker.speed, 0.0);
+        assert!(walker.stop_pending);
+    }
 
     #[test]
     fn the_camera_latch_waits_for_the_creature_to_stand() {
