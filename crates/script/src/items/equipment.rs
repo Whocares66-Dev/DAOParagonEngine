@@ -2,9 +2,9 @@
 //! and the hands, and the weapons' ammunition and projectiles.
 
 use super::{
-    EVENT_EQUIP, EVENT_UNEQUIP, ItemData, ItemTemplate, NO_AMMO, NO_EVENTS, SLOT_BITE, SLOT_INVALID, SLOT_MAIN,
-    SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, hands_of,
-    in_slot, resolve_set, stat_of, stats_of,
+    EVENT_EQUIP, EVENT_UNEQUIP, ItemData, ItemTemplate, NO_AMMO, NO_EVENTS, NO_WRAPPER_CHECK, SLOT_BITE, SLOT_INVALID,
+    SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set,
+    hands_of, in_slot, resolve_set, stat_of, stats_of,
 };
 use crate::combat::attack::RANGED_CAP;
 
@@ -131,7 +131,7 @@ impl Functions<'_> {
         if let Some(o) = self.world.get_mut(id) {
             o.item = Some(data);
         }
-        if !self.equip(creature, id, SLOT_RANGEDAMMO, set) {
+        if !self.with_flags(NO_WRAPPER_CHECK, |f| f.equip(creature, id, SLOT_RANGEDAMMO, set)) {
             self.remove_and_destroy(id);
         }
     }
@@ -496,6 +496,14 @@ impl Functions<'_> {
         };
         if in_slot(self.world, creature, slot, set) == Some(item) {
             return true;
+        }
+        // `Equipment::CanAdd` (0x007970D0) asks `CanEquipItemInSlot` (0x006AF630, with the creature's use test) of the slot
+        // before the item moves, unless the global flags hold 0x100 (the wrappers' bypass); `CCCreature::Equip` 0x006BC7F0
+        // does not set it, so the inventory screen and EquipItem refuse an item the creature cannot use.
+        if self.world.inventory_flags & NO_WRAPPER_CHECK == 0
+            && self.can_equip_in_slot(creature, item, slot, true) != EQUIP_OK
+        {
+            return false;
         }
         let (from, was) = self.detach(item);
         if let Some(s) = was {

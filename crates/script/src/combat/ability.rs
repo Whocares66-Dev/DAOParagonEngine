@@ -1681,6 +1681,7 @@ mod item_tests {
             damaged: false,
             made: false,
             heraldry: 0,
+            newly_acquired: false,
             value: 0,
             base_cost: 0,
             trade: 0,

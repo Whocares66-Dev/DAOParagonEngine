@@ -206,6 +206,8 @@ pub struct ItemView {
     pub irremovable: bool,
     /// Its trade state (item +0x5C0: 1 just bought from a store, 2 just sold to one), the store screen's prices read it.
     pub store_flag: i32,
+    /// Item +0x620.
+    pub newly_acquired: bool,
     /// A store holds it in infinite supply.
     pub infinite: bool,
     /// bitm_base's RuneSlots of its base item (item +0x4D8, `RuneSlotMask`): the equipment slots a rune fits.
@@ -787,8 +789,7 @@ impl ItemView {
             ["InfiniteStock"] => flag(self.infinite),
             ["RuneSlotMask"] => Some(self.rune_mask.to_string()),
             ["RecipeID"] => Some("0".into()),
-            // Item +0x620: nothing here keeps it (the inventory's clear of it does nothing, gui.rs).
-            ["NewlyAcquired"] => Some("0".into()),
+            ["NewlyAcquired"] => flag(self.newly_acquired),
             ["Indestructible"] => flag(self.indestructible),
             ["DefaultAmmo"] => flag(self.default_ammo),
             // The two lists as the movies read them (ItemUtils.as: `GetNumMembers` of the list, then each member by its

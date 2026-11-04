@@ -1672,6 +1672,7 @@ fn item_view(
         damaged: data.damaged,
         plot: data.plot,
         store_flag: data.trade,
+        newly_acquired: data.newly_acquired,
         infinite: data.props.infinite,
         rune_mask: base.rune_mask,
         runes: data
@@ -3834,7 +3835,11 @@ fn screen_message(
         "GUIItemExamine.ShowItemExamine" => crate::ui::examine::show(&mut tree.0.lock().unwrap(), args),
         "GUIInventory.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0),
         "GUIInventory.SetBackpackSort" => tree.0.lock().unwrap().sort = n.first().copied().unwrap_or(0),
-        "GUIInventory.ClearNewlyAcquiredFlag" => {}
+        "GUIInventory.ClearNewlyAcquiredFlag" => {
+            if let Some(&id) = n.first() {
+                paragon_script::clear_newly_acquired(&mut world.0, id as u32);
+            }
+        }
         _ => return false,
     }
     true

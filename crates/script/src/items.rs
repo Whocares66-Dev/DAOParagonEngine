@@ -58,6 +58,34 @@ const TABLE_APPEARANCE: i32 = 2;
 /// areadata, the areas by their AREA_ID.
 const TABLE_AREA_DATA: i32 = 225;
 
+/// `GUIInventory::ClearNewlyAcquiredFlag` (0x00731B70): the item's NewlyAcquired off, and, if it is in the party's backpack,
+/// the same of every item there with the same `StackingGroupID` (+0x600) as its own.
+pub fn clear_newly_acquired(world: &mut World, item: u32) {
+    let Some(group) = world
+        .get(item)
+        .and_then(|o| o.item.as_ref())
+        .map(|i| i.props.stacking_group)
+    else {
+        return;
+    };
+    let party = world.party();
+    let in_pack = world
+        .get(item)
+        .and_then(|o| o.item.as_ref())
+        .is_some_and(|i| i.owner == party);
+    let mut ids = vec![item];
+    if in_pack {
+        ids.extend(world.backpack(party).iter().copied());
+    }
+    for id in ids {
+        if let Some(i) = world.get_mut(id).and_then(|o| o.item.as_mut())
+            && (id == item || i.props.stacking_group == group)
+        {
+            i.newly_acquired = false;
+        }
+    }
+}
+
 /// script.ldf's `EVENT_TYPE_*` of items.
 pub(crate) const EVENT_INVENTORY_ADDED: i32 = 6;
 pub(crate) const EVENT_INVENTORY_REMOVED: i32 = 7;
@@ -71,6 +99,8 @@ pub(crate) const NO_EVENTS: u32 = 0x2;
 pub(crate) const NO_ALERT: u32 = 0x4;
 pub(crate) const NO_CAN_ADD: u32 = 0x10;
 pub(crate) const NO_WRAPPER_CHECK: u32 = 0x100;
+/// The party's OnItemAdded does not mark the item newly acquired.
+pub(crate) const NO_NEW_MARK: u32 = 0x40;
 pub(crate) const DELIVER_NOW: u32 = 0x400;
 /// No ammunition is made (`MakeAmmunition` 0x006A0750 returns at once, test at 0x006A0780); the weapon-set switch sets
 /// 0x202 (DAOLib dev/ITEMS.md).
@@ -156,6 +186,10 @@ pub struct ItemData {
     /// events, is never used up by a shot, is destroyed (not packed) where it is taken off, and is never saved.
     pub made: bool,
     pub heraldry: i32,
+    /// The item's NewlyAcquired (+0x620): set when it is added to the party's inventory unless the global flags hold 0x40
+    /// (`CCParty` OnItemAdded 0x006313A0, DAOLib dev/ITEMS.md), cleared by the inventory screen
+    /// (`GUIInventory::ClearNewlyAcquiredFlag` 0x00731B70). Not saved [I: no field of a save was found].
+    pub newly_acquired: bool,
     /// Its trade state (item +0x5C0, `StoreFlag`): 0 none, 1 bought from a store, 2 sold to one. Kept on the item, not
     /// per store, and not saved (the item writer has no field for it).
     pub trade: i32,
@@ -227,6 +261,7 @@ impl ItemData {
             damaged: t.damaged,
             made: false,
             heraldry: t.heraldry,
+            newly_acquired: false,
             trade: 0,
             stored: None,
             value: t.cost,
@@ -421,7 +456,7 @@ pub fn move_lone_off_hands(f: &mut Functions<'_>) {
             && off_type != 3
         {
             f.unequip(item);
-            f.equip(member, item, SLOT_MAIN, -1);
+            f.with_flags(NO_WRAPPER_CHECK, |f| f.equip(member, item, SLOT_MAIN, -1));
         }
     }
 }

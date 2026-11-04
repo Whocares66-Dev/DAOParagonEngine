@@ -7,7 +7,7 @@ use super::equipment::EQUIP_OK;
 use super::loot::COPPER;
 use super::{
     BITM_BASE, DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP, ITEM_PROPERTIES, ItemData,
-    MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_WRAPPER_CHECK, OPTION_BACKPACK,
+    MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD, NO_EVENTS, NO_NEW_MARK, NO_WRAPPER_CHECK, OPTION_BACKPACK,
     OPTION_EQUIPPED, TemplateItem,
 };
 use crate::interface::GameMode;
@@ -266,7 +266,7 @@ impl Functions<'_> {
                     i.stealable = entry.stealable;
                 }
                 if self.can_equip_in_slot(creature, item, entry.slot, false) != EQUIP_OK
-                    || !self.equip(creature, item, entry.slot, entry.set)
+                    || !self.with_flags(NO_WRAPPER_CHECK, |f| f.equip(creature, item, entry.slot, entry.set))
                 {
                     if self.merge_onto_stacks(creature, item) {
                         self.world.destroy(item);
@@ -709,6 +709,15 @@ impl Functions<'_> {
             self.put_in(to, item);
         }
         self.inventory_event(EVENT_INVENTORY_ADDED, to, item);
+        // The party's OnItemAdded marks the item newly acquired unless the flags hold 0x40 (0x006313A0; ITEMS.md). A
+        // merged item is gone, so the mark is on the placed ones only [I].
+        if !consumed
+            && self.world.inventory_flags & NO_NEW_MARK == 0
+            && self.world.pack_of(to) == party
+            && let Some(i) = self.item_mut(item)
+        {
+            i.newly_acquired = true;
+        }
         // Into the party's inventory (a pool member's, which is the party's): `CCParty`'s OnItemAdded (0x006313A0, its
         // possessor's slot 7; DAOLib dev/ITEMS.md) raises the "Items received" alert after INVENTORY_ADDED unless the
         // global flags hold 0x2 or 0x4 (the 0x4 test inside the 0x2 branch, 0x006313E8), and 0x00629620 makes it only

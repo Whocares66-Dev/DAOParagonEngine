@@ -1402,6 +1402,24 @@ fn a_slot_takes_an_item_by_the_reasons_of_can_equip_item_in_slot() {
     assert_eq!(f.can_equip_in_slot(c, heavy, SLOT_MAIN, true), EQUIP_NO);
 }
 
+#[test]
+fn an_equip_asks_the_slot_unless_the_wrappers_are_bypassed() {
+    // Equipment::CanAdd 0x007970D0 asks CanEquipItemInSlot 0x006AF630 before the move; flag 0x100 skips it.
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 200), 3);
+    data.ints.insert((BITM_BASE, "isheavy".into(), 200), 1);
+    let (mut w, c) = rigged(&data);
+    let heavy = made(&mut w, 200);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    crate::party::set_follower_state(f.world, c, 1);
+    assert!(
+        !f.equip(c, heavy, SLOT_OFFHAND, -1),
+        "refused: the pool member lacks the ability"
+    );
+    assert!(f.with_flags(NO_WRAPPER_CHECK, |f| f.equip(c, heavy, SLOT_OFFHAND, -1)));
+}
+
 fn made(w: &mut World, base: i32) -> u32 {
     let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
     let t = ItemTemplate {
@@ -1835,4 +1853,24 @@ fn closing_the_inventory_moves_a_lone_off_hand_weapon_to_the_main_hand() {
     assert_eq!(held(f.world, c, SLOT_OFFHAND), None);
     assert_eq!(held(f.world, d, SLOT_OFFHAND), Some(shield));
     assert_eq!(held(f.world, d, SLOT_MAIN), None);
+}
+
+#[test]
+fn an_item_added_to_the_party_is_newly_acquired_until_the_screen_clears_it() {
+    // CCParty OnItemAdded 0x006313A0 sets item +0x620 unless the global flags hold 0x40; ClearNewlyAcquiredFlag
+    // 0x00731B70 clears it and that of the backpack's items of the same StackingGroupID.
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let party = w.party();
+    let (a, b, c) = (made(&mut w, 2), made(&mut w, 3), made(&mut w, 4));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.move_into(a, party));
+    assert!(f.move_into(b, party));
+    assert!(f.with_flags(NO_NEW_MARK, |f| f.move_into(c, party)));
+    let mark = |f: &Functions<'_>, i| f.world.get(i).unwrap().item.as_ref().unwrap().newly_acquired;
+    assert!(mark(&f, a) && mark(&f, b) && !mark(&f, c));
+    f.world.get_mut(b).unwrap().item.as_mut().unwrap().props.stacking_group = 1.0;
+    crate::items::clear_newly_acquired(f.world, a);
+    assert!(!mark(&f, a) && mark(&f, b));
 }
