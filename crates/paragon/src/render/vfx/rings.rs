@@ -49,6 +49,18 @@ const RING_ABILITY_ROW_OFFSET: i64 = 14;
 /// checked, INFERRED, #169).
 const RING_ABILITY: i32 = 0x15;
 
+/// `IsHostile` (+0x4E8) as `RestoreState` (0x006A8AC0, 0x006A8BC8) and `OnGroupChanged` (0x006B8250) keep it: the relation
+/// (0x0064B9A0) of the creature's group (+0x3C0) to the party leader's, read as 1; a stored flag the engine recomputes at
+/// those two, so read here from the groups as they are. A creature or leader that is not there is not hostile (0x006A8BF1).
+/// A reaction override (SetReactionOverride) is the object-to-object test's (0x0064B900), not this one's.
+fn hostile_to_leader(w: &paragon_script::World, id: u32) -> bool {
+    let group = |o: u32| w.get(o).map(|o| o.state.get("group").copied().unwrap_or(0));
+    match (group(id), group(paragon_script::leader(w))) {
+        (Some(creature), Some(leader)) => w.hostile(creature, leader),
+        _ => false,
+    }
+}
+
 /// What `CCCreature::UpdateSelectionRing` (0x006AAC50) reads of a creature once its mode (slot 0x40), its death (slot 0x1D0)
 /// and its deactivation (+0x421) have let it through.
 #[derive(Clone, Copy, Debug, Default)]
@@ -137,7 +149,7 @@ pub(crate) fn selection_rings(
                     controlled: object.0 == controlled,
                     seen: o.creature.seen_by_party,
                     interactive: crate::render::glow::interactive(o),
-                    hostile: paragon_script::hostile_to(w, controlled, object.0),
+                    hostile: hostile_to_leader(w, object.0),
                     in_combat: o.state.get("combat_state").copied().unwrap_or(0) == 1,
                     targeted: hover == Some(object.0),
                     controlled_has_ability,
