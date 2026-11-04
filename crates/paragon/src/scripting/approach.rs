@@ -221,6 +221,23 @@ impl Approach {
                 _ => return Walk::Ended(cx.world.no_path_status(cx.object)),
             }
         }
+        // The move update's walk part (CSSubActionHandler::MoveUpdate 0x007A9430, at 0x007A93D5, each update): the attack target
+        // is the move target where it is within the approach range of the move's goal (IsWithinCombatApproachRange 0x006A8380,
+        // the facing not checked), else it is cleared. With one the controller's speed is Game_CbtStrFSpeed and not
+        // Game_CbtSpeed (GetSpeed 0x00A63120), and it faces its target and strafes. The attack's own approach is such a move.
+        if cx.walker.strafe.is_some() {
+            let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0));
+            let data = crate::scripting::install_data::InstallData::new(cx.install, None);
+            let mut f = paragon_script::Functions::new(cx.world);
+            f.data = Some(&data);
+            cx.walker.move_target = paragon_script::strafe::within_approach_range(
+                &f,
+                cx.object,
+                end.to_array(),
+                false,
+                cx.walker.move_target.is_some(),
+            );
+        }
         // Standing too long fails the approach (0x007A9130): -4 as no path does.
         if self.stall.stood(
             cx.here.to_array(),

@@ -342,13 +342,16 @@ impl Plugin for ScriptPlugin {
                     .chain(),
             )
             .add_systems(Update, mark_named_nodes.before(places_to_world))
+            // The combat trees switch where the combat state changes (`SetCombatState`'s enter calls `SetCombatTrees` 0x006A7F30
+            // at once, 0x006ABA40), before this frame's commands begin: a move that begins in the frame the state turns would
+            // otherwise start under the exploring trees, with a start clip that sets the speed at once (a hurlock's approach, #375).
+            .add_systems(Update, stance.after(run_scripts).before(use_abilities))
             .add_systems(
                 Update,
                 (
                     test_move,
                     new_game,
                     show_active,
-                    stance,
                     idle_twitch,
                     move_weapons,
                     additive_animations,
