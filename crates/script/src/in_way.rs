@@ -442,6 +442,28 @@ pub fn step(
     verdict
 }
 
+/// The keys' drive's call (`CSSubActionHandler::Drive` 0x007A8C20 at 0x007A8F3A): 0x007A3810 over the creatures in the way
+/// of the drive's direction (its probe a quarter metre ahead, the unit direction having a 2-D length of 1), every frame the
+/// drive runs, so a party member in the way is pushed aside as it is for a move's walk. The drive ignores the answer: it
+/// neither waits nor searches (the reaction 0x007A3A20 is the move update's, 0x007A95DF), a creature that cannot be pushed
+/// aside is left to the controller's capsule.
+pub fn drive(
+    f: &mut Functions<'_>,
+    mover: u32,
+    at: [f32; 3],
+    direction: [f32; 3],
+    in_combat: &dyn Fn(&World, u32) -> bool,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+) {
+    if ghost(f.world, mover) {
+        return;
+    }
+    let probe = probe(at, direction);
+    let near = near(f, mover, at, view);
+    let list = in_the_way(at, radius(f, mover), probe, &near);
+    judge(f, mover, at, probe, &list, false, in_combat);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -687,6 +709,31 @@ mod tests {
         assert!(
             (spot[0] - want[0]).abs() < 1e-5 && (spot[1] - want[1]).abs() < 1e-5,
             "{spot:?} {want:?}"
+        );
+    }
+
+    /// The drive's call pushes an idle member in its way aside, as a move's walk does, and leaves the rest to the capsule.
+    #[test]
+    fn the_drive_pushes_a_member_in_its_way_aside() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().active = true;
+        let one = member(&mut world, [0.0, 0.5, 0.0]);
+        crate::party::restore_selected(&mut world, hero, hero);
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        // The member stands in the hero's near list: the drive's own search is the world's, so the list is given to `judge`
+        // as `drive` makes it; the push is the same call.
+        let p = probe([0.0; 3], [0.0, 1.0, 0.0]);
+        assert_eq!(p, [0.0, 0.25, 0.0]);
+        assert_eq!(
+            judge(&mut f, hero, [0.0; 3], p, &[one], false, &|_, _| false),
+            Verdict::Clear
+        );
+        assert_eq!(
+            world.get(one).unwrap().commands.front().map(|c| c.kind),
+            Some(MOVE_TO_LOCATION)
         );
     }
 

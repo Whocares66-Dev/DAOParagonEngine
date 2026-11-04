@@ -100,7 +100,7 @@ pub(super) const NO_SPACE: i32 = -5;
 /// `vfx_base` 30002 and up, from `0x006AAC50`) has that bit. The byte also lets the creature skip the update throttle
 /// (`0x006A5200`). That bit 0x20 is the model drawn (as an emitter's `UpdateOnlyWhenVisible` reads it, DAOLib
 /// dev/EFFECTS.md) is inferred; every creature here is taken as drawn, so the byte is set and the combat state decides.
-pub(super) fn fighting(world: &paragon_script::World, object: u32) -> bool {
+pub(crate) fn fighting(world: &paragon_script::World, object: u32) -> bool {
     world
         .get(object)
         .and_then(|o| o.state.get("combat_state"))

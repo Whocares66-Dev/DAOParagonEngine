@@ -162,6 +162,8 @@ pub(crate) fn drive_leader(
     game: Res<crate::camera::GameCamera>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
+    install: Option<Res<crate::world::level::Install>>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
     mut walkers: Query<
         (
             &Transform,
@@ -182,7 +184,7 @@ pub(crate) fn drive_leader(
     if !game.is_on() {
         return;
     }
-    let Ok((_, mut walker, object)) = walkers.single_mut() else {
+    let Ok((at, mut walker, object)) = walkers.single_mut() else {
         return;
     };
     // A conversation takes the creature from the keys: the explore mode's steering does not run, and a drive left going would
@@ -283,6 +285,22 @@ pub(crate) fn drive_leader(
     // else the drive goes on as it was given, and `Drive` (0x007A8C20) gives the controller `SetDesiredDirection` (0x007A23C0)
     // and sets +0xB24 (0x007A8E77). The path of the click or the script the keys cut is dropped (`StopMovement`, 0x006A9430).
     let direction = way.normalize();
+    // `Drive` (0x007A8C20, 0x007A8F3A) asks 0x007A3810 about the creatures in the way of its direction each frame: a party
+    // member there is pushed aside (a move to a safe spot beside the line), as for a move's walk (`in_way::judge`).
+    if let (Some(object), Some(install)) = (object, install.as_deref()) {
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        let in_combat = |w: &paragon_script::World, o: u32| crate::scripting::attack::fighting(w, o);
+        let mut f = paragon_script::Functions::new(&mut world.0);
+        f.data = Some(&data);
+        paragon_script::in_way::drive(
+            &mut f,
+            object.0,
+            at.translation.to_array(),
+            [direction.x, direction.y, 0.0],
+            &in_combat,
+            &|w, a, b| ground.as_deref().is_none_or(|g| g.views(w, a, b)),
+        );
+    }
     if !walker.driven || walker.desired != Some(direction) {
         walker.path.clear();
         walker.next = 0;
