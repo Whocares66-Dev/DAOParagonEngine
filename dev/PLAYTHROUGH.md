@@ -413,3 +413,23 @@ Blockers: no way from Denerim to the world map by clicks after the Landsmeet (in
 | The epilogue: King Alistair's coronation, his boon (chancellor), the guard at the door, the slides | yes; the slides print `<FirstName/>` and the end shows a headless hero on char_stage (#301) | `talk` to the guard |
 
 **The main story now plays from the night before the battle to the epilogue's last slide.** Blockers left on this leg: #300 (a door's use with both its spots barred), #298 (moves that put creatures in walls or under the floor), #301 (the end screen's text and stage). Saves: fb_market_won, fb_gates_defended, fb_palace, fb_fort_exterior_won, fb_fort_main_cleared, fb_fort_second2, fb_roof, fb_post_coronation.
+
+## Leg 6 (Leg 2's blockers A to C rechecked on master 2224089, 2026-11-04)
+
+Branch port-crust. One Paragon (port 15831) on that worktree's build with the remote control, PARAGON_ADDINS set, PARAGON_SAVES a scratch folder (`scratch/crust_pt/saves`). Leg 2's own `after_meeting` is gone with its worktree; the same save survives as Paragon's `real_ostagar_after_meeting.json` of the gate fix's worktree (written 2026-10-24 13:32, loads at the night camp with the hero and Alistair; the hero is a level-6 mage, not immortal this time), and the camp as `real_camp_arrive.json`. The hero walked by `paragon/command` move (long walks) and the real input (the right button, the left button on the party picker and Accept); conversations by `paragon/dialogue` and `paragon/choose`. Screenshots in `scratch/crust_pt` (s0 to s9). The numbering of the legs above this one runs 3 to 5; this one is 6 because the later legs were written in between.
+
+| blocker | today | seen |
+|---|---|---|
+| A, the opened tower gate blocks the walk | does not block | from the load, a move to (569,450) fires the charge cutscene (174 s) and the dying guard's conversation (two steps; `pre100cr_soldier_dying` joins: the party is the hero, Alistair and two soldiers, s2); the closed gate (3174) is inactive and the open one (3175) active; a move order to (640,300) takes the hero through it (605,299) and the followers follow (s3), a real right click 10 m on moved him again. No `setposition` needed |
+| C, the party cannot be formed | does not block | from `camp_arrive` (Lothering's camp, hero alone, Morrigan at the fire): the HUD's party button opens the picker with Morrigan, Alistair and the hero on the stage and the roster in the three circles (s5); a left click on each fills a circle (s6, s7), Accept leaves `paragon/party` with the hero, Alistair and Morrigan (follow 1, ai level 3) and opens the world map (s8) |
+| B, the party never fights, the followers fall | the followers fight; the party is still wiped at the ramp to the tower | past the gate the party wins the first fight by itself (hero idle: mode 1 to 0 in 40 s, Alistair at 135 of 135, s2 to s3). At the second, on the ramp at (668,250), a hurlock alpha with a greataxe (level 3, 135 health) and the soldiers' company: the followers attack (command 1) and Alistair lands about 10 damage every 2.5 s (the stats script: his total 1811 to 1893 in 25 s); in two runs, one with the hero idle (Alistair 135 to 0 in 12 s, the hero 118 to 0 in the next 6 s) and one with the hero casting Arcane Bolt (8 a hit), the whole party was dead in 70 s and the death screen came up (s4). The "Cannot do this while in combat" of the tower's stairs was not reached |
+
+### What is left of B
+
+Not settled whether the ramp's fight is lost in the original too at these levels (a level-6 mage and a level-4 warrior against an alpha and a company, the original's soldiers fighting beside them: in Paragon the two Ostagar soldiers who should be at the ramp, `pre100cr_soldier_1` at (672,230) and (668,233), were dead (command 32) when the party arrived, and the `pre420ip_ballista` uses go on every 5 s with no darkspawn to hit). Two things to read before it is called a fault: how the soldiers at the ramp die (their own fight with the hurlocks, scripted in `pre100`, or the party's order of arrival), and Alistair's 10 damage a hit against the alpha's armour. Compare in vanilla by Eluvian's warp to `pre100ar_kings_camp_night` and the same walk, with an eluvian-only plugins folder; not done this leg (no second game was started).
+
+### What to do next
+
+1. B at the ramp: the vanilla walk, and the soldiers' fate.
+2. The tower's first room (Leg 2's B(1)), which this leg did not reach.
+3. The world map's pins from a camp with the party (the map opened at once after Accept; no travel was tried).
