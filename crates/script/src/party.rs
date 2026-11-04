@@ -63,6 +63,12 @@ pub struct PartyData {
     pub follow: crate::party::follow::FollowState,
     /// #34: how the creatures walking a path move, the host's to give each frame (follow.rs).
     pub motion: std::collections::HashMap<u32, crate::party::follow::Motion>,
+    /// The follow's catch-up (creature +0xB0C, the movement controller's speed offset +0xDC): the metres a second a follower
+    /// runs faster than its run speed, set when the follow gives it a move (`PartyFollow::SetCatchUp` 0x00760460) and cleared
+    /// at the start of the next plan (`ResetCatchUp` 0x00760C60); the host adds it to the run speed (`GetSpeed` 0x00A63120).
+    pub catch_up: std::collections::HashMap<u32, f32>,
+    /// The creatures drawn in the camera's view (`IsObjectOnScreen` 0x007C4D20), the host's to give each frame.
+    pub on_screen: std::collections::HashSet<u32>,
 }
 
 impl Default for PartyData {
@@ -79,6 +85,8 @@ impl Default for PartyData {
             run: true,
             follow: Default::default(),
             motion: Default::default(),
+            catch_up: Default::default(),
+            on_screen: Default::default(),
         }
     }
 }

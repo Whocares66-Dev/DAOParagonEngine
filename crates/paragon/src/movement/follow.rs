@@ -135,6 +135,36 @@ pub(crate) fn mark_controlled(
     }
 }
 
+/// What the follow reads of a creature's own movement (`PartyFollow::ShouldMove` 0x00760980, `WouldBeLocation` 0x00760810):
+/// it stands while its controller's state (+0xB20) is idle or turning in place (0 or 4); else it moves, and the start distance
+/// is measured from the end of its path (`MovementPath` +0x30) only when the path has more than one waypoint and the creature
+/// is not driven (+0xB24), else from its own place (0x00760A06..0x00760A33). The formation is turned by its direction
+/// (+0xAB0, the controller's desired direction) where that is a unit vector, else by its facing: a driven creature's
+/// direction is the drive's, a walker's the way to its next waypoint; the direction a stopping creature keeps (+0xAB0 is never
+/// cleared) is not kept here, so its formation turns by its facing (INFERRED, #169).
+pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_script::Motion> {
+    use crate::movement::transition::Motion as State;
+    if !matches!(walker.motion, State::Moving | State::Stopping) {
+        return None;
+    }
+    if let Some(direction) = walker.driving() {
+        return Some(paragon_script::Motion {
+            destination: at.to_array(),
+            direction: direction.to_array(),
+        });
+    }
+    let (destination, direction) = if walker.path.len() > 1 && walker.next < walker.path.len() {
+        let way = (walker.path[walker.next] - at).truncate().normalize_or_zero();
+        (walker.path[walker.path.len() - 1], way)
+    } else {
+        (at, Vec2::ZERO)
+    };
+    Some(paragon_script::Motion {
+        destination: destination.to_array(),
+        direction: direction.to_array(),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn follow_party(
     time: Res<Time>,
@@ -144,40 +174,31 @@ fn follow_party(
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut world: ResMut<ScriptWorld>,
-    walkers: Query<(&ScriptObject, &Transform, &Walker)>,
+    walkers: Query<(&ScriptObject, &Transform, &Walker, &GlobalTransform)>,
+    camera: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     mut talking: Local<bool>,
 ) {
+    // `IsObjectOnScreen` (0x007C4D20), for the catch-up: INFERRED (#169), the creature's chest point inside the game camera's
+    // view (the engine's own test of its bounds is not read).
+    let view = camera.iter().find(|(c, _)| c.is_active);
+    world.0.party_state.on_screen = walkers
+        .iter()
+        .filter(|(_, _, _, global)| {
+            view.is_some_and(|(c, eye)| {
+                c.world_to_ndc(eye, global.translation() + Vec3::Y)
+                    .is_some_and(|ndc| ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0 && (0.0..=1.0).contains(&ndc.z))
+            })
+        })
+        .map(|(object, ..)| object.0)
+        .collect();
     // The movement of each creature walking a path of more than one point: its end and the way to
     // its next point.
     let motion = &mut world.0.party_state.motion;
     motion.clear();
-    for (object, at, walker) in &walkers {
-        // A driven leader (the keys) moves along its desired direction: its destination the metre ahead the drive's path
-        // used to give (INFERRED, #169: the exe's follow reads the leader's own movement, not a path).
-        if let Some(direction) = walker.driving() {
-            motion.insert(
-                object.0,
-                paragon_script::Motion {
-                    destination: (at.translation + direction.extend(0.0)).to_array(),
-                    direction: direction.to_array(),
-                },
-            );
-            continue;
+    for (object, at, walker, _) in &walkers {
+        if let Some(m) = leader_motion(walker, at.translation) {
+            motion.insert(object.0, m);
         }
-        if walker.path.len() < 2 || walker.next >= walker.path.len() {
-            continue;
-        }
-        let end = walker.path[walker.path.len() - 1];
-        let way = (walker.path[walker.next] - at.translation)
-            .truncate()
-            .normalize_or_zero();
-        motion.insert(
-            object.0,
-            paragon_script::Motion {
-                destination: end.to_array(),
-                direction: way.to_array(),
-            },
-        );
     }
     let ground = |spot: [f32; 3], toward: [f32; 3]| free_toward(&grid.as_ref()?.0, spot, toward);
     let ground: paragon_script::Ground = &ground;
@@ -228,6 +249,36 @@ mod tests {
         app.update();
         assert!(app.world().get::<Controlled>(fresh).is_some());
         assert!(app.world().get::<Controlled>(stale).is_none());
+    }
+
+    /// The follow measures a driven leader from its own place and counts it as moving (0x00760A06: +0xB24 set skips the path's
+    /// end), a walking one from its path's end; a standing one (idle or turning) is not in the map.
+    #[test]
+    fn the_follow_reads_the_leaders_own_movement() {
+        use crate::movement::transition::Motion as State;
+        let at = Vec3::new(1.0, 2.0, 0.0);
+        let mut walker = Walker {
+            motion: State::Moving,
+            driven: true,
+            desired: Some(Vec2::X),
+            path: vec![at, Vec3::new(9.0, 2.0, 0.0)],
+            next: 1,
+            ..Default::default()
+        };
+        let m = leader_motion(&walker, at).unwrap();
+        assert_eq!((m.destination, m.direction), (at.to_array(), [1.0, 0.0]));
+        walker.driven = false;
+        let m = leader_motion(&walker, at).unwrap();
+        assert_eq!((m.destination, m.direction), ([9.0, 2.0, 0.0], [1.0, 0.0]));
+        // Stopping with its path done is still moving to the follow (state 3), standing (0 or 4) is not.
+        walker.path.clear();
+        walker.motion = State::Stopping;
+        let m = leader_motion(&walker, at).unwrap();
+        assert_eq!((m.destination, m.direction), (at.to_array(), [0.0, 0.0]));
+        for state in [State::Idle, State::Turning] {
+            walker.motion = state;
+            assert!(leader_motion(&walker, at).is_none());
+        }
     }
 
     /// The selection's first leaving it resets that creature's steering (`CCParty::SetSelection` 0x00636A61, 0x00763830): the

@@ -83,6 +83,10 @@ pub const ARRIVAL: [(f32, f32); 11] = [
 /// How many slots follow.
 pub const SLOTS: usize = 11;
 
+/// A follower this far from the leader catches up (0x00AE1998, the double 0x00AE7108), the offset a metre farther
+/// adding 1 / 2.5 m/s (0x00760500..).
+const CATCH_UP_FROM: f32 = 2.0;
+const CATCH_UP_PER: f32 = 2.5;
 /// The follow is planned again this often, seconds (0x00B05774).
 const PERIOD: f32 = 0.5;
 /// The sides swap at most this often, seconds (0x00C1CED0).
@@ -302,6 +306,28 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
         && !perceives(world, leader, follower)
 }
 
+/// `PartyFollow::SetCatchUp` (0x00760460): a follower out of combat (its combat state 0) more than 2 m from the leader, in 3-D,
+/// and not on the screen (`IsObjectOnScreen` 0x007C4D20) runs (distance - 2) / 2.5 m/s faster than its run speed until the
+/// next plan (0x00AE1998, 0x00AE7108, 0x0076050B).
+pub fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
+    let (Some(l), Some(o)) = (world.get(leader), world.get(follower)) else {
+        return;
+    };
+    if combat_state(world, follower) != 0 {
+        return;
+    }
+    let d = ((l.position[0] - o.position[0]).powi(2)
+        + (l.position[1] - o.position[1]).powi(2)
+        + (l.position[2] - o.position[2]).powi(2))
+    .sqrt();
+    if d > CATCH_UP_FROM && !world.party_state.on_screen.contains(&follower) {
+        world
+            .party_state
+            .catch_up
+            .insert(follower, (d - CATCH_UP_FROM) / CATCH_UP_PER);
+    }
+}
+
 /// Whether a follower follows: its follow flag (SetFollowPartyLeader; a follower-map entry's,
 /// made 1, so one in the pool as set, else 1, a non-party follower's always).
 fn follows(world: &World, o: u32) -> bool {
@@ -399,8 +425,12 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return };
     let (area, facing) = (l.area, l.facing);
-    if f.world.creature_dead(leader) || !f.world.interface.game_mode.is_explore_or_combat() || f.world.party_state.hold
-    {
+    if f.world.creature_dead(leader) {
+        return;
+    }
+    // `ResetCatchUp` (0x00760C60), after the leader's tests and before the mode's (0x00760E2E).
+    f.world.party_state.catch_up.clear();
+    if !f.world.interface.game_mode.is_explore_or_combat() || f.world.party_state.hold {
         return;
     }
     let mut followers = members_in_order(f.world);
@@ -434,6 +464,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
             if finished_move {
                 continue;
             }
+            set_catch_up(f.world, leader, follower);
             let at = Location {
                 area,
                 position: spot,
@@ -683,6 +714,23 @@ mod tests {
         let away = (spot[0] - 0.0).hypot(spot[1] + 20.0);
         let want = per_space(&fns, hero) + per_space(&fns, f[0]);
         assert!((away - want).abs() < 1e-3, "{away} vs {want}");
+    }
+
+    /// The catch-up (0x00760460): a follower out of combat more than 2 m from the leader and off the screen runs
+    /// (distance - 2) / 2.5 m/s faster; none on the screen, within 2 m, or in combat; and a plan clears them (0x00760C60).
+    #[test]
+    fn a_follower_off_the_screen_catches_up_by_its_distance() {
+        let (mut w, f) = party(2, [0.0, -12.0, 0.0]);
+        let hero = w.hero();
+        set_catch_up(&mut w, hero, f[0]);
+        assert!((w.party_state.catch_up[&f[0]] - (12.0 - 2.0) / 2.5).abs() < 1e-5);
+        w.party_state.catch_up.clear();
+        w.party_state.on_screen.insert(f[0]);
+        set_catch_up(&mut w, hero, f[0]);
+        assert!(w.party_state.catch_up.is_empty(), "on the screen");
+        w.get_mut(f[1]).unwrap().position = [0.0, -1.9, 0.0];
+        set_catch_up(&mut w, hero, f[1]);
+        assert!(w.party_state.catch_up.is_empty(), "within 2 m");
     }
 
     #[test]

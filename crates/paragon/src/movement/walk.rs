@@ -677,7 +677,13 @@ fn walk(
         });
         // #34: its run (speed and cycle) where its move runs and it has one, else its walk.
         let run = walker.running && walker.run.is_some();
-        let pace = if run { walker.run_speed } else { walker.walk_speed };
+        // The follow's catch-up adds to the speed wanted (`GetSpeed` 0x00A63120: (Game_RunSpeed + the offset +0xDC) x the
+        // multiplier, the walk's the same), for a follower out of the camera's view (`PartyFollow::SetCatchUp`).
+        let catch_up = object
+            .and_then(|o| script.0.party_state.catch_up.get(&o.0))
+            .copied()
+            .unwrap_or(0.0);
+        let pace = if run { walker.run_speed } else { walker.walk_speed } + catch_up;
         let mut clip_of = |row: i32| transition_clip(&mut motions, install.as_deref(), performer, tree, row);
         // A clip played this frame: its root motion starts from where the creature is now, and the controller's step is
         // dropped (the anim update runs inside the controller's, before the creature update places it: 0x006BBA30).
