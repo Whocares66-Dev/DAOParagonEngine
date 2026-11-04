@@ -518,6 +518,30 @@ fn distance_to_end(walker: &Walker, at: Vec3) -> f32 {
         .map_or(0.0, |end| end.truncate().distance(at.truncate()))
 }
 
+/// The nodes the move plays as the main clip or beside it: the walk and run cycles, the run's lean pair and the transition
+/// clip that ended this frame (a start whose path ended under it, with no stop clip named, leaves it the main clip, played
+/// out and held on its last pose).
+fn move_nodes(walker: &Walker, ended: Option<AnimationNodeIndex>) -> Vec<AnimationNodeIndex> {
+    let lean = walker.run_lean.into_iter().flat_map(|(l, r)| [l, r]);
+    [walker.walk, walker.run]
+        .into_iter()
+        .chain([ended])
+        .flatten()
+        .chain(lean)
+        .collect()
+}
+
+/// Whether a move that has ended with no clip held leaves the pause to be played: the main clip is one of the move's own
+/// (a cycle that is no longer played, so that the pose would stay where it was), not the pause already nor a clip a command
+/// plays (a cast, a scripted animation), which the creature's commands hand back from.
+fn hands_back_to_pause(
+    main: Option<AnimationNodeIndex>,
+    pause: AnimationNodeIndex,
+    moves: &[AnimationNodeIndex],
+) -> bool {
+    main.is_some_and(|m| m != pause && moves.contains(&m))
+}
+
 /// The stop clip's row the chooser gives (`GetTransitionClipId` 0x00A69BA0), 0 for none.
 fn stop_row_of(walker: &Walker) -> i32 {
     crate::movement::transition::stop_row(walker.stop_row).unwrap_or(0)
@@ -653,12 +677,15 @@ fn walk(
         // A clip played this frame: its root motion starts from where the creature is now, and the controller's step is
         // dropped (the anim update runs inside the controller's, before the creature update places it: 0x006BBA30).
         let mut began = false;
+        // The clip a held transition played, when it ended this frame: the main clip a creature may be left on.
+        let mut ended_clip = None;
 
         // The clip held ended: run out, or cut by a stop of its own (the anim controller's Done, `EndTransition`).
         if let Some(held) = walker.held
             && root.is_none()
         {
             walker.held = None;
+            ended_clip = Some(held.node);
             debug!(
                 "transition {:?} row {} ended at {:.3?}, facing {:.1}",
                 held.kind,
@@ -943,6 +970,19 @@ fn walk(
         // A stop with no clip held ends at once (the anim controller's mode 8 left, state 3 to 0).
         if walker.motion == Motion::Stopping && walker.held.is_none() && !held_now {
             walker.motion = Motion::Idle;
+            // The controller's mode 1 (`EndTransition` 0x00A6BF70, `0xA6BCC0`: a stop with no clip is a crossfade to the idle,
+            // the Motion tree to 0 and the base idle back to 1) is the controller's own, whoever moved the creature: a
+            // follower's follow has no command whose arrival would play the pause.
+            if let (Some(pause), Some(player), Some(clips)) = (
+                performer.map(|p| p.pause).or(walker.pause),
+                player.as_deref_mut(),
+                transitions.as_deref_mut(),
+            ) && hands_back_to_pause(clips.main(), pause, &move_nodes(&walker, ended_clip))
+            {
+                clips
+                    .play(player, pause, crate::scripting::performer::MOVE_BLEND)
+                    .repeat();
+            }
         }
 
         // Entering idle or stop resets the run's lean controller (0x00A6ABF0, 0x00A6AD50 call 0x00A6E200).
@@ -1197,6 +1237,29 @@ mod physics_tests {
         assert_eq!(speed, 3.5);
         assert_eq!(eased_speed(0.2, 0.0, 1.0), 0.0);
         assert!((eased_speed(3.5, 0.0, dt) - 3.42).abs() < 1e-5);
+    }
+
+    /// A move that ends with its cycle the main clip hands to the pause; a pause already, a command's clip or no clip do not.
+    #[test]
+    fn a_move_ending_on_its_cycle_hands_back_to_the_pause() {
+        let n = AnimationNodeIndex::new;
+        let (pause, walk, run, lean, cast) = (n(1), n(2), n(3), n(4), n(5));
+        let moves = [walk, run, lean];
+        assert!(hands_back_to_pause(Some(walk), pause, &moves));
+        assert!(hands_back_to_pause(Some(lean), pause, &moves));
+        assert!(!hands_back_to_pause(Some(pause), pause, &moves));
+        assert!(!hands_back_to_pause(Some(cast), pause, &moves));
+        assert!(!hands_back_to_pause(None, pause, &moves));
+        // A start clip whose path ended under it, no stop clip named: the clip that ended is the main one, held on its last pose.
+        let start = n(6);
+        let walker = Walker::default();
+        assert!(move_nodes(&walker, Some(start)).contains(&start));
+        assert!(hands_back_to_pause(
+            Some(start),
+            pause,
+            &move_nodes(&walker, Some(start))
+        ));
+        assert!(!hands_back_to_pause(Some(start), pause, &move_nodes(&walker, None)));
     }
 
     #[test]
