@@ -494,3 +494,34 @@ Asked: does the "World Map" panel re-queue after `paragon/tutorials` consume, an
 
 1. Blocker 1: read what sets the siege's end, then play it with a party that can win (levelled; the hero is level 5).
 2. The castle and Connor, then the Circle, were not reached.
+
+## Leg 8 (the story after the siege: not played, no start state, 2026-11-04)
+
+Branch port-leg8. The brief was to start from Lyna's vanilla save just after the siege. There is none, so nothing past the siege was played, and no code was changed. What was done instead: the profile's saves were listed, Slot_111 loaded in Eluvian (instance leg8, a plugins folder holding only eluvian, a seeded profile of its own, quit after), and the castle's plots read there, so the next leg knows what vanilla's own outcome looks like.
+
+### Why there is no start state
+
+Lyna's saves (the player's profile, `Characters\Lyna\Saves`) are a late-game run numbered by its story order (GH3261 on): Slots 301 to 500 run from the Dalish ruins to the road to Denerim, Slots 1 to 110 from Denerim to the archdemon, and none of them lies between the Redcliffe siege and the castle (Redcliffe was done before Slot_301 and was not saved). The Redcliffe saves that do exist: Slot_111 `DAYNIGHT Redcliffe village by day` (level 16, 145 386 s played, i.e. after the whole game), Slots 71 to 79 (the final battle's Redcliffe, after the Landsmeet), Slot_9 (`Redcliffe castle before Eamon`, after the Urn), Slot_469 (`Redcliffe castle before the Juggernaut trip`, after Ostagar). The other characters (Lyna1 and Lyna2 are Awakening and another run, Lyna3, Leliana, HurlockVanguard) hold nothing earlier. So Slot_111, which Leg 7 cites for the siege's record, is a post-game save: its plots hold the finished story, not a state to play on from. The only other way to a post-siege state is the siege itself (Leg 7's Blocker 1, another helper's, untouched here) or writing the plot (the brief forbids it to pass a blocker). Eluvian's `plot` is read-only, so a vanilla save cannot be made at the siege's end without playing a vanilla game from before it, which no save allows.
+
+### What vanilla's record shows (Slot_111, Eluvian plot, read only)
+
+The route and the outcomes Lyna took, as the plots hold them (useful as the checklist for the leg once the siege ends):
+
+- `arl100pt_siege`: SIEGE_OVER, OUTCOME_NORMAL, PLAYER_RETURNS_FROM_SIEGE, START_SECOND_WAVE and START_WINDMILL_FLANK_ATTACK set; FIRE_TRAP_STARTED, INITIATE_LIGHTING_OF_FIRE_TRAP and WINDMILL_PATH_UNDEFENDED not. Dead: Murdock, Tomas, Lloyd, knight 3, militia 2 to 5, thug 1, drunks 2 and 3; alive: Perth, knights 1 and 2, Dwyn, Berwick. (Leg 7's list, rechecked.)
+- `arl100pt_after_siege`: all three flags clear (Tomas in the tavern, Murdock in the chantry, talked to Perth): they are set only on the paths where those people live, so after this siege the village talk is Perth's alone.
+- `arl100pt_enter_castle`: the way in was the gate with Perth (PERTH_AT_GATES, PC_OPENED_GATES, PERTH_INIATES_AT_GATE, PERTH_ENTERED, PERTH_ENTERS_HALL_WITH_PC), not the windmill passage; Teagan went with Isolde (TEAGAN_AGREED_TO_FOLLOW_ISOLDE, TEAGAN_WENT_WITH_ISOLDE; ISOLDE_TALKS_AT_MILL); the courtyard was cleared; the hall's Connor fight and Jowan's zombies were done (CONNOR_HALL_DEFEATED, JOWAN_ZOMBIES_DEAD); Jowan was found a blood mage and brought to the hall, then died (JOWAN_IN_HALL, JOWAN_BROUGHT_TO_HALL, JOWAN_DEAD, with PC_KILLS_JOWAN clear: the Circle's ritual took him, see below).
+- `arl200pt_remove_demon`: the demon was dealt with by the Circle: LEARNED_THAT_SACRIFICE_IS_NEEDED, PLAN_TO_ENTER_FADE_HEARD, CIRCLE_SUGGESTED, CIRCLE_IS_AN_OPTION, PC_CURRENT_PLAN_TO_SEEK_CIRCLE_HELP, PC_LEFT_REDCLIFFE, BRING_MAGES_TO_REDCLIFFE, CIRCLE_MAGES_PRESENT, CIRCLE_DOES_RITUAL, CONNOR_FREED, JOWAN_AWAITS_SENTENCE, START_FUNERAL_CUTSCENE, JUMP_FOR_FINAL_CONVERSATION. So the order in vanilla for this path: castle in, the demon met, the player leaves Redcliffe for the Circle Tower (the world map), brings the mages back, the ritual frees Connor. That is the order the next leg should take; Eamon stays asleep until the Urn (Slot_9 is the save at the Urn's end).
+
+### Blockers, ranked
+
+1. No start state for the castle (above): the leg waits for Leg 7's Blocker 1 (the siege never ends), or for a way to make a vanilla save at the siege's end. Nothing in Paragon was found at fault in this leg: no Paragon was started, and the build was stopped unfinished, so nothing on master was exercised.
+
+### Skips used
+
+None (nothing was played). No plot was written, in Paragon or in Eluvian.
+
+### What to do next
+
+1. Siege (Leg 7's Blocker 1) first; then play the castle from the siege's own end on Paragon's side, in the order above (the gate with Perth rather than the windmill, the hall, the demon, the Circle by the world map, the mages back, the ritual).
+2. A vanilla comparison needs a vanilla game played to the siege (a new game with Eluvian's `warp` to the village and the plots it leaves unset would not do: the plots are the state). If the user can save a vanilla game at the siege's end, that gives the start the brief assumed.
+3. Slots 71 to 79 (the final battle's Redcliffe) and Slot_9 are usable as arrival tests of the castle's areas in Paragon, not for the story of this leg.
