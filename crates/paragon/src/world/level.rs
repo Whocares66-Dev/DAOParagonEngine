@@ -3625,11 +3625,11 @@ pub fn spawn_level(
                         && let Some(atlas) = loader.image_or_none(&part.atlas, true, Addressing::Clamp)
                     {
                         let [u, v, su, sv] = part.offset_scale;
-                        entity.insert(Lightmap {
+                        entity.insert(crate::render::render_path::PathLightmap(Lightmap {
                             image: atlas,
                             uv_rect: Rect::new(u, v, u + su, v + sv),
                             bicubic_sampling: false,
-                        });
+                        }));
                     }
                 }
                 entities.push(entity.id());
@@ -4015,11 +4015,11 @@ pub(crate) fn spawn_stage_set(
                         && let Some(atlas) = loader.image_or_none(&part.atlas, true, Addressing::Clamp)
                     {
                         let [u, v, su, sv] = part.offset_scale;
-                        entity.insert(Lightmap {
+                        entity.insert(crate::render::render_path::PathLightmap(Lightmap {
                             image: atlas,
                             uv_rect: Rect::new(u, v, u + su, v + sv),
                             bicubic_sampling: false,
-                        });
+                        }));
                     }
                 }
                 entities.push(entity.id());

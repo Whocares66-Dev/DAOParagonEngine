@@ -103,6 +103,12 @@ pub struct PathMaterials {
     pub instance: Option<u32>,
 }
 
+/// A mesh's Bevy lightmap, on the entity as `Lightmap` only where Bevy reads it: the enhanced path, and the vanilla path's
+/// stand-in materials. The game's ported shaders bind the lightmap themselves, and Bevy makes a mesh bind group per
+/// lightmap and metadata slab every frame (`prepare_mesh_bind_groups`, 4 to 5 ms of the render thread in Eamon's hall).
+#[derive(Component, Clone)]
+pub struct PathLightmap(pub bevy::pbr::Lightmap);
+
 /// A light of the enhanced path's (a lamp as Bevy's PointLight): the vanilla path gives an
 /// object its lamps itself.
 #[derive(Component)]
@@ -156,9 +162,21 @@ fn swap_materials(
     path: Res<RenderPath>,
     all: Query<(Entity, &PathMaterials)>,
     added: Query<(Entity, &PathMaterials), Changed<PathMaterials>>,
+    lightmaps: Query<&PathLightmap>,
 ) {
     let mut put = |entity: Entity, materials: &PathMaterials| {
+        let lightmap = lightmaps.get(entity).ok();
         let mut entity = commands.entity(entity);
+        match lightmap {
+            Some(PathLightmap(lightmap))
+                if matches!(*path, RenderPath::Enhanced) || matches!(materials.vanilla, Vanilla::Standard(_)) =>
+            {
+                entity.insert(lightmap.clone());
+            }
+            _ => {
+                entity.remove::<bevy::pbr::Lightmap>();
+            }
+        }
         entity.remove::<(
             MeshMaterial3d<DaoStatic>,
             MeshMaterial3d<crate::render::material::DaoCharacter>,
