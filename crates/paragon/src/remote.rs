@@ -1463,6 +1463,15 @@ fn dialogue(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// Chooses reply `reply` (from 1), or with none goes on past a line that offers no reply.
 fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    // The parameter is `reply`; a driver that sent another name (`index`, `choice`) got `chosen: null` and the line was
+    // gone past as with no reply, so any other name is refused.
+    if let Some(Value::Object(map)) = &params
+        && let Some(other) = map.keys().find(|k| k.as_str() != "reply")
+    {
+        return Err(bad(format!(
+            "unknown parameter `{other}`: the reply to choose is `reply`, from 1"
+        )));
+    }
     let reply = param(&params, "reply").and_then(Value::as_u64).map(|r| r as usize);
     if !world.resource::<Dialogue>().is_playing() {
         return Err(bad("no conversation is playing"));
