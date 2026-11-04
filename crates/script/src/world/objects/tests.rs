@@ -396,6 +396,62 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     assert_eq!(w.get(c).unwrap().position, [5.0, 0.0, 0.0]);
 }
 
+/// CreateObject's creature goes through the same snap as a placement (AddToArea ends in SetPosition, 0x006B5EF0): made
+/// inside a shape it stands at the nearest safe place, and in the loading mode where it was asked.
+#[test]
+fn a_created_creature_is_snapped_like_a_placed_one() {
+    struct Made;
+    impl crate::world::game::Data for Made {
+        fn m2da_int(&self, t: i32, c: &str, r: i32, f: &str) -> Option<i32> {
+            Crate.m2da_int(t, c, r, f)
+        }
+        fn m2da_float(&self, t: i32, c: &str, r: i32, f: &str) -> Option<f32> {
+            Crate.m2da_float(t, c, r, f)
+        }
+        fn m2da_string(&self, t: i32, c: &str, r: i32, f: &str) -> Option<String> {
+            Crate.m2da_string(t, c, r, f)
+        }
+        fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
+            Crate.ground_height(at)
+        }
+        fn capsule_overlaps(&self, feet: [f32; 3], r: f32, h: f32, a: f32) -> Option<bool> {
+            Crate.capsule_overlaps(feet, r, h, a)
+        }
+        fn snap_location(
+            &self,
+            at: [f32; 3],
+            reach: f32,
+            toward: Option<[f32; 2]>,
+            probe: &crate::SafeProbe,
+        ) -> Option<Option<[f32; 3]>> {
+            Crate.snap_location(at, reach, toward, probe)
+        }
+        fn object_template(&self, _: &str) -> Option<crate::world::game::ObjectTemplate> {
+            Some(Default::default())
+        }
+    }
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let at = |x: f32| crate::commands::Location {
+        area,
+        position: [x, 0.0, 0.0],
+        facing: 0.0,
+        orientation: None,
+    };
+    let make = |w: &mut World, x: f32| {
+        let mut f = Functions::new(w);
+        f.data = Some(&Made);
+        f.create_object(32, "hurlock", at(x), "", true)
+    };
+    let inside = make(&mut w, 5.0);
+    assert_eq!(w.get(inside).unwrap().position, [6.5, 0.0, 7.0]);
+    let clear = make(&mut w, 15.0);
+    assert_eq!(w.get(clear).unwrap().position, [15.0, 0.0, 7.0]);
+    w.interface.game_mode = GameMode::Loading;
+    let loading = make(&mut w, 5.0);
+    assert_eq!(w.get(loading).unwrap().position, [5.0, 0.0, 7.0]);
+}
+
 #[test]
 fn nearest_by_tag() {
     let mut world = World::default();

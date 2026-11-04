@@ -2,6 +2,7 @@
 
 use super::shapes::kind_of;
 use crate::commands::Location;
+use crate::interface::GameMode;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::ObjectType;
@@ -66,6 +67,15 @@ impl Functions<'_> {
                 }
                 if k == ObjectType::Creature && self.data.is_some() {
                     self.load_items_from_template(id, &name, true);
+                }
+                // AddToArea ends in the creature's SetPosition, whose snap (0x006B1790) moves it to the nearest safe
+                // place where its capsule overlaps a shape or another creature; not in the loading mode (0x006B5F76)
+                // (DAOLib dev/PATHFINDING.md, "The spawn": CreateObject calls no GetSafeLocation of its own).
+                if k == ObjectType::Creature && self.world.interface.game_mode != GameMode::Loading {
+                    let landed = self.snap_placement(id, position);
+                    if let Some(o) = self.world.get_mut(id) {
+                        o.position = landed;
+                    }
                 }
                 // Added to the area (0x006861F0 → the class's add-to-area), which queues a creature's or a placeable's
                 // SPAWN on its first entry (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry").
