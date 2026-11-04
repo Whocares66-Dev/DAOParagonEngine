@@ -1046,6 +1046,12 @@ fn walk(
                 (walker.walk_speed, walker.clip_speed),
                 (walker.run_speed, walker.run_clip_speed),
             );
+            // A cycle the set is fading out (the main clip a transition clip took over from, `ClipSet::play`) is left to fade over
+            // the blend, not stopped with the speed: the controller fades `Motion` out at its blend while the `Transition` clip
+            // fades in (0x00A6B6C0, DAOLib dev/ANIMATION.md "Movement animation"), so a stop clip's first frames are drawn over
+            // the stride, not over a bare pose.
+            let fading =
+                |node: AnimationNodeIndex, clips: Option<&ClipSet>| clips.is_some_and(|c| c.is_releasing(node));
             let blended = run && walker.walk.is_some() && walker.walk != walker.run;
             let run_weight = if run { blend } else { 1.0 };
             // The run's lean into a turn (creature/lean.rs; 0x00A6A9A0, 0x00A6B7A0): while running forward, out of combat
@@ -1075,7 +1081,7 @@ fn walk(
                             active.set_speed(rate);
                             shares.push((node, weight * run_weight));
                         }
-                    } else if player.is_playing_animation(node) {
+                    } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
                         player.stop(node);
                     }
                 }
@@ -1094,7 +1100,7 @@ fn walk(
                         active.set_speed(rate);
                         shares.push((node, weight));
                     }
-                } else if player.is_playing_animation(node) {
+                } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
                     player.stop(node);
                 }
             }

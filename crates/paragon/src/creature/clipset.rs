@@ -302,6 +302,11 @@ impl ClipSet {
         false
     }
 
+    /// Whether a clip is being let go: faded out by a play after it, its weight on its way to 0 (it is stopped when out).
+    pub fn is_releasing(&self, node: AnimationNodeIndex) -> bool {
+        self.releasing.contains(&node)
+    }
+
     /// An override clip's weight for this frame (set every frame). The exe blends an override over the base clips as a lerp
     /// by its weight, and gives a weight of 1 or more the override alone (the sampler 0x00549E30; the reading is DAOLib's,
     /// ANIMATION.md "layer2"). Hung flat beside the base clips in Bevy's ratio blend, its share is `w / (w + total)`, so it is
@@ -455,6 +460,18 @@ mod tests {
     }
 
     /// The rows follow the plays: the previous is the one before the current, also when it is asked again (0x00A5FCC0).
+    /// A clip a play fades out is "releasing" until its weight is out: the movement leaves it to fade (a stop clip over the stride)
+    /// instead of stopping it with the speed, which snapped the pose to the stop clip's first frame.
+    #[test]
+    fn a_clip_a_play_fades_is_releasing_until_out() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, a, Duration::ZERO).repeat();
+        assert!(!set.is_releasing(a));
+        set.play(&mut player, b, Duration::from_secs(1)).repeat();
+        assert!(set.is_releasing(a) && !set.is_releasing(b));
+    }
+
     #[test]
     fn the_rows_follow_the_plays() {
         let (a, b) = nodes();
