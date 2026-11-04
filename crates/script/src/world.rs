@@ -144,6 +144,37 @@ pub struct Journal {
     /// 16521; `PlotManager::WriteToSave` 0x0075CE00): the strings as the save had them, written back as they were (inferred: what
     /// the strings name, and the unlock that adds one, are not read; the journal screen goes by `codex_read`).
     pub unread_codex: Vec<String>,
+    /// The conversations the journal remembers (the "story so far", Journal+0x13C), the newest first, each its lines as
+    /// `[speaker's name strref (0 for the player's), line strref, reply]`. See `begin_conversation` and the two line adders.
+    pub conversations: Vec<Vec<[u32; 3]>>,
+}
+
+/// How many conversations the journal keeps (Journal's constructor 0x006F6350 stores 0x19 at +0x19C).
+const JOURNAL_CONVERSATIONS: usize = 25;
+
+impl Journal {
+    /// A conversation begins (`Journal::BeginConversationRecord` 0x006F4A40, from `GameModeDialog::BeginConversation`
+    /// 0x0069156F): a new record at the front, the oldest let go past 25.
+    pub fn begin_conversation(&mut self) {
+        self.conversations.insert(0, Vec::new());
+        self.conversations.truncate(JOURNAL_CONVERSATIONS);
+    }
+
+    /// A line shown (`Journal::AddConversationLine` 0x006F25E0, from `GameModeDialog::ShowLine` 0x0068E3D4): the speaker's
+    /// name strref and the line's, added to the newest record. Nothing is added with no record.
+    pub fn add_conversation_line(&mut self, speaker: u32, text: u32) {
+        if let Some(record) = self.conversations.first_mut() {
+            record.push([speaker, text, 0]);
+        }
+    }
+
+    /// A reply taken (`Journal::AddPlayerConversationLine` 0x006F26B0, from `GameModeDialog::TakeReply` 0x0068DB86, when
+    /// the reply has text): the player's line, speaker 0 and the reply flag set.
+    pub fn add_player_line(&mut self, text: u32) {
+        if let Some(record) = self.conversations.first_mut() {
+            record.push([0, text, 1]);
+        }
+    }
 }
 
 /// One of the game's objects.

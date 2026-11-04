@@ -471,9 +471,14 @@ void PutStats(std::vector<sv::Stat> &stats, std::span<const dl_sv_stat> views)
 // GetModuleListWithCurrent 0x0062A3B0 and GetModuleOverrideListWithCurrent 0x0062A560). The first, a ";"-ended list of the
 // module names the character has played under, gets the current one if it lacks it. The second gets the module's tag ("SP")
 // appended on every write of the engine; here only on a new write (a blank's), as a rewrite of a file leaves it as it is.
-void PutModuleLists(const WriteCtx &ctx, sv::Stats &s)
+void PutModuleLists(const WriteCtx &ctx, sv::Stats &s, const dl_sv_creature &v)
 {
     const std::wstring tag = L"SP;";
+    // What the model holds (an imported hero's history, read from its file) is the base the two writers add to.
+    if (v.module_names && *v.module_names)
+        s.field16339 = Wide(v.module_names);
+    if (v.module_overrides && *v.module_overrides)
+        s.field16340 = Wide(v.module_overrides);
     // The current module is the campaign's resource ("single player", or an add-in's name).
     if (!ctx.module.empty())
     {
@@ -518,7 +523,15 @@ void PutQuickbars(WriteCtx &ctx, sv::Stats &s, const dl_sv_creature &v, const st
     }
     s.quickslots = std::move(bars);
     if (hero)
-        PutModuleLists(ctx, s);
+        PutModuleLists(ctx, s, v);
+    else
+    {
+        // A member's own lists stand as the file had them (the engine's writers add to the hero's party creature only).
+        if (v.module_names && *v.module_names)
+            s.field16339 = Wide(v.module_names);
+        if (v.module_overrides && *v.module_overrides)
+            s.field16340 = Wide(v.module_overrides);
+    }
     s.currentQbar = static_cast<uint32_t>(v.current_quickbar);
     s.lockQbar = static_cast<int8_t>(v.quickbar_locked != 0);
 }
@@ -1161,6 +1174,13 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
         at->guids.clear();
         for (const auto g : Span(d.guids, d.guid_count))
             at->guids.push_back(Wide(g));
+    }
+    c.journal.conversations.clear();
+    for (const auto &conv : Span(v.conversations, v.conversation_count))
+    {
+        auto &lines = c.journal.conversations.emplace_back();
+        for (const auto &l : Span(conv.lines, conv.line_count))
+            lines.push_back({l.speaker, l.text, l.reply});
     }
     for (const auto &p : Span(v.plot_actions, v.plot_action_count))
     {

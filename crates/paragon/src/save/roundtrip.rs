@@ -191,6 +191,7 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
     .expect("capture");
     // Laid over a file as a write over a base is (savewrite.rs: the areas held, the engine's quirks).
     crate::save::savewrite::with_areas(&mut again);
+    crate::save::capture::split_save_abilities(&mut again, &install);
     crate::save::savewrite::quirks(&mut again, &|_| false);
     let original = std::fs::read(daolib_sys::save::find_save(name)?).expect("read");
     Some((again, original))
@@ -277,7 +278,7 @@ fn a_save_written_over_the_blank_is_listed_against_the_save() {
 /// explored map, the command lists and the AOEs. Every difference is printed; one under these prefixes fails the test.
 #[test]
 fn a_das_reloads_with_what_the_json_keeps() {
-    // The lists the switch must not lose. (The story so far has no field in the model, so neither format keeps it.)
+    // The lists the switch must not lose. (The story so far is `journal_conversations`.)
     const LISTS: &[&str] = &[
         ".campaign.journal_",
         ".campaign.plot_actions",
@@ -321,6 +322,9 @@ const KNOWN: &[&str] = &[
     // A map whose player pin names an area no pin of the game's data has is saved with none (the pin is looked up by its area
     // in the data, `restore_world_map_routes`).
     ".campaign.world_map_maps[].player",
+    // A write adds the current module to the hero's list (GetModuleListWithCurrent 0x0062A3B0), as every save of the engine
+    // does: a file that lacks it gains it.
+    ".hero.module_names",
 ];
 
 fn whole(save: &Save) -> serde_json::Value {

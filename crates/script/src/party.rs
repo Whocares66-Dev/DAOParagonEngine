@@ -43,6 +43,10 @@ pub struct PartyData {
     /// The active party's order (+0x234), the order its members joined in: the active list keeps it, not the creatures'
     /// ids. The hero, ACTIVE until a state is set, is first where it is not here.
     pub joined: Vec<u32>,
+    /// The pool's order (+0x244): a creature is appended when its first state is set (0x0063A020) and taken out with
+    /// state 0 (0x0063B8B0). A save lists the pool in it (CCParty::WriteToSave 0x006347B8 after the active list); a
+    /// creature whose entry was not seen (none in a fresh world) comes after these, by id.
+    pub pooled: Vec<u32>,
     /// #34: the party's HoldPositions (+0xA4, ToggleHoldPartyMessage 0x0062F1F0): the follow and
     /// its jumps stop while it is set, and the conversation's end places no one.
     pub hold: bool,
@@ -66,6 +70,7 @@ impl Default for PartyData {
             leader: OBJECT_INVALID,
             non_party: Vec::new(),
             joined: Vec::new(),
+            pooled: Vec::new(),
             hold: false,
             run: true,
             follow: Default::default(),
@@ -140,6 +145,19 @@ pub fn members(world: &World) -> Vec<u32> {
     found
 }
 
+/// The pool's order kept as states are set (0x0063A020 appends, 0x0063B8B0 removes).
+fn note_pooled(world: &mut World, o: u32) {
+    let in_pool = in_pool(world, o);
+    let pooled = &mut world.party_state.pooled;
+    match pooled.iter().position(|p| *p == o) {
+        Some(at) if !in_pool => {
+            pooled.remove(at);
+        }
+        None if in_pool => pooled.push(o),
+        _ => {}
+    }
+}
+
 /// The active list's order kept as a creature's state changes: appended where it joins the active party, taken out where
 /// it leaves it (0x00637560 adds, 0x006377E0 removes).
 fn note_joined(world: &mut World, o: u32) {
@@ -166,7 +184,8 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
         .into_iter()
         .filter(|&o| o != hero && states.contains(&follower_state(world, o)))
         .collect();
-    found.sort_unstable();
+    let pooled = &world.party_state.pooled;
+    found.sort_by_key(|o| (pooled.iter().position(|p| p == o).unwrap_or(usize::MAX), *o));
     // The hero is in the pool always (INVALID is refused for it, 0x0063B8B0), in the active party by its state.
     if states.contains(&follower_state(world, hero)) {
         found.insert(0, hero);
@@ -614,6 +633,7 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
         c.state.insert("follower_state", state);
     }
     renew_follower_entry(world, o);
+    note_pooled(world, o);
     // In the order the save lists its pool (inferred: the saved order of the list at +0x244 is taken for the joins').
     note_joined(world, o);
 }
@@ -824,6 +844,7 @@ impl Functions<'_> {
         if was_member && !in_party(self.world, o) {
             left_active_party(self.world, o, was_controlled);
         }
+        note_pooled(self.world, o);
         if was_member != in_party(self.world, o) {
             note_joined(self.world, o);
         }
@@ -1242,6 +1263,44 @@ mod tests {
         restore_follower_state(&mut loaded, b, ACTIVE);
         restore_follower_state(&mut loaded, a, ACTIVE);
         assert_eq!(members(&loaded), [loaded.hero(), b, a]);
+    }
+
+    /// The pool keeps the order its members first got a state in (+0x244), not their ids; a member's later state change
+    /// leaves its place, and INVALID takes it out.
+    #[test]
+    fn the_pool_keeps_the_order_of_first_states() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let first = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+        let second = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(second), I(AVAILABLE)]);
+        call(&mut w, hero, 706, &[O(first), I(ACTIVE)]);
+        assert_eq!(pool(&w), [hero, second, first]);
+        call(&mut w, hero, 706, &[O(second), I(ACTIVE)]);
+        assert_eq!(pool(&w), [hero, second, first]);
+        call(&mut w, hero, 706, &[O(second), I(0)]);
+        call(&mut w, hero, 706, &[O(second), I(AVAILABLE)]);
+        assert_eq!(pool(&w), [hero, first, second]);
+    }
+
+    /// The journal's conversations: lines go to the newest record, none without one, the player's with speaker 0, and the
+    /// 26th record lets the oldest go (Journal+0x19C = 25, 0x006F4A40).
+    #[test]
+    fn the_journal_keeps_25_conversations_newest_first() {
+        let mut j = crate::world::Journal::default();
+        j.add_conversation_line(5, 6);
+        assert!(j.conversations.is_empty());
+        j.begin_conversation();
+        j.add_conversation_line(100, 7);
+        j.add_player_line(8);
+        assert_eq!(j.conversations, [vec![[100, 7, 0], [0, 8, 1]]]);
+        for i in 0..30 {
+            j.begin_conversation();
+            j.add_conversation_line(i, i);
+        }
+        assert_eq!(j.conversations.len(), 25);
+        assert_eq!(j.conversations[0], [[29, 29, 0]]);
+        assert_eq!(j.conversations[24], [[5, 5, 0]]);
     }
 
     #[test]

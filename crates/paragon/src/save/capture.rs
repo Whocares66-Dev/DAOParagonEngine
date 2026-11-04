@@ -362,6 +362,8 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         current_quickbar: world.interface.quickbars.get(&id).map_or(0, |b| b.current),
         quickbar_locked: world.interface.quickbars.get(&id).is_some_and(|b| b.locked),
         auto_level_up: false,
+        module_names: String::new(),
+        module_overrides: String::new(),
         appearance: SavedAppearance {
             kind: (o.appearance > 0).then_some(o.appearance),
             gender: state("gender"),
@@ -664,6 +666,7 @@ pub fn capture(
         world_map_gui: world.interface.world_map.gui_status,
         plot_destinations: world.interface.plot_destinations.clone(),
         journal_marked: world.journal.marked.clone(),
+        journal_conversations: world.journal.conversations.clone(),
         // Every pin by its map's tag and its own, with its status.
         world_map_pins: {
             let wm = &world.interface.world_map;
@@ -784,6 +787,15 @@ pub fn capture(
     save.events = events_of(world);
     if let Some(base) = base {
         keep_stored_poses(&mut save, base, tree);
+        // An imported hero's module history stands as the file had it.
+        save.hero.module_names = base.hero.module_names.clone();
+        save.hero.module_overrides = base.hero.module_overrides.clone();
+        for c in &mut save.party.pool {
+            if let Some(b) = base.party.pool.iter().find(|b| b.id == c.id) {
+                c.module_names = b.module_names.clone();
+                c.module_overrides = b.module_overrides.clone();
+            }
+        }
     }
     Ok(save)
 }
@@ -1057,8 +1069,41 @@ pub fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std:
     };
     let tree = world.get_resource::<savegame::SaveTree>().cloned().unwrap_or_default();
     let live = crate::scripting::commands::live_of(world);
-    let save = capture(&script.0, base.as_deref(), &tree, &outline, &live)?;
+    let mut save = capture(&script.0, base.as_deref(), &tree, &outline, &live)?;
+    if let Some(install) = world.get_resource::<crate::world::level::Install>() {
+        split_save_abilities(&mut save, &install.0);
+    }
     Ok((save, base))
+}
+
+/// [`split_abilities`] over every creature of a save, by the install's abi_base.
+pub fn split_save_abilities(save: &mut Save, install: &daolib_sys::Index) {
+    let areas = save.areas.iter_mut().flat_map(|a| a.creatures.iter_mut());
+    let creatures = areas
+        .chain(save.party.pool.iter_mut())
+        .chain(std::iter::once(&mut save.hero));
+    split_abilities(creatures, &|a| {
+        install
+            .worksheet_cell(1, a, "AbilityType")
+            .ok()
+            .and_then(|c| c.number())
+            .map(|n| n as i32)
+    });
+}
+
+/// Each creature's abilities into the three lists a save keeps, by abi_base's AbilityType: talents 16306, spells 16305 and
+/// skills 16307 (the writer's lists, `CCCreatureStats::WriteToSave` 0x0071EDC0's mirror, SAVE_WRITER.md), each in the order
+/// given (`AddAbility` 0x0071EAC0 appends to its type's vector). An item's ability (type 4) is not saved: the item gives
+/// it again; one with no row is in none (`AddAbility` returns before the add).
+fn split_abilities<'a>(creatures: impl Iterator<Item = &'a mut SavedCreature>, type_of: &dyn Fn(i32) -> Option<i32>) {
+    use paragon_script::{Abilities, SKILL_ABILITY, SPELL_ABILITY, TALENT_ABILITY};
+    for c in creatures {
+        let mut all = Abilities::default();
+        all.extend(std::mem::take(&mut c.talents));
+        c.talents = all.of_type(TALENT_ABILITY, type_of);
+        c.spells = all.of_type(SPELL_ABILITY, type_of);
+        c.skills = all.of_type(SKILL_ABILITY, type_of);
+    }
 }
 
 /// The running game saved under `name` (a file of Paragon's saves folder); its path.
@@ -1183,6 +1228,27 @@ pub fn remember_played(load: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The abilities in the order given become the talent, spell and skill lists, each in its order; an item's ability and
+    /// one with no row are in none.
+    #[test]
+    fn abilities_split_into_the_three_lists() {
+        let kind = |a: i32| match a {
+            100 | 200 | 300 => Some(1),
+            1000 | 2000 => Some(2),
+            600 => Some(3),
+            700 => Some(4),
+            _ => None,
+        };
+        let mut c = SavedCreature {
+            talents: vec![300, 1000, 100, 700, 600, 2000, 200, 9],
+            ..Default::default()
+        };
+        split_abilities(std::iter::once(&mut c), &kind);
+        assert_eq!(c.talents, [300, 100, 200]);
+        assert_eq!(c.spells, [1000, 2000]);
+        assert_eq!(c.skills, [600]);
+    }
 
     /// A character's autosaves fill slots 1 to 4, then the oldest is taken (players.md "The slot and the gates"); another
     /// character's are its own.
@@ -1358,7 +1424,7 @@ mod tests {
                 command: 3,
                 command_param: 4,
                 target_object: 99,
-                condition_object: u32::MAX,
+                condition_object: 0,
                 item_tag: "tag".into(),
                 item_resref: "resref".into(),
             }],

@@ -792,6 +792,10 @@ trait ConversationScripts {
     fn plot_flag(&mut self, world: &mut ScriptWorld, plot: &str, flag: i32, owner: u32) -> bool;
     /// A plot's flag set as the engine sets it (SetPlotFlag 0x0075F7E0), the plot's script told.
     fn set_plot_flag(&mut self, world: &mut ScriptWorld, plot: &str, flag: i32, value: bool, owner: u32);
+    /// The name's string reference of a creature made from this template (its LocName), 0xFFFFFFFF for none.
+    fn name_strref(&self, _template: &str) -> u32 {
+        u32::MAX
+    }
 }
 
 /// The install's scripts and plots.
@@ -821,6 +825,15 @@ impl ConversationScripts for Installed<'_> {
             value,
             owner,
         );
+    }
+
+    fn name_strref(&self, template: &str) -> u32 {
+        self.install
+            .read(&format!("{template}.utc"))
+            .ok()
+            .and_then(|b| daolib_sys::Creature::parse(&b).ok())
+            .and_then(|c| c.name_strref())
+            .unwrap_or(u32::MAX)
     }
 }
 
@@ -1068,6 +1081,18 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
         return false;
     };
     switch(run.world, &l, true);
+    if !l.ambient {
+        // GameModeDialog::ShowLine (0x0068E3D4) adds the line to the journal's newest conversation (AddConversationLine
+        // 0x006F25E0): the speaker's name strref and the line's. That it is called for a line passed over, and the strref of
+        // a speaker with no name (the hero's, which the player gave), are INFERRED (#169).
+        let speaker = speaker_of(run.world, playing.owner, &l);
+        let name = run
+            .world
+            .0
+            .get(speaker)
+            .map_or(u32::MAX, |o| run.scripts.name_strref(&o.resref));
+        run.world.0.journal.add_conversation_line(name, l.text);
+    }
     if playing.started && l.ambient && std::mem::take(&mut playing.bound) {
         // ReleaseAllParticipants (0x007F0870(0)), the cut-bound ones with the owner and the hero.
         let released = playing.participants.release_all(false);
@@ -1218,6 +1243,8 @@ fn start(
         } else {
             // A conversation clears its owner's barks.
             clear_barks(&mut commands, &mut run, &barks, &mut ended, |b| b.owner == s.owner);
+            // GameModeDialog::BeginConversation (0x0069156F) opens the journal's record for it, before its first line.
+            run.world.0.journal.begin_conversation();
             let mut playing = Playing {
                 owner: s.owner,
                 owner_tag: s.tag.clone(),
@@ -1678,6 +1705,12 @@ fn choose(
         let Some(reply) = chosen.and_then(|i| playing.replies.get(i).copied()) else {
             return;
         };
+        // TakeReply (0x0068DB86): a reply with text goes to the journal (AddPlayerConversationLine 0x006F26B0).
+        if let Some(r) = line(&playing.conversation, reply)
+            && !run.talks.text(r.text).is_empty()
+        {
+            run.world.0.journal.add_player_line(r.text);
+        }
         advance(
             &mut run,
             &playing.conversation,

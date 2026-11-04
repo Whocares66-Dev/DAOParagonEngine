@@ -361,6 +361,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         current_quickbar: _, // restored with the quick bars
         quickbar_locked: _,  // restored with the quick bars
         auto_level_up: _,    // not restored: no reader of it yet
+        module_names: _,     // kept from the file by the capture
+        module_overrides: _,
     } = c;
     let queued = f.world.queue_len();
     let now = f.world.now;
@@ -414,7 +416,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             o.strings.insert("name", name.clone());
         }
         set_vars(&mut o.locals, &c.vars);
-        o.abilities.extend(c.spells.iter().chain(&c.talents).chain(&c.skills));
+        // The loader's order: talents, spells, then skills (0x0071EDC0).
+        o.abilities.extend(c.talents.iter().chain(&c.spells).chain(&c.skills));
         o.abilities.extend(c.modal_abilities.iter());
         // The save's load fills the list IsModalAbilityActive reads (SavegameCreatureModalAbilityList, through
         // 0x0071DA90(id, 1, 1); DAOLib dev/ABILITIES.md): the upkeep effects restored with the creature do not run
@@ -784,6 +787,7 @@ pub fn world_from_save(
         save.campaign.world_map_activated.as_deref(),
     );
     world.interface.plot_destinations = save.campaign.plot_destinations.clone();
+    world.journal.conversations = save.campaign.journal_conversations.clone();
     // The active (marked) quest, made active after the quest lists as the engine's load does (0x006F81F5) if it is still
     // among the active ones, else none (lib-agent-2's reading; DAOLib dev/SAVES.md).
     let marked = &save.campaign.journal_marked;

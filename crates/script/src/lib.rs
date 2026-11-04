@@ -34,7 +34,7 @@ mod vm;
 mod world;
 
 pub use chanters::{ChanterBoard, ChanterEntry};
-pub use combat::abilities::Abilities;
+pub use combat::abilities::{Abilities, SKILL as SKILL_ABILITY, SPELL as SPELL_ABILITY, TALENT as TALENT_ABILITY};
 pub use combat::ability::{
     ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, ANIMATION_EVENT_ABILITY_IMPACT, AbilityRow, DISABLED,
     Flight, ITEM_TYPE, ItemFrom, MAX_RANGE, PROJECTILE_LAUNCHED, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM,

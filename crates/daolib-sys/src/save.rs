@@ -228,6 +228,8 @@ mod sys {
         pub current_quickbar: i32,
         pub quickbar_locked: u8,
         pub auto_level_up: u8,
+        pub module_names: *const c_char,
+        pub module_overrides: *const c_char,
         pub has_appearance_type: i32,
         pub appearance_type: i32,
         pub has_appearance_gender: i32,
@@ -460,6 +462,19 @@ mod sys {
     }
 
     #[repr(C)]
+    pub struct dl_sv_conv_line {
+        pub speaker: u32,
+        pub text: u32,
+        pub reply: u8,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_conversation {
+        pub lines: *const dl_sv_conv_line,
+        pub line_count: u32,
+    }
+
+    #[repr(C)]
     pub struct dl_sv_campaign {
         pub id: u32,
         pub resource: *const c_char,
@@ -479,6 +494,8 @@ mod sys {
         pub journal_marked: *const c_char,
         pub destinations: *const dl_sv_destination,
         pub destination_count: u32,
+        pub conversations: *const dl_sv_conversation,
+        pub conversation_count: u32,
         pub plot_actions: *const dl_sv_plot_action,
         pub plot_action_count: u32,
         pub plot_actions_enabled: u8,
@@ -924,6 +941,13 @@ pub struct SavedCreature {
     #[serde(default)]
     pub quickbar_locked: bool,
     pub auto_level_up: bool,
+    /// The hero's module history (the party creature's 16339 and 16340, writers `GetModuleListWithCurrent` 0x0062A3B0 and
+    /// `GetModuleOverrideListWithCurrent` 0x0062A560): ";"-ended names, "" where the creature has none. An imported hero
+    /// brings the modules it has played; a write adds the current one to the first.
+    #[serde(default)]
+    pub module_names: String,
+    #[serde(default)]
+    pub module_overrides: String,
     pub appearance: SavedAppearance,
     pub equipment_set: i32,
     pub equipment: Vec<SavedItem>,
@@ -1292,6 +1316,12 @@ pub struct SavedCampaign {
     /// the GUIDs of the plots naming it (16514, 16515).
     #[serde(default)]
     pub plot_destinations: Vec<(String, Vec<String>)>,
+    /// The journal's conversations, the newest first (SavegameJournalConversationList 16516): each its lines in the order
+    /// said, as [speaker's name strref (0 for the player's), line strref, reply (1 for the player's)] (16518 to 16520;
+    /// `Journal::AddConversationLine` 0x006F25E0, `AddPlayerConversationLine` 0x006F26B0). The "story so far" the
+    /// journal's screen shows.
+    #[serde(default)]
+    pub journal_conversations: Vec<Vec<[u32; 3]>>,
     /// The journal's active (marked) quest (SavegameJournal's own SavegameJournalResRef, 16510): its plot's resref, or ""
     /// for none (DAOLib dev/SAVES.md).
     #[serde(default)]
@@ -1519,6 +1549,8 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
         current_quickbar: c.current_quickbar,
         quickbar_locked: c.quickbar_locked != 0,
         auto_level_up: c.auto_level_up != 0,
+        module_names: cs(c.module_names),
+        module_overrides: cs(c.module_overrides),
         appearance: SavedAppearance {
             kind: (c.has_appearance_type != 0).then_some(c.appearance_type),
             gender: (c.has_appearance_gender != 0).then_some(c.appearance_gender),
@@ -1706,6 +1738,15 @@ fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
         plot_destinations: list(c.destinations, c.destination_count)
             .iter()
             .map(|d| (cs(d.tag), strings(d.guids, d.guid_count)))
+            .collect(),
+        journal_conversations: list(c.conversations, c.conversation_count)
+            .iter()
+            .map(|conv| {
+                list(conv.lines, conv.line_count)
+                    .iter()
+                    .map(|l| [l.speaker, l.text, u32::from(l.reply)])
+                    .collect()
+            })
             .collect(),
         plot_actions: list(c.plot_actions, c.plot_action_count)
             .iter()

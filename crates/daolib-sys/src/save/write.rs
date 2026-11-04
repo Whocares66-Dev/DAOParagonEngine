@@ -335,6 +335,8 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
     o.current_quickbar = c.current_quickbar;
     o.quickbar_locked = u8::from(c.quickbar_locked);
     o.auto_level_up = u8::from(c.auto_level_up);
+    o.module_names = a.s(&c.module_names);
+    o.module_overrides = a.s(&c.module_overrides);
     let app = &c.appearance;
     o.has_appearance_type = i32::from(app.kind.is_some());
     o.appearance_type = app.kind.unwrap_or(0);
@@ -569,6 +571,23 @@ fn campaign(a: &mut Arena, c: &super::SavedCampaign) -> sys::dl_sv_campaign {
         })
         .collect();
     (o.destinations, o.destination_count) = a.v(list);
+    let list = c
+        .journal_conversations
+        .iter()
+        .map(|conv| {
+            let lines = conv
+                .iter()
+                .map(|l| sys::dl_sv_conv_line {
+                    speaker: l[0],
+                    text: l[1],
+                    reply: u8::from(l[2] != 0),
+                })
+                .collect();
+            let (lines, line_count) = a.v(lines);
+            sys::dl_sv_conversation { lines, line_count }
+        })
+        .collect();
+    (o.conversations, o.conversation_count) = a.v(list);
     let list = c
         .plot_actions
         .iter()

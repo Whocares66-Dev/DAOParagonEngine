@@ -17,9 +17,10 @@ use paragon_script::{
     PLAY_ANIMATION, Subaction, TURN, Tactic, TacticsData, USE_ABILITY, WAIT, World,
 };
 
-/// SavegameTacticEntryTargetObjectID and ConditionObjectID: 0xFFFFFFFF for no object, and 0 where the row names none (the
-/// rows of the original's saves hold 0 for most; the getters answer their defaults for them).
-const NO_OBJECT: u32 = u32::MAX;
+/// SavegameTacticEntryTargetObjectID and ConditionObjectID where the row names no object: 0. The row's constructor
+/// (0x007AD310) zeroes both and only the GUI sets them (DAOLib dev/PARTY.md), and the rows of the original's saves hold 0.
+/// A 0xFFFFFFFF, which an earlier Paragon wrote, reads as none too.
+const NO_OBJECT: u32 = 0;
 
 /// A SCRIPT facing in degrees as an orientation vector (DAOLib dev/script_commands/locations.md): 0 is -y. A location's
 /// facing here is the engine angle, so it goes through `paragon_script::mirror_facing` on the way.
@@ -295,7 +296,7 @@ fn subaction_to_saved(s: &Subaction) -> SavedSubaction {
 }
 
 fn tactic_from_saved(e: &SavedTacticEntry) -> Tactic {
-    let object = |id: u32| (id != NO_OBJECT && id != 0).then_some(id);
+    let object = |id: u32| (id != NO_OBJECT && id != u32::MAX).then_some(id);
     Tactic {
         enabled: e.enabled,
         target_type: i32::from(e.target),
@@ -597,6 +598,19 @@ mod tests {
         assert_eq!(queued.len(), 3);
         assert!(current.is_none());
         assert_eq!(queued[0].data.ints, [500]);
+    }
+
+    /// A row with no object is saved with 0, as the original's rows are; an older Paragon save's 0xFFFFFFFF reads as none.
+    #[test]
+    fn a_tactic_row_without_an_object_is_saved_as_0() {
+        let row = tactic_from_saved(&SavedTacticEntry {
+            target_object: u32::MAX,
+            condition_object: 0,
+            ..SavedTacticEntry::default()
+        });
+        assert_eq!((row.target_object, row.condition_object), (None, None));
+        let saved = saved_from_tactic(&row);
+        assert_eq!((saved.target_object, saved.condition_object), (0, 0));
     }
 
     #[test]

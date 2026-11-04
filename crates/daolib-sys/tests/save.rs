@@ -717,3 +717,50 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
     eprintln!("{} saves", saves.len());
     assert!(bad.is_empty(), "not written back as read:\n{}", bad.join("\n"));
 }
+
+/// The journal's conversations (the story so far, 16516 to 16520) read from the save, are written back as they were, and a
+/// changed list comes back: a line added to the newest and a record dropped, the player's line with speaker 0.
+#[test]
+fn the_journals_conversations_round_trip() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let mut save = Save::parse(&original).expect("save");
+    let before = save.campaign.journal_conversations.clone();
+    let same = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    assert_eq!(same.campaign.journal_conversations, before);
+    if before.is_empty() {
+        save.campaign.journal_conversations.push(Vec::new());
+    }
+    save.campaign.journal_conversations[0].push([100_912, 12_194, 0]);
+    save.campaign.journal_conversations[0].push([0, 12_233, 1]);
+    let changed = save.campaign.journal_conversations.clone();
+    let again = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    assert_eq!(again.campaign.journal_conversations, changed);
+    // An older JSON without the field reads as none.
+    let mut json = serde_json::to_value(&save.campaign).unwrap();
+    json.as_object_mut().unwrap().remove("journal_conversations");
+    let back: daolib_sys::save::SavedCampaign = serde_json::from_value(json).unwrap();
+    assert!(back.journal_conversations.is_empty());
+}
+
+/// The hero's module history (the party creature's 16339 and 16340) is read, written back as it was, and a longer one
+/// comes back with the current module still listed.
+#[test]
+fn the_heros_module_history_round_trips() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let mut save = Save::parse(&original).expect("save");
+    let (names, overrides) = (save.hero.module_names.clone(), save.hero.module_overrides.clone());
+    eprintln!("module lists: {names:?} {overrides:?}");
+    let same = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    assert_eq!(same.hero.module_names, names);
+    assert_eq!(same.hero.module_overrides, overrides);
+    save.hero.module_names = format!("{names}an_addin;");
+    let again = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    assert_eq!(again.hero.module_names, format!("{names}an_addin;"));
+    assert_eq!(again.hero.module_overrides, overrides);
+}

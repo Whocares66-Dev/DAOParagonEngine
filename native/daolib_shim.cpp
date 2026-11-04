@@ -8207,6 +8207,8 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
         o.current_quickbar = static_cast<int32_t>(s.currentQbar.value_or(0));
         o.quickbar_locked = s.lockQbar.value_or(0) != 0;
         o.auto_level_up = s.autoLevelUp.value_or(0) != 0;
+        o.module_names = a.Str(s.field16339.value_or(L""));
+        o.module_overrides = a.Str(s.field16340.value_or(L""));
     }
     o.morph_name = "";
     if (c.appearance)
@@ -8445,6 +8447,17 @@ dl_sv_campaign CampaignView(Arena &a, const sv::Campaign &c)
         destinations.push_back(one);
     }
     a.Set(o.destinations, o.destination_count, std::move(destinations));
+    std::vector<dl_sv_conversation> conversations;
+    for (const auto &conv : c.journal.conversations)
+    {
+        std::vector<dl_sv_conv_line> lines;
+        for (const auto &l : conv)
+            lines.push_back({l.speaker, l.text, l.reply});
+        dl_sv_conversation one{};
+        a.Set(one.lines, one.line_count, std::move(lines));
+        conversations.push_back(one);
+    }
+    a.Set(o.conversations, o.conversation_count, std::move(conversations));
     std::vector<dl_sv_plot_action> actions;
     for (const auto &p : c.plotActions.list)
         actions.push_back({p.id, p.state, p.count.value_or(0), p.updated});

@@ -1520,6 +1520,8 @@ extern "C"
         int32_t current_quickbar;  // SavegameCurentQbar (16317), 0 where absent
         uint8_t quickbar_locked;   // SavegameLockQbar (16318)
         uint8_t auto_level_up;
+        const char *module_names;     // the party creature's module list (16339), "" where absent
+        const char *module_overrides; // its override list (16340)
         int32_t has_appearance_type, appearance_type;
         int32_t has_appearance_gender, appearance_gender;
         int32_t has_appearance_original, appearance_original;
@@ -1732,6 +1734,20 @@ extern "C"
         uint32_t guid_count;
     } dl_sv_destination;
 
+    typedef struct dl_sv_conv_line
+    {
+        uint32_t speaker; // the speaker's name strref, 0 for the player's line
+        uint32_t text;    // the line's strref
+        uint8_t reply;    // 1 for the player's
+    } dl_sv_conv_line;
+
+    // One of the journal's conversations (16517): its lines, in the order said.
+    typedef struct dl_sv_conversation
+    {
+        const dl_sv_conv_line *lines;
+        uint32_t line_count;
+    } dl_sv_conversation;
+
     typedef struct dl_sv_campaign
     {
         uint32_t id;
@@ -1752,6 +1768,8 @@ extern "C"
         const char *journal_marked; // the quest marked active (16510), "" for none
         const dl_sv_destination *destinations; // the journal's plot destinations (16513 to 16515)
         uint32_t destination_count;
+        const dl_sv_conversation *conversations; // the journal's conversations (16516), the newest first
+        uint32_t conversation_count;
         const dl_sv_plot_action *plot_actions;
         uint32_t plot_action_count;
         uint8_t plot_actions_enabled;
