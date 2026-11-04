@@ -111,6 +111,16 @@ pub fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
     }
 }
 
+/// A saved object's immortal flag (SavegameObjectImmortal 16220) as the save load puts it back: `CCObject::LoadFromStruct`
+/// (0x00698ED0) stores the byte alone (+0x2BC), as the template's is (area.rs), not `set_immortal`'s property write. So a
+/// follower the save has immortal keeps Health's minimum at 0, as seen in the original (`SetCreatureProperty` health 0
+/// took it to 0, dead with no death effect), where after `Engine_SetImmortal(1)` the same write stopped at 1.
+pub fn restore_immortal(world: &mut crate::world::World, o: u32, v: i32) {
+    if let Some(x) = world.object_mut(o) {
+        x.state.insert("immortal", v);
+    }
+}
+
 /// A creature's sound set (creature +0x96C, a name such as `ss_pc_mhuman_wise`): the one its barks play from
 /// (PlaySoundSet's lines are `sst_<set>`'s and `sse_<set>`'s), kept in its `strings` under this key. None or empty: no
 /// set.
@@ -698,6 +708,32 @@ mod tests {
         assert_eq!(call(&mut w, c, 217, &[O(p)]), [I(1)]);
         call(&mut w, c, 187, &[O(p), I(9)]);
         assert_eq!(w.get(p).unwrap().state["always_visible"], 1);
+    }
+
+    /// A save's immortal flag is put back without Health's minimum (seen in the original): a health set to 0 stays 0,
+    /// where after `Engine_SetImmortal(1)` it stops at 1.
+    #[test]
+    fn a_restored_immortal_keeps_no_health_minimum() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        super::restore_immortal(&mut w, c, 1);
+        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(1)]);
+        call(
+            &mut w,
+            c,
+            740,
+            &[O(c), I(crate::combat::HEALTH), Value::Float(0.0), I(3)],
+        );
+        assert_eq!(crate::world::properties::health_of(&w, c), 0);
+        call(&mut w, c, 220, &[O(c), I(1)]);
+        call(
+            &mut w,
+            c,
+            740,
+            &[O(c), I(crate::combat::HEALTH), Value::Float(0.0), I(3)],
+        );
+        assert_eq!(crate::world::properties::health_of(&w, c), 1);
     }
 
     #[test]

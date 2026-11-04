@@ -438,7 +438,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         }
         o.effects = c.effects.iter().map(|e| effect_of(e, now)).collect();
     }
-    paragon_script::set_immortal(f.world, id, c.immortal.into());
+    paragon_script::restore_immortal(f.world, id, c.immortal.into());
     // SavegamePlayerSoundSet (16951) through SetSoundSet without the default (the save load 0x006BE980, 0x006BF06C to
     // 0x006BF0A9), where the record has one. SavegameDefaultSoundSet (16952, +0x988) is not carried by the save's
     // record: the default stays the template's.
@@ -592,7 +592,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         }
         o.effects = p.effects.iter().map(|e| effect_of(e, now)).collect();
     }
-    paragon_script::set_immortal(f.world, id, p.immortal.into());
+    paragon_script::restore_immortal(f.world, id, p.immortal.into());
     for item in &p.items {
         let saved = item_of(item, f.world.now);
         paragon_script::restore_item(f, id, &saved, Holding::Pack);

@@ -143,7 +143,7 @@ pub use vm::list_scripts::list_scripts_of;
 pub use vm::machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use vm::value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::creature::{
-    DEFAULT_SOUND_SET, SOUND_SET, load_sound_set, set_immortal, set_sound_set, sound_set, state_key,
+    DEFAULT_SOUND_SET, SOUND_SET, load_sound_set, restore_immortal, set_immortal, set_sound_set, sound_set, state_key,
 };
 pub use world::game::{Data, ObjectTemplate};
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
