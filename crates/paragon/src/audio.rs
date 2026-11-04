@@ -174,7 +174,24 @@ impl InstallVoices {
         .iter()
         .map(|f| game.join(f))
         .filter(|f| f.is_dir())
-        .collect();
+        .collect::<Vec<_>>();
+        // The add-ins' own banks (the GOG install keeps its DLC as plain files: Shale's `shale_new.fsb` is in
+        // `Addins\dao_prc_cp_2\module\audio\vo\en-us\vo`): searched after the base game's. INFERRED: every installed add-in's
+        // folder, enabled or not (AddIns.xml's order is not read here); a bank's name is the speaker's, so a clash is rare.
+        let mut addins: Vec<PathBuf> = std::fs::read_dir(game.join("Addins"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|e| {
+                [r"module\audio\vo\en-us\vo", r"core\audio\vo\en-us\vo"]
+                    .into_iter()
+                    .map(move |f| e.path().join(f))
+            })
+            .filter(|f| f.is_dir())
+            .collect();
+        addins.sort();
+        let mut folders = folders;
+        folders.extend(addins);
         Self {
             folders,
             banks: Mutex::default(),
