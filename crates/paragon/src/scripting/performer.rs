@@ -350,7 +350,16 @@ pub(super) fn play_stance(
     performer.drawing = Some((now, row, 0));
     // The weapons follow the clip's events, not `stance`'s.
     performer.drawn = drawn;
-    Some(seconds)
+    // The step's own sub-action 37 has its flag 3 set (0x007A26E0, `CDataArrays::SetFlag(3, 1)` on the row's and the unarmed row's):
+    // its duration is `L - L * 20 / 100` in integer milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), the clip's last fifth left
+    // to the animation's own end. Vanilla's quick draw (1.133 s clip) ends its command 0.93 s in, Eluvian 2026-11-04.
+    Some(stance_step(seconds))
+}
+
+/// The length of sub-action 48's clip step: `L - L * 20 / 100` in integer milliseconds.
+fn stance_step(seconds: f32) -> f32 {
+    let ms = (seconds * 1000.0).round() as i32;
+    (ms - ms * 20 / 100) as f32 / 1000.0
 }
 
 /// A draw or sheathe over the legs (`0x007A4F90` with its overlay set; `CCCreature::SetCombatState`'s enter and leave on
@@ -2210,5 +2219,18 @@ mod figure_tests {
         app.update();
         assert!(dangling(app.world_mut()).is_empty());
         assert!(app.world().get::<Weapons>(drawn.figure).is_none());
+    }
+}
+
+#[cfg(test)]
+mod stance_tests {
+    use super::stance_step;
+
+    /// Vanilla's quick draw (anim_combat 177, a 1.1333 s clip) ended its command 0.93 s after its start (Eluvian, Lyna, the
+    /// basement), its exit (101, the same clip length) 0.92 s: the clip's length less a fifth (0x007A26E0 sets flag 3).
+    #[test]
+    fn a_draws_step_is_its_clip_less_a_fifth() {
+        assert!((stance_step(1.13333) - 0.907).abs() < 1e-4);
+        assert!((stance_step(1.0) - 0.8).abs() < 1e-6);
     }
 }
