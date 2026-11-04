@@ -16,6 +16,8 @@
 //! the eyes, whose rest is a 120 degree turn, a delta on the other side turns them about another axis
 //! (the eyes rolled up and aside, much white showing).
 //!
+//! The limit is one on the whole turn, blended by its axis (`limited`, ANIMATION.md "Clamp").
+//!
 //! Targets (automatic mode, 0x006CAD80), its slots tried in order, the first that is in front of the
 //! creature and near enough: slot 1, a conversation's (no limit): at a line with no cut the speaker and
 //! the controlled creature look at each other (ShowLine 0x0068E250, `SetLookAtTarget` 0x0069EAA0) until
@@ -276,14 +278,33 @@ fn turn_of((yaw, pitch): (f32, f32)) -> Quat {
     Quat::from_euler(EulerRot::ZXY, yaw, pitch, 0.0)
 }
 
+/// The target (yaw, pitch) limited as the controller limits its target quaternion (`PartLookAtController::Update`
+/// 0x007F53E0, 0x007F5456 to 0x007F54E9; lib-agent-2, DAOLib dev/ANIMATION.md "Clamp"): one limit on the whole
+/// rotation's angle, `a * MaxAllowedYaw + (1 - a) * MaxAllowedPitch`, where `a` is |z| of the normalised cross product
+/// of the neutral and the target direction (the constant at 0x00C11C80 is (0, 0, 1)), so a turn about the vertical
+/// takes the yaw limit, one about a horizontal axis the pitch limit and a slanted one the blend. A rotation whose
+/// |w| is under cos(limit / 2) is rebuilt about its own axis at the limit (0x004CBC40); there are no separate yaw and
+/// pitch clamps. INFERRED (#169): that the direction crossed with the target's is the neutral forward (+y), the
+/// quaternion being relative to the creature's facing.
+fn limited(target: (f32, f32), limits: &Limits) -> (f32, f32) {
+    let q = turn_of(target);
+    let axis = Vec3::Y.cross(q * Vec3::Y).normalize_or_zero();
+    let a = axis.z.abs();
+    let limit = (a * limits.yaw.to_radians() + (1.0 - a) * limits.pitch.to_radians()).min(std::f32::consts::PI);
+    if q.w.abs() >= (limit / 2.0).cos() {
+        return target;
+    }
+    let about = Vec3::new(q.x, q.y, q.z).normalize_or_zero() * q.w.signum();
+    let rebuilt = Quat::from_axis_angle(about, limit);
+    let (yaw, pitch, _) = rebuilt.to_euler(EulerRot::ZXY);
+    (yaw, pitch)
+}
+
 /// A part turned toward a target (yaw, pitch) as `PartLookAtController::Update` does: the target
 /// limited to what the part may turn, the speed from the angle left (rising only while the turn
 /// lasts), a step that reaches the target snapping to it.
 fn turn(part: &mut Part, target: (f32, f32), limits: &Limits, multiplier: f32, dt: f32) {
-    let (yaw, pitch) = (
-        target.0.clamp(-limits.yaw.to_radians(), limits.yaw.to_radians()),
-        target.1.clamp(-limits.pitch.to_radians(), limits.pitch.to_radians()),
-    );
+    let (yaw, pitch) = limited(target, limits);
     let (dy, dp) = (yaw - part.yaw, pitch - part.pitch);
     let left = (dy * dy + dp * dp).sqrt();
     if left < 1e-4 {
@@ -574,6 +595,38 @@ pub(crate) fn look_at(
     let asked = world.bypass_change_detection();
     asked.0.commands_ended.clear();
     asked.0.look_at_asked.clear();
+}
+
+#[cfg(test)]
+mod clamp_tests {
+    use super::*;
+
+    fn angle_of(t: (f32, f32)) -> f32 {
+        2.0 * turn_of(t).w.abs().clamp(0.0, 1.0).acos()
+    }
+
+    /// A turn about the vertical takes the yaw limit, one about a horizontal axis the pitch limit, a slanted one the blend.
+    #[test]
+    fn the_limit_blends_by_the_axis() {
+        let (yaw, pitch) = (HEAD.yaw.to_radians(), HEAD.pitch.to_radians());
+        let vertical = limited((1.5, 0.0), &HEAD);
+        assert!(
+            (angle_of(vertical) - yaw).abs() < 1e-3,
+            "vertical: {}",
+            angle_of(vertical)
+        );
+        let horizontal = limited((0.0, 1.0), &HEAD);
+        assert!(
+            (angle_of(horizontal) - pitch).abs() < 1e-3,
+            "horizontal: {}",
+            angle_of(horizontal)
+        );
+        let slanted = limited((1.0, 1.0), &HEAD);
+        let angle = angle_of(slanted);
+        assert!(angle > pitch + 1e-3 && angle < yaw - 1e-3, "slanted: {angle}");
+        // Inside the limit nothing changes.
+        assert_eq!(limited((0.1, 0.05), &HEAD), (0.1, 0.05));
+    }
 }
 
 #[cfg(test)]
