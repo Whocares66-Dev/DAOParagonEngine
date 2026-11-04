@@ -131,6 +131,7 @@ pub use party::{
 };
 pub use party::{
     approval_records, gift_item, restore_approval, take_approval_notices, take_autosave, take_items_alert,
+    take_level_up_notices,
 };
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use vm::decode::{Fields, op_of};
@@ -152,5 +153,6 @@ pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFl
 pub use world::properties::{
     health_of, party_properties_saved, property, property_ids, property_kind, regenerate, regeneration_of,
     restore_dead, restore_party_property, restore_passives, restore_property, restore_regeneration, saved_modifier,
+    update_can_level_up,
 };
 pub use world::{CHAR_TYPE, ConversationGlobals, DAY_MS, Journal, JournalEntry, Locals, Object, ObjectType, World};

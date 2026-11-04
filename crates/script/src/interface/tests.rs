@@ -510,6 +510,12 @@ fn setters_and_their_getters_agree() {
     let mut world = World::default();
     let hero = world.hero();
     let pin = world.add(ObjectType::Waypoint, "mp_pin", "mp_pin", world.module(), [0.0; 3]);
+    // SetCanLevelUp works the flag out from the points (UpdateCanLevelUp 0x006ACA10), its argument unused: one attribute point.
+    world
+        .get_mut(hero)
+        .unwrap()
+        .properties
+        .insert((34, crate::world::properties::BASE), 1.0);
     let (_, stack) = run(
         &mut world,
         vec![

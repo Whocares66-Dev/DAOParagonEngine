@@ -1323,6 +1323,7 @@ fn refresh_tree(
             equipment_locked: o.state.get("can_change_equipment").copied() == Some(0),
             auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
             can_level_up,
+            portrait_level_up: w.interface.can_level_up.contains(&id),
             equipment,
             weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
             abilities: o.abilities.clone(),
@@ -1854,12 +1855,11 @@ impl Host for Hook {
                 // Scaleform does (#73).
                 Some(ExternalValue::String(text).into())
             }
-            // "<decimals> <number>": the number with that many decimals; what is not a number is 0.
+            // "<decimals> <number>": the number's text formatted as GetNumberFormatW does (tree.rs's `format_number`).
             "FormatFloat" => {
                 let (decimals, number) = args.split_once(' ').unwrap_or(("0", args));
-                let number: f64 = number.trim().parse().unwrap_or(0.0);
-                let number = if number.is_finite() { number } else { 0.0 };
-                Some(ExternalValue::String(format!("{number:.*}", decimals.trim().parse().unwrap_or(0))).into())
+                let text = crate::ui::tree::format_number(decimals.trim().parse().unwrap_or(0), number);
+                Some(ExternalValue::String(text).into())
             }
             // "<item> <stat>": itemstats at the item's base item for the stat's column (itemstatdefines' Label), times
             // materialrules at the material's row, 1 where there is none (items.rs's stat_of, the engine's GetItemStat).

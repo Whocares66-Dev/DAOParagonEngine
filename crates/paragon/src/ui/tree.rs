@@ -41,6 +41,8 @@ pub struct Member {
     pub auto_level: bool,
     /// Whether it can level up from its sheet (`CanLevelUpFromCharacterSheet`).
     pub can_level_up: bool,
+    /// The creature's stored level-up flag (+0xB84, `UpdateCanLevelUp` 0x006ACA10), the party bar's `PortraitLevelUp` mark.
+    pub portrait_level_up: bool,
     /// The slot to item map of what it wears in its active weapon set, and which set that is.
     pub equipment: HashMap<i32, ItemView>,
     pub weapon_set: i32,
@@ -759,6 +761,66 @@ pub fn key_text(ini: &str) -> String {
         if alt { "Alt + " } else { "" },
         if shift { "Shift + " } else { "" }
     )
+}
+
+/// The movies' `FormatFloat` ("<decimals> <number>", `GuiFSCommand::FormatFloat` 0x0051D4B0 → `DateTimeLocalization::FormatNumber`
+/// 0x00620680): the number's text through Win32 `GetNumberFormatW` with `NumDigits` the decimals, the thousands grouped by 3
+/// with the locale's separator, a leading zero and a leading minus. The system rounds the decimal text half away from zero, so
+/// 44.5 at no decimals is "45" (a binary float formatted, as Rust does, ties to even: "44"). The separators are the
+/// datetimelocalization table's (162) row for the options' language; Paragon has only "en-us" (`,` and `.`), the engine's own
+/// fall-back row. Text `GetNumberFormatW` refuses (not digits with one point and an optional minus) gives an empty answer
+/// (the output left as it was; inferred: that the minus of a result rounded to zero stays).
+pub(crate) fn format_number(decimals: i32, text: &str) -> String {
+    let (negative, digits) = text.strip_prefix('-').map_or((false, text), |t| (true, t));
+    let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
+    let all_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if (whole.is_empty() && fraction.is_empty()) || !all_digits(whole) || !all_digits(fraction) {
+        return String::new();
+    }
+    let decimals = decimals.max(0) as usize;
+    // The digits as one string with the point after `whole`; rounded half up on the magnitude at `decimals`.
+    let mut kept: Vec<u8> = whole
+        .bytes()
+        .chain(fraction.bytes().chain(std::iter::repeat(b'0')).take(decimals))
+        .collect();
+    let mut whole_len = whole.len();
+    let round_up = fraction.as_bytes().get(decimals).is_some_and(|d| *d >= b'5');
+    kept.truncate(whole_len + decimals);
+    if round_up {
+        let mut i = kept.len();
+        loop {
+            if i == 0 {
+                kept.insert(0, b'1');
+                whole_len += 1;
+                break;
+            }
+            i -= 1;
+            if kept[i] == b'9' {
+                kept[i] = b'0';
+            } else {
+                kept[i] += 1;
+                break;
+            }
+        }
+    }
+    let (int_part, frac_part) = kept.split_at(whole_len);
+    let int_part = std::str::from_utf8(int_part).unwrap_or("0").trim_start_matches('0');
+    let int_part = if int_part.is_empty() { "0" } else { int_part };
+    let mut out = String::new();
+    if negative {
+        out.push('-');
+    }
+    for (i, c) in int_part.chars().enumerate() {
+        if i > 0 && (int_part.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if decimals > 0 {
+        out.push('.');
+        out.push_str(std::str::from_utf8(frac_part).unwrap_or(""));
+    }
+    out
 }
 
 fn number(n: f32) -> String {
@@ -1695,6 +1757,8 @@ impl Tree {
             ["Tactics", rest @ ..] => crate::ui::tactics::get(m.id, m.tactics.as_ref()?, rest),
             ["Portrait"] => m.portrait.clone(),
             ["PortraitProperties", "PortraitTint"] => Some(m.portrait_tint.to_string()),
+            // Both read the stored flag in Eluvian (a point set without SetCanLevelUp shows neither; after it, both 1).
+            ["PortraitLevelUp" | "CanLevelUp"] => Some(u8::from(m.portrait_level_up).to_string()),
             ["UserSelected"] => Some(u8::from(self.selection.contains(&m.id)).to_string()),
             ["CurrentAction"] => Some(m.action.0.clone()),
             ["CurrentActionIcon"] => Some(m.action.1.clone()),
@@ -1839,6 +1903,22 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FormatFloat is GetNumberFormatW's: half away from zero on the decimal text, thousands grouped.
+    #[test]
+    fn format_float_rounds_half_up_and_groups() {
+        assert_eq!(format_number(0, "44.5"), "45");
+        assert_eq!(format_number(0, "43.5"), "44");
+        assert_eq!(format_number(0, "44.49"), "44");
+        assert_eq!(format_number(0, "99.5"), "100");
+        assert_eq!(format_number(1, "31.95"), "32.0");
+        assert_eq!(format_number(2, "5"), "5.00");
+        assert_eq!(format_number(0, "79505"), "79,505");
+        assert_eq!(format_number(0, "1234567"), "1,234,567");
+        assert_eq!(format_number(0, "0.4"), "0");
+        assert_eq!(format_number(1, "-2.25"), "-2.3");
+        assert_eq!(format_number(0, "abc"), "");
+    }
 
     /// Tab steps the ring forward and Shift+Tab back, wrapping at both ends (0x00611890, 0x006117B0); a screen not in
     /// the ring does not cycle; every ring member's name is one `named` knows.

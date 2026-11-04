@@ -333,6 +333,31 @@ pub fn property(world: &World, object: u32, property: i32, kind: i32) -> f32 {
     world.get(object).map_or(0.0, |o| get(&rows, o, property, kind))
 }
 
+/// `CCCreature::UpdateCanLevelUp` (0x006ACA10): the creature's level-up flag (+0xB84) is whether its attribute, skill and talent
+/// points (properties 34, 35, 36; a property it lacks counts 0) add to more than 0. Read by `GetCanLevelUp` (633) and the
+/// party bar's `PortraitLevelUp` token. When the flag changes the engine calls `Notifications::SetLevelUp` (queued as
+/// `level_up_notices`, for the alerts' mark). Run by `SetCanLevelUp` (760, its flag argument unused) and by the save's restore after the
+/// stats (0x006BE980).
+pub fn update_can_level_up(world: &mut World, creature: u32) {
+    if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+        return;
+    }
+    let points: f32 = [34, 35, 36].iter().map(|p| property(world, creature, *p, 1)).sum();
+    let flag = points > 0.0;
+    if flag == world.interface.can_level_up.contains(&creature) {
+        return;
+    }
+    // A change tells the party's alerts (SetLevelUp with the flag for a member of the active party, else with 0), then
+    // stores the flag.
+    let marked = flag && crate::party::in_party(world, creature);
+    world.interface.level_up_notices.push((creature, marked));
+    if flag {
+        world.interface.can_level_up.insert(creature);
+    } else {
+        world.interface.can_level_up.remove(&creature);
+    }
+}
+
 /// A property's kind as GetCreaturePropertyType answers it (attribute 1, simple 2, depletable 3; 0 for a property the
 /// rows do not have, or before they are read), over the rows as read so far.
 pub fn property_kind(world: &World, property: i32) -> i32 {

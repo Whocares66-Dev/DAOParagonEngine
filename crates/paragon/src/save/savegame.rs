@@ -470,6 +470,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // below put those on for the hands (`restore_passives`, #303).
     if c.has_stats {
         paragon_script::restore_passives(f, id);
+        // The level-up flag (+0xB84) from the points the stats brought, as the restore's UpdateCanLevelUp does (0x006BE980).
+        paragon_script::update_can_level_up(f.world, id);
     }
     if c.effects
         .iter()

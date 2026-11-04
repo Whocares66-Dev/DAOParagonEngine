@@ -568,6 +568,14 @@ impl Functions<'_> {
             }
             return Ok(());
         }
+        if command == 760 {
+            // SetCanLevelUp (0x00662EA0): the flag argument is popped and unused; the creature's flag (+0xB84, GetCanLevelUp and
+            // the quickbar's PortraitLevelUp) is worked out from its points by `CCCreature::UpdateCanLevelUp` (0x006ACA10).
+            let o = m.pop_object()?;
+            m.pop_int()?;
+            crate::world::properties::update_can_level_up(self.world, o);
+            return Ok(());
+        }
         let ui = &mut self.world.interface;
         match command {
             179 => {
@@ -643,14 +651,6 @@ impl Functions<'_> {
             842 => {
                 let mode = m.pop_int()?;
                 self.set_training_mode(mode)?;
-            }
-            760 => {
-                let o = m.pop_object()?;
-                if m.pop_int()? != 0 {
-                    ui.can_level_up.insert(o);
-                } else {
-                    ui.can_level_up.remove(&o);
-                }
             }
             633 => {
                 let o = m.pop_object()?;

@@ -42,6 +42,9 @@ pub const ALERT_QUEST: i32 = 1;
 /// The alert type of an approval change (Alert.as's ALERT_APPROVAL).
 pub const ALERT_APPROVAL: i32 = 8;
 
+/// The alert type of a level-up mark (`Notifications::SetLevelUp` 0x00629770: `FindByType(4)`).
+pub const ALERT_LEVEL_UP: i32 = 4;
+
 /// The alert type of items received (Alert.as's 3: notifications.gfx shows LOC_ITEMS_RECEIVED itself), raised as the
 /// add-ins' list scripts hand their items over (DAOLib dev/LOAD_EVENTS.md "The add-ins' list scripts (PRCSCR)").
 pub const ALERT_ITEMS_RECEIVED: i32 = 3;
@@ -111,6 +114,8 @@ impl AlertView {
 pub struct Alerts {
     pub list: Vec<AlertView>,
     pub uber: VecDeque<AlertView>,
+    /// The creatures whose level-up mark is set, in the order set (the container's vector at +0xC); the type 4 alert shows the last.
+    pub level_up: Vec<u32>,
     pub notified: u32,
     pub uber_notified: u32,
 }
@@ -210,6 +215,36 @@ impl Alerts {
         self.notify();
     }
 
+    /// `Notifications::SetLevelUp` (0x00629770): a set mark joins the creatures' vector, and the one type 4 alert (made if none
+    /// is, `New` true) takes the last as its `ObjectID`; a cleared one leaves it, the alert going with the last and else
+    /// showing the new last. The list is notified where an alert is made or removed; a rewrite of the alert's ObjectID
+    /// notifies through the field (the notice count here, as for a quest alert's rewrite).
+    pub fn set_level_up(&mut self, creature: u32, set: bool) {
+        if set {
+            if !self.level_up.contains(&creature) {
+                self.level_up.push(creature);
+            }
+            if !self.list.iter().any(|a| a.kind == ALERT_LEVEL_UP) {
+                self.list.push(AlertView {
+                    object: self.level_up.last().copied().unwrap_or(creature),
+                    ..AlertView::of(ALERT_LEVEL_UP)
+                });
+                self.notify();
+            }
+        } else {
+            self.level_up.retain(|c| *c != creature);
+            match self.level_up.last().copied() {
+                None => self.hide(ALERT_LEVEL_UP),
+                Some(last) => {
+                    if let Some(a) = self.list.iter_mut().find(|a| a.kind == ALERT_LEVEL_UP) {
+                        a.object = last;
+                        self.notify();
+                    }
+                }
+            }
+        }
+    }
+
     /// The items-received alert: one at a time, the movie showing it until it has played it in.
     fn items_received(&mut self) {
         if !self.list.iter().any(|a| a.kind == ALERT_ITEMS_RECEIVED) {
@@ -291,6 +326,7 @@ pub fn set(alerts: &mut Alerts, path: &str, value: &str) -> bool {
 pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res<Talks>, install: Res<Install>) {
     let notices = paragon_script::take_approval_notices(&mut world.0);
     let items_received = paragon_script::take_items_alert(&mut world.0);
+    let level_ups = paragon_script::take_level_up_notices(&mut world.0);
     // SetPlotFlag's quest alerts and banners (paragon-script `journal_flag`), in the order raised.
     let quest_notices = std::mem::take(&mut world.0.interface.quest_notices);
     let quest_banners = std::mem::take(&mut world.0.interface.quest_banners);
@@ -343,6 +379,13 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
     if items_received {
         tree.alerts.items_received();
     }
+    for (creature, set) in level_ups {
+        tree.alerts.set_level_up(creature, set);
+    }
+    // The mark's alert names its creature (`.ObjectID.Name`).
+    if let Some(a) = tree.alerts.list.iter_mut().find(|a| a.kind == ALERT_LEVEL_UP) {
+        a.name = name(a.object);
+    }
     // AddJournalAlert's mode test (0x00629CAE) is made here, when the host takes the notice, not when SetPlotFlag raised it
     // (inferred, #169: the same frame's mode; a load's change of mode between the two is not seen).
     let mode = w.interface.game_mode;
@@ -393,6 +436,20 @@ mod tests {
         alerts.approval(9, "Leliana".into(), 2);
         assert_eq!(alerts.list.len(), 1);
         alerts.hide(ALERT_APPROVAL);
+        assert!(alerts.list.is_empty());
+    }
+
+    /// SetLevelUp (0x00629770): one type 4 alert for all the marks, naming the last set; it goes with the last mark.
+    #[test]
+    fn level_up_marks_share_one_alert() {
+        let mut alerts = Alerts::default();
+        alerts.set_level_up(5, true);
+        alerts.set_level_up(6, true);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "ObjectID"]).as_deref(), Some("5"));
+        alerts.set_level_up(5, false);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "ObjectID"]).as_deref(), Some("6"));
+        alerts.set_level_up(6, false);
         assert!(alerts.list.is_empty());
     }
 

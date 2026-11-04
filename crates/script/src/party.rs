@@ -752,6 +752,11 @@ pub fn take_approval_notices(world: &mut World) -> Vec<(u32, i32)> {
     std::mem::take(&mut world.interface.approval_notices)
 }
 
+/// The level-up marks waiting for the interface (`Notifications::SetLevelUp`'s calls), taken: creature and flag.
+pub fn take_level_up_notices(world: &mut World) -> Vec<(u32, bool)> {
+    std::mem::take(&mut world.interface.level_up_notices)
+}
+
 /// The party's "Items received" alert, if one was raised since the last take (`Interface::items_alert`): the host's
 /// notifications movie shows it as `Party.Alerts`' type 3.
 pub fn take_items_alert(world: &mut World) -> bool {

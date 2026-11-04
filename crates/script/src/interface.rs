@@ -218,6 +218,10 @@ pub struct Interface {
     /// The approval notices AdjustFollowerApproval(bNotify) queued for a pool member (party+0x330's type 8, the floating
     /// "approval changed" text): the follower and the amount, one per follower, until the host's interface takes them.
     pub approval_notices: Vec<(u32, i32)>,
+    /// The level-up alerts `UpdateCanLevelUp` raised (`Notifications::SetLevelUp` 0x00629770, the party's alert type 4): the
+    /// creature and whether its mark is set (a flag that came on for a member of the active party), in order, until the host's
+    /// interface takes them (`take_level_up_notices`).
+    pub level_up_notices: Vec<(u32, bool)>,
     /// The party's "Items received" alert (`Party.Alerts`' type 3, notifications.gfx's ALERT_ITEMS): raised by an item
     /// added to the party's inventory outside the loading mode and without the global flags 0x2 and 0x4 (`CCParty`'s
     /// OnItemAdded 0x006313A0, then 0x00629620), at most one at a time (0x00628500(3)); until the host's
@@ -313,6 +317,7 @@ impl Default for Interface {
             death_hint: None,
             captured_on_death: false,
             approval_notices: Vec::new(),
+            level_up_notices: Vec::new(),
             items_alert: false,
             quest_notices: Vec::new(),
             quest_banners: std::collections::VecDeque::new(),
