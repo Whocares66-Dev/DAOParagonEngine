@@ -18,6 +18,7 @@ use super::move_update::reach_asked;
 use super::performer::{BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND};
 use super::{ScriptCache, ScriptTrace, ScriptWorld, with_functions};
 use crate::creature::clipset::ClipSet;
+use crate::movement::transition::{fast_turn, turn_between};
 use bevy::prelude::*;
 use paragon_script::{CommandData, SUCCESSFUL, USE_ABILITY, World};
 use std::time::Duration;
@@ -181,8 +182,14 @@ pub(super) struct AttackState {
     pub(super) target: u32,
     /// The walk into reach (approach.rs; the AIMaster time slice, DAOLib dev/TURN_BASED.md:209).
     pub(super) approach: Approach,
+    /// The approach is over and the turn to face (sub-action 39) has begun: the arrival is not asked again, as the exe's
+    /// sub-actions are separate (0x007A6150 queues them in a row).
+    pub(super) turning: bool,
     pub(super) swing: Option<SwingState>,
 }
+
+/// The turn is done within this many degrees (`TurnToward`'s 1.0).
+const TURN_DONE: f32 = 1.0;
 
 /// anim_base's `Aim` and `Fire`, the steps 37 of a ranged shot (`0x007A4DD0`, DAOLib src/dao/Animation.cpp).
 pub(super) const AIM: i32 = 249;
@@ -683,7 +690,9 @@ impl Attacking<'_> {
         let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_script::ranged_range(f, object)
         });
-        let (arrived, goal) = if let Some(range) = ranged {
+        let (arrived, goal) = if state.turning {
+            (true, there.truncate())
+        } else if let Some(range) = ranged {
             // Within the stop distance, and with a line of sight (0x0067C750): the shot's ray, eye to eye, over the
             // level's collision. In the band without one the stop distance is cut by 1 m an update and the walk goes
             // on; once a cut would bring it to both spaces the walk is given up as an arrival (`paragon_script::sight_cut`):
@@ -790,17 +799,47 @@ impl Attacking<'_> {
             }
             return;
         }
-        // In reach: stop, face the target (stand-in: at once), and let the scripts resolve the
-        // blow.
+        // In reach: stop, turn to face the target, and let the scripts resolve the blow.
         body.walker.path.clear();
         body.walker.next = 0;
         let way = there.truncate() - here.truncate();
         if way.length_squared() > 1e-6 {
-            body.walker.facing = f32::atan2(-way.x, way.y);
-            // The turn is at once, so the scripts that resolve the blow (a flank is the target's facing against the
-            // attacker, Combat_GetFlankingBonus) see the target faced, not the way it last walked; the drawn rotation
-            // follows from the walker (walk.rs).
-            if let Some(o) = self.world.0.get_mut(object) {
+            let desired = f32::atan2(-way.x, way.y);
+            if ranged.is_some() {
+                // A shot's turn is its own steps' (unread): at once (stand-in, INFERRED).
+                body.walker.facing = desired;
+            } else {
+                // The turn (sub-action 39, `CSSubActionHandler::TurnToward` 0x007A51F0): from a facing within a degree of the
+                // target's way at the first run it does nothing; else each run turns the creature by the movement controller's
+                // fast turn (`TurnTowardMovement` 0x00A63B20, `fast_turn`; the stand-in for the copy of its Update the exe
+                // applies to the facing there and then) and the command waits while the angle before the step is over a
+                // degree. A creature whose effects' flags have bit 2 fails -8 (0x007A5260). Out of combat the real controller
+                // also plays a turn clip over 30 degrees (state 4): not played here. The step's time is the frame's
+                // (INFERRED: the copy's +0x30).
+                let wait = turn_between(body.walker.facing, desired).abs().to_degrees() > TURN_DONE;
+                if wait || state.turning {
+                    if wait
+                        && with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                            paragon_script::turn_disabled(f, object)
+                        })
+                    {
+                        self.end(object, paragon_script::TURN_DISABLED, body);
+                        return;
+                    }
+                    state.turning = true;
+                    body.walker.facing = fast_turn(body.walker.facing, desired, self.ms * 0.001);
+                }
+                // The script world's facing is the drawn one's (walk.rs draws the walker's when the creature stands).
+                if let Some(o) = self.world.0.get_mut(object) {
+                    o.facing = body.walker.facing.to_degrees();
+                }
+                if wait {
+                    return;
+                }
+            }
+            if ranged.is_some()
+                && let Some(o) = self.world.0.get_mut(object)
+            {
                 o.facing = body.walker.facing.to_degrees();
             }
         }

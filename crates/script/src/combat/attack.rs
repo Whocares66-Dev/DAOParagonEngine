@@ -517,6 +517,17 @@ pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool 
 /// script.ldf's `EFFECT_FLAG_DISABLE_COMBAT` (4).
 pub const FLAG_SWING_DISABLED: i32 = 4;
 
+/// The bit of `GetEffectsFlags` that fails a turn (`CSSubActionHandler::TurnToward` 0x007A51F0, `& 2`): movement disabled.
+const FLAG_TURN_DISABLED: i32 = 2;
+
+/// The turn's failure, -8 (the same code as the swing's, `ability::DISABLED`).
+pub const TURN_DISABLED: i32 = crate::combat::ability::DISABLED;
+
+/// Whether the creature's effects forbid its turn to face (`TurnToward`, asked only when the angle is over a degree).
+pub fn turn_disabled(f: &mut Functions<'_>, object: u32) -> bool {
+    crate::effects::effects_flags(f.world, f.data, object) & FLAG_TURN_DISABLED != 0
+}
+
 /// The most elevation, in degrees, between attacker and target a swing strikes across (the double 60.0 at `0x00B03BF8`,
 /// the angle `Vector::Elevation` `0x004EE5A0`, 0x007A88FE).
 const MOST_ELEVATION: f32 = 60.0;

@@ -844,6 +844,7 @@ pub(crate) fn carry_out(
                 command: command.id,
                 target,
                 approach: Approach::new(now, approach_timeout(&command)),
+                turning: false,
                 swing: None,
             });
             let mut attack = Attacking {
