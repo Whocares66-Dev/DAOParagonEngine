@@ -190,6 +190,7 @@ struct dl_conversation
         std::string speaker, listener, conditionPlot, conditionScript, actionPlot, actionScript;
         std::vector<std::string> switchTags; // its switches' tags in UTF-8, in their order
         std::string cutscene, stage;          // its cut's name and stage in UTF-8
+        std::string slideShowTexture;         // its slideshow picture in UTF-8
     };
     std::vector<std::optional<Line>> lines;
     std::vector<std::uint32_t> starts;
@@ -4557,6 +4558,7 @@ extern "C"
                     l.switchTags.push_back(Utf8(s.tag));
                 l.cutscene = Utf8(line->cutscene);
                 l.stage = Utf8(line->stageName);
+                l.slideShowTexture = Utf8(line->slideShowTexture);
                 out->lines.emplace_back(std::move(l));
             }
             out->starts = out->file->Starts();
@@ -4608,6 +4610,13 @@ extern "C"
         *at_current_location = l.line.stageAtCurrentLocation ? 1 : 0;
         *in_line = l.line.cutsceneInLine ? 1 : 0;
         return 1;
+    }
+
+    const char *dl_conversation_line_slideshow(const dl_conversation *conversation, uint32_t at)
+    {
+        if (at >= conversation->lines.size() || !conversation->lines[at])
+            return "";
+        return conversation->lines[at]->slideShowTexture.c_str();
     }
 
     dl_cutscene *dl_conversation_line_cutscene(const dl_conversation *conversation, uint32_t at)
@@ -4837,6 +4846,7 @@ extern "C"
         out->scale = a.scale;
         out->actions = static_cast<uint32_t>(a.actions.size());
         out->inventory = a.inventory;
+        out->pose_humanoid = a.poseHumanoid;
         return 1;
     }
 
@@ -4998,13 +5008,10 @@ extern "C"
         return static_cast<uint32_t>(a->curves[curve].vertices.size());
     }
 
-    int dl_cutscene_curve_vertex(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t curve,
-                                 uint32_t at, float vertex[2], uint8_t *type, float control1[2], float control2[2])
+    // A vertex of a curve and the transition after it (none after the last).
+    static void VertexOf(const core::cutscene::Curve &c, uint32_t at, float vertex[2], uint8_t *type, float control1[2],
+                         float control2[2])
     {
-        const auto *a = ActionOf(cutscene, actor, action);
-        if (a == nullptr || curve >= a->curves.size() || at >= a->curves[curve].vertices.size())
-            return 0;
-        const auto &c = a->curves[curve];
         vertex[0] = c.vertices[at].time;
         vertex[1] = c.vertices[at].value;
         // The transition after the vertex to the next; none after the last.
@@ -5015,6 +5022,43 @@ extern "C"
         control1[1] = t.control1.value;
         control2[0] = t.control2.time;
         control2[1] = t.control2.value;
+    }
+
+    int dl_cutscene_curve_vertex(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t curve,
+                                 uint32_t at, float vertex[2], uint8_t *type, float control1[2], float control2[2])
+    {
+        const auto *a = ActionOf(cutscene, actor, action);
+        if (a == nullptr || curve >= a->curves.size() || at >= a->curves[curve].vertices.size())
+            return 0;
+        VertexOf(a->curves[curve], at, vertex, type, control1, control2);
+        return 1;
+    }
+
+    void dl_cutscene_lod_origin(const dl_cutscene *cutscene, float position[3], float orientation[4])
+    {
+        std::memcpy(position, cutscene->cutscene.lodOriginPosition.data(), sizeof(float) * 3);
+        std::memcpy(orientation, cutscene->cutscene.lodOriginOrientation.data(), sizeof(float) * 4);
+    }
+
+    uint32_t dl_cutscene_lod_curve_count(const dl_cutscene *cutscene)
+    {
+        return static_cast<uint32_t>(cutscene->cutscene.lodCurves.size());
+    }
+
+    uint32_t dl_cutscene_lod_curve(const dl_cutscene *cutscene, uint32_t curve, float *base)
+    {
+        if (curve >= cutscene->cutscene.lodCurves.size())
+            return 0;
+        *base = cutscene->cutscene.lodCurves[curve].base;
+        return static_cast<uint32_t>(cutscene->cutscene.lodCurves[curve].vertices.size());
+    }
+
+    int dl_cutscene_lod_curve_vertex(const dl_cutscene *cutscene, uint32_t curve, uint32_t at, float vertex[2],
+                                     uint8_t *type, float control1[2], float control2[2])
+    {
+        if (curve >= cutscene->cutscene.lodCurves.size() || at >= cutscene->cutscene.lodCurves[curve].vertices.size())
+            return 0;
+        VertexOf(cutscene->cutscene.lodCurves[curve], at, vertex, type, control1, control2);
         return 1;
     }
 

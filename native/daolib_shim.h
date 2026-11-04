@@ -752,6 +752,8 @@ extern "C"
     // holds its own cut (read with dl_conversation_line_cutscene); 0 where there is no line.
     int dl_conversation_line_cut(const dl_conversation *conversation, uint32_t at, const char **cutscene,
                                  const char **stage, uint8_t *at_current_location, uint8_t *in_line);
+    // A line's slideshow picture (ConversationLineSlideShowTexture, 12218), "ss_shield.dds"; "" for none.
+    const char *dl_conversation_line_slideshow(const dl_conversation *conversation, uint32_t at);
     // The cut a line holds in the file (core's ConversationFile::LineCutscene); null for none.
     dl_cutscene *dl_conversation_line_cutscene(const dl_conversation *conversation, uint32_t at);
     uint32_t dl_conversation_child_count(const dl_conversation *conversation, uint32_t at);
@@ -784,6 +786,13 @@ extern "C"
     // CutsceneHenchmanTag (5050): the tag of the creature whose actor a stage camera's henchman
     // lookup follows ("" for none).
     const char *dl_cutscene_henchman_tag(const dl_cutscene *cutscene);
+    // The player's LOD position (CutsceneLodCurves, CutsceneLodOriginPos, CutsceneLodOriginOri): the frame's place and
+    // its turn (x, y, z, w), and the curves (x, y, z) by their base and vertices, as an action's curves are read.
+    void dl_cutscene_lod_origin(const dl_cutscene *cutscene, float position[3], float orientation[4]);
+    uint32_t dl_cutscene_lod_curve_count(const dl_cutscene *cutscene);
+    uint32_t dl_cutscene_lod_curve(const dl_cutscene *cutscene, uint32_t curve, float *base);
+    int dl_cutscene_lod_curve_vertex(const dl_cutscene *cutscene, uint32_t curve, uint32_t at, float vertex[2],
+                                     uint8_t *type, float control1[2], float control2[2]);
 
     // An actor of a cutscene (core's cutscene::Actor): a camera, the master, or a figure, which a
     // mapping tag binds to the area's creature of that tag. Quaternions (x, y, z, w).
@@ -803,7 +812,8 @@ extern "C"
         uint8_t master;
         float scale;
         uint32_t actions;
-        uint8_t inventory; // CutsceneActorInventory: the slots it keeps on (Actor::ClearUnmaskedSlots)
+        uint8_t inventory;     // CutsceneActorInventory: the slots it keeps on (Actor::ClearUnmaskedSlots)
+        uint8_t pose_humanoid; // CutsceneActorPoseHumanoid (5213): 255 or 0, as written
     } dl_cutscene_actor;
     int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out);
 

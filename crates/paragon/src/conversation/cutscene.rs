@@ -141,23 +141,6 @@ const ORIENTATION_FOLLOWS_CURVE: u8 = 39;
 /// An animation action the follower animation hack took off its actor's list (0x004A62E0 at 0x007E3592), kept in its place
 /// so the others' indices stand: of no type played here.
 const STRIPPED: u8 = u8::MAX;
-/// The fields of a cut core's reader doesn't keep (DAOLib dev/gff4_fields.csv): read here until it does.
-const LOD_CURVES: u32 = 5011;
-const LOD_ORIGIN: u32 = 5014;
-const LOD_TURN: u32 = 5015;
-const ACTORS: u32 = 5200;
-const ACTOR_POSE_HUMANOID: u32 = 5213;
-const CURVE_BASE: u32 = 5350;
-const CURVE_VERTICES: u32 = 5351;
-const CURVE_TRANSITIONS: u32 = 5352;
-const VERTEX_TIME: u32 = 5370;
-const VERTEX_VALUE: u32 = 5371;
-const TRANSITION_TYPE: u32 = 5380;
-const TRANSITION_CONTROL_1: u32 = 5381;
-const TRANSITION_CONTROL_2: u32 = 5382;
-/// A .dlg's lines, and the cut a line holds (core's ConversationFile).
-const LINE_LIST: u32 = 12002;
-const LINE_CUT: u32 = 12211;
 
 pub struct CutscenePlugin;
 
@@ -294,85 +277,8 @@ pub struct Playing {
     voice_ended: Option<u32>,
     /// The sound actions (ACSP) started since the host took them: the event's path and its actor's place (the game's).
     sound_requests: Vec<(String, Option<Vec3>)>,
-    /// What core's reader doesn't keep of the file.
-    extras: CutExtras,
     /// The party leader's height less 1.75 (slot 0x1B0 with 0, read at 0x007DD14B), for AutoAdjustHeight; 0 with no leader.
     auto_lift: Option<f32>,
-}
-
-/// What a cut's file holds that core's reader doesn't keep.
-#[derive(Default)]
-struct CutExtras {
-    /// CutsceneLodCurves (three, or none to speak of), CutsceneLodOriginPos and CutsceneLodOriginOri.
-    lod_curves: Vec<daolib_sys::CutsceneCurve>,
-    lod_origin: Vec3,
-    lod_turn: Quat,
-    /// Each actor's CutsceneActorPoseHumanoid.
-    pose_humanoid: Vec<bool>,
-}
-
-impl CutExtras {
-    /// The cut in a file: a .cut's root, or a line's `ConversationLineCut` in a .dlg.
-    fn read(bytes: &[u8], line: Option<u32>) -> Self {
-        let Ok(file) = daolib_sys::Gff4::parse(bytes) else {
-            return Self::default();
-        };
-        let root = file.root().and_then(|root| match line {
-            Some(at) => root.list(LINE_LIST).get(at as usize)?.child(LINE_CUT),
-            None => Some(root),
-        });
-        root.map_or_else(Self::default, |root| Self::of(&root))
-    }
-
-    fn of(root: &daolib_sys::Gff4Node<'_>) -> Self {
-        let curve = |c: &daolib_sys::Gff4Node<'_>| {
-            let pair = |v: Option<daolib_sys::Gff4Node<'_>>| {
-                v.map_or([0.0; 2], |v| {
-                    [
-                        v.float(VERTEX_TIME).unwrap_or(0.0),
-                        v.float(VERTEX_VALUE).unwrap_or(0.0),
-                    ]
-                })
-            };
-            let transitions = c.list(CURVE_TRANSITIONS);
-            daolib_sys::CutsceneCurve {
-                base: c.float(CURVE_BASE).unwrap_or(0.0),
-                vertices: c
-                    .list(CURVE_VERTICES)
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| {
-                        let after = transitions.get(i);
-                        daolib_sys::CurveVertex {
-                            time: v.float(VERTEX_TIME).unwrap_or(0.0),
-                            value: v.float(VERTEX_VALUE).unwrap_or(0.0),
-                            transition: after.and_then(|t| t.int(TRANSITION_TYPE)).map_or(0, |t| t as u8),
-                            control1: pair(after.and_then(|t| t.child(TRANSITION_CONTROL_1))),
-                            control2: pair(after.and_then(|t| t.child(TRANSITION_CONTROL_2))),
-                        }
-                    })
-                    .collect(),
-            }
-        };
-        let origin = root.floats(LOD_ORIGIN);
-        let turn = root.floats(LOD_TURN);
-        Self {
-            lod_curves: root.list(LOD_CURVES).iter().map(curve).collect(),
-            lod_origin: match origin[..] {
-                [x, y, z, ..] => Vec3::new(x, y, z),
-                _ => Vec3::ZERO,
-            },
-            lod_turn: match turn[..] {
-                [x, y, z, w, ..] => quat([x, y, z, w]),
-                _ => Quat::IDENTITY,
-            },
-            pose_humanoid: root
-                .list(ACTORS)
-                .iter()
-                .map(|a| a.int(ACTOR_POSE_HUMANOID).is_some_and(|h| h != 0))
-                .collect(),
-        }
-    }
 }
 
 /// The follower animation hack's entry for a tag (table 289 follower_ani_hack_tags, its AllowedList's table, filled once at
@@ -1135,7 +1041,6 @@ impl Playing {
             voice_heard: false,
             voice_ended: None,
             sound_requests: Vec::new(),
-            extras: CutExtras::default(),
             auto_lift: None,
         }
     }
@@ -1150,12 +1055,18 @@ impl Playing {
     /// origin's orientation, plus the origin, on the stage; the stage's place where it hasn't three.
     pub fn lod_position(&self) -> Vec3 {
         let (s, q) = self.stage;
-        let lod = &self.extras;
-        let [x, y, z] = &lod.lod_curves[..] else {
+        let [x, y, z] = &self.cut.lod_curves[..] else {
             return s;
         };
         let c = Vec3::new(x.value_at(self.t), y.value_at(self.t), z.value_at(self.t));
-        s + q * (lod.lod_origin + lod.lod_turn * c)
+        let origin = Vec3::from_array(self.cut.lod_origin_position);
+        // A file with no orientation reads as zeros: the identity.
+        let turn = if self.cut.lod_origin_orientation == [0.0; 4] {
+            Quat::IDENTITY
+        } else {
+            quat(self.cut.lod_origin_orientation)
+        };
+        s + q * (origin + turn * c)
     }
 
     /// The movies, spoken lines and sounds whose start the time shown has reached, once each. Movies and lines in a
@@ -1924,10 +1835,6 @@ fn load(
         }
     );
     let mut playing = Playing::new(stem.clone(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-    playing.extras = install
-        .0
-        .read(&format!("{stem}.cut"))
-        .map_or_else(|_| CutExtras::default(), |b| CutExtras::read(&b, None));
     bind(&mut commands, &mut playing, &mut world, &replacements, &creatures, None);
     cutscenes.playing = Some(playing);
 }
@@ -2057,18 +1964,6 @@ fn follow_dialogue(
                 if !playing.has_voice_action() {
                     dialogue.cut_is_silent(&file, at, time.elapsed_secs());
                 }
-                playing.extras = if line.cutscene_in_line {
-                    install
-                        .0
-                        .read(&format!("{file}.dlg"))
-                        .map_or_else(|_| CutExtras::default(), |b| CutExtras::read(&b, Some(at)))
-                } else {
-                    let stem = line.cutscene_name.strip_suffix(".cut").unwrap_or(&line.cutscene_name);
-                    install
-                        .0
-                        .read(&format!("{stem}.cut"))
-                        .map_or_else(|_| CutExtras::default(), |b| CutExtras::read(&b, None))
-                };
                 if !playing.cut.stage.is_empty() {
                     let file = playing.cut.stage.to_ascii_lowercase();
                     let file = file.strip_suffix(".stg").unwrap_or(&file);
@@ -2295,7 +2190,7 @@ fn prepare(
         let stripping = entry.is_some()
             || strips_with_no_entry(
                 playing.cut.actors[i].pose.is_some(),
-                playing.extras.pose_humanoid.get(i).copied().unwrap_or(false),
+                playing.cut.actors[i].pose_humanoid,
                 plays_humanoid,
             );
         if stripping {
@@ -3914,9 +3809,9 @@ mod tests {
             base,
             vertices: Vec::new(),
         };
-        playing.extras.lod_curves = vec![base(1.0), base(0.0), base(0.0)];
-        playing.extras.lod_origin = Vec3::new(0.0, 2.0, 0.0);
-        playing.extras.lod_turn = Quat::from_rotation_z(90f32.to_radians());
+        playing.cut.lod_curves = vec![base(1.0), base(0.0), base(0.0)];
+        playing.cut.lod_origin_position = [0.0, 2.0, 0.0];
+        playing.cut.lod_origin_orientation = Quat::from_rotation_z(90f32.to_radians()).to_array();
         // The curve's (1, 0, 0) turned to (0, 1, 0), plus the origin: (0, 3, 0), on the stage: (-3, 0, 0) from it.
         assert!((playing.lod_position() - Vec3::new(7.0, 0.0, 0.0)).length() < 1e-5);
     }

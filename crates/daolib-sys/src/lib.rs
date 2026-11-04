@@ -212,6 +212,7 @@ pub mod ffi {
         pub scale: f32,
         pub actions: u32,
         pub inventory: u8,
+        pub pose_humanoid: u8,
     }
 
     #[repr(C)]
@@ -768,6 +769,18 @@ pub mod ffi {
         ) -> *const c_char;
         pub fn dl_cutscene_curve(cutscene: *const Cutscene, actor: u32, action: u32, curve: u32, base: *mut f32)
         -> u32;
+        pub fn dl_cutscene_lod_origin(cutscene: *const Cutscene, position: *mut f32, orientation: *mut f32);
+        pub fn dl_cutscene_lod_curve_count(cutscene: *const Cutscene) -> u32;
+        pub fn dl_cutscene_lod_curve(cutscene: *const Cutscene, curve: u32, base: *mut f32) -> u32;
+        pub fn dl_cutscene_lod_curve_vertex(
+            cutscene: *const Cutscene,
+            curve: u32,
+            at: u32,
+            vertex: *mut f32,
+            kind: *mut u8,
+            control1: *mut f32,
+            control2: *mut f32,
+        ) -> i32;
         pub fn dl_cutscene_curve_vertex(
             cutscene: *const Cutscene,
             actor: u32,
@@ -788,6 +801,7 @@ pub mod ffi {
             at_current_location: *mut u8,
             in_line: *mut u8,
         ) -> i32;
+        pub fn dl_conversation_line_slideshow(conversation: *const Conversation, at: u32) -> *const c_char;
         pub fn dl_conversation_line_cutscene(conversation: *const Conversation, at: u32) -> *mut Cutscene;
         pub fn dl_tree_node_clip(
             index: *const Index,
@@ -3384,6 +3398,8 @@ pub struct ConversationLine {
     pub cutscene_in_line: bool,
     pub stage: String,
     pub stage_at_speaker: bool,
+    /// Its slideshow picture (ConversationLineSlideShowTexture, 12218), "ss_shield.dds"; empty for none.
+    pub slideshow: String,
 }
 
 /// A conversation (core's ConversationFile, a .dlg): its lines by index (None where one does not
@@ -3479,6 +3495,7 @@ impl Conversation {
                     cutscene_in_line: in_line != 0,
                     stage: text(stage),
                     stage_at_speaker: at_speaker != 0,
+                    slideshow: text(unsafe { ffi::dl_conversation_line_slideshow(raw, i) }),
                 })
             })
             .collect();
@@ -3559,6 +3576,11 @@ pub struct Cutscene {
     pub play_until_vo: bool,
     /// CutsceneHenchmanTag: the creature whose actor a stage camera's henchman lookup follows.
     pub henchman_tag: String,
+    /// The player's LOD position by time (CutsceneLodCurves: x, y and z in the origin's frame; none, or not three, for a
+    /// cut without), and that frame's place and turn (a quaternion, x, y, z, w).
+    pub lod_curves: Vec<CutsceneCurve>,
+    pub lod_origin_position: [f32; 3],
+    pub lod_origin_orientation: [f32; 4],
     pub actors: Vec<CutsceneActor>,
 }
 
@@ -3586,6 +3608,9 @@ pub struct CutsceneActor {
     /// CutsceneActorInventory (5217): the inventory slots it keeps on, by bit (the engine's
     /// Actor::ClearUnmaskedSlots, 0x007CD1C0).
     pub inventory: u8,
+    /// CutsceneActorPoseHumanoid (5213, written 255 or 0): one of the follower animation hack's tests (ApplyFollowerAniHack
+    /// 0x007E33C0, +0x451).
+    pub pose_humanoid: bool,
     pub actions: Vec<CutsceneAction>,
 }
 
@@ -3816,10 +3841,19 @@ impl Cutscene {
                     master: f.master != 0,
                     scale: f.scale,
                     inventory: f.inventory,
+                    pose_humanoid: f.pose_humanoid != 0,
                     actions,
                 })
             })
             .collect();
+        let (mut lod_origin_position, mut lod_origin_orientation) = ([0f32; 3], [0f32; 4]);
+        unsafe {
+            ffi::dl_cutscene_lod_origin(
+                raw,
+                lod_origin_position.as_mut_ptr(),
+                lod_origin_orientation.as_mut_ptr(),
+            )
+        };
         Self {
             end_script: text(unsafe { ffi::dl_cutscene_end_script(raw) }),
             run_time: unsafe { ffi::dl_cutscene_run_time(raw) },
@@ -3830,6 +3864,38 @@ impl Cutscene {
             stage: text(unsafe { ffi::dl_cutscene_stage(raw) }),
             play_until_vo: unsafe { ffi::dl_cutscene_play_until_vo(raw) } != 0,
             henchman_tag: text(unsafe { ffi::dl_cutscene_henchman_tag(raw) }),
+            lod_curves: (0..unsafe { ffi::dl_cutscene_lod_curve_count(raw) })
+                .map(|c| {
+                    let mut base = 0.0;
+                    let count = unsafe { ffi::dl_cutscene_lod_curve(raw, c, &mut base) };
+                    let vertices = (0..count)
+                        .map(|k| {
+                            let (mut v, mut c1, mut c2, mut kind) = ([0f32; 2], [0f32; 2], [0f32; 2], 0u8);
+                            unsafe {
+                                ffi::dl_cutscene_lod_curve_vertex(
+                                    raw,
+                                    c,
+                                    k,
+                                    v.as_mut_ptr(),
+                                    &mut kind,
+                                    c1.as_mut_ptr(),
+                                    c2.as_mut_ptr(),
+                                )
+                            };
+                            CurveVertex {
+                                time: v[0],
+                                value: v[1],
+                                transition: kind,
+                                control1: c1,
+                                control2: c2,
+                            }
+                        })
+                        .collect();
+                    CutsceneCurve { base, vertices }
+                })
+                .collect(),
+            lod_origin_position,
+            lod_origin_orientation,
             actors,
         }
     }

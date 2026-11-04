@@ -261,13 +261,14 @@ impl Dialogue {
         self.0.is_some()
     }
 
-    /// The slideshow's picture for the line shown (`Conversation.Picture`): its line's texture, empty for none (the movie
-    /// keeps the one before).
+    /// The slideshow's picture for the line shown (`Conversation.Picture`): its line's texture
+    /// (`ConversationLineSlideShowTexture`, 12218), empty for none (the movie keeps the one before).
     #[cfg(feature = "gui")]
     pub fn picture(&self) -> String {
         self.0
             .as_ref()
-            .and_then(|p| p.slides.get(p.line as usize).cloned())
+            .and_then(|p| line(&p.conversation, p.line))
+            .map(|l| l.slideshow.clone())
             .unwrap_or_default()
     }
 
@@ -491,12 +492,9 @@ struct Playing {
     continue_now: bool,
     /// Lines passed over in a row (the conversation's +0x90, 0x007F1EF0): a shown line sets it to 0.
     passed: u32,
-    /// A slideshow's (BeginSlideshow, built forced): no participants, the Slideshow scene; and each line's picture by its
-    /// index (`ConversationLineSlideShowTexture`, 12218), which the scene reads as `Conversation.Picture`.
+    /// A slideshow's (BeginSlideshow, built forced): no participants, the Slideshow scene, which shows each line's picture.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     slideshow: bool,
-    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
-    slides: Vec<String>,
     /// Its end action (ConversationEnd, 12003), run as it goes (`close`).
     end: PlotCheck,
     /// Ambient (+0x35): set by the first ambient line after the first (`show_line`), when it is handed over as a bark.
@@ -1249,7 +1247,6 @@ fn start(
                 voice_until: None,
                 spoken: false,
                 slideshow: s.forced,
-                slides: if s.forced { slides(&install.0, file) } else { Vec::new() },
                 end: end_of,
                 ambient: false,
                 started: false,
@@ -1478,25 +1475,6 @@ fn begin_bark(
             speaker: Some(speaker),
         });
     }
-}
-
-/// Each line's slideshow picture by its index (`ConversationLineSlideShowTexture`, 12218, DAOLib dev/gff4_fields.csv), read
-/// from the file's lines as they are listed (12002): core's conversation reader does not keep the field.
-fn slides(install: &daolib_sys::Index, file: &str) -> Vec<String> {
-    install
-        .read(&format!("{file}.dlg"))
-        .ok()
-        .and_then(|b| {
-            let g = daolib_sys::Gff4::parse(&b).ok()?;
-            let root = g.root()?;
-            Some(
-                root.list(12002)
-                    .iter()
-                    .map(|l| l.string(12218).unwrap_or_default())
-                    .collect(),
-            )
-        })
-        .unwrap_or_default()
 }
 
 /// The conversations the scripts asked for (BeginConversation): the target's own, or the one
@@ -2396,7 +2374,6 @@ mod tests {
             continue_now: false,
             passed: 0,
             slideshow: false,
-            slides: Vec::new(),
             end: end_action(&Conversation::default()),
             ambient: false,
             started: false,
