@@ -169,6 +169,8 @@ pub struct Casting {
     /// 0x007AA200, past its within-band return).
     stance: Option<bool>,
     walked_off: bool,
+    /// The turn to face the target (sub-action 39, 0x007A51F0) has begun: the arrival is not asked again.
+    turning: bool,
     /// The walk into range, the same as an attack's (approach.rs); its timeout is the command's float 5 ([`approach_timeout`]).
     approach: Approach,
     phase: CastPhase,
@@ -230,17 +232,22 @@ struct OwnCast {
     impacts: Vec<f32>,
 }
 
-/// The clip of a cast row in a creature's own trees: its weapon set's first, then apr_base's; none where core's lookup
+/// The clip of a cast row in a creature's own trees, in the order its animation set has them (`SetCombatTrees` 0x006A7F30: the weapon set's first with the combat trees on, apr_base's first off); none where core's lookup
 /// falls back to the pause (not a cast). The weapon set's tree is in the creature's animation set (0x006C1812 ->
 /// 0x006B78D0, DAOLib dev/ANIMATION.md "Drawing"; `HasAnimation` 0x00694E70 asks each of its trees), and the talents'
-/// cast rows are there (#304). Inferred (#169): the weapon set's tree before the base trees for a row both have, as
-/// level.rs loads the swings and casts.
-fn own_cast_clip(install: &daolib_sys::Index, tree: &crate::world::level::ClipTree, row: i32) -> Option<String> {
-    if let Some(file) = tree.style.and_then(|style| install.anim_clip_in_tree(style, row)) {
-        return Some(file);
-    }
-    let file = install.anim_clip(tree.appearance, tree.gender, row)?;
-    (install.anim_clip(tree.appearance, tree.gender, 1).as_deref() != Some(file.as_str())).then_some(file)
+/// cast rows are there (#304).
+fn own_cast_clip(
+    install: &daolib_sys::Index,
+    tree: &crate::world::level::ClipTree,
+    row: i32,
+    combat_trees: bool,
+) -> Option<String> {
+    let style = || tree.style.and_then(|style| install.anim_clip_in_tree(style, row));
+    let own = || {
+        let file = install.anim_clip(tree.appearance, tree.gender, row)?;
+        (install.anim_clip(tree.appearance, tree.gender, 1).as_deref() != Some(file.as_str())).then_some(file)
+    };
+    super::performer::clip_file(combat_trees, style, own)
 }
 
 #[derive(Clone, Copy)]
@@ -560,6 +567,7 @@ impl Abilities<'_> {
             flight,
             stance,
             walked_off: false,
+            turning: false,
             approach: Approach::new(now, approach_timeout(command)),
             phase: CastPhase::Approach,
         })
@@ -825,7 +833,10 @@ impl Abilities<'_> {
         let here = body.at.translation;
         // A melee use walks to its place on the target's melee ring, as an attack does (-5 where the
         // ring has no room); any other to within its reach.
-        let (arrived, goal) = if state.melee {
+        let (arrived, goal) = if state.turning {
+            // The turn's sub-actions are separate from the approach's: the arrival is not asked again.
+            (true, there.truncate())
+        } else if state.melee {
             let place = melee_place(
                 self.world,
                 self.install,
@@ -919,8 +930,36 @@ impl Abilities<'_> {
             }
             return (Some(state), None);
         }
-        // In range: stop, face (stand-in: at once), and ask the scripts.
+        // In range: stop, turn to face the target, and ask the scripts.
         body.stand();
+        // The turn (sub-action 39 for an object target, 40 for a point: `CSSubActionHandler::TurnToward` 0x007A51F0, the
+        // attack's, attack.rs): within a degree nothing to do; else each run turns by the controller's fast turn and the
+        // command waits while the angle before the step is over a degree. A creature whose effects' flags have bit 2 fails
+        // -8. Vanilla's Heal on a party member 63 degrees away begins its cast 0.29 s later than on one it faces (Eluvian).
+        // INFERRED: the step's time is the frame's, and out of combat no turn clip is played (state 4, 0x00A6AFF0).
+        let way = there.truncate() - body.at.translation.truncate();
+        if way.length_squared() > 1e-6 {
+            let desired = f32::atan2(-way.x, way.y);
+            let wait = crate::movement::transition::turn_between(body.walker.facing, desired)
+                .abs()
+                .to_degrees()
+                > 1.0;
+            if wait || state.turning {
+                if wait && self.with(|f| paragon_script::turn_disabled(f, object)) {
+                    self.end(object, &state, paragon_script::TURN_DISABLED, body);
+                    return (None, None);
+                }
+                state.turning = true;
+                body.walker.facing =
+                    crate::movement::transition::fast_turn(body.walker.facing, desired, self.ms * 0.001);
+                if let Some(o) = self.world.0.get_mut(object) {
+                    o.facing = body.walker.facing.to_degrees();
+                }
+                if wait {
+                    return (Some(state), None);
+                }
+            }
+        }
         body.face(there);
         let mana = current_of(&self.world.0, object, 8);
         let pending = self.with(|f| paragon_script::ability_pending(f, object, ability, target, state.item, point));
@@ -1078,7 +1117,14 @@ impl Abilities<'_> {
         // Loaded on demand too (`fetch_clips`, #304): the clip is then played, and still timed and struck from the files,
         // its command four fifths of its length and each of its event 7s an impact.
         let own = (clip.is_some() && !CASTS.contains(&state.row.cast_anim))
-            .then(|| self.own_cast_timing(object, state.row.cast_anim, body.tree))
+            .then(|| {
+                self.own_cast_timing(
+                    object,
+                    state.row.cast_anim,
+                    body.tree,
+                    body.performer.as_ref().is_some_and(|p| p.in_combat()),
+                )
+            })
             .flatten();
         let seconds = match clip {
             Some(Some((node, length))) => {
@@ -1158,9 +1204,15 @@ impl Abilities<'_> {
     /// impacts (event 7), each raised in its turn (`CCCreature::OnAnimationEvent` 0x006C0BF0's case 7 ->
     /// `RaiseAbilityImpact` 0x006AF430): Assault's `sw_tal_aslt` has four, at 0.60, 1.23, 1.80 and 2.43 s, vanilla's
     /// four ABILITY_CAST_IMPACTs at those times with nHit 1 to 4 (Eluvian, #304).
-    fn own_cast_timing(&self, object: u32, row: i32, tree: Option<crate::world::level::ClipTree>) -> Option<OwnCast> {
+    fn own_cast_timing(
+        &self,
+        object: u32,
+        row: i32,
+        tree: Option<crate::world::level::ClipTree>,
+        combat_trees: bool,
+    ) -> Option<OwnCast> {
         let tree = tree.or_else(|| self.clip_tree(object))?;
-        let file = own_cast_clip(self.install, &tree, row)?;
+        let file = own_cast_clip(self.install, &tree, row, combat_trees)?;
         let command = self.cast_command_seconds(object, row, None, Some(tree))?;
         let impacts = ability_impacts_of(self.install, &file)
             .into_iter()
@@ -1730,6 +1782,7 @@ mod cast_end_tests {
             flight: None,
             stance: None,
             walked_off: false,
+            turning: false,
             approach: Approach::default(),
             // CastAnim 0: no clip, so the impact and the end of the sub-actions come at once (0x007A7440).
             phase: CastPhase::Cast {
@@ -1882,13 +1935,13 @@ mod cast_end_tests {
             style: Some("ws.anb"),
         };
         let bash = abilities
-            .own_cast_timing(1, 147, Some(hurlock))
+            .own_cast_timing(1, 147, Some(hurlock), true)
             .expect("WS.anb's talent_charge");
         assert!((bash.command - 1.253).abs() < 0.01, "{}", bash.command);
         assert_eq!(bash.impacts.len(), 1);
         assert!((bash.impacts[0] - 0.967).abs() < 0.01, "{:?}", bash.impacts);
         let assault = abilities
-            .own_cast_timing(1, 2001, Some(hurlock))
+            .own_cast_timing(1, 2001, Some(hurlock), true)
             .expect("WS.anb's talent_flurry");
         assert!((assault.command - 2.746).abs() < 0.01, "{}", assault.command);
         let expected = [0.60, 1.23, 1.80, 2.43];
@@ -1900,7 +1953,7 @@ mod cast_end_tests {
         let bare = crate::world::level::ClipTree { style: None, ..hurlock };
         assert!(
             abilities
-                .own_cast_timing(1, 147, Some(bare))
+                .own_cast_timing(1, 147, Some(bare), true)
                 .is_none_or(|own| own.command < 0.0)
         );
     }
