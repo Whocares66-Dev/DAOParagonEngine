@@ -135,6 +135,17 @@ fn stage_marks(app: &mut App) {
     mark(app, Last, "after Last");
 }
 
+/// PARAGON_GPU: Bevy's render diagnostics, added after the render plugins that they record into.
+struct GpuDiagnostics;
+
+impl Plugin for GpuDiagnostics {
+    fn build(&self, app: &mut App) {
+        if std::env::var_os("PARAGON_GPU").is_some() {
+            app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
+        }
+    }
+}
+
 fn main() -> AppExit {
     // The game starts at its start menu (GameModePregame shows StartMenu, DAOLib dev/GUI.md): so does Paragon, run with no
     // level named and none of the developer's shortcuts (PARAGON_LOAD, PARAGON_NEW_GAME, PARAGON_GUI). With the start menu
@@ -286,8 +297,10 @@ fn main() -> AppExit {
     // The world's clock steps at most 0.1 s a frame, as the engine's (EC::WorldTimer::Update 0x00A358F0): below 10 fps
     // its world runs slow rather than leaping. Bevy's own cap is 0.25 s; TimePlugin keeps a Time<Virtual> already there.
     app.insert_resource(Time::<Virtual>::from_max_delta(std::time::Duration::from_millis(100)));
-    // PARAGON_FPS: the frame rate in the log, once a second.
-    if std::env::var_os("PARAGON_FPS").is_some() {
+    // PARAGON_FPS: the frame rate in the log, once a second; PARAGON_GPU: and each render pass's time on the GPU and the
+    // CPU (Bevy's render diagnostics, which need the adapter's timestamp queries; the interface's own passes, Ruffle's, are
+    // not among them).
+    if std::env::var_os("PARAGON_FPS").is_some() || std::env::var_os("PARAGON_GPU").is_some() {
         app.add_plugins((
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
             bevy::diagnostic::LogDiagnosticsPlugin::default(),
@@ -335,6 +348,7 @@ fn main() -> AppExit {
                 ..default()
             }),
     )
+    .add_plugins(GpuDiagnostics)
     .add_plugins((
         FreeCameraPlugin,
         audio::audio_device::AudioDevicePlugin,
