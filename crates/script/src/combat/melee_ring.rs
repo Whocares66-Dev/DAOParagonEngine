@@ -314,7 +314,13 @@ pub fn striking_point(f: &Functions<'_>, target: u32, from: [f32; 3]) -> [f32; 3
     let Some(t) = f.world.get(target) else {
         return from;
     };
-    let mut best: Option<(f32, [f32; 3])> = None;
+    nearest_ring(f, target, from).map_or(t.position, |(centre, _)| centre)
+}
+
+/// `MeleeRings::NearestUsableRing` (0x007CC1A0) as [`striking_point`] takes it: the centre of the nearest usable ring of
+/// `target` from `from` and its radius, none where no ring is usable.
+pub fn nearest_ring(f: &Functions<'_>, target: u32, from: [f32; 3]) -> Option<([f32; 3], f32)> {
+    let mut best: Option<(f32, [f32; 3], f32)> = None;
     for g in ring_geoms(f, target) {
         let mut span = g.data.end - g.data.start;
         if span < 0.0 {
@@ -325,11 +331,11 @@ pub fn striking_point(f: &Functions<'_>, target: u32, from: [f32; 3]) -> [f32; 3
         }
         let d = (0..3).map(|k| (from[k] - g.centre[k]).powi(2)).sum::<f32>().sqrt() - g.radius;
         // The sort is stable: the first of equal keys, the lower ring, wins.
-        if best.is_none_or(|(b, _)| d < b) {
-            best = Some((d, g.centre));
+        if best.is_none_or(|(b, _, _)| d < b) {
+            best = Some((d, g.centre, g.radius));
         }
     }
-    best.map_or(t.position, |(_, centre)| centre)
+    best.map(|(_, centre, radius)| (centre, radius))
 }
 
 /// The places a ring's disabled arc closes (`0x007CB240`), the facing `face` a bearing: ceil(span / 9) from

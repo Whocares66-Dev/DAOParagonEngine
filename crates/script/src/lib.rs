@@ -27,6 +27,7 @@ pub use items::clear_newly_acquired;
 pub use items::runes;
 pub mod screens;
 pub mod store;
+pub mod strafe;
 pub mod sync;
 mod tables;
 pub mod traps;

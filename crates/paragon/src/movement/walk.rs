@@ -683,7 +683,19 @@ fn walk(
             .and_then(|o| script.0.party_state.catch_up.get(&o.0))
             .copied()
             .unwrap_or(0.0);
-        let pace = if run { walker.run_speed } else { walker.walk_speed } + catch_up;
+        // With a move target in combat (`GetSpeed` 0x00A63120: the combat flag +0xF9 and hasMoveTarget +0xF8) the speed is
+        // apr_base's Game_CbtStrFSpeed, else the combat or the exploring one.
+        let in_combat = performer.is_some_and(|p| p.in_combat());
+        let strafe = if in_combat && walker.move_target.is_some() {
+            walker.strafe
+        } else {
+            None
+        };
+        let pace = match strafe {
+            Some(set) => set.speed,
+            None if run => walker.run_speed,
+            None => walker.walk_speed,
+        } + catch_up;
         let mut clip_of = |row: i32| transition_clip(&mut motions, install.as_deref(), performer, tree, row);
         // A clip played this frame: its root motion starts from where the creature is now, and the controller's step is
         // dropped (the anim update runs inside the controller's, before the creature update places it: 0x006BBA30).
@@ -965,7 +977,17 @@ fn walk(
         // The facing, by the fast turn in every state but idle: toward the way, toward the way it was going while it
         // stops, toward the facing asked while it turns. While a clip holds the creature, the turn is handed to its root
         // motion (used where the clip has no turn of its own).
+        let aim = walker.move_target.filter(|_| strafe.is_some()).and_then(|target| {
+            let f = paragon_script::Functions::new(&mut script.bypass_change_detection().0);
+            paragon_script::strafe::aim_point(&f, target, at.translation.to_array())
+                .map(|p| Vec2::new(p[0] - at.translation.x, p[1] - at.translation.y))
+                .filter(|d| d.length_squared() > 1e-6)
+                .map(|d| f32::atan2(-d.x, d.y))
+        });
         let toward = match walker.motion {
+            // `TurnTowardMovement` (0x00A63B20) with a move target faces `DirectionToTarget` (0x00A63770: the target's strike
+            // point from the creature), whichever way it steps.
+            Motion::Moving if aim.is_some() => aim,
             Motion::Moving if way.length_squared() > 1e-6 => Some(f32::atan2(-way.x, way.y)),
             Motion::Stopping => walker.heading,
             Motion::Turning => walker.turning,
@@ -1046,7 +1068,11 @@ fn walk(
         // past the walk speed, the walk as the rest, so a creature accelerating passes through the
         // two. The pause stops while they play; a start clip holds them back until it ends.
         if let Some(mut player) = player.filter(|_| !walker.held.is_some_and(|h| h.kind == Kind::Start)) {
-            let walking = walker.speed > 0.01 && cycle.is_some();
+            // The combat movement tree's strafe leaves weigh by the angle between the move direction and the facing while a
+            // move target holds (`ComputeMoveFlags` 0x00A6A0B0, `UpdateStrafeWeights` 0x00A6B9B0, `UpdatePlayRate` 0x00A6B5D0:
+            // the rate is the speed over Anim_CbtStrFSpeed); the run and walk cycles are let go.
+            let strafing = strafe.is_some() && walker.speed > 0.01;
+            let walking = walker.speed > 0.01 && cycle.is_some() && strafe.is_none();
             let rate = move_rate(
                 walker.speed * slope,
                 (walker.walk_speed, walker.clip_speed),
@@ -1110,11 +1136,57 @@ fn walk(
                     player.stop(node);
                 }
             }
+            if let Some(set) = walker.strafe {
+                let face = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
+                let mover = way.normalize_or_zero();
+                let (angle, cross) = if mover == Vec2::ZERO {
+                    (0.0, 0.0)
+                } else {
+                    (
+                        mover.dot(face).clamp(-1.0, 1.0).acos().to_degrees(),
+                        mover.x * face.y - mover.y * face.x,
+                    )
+                };
+                let weights = paragon_script::strafe::weights(paragon_script::strafe::strafe(angle, cross));
+                let strafe_rate = walker.speed / set.clip_speed.max(0.01);
+                if strafing && let Some(clips) = transitions.as_deref_mut() {
+                    // The first leaf is the main clip: the others weigh against it (`ClipSet`'s shares).
+                    if clips.main() != Some(set.nodes[0]) {
+                        clips
+                            .play(&mut player, set.nodes[0], crate::scripting::performer::MOVE_BLEND)
+                            .repeat();
+                    }
+                }
+                for (i, (&node, weight)) in set.nodes.iter().zip(weights).enumerate() {
+                    if strafing && (weight > 0.0 || i == 0) {
+                        if !player.is_playing_animation(node) {
+                            player.play(node).repeat();
+                        }
+                        if let Some(active) = player.animation_mut(node) {
+                            active.set_speed(strafe_rate);
+                            shares.push((node, weight));
+                        }
+                    } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
+                        // Out of the strafe: the main clip back to the cycle that moves it.
+                        if i == 0
+                            && transitions.as_deref().is_some_and(|c| c.main() == Some(node))
+                            && let (Some(cycle), Some(clips)) = (cycle, transitions.as_deref_mut())
+                        {
+                            clips
+                                .play(&mut player, cycle, crate::scripting::performer::MOVE_BLEND)
+                                .repeat()
+                                .set_speed(rate);
+                        } else {
+                            player.stop(node);
+                        }
+                    }
+                }
+            }
             // The pause stops while walking. A creature that carries out commands (the hero) has
             // its pause back from them, not from here: its cast, its swing, its stance are not to be
             // stood over by the pause.
             if let Some(pause) = walker.pause {
-                if walking {
+                if walking || strafing {
                     player.stop(pause);
                 } else if performer.is_none() && !player.is_playing_animation(pause) {
                     player.play(pause).repeat();

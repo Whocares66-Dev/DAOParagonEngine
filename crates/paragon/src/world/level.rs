@@ -195,6 +195,23 @@ pub struct Walker {
     /// y, from `Drive` 0x007A8C20), which `MovementController::StepPosition` (0x00A63D50) steps along while the creature is
     /// driven and moving: the drive has no path. Dropped with the stop (state 3 steps nothing).
     pub desired: Option<Vec2>,
+    /// The creature its controller faces and strafes toward (`MovementController` +0xD0 moveTargetId with +0xF8 hasMoveTarget):
+    /// set and cleared by `IsWithinCombatApproachRange` (`paragon_script::strafe::within_approach_range`) for the drive and a
+    /// move's walk, cleared with the controller's idle (`SetState(0)` calls `ClearMoveTarget`, 0x00A63841). Only a creature with
+    /// the strafe clips takes one (`strafe`).
+    pub move_target: Option<u32>,
+    /// The combat movement tree's strafe leaves and the speeds the controller picks from while it has a move target.
+    pub strafe: Option<StrafeClips>,
+}
+
+/// The six leaves of the combat movement tree (`walkf`, `walkfl`, `walkfr`, `walkb`, `walkbl`, `walkbr`), apr_base's
+/// `Game_CbtStrFSpeed` (the speed with a move target, `GetSpeed` 0x00A63120) and `Anim_CbtStrFSpeed` (the speed the leaves were
+/// authored at, `UpdatePlayRate` 0x00A6B5D0: the rate is the speed over it).
+#[derive(Clone, Copy, Debug)]
+pub struct StrafeClips {
+    pub nodes: [AnimationNodeIndex; 6],
+    pub speed: f32,
+    pub clip_speed: f32,
 }
 
 impl Walker {
@@ -204,6 +221,7 @@ impl Walker {
         self.motion = to;
         if to == crate::movement::transition::Motion::Idle {
             self.driven = false;
+            self.move_target = None;
         }
     }
 
@@ -264,6 +282,7 @@ impl Walker {
         self.run_speed = figure.run_speed;
         self.run_clip_speed = figure.run_clip_speed;
         self.run_lean = figure.run_lean;
+        self.strafe = figure.strafe;
         self.lean.reset();
         // A clip of the old graph's is dropped (its root motion runs out on its own).
         self.held = None;
@@ -7018,6 +7037,38 @@ pub fn spawn_character(
         Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root))
     };
     state.run_lean = lean_node(66).zip(lean_node(65));
+    // The combat movement tree's strafe leaves (apr_base's CombatMoveTree, by node name) and its strafe speeds.
+    state.strafe = {
+        let appearance = built.appearance.unwrap_or(1);
+        let tree = match install.0.table_cell("apr_base.gda", appearance, "CombatMoveTree") {
+            Ok(daolib_sys::Cell::Text(t)) if !t.is_empty() => Some(t),
+            _ => None,
+        };
+        let number = |column: &str| {
+            install
+                .0
+                .table_number("apr_base.gda", appearance, column)
+                .ok()
+                .map(|v| v as f32)
+                .filter(|v| *v > 0.0)
+        };
+        let leaf = |name: &str| -> Option<AnimationNodeIndex> {
+            let file = install.0.tree_node_clip(tree.as_deref()?, name)?;
+            let clip = crate::creature::anim::read_clip(&install.0, &file).ok()?;
+            let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+            crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
+            Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root))
+        };
+        let nodes = ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"].map(leaf);
+        match (nodes, number("Game_CbtStrFSpeed")) {
+            ([Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)], Some(speed)) => Some(StrafeClips {
+                nodes: [a, b, c, d, e, f],
+                speed,
+                clip_speed: number("Anim_CbtStrFSpeed").unwrap_or(speed),
+            }),
+            _ => None,
+        }
+    };
     if animated {
         commands.entity(walker).insert(walker_clips(
             graphs.add(graph),

@@ -300,6 +300,19 @@ pub(crate) fn drive_leader(
             &in_combat,
             &|w, a, b| ground.as_deref().is_none_or(|g| g.views(w, a, b)),
         );
+        // `Drive` (0x007A8EF9) then asks whether the creature takes its attack target as its move target: the point a tenth
+        // of a metre ahead along its facing, the facing checked (`IsWithinCombatApproachRange` 0x006A8380); else it clears
+        // it. Only a creature with the strafe clips takes one.
+        let ahead = at.translation + direction.extend(0.0) * paragon_script::strafe::DRIVE_AHEAD;
+        walker.move_target = walker.strafe.and_then(|_| {
+            paragon_script::strafe::within_approach_range(
+                &f,
+                object.0,
+                ahead.to_array(),
+                true,
+                walker.move_target.is_some(),
+            )
+        });
     }
     if !walker.driven || walker.desired != Some(direction) {
         walker.path.clear();

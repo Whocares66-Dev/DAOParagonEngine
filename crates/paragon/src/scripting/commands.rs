@@ -603,6 +603,19 @@ pub(crate) fn carry_out(
                     }
                     _ => {}
                 }
+                // The move update's walk part takes the attack target as the move target where it is within the approach range
+                // of the move's goal (0x007A9430: `IsWithinCombatApproachRange` with the goal, the facing not checked), else
+                // clears it; a creature with the strafe clips only.
+                if walker.strafe.is_some() {
+                    let goal = walker.path.last().copied().unwrap_or(at.translation);
+                    walker.move_target = paragon_script::strafe::within_approach_range(
+                        &f,
+                        object.0,
+                        goal.to_array(),
+                        false,
+                        walker.move_target.is_some(),
+                    );
+                }
             }
             // A walk with a band ends in the band and nowhere else (the move update 0x007A9130, after the controller's update
             // each frame: WithinBand(position, vector 1, float 2, 0) at 0x007A964C, then StopMovement(true) and the answer 1,
