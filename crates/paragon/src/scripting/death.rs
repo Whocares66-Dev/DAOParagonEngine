@@ -117,6 +117,7 @@ pub(super) fn die(
         &mut ClipSet,
         &mut crate::world::level::Walker,
         Option<&Dying>,
+        &Transform,
         Option<(
             &AnimationGraphHandle,
             &crate::world::level::ClipRest,
@@ -126,7 +127,8 @@ pub(super) fn die(
 ) {
     let now = creature_clock(&world);
     let data = InstallData::new(&install.0, None);
-    for (entity, object, mut performer, mut player, mut transitions, mut walker, dying, figure) in &mut creatures {
+    for (entity, object, mut performer, mut player, mut transitions, mut walker, dying, place, figure) in &mut creatures
+    {
         let dead = world.0.creature_dead(object.0);
         match (dying, dead) {
             (None, false) => {}
@@ -220,6 +222,23 @@ pub(super) fn die(
                     );
                 } else if let Some((dead, _)) = clip_of(DEAD) {
                     transitions.play_row(&mut player, DEAD, dead, BLEND).repeat();
+                }
+                // A death clip with a gob track moves the dying creature (the deathblow's `sw_dblow_die_v1`), by its root
+                // motion through the controller (#402), with no placement lerp [INFERRED: the death effect's placement,
+                // if any, is not read].
+                if let (Some((_, _, tree)), Some((_, length))) = (figure, clip) {
+                    super::performer::effects::start_motion(
+                        &mut commands,
+                        entity,
+                        &install.0,
+                        tree,
+                        &performer,
+                        shown,
+                        length,
+                        place.translation,
+                        walker.facing,
+                        None,
+                    );
                 }
                 commands.entity(entity).insert(Dying);
             }

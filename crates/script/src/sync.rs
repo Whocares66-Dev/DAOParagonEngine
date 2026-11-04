@@ -89,22 +89,24 @@ pub fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> O
 /// (0x007AB1A5..0x007AB1BC; DAOLib dev/ANIMATION.md, "Sync abilities"), and so does the effects holder's slot 29
 /// (`CCCreature` 0x006B9170, at 0x006B9251) for an effect it is handed (with int 3 set, slot 29 plays the clip through
 /// slot 0xB0 instead, unplaced); `0x007A7290` makes the record (`0x007A6DA0`), `0x007A5A30` computes the result
-/// from it and `0x007A4D50` plays the clip with it: the placement moves nobody itself, the host's slide over
-/// `seconds` stands for 0x007A4D50's use of the record [I: 0x007A4D50 unread]. Paragon keeps no engine flags, so flag 0
-/// is 0.
+/// from it and `0x007A4D50` (PlayClipTimed) plays the clip with it through `ApplyAnimationPlacement` 0x007A3370: the
+/// place is the root-motion object's target and the facing its target yaw, which its update (0x00A65ED0) lerps to over
+/// `percentage` of the clip's length ([`end_ms`]); only a clip with a gob track then moves its holder. Paragon keeps no
+/// engine flags, so flag 0 is 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     /// The game's coordinates, where it is moved; none where it stays.
     pub position: Option<[f32; 3]>,
     /// The engine's facing (degrees, 0 along +y, `Object::facing`), where it is turned; none where it is not.
     pub facing: Option<f32>,
-    /// The slide's seconds: the sync row's `Percentage` (0.001 for a grab, 0.1 for an overwhelm), else the record's
-    /// 0.25 (0x00AFF3E8).
-    pub seconds: f32,
+    /// The share of the clip's length the lerp takes: the sync row's `Percentage` (0.001 for a grab, 0.1 for an
+    /// overwhelm), else the record's 0.25 (0x00AFF3E8). A share, not seconds (0x007A33D0..0x007A33E5, DAOLib
+    /// dev/ANIMATION.md at b38ce35).
+    pub percentage: f32,
 }
 
-/// The record's slide when no sync row gives one (0x007A5A30, 0x00AFF3E8).
-const DEFAULT_SLIDE: f32 = 0.25;
+/// The record's share when no sync row gives one (0x007A5A30, 0x00AFF3E8).
+const DEFAULT_PERCENTAGE: f32 = 0.25;
 /// The epsilon 0x007A5A30 compares the effect's float 2 with.
 const EPSILON: f32 = 1e-6;
 
@@ -127,6 +129,12 @@ fn along_from(to: [f32; 3], from: [f32; 3], k: f32) -> [f32; 3] {
     [to[0] + k * v[0] / l, to[1] + k * v[1] / l, to[2] + k * v[2] / l]
 }
 
+/// The end time of the root motion's lerp in milliseconds (`ApplyAnimationPlacement` 0x007A3370): `ftol(percentage x the
+/// clip's length in ms)`, at least 101 (0x65).
+pub fn end_ms(percentage: f32, clip_ms: i32) -> i32 {
+    ((percentage * clip_ms as f32) as i32).max(101)
+}
+
 /// The placement of an effect's holder as it begins to show the effect's one-shot clip ([`Placement`]); none where the
 /// effect has `EFFECT_INTEGER_DONT_INTERPOLATE` (its int 3) or nothing is placed. Each of a pair holds its own effect
 /// and is placed by its own int 3 and role; the shipped grab and overwhelm scripts happen to set int 3 on the attacker's
@@ -138,7 +146,7 @@ fn along_from(to: [f32; 3], from: [f32; 3], k: f32) -> [f32; 3] {
 ///   `AngleATK`, `AngleTarg`, `Distance`), the holder is put at the partner's place plus Distance along the partner's
 ///   orientation turned by −AngleTarg (the holder made the effect, the attacker) or AngleATK (the other, the victim),
 ///   and faces the partner's orientation reversed plus AngleATK (the attacker) or AngleTarg (the victim), over
-///   Percentage seconds; with no row it only turns to face the
+///   Percentage of the clip; with no row it only turns to face the
 ///   partner (a knockdown's victim turns to its knocker). A float 2 below 0 then puts it |float 2| from the partner on
 ///   the line between them (the revenant's pull, −0.5).
 /// - Int 1 of 1 faces it to float 0; of 2 faces it to vector 2, or away from it and |float 2| from it with float 2
@@ -158,7 +166,7 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
     let float0 = e.engine.floats.first().copied().unwrap_or(0.0);
     let int1 = e.engine.ints.get(1).copied().unwrap_or(0);
     let vector2 = e.engine.vectors.get(2).copied().unwrap_or([0.0; 3]);
-    let (mut position, mut facing, mut seconds) = (me.position, me.facing, DEFAULT_SLIDE);
+    let (mut position, mut facing, mut percentage) = (me.position, me.facing, DEFAULT_PERCENTAGE);
     let (mut turned, mut moved) = (false, false);
     let other = partner(holder, e);
     if other != holder
@@ -170,7 +178,7 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
             .filter(|&x| x > 0.0)
             .and_then(|pct| Some((pct, float("AngleATK")?, float("AngleTarg")?, float("Distance")?)));
         if let Some((pct, atk, targ, distance)) = row {
-            seconds = pct;
+            percentage = pct;
             let (turn, then) = if e.creator == holder { (-targ, atk) } else { (atk, targ) };
             let along = (p.facing + turn).to_radians();
             position = [
@@ -214,7 +222,7 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
     (turned || moved).then_some(Placement {
         position: moved.then_some(position),
         facing: turned.then_some(facing),
-        seconds,
+        percentage,
     })
 }
 
@@ -282,6 +290,13 @@ mod tests {
     }
 
     #[test]
+    fn the_lerp_ends_at_a_share_of_the_clip_and_never_before_101_ms() {
+        assert_eq!(end_ms(0.25, 1367), 341);
+        assert_eq!(end_ms(0.001, 1367), 101);
+        assert_eq!(end_ms(0.1, 2000), 200);
+    }
+
+    #[test]
     fn grabs_and_overwhelms_are_sync_by_their_rows() {
         let e = effect(TYPE_GRABBING, 1, 90036, 2);
         assert!(is_sync(&Rows, &e));
@@ -332,7 +347,7 @@ mod tests {
         assert!((at[0] - 7.9).abs() < 1e-4 && (at[1] - 10.0).abs() < 1e-4);
         assert_eq!(at[2], 1.0);
         assert!((p.facing.unwrap() - -90.0).abs() < 1e-4);
-        assert!((p.seconds - 0.1).abs() < 1e-6);
+        assert!((p.percentage - 0.1).abs() < 1e-6);
         // The overwhelmer's own effect carries DONT_INTERPOLATE: it stays where it is.
         let mut own = effect(TYPE_OVERWHELMING, spider, 90133, hero);
         own.engine.ints = vec![0, 0, 0, 1];
@@ -351,7 +366,7 @@ mod tests {
         let at = p.position.unwrap();
         assert!((at[0] - -a.sin() * 2.33).abs() < 1e-4 && (at[1] - a.cos() * 2.33).abs() < 1e-4);
         assert!((p.facing.unwrap() - crate::commands::facing_from(180.0 - 1.9)).abs() < 1e-3);
-        assert_eq!(p.seconds, 0.001);
+        assert_eq!(p.percentage, 0.001);
         // The attacker, were its effect without int 3: turned -AngleTarg from the victim's facing, facing back plus AngleATK.
         let p = placement(&w, &Rows, ogre, &effect(TYPE_GRABBING, ogre, 90036, hero)).unwrap();
         let a = 1.9f32.to_radians();
@@ -370,7 +385,7 @@ mod tests {
         let p = placement(&w, &Rows, hero, &knock).unwrap();
         assert_eq!(p.position, None);
         assert!((p.facing.unwrap().abs() - 180.0).abs() < 1e-3);
-        assert_eq!(p.seconds, DEFAULT_SLIDE);
+        assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
         // EFFECT_FLOAT_KNOCKBACK_DISTANCE 2.0: 2 m back from the ogre, along +y.
         knock.engine.floats = vec![0.0, 0.0, 2.0];
         let at = placement(&w, &Rows, hero, &knock).unwrap().position.unwrap();

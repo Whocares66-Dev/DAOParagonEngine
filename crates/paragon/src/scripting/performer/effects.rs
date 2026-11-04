@@ -1,8 +1,9 @@
 //! The pose of the effect a creature stands under (ExecuteEffect's sub-action 51, `0x007AAC10`): a knockdown's, a
 //! paralysis's, its clip's ability impacts raised as it plays, and the ExecuteEffect command's begin and end.
 
-use super::{BLEND, Performer, TABLE_ANIMATIONS, TABLE_APPEARANCE_ROWS, TRANSITION_BLEND, load_row};
+use super::{BLEND, Performer, TABLE_ANIMATIONS, TABLE_APPEARANCE_ROWS, TRANSITION_BLEND, load_row, row_file};
 use crate::creature::clipset::ClipSet;
+use crate::creature::root_motion::RootMotion;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld, creature_clock};
 use bevy::prelude::*;
@@ -83,6 +84,44 @@ impl PoseClip {
         }
         out
     }
+}
+
+/// A pose's clip with a gob track moves its holder (`RootMotion::Update` 0x00A65ED0 runs for a clip holding one, field 4008,
+/// 0x00A38F20): the root motion from the holder's place and facing now, lerped to the placement's target by
+/// `ApplyAnimationPlacement` (0x007A3370, from `PlayClipTimed` 0x007A4D50: the end time `max(101, ftol(percentage x the
+/// clip's ms))`, [`paragon_script::sync::end_ms`]) and its output stepped by the movement controller, so walls stop it
+/// (creature/root_motion.rs). A clip with none (the loops) moves nobody, and a root motion of the pose before is over.
+/// INFERRED (#169): the root motion's place starts at the holder's (its Reset is unread), the clip's translation scale
+/// (+0x34) and rate (+0x30) are 1 for an effect's clip, `AnimationStepLength` (0x006957A0) is the clip's length, and byte
+/// +0x6A (a lerp with no gob track) is never set for an effect.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::scripting) fn start_motion(
+    commands: &mut Commands,
+    entity: Entity,
+    install: &daolib_sys::Index,
+    tree: &crate::world::level::ClipTree,
+    performer: &Performer,
+    row: i32,
+    seconds: f32,
+    from: Vec3,
+    facing: f32,
+    placed: Option<paragon_script::sync::Placement>,
+) {
+    commands.entity(entity).remove::<RootMotion>();
+    let Some(gad) = row_file(install, tree, performer, row)
+        .and_then(|(file, _)| crate::creature::root_motion::gad(install, &file))
+        .filter(|g| g.has_gob_anim())
+    else {
+        return;
+    };
+    let end = paragon_script::sync::end_ms(placed.map_or(0.0, |p| p.percentage), (seconds * 1000.0) as i32);
+    let motion = RootMotion::start(gad, from, facing, 1.0, 1.0, 1.0).placed(
+        placed.and_then(|p| p.position).map(Vec3::from_array),
+        placed.and_then(|p| p.facing).map(f32::to_radians),
+        end,
+    );
+    debug!("object's clip row {row} has a gob track: root motion from {from:.2}, lerp end {end} ms");
+    commands.entity(entity).insert(motion);
 }
 
 /// A clip's ability impacts (its `.evt`'s event 7, "Ability Cast Impact"), as the swings' and the casts' events are
@@ -186,11 +225,13 @@ fn top_effect(
 /// move or an attack begins again after it); the effects' rules are not touched. A creature whose trees lack the row shows nothing.
 #[allow(clippy::type_complexity)]
 pub(in crate::scripting) fn effect_poses(
+    mut commands: Commands,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
     mut creatures: Query<(
+        Entity,
         &ScriptObject,
         &mut Performer,
         &mut AnimationPlayer,
@@ -214,7 +255,9 @@ pub(in crate::scripting) fn effect_poses(
     let looping = |row: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1 != 0;
     let transition = |row: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0);
     let mut bodied = std::collections::HashSet::new();
-    for (object, mut performer, mut player, mut transitions, mut walker, graph, rest, tree, mut at) in &mut creatures {
+    for (entity, object, mut performer, mut player, mut transitions, mut walker, graph, rest, tree, mut at) in
+        &mut creatures
+    {
         bodied.insert(object.0);
         // The update's own 32 for a standing effect, and a 32 in front begun (`start_execute_effect`).
         if start_execute_effect(&mut world.0, object.0, &data) {
@@ -271,6 +314,18 @@ pub(in crate::scripting) fn effect_poses(
                     if repeat {
                         play.repeat();
                     }
+                    start_motion(
+                        &mut commands,
+                        entity,
+                        &install.0,
+                        tree,
+                        &performer,
+                        next,
+                        length,
+                        at.translation,
+                        walker.facing,
+                        None,
+                    );
                     performer.pose = Some(Pose {
                         kind: shown,
                         row: next,
@@ -360,13 +415,12 @@ pub(in crate::scripting) fn effect_poses(
                     }
                     // A one-shot's holder is placed by its partner as the clip begins (sub-action 51's 0x007A7290, its
                     // effect's int 3 and flag 0 both 0; DAOLib dev/ANIMATION.md, "Sync abilities"): turned to its partner
-                    // (0x00695750 → MovementController::SetDesiredFacing 0x00A638B0). Its place is only stored: 0x00695720
-                    // writes the root-motion object's target (AnimBase+0x80, +0x50) and warp flag (+0x68), which its
-                    // update 0x00A65ED0 (from CCCreature 0x006A3150) uses only for a clip holding a gob track (field
-                    // 4008, 0x00A38F20) or with byte +0x6A set (death, a swing's lunge). No knockdown or deathblow clip has
-                    // one (#298, %TEMP%\pa2-root-motion-master.md), so the holder is not moved: sliding it carried
-                    // victims through walls and below floors. INFERRED (#169): another sync victim's clip with field
-                    // 4008 is not looked for; none is moved.
+                    // (0x00695750 -> MovementController::SetDesiredFacing 0x00A638B0), and its place is the root-motion
+                    // object's target (0x00695720: AnimBase+0x80, +0x50, with its flag +0x68), which the update 0x00A65ED0
+                    // (from CCCreature 0x006A3150) lerps to over `ApplyAnimationPlacement`'s end time for a clip holding
+                    // a gob track (field 4008, 0x00A38F20): the knockdown's fall has one, so the victim is pushed
+                    // (a Glyph of Repulsion's 3 m, the clip's 2.65 m more) through the movement controller, as a creature
+                    // is moved, where a wall stops it (#402; #298's "no knockdown clip has one" missed the entry clip).
                     let placed = if repeat {
                         None
                     } else {
@@ -380,6 +434,18 @@ pub(in crate::scripting) fn effect_poses(
                         walker.facing = facing.to_radians();
                         at.rotation = Quat::from_rotation_z(walker.facing);
                     }
+                    start_motion(
+                        &mut commands,
+                        entity,
+                        &install.0,
+                        tree,
+                        &performer,
+                        animation,
+                        length,
+                        at.translation,
+                        walker.facing,
+                        placed,
+                    );
                     performer.pose = Some(Pose {
                         kind,
                         row: animation,
@@ -428,6 +494,18 @@ pub(in crate::scripting) fn effect_poses(
                 };
                 if let Some((node, length)) = made {
                     transitions.play(&mut player, node, TRANSITION_BLEND);
+                    start_motion(
+                        &mut commands,
+                        entity,
+                        &install.0,
+                        tree,
+                        &performer,
+                        end,
+                        length,
+                        at.translation,
+                        walker.facing,
+                        None,
+                    );
                     performer.pose = Some(Pose {
                         kind,
                         row: end,

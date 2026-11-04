@@ -1214,37 +1214,17 @@ fn walk(
         let feet = match (&ground, object) {
             // Its controller (0x006B1ED0's capsule, by its appearance and whether it is in the active party): walls,
             // placeables and the other creatures stop it or turn it along them, and its place is the capsule's.
-            (Some(g), Some(o)) => {
-                let mut f = paragon_script::Functions::new(&mut script.bypass_change_detection().0);
-                f.data = data.as_ref().map(|d| d as &dyn paragon_script::Data);
-                let capsule = f.controller_of(o.0);
-                let others = obstacles(&f, o.0, &positions, next);
-                // A step that found no ground left the capsule apart from the creature: it starts from there.
-                let start = walker
-                    .capsule
-                    .take()
-                    .filter(|(was, _)| *was == at.translation)
-                    .map_or(at.translation, |(_, c)| c);
-                let mut slide = walker.slide;
-                let stepped = g.controller_step(start.to_array(), [next.x, next.y], capsule, &others, &mut slide, dt);
-                walker.slide = slide;
-                if stepped.grounded {
-                    Vec3::from_array(stepped.feet)
-                } else {
-                    // 0x006B2220's airborne branch (0x006B22B3..0x006B22DF): the creature takes the capsule's x and y and
-                    // keeps its z, and the snap (0x006B1790 with 0) puts the capsule on the ground there, or at the
-                    // nearest safe place where it overlaps something, which the creature then takes too.
-                    let kept = Vec3::new(stepped.feet[0], stepped.feet[1], at.translation.z);
-                    let snapped = Vec3::from_array(f.snap_placement(o.0, kept.to_array()));
-                    let creature = if snapped.truncate().distance(kept.truncate()) > 1e-3 {
-                        snapped
-                    } else {
-                        kept
-                    };
-                    walker.capsule = Some((creature, snapped));
-                    creature
-                }
-            }
+            (Some(g), Some(o)) => controller_move(
+                g,
+                script.bypass_change_detection(),
+                data.as_ref().map(|d| d as &dyn paragon_script::Data),
+                o.0,
+                &positions,
+                at.translation,
+                next,
+                &mut walker,
+                dt,
+            ),
             // A walker outside the script world (a level shown alone) takes the ray.
             (Some(g), None) => next.extend(g.walk_height([here.x, here.y, at.translation.z], [next.x, next.y])),
             (None, _) => {
@@ -1285,6 +1265,53 @@ pub(crate) fn follow(here: Vec2, way: Vec2, step: f32) -> (Vec2, bool) {
 /// straight down): the most a frame's slide adds (20 m/s for a frame of a tenth of a second), two of the widest capsules
 /// (a bronto's 0.9 m) and the skin, with room to spare.
 const OBSTACLE_REACH: f32 = 6.0;
+
+/// A creature's step to `next` by its controller (0x006B6880, from the creature update 0x006BBA30; the move of
+/// PATHFINDING.md, "How a walking creature gets its z"): walls, placeables and the other creatures stop it or turn it
+/// along them, and its place is the capsule's, its z the floor the capsule stands on. The walk's step is this, and so is a
+/// root motion's for a victim (creature/root_motion.rs, `ApplyRootMotion` 0x006A3150's vtable 0x11c).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn controller_move(
+    ground: &crate::movement::ground::Ground,
+    script: &mut crate::scripting::ScriptWorld,
+    data: Option<&dyn paragon_script::Data>,
+    object: u32,
+    positions: &std::collections::HashMap<u32, [f32; 3]>,
+    at: Vec3,
+    next: Vec2,
+    walker: &mut Walker,
+    dt: f32,
+) -> Vec3 {
+    let mut f = paragon_script::Functions::new(&mut script.0);
+    f.data = data;
+    let capsule = f.controller_of(object);
+    let others = obstacles(&f, object, positions, next);
+    // A step that found no ground left the capsule apart from the creature: it starts from there.
+    let start = walker
+        .capsule
+        .take()
+        .filter(|(was, _)| *was == at)
+        .map_or(at, |(_, c)| c);
+    let mut slide = walker.slide;
+    let stepped = ground.controller_step(start.to_array(), [next.x, next.y], capsule, &others, &mut slide, dt);
+    walker.slide = slide;
+    if stepped.grounded {
+        Vec3::from_array(stepped.feet)
+    } else {
+        // 0x006B2220's airborne branch (0x006B22B3..0x006B22DF): the creature takes the capsule's x and y and
+        // keeps its z, and the snap (0x006B1790 with 0) puts the capsule on the ground there, or at the
+        // nearest safe place where it overlaps something, which the creature then takes too.
+        let kept = Vec3::new(stepped.feet[0], stepped.feet[1], at.z);
+        let snapped = Vec3::from_array(f.snap_placement(object, kept.to_array()));
+        let creature = if snapped.truncate().distance(kept.truncate()) > 1e-3 {
+            snapped
+        } else {
+            kept
+        };
+        walker.capsule = Some((creature, snapped));
+        creature
+    }
+}
 
 /// The other creatures' controllers a walker's moves meet (PhysX's `Controller::move` takes every other controller its
 /// filter keeps; the game's keeps those whose interaction flag is not EXCLUDE, DAOLib dev/PATHFINDING.md, "The

@@ -10,6 +10,12 @@
 //! clip's base (RootMotion +0x10/+0x20 through 0x00A65E60), but only for a clip with no turn of its own (0x006BBA83): in
 //! a turn, or a start of 90 or 180 degrees, the clip's rotation is the turn (DAOLib dev/ANIMATION.md, d517ac9).
 //!
+//! A sync or effect victim's clip with a gob track moves it too (the knockdown's fall and get-up, a death): the clip's
+//! placement (`ApplyAnimationPlacement` 0x007A3370, from `PlayClipTimed` 0x007A4D50) gives the root motion a target place
+//! and yaw that `RootMotion::Update` (0x00A65ED0) lerps to over [`paragon_script::sync::end_ms`], and the result goes
+//! through the movement controller's step (`ApplyRootMotion`'s vtable 0x11c, `movement::walk::controller_move`), so walls
+//! stop it.
+//!
 //! The movement controller (movement/walk.rs) starts it ([`RootMotion::start`]) with the scales it chooses from the clip's
 //! [`totals`], writes no position while it holds, and takes the creature back when the component is gone (removed at the clip's end, or by a stop).
 
@@ -59,6 +65,7 @@ pub fn totals(install: &Index, clip_file: &str) -> Option<GadTotals> {
 #[derive(Component)]
 pub struct RootMotion {
     gad: Arc<Gad>,
+    /// The root motion's place (RootMotion +0): where it started, moved toward the placement's target while that lerps.
     from: Vec3,
     /// The facing it started with, radians (the creature's, a model looking along +y at 0), the controller's turns since
     /// added where the clip turns.
@@ -69,6 +76,11 @@ pub struct RootMotion {
     time: f32,
     rate: f32,
     turns: bool,
+    /// A placement's lerp, where the clip was played with one.
+    lerp: Option<Lerp>,
+    /// Whether the creature's place is the movement controller's step toward the root motion's (a victim's), not a
+    /// plain write (a stop's).
+    pub by_controller: bool,
     /// The controller's facing change this frame, radians, to turn the clip's base by (consumed each frame).
     pub facing_delta: f32,
 }
@@ -87,8 +99,23 @@ impl RootMotion {
             time: 0.0,
             rate,
             turns,
+            lerp: None,
+            by_controller: false,
             facing_delta: 0.0,
         }
+    }
+
+    /// The root motion of a victim's clip, its output stepped by the movement controller: lerped to the placement's
+    /// `target` place and `yaw` (radians), where it has them, by `end_ms`.
+    pub fn placed(mut self, target: Option<Vec3>, yaw: Option<f32>, end_ms: i32) -> Self {
+        self.by_controller = true;
+        self.lerp = Some(Lerp {
+            target,
+            yaw,
+            end_ms,
+            time_ms: 0,
+        });
+        self
     }
 
     /// The place and facing at `t` seconds into the clip. The translation's frame is the base turned by what the yaw
@@ -96,13 +123,47 @@ impl RootMotion {
     /// wider angle sets off along the scaled way.
     fn at(&self, t: f32) -> (Vec3, f32) {
         let gob = self.gad.position_at(t).map_or(Vec3::ZERO, Vec3::from_array);
-        let frame = self.facing + self.gad.yaw_degrees().to_radians() * (self.yaw_scale - 1.0);
+        // A placement's target yaw is the translation's frame (RootMotion::Update builds it from +0x60 when +0x69 is set).
+        let frame = match self.lerp.as_ref().and_then(|l| l.yaw) {
+            Some(yaw) => yaw,
+            None => self.facing + self.gad.yaw_degrees().to_radians() * (self.yaw_scale - 1.0),
+        };
         let place = self.from + Quat::from_rotation_z(frame) * (gob * self.translation_scale);
         let yaw = self.gad.orientation_at(t).map_or(0.0, |q| {
             Quat::from_xyzw(q[0], q[1], q[2], q[3]).to_euler(EulerRot::ZYX).0
         });
         (place, self.facing + yaw * self.yaw_scale)
     }
+}
+
+/// A placement's lerp (`RootMotion` +0x50 the target place, +0x60 the target yaw, +0x68 and +0x69 their flags, +0x64 the
+/// end time, +0x3C the time in ms).
+#[derive(Clone, Copy, Debug)]
+struct Lerp {
+    target: Option<Vec3>,
+    yaw: Option<f32>,
+    end_ms: i32,
+    time_ms: i32,
+}
+
+/// One update's lerp of a place toward its target (`RootMotion::Update` 0x00A65ED0): while the time is before the end, the
+/// share of what is left that this step's `ms` is of the time left, at most 1.
+pub fn lerp_toward(from: Vec3, target: Vec3, ms: i32, time_ms: i32, end_ms: i32) -> Vec3 {
+    if time_ms >= end_ms {
+        return from;
+    }
+    let share = (ms as f32 / (end_ms - time_ms) as f32).min(1.0);
+    from + (target - from) * share
+}
+
+/// The same for the yaw (radians): the shortest turn to the target (`Quaternion::Yaw` of target x conjugate) by the share.
+fn lerp_yaw(from: f32, target: f32, ms: i32, time_ms: i32, end_ms: i32) -> f32 {
+    if time_ms >= end_ms {
+        return from;
+    }
+    let share = (ms as f32 / (end_ms - time_ms) as f32).min(1.0);
+    let delta = (target - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    if delta.abs() < 1e-6 { from } else { from + delta * share }
 }
 
 /// The root motion's frame in `Update`: the movement controller runs before it (its stop or turn begun or cut, its
@@ -119,19 +180,24 @@ impl Plugin for RootMotionPlugin {
 }
 
 /// Each creature placed and turned by its clip's root motion; at the clip's end the component removed.
+#[allow(clippy::type_complexity)]
 fn apply(
     mut commands: Commands,
     time: Res<Time>,
-    script: Res<crate::scripting::ScriptWorld>,
+    mut script: ResMut<crate::scripting::ScriptWorld>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    install: Option<Res<crate::world::level::Install>>,
     mut moved: Query<
         (
             Entity,
             &mut RootMotion,
             &mut Transform,
             Option<&mut crate::world::level::Walker>,
+            Option<&crate::scripting::ScriptObject>,
         ),
         Without<crate::conversation::cutscene::Acting>,
     >,
+    others: Query<(&crate::scripting::ScriptObject, &Transform), Without<RootMotion>>,
 ) {
     // Held with the world, as the movement controller that began it is (movement/walk.rs; inferred: the engine's anim
     // update under a held world is not read).
@@ -139,13 +205,44 @@ fn apply(
         return;
     }
     let dt = time.delta_secs();
-    for (entity, mut motion, mut transform, walker) in &mut moved {
+    let data = install
+        .as_deref()
+        .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
+    // Where each creature stands, for the controller's step to meet them.
+    let mut positions: std::collections::HashMap<u32, [f32; 3]> = others
+        .iter()
+        .map(|(o, at)| (o.0, at.translation.to_array()))
+        .chain(
+            moved
+                .iter()
+                .filter_map(|(_, _, at, _, o)| o.map(|o| (o.0, at.translation.to_array()))),
+        )
+        .collect();
+    for (entity, mut motion, mut transform, walker, object) in &mut moved {
         // The controller's turn this frame, for a clip that does not turn by itself.
         let delta = std::mem::take(&mut motion.facing_delta);
         if !motion.turns {
             motion.facing += delta;
         }
-        motion.time += dt * motion.rate;
+        let rate = motion.rate;
+        if let Some(mut lerp) = motion.lerp {
+            // Whole milliseconds, none of them a step (`RootMotion::Update`: `ftol(dt x 1000) < 1` returns at once).
+            let ms = (dt * rate * 1000.0) as i32;
+            if ms < 1 {
+                continue;
+            }
+            lerp.time_ms += ms;
+            if let Some(target) = lerp.target {
+                motion.from = lerp_toward(motion.from, target, ms, lerp.time_ms, lerp.end_ms);
+            }
+            if let Some(yaw) = lerp.yaw {
+                motion.facing = lerp_yaw(motion.facing, yaw, ms, lerp.time_ms, lerp.end_ms);
+            }
+            motion.time = lerp.time_ms as f32 / 1000.0;
+            motion.lerp = Some(lerp);
+        } else {
+            motion.time += dt * rate;
+        }
         let length = motion.gad.length();
         // Its last frame is applied before it ends (RootMotion::Update), so the clip's whole travel is made.
         let t = motion.time.min(length);
@@ -153,11 +250,32 @@ fn apply(
             commands.entity(entity).remove::<RootMotion>();
         }
         let (place, facing) = motion.at(t);
+        let place = match (motion.by_controller, ground.as_deref(), object, walker) {
+            (true, Some(ground), Some(object), Some(mut walker)) => {
+                let stepped = crate::movement::walk::controller_move(
+                    ground,
+                    script.bypass_change_detection(),
+                    data.as_ref().map(|d| d as &dyn paragon_script::Data),
+                    object.0,
+                    &positions,
+                    transform.translation,
+                    place.truncate(),
+                    &mut walker,
+                    dt,
+                );
+                walker.facing = facing;
+                positions.insert(object.0, stepped.to_array());
+                stepped
+            }
+            (_, _, _, walker) => {
+                if let Some(mut walker) = walker {
+                    walker.facing = facing;
+                }
+                place
+            }
+        };
         transform.translation = place;
         transform.rotation = Quat::from_rotation_z(facing);
-        if let Some(mut walker) = walker {
-            walker.facing = facing;
-        }
     }
 }
 
@@ -195,5 +313,29 @@ mod tests {
         assert!(half.x < 10.0 && half.x > end.x, "{half} {end}");
         assert!((end.x - (10.0 - 0.813)).abs() < 0.05 && end.y.abs() < 0.05, "{end}");
         assert!((facing - std::f32::consts::FRAC_PI_2).abs() < 0.02);
+    }
+
+    #[test]
+    fn the_lerp_closes_on_its_target_by_the_end_time() {
+        let (from, target) = (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0));
+        // A step of 17 ms with 341 ms left covers a twentieth of the way; the last step, all that is left.
+        let p = lerp_toward(from, target, 17, 17, 341);
+        assert!((p.x - 3.0 * 17.0 / 324.0).abs() < 1e-5, "{p}");
+        assert_eq!(lerp_toward(from, target, 400, 17, 341), target);
+        // Past the end it holds.
+        assert_eq!(lerp_toward(Vec3::X, target, 17, 341, 341), Vec3::X);
+        // Frames of 17 ms reach the target at the end.
+        let (mut at, mut ms) = (from, 0);
+        while ms < 341 {
+            ms += 17;
+            at = lerp_toward(at, target, 17, ms, 341);
+        }
+        assert!((at - target).length() < 1e-4, "{at}");
+    }
+
+    #[test]
+    fn the_yaw_takes_the_shortest_way() {
+        let y = lerp_yaw(3.0, -3.0, 50, 50, 100);
+        assert!((y - (std::f32::consts::TAU - 3.0)).abs() < 1e-4, "{y}");
     }
 }

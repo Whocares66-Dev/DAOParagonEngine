@@ -1788,6 +1788,32 @@ pub(crate) fn clip_file(
     }
 }
 
+/// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
+/// searched first [inferred: the pool's order; the humanoid's own trees have no clip for the monster's grab rows, which
+/// the override tree holds], then the weapon set's tree as HasAnimation asks each tree of the creature's set (0x00694E70;
+/// the order between the two for a row both have is inferred, #169, as `own_cast_clip`'s).
+pub(crate) fn row_file(
+    install: &daolib_sys::Index,
+    tree: &crate::world::level::ClipTree,
+    performer: &Performer,
+    row: i32,
+) -> Option<(String, bool)> {
+    let borrowed = performer
+        .borrowed
+        .as_deref()
+        .and_then(|name| install.anim_clip_in_tree(name, row));
+    if let Some(file) = borrowed {
+        return Some((file, true));
+    }
+    let combat_trees = performer.clips.combat_trees();
+    clip_file(
+        combat_trees,
+        || tree.style.and_then(|style| install.anim_clip_in_tree(style, row)),
+        || install.anim_clip(tree.appearance, tree.gender, row),
+    )
+    .map(|file| (file, false))
+}
+
 pub(super) fn load_row(
     install: &daolib_sys::Index,
     graphs: &mut Assets<AnimationGraph>,
@@ -1798,30 +1824,17 @@ pub(super) fn load_row(
     performer: &mut Performer,
     row: i32,
 ) -> Option<(AnimationNodeIndex, f32)> {
-    // The creator's override tree, loaded while the effect shows, is searched first [inferred: the pool's order; the
-    // humanoid's own trees have no clip for the monster's grab rows, which the override tree holds].
-    let borrowed = performer
-        .borrowed
-        .as_deref()
-        .and_then(|name| install.anim_clip_in_tree(name, row));
-    if borrowed.is_some() {
-        if let Some(&have) = performer.borrowed_clips.get(&row) {
-            return Some(have);
-        }
-    } else if let Some(&have) = performer.clips.get(&row) {
+    let Some((file, from_partner)) = row_file(install, tree, performer, row) else {
+        return performer.clips.get(&row).copied();
+    };
+    let have = if from_partner {
+        performer.borrowed_clips.get(&row)
+    } else {
+        performer.clips.get(&row)
+    };
+    if let Some(&have) = have {
         return Some(have);
     }
-    let combat_trees = performer.clips.combat_trees();
-    let from_partner = borrowed.is_some();
-    // The weapon set's tree first, as HasAnimation asks each tree of the creature's set (0x00694E70; the order between
-    // the two for a row both have is inferred, #169, as `own_cast_clip`'s).
-    let file = borrowed.or_else(|| {
-        clip_file(
-            combat_trees,
-            || tree.style.and_then(|style| install.anim_clip_in_tree(style, row)),
-            || install.anim_clip(tree.appearance, tree.gender, row),
-        )
-    })?;
     let clip = crate::creature::anim::read_clip(install, &file).ok()?;
     let mut animations = graphs.get_mut(&graph.0)?;
     let mut made = crate::creature::anim::bevy_clip(&clip, &rest.0);
