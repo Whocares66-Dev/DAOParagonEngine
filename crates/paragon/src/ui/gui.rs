@@ -636,18 +636,14 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "savescreen" => tree.saving_up,
         // The HUD's scenes as the last mode change left them (`hud_on_mode`), and in GM_DEAD not at all: seen in play (Eluvian's
         // `gui` in the mode lists Tooltips, PopupLayer and DeathScreen alone).
-        // The alerts (an approval's change among them) are shown in a conversation too, where most approval changes are
-        // made; not over the start menu or creation.
-        "notifications" => {
-            tree.front_end == 2
-                && tree.game_mode != GameMode::Dead
-                && (tree.hud == Hud::Up || tree.game_mode.is_dialog_or_cutscene())
-        }
+        // The alerts (an approval's change among them) are not shown in a conversation: Eluvian's `gui` in dialogue mode lists
+        // Tooltips, PopupLayer and Conversation alone, and an approval noticed there is shown, merged with the later ones, once
+        // the HUD is back (Shale's line 191, +4, then a reply's -5: one "-1" in explore).
+        "notifications" => tree.front_end == 2 && tree.game_mode != GameMode::Dead && tree.hud == Hud::Up,
         "quickbar" | "portraits" | "minimap" | "navbar" => tree.front_end == 2 && tree.hud != Hud::Down,
         "armycontrol" => tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
-        "floatylayer" => {
-            tree.game_mode != GameMode::Dead && (tree.hud == Hud::Up || tree.game_mode.is_dialog_or_cutscene())
-        }
+        // Not in dialogue mode either (the same list); in a cutscene not compared (INFERRED, #169).
+        "floatylayer" => tree.game_mode != GameMode::Dead && tree.hud == Hud::Up,
         _ => true,
     }
 }

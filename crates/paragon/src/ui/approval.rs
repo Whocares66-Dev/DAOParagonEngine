@@ -189,20 +189,32 @@ impl Alerts {
         }
     }
 
-    /// An approval notice into the list: added to the pending alert for the follower (gone if the sum is 0), as the party's
-    /// queue merges them, else a new alert.
+    /// `Notifications::AddApprovalChange` (0x006298F0; none for 0): the follower's one type 8 alert, if there is one, takes the
+    /// amount added while it is still `New` (not yet played in: gone if the sum is 0), else, once the movie has played it
+    /// (`New` 0), is made new again with this amount alone; else a new alert. The list is notified at the end of each way
+    /// (0x00629A0F, 0x006299E6, 0x006299CE).
     pub fn approval(&mut self, follower: u32, name: String, amount: i32) {
+        if amount == 0 {
+            return;
+        }
         match self
             .list
             .iter()
             .position(|a| a.kind == ALERT_APPROVAL && a.object == follower)
         {
             Some(at) => {
-                let sum = self.list[at].amount.saturating_add(amount);
-                if sum == 0 {
-                    self.list.remove(at);
+                let a = &mut self.list[at];
+                if a.new {
+                    let sum = a.amount.saturating_add(amount);
+                    if sum == 0 {
+                        self.list.remove(at);
+                        self.notify();
+                        return;
+                    }
+                    a.amount = sum;
                 } else {
-                    self.list[at].amount = sum;
+                    a.new = true;
+                    a.amount = amount;
                 }
             }
             None => self.list.push(AlertView {
@@ -433,8 +445,15 @@ mod tests {
         assert!(set(&mut alerts, "Party.Alerts.1.New", "0"));
         assert_eq!(get(&[], &alerts, &["Alerts", "1", "New"]).as_deref(), Some("0"));
         assert!(!set(&mut alerts, "Party.QuickbarExpandValue", "0"));
+        // Played in (New 0): made new again with this amount alone; still new: the sum, gone at 0.
         alerts.approval(9, "Leliana".into(), 2);
+        assert_eq!(get(&[], &alerts, &["Alerts", "1", "IntegerArg"]).as_deref(), Some("2"));
+        alerts.approval(9, "Leliana".into(), -2);
         assert_eq!(alerts.list.len(), 1);
+        assert!(set(&mut alerts, "Party.Alerts.0.New", "0"));
+        alerts.approval(7, "Alistair".into(), -1);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "IntegerArg"]).as_deref(), Some("-1"));
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "New"]).as_deref(), Some("1"));
         alerts.hide(ALERT_APPROVAL);
         assert!(alerts.list.is_empty());
     }
