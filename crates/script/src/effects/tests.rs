@@ -1451,14 +1451,16 @@ struct Projectiles;
 impl crate::world::game::Data for Projectiles {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         // Row 5 is ballistic, swept; row 3 straight.
-        matches!((table, column, row), (1006, "Simulation" | "StaticCollisions", 5)).then_some(1)
+        matches!((table, column, row), (1006, "Simulation" | "StaticCollisions", 5 | 6)).then_some(1)
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
         match (table, column, row) {
             (1006, "InitialSpeed" | "TopSpeed", 3) => Some(10.0),
             (1006, "Acceleration" | "Mass", 3) => Some(0.0),
             (1006, "Mass", 5) => Some(1.0),
-            (1006, "InitialSpeed", 5) => Some(10.0),
+            (1006, "InitialSpeed", 5) => Some(40.0),
+            (1006, "InitialSpeed", 6) => Some(10.0),
+            (1006, "Mass", 6) => Some(1.0),
             _ => None,
         }
     }
@@ -1564,25 +1566,20 @@ fn projectiles_fired_land_on_their_event_target() {
     frames(&mut world, 30.0);
     let impact = world.next_due().unwrap().event;
     assert_eq!(impact.locations[0].position, [3.0, 4.0, 0.0]);
-    // A ballistic row (row 5) falls short of a far point and lands where the level stops it, the host's ray.
+    // A ballistic row (row 5, 40 m/s) flies the arc solved at its launch onto its point and lands there.
     let shot = fire(&mut world, 5, me);
-    frames(&mut world, 31.0);
-    assert!(world.next_due().is_none());
-    assert!(world.get(shot).unwrap().position[2] < -1.0);
-    let floor = |from: [f32; 3], to: [f32; 3], _| {
-        (to[2] < -2.0).then_some((
-            [from[0], from[1], -2.0],
-            crate::combat::attack::Struck::Wall { surface: None },
-        ))
-    };
-    crate::effects::projectiles::fly_projectiles(&mut world, &mut { floor });
-    world.now = 31.05;
-    crate::effects::projectiles::fly_projectiles(&mut world, &mut { floor });
+    frames(&mut world, 40.0);
     let impact = world.next_due().unwrap().event;
-    assert_eq!(
-        (impact.kind, impact.creator, impact.locations[0].position[2]),
-        (29, shot, -2.0)
+    assert_eq!((impact.kind, impact.creator), (29, shot));
+    let at = impact.locations[0].position;
+    assert!(
+        at[0].abs() < 1e-3 && (at[1] - 20.0).abs() < 1e-3 && at[2].abs() < 1e-3,
+        "{at:?}"
     );
+    // One too slow to reach its point (row 6, 10 m/s: 10.2 m of range) is removed at its launch, with no impact.
+    let weak = fire(&mut world, 6, me);
+    frames(&mut world, 41.0);
+    assert!(world.get(weak).is_none() && world.next_due().is_none());
 }
 
 #[test]

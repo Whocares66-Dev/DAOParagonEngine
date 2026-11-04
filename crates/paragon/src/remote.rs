@@ -1323,6 +1323,15 @@ fn script_command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
     // The compiler pushes the last argument first, so the first is on top.
     let mut ops = Vec::with_capacity(args.len() + 2);
     for arg in args.iter().rev() {
+        if let Some([x, y, z]) = arg
+            .get("vector")
+            .and_then(Value::as_array)
+            .map(|v| std::array::from_fn(|i| v.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32))
+        {
+            // A vector is three floats, x first, one argument.
+            ops.extend([x, y, z].map(|f| Op::Const(Cell::Float(f))));
+            continue;
+        }
         let cell = if let Some(i) = arg.get("int").and_then(Value::as_i64) {
             Cell::Int(i as i32)
         } else if let Some(f) = arg.get("float").and_then(Value::as_f64) {

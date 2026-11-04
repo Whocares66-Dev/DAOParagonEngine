@@ -14,8 +14,8 @@ impl Functions<'_> {
     /// pushed by its id. Its flight is prj_base's row nType, the one flight of every projectile
     /// ([`Flying`], flown by [`fly_projectiles`] with the host's ray): it lands when it has flown from its source to the
     /// target point, or to the homing target where it stands now (the exe re-reads the destination each update,
-    /// 0x007E7120), or is stopped by the level (a ballistic row's only end); the wide angle's arc is inferred,
-    /// objects.md:163. With no tables at hand it lands at once. It is put in no area (objects.md, "A projectile is put in no area", read 2026-10-29 by lib-agent-2): the
+    /// 0x007E7120), or is stopped by the level; a ballistic row flies its solved arc (`launch_angle`, `wide_angle` the high one) and is
+    /// clamped onto the target point, or removed at the launch when it cannot reach it (DAOLib dev/EFFECTS.md, "Flight integration"). With no tables at hand it lands at once. It is put in no area (objects.md, "A projectile is put in no area", read 2026-10-29 by lib-agent-2): the
     /// handler discards the area it looks up and the projectile manager's add (0x00679EA0) takes none; its flight's wall
     /// sweep (0x007E8C10) meets the current area's scene, the host's to draw and sweep.
     #[allow(clippy::too_many_arguments)]
@@ -45,7 +45,7 @@ impl Functions<'_> {
                 event_target,
                 impact: None,
                 flight,
-                flying: Flying::new(source),
+                flying: Flying::new(source).with_wide_angle(wide_angle),
                 last,
                 landed: false,
             });

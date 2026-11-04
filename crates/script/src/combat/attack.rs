@@ -108,7 +108,7 @@ pub const LONGEST_FLIGHT: f32 = 1000.0;
 /// the position by it x dt (to the aim where that is nearer than the step), sweeps the step against the level and ends the
 /// flight on a hit, a step under a micron, or, for a straight flight, within 1 cm of its aim. A straight flight (`Simulation`
 /// 0) re-reads its aim each update and runs at the row's speed ([`Flight::step`]), a homing polyline; a ballistic one
-/// (`Simulation` 1) keeps its velocity and gains the fall, never arriving at its aim. The host supplies the aim and the ray.
+/// (`Simulation` 1) flies the arc solved at its launch (`launch_angle`), gaining the fall; it ends clamped onto its aim, swept, or past 1000 m. The host supplies the aim and the ray.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flying {
     pub at: [f32; 3],
@@ -116,7 +116,31 @@ pub struct Flying {
     pub velocity: [f32; 3],
     /// The distance flown (+0x468), added after a step's sweep.
     pub flown: f32,
+    /// `FireProjectile`'s `bWideAngle` (+0x4B9): a ballistic launch takes the high arc. The constructor clears it (0x007E8550).
+    pub wide_angle: bool,
     launched: bool,
+    /// A ballistic launch whose arc cannot reach the aim: marked for removal at the launch (0x007E6850), never flown.
+    unreachable: bool,
+}
+
+/// The two launch angles of a ballistic shot, in degrees (`CProjectile::ComputeLaunchAngle`, 0x007E7CF0; DAOLib dev/EFFECTS.md,
+/// "Flight integration"): `speed` is `InitialSpeed`, `mass` the row's, `x` the horizontal distance to the aim and `y` its height
+/// above the projectile. disc = v^4 - g (g x^2 + 2 y v^2) with g = 9.81 `mass`; the angle is |atan((v^2 -/+ sqrt(disc)) / (g x))|,
+/// the lower with the minus, the higher (`wide`) with the plus. None where disc <= 0: the aim is out of range. An aim straight
+/// above or below (x <= 1e-6) gives 0, as does a row of no mass [I: the divide by 0 was not read].
+pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option<f32> {
+    let g = 9.81 * mass;
+    let v2 = speed * speed;
+    let disc = v2 * v2 - g * (g * x * x + 2.0 * y * v2);
+    if disc <= 0.0 {
+        return None;
+    }
+    if x <= 1e-6 || g == 0.0 {
+        return Some(0.0);
+    }
+    let root = disc.sqrt();
+    let top = if wide { v2 + root } else { v2 - root };
+    Some((top / (g * x)).atan().abs().to_degrees())
 }
 
 type Ray<'a> = &'a mut dyn FnMut([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>;
@@ -132,8 +156,16 @@ impl Flying {
             at,
             velocity: [0.0; 3],
             flown: 0.0,
+            wide_angle: false,
             launched: false,
+            unreachable: false,
         }
+    }
+
+    /// The same, asking for the high arc where a ballistic launch has two (`FireProjectile`'s `bWideAngle`).
+    pub fn with_wide_angle(mut self, wide_angle: bool) -> Self {
+        self.wide_angle = wide_angle;
+        self
     }
 
     /// The running speed (the velocity's length).
@@ -141,9 +173,9 @@ impl Flying {
         distance([0.0; 3], self.velocity)
     }
 
-    /// Whether it has flown past [`LONGEST_FLIGHT`]: the engine removes it then, with no impact.
+    /// Whether it is to be removed with no impact: flown past [`LONGEST_FLIGHT`] (0x007E9630), or a ballistic launch out of range.
     pub fn lost(&self) -> bool {
-        self.flown >= LONGEST_FLIGHT
+        self.unreachable || self.flown >= LONGEST_FLIGHT
     }
 
     /// One update of `dt` seconds toward `aim`: the launch on the first, then the velocity, the move and the sweep. `skip` is the
@@ -169,7 +201,20 @@ impl Flying {
         };
         if !self.launched {
             self.launched = true;
-            self.velocity = toward(self.at).map(|v| v * flight.initial);
+            if flight.simulation {
+                // A solved arc (GetLaunchRotation 0x007E7F20): the yaw toward the aim, the pitch from ComputeLaunchAngle.
+                let d: [f32; 3] = std::array::from_fn(|i| aim[i] - self.at[i]);
+                let x = d[0].hypot(d[1]);
+                let Some(pitch) = launch_angle(flight.initial, flight.mass, x, d[2], self.wide_angle) else {
+                    self.unreachable = true;
+                    return (None, true);
+                };
+                let (sin, cos) = pitch.to_radians().sin_cos();
+                let (hx, hy) = if x > 0.0 { (d[0] / x, d[1] / x) } else { (0.0, 1.0) };
+                self.velocity = [hx * cos, hy * cos, sin].map(|v| v * flight.initial);
+            } else {
+                self.velocity = toward(self.at).map(|v| v * flight.initial);
+            }
             return (None, false);
         }
         if dt <= 0.0 {
@@ -1200,51 +1245,88 @@ mod tests {
         assert!(arrived && bolt.at == [0.0, 10.0, 0.0]);
     }
 
-    #[test]
-    fn a_ballistic_flight_falls_by_its_mass_and_is_ended_by_the_ground_alone() {
-        let trap = Flight {
-            initial: 60.0,
+    fn trap() -> Flight {
+        Flight {
+            initial: 30.0,
             simulation: true,
             mass: 2.0,
             ..ARROW
-        };
-        let aim = [100.0, 0.0, 0.0];
-        let mut shot = launched([0.0; 3], &trap, aim);
-        // The velocity gains Mass x (0, 0, -9.81) x dt each update, and nothing re-aims it.
-        for _ in 0..10 {
-            let (stop, arrived) = shot.update(&trap, 0.1, aim, 1.6, 1, 2, &mut |_, _, _| None);
-            assert_eq!((stop, arrived), (None, false));
         }
-        assert!((shot.velocity[2] + 19.62).abs() < 1e-3);
-        assert_eq!(shot.velocity[0], 60.0);
-        assert!((shot.at[2] + 10.791).abs() < 0.01);
-        // Passing over its aim ends nothing (no arrival test), and its sweep never skips: the first step is swept.
-        let mut shot = launched([0.0; 3], &trap, aim);
+    }
+
+    #[test]
+    fn a_launch_angle_has_two_roots_and_none_out_of_range() {
+        // v = 30, g = 9.81 x 2, level aim 30 m off: sin 2a = g x / v^2 = 0.654, the roots 20.4 and 69.6 degrees.
+        let low = launch_angle(30.0, 2.0, 30.0, 0.0, false).unwrap();
+        let high = launch_angle(30.0, 2.0, 30.0, 0.0, true).unwrap();
+        assert!(
+            (low - 20.43).abs() < 0.05 && (high - 69.57).abs() < 0.05,
+            "{low} {high}"
+        );
+        assert!((low + high - 90.0).abs() < 1e-3);
+        // Beyond the range v^2 / g = 45.9 m: removed, as it is for a height it cannot climb to.
+        assert_eq!(launch_angle(30.0, 2.0, 50.0, 0.0, false), None);
+        assert_eq!(launch_angle(30.0, 2.0, 10.0, 60.0, true), None);
+        // Straight above: 0, no removal.
+        assert_eq!(launch_angle(30.0, 2.0, 0.0, 5.0, false), Some(0.0));
+    }
+
+    #[test]
+    fn a_ballistic_flight_lands_on_its_aim_and_ends_there() {
+        for (aim, wide) in [
+            ([30.0, 0.0, 0.0], false),
+            ([20.0, 20.0, 3.0], true),
+            ([25.0, 0.0, -6.0], false),
+        ] {
+            let mut shot = Flying {
+                wide_angle: wide,
+                ..Flying::new([0.0; 3])
+            };
+            assert_eq!(
+                shot.update(&trap(), 0.0, aim, 0.0, 1, 2, &mut |_, _, _| None),
+                (None, false)
+            );
+            assert!((shot.speed() - 30.0).abs() < 1e-3);
+            let (mut peak, mut ended) = (0.0f32, false);
+            for _ in 0..4000 {
+                let (stop, arrived) = shot.update(&trap(), 0.002, aim, 0.0, 1, 2, &mut |_, _, _| None);
+                assert_eq!(stop, None);
+                peak = peak.max(shot.at[2]);
+                if arrived {
+                    ended = true;
+                    break;
+                }
+            }
+            // Integrated by velocity (not exactly), the path ends clamped on the aim, within a step of the true arc.
+            assert!(ended && !shot.lost());
+            assert!(distance(shot.at, aim) < 1e-4, "{:?}", shot.at);
+            assert!(peak > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_ballistic_flight_falls_by_its_mass_and_is_swept_from_its_first_step() {
+        let aim = [30.0, 0.0, 0.0];
+        let mut shot = launched([0.0; 3], &trap(), aim);
+        let v0 = shot.velocity;
+        // The velocity gains Mass x (0, 0, -9.81) x dt each update, and nothing re-aims it.
+        for _ in 0..5 {
+            shot.update(&trap(), 0.1, aim, 1.6, 1, 2, &mut |_, _, _| None);
+        }
+        assert!((shot.velocity[2] - (v0[2] - 9.81)).abs() < 1e-3);
+        assert_eq!(shot.velocity[0], v0[0]);
+        // The sweep never skips: the first step is swept.
+        let mut shot = launched([0.0; 3], &trap(), aim);
         let mut asked = 0;
-        let (stop, _) = shot.update(&trap, 0.1, aim, 1.6, 1, 2, &mut |_, _, _| {
+        let (stop, _) = shot.update(&trap(), 0.1, aim, 1.6, 1, 2, &mut |_, _, _| {
             asked += 1;
             Some(([2.0, 0.0, -0.1], Struck::Wall { surface: None }))
         });
         assert!(stop.is_some() && asked == 1);
-        // A stopped flight (a step of nothing) ends the flight all the same.
-        let mut still = launched([0.0; 3], &Flight { initial: 0.0, ..trap }, aim);
-        assert!(
-            still
-                .update(
-                    &Flight {
-                        initial: 0.0,
-                        mass: 0.0,
-                        ..trap
-                    },
-                    0.1,
-                    aim,
-                    0.0,
-                    1,
-                    2,
-                    &mut |_, _, _| None
-                )
-                .1
-        );
+        // Out of range it is removed at the launch and never flies.
+        let mut far = Flying::new([0.0; 3]);
+        let (_, arrived) = far.update(&trap(), 0.1, [80.0, 0.0, 0.0], 0.0, 1, 2, &mut |_, _, _| None);
+        assert!(arrived && far.lost() && far.velocity == [0.0; 3]);
     }
 
     #[test]
