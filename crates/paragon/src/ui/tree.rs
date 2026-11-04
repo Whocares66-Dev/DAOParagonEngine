@@ -56,6 +56,41 @@ pub struct Member {
     pub pending: (String, String),
     /// Its tactics (`Tactics`, the tactics screen's), as the script world keeps them; none outside the party's pool.
     pub tactics: Option<paragon_script::TacticsData>,
+    /// Its effect bar's icons (`EffectList`), one per ability that has a lasting effect on it.
+    pub effects: Vec<EffectIcon>,
+}
+
+/// One of a creature's effect icons (`EffectDisplayEntry`, filled by `SyncFromEffect` 0x006A4360): `AbilityID` and
+/// `IsConsideredHostile`, which the effect bar reads (the movie's own `GetValue`s). Its remaining-time fields (the entry's
+/// fraction and milliseconds left) are not given: no path read for them in the movies' scripts here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EffectIcon {
+    pub ability: i32,
+    pub hostile: bool,
+}
+
+/// What `CCCreature::RefreshEffectList` (0x006B9470) lists for a creature: the effects `EffectsHolder::GetAbilityEffects`
+/// (0x00A64FA0) collects, one icon per ability, in the holder's order. A matcher rejects an effect when its test equals
+/// the matcher's flag (`CGameEffect::MatchesAll` 0x00A64770): an ability of 0, a duration type of INSTANT (1), a type of 4
+/// (visual), 6 or 10; and `EffectsHolder::CollectEffects` (0x00A64D80) adds a duration type of 5 (innate) or 6 (death) and
+/// an invalid effect. An icon's hostility is the effects table's `BConsiderHostile` at the effect's type
+/// (`CGameEffect::ConsidersHostile` 0x00A653B0, table 0x88).
+pub fn effect_icons(effects: &[paragon_script::EffectData], hostile_type: impl Fn(i32) -> bool) -> Vec<EffectIcon> {
+    let mut icons: Vec<EffectIcon> = Vec::new();
+    for e in effects {
+        let shown = e.ability != 0
+            && !matches!(e.duration_type, 1 | 5 | 6)
+            && !matches!(e.kind, 4 | 6 | 10)
+            && !e.invalid
+            && icons.iter().all(|i| i.ability != e.ability);
+        if shown {
+            icons.push(EffectIcon {
+                ability: e.ability,
+                hostile: hostile_type(e.kind),
+            });
+        }
+    }
+    icons
 }
 
 /// Which full-screen screen the engine has up (`GameModeGUI`'s full-screen id): the book's scenes.
@@ -1702,7 +1737,11 @@ impl Tree {
             "SaveLoad.SaveFileList" => self.saves.files.len(),
             "SaveLoad.HeroList" => self.saves.heroes.len(),
             "Conversation.Responses" => self.conversation.as_ref().map_or(0, |c| c.responses.len()),
-            "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList" => 0,
+            "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList" => self
+                .members
+                .get(self.selected)
+                .or(self.outsider.as_ref())
+                .map_or(0, |m| m.effects.len()),
             _ => 0,
         }
     }
@@ -1757,6 +1796,14 @@ impl Tree {
             ["Tactics", rest @ ..] => crate::ui::tactics::get(m.id, m.tactics.as_ref()?, rest),
             ["Portrait"] => m.portrait.clone(),
             ["PortraitProperties", "PortraitTint"] => Some(m.portrait_tint.to_string()),
+            ["EffectList", n, field] => {
+                let icon = m.effects.get(n.parse::<usize>().ok()?)?;
+                match *field {
+                    "AbilityID" => Some(icon.ability.to_string()),
+                    "IsConsideredHostile" => Some(u8::from(icon.hostile).to_string()),
+                    _ => None,
+                }
+            }
             // Both read the stored flag in Eluvian (a point set without SetCanLevelUp shows neither; after it, both 1).
             ["PortraitLevelUp" | "CanLevelUp"] => Some(u8::from(m.portrait_level_up).to_string()),
             ["UserSelected"] => Some(u8::from(self.selection.contains(&m.id)).to_string()),
@@ -1902,6 +1949,44 @@ impl Tree {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_effect_bar_lists_one_icon_per_lasting_ability_effect() {
+        let effect = |ability, duration_type, kind| paragon_script::EffectData {
+            ability,
+            duration_type,
+            kind,
+            ..Default::default()
+        };
+        let mut invalid = effect(7, 2, 1012);
+        invalid.invalid = true;
+        let list = [
+            effect(200253, 4, 1012),
+            // Twice the same ability: one icon.
+            effect(200253, 4, 1013),
+            effect(0, 2, 1012),
+            effect(8, 1, 1012),
+            effect(9, 2, 4),
+            effect(10, 5, 1012),
+            effect(11, 6, 7),
+            invalid,
+            effect(12, 2, 1058),
+        ];
+        let icons = effect_icons(&list, |kind| kind == 1058);
+        assert_eq!(
+            icons,
+            vec![
+                EffectIcon {
+                    ability: 200253,
+                    hostile: false
+                },
+                EffectIcon {
+                    ability: 12,
+                    hostile: true
+                }
+            ]
+        );
+    }
+
     use super::*;
 
     /// FormatFloat is GetNumberFormatW's: half away from zero on the decimal text, thousands grouped.

@@ -18,7 +18,7 @@
 use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::hud::GuiTaken;
-use crate::ui::tree::{Hud, Invoke, Member, Screen, Slot, Tree};
+use crate::ui::tree::{Hud, Invoke, Member, Screen, Slot, Tree, effect_icons};
 use crate::world::level::Install;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::core_pipeline::upscaling::upscaling;
@@ -1328,6 +1328,10 @@ fn refresh_tree(
             weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
             abilities: o.abilities.clone(),
             tactics: paragon_script::tactics_of(w, id),
+            effects: effect_icons(&o.effects, |kind| {
+                use paragon_script::Data;
+                data.m2da_int(136, "BConsiderHostile", kind, "").unwrap_or(0) != 0
+            }),
             quickbar_locked: w.interface.quickbars.get(&id).is_some_and(|b| b.locked),
             id,
             name: creature_name(o, &install.0, &talks, creature_names),
