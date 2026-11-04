@@ -836,7 +836,7 @@ fn walk(
                     && let (Some((node, gad, totals)), Some(player), Some(transitions)) =
                         (clip_of(row), player.as_deref_mut(), transitions.as_deref_mut())
                 {
-                    let rate = turn_rate(totals.length, degrees, false);
+                    let rate = turn_rate(totals.length, degrees, performer.is_some_and(|p| p.in_combat()));
                     let yaw_scale = turn_yaw_scale(degrees, totals.end_yaw);
                     debug!("turn row {row}: {degrees:.1} degrees, rate {rate:.3}, yaw x{yaw_scale:.3}");
                     commands.entity(entity).insert(RootMotion::start(

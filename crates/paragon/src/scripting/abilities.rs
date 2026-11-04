@@ -932,30 +932,31 @@ impl Abilities<'_> {
         }
         // In range: stop, turn to face the target, and ask the scripts.
         body.stand();
-        // The turn (sub-action 39 for an object target, 40 for a point: `CSSubActionHandler::TurnToward` 0x007A51F0, the
-        // attack's, attack.rs): within a degree nothing to do; else each run turns by the controller's fast turn and the
-        // command waits while the angle before the step is over a degree. A creature whose effects' flags have bit 2 fails
-        // -8. Vanilla's Heal on a party member 63 degrees away begins its cast 0.29 s later than on one it faces (Eluvian).
-        // INFERRED: the step's time is the frame's, and out of combat no turn clip is played (state 4, 0x00A6AFF0).
+        // The turn (sub-action 39 for an object target, 40 for a point: `CSSubActionHandler::TurnToward` 0x007A51F0): within a
+        // degree nothing to do; else `SetDesiredFacing` gives the movement controller its state 4 (movement/walk.rs: out of
+        // the first 30 degrees its turn clip, 59 or 61, at 120 degrees a second, 240 with the combat flag, else the fast turn),
+        // and the command waits while the angle before the step is over a degree. A creature whose effects' flags have bit 2
+        // fails -8. Vanilla's Heal on Wynne facing away takes 85 ms + 4.2 ms a degree longer than facing the target (Eluvian:
+        // 269 ms at 55 degrees, 473 at 117, 635 at 160, 703 at 180), the turn clip's `angle / 240` seconds, Wynne's combat flag
+        // being on. INFERRED: the sub-action's own step of the controller's update (the exe's copy, which it skips while a clip
+        // holds the root) is the controller's turn here.
         let way = there.truncate() - body.at.translation.truncate();
         if way.length_squared() > 1e-6 {
             let desired = f32::atan2(-way.x, way.y);
             let wait = crate::movement::transition::turn_between(body.walker.facing, desired)
                 .abs()
                 .to_degrees()
-                > 1.0;
+                > crate::movement::transition::TURN_ANGLE;
             if wait || state.turning {
                 if wait && self.with(|f| paragon_script::turn_disabled(f, object)) {
                     self.end(object, &state, paragon_script::TURN_DISABLED, body);
                     return (None, None);
                 }
                 state.turning = true;
-                body.walker.facing =
-                    crate::movement::transition::fast_turn(body.walker.facing, desired, self.ms * 0.001);
-                if let Some(o) = self.world.0.get_mut(object) {
-                    o.facing = body.walker.facing.to_degrees();
-                }
                 if wait {
+                    if body.walker.turning.is_none() {
+                        body.walker.turning = Some(desired);
+                    }
                     return (Some(state), None);
                 }
             }
