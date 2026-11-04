@@ -18,7 +18,7 @@ use super::move_update::reach_asked;
 use super::performer::{BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND};
 use super::{ScriptCache, ScriptTrace, ScriptWorld, with_functions};
 use crate::creature::clipset::ClipSet;
-use crate::movement::transition::{fast_turn, turn_between};
+use crate::movement::transition::{TURN_ANGLE, turn_between};
 use bevy::prelude::*;
 use paragon_script::{CommandData, SUCCESSFUL, USE_ABILITY, World};
 use std::time::Duration;
@@ -187,9 +187,6 @@ pub(super) struct AttackState {
     pub(super) turning: bool,
     pub(super) swing: Option<SwingState>,
 }
-
-/// The turn is done within this many degrees (`TurnToward`'s 1.0).
-const TURN_DONE: f32 = 1.0;
 
 /// anim_base's `Aim` and `Fire`, the steps 37 of a ranged shot (`0x007A4DD0`, DAOLib src/dao/Animation.cpp).
 pub(super) const AIM: i32 = 249;
@@ -799,9 +796,9 @@ impl Attacking<'_> {
             }
             return;
         }
-        // In reach: stop, turn to face the target, and let the scripts resolve the blow.
-        body.walker.path.clear();
-        body.walker.next = 0;
+        // In reach: stop (`StopMovement`, so the controller leaves state 1 and the turn below can begin from idle), turn to
+        // face the target, and let the scripts resolve the blow.
+        body.walker.stop(true);
         let way = there.truncate() - here.truncate();
         if way.length_squared() > 1e-6 {
             let desired = f32::atan2(-way.x, way.y);
@@ -810,13 +807,13 @@ impl Attacking<'_> {
                 body.walker.facing = desired;
             } else {
                 // The turn (sub-action 39, `CSSubActionHandler::TurnToward` 0x007A51F0): from a facing within a degree of the
-                // target's way at the first run it does nothing; else each run turns the creature by the movement controller's
-                // fast turn (`TurnTowardMovement` 0x00A63B20, `fast_turn`; the stand-in for the copy of its Update the exe
-                // applies to the facing there and then) and the command waits while the angle before the step is over a
-                // degree. A creature whose effects' flags have bit 2 fails -8 (0x007A5260). Out of combat the real controller
-                // also plays a turn clip over 30 degrees (state 4): not played here. The step's time is the frame's
-                // (INFERRED: the copy's +0x30).
-                let wait = turn_between(body.walker.facing, desired).abs().to_degrees() > TURN_DONE;
+                // target's way at the first run it does nothing; else each run gives the movement controller its desired
+                // facing (`SetDesiredFacing`, state 4, movement/walk.rs: over 30 degrees its turn clip, 59 or 61, at 120
+                // degrees a second, 240 with the combat flag, else the fast turn), the same turn an ability's is
+                // (abilities.rs), and the command waits while the angle is over a degree. A creature whose effects' flags have
+                // bit 2 fails -8 (0x007A5260). INFERRED: the sub-action's own step of the controller's update (the exe's copy)
+                // is the controller's turn here.
+                let wait = turn_between(body.walker.facing, desired).abs().to_degrees() > TURN_ANGLE;
                 if wait || state.turning {
                     if wait
                         && with_functions(self.world, self.install, self.cache, self.talks, |f| {
@@ -827,7 +824,9 @@ impl Attacking<'_> {
                         return;
                     }
                     state.turning = true;
-                    body.walker.facing = fast_turn(body.walker.facing, desired, self.ms * 0.001);
+                    if wait && body.walker.turning.is_none() {
+                        body.walker.turning = Some(desired);
+                    }
                 }
                 // The script world's facing is the drawn one's (walk.rs draws the walker's when the creature stands).
                 if let Some(o) = self.world.0.get_mut(object) {

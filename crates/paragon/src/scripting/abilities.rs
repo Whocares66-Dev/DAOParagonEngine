@@ -451,8 +451,7 @@ impl Caster<'_> {
 
     /// Stopped where it is, its pause playing (a Performer's; the hero's walk.rs plays its own).
     fn stand(&mut self) {
-        self.walker.path.clear();
-        self.walker.next = 0;
+        self.walker.stop(true);
         if let Some(pause) = self.performer.as_ref().map(|p| p.pause) {
             self.play(pause, true);
         }
