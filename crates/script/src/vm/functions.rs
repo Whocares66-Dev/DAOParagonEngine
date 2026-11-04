@@ -505,10 +505,13 @@ impl Host for Functions<'_> {
                 // Queued for now; bProcessImmediate's running it inside the call is not done yet. With it the engine
                 // delivers at once (`DeliverNow`, 0x0064AD80, at 0x00657EFC); without, through AddEventDeltaTime(0, 0)
                 // (0x00657EDE), which waits while the world is held (`World::queue_delayed`).
+                // The object is the queue's recipient, apart from the event: its target field (+0x28) is not written here
+                // (0x00657E40 passes the id to 0x0064ACE0 alone), so an event copied from another keeps its target, as
+                // a trap's ENTER does for the creature that stepped in; delivery fills a target of -1 with the receiver
+                // (0x006985F0, `events::dispatch`).
                 let object = m.pop_object()?;
-                let mut e = self.pop_event(m)?;
+                let e = self.pop_event(m)?;
                 let immediate = m.pop_int()? != 0;
-                e.target = object;
                 let at = self.world.now;
                 let queued = Queued {
                     at,
@@ -516,9 +519,9 @@ impl Host for Functions<'_> {
                     script: None,
                 };
                 if immediate {
-                    self.world.queue(queued);
+                    self.world.queue_to(object, queued);
                 } else {
-                    self.world.queue_delayed(queued);
+                    self.world.queue_delayed_to(object, queued);
                 }
             }
             106 => {
@@ -623,13 +626,13 @@ impl Host for Functions<'_> {
                 // takes engineevents.gda's first, then that one, then the object's (events::event_script).
                 let seconds = m.pop_float()?;
                 let object = m.pop_object()?;
-                let mut e = self.pop_event(m)?;
+                let e = self.pop_event(m)?;
                 let script = m.pop_string()?;
-                e.target = object;
                 let at = self.world.now + f64::from(seconds.max(0.0));
                 let script = (!script.is_empty()).then(|| script.to_string());
-                // AddEventDeltaTime even at 0 s: delivered by AIMaster::Update alone, held with the world.
-                self.world.queue_delayed(Queued { at, event: e, script });
+                // AddEventDeltaTime even at 0 s: delivered by AIMaster::Update alone, held with the world. The object
+                // receives it; the event's own target field is left as it was (see SignalEvent).
+                self.world.queue_delayed_to(object, Queued { at, event: e, script });
             }
             _ => unreachable!("arity() lists only these"),
         }
@@ -805,6 +808,73 @@ mod tests {
         let done = dispatch(&mut world, &mut scripts, None);
         assert_eq!(done.log, ["1001", "0"]);
         assert_eq!(world.waiting(), 0);
+    }
+
+    /// SignalEvent and DelayEvent name the receiver apart from the event: a copied event keeps its target field, and an
+    /// event with none is given the receiver at delivery (0x00657E40, 0x006985F0). A trap's ENTER, signalled on to the
+    /// trap itself, must still name the creature that stepped in (Glyph of Paralysis paralysed the trap otherwise).
+    #[test]
+    fn a_signalled_event_keeps_its_target() {
+        let mut world = World::default();
+        let first = world.add(ObjectType::Creature, "a", "a", world.module(), [0.0; 3]);
+        let second = world.add(ObjectType::Creature, "b", "b", world.module(), [0.0; 3]);
+        let third = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+        world.get_mut(first).unwrap().script = "first_core".into();
+        world.get_mut(second).unwrap().script = "second_core".into();
+        // first_core: signal the event it holds on to the second, with DelayEvent 1 s on to the second again.
+        let first_core = Script::assemble(
+            "first_core",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Action { command: 108, args: 0 },
+                Op::Const(Value::Object(second)),
+                Op::Action { command: 105, args: 3 },
+                s(""),
+                Op::Action { command: 108, args: 0 },
+                Op::Const(Value::Object(second)),
+                Op::Const(Value::Float(1.0)),
+                Op::Action { command: 128, args: 4 },
+                Op::Retn,
+            ],
+        );
+        // second_core: print whether the event's target is the third creature.
+        let second_core = Script::assemble(
+            "second_core",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Object(third)),
+                Op::Action { command: 108, args: 0 },
+                Op::Action { command: 126, args: 1 },
+                Op::Equal(crate::vm::machine::Pair::ObjectObject),
+                Op::Action { command: 50, args: 1 },
+                Op::Action { command: 2, args: 2 },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = Table(
+            [("first_core", first_core), ("second_core", second_core)]
+                .into_iter()
+                .map(|(n, s)| (n.to_owned(), Arc::new(s)))
+                .collect(),
+        );
+        // An event for the first, whose target field is the third.
+        let mut event = EventData::new(1001);
+        event.target = third;
+        world.queue_to(
+            first,
+            Queued {
+                at: 0.0,
+                event,
+                script: None,
+            },
+        );
+        let done = dispatch(&mut world, &mut scripts, None);
+        assert!(done.ran.iter().all(|r| r.3.is_ok()), "{:?}", done.ran);
+        world.now = 1.0;
+        let later = dispatch(&mut world, &mut scripts, None);
+        assert!(later.ran.iter().all(|r| r.3.is_ok()), "{:?}", later.ran);
+        let seen: Vec<_> = done.log.iter().chain(&later.log).collect();
+        assert_eq!(seen, ["1", "1"]);
     }
 
     #[test]
