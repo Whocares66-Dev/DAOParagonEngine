@@ -20,12 +20,78 @@ use paragon_script::{
 };
 use std::time::Duration;
 
+/// A creature's clips by animation row, as its animation set finds them: the set's trees are in an order, which
+/// `CCCreature::SetCombatTrees` (0x006A7F30) changes (the weapon style's tree first with the trees on, the creature's own first
+/// off: `AnimBase::MoveTreeToPosition`), and with it the clip a row names. The order is the one piece of state, held here as
+/// the set holds it; the exe's other half of the call is the movement controller's combat-speed flag (`SetCombatSpeed`, the
+/// controller's +0xF9, `Performer::in_combat`). A row loaded for one order is not the other's; a row the figure was built
+/// with (its idle, walk, draw and swings, chosen by their trees when it was made) is the same in both.
+#[derive(Clone, Default)]
+pub struct ClipCache {
+    rows: HashMap<(i32, bool), (AnimationNodeIndex, f32)>,
+    combat_trees: bool,
+}
+
+impl ClipCache {
+    fn new(rows: HashMap<i32, (AnimationNodeIndex, f32)>) -> Self {
+        let mut cache = Self::default();
+        for (row, clip) in rows {
+            cache.insert(row, clip);
+        }
+        cache
+    }
+
+    /// Whether the combat trees are on (the order `SetCombatTrees` last made).
+    pub fn combat_trees(&self) -> bool {
+        self.combat_trees
+    }
+
+    /// `SetCombatTrees(on)`: the trees' order.
+    pub fn set_combat_trees(&mut self, on: bool) {
+        self.combat_trees = on;
+    }
+
+    /// A row's clip in the trees' order now.
+    pub fn get(&self, row: &i32) -> Option<&(AnimationNodeIndex, f32)> {
+        self.rows.get(&(*row, self.combat_trees))
+    }
+
+    pub fn contains_key(&self, row: &i32) -> bool {
+        self.get(row).is_some()
+    }
+
+    /// A row the figure was built with: the same in either order.
+    pub fn insert(&mut self, row: i32, clip: (AnimationNodeIndex, f32)) {
+        self.rows.insert((row, false), clip);
+        self.rows.insert((row, true), clip);
+    }
+
+    /// A row of the figure's build for one order: the clip its trees give a row both of them have.
+    pub fn insert_order(&mut self, row: i32, combat_trees: bool, clip: (AnimationNodeIndex, f32)) {
+        self.rows.insert((row, combat_trees), clip);
+    }
+
+    /// A row found for the order now (`load_row`).
+    fn insert_loaded(&mut self, row: i32, clip: (AnimationNodeIndex, f32)) {
+        self.rows.insert((row, self.combat_trees), clip);
+    }
+
+    /// The rows of the order now.
+    pub fn iter(&self) -> impl Iterator<Item = (&i32, &(AnimationNodeIndex, f32))> {
+        let order = self.combat_trees;
+        self.rows
+            .iter()
+            .filter(move |((_, o), _)| *o == order)
+            .map(|((row, _), clip)| (row, clip))
+    }
+}
+
 /// A creature's animations for its commands: its pause, and each animation it has a clip for
 /// by its row of the animation tables (graph node, seconds); and when what it is doing ends.
 #[derive(Component)]
 pub struct Performer {
     pub pause: AnimationNodeIndex,
-    pub clips: HashMap<i32, (AnimationNodeIndex, f32)>,
+    pub clips: ClipCache,
     /// The override tree of an effect's creator, loaded into this creature's trees while the effect shows
     /// (`CCCreature::vfunction29` 0x006B9170 through `0x006B5B30`(1, name, 0)), and its clips by row: a row the tree has is
     /// played from it, not from the creature's own trees (`load_row`).
@@ -88,10 +154,9 @@ pub struct Performer {
     /// the run's ground speed and its cycle's), swapped in as it enters and leaves combat (`stance`).
     pub exploring: Option<Stance>,
     pub fighting: Option<Stance>,
-    pub(super) in_combat: bool,
     /// The stance the engine's last call of 0x006A7F30 asked for (its combat trees, the movement controller's +0xF9 and
     /// Game_CbtSpeed on, or the exploring ones): set where the engine calls it (`stance`, `sheathing`, `move_weapons`), applied
-    /// by `stance` to `in_combat`.
+    /// by `stance` to the clip cache's combat trees (`ClipCache::set_combat_trees`, `in_combat()`).
     pub(super) stance_wanted: bool,
     /// Whether `stance_wanted` has been given its first value (the creature's load, 0x006BDC70 calling 0x006A7F30 with
     /// the combat state, or 0x006A8580(1, 0) with WeaponsDrawn).
@@ -1147,7 +1212,7 @@ impl Performer {
     pub fn new(pause: AnimationNodeIndex, clips: HashMap<i32, (AnimationNodeIndex, f32)>) -> Self {
         Self {
             pause,
-            clips,
+            clips: ClipCache::new(clips),
             borrowed: None,
             borrowed_clips: HashMap::default(),
             walk: None,
@@ -1173,7 +1238,6 @@ impl Performer {
             held: None,
             exploring: None,
             fighting: None,
-            in_combat: false,
             stance_wanted: false,
             stance_known: false,
             combat_seen: false,
@@ -1233,7 +1297,10 @@ impl Performer {
     /// names animations by row. The clips playing on the old graph (the flinch, the upper body's, a stop handing back to the pause) are dropped with it.
     pub fn refigure(&mut self, figure: Performer) {
         self.pause = figure.pause;
+        // The trees' order is the creature's (SetCombatTrees was asked of it), not the figure's.
+        let combat_trees = self.clips.combat_trees();
         self.clips = figure.clips;
+        self.clips.set_combat_trees(combat_trees);
         self.walk = figure.walk;
         self.run = figure.run;
         self.exploring = figure.exploring;
@@ -1308,7 +1375,7 @@ impl Performer {
 
     /// Whether it fights (its combat trees and the movement controller's combat flag, +0xF9): no transition clips.
     pub fn in_combat(&self) -> bool {
-        self.in_combat
+        self.clips.combat_trees()
     }
 
     /// #34: the cycle a move plays, its run's where it runs and has one.
@@ -1694,6 +1761,24 @@ pub(super) fn fetch_clips(
 /// A creature's clip for an animation row, made from its appearance's trees (core's anb::ClipOf) and added to its graph and its
 /// `Performer` if it is not there; its node and seconds, or none for a creature with no clip for the row.
 #[allow(clippy::too_many_arguments)]
+/// The file a row's clip is read from: the animation set asks its trees in their order, and `SetCombatTrees` (0x006A7F30) is
+/// the order: with the combat trees on the weapon style's tree is moved to the front (`MoveTreeToPosition` to 0) and the
+/// creature's own go after it, off it is the other way (the model tree to 0), so a row both have is the weapon style's in
+/// combat and the creature's own out of it, and a row only one has is found either way. A dual wielder dies in the
+/// humanoid's `sw_die_v1` (2.1 s) out of combat and in `dw_die_v1` (2.7 s) in it, as the game's death comes 2.108 s and
+/// 2.717 s after its effect begins.
+pub(crate) fn clip_file(
+    combat_trees: bool,
+    style: impl FnOnce() -> Option<String>,
+    own: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if combat_trees {
+        style().or_else(own)
+    } else {
+        own().or_else(style)
+    }
+}
+
 pub(super) fn load_row(
     install: &daolib_sys::Index,
     graphs: &mut Assets<AnimationGraph>,
@@ -1717,12 +1802,17 @@ pub(super) fn load_row(
     } else if let Some(&have) = performer.clips.get(&row) {
         return Some(have);
     }
+    let combat_trees = performer.clips.combat_trees();
     let from_partner = borrowed.is_some();
     // The weapon set's tree first, as HasAnimation asks each tree of the creature's set (0x00694E70; the order between
     // the two for a row both have is inferred, #169, as `own_cast_clip`'s).
-    let file = borrowed
-        .or_else(|| tree.style.and_then(|style| install.anim_clip_in_tree(style, row)))
-        .or_else(|| install.anim_clip(tree.appearance, tree.gender, row))?;
+    let file = borrowed.or_else(|| {
+        clip_file(
+            combat_trees,
+            || tree.style.and_then(|style| install.anim_clip_in_tree(style, row)),
+            || install.anim_clip(tree.appearance, tree.gender, row),
+        )
+    })?;
     let clip = crate::creature::anim::read_clip(install, &file).ok()?;
     let mut animations = graphs.get_mut(&graph.0)?;
     let mut made = crate::creature::anim::bevy_clip(&clip, &rest.0);
@@ -1732,7 +1822,7 @@ pub(super) fn load_row(
     if from_partner {
         performer.borrowed_clips.insert(row, (node, clip.length));
     } else {
-        performer.clips.insert(row, (node, clip.length));
+        performer.clips.insert_loaded(row, (node, clip.length));
         performer
             .cast_events
             .entry(row)
@@ -1858,6 +1948,35 @@ pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<S
 #[cfg(test)]
 mod run_tests {
     use super::*;
+
+    /// A row both the weapon style's tree and the creature's own have is the style's clip with the combat trees on and the
+    /// creature's own off; a row only one has is found either way (the trees are reordered, not dropped).
+    #[test]
+    fn the_combat_trees_order_the_trees_a_row_is_asked_of() {
+        let style = || Some("mh_c.dw_die_v1.ani".to_owned());
+        let own = || Some("mh_c.sw_die_v1.ani".to_owned());
+        assert_eq!(clip_file(true, style, own).as_deref(), Some("mh_c.dw_die_v1.ani"));
+        assert_eq!(clip_file(false, style, own).as_deref(), Some("mh_c.sw_die_v1.ani"));
+        assert_eq!(clip_file(true, || None, own).as_deref(), Some("mh_c.sw_die_v1.ani"));
+        assert_eq!(clip_file(false, style, || None).as_deref(), Some("mh_c.dw_die_v1.ani"));
+    }
+
+    /// The cache answers for the order it is in: a row loaded for one order is not the other's, a built-in row is both's.
+    #[test]
+    fn a_row_loaded_for_one_order_is_not_the_others() {
+        let n = AnimationNodeIndex::new;
+        let mut cache = ClipCache::new(HashMap::from_iter([(1, (n(1), 2.0))]));
+        assert_eq!(cache.get(&1), Some(&(n(1), 2.0)));
+        cache.insert_loaded(250, (n(5), 2.1));
+        assert_eq!(cache.get(&250), Some(&(n(5), 2.1)));
+        cache.set_combat_trees(true);
+        assert_eq!(cache.get(&250), None);
+        assert_eq!(cache.get(&1), Some(&(n(1), 2.0)));
+        cache.insert_loaded(250, (n(6), 2.7));
+        cache.set_combat_trees(false);
+        assert_eq!(cache.get(&250), Some(&(n(5), 2.1)));
+        assert!(cache.iter().any(|(row, _)| *row == 250) && cache.iter().count() == 2);
+    }
 
     fn command(kind: i32, run: bool) -> CommandData {
         let mut c = CommandData {

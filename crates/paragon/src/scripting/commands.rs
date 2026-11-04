@@ -138,7 +138,7 @@ pub(super) fn stance(
                 );
             }
         }
-        if performer.stance_wanted == performer.in_combat {
+        if performer.stance_wanted == performer.in_combat() {
             continue;
         }
         let fighting = performer.stance_wanted;
@@ -149,7 +149,7 @@ pub(super) fn stance(
         }) else {
             continue;
         };
-        performer.in_combat = fighting;
+        performer.clips.set_combat_trees(fighting);
         performer.pause = to.pause;
         if performer.walk.is_some() {
             performer.walk = to.walk;

@@ -4867,6 +4867,7 @@ impl Drawing<'_, '_, '_, '_> {
         // S5: the conjures and casts of its abilities (scripting/abilities.rs).
         // sf-creatures: and its death (scripting/death.rs, `die`).
         let mut swing_events = HashMap::default();
+        let mut explore_files: Vec<(i32, String)> = Vec::new();
         let mut cast_events = HashMap::default();
         for id in crate::scripting::attack::SWINGS
             .into_iter()
@@ -4880,9 +4881,21 @@ impl Drawing<'_, '_, '_, '_> {
             // impact comes (the use ends at once, cost paid: seen in Eluvian, a mage in mouse form).
             let file = crate::scripting::performer::own_clip(
                 id,
-                style_of(id).or_else(|| clip_of(id)),
+                crate::scripting::performer::clip_file(true, || style_of(id), || clip_of(id)),
                 pause_file_name.as_deref(),
             );
+            // With the combat trees off the creature's own tree is asked first (`SetCombatTrees` 0x006A7F30): a row both
+            // trees have is another clip then (a dual wielder's die), kept for that order.
+            let file_off = crate::scripting::performer::own_clip(
+                id,
+                crate::scripting::performer::clip_file(false, || style_of(id), || clip_of(id)),
+                pause_file_name.as_deref(),
+            );
+            if file_off != file
+                && let Some(off) = file_off
+            {
+                explore_files.push((id, off));
+            }
             if crate::scripting::attack::SWINGS.contains(&id)
                 && let Some(file) = &file
             {
@@ -4957,6 +4970,14 @@ impl Drawing<'_, '_, '_, '_> {
             }
             _ => None,
         };
+        // The rows the combat trees' order changes, after every row the figure keeps by its place.
+        let mut explore_rows: Vec<(i32, usize)> = Vec::new();
+        for (id, file) in explore_files {
+            if let Some(made) = make(file) {
+                chosen.push(made);
+                explore_rows.push((id, chosen.len() - 1));
+            }
+        }
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
         let (graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
         let mut draw =
@@ -4996,6 +5017,9 @@ impl Drawing<'_, '_, '_, '_> {
             Some("tw.anb") => 3,
             _ => 1,
         };
+        for (row, at) in explore_rows {
+            performer.clips.insert_order(row, false, (nodes[at], lengths[at]));
+        }
         for (row, at) in stop_ids {
             performer.clips.insert(row, (nodes[at], lengths[at]));
             if let Some(file) = clip_of(row) {
@@ -6804,6 +6828,7 @@ pub fn spawn_character(
     // Its swings, casts and death from its trees, as any creature's, for the commands it is given
     // and its death (scripting/death.rs), the weapon style's tree's first (animate_creature's).
     let mut own_clips: HashMap<i32, (AnimationNodeIndex, f32)> = HashMap::default();
+    let mut explore_clips: Vec<(i32, (AnimationNodeIndex, f32))> = Vec::new();
     let mut swing_events = HashMap::default();
     let mut cast_events = HashMap::default();
     if let Some(appearance) = built.appearance {
@@ -6815,14 +6840,27 @@ pub fn spawn_character(
             .chain(crate::scripting::performer::OVERLAYS)
         {
             // An ability's clip is the creature's own, not core's fallback to the pause (see animate_creature).
+            let style_of = || built.style.and_then(|style| install.0.anim_clip_in_tree(style, id));
+            let own_of = || install.0.anim_clip(appearance, built.gender, id);
             let file = crate::scripting::performer::own_clip(
                 id,
-                built
-                    .style
-                    .and_then(|style| install.0.anim_clip_in_tree(style, id))
-                    .or_else(|| install.0.anim_clip(appearance, built.gender, id)),
+                crate::scripting::performer::clip_file(true, style_of, own_of),
                 pause_file.as_deref(),
             );
+            // With the combat trees off the creature's own tree is asked first (`SetCombatTrees` 0x006A7F30).
+            let file_off = crate::scripting::performer::own_clip(
+                id,
+                crate::scripting::performer::clip_file(false, style_of, own_of),
+                pause_file.as_deref(),
+            );
+            if file_off != file
+                && let Some(off) = &file_off
+                && let Ok(clip) = crate::creature::anim::read_clip(&install.0, off)
+            {
+                let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
+                crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
+                explore_clips.push((id, (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length)));
+            }
             if crate::scripting::attack::SWINGS.contains(&id)
                 && let Some(file) = &file
             {
@@ -6975,6 +7013,9 @@ pub fn spawn_character(
     // exploring's and combat's (scripting/commands.rs's `stance` swaps them).
     if let Some(pause) = state.pause {
         let mut performer = crate::scripting::performer::Performer::new(pause, own_clips.into_iter().collect());
+        for (row, clip) in explore_clips {
+            performer.clips.insert_order(row, false, clip);
+        }
         performer.events = draw_events;
         performer.offsets = offsets;
         performer.swing_events = swing_events;
