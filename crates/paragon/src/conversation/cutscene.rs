@@ -1879,6 +1879,16 @@ fn load(
     shown: Res<crate::world::level::AreaToShow>,
     creatures: Query<(Entity, &ScriptObject, &Transform)>,
 ) {
+    // A script's LoadCutscene asks (World::ask_cutscene): the player is built before the mode is requested, so a cut that
+    // does not read, or needs an area when none is current, asks for none and nothing happens (no event 60, #367 review 3.4).
+    for (name, replacements) in std::mem::take(&mut world.0.cutscenes_asked) {
+        let stem = name.strip_suffix(".cut").unwrap_or(&name);
+        match install.0.read(&format!("{stem}.cut")).and_then(|b| Cutscene::parse(&b)) {
+            Ok(c) if c.area_required && shown.0.is_none() => warn!("cutscene {stem}: no area current"),
+            Ok(_) => world.0.load_cutscene(name, replacements),
+            Err(e) => warn!("cutscene {stem}: {e}"),
+        }
+    }
     let Some(name) = world.0.cutscene.take() else { return };
     let replacements = std::mem::take(&mut world.0.cutscene_replacements);
     let stem = name.strip_suffix(".cut").unwrap_or(&name).to_owned();
@@ -2397,6 +2407,7 @@ fn skip(
     mut sounds: MessageWriter<CutsceneSound>,
     mut music: MessageWriter<crate::audio::music::MusicCommand>,
     mut movies: ResMut<crate::ui::video::Movies>,
+    mut hush: MessageWriter<crate::audio::Hush>,
 ) {
     let asked = std::mem::take(&mut cutscenes.skip);
     let (cut, dialog) = keys.read().fold((false, false), |(c, d), m| match m {
@@ -2421,6 +2432,14 @@ fn skip(
         movies.skip_cut();
     }
     if playing.seek_marker() {
+        // The clock moved forward past a jump target: StopActions runs on every actor (0x007E3D30, DAOLib
+        // dev/CUTSCENES.md "When Stop and Reset run"), cutting short a voice (its face with it), a sound and a movie.
+        hush.write(crate::audio::Hush(if line {
+            crate::audio::VoiceSlot::Conversation
+        } else {
+            crate::audio::VoiceSlot::Cutscene
+        }));
+        sounds.write(CutsceneSound::StopAll);
         info!("cutscene {} skipped to {:.2} s", playing.name, playing.t);
         return;
     }
@@ -3956,5 +3975,66 @@ mod tests {
         let still = CutsceneActor::default();
         let q = orientation_at(&still, &turn, 0.0, (Vec3::ZERO, Quat::IDENTITY));
         assert!((q * Vec3::Y - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-5);
+    }
+
+    /// A skip to a marker cuts short what plays (StopActions over every actor, 0x007E3D30): the voice (its face with it) and
+    /// the sounds, the clock jumped; past the last marker the cut ends instead.
+    #[test]
+    fn a_skip_to_a_marker_stops_the_voice_and_sounds() {
+        use crate::audio::{Hush, VoiceSlot};
+        let mut app = App::new();
+        app.add_message::<crate::input::KeyMessage>()
+            .add_message::<CutsceneSound>()
+            .add_message::<crate::audio::music::MusicCommand>()
+            .add_message::<Hush>()
+            .init_resource::<crate::conversation::dialogue::DialogueInput>()
+            .init_resource::<crate::ui::video::Movies>()
+            .init_resource::<Cutscenes>()
+            .add_systems(Update, skip);
+        let marker = CutsceneAction {
+            kind_type: SKIP_MARKER,
+            start: 5.0,
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            run_time: 10.0,
+            actors: vec![CutsceneActor {
+                actions: vec![marker],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        app.world_mut().resource_mut::<Cutscenes>().playing =
+            Some(Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None));
+        let stops = |app: &mut App| {
+            let hushed: Vec<VoiceSlot> = app
+                .world_mut()
+                .resource_mut::<Messages<Hush>>()
+                .drain()
+                .map(|Hush(s)| s)
+                .collect();
+            let sounds = app
+                .world_mut()
+                .resource_mut::<Messages<CutsceneSound>>()
+                .drain()
+                .count();
+            (hushed, sounds)
+        };
+        app.world_mut().resource_mut::<Cutscenes>().skip = true;
+        app.update();
+        let cuts = app.world().resource::<Cutscenes>();
+        assert!(cuts.playing.as_ref().is_some_and(|p| p.t >= 5.0 && !p.ended));
+        assert_eq!(stops(&mut app), (vec![VoiceSlot::Cutscene], 1));
+        // No marker left: the cut ends, its sounds stopped.
+        app.world_mut().resource_mut::<Cutscenes>().skip = true;
+        app.update();
+        assert!(
+            app.world()
+                .resource::<Cutscenes>()
+                .playing
+                .as_ref()
+                .is_some_and(|p| p.ended)
+        );
+        assert_eq!(stops(&mut app).1, 1);
     }
 }

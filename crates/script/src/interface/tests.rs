@@ -704,6 +704,76 @@ fn a_request_made_in_a_cutscene_waits_for_its_end() {
     assert!(world.interface.mode_requests.is_empty() && !world.world_held());
 }
 
+/// Conversations and cuts share the controller's one stack (#367 review 1.5): first in, first out across them, a
+/// conversation asked during a cut taken at the cut's end with no explore between (event 60: 4, 5), one that
+/// `Conversation::Start` refuses (0x0068FDA0) dropped with no switch and the take going on to the next.
+#[test]
+fn conversations_and_modes_share_one_stack() {
+    use crate::interface::ConversationRequest;
+    let mut world = World::default();
+    let change = crate::world::GAMEMODE_CHANGE;
+    let ask = |file: &str| ConversationRequest {
+        file: file.into(),
+        ..Default::default()
+    };
+    world.set_game_mode(GameMode::Explore, true);
+    world.set_game_mode(GameMode::Cutscene, true);
+    told(&mut world);
+    world.ask_conversation(ask("first"));
+    world.set_game_mode(GameMode::Pregame, false);
+    world.ask_conversation(ask("second"));
+    world.set_game_mode(GameMode::Explore, true);
+    // The oldest request first: a conversation, the mode still the cut's until the host has accepted it.
+    assert_eq!(world.conversation.take().unwrap().file, "first");
+    assert_eq!(world.interface.game_mode, GameMode::Cutscene);
+    assert!(told(&mut world).is_empty());
+    world.refuse_conversation();
+    // Refused: no switch for it, the take goes on to the mode asked next.
+    assert_eq!(world.interface.game_mode, GameMode::Pregame);
+    assert_eq!(
+        told(&mut world),
+        [(change, GameMode::Pregame, vec![GameMode::Cutscene])]
+    );
+    assert!(world.conversation.is_none());
+    // The second still waits behind; a load lets it go.
+    assert_eq!(world.interface.mode_requests.len(), 1);
+    world.drop_conversations();
+    assert!(world.interface.mode_requests.is_empty());
+    // One conversation waits for the one playing, and accepted enters mode 4 directly.
+    world.set_game_mode(GameMode::Explore, true);
+    world.set_game_mode(GameMode::Dialog, true);
+    told(&mut world);
+    world.ask_conversation(ask("third"));
+    assert!(world.conversation.is_none(), "a conversation waits for the one playing");
+    world.leave_dialogue();
+    assert_eq!(world.conversation.take().unwrap().file, "third");
+    world.enter_conversation();
+    assert_eq!(told(&mut world), [(change, GameMode::Dialog, vec![GameMode::Dialog])]);
+    // Asked in explore, it is the host's at once.
+    world.set_game_mode(GameMode::Explore, true);
+    world.ask_conversation(ask("fourth"));
+    assert_eq!(world.conversation.take().unwrap().file, "fourth");
+    world.enter_conversation();
+    assert_eq!(world.interface.game_mode, GameMode::Dialog);
+}
+
+/// LoadCutscene only asks: the mode is requested once the host has the cut loaded (#367 review 3.4), so a cut that
+/// fails to read switches nothing and fires no event 60.
+#[test]
+fn a_cutscene_asked_switches_no_mode_until_loaded() {
+    let mut world = World::default();
+    world.set_game_mode(GameMode::Explore, true);
+    told(&mut world);
+    world.ask_cutscene("broken".into(), Vec::new());
+    assert_eq!(world.interface.game_mode, GameMode::Explore);
+    assert!(told(&mut world).is_empty());
+    assert_eq!(world.cutscenes_asked.len(), 1);
+    let (name, replacements) = world.cutscenes_asked.remove(0);
+    world.load_cutscene(name, replacements);
+    assert_eq!(world.interface.game_mode, GameMode::Cutscene);
+    assert_eq!(world.cutscene.as_deref(), Some("broken"));
+}
+
 /// A conversation takes no request until it is over (GameModeDialog's slots 10 and 12 false, 11 its +0x2BC; the
 /// controller's take 0x00640C60): ShowStartMenu's unforced GM_PREGAME asked from the epilogue's last reply waits on the
 /// stack, and the conversation's end takes it before the base slot (event 60: 8, 4), so the host sees mode 8 and goes

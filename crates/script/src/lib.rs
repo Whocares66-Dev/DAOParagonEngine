@@ -97,7 +97,9 @@ pub use interface::sound::SoundRequest;
 pub use interface::worldmap::{
     LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap, merge_loaded_maps,
 };
-pub use interface::{FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice, may_autosave};
+pub use interface::{
+    ConversationRequest, FloatyRequest, GameMode, Interface, Popup, QuestBanner, QuestNotice, may_autosave,
+};
 pub use items::can_use::{
     IGNORE_REQUIREMENTS, RESTRICTION, has_item_ability, item_requirement, item_restriction_answer, meets_requirement,
     quickbar_locked_out, requirement_count,

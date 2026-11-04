@@ -369,6 +369,13 @@ pub struct World {
     pub cutscene: Option<String>,
     /// Its replacements: each actor's mapping tag and the object that plays it.
     pub cutscene_replacements: Vec<(String, u32)>,
+    /// A conversation request for the host to start: asked while the mode took it, or taken from the stack (the mode is
+    /// still the one left until the host has accepted it, `Self::enter_conversation`, or refused it, `Self::refuse_conversation`).
+    pub conversation: Option<crate::interface::ConversationRequest>,
+    /// Cutscenes the scripts asked to load (LoadCutscene), for the host to read (`Self::ask_cutscene`).
+    pub cutscenes_asked: Vec<(String, Vec<(String, u32)>)>,
+    /// `conversation` came off the stack: accepting it switches the mode as the take does, refusing it goes on to the next.
+    conversation_taken: bool,
     /// Conversations the scripts asked for (BeginConversation): initiator, target (whose
     /// conversation it is), and the conversation named ("" for the target's own). The host takes
     /// them.
@@ -546,6 +553,9 @@ impl Default for World {
             placed: Vec::new(),
             cutscene: None,
             cutscene_replacements: Vec::new(),
+            conversation: None,
+            cutscenes_asked: Vec::new(),
+            conversation_taken: false,
             hostile: HashMap::new(),
             declared_vars: HashMap::new(),
             interface: Default::default(),
@@ -1084,6 +1094,9 @@ impl World {
         // The host's load is made at once, whatever the mode, and what waited on a cut goes with it; the engine's request for
         // 9 would wait for a cut's end on the stack like any other (`Self::set_game_mode`), which no host load here does.
         self.interface.mode_requests.clear();
+        self.conversation = None;
+        self.conversation_taken = false;
+        self.cutscenes_asked.clear();
         self.switch_game_mode(GameMode::Loading, true);
     }
 
@@ -1152,10 +1165,60 @@ impl World {
             mode,
             force,
             cutscene: None,
+            conversation: None,
         });
     }
 
-    /// A script's cutscene loaded (LoadCutscene, 0x0066D3BF: the player built, `SetGameMode(5, 1, data)`): where the current
+    /// A conversation asked for (`GameModeController::SetGameMode(4, force, data)`, 0x006414A0): where the mode takes no
+    /// request (a script's cutscene, another conversation: `Self::mode_request_waits`) it goes on the one stack with the
+    /// cuts' requests, first in first out, and the take hands it to the host as it comes to it; otherwise it is the host's
+    /// now. The host answers with `Self::enter_conversation` or, where `Conversation::Start` refuses it
+    /// (`GameModeDialog::AcceptData` 0x0068FDA0), `Self::refuse_conversation`.
+    pub fn ask_conversation(&mut self, request: crate::interface::ConversationRequest) {
+        if matches!(self.interface.game_mode, GameMode::Cutscene | GameMode::Dialog) {
+            self.interface.mode_requests.push_back(crate::interface::ModeRequest {
+                mode: GameMode::Dialog,
+                force: true,
+                cutscene: None,
+                conversation: Some(request),
+            });
+        } else {
+            self.conversation = Some(request);
+            self.conversation_taken = false;
+        }
+    }
+
+    /// The host accepted the conversation it took from `conversation`: the mode switches to 4, forced (the take's switch, or
+    /// BeginConversation's 0x006976B0 where it was not asked behind another mode).
+    pub fn enter_conversation(&mut self) {
+        if std::mem::take(&mut self.conversation_taken) || self.interface.game_mode != GameMode::Dialog {
+            self.switch_game_mode(GameMode::Dialog, true);
+        }
+    }
+
+    /// The host refused the conversation it took (no opening line holds, it plays as a bark): when it came off the stack the
+    /// take goes on to the next request, else to the base slot; the mode is not switched, as `AcceptData` returns false.
+    pub fn refuse_conversation(&mut self) {
+        if std::mem::take(&mut self.conversation_taken) {
+            self.take_mode_request();
+        }
+    }
+
+    /// The conversations asked and not yet started let go (a load, the start menu), with the stack's.
+    pub fn drop_conversations(&mut self) {
+        self.conversation = None;
+        self.conversation_taken = false;
+        self.interface.mode_requests.retain(|r| r.conversation.is_none());
+    }
+
+    /// A script's LoadCutscene (0x0066D3BF) asks for a cut to be loaded: the host reads it, and only a cut that loaded
+    /// goes on to `Self::load_cutscene`'s request for mode 5 (the engine builds the player first, so a failed load asks for
+    /// no mode and fires no event 60).
+    pub fn ask_cutscene(&mut self, name: String, replacements: Vec<(String, u32)>) {
+        self.cutscenes_asked.push((name, replacements));
+    }
+
+    /// A cutscene loaded (LoadCutscene, 0x0066D3BF: the player built, `SetGameMode(5, 1, data)`): where the current
     /// mode takes no request (a conversation, `Self::mode_request_waits`) the request and its cut wait on the stack, and the
     /// take hands the cut over (`cutscene`, which the host plays) as it enters the mode; otherwise the mode is 5 at once
     /// and the cut is the host's now.
@@ -1165,6 +1228,7 @@ impl World {
                 mode: GameMode::Cutscene,
                 force: true,
                 cutscene: Some((name, replacements)),
+                conversation: None,
             });
             return;
         }
@@ -1207,6 +1271,12 @@ impl World {
             };
             if !request.force && request.mode == self.interface.game_mode {
                 continue;
+            }
+            // A conversation's data is accepted by the host before the mode is entered (AcceptData runs ahead of the switch).
+            if let Some(conversation) = request.conversation {
+                self.conversation = Some(conversation);
+                self.conversation_taken = true;
+                return;
             }
             if let Some((name, replacements)) = request.cutscene {
                 self.cutscene = Some(name);

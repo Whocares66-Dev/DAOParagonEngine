@@ -46,6 +46,17 @@ pub struct ModeRequest {
     pub mode: GameMode,
     pub force: bool,
     pub cutscene: Option<(String, Vec<(String, u32)>)>,
+    /// For a conversation, its data (`GameModeDialogData`): the host starts it as it is taken.
+    pub conversation: Option<ConversationRequest>,
+}
+
+/// A conversation asked for: its owner, the owner's tag, the conversation's file and whether it is forced (a slideshow's).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConversationRequest {
+    pub owner: u32,
+    pub tag: String,
+    pub file: String,
+    pub forced: bool,
 }
 
 /// The party's "quest updated / quest completed" alert (`Party.Alerts` type 1) a plot flag's setting raised:

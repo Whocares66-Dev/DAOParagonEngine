@@ -315,7 +315,7 @@ impl Functions<'_> {
                     .collect(),
                 _ => Vec::new(),
             };
-            self.world.load_cutscene(cutscene, replacements);
+            self.world.ask_cutscene(cutscene, replacements);
             return Ok(());
         }
         if command == 746 {

@@ -49,7 +49,6 @@ use crate::conversation::participants::{Participants, release_effects};
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Strings};
-use paragon_script::GameMode;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -444,19 +443,14 @@ pub struct RepliesHeld(pub bool);
 #[derive(Resource, Default)]
 pub struct OpenAt(pub Option<u32>);
 
-/// The conversation requests waiting to be taken (the game-mode controller's stack, DAOLib CUTSCENES.md "Who takes it":
-/// first in, first out, a dialogue request waiting while a cutscene or another conversation plays). They belong to the
-/// world they were asked in: a load or the start menu lets them go with it ([`let_go_requests`], #245), or a request
+/// The conversations asked and not yet started (waiting on the game-mode controller's stack with the cuts', DAOLib
+/// CUTSCENES.md "Who takes it"), let go with the world they were asked in (a load, the start menu: #245), or a request
 /// asked in the world left (Jowan's wake-up, asked in the mage origin's tower while the opening cutscene played) is
 /// taken in the world loaded, its owner's id another object's there.
-#[derive(Resource, Default)]
-pub struct WaitingConversations(std::collections::VecDeque<StartConversation>);
-
-/// The conversations asked and not yet started, let go with the world they were asked in (a load, the start menu: #245).
 /// That the engine's load drops the controller's waiting requests is inferred (#169): a request's owner is an object of
 /// the module the load replaces.
 pub fn let_go_requests(world: &mut World) {
-    world.resource_mut::<WaitingConversations>().0.clear();
+    world.resource_mut::<ScriptWorld>().0.drop_conversations();
     world.resource_mut::<Messages<StartConversation>>().clear();
     world.resource_mut::<OpenAt>().0 = None;
 }
@@ -708,16 +702,6 @@ fn unfreeze(world: &mut ScriptWorld, owner: u32) {
     world.0.spawn_dead_pending.extend([owner, hero]);
 }
 
-/// The conversation's mode (4), forced, as BeginConversation asks it (0x006976B0). Where the controller has already taken
-/// this conversation's request (a cut's end took it from the stack, `World::leave_cutscene`) the mode is 4 and the
-/// conversation starts in it: asked again under 4 it would wait on the stack behind itself (a conversation takes no
-/// request until it is over, `World::set_game_mode`).
-fn enter_dialogue(world: &mut paragon_script::World) {
-    if world.interface.game_mode != GameMode::Dialog {
-        world.set_game_mode(GameMode::Dialog, true);
-    }
-}
-
 pub struct DialoguePlugin;
 
 impl Plugin for DialoguePlugin {
@@ -726,7 +710,6 @@ impl Plugin for DialoguePlugin {
             .init_resource::<DialogueInput>()
             .init_resource::<RepliesHeld>()
             .init_resource::<OpenAt>()
-            .init_resource::<WaitingConversations>()
             .add_message::<StartConversation>()
             .add_systems(Startup, setup_text)
             .add_systems(PreUpdate, talk_tables_follow_hero)
@@ -1161,7 +1144,6 @@ fn start(
     barks: Query<(Entity, &Bark)>,
     mut open_at: ResMut<OpenAt>,
     mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
-    mut waiting: ResMut<WaitingConversations>,
     mut tags: Local<Vec<(String, String)>>,
 ) {
     if tags.is_empty() {
@@ -1173,19 +1155,21 @@ fn start(
     // DAOLib 56d70f6: dev/TURN_BASED.md:538 ("A second conversation waits for the first, and is tested again then"),
     // the first-in-first-out correction at TURN_BASED.md:485 and CUTSCENES.md:288. Sloth asks twice because the first
     // line's action clears SLOTH_SURRENDERS, whose SET case (bhm600pt_harrowing) calls UT_Talk again.
-    waiting.0.extend(starts.read().map(|s| StartConversation {
-        owner: s.owner,
-        tag: s.tag.clone(),
-        file: s.file.clone(),
-        forced: s.forced,
-    }));
-    // A script's cutscene takes no request until it ends (GameModeCutscene's slots 10 and 12 false, 11 only once the cut is
-    // over: DAOLib dev/CUTSCENES.md "Who takes it"), so a conversation asked during it waits, and is started (its line chosen)
-    // when the cut is left (World::mode_request_waits).
+    // The request goes on the controller's one stack with the cuts' (World::ask_conversation): a script's cutscene or a
+    // conversation takes no request until it ends (DAOLib dev/CUTSCENES.md "Who takes it"), so it waits there, and the
+    // take hands it back here when it comes to it, mode unchanged until its start is accepted.
+    for s in starts.read() {
+        world.0.ask_conversation(paragon_script::ConversationRequest {
+            owner: s.owner,
+            tag: s.tag.clone(),
+            file: s.file.clone(),
+            forced: s.forced,
+        });
+    }
     // Barks ended this frame (their despawns wait for the frame's end), so none has its end action run twice.
     let mut ended = HashSet::new();
-    while dialogue.0.is_none() && !world.0.mode_request_waits(GameMode::Dialog) {
-        let Some(s) = waiting.0.pop_front() else { break };
+    while dialogue.0.is_none() {
+        let Some(s) = world.0.conversation.take() else { break };
         let mut scripts = Installed {
             install: &install.0,
             cache: &mut cache,
@@ -1207,6 +1191,7 @@ fn start(
             Ok(c) => c,
             Err(e) => {
                 warn!("conversation {file}: {e}");
+                run.world.0.refuse_conversation();
                 continue;
             }
         };
@@ -1221,6 +1206,7 @@ fn start(
             // Start failed, and GameModeDialogData deletes the conversation all the same, so its end action runs
             // (0x0068CC0D; inferred, #169, that this happens in play).
             run_action(&mut run, &end_of, false);
+            run.world.0.refuse_conversation();
             continue;
         };
         // The line the start ends on (PlayLine's, through the empty and Skip lines: Conversation::Start tests
@@ -1231,6 +1217,7 @@ fn start(
         // Conversation::Start refuses and the force byte is set).
         let opening_ambient = !s.forced && line(&conversation, first).is_some_and(|l| l.ambient);
         let bark = if opening_ambient {
+            run.world.0.refuse_conversation();
             BarkStart {
                 owner: s.owner,
                 owner_tag: s.tag.clone(),
@@ -1273,10 +1260,12 @@ fn start(
             if !arrive(&mut run, &mut playing, first) {
                 run_action(&mut run, &playing.end, playing.ambient);
                 end(run.world, s.owner);
+                run.world.0.refuse_conversation();
                 continue;
             }
             if playing.ambient || (!s.forced && line(&playing.conversation, playing.line).is_some_and(|l| l.ambient)) {
                 // Its action was done as the line was reached.
+                run.world.0.refuse_conversation();
                 BarkStart {
                     owner: s.owner,
                     owner_tag: s.tag.clone(),
@@ -1289,7 +1278,7 @@ fn start(
             } else if s.forced {
                 // A slideshow has no participants (0x0068CEE0(-1, -1, ...)): none is frozen or turned.
                 info!("slideshow {file}");
-                enter_dialogue(&mut run.world.0);
+                run.world.0.enter_conversation();
                 dialogue.0 = Some(playing);
                 continue;
             } else {
@@ -1297,7 +1286,7 @@ fn start(
                 // Dialogue mode (4), forced, as the engine's own switch is; its participants, the
                 // owner and the hero, frozen (lib-agent-2: only they stop; the world goes on).
                 let hero = run.world.0.hero();
-                enter_dialogue(&mut run.world.0);
+                run.world.0.enter_conversation();
                 run.world.0.frozen.insert(s.owner);
                 run.world.0.frozen.insert(hero);
                 playing.bound = true;
@@ -2167,7 +2156,7 @@ mod tests {
     #[test]
     fn a_load_lets_the_waiting_conversations_go() {
         let mut world = World::new();
-        world.init_resource::<WaitingConversations>();
+        world.insert_resource(ScriptWorld(paragon_script::World::default()));
         world.init_resource::<Messages<StartConversation>>();
         world.init_resource::<OpenAt>();
         let jowan = || StartConversation {
@@ -2176,11 +2165,18 @@ mod tests {
             file: "bhm100_jowan".into(),
             forced: false,
         };
-        world.resource_mut::<WaitingConversations>().0.push_back(jowan());
+        let mut script = world.resource_mut::<ScriptWorld>();
+        script.0.set_game_mode(paragon_script::GameMode::Cutscene, true);
+        script.0.ask_conversation(paragon_script::ConversationRequest {
+            owner: 221,
+            tag: "bhm100cr_jowan".into(),
+            file: "bhm100_jowan".into(),
+            forced: false,
+        });
         world.write_message(jowan());
         world.resource_mut::<OpenAt>().0 = Some(183);
         let_go_requests(&mut world);
-        assert!(world.resource::<WaitingConversations>().0.is_empty());
+        assert!(world.resource::<ScriptWorld>().0.interface.mode_requests.is_empty());
         assert!(world.resource::<Messages<StartConversation>>().is_empty());
         assert_eq!(world.resource::<OpenAt>().0, None);
     }
