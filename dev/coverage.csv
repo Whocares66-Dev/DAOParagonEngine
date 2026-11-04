@@ -5,14 +5,14 @@ GUI,deferred,#19,the user: UI later; the game's GUI is Scaleform movies driven b
 Game,partial,crates/script; #21,"the rules the scripts and the AI lean on: combat, effects, items, the party"
 Scripting,partial,crates/script; #11 #27,the machine answers all 676 functions; the handlers are being read and checked group by group
 Data,partial,DAOLib core,"the game's formats, read by DAOLib's core, which Paragon links"
-Physics,partial,"ground.rs; native/physx_queries.cpp; #306; #21 (perception)","DAOLib reads the assets; CPU PhysX 5.9.1 supplies queries, BVHs and the default SDK capsule controller; DAO displacement wrapper and optional Rust comparison controller remain"
+Physics,partial,ground.rs; native/physx_queries.cpp; #306; #21 (perception),"DAOLib reads the assets; CPU PhysX 5.9.1 supplies queries, BVHs and the default SDK capsule controller; DAO displacement wrapper and optional Rust comparison controller remain"
 GameModes,partial,"scripting.rs, dialogue.rs","explore, combat, conversation and cutscene modes as the scripts set them"
 World,partial,"level.rs, area.rs, transition.rs; #18","areas, rooms, objects and their transitions"
 Animation,partial,"anim.rs, level.rs; #33","clips by blend tree; draw and sheathe, clip events, faces and the overlay tree not yet"
 Resources,replaced,DAOLib core's index,"the archives and the override order, read by core"
 Online,not needed,,"EA's online services (DLC store, accounts, telemetry); Paragon reads the player's installed content"
 Network,undecided,,not read: multiplayer remnants or the client/server link
-Audio,needed,#30; DAOLib #191 #192,"no sound yet; the banks (.fsb) and projects (.fev) read by core, played in Rust (kira or rodio), no 32-bit FMOD"
+Audio,partial,audio/; #30; DAOLib #191 #192,"the banks (.fsb) and projects (.fev) read by core, played in Rust: music, ambience, creature and effect sounds, voice, ducking, occlusion"
 Conversation,partial,dialogue.rs; #15 #29,conversations played from the .dlg; line cuts and stage cameras not yet
 Core,replaced,Rust and Bevy,"threads, memory, strings and containers of the engine's own"
 App,replaced,Bevy's App,"the application's loop, window and options"
@@ -20,12 +20,12 @@ AI,partial,crates/script; #21,the AI is mostly scripts; what the engine adds is 
 Input,partial,"camera.rs, walk.rs, interact.rs","clicks, the explore camera's keys and wheel"
 Camera,done,camera.rs,"the explore camera as lib-agent-2 read it, matched in framing against the game"
 Tools,undecided,,not read: debug and developer functions
-Save,needed,#20,no saving yet
-Video,needed,,"the game's movies (Bink): FFmpeg's decoder, through a binding or converted ahead"
+Save,partial,save/; #20,"vanilla's saves loaded (savegame.rs); Paragon's own saved and loaded (saving.rs, JSON) until a .das round trip loses nothing"
+Video,partial,"ui/video.rs, native/video.cpp; #94","the game's Bink movies decoded by FFmpeg (Bink only) and played: the start-up movies, the script command PlayMovie and a cut's movie track"
 unknown,to sort,,placed by nothing without guessing (addr-lib-agent)
 ThirdParty:Scaleform,needed,#19,"the whole interface is Flash (AS2) movies: Ruffle with shims for the GFx extensions they call, or a native UI with the movies as reference"
 ThirdParty:FaceFX,needed,#33,"lip-sync and faces from the game's .fxa/.fxe: a parser and Paragon's own curve evaluation, no open runtime"
-ThirdParty:PhysX,partial,"native/physx.cmake; native/physx_queries.cpp; #306","the 2.8 runtime is replaced with pinned 64-bit CPU PhysX 5.9.1 queries, BVHs and SDK character controller; DAOLib retains asset decoding; gameplay dynamics are not simulated yet"
+ThirdParty:PhysX,partial,native/physx.cmake; native/physx_queries.cpp; #306,"the 2.8 runtime is replaced with pinned 64-bit CPU PhysX 5.9.1 queries, BVHs and SDK character controller; DAOLib retains asset decoding; gameplay dynamics are not simulated yet"
 ThirdParty:SpeedTree,needed,#31,"trees and grass: the player's x86 speedtreert.dll called once per .spt by a baker, the meshes cached"
 ThirdParty:Fesl,not needed,,"EA's online service library, its servers gone; only the local DLC entitlement matters, and Paragon reads installed content"
 ThirdParty:DirtySDK,not needed,,"EA's networking library, for the online services"
