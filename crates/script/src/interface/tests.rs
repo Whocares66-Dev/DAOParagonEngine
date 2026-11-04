@@ -273,6 +273,8 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         w.get_mut(item).unwrap().item = Some(data);
         let pack = w.pack_of(hero);
         w.get_mut(pack).unwrap().inventory.push(item);
+        // The party's OnItemAdded gives the pool the item's ability (a quickbar slot is usable only with it).
+        crate::party::item_abilities::on_item_added(w, item);
         item
     };
     let item = potion(&mut world);

@@ -408,6 +408,23 @@ pub fn can_use_ability(
             return Err(no(FAILED, None, "the item has no stack left".into()));
         }
         item_tag = world.get(item).map(|o| o.tag.to_ascii_lowercase()).unwrap_or_default();
+        // A pool member's own list of item abilities (`HasAbilitySource` 0x0071C0A0 before the checks above, which is
+        // false for one without: REASON_NO_ITEM, 244342): the shared pack is not enough. A worn item is not asked
+        // (its instances are the possessor's, unread: inferred).
+        let packed = world
+            .get(item)
+            .and_then(|o| o.item.as_ref())
+            .is_some_and(|i| i.owner == world.pack_of(caster));
+        if packed
+            && crate::party::in_pool(world, caster)
+            && crate::party::item_abilities::instance_of(world, caster, ability, &item_tag).is_none()
+        {
+            return Err(no(
+                FAILED,
+                Some(REASON_NO_ITEM),
+                "the caster holds no instance of that item ability (AddItemAbilityToMembers made none for it)".into(),
+            ));
+        }
     } else if !o.abilities.contains(&ability) {
         return Err(no(FAILED, None, "the caster does not have the ability".into()));
     }

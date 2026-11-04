@@ -138,7 +138,8 @@ impl Functions<'_> {
         let Some(o) = self.world.get_mut(holder) else {
             return;
         };
-        if !o.inventory.contains(&item) {
+        let added = !o.inventory.contains(&item);
+        if added {
             o.inventory.insert(at.unwrap_or(o.inventory.len()), item);
         }
         let (area, position) = self
@@ -151,6 +152,10 @@ impl Functions<'_> {
             if let Some(i) = &mut o.item {
                 i.owner = holder;
             }
+        }
+        // The party's OnItemAdded (0x006313A0) gives the pool the item's ability.
+        if added && holder == self.world.party() {
+            crate::party::item_abilities::on_item_added(self.world, item);
         }
     }
 
@@ -174,6 +179,14 @@ impl Functions<'_> {
         }
         if let Some(i) = self.item_mut(item) {
             i.owner = OBJECT_INVALID;
+        }
+        // The party's OnItemRemoved (0x00631470) takes the item's ability from the pool.
+        if owner == self.world.party()
+            && let Some(o) = self.world.get(item)
+            && let Some(ability) = o.item.as_ref().map(|i| i.ability)
+        {
+            let tag = o.tag.clone();
+            crate::party::item_abilities::on_item_removed(self.world, item, ability, &tag);
         }
         // A launcher taken off destroys its set's made ammunition (`Equipment` slot 22, 0x00797E20).
         if let Some(set) = set

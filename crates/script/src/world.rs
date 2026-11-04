@@ -1607,7 +1607,7 @@ impl World {
             }
         }
         if let Some(item) = &o.item {
-            crate::items::release(self, id, item);
+            crate::items::release(self, id, &o.tag, item);
         }
         // An item's destructor (CCItem 0x00755F60) deletes each rune in its slots (+0x4BC) with it.
         let runes = o

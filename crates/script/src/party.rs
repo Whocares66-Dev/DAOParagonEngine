@@ -5,6 +5,7 @@
 
 pub(crate) mod flee;
 pub(crate) mod follow;
+pub mod item_abilities;
 
 use crate::commands::Location;
 use crate::vm::functions::Functions;
@@ -47,6 +48,8 @@ pub struct PartyData {
     /// state 0 (0x0063B8B0). A save lists the pool in it (CCParty::WriteToSave 0x006347B8 after the active list); a
     /// creature whose entry was not seen (none in a fresh world) comes after these, by id.
     pub pooled: Vec<u32>,
+    /// Each pool member's item abilities (the `PartyData` instance list, +0x168 of its stats; `item_abilities.rs`).
+    pub item_abilities: std::collections::BTreeMap<u32, Vec<item_abilities::ItemInstance>>,
     /// #34: the party's HoldPositions (+0xA4, ToggleHoldPartyMessage 0x0062F1F0): the follow and
     /// its jumps stop while it is set, and the conversation's end places no one.
     pub hold: bool,
@@ -71,6 +74,7 @@ impl Default for PartyData {
             non_party: Vec::new(),
             joined: Vec::new(),
             pooled: Vec::new(),
+            item_abilities: Default::default(),
             hold: false,
             run: true,
             follow: Default::default(),
@@ -840,6 +844,10 @@ impl Functions<'_> {
         // items stay as they are (lib-agent-2-pinv-events.md).
         if !was_in_pool && o != hero && in_pool(self.world, o) {
             self.join_inventory(o);
+            item_abilities::on_join_pool(self.world, o);
+        }
+        if was_in_pool && !in_pool(self.world, o) {
+            item_abilities::on_leave_pool(self.world, o);
         }
         if was_member && !in_party(self.world, o) {
             left_active_party(self.world, o, was_controlled);

@@ -907,6 +907,8 @@ pub fn world_from_save(
             let saved = item_of(item, f.world.now);
             paragon_script::restore_item(f, party, &saved, Holding::Pack);
         }
+        // The pool's item abilities, as the load leaves them in the exe (script/src/party/item_abilities.rs).
+        paragon_script::rebuild_item_abilities(f.world);
         // The quick bars, once the backpack their items are used from is back.
         for (id, c) in barred {
             restore_quickbars(f.world, id, c);

@@ -289,13 +289,20 @@ impl ItemData {
 
 /// An item destroyed leaves whoever held it: out of its slot or inventory, what its stats added
 /// to the wearer's modifiers taken off (World::destroy, which has no scripts to tell).
-pub(crate) fn release(world: &mut World, id: u32, item: &ItemData) {
+pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
     let Some(owner) = world.get_mut(item.owner) else {
         return;
     };
     owner.equipped.retain(|_, i| *i != id);
     owner.weapon_sets.retain(|_, i| *i != id);
+    let was_packed = owner.inventory.contains(&id);
     owner.inventory.retain(|i| *i != id);
+    if was_packed && item.owner == world.party() {
+        crate::party::item_abilities::on_item_removed(world, id, item.ability, tag);
+    }
+    let Some(owner) = world.get_mut(item.owner) else {
+        return;
+    };
     for (p, v) in &item.applied {
         *owner.properties.entry((*p, MODIFIER)).or_insert(0.0) -= v;
     }

@@ -121,6 +121,7 @@ pub use party::follow::{
     issue_move, jump_spot, party_after_conversation, party_attack, party_follow, replan, should_move, slot_of,
     slot_offset, would_be, would_be_location,
 };
+pub use party::item_abilities::rebuild_after_load as rebuild_item_abilities;
 pub use party::{
     BAND_PERIOD, GIFT_ITEM, ON_SELECT, ai_level, band, band_of, controlled, deselect, in_camp, in_pool, join_new_game,
     leader, members as party_members, members_in_order, on_death, party_ai, pool as party_pool, restore_follower_state,
