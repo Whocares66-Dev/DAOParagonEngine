@@ -308,6 +308,16 @@ impl Plugin for GuiPlugin {
             )
             // A save or a load needs the whole world; it runs where an area transition does (transition.rs), after the frame.
             .add_systems(Last, crate::ui::saves::run_jobs)
+            // The mode switch's HUD is made in the frame of the switch, before the movies advance: the engine's mode enter hides
+            // it as the switch is made (CloseHud 0x00606CF0, HideHud 0x00606D50). A conversation's opening lines run before the
+            // switch (GameModeDialog::AcceptData 0x0068FDA0 calls Conversation::Start first), and an alert they raise must find
+            // the notifications already down, as it does in the engine, where no frame is drawn between.
+            .add_systems(
+                Update,
+                hud_on_mode_change
+                    .after(crate::conversation::dialogue::DialogueSystems)
+                    .before(crate::ui::approval::refresh),
+            )
             .add_systems(
                 Update,
                 (
@@ -333,7 +343,7 @@ impl Plugin for GuiPlugin {
                     screens,
                     scene_events,
                     (book_scene, book_blur).chain(),
-                    (screen_pause, hud_on_mode_change),
+                    screen_pause,
                     saving_scene,
                     quit_asked,
                     front_end,
