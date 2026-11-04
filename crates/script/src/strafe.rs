@@ -246,4 +246,32 @@ mod tests {
         let f = Functions::new(&mut w);
         assert_eq!(within_approach_range(&f, hero, toward, true, true), None);
     }
+
+    /// The gate is per creature, not the controlled one's: an enemy in combat whose attack target is a party member takes it as
+    /// its move target as a follower does (0x007A9430 asks it of every mover), and a creature with no attack target, or whose
+    /// target is not a creature that stands, does not.
+    #[test]
+    fn any_creature_in_combat_with_a_standing_target_takes_it() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.module();
+        let foe = w.add(ObjectType::Creature, "foe", "", area, [1.0, 0.0, 0.0]);
+        w.get_mut(foe).unwrap().state.insert("combat_state", 1);
+        let f = Functions::new(&mut w);
+        assert_eq!(
+            within_approach_range(&f, foe, [0.9, 0.0, 0.0], true, false),
+            None,
+            "no attack target"
+        );
+        drop(f);
+        w.get_mut(foe).unwrap().creature.attack_target = Some(hero);
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, foe, [0.9, 0.0, 0.0], true, false), Some(hero));
+        drop(f);
+        // A target that is not a creature (a placeable) is not taken.
+        let door = w.add(ObjectType::Placeable, "door", "", area, [1.5, 0.0, 0.0]);
+        w.get_mut(foe).unwrap().creature.attack_target = Some(door);
+        let f = Functions::new(&mut w);
+        assert_eq!(within_approach_range(&f, foe, [1.4, 0.0, 0.0], true, false), None);
+    }
 }

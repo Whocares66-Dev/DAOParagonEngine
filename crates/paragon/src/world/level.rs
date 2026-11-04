@@ -5031,6 +5031,26 @@ impl Drawing<'_, '_, '_, '_> {
             }
             _ => None,
         };
+        // The combat movement tree's strafe leaves (apr_base's CombatMoveTree, by node name), for the moves it makes facing its
+        // target in combat (movement/walk.rs; `paragon_script::strafe`).
+        let strafe_at: Option<[usize; 6]> = 'strafe: {
+            let Ok(daolib_sys::Cell::Text(tree)) = install.table_cell("apr_base.gda", appearance, "CombatMoveTree")
+            else {
+                break 'strafe None;
+            };
+            let mut at = [0usize; 6];
+            for (slot, name) in ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"]
+                .into_iter()
+                .enumerate()
+            {
+                let Some(made) = install.tree_node_clip(&tree, name).and_then(&mut make) else {
+                    break 'strafe None;
+                };
+                chosen.push(made);
+                at[slot] = chosen.len() - 1;
+            }
+            Some(at)
+        };
         // The rows the combat trees' order changes, after every row the figure keeps by its place.
         let mut explore_rows: Vec<(i32, usize)> = Vec::new();
         for (id, file) in explore_files {
@@ -5138,6 +5158,13 @@ impl Drawing<'_, '_, '_, '_> {
                 run_speed,
                 run_clip_speed,
                 run_lean: lean_at.map(|(l, r)| (nodes[l], nodes[r])),
+                strafe: strafe_at
+                    .zip(speed_of("Game_CbtStrFSpeed").filter(|v| *v > 0.0))
+                    .map(|(at, speed)| StrafeClips {
+                        nodes: at.map(|i| nodes[i]),
+                        speed,
+                        clip_speed: speed_of("Anim_CbtStrFSpeed").filter(|v| *v > 0.0).unwrap_or(speed),
+                    }),
                 facing: placed.turn.to_euler(EulerRot::ZYX).0,
                 ..Walker::default()
             },
