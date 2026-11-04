@@ -1167,15 +1167,21 @@ fn walk(
                             shares.push((node, weight));
                         }
                     } else if player.is_playing_animation(node) && !fading(node, transitions.as_deref()) {
-                        // Out of the strafe: the main clip back to the cycle that moves it.
-                        if i == 0
-                            && transitions.as_deref().is_some_and(|c| c.main() == Some(node))
-                            && let (Some(cycle), Some(clips)) = (cycle, transitions.as_deref_mut())
-                        {
-                            clips
-                                .play(&mut player, cycle, crate::scripting::performer::MOVE_BLEND)
-                                .repeat()
-                                .set_speed(rate);
+                        // Out of the strafe: the controller fades the tree's leaves out at its blend as the movement
+                        // tree's are (0x00A6B6C0; `ClipSet::let_go`, as a stop clip's play lets the stride go), the main
+                        // clip back to the cycle that moves it, the others let go beside it.
+                        if let Some(clips) = transitions.as_deref_mut() {
+                            if i == 0
+                                && clips.main() == Some(node)
+                                && let Some(cycle) = cycle
+                            {
+                                clips
+                                    .play(&mut player, cycle, crate::scripting::performer::MOVE_BLEND)
+                                    .repeat()
+                                    .set_speed(rate);
+                            } else {
+                                clips.let_go(&player, node, crate::scripting::performer::MOVE_BLEND);
+                            }
                         } else {
                             player.stop(node);
                         }

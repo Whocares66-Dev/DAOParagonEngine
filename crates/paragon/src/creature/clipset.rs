@@ -302,6 +302,24 @@ impl ClipSet {
         false
     }
 
+    /// Lets a clip played beside the main one go over `blend`, as a play lets the clip before it go: its weight fades from what it
+    /// has to 0 and it is stopped when out (`expire`). Not the main clip (a play replaces that).
+    pub fn let_go(&mut self, player: &AnimationPlayer, node: AnimationNodeIndex, blend: Duration) {
+        if self.main == Some(node) || self.releasing.contains(&node) {
+            return;
+        }
+        let Some(active) = player.animation(node).filter(|a| !a.is_paused()) else {
+            return;
+        };
+        let weight = active.weight();
+        self.tweens
+            .entry(node)
+            .or_insert_with(|| WeightTween::at(weight))
+            .set_linear(0.0, blend);
+        self.releasing.push(node);
+        self.released.push(node);
+    }
+
     /// Whether a clip is being let go: faded out by a play after it, its weight on its way to 0 (it is stopped when out).
     pub fn is_releasing(&self, node: AnimationNodeIndex) -> bool {
         self.releasing.contains(&node)
@@ -470,6 +488,23 @@ mod tests {
         assert!(!set.is_releasing(a));
         set.play(&mut player, b, Duration::from_secs(1)).repeat();
         assert!(set.is_releasing(a) && !set.is_releasing(b));
+    }
+
+    /// A clip played beside the main one and let go fades out over the blend and is stopped when out, as a play lets the clip
+    /// before it go; the main clip is not let go.
+    #[test]
+    fn a_side_clip_let_go_fades_before_it_stops() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, a, Duration::ZERO).repeat();
+        player.start(b).repeat();
+        set.let_go(&player, a, Duration::from_secs(1));
+        assert!(!set.is_releasing(a), "the main clip is a play's to replace");
+        set.let_go(&player, b, Duration::from_secs(1));
+        assert!(set.is_releasing(b));
+        advance_weights(&mut set, &mut player, 0.25);
+        let w = player.animation(b).unwrap().weight();
+        assert!((w - 0.75).abs() < 1e-5, "{w}");
     }
 
     #[test]
