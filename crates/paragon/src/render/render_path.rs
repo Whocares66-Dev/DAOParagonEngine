@@ -99,6 +99,8 @@ pub enum Vanilla {
 pub struct PathMaterials {
     pub vanilla: Vanilla,
     pub enhanced: Handle<StandardMaterial>,
+    /// The mesh's row of the static materials' storage buffer (`StaticInstance`), set as its `MeshTag`.
+    pub instance: Option<u32>,
 }
 
 /// A light of the enhanced path's (a lamp as Bevy's PointLight): the vanilla path gives an
@@ -171,6 +173,9 @@ fn swap_materials(
             MeshMaterial3d<crate::render::material::DaoTree>,
             MeshMaterial3d<StandardMaterial>,
         )>();
+        if let Some(row) = materials.instance {
+            entity.insert(bevy::mesh::MeshTag::with_type::<crate::render::material::StaticInstance>(row));
+        }
         match (*path, &materials.vanilla) {
             (RenderPath::Vanilla, Vanilla::Static(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Character(m)) => entity.insert(MeshMaterial3d(m.clone())),

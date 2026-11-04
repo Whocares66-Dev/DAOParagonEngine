@@ -441,10 +441,9 @@ fn choose_lightmap(
 struct StaticKey {
     object: String,
     atlas: String,
-    place: [u32; 4],
-    lamps: Vec<usize>,
     ambient: [u32; 3],
-    probe: Option<usize>,
+    /// The room probe's reflection cube's file, lowercase; empty for none.
+    cube: String,
 }
 
 /// A lamp of the level, from a room's layout, in the level's space (the game's, Z up); the room whose layout
@@ -500,8 +499,8 @@ struct Cache {
     chunks: HashMap<(String, String), Option<(Handle<Mesh>, Vec3, Vec3)>>,
     objects: HashMap<String, Option<Arc<MaterialObject>>>,
     standard: HashMap<String, Handle<StandardMaterial>>,
-    /// By material object, lightmap atlas and the place in it, and the lamps and ambient light it
-    /// is given: a lit, lightmapped part's own.
+    /// By material object, lightmap atlas, ambient and probe cube: the material of every part drawn so; its lightmap place,
+    /// lamps and probe's irradiance are the part's own row (`StaticInstance`).
     statics: HashMap<StaticKey, Handle<DaoStatic>>,
     terrains: HashMap<String, Handle<crate::render::material::DaoTerrain>>,
     skies: HashMap<String, Handle<crate::render::material::DaoSky>>,
@@ -1352,6 +1351,7 @@ impl Loader<'_> {
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key);
+        let mut instance = None;
         let vanilla = match &object {
             // Not spawned at the mesh sites (`Loader::is_drawn`); a character part is given this stand-in.
             Some(object) if !object.drawn => {
@@ -1359,10 +1359,13 @@ impl Loader<'_> {
                 return PathMaterials {
                     vanilla: Vanilla::Standard(nothing.clone()),
                     enhanced: nothing,
+                    instance: None,
                 };
             }
             Some(object) if object.static_variant().is_some() => {
-                Vanilla::Static(self.static_material(&key, object, part, lighting))
+                let (handle, slot) = self.static_material(&key, object, part, lighting);
+                instance = Some(slot);
+                Vanilla::Static(handle)
             }
             Some(object) if crate::render::material::character_variant(&object.pixel_shader).is_some() => {
                 Vanilla::Character(self.character_material(object, lighting))
@@ -1396,7 +1399,11 @@ impl Loader<'_> {
             _ => Vanilla::Standard(self.standard_material(&key, object.as_deref())),
         };
         let enhanced = self.enhanced_material(&key, object.as_deref());
-        PathMaterials { vanilla, enhanced }
+        PathMaterials {
+            vanilla,
+            enhanced,
+            instance,
+        }
     }
 
     /// A normal map made over in Bevy's conventions (convert.rs) on the pool, once per texture.
@@ -1522,22 +1529,63 @@ impl Loader<'_> {
         object: &MaterialObject,
         part: Option<&LightmapPart>,
         lighting: &ObjectLighting,
-    ) -> Handle<DaoStatic> {
+    ) -> (Handle<DaoStatic>, u32) {
         let _phase = daolib_sys::profile::phase("static_material");
         let (atlas, place) = match part {
             Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
             None => (String::new(), [0.0, 0.0, 1.0, 1.0]),
         };
+        // g_vLightParams[4] is the area's ambient only for an object flagged 0x10000 (`ObjectLighting::owner_prop`: some
+        // mesh of its model uses prop.mat), whatever the mesh's own shader; 0 on every other Static1 draw of the
+        // unmodified game (elgara-agent's tower and Redcliffe captures: a level's meshes carry no such flag), their
+        // lightmap and the lamps being all their light. Eluvian's frame_capture of Redcliffe's castle gate
+        // (plc_portcullis_01, prop.mat): g_vLightParams[4] = (0.16, 0.2, 0.16), the level's commonest ambient.
+        let ambient = if lighting.owner_prop {
+            lighting.ambient
+        } else {
+            Vec3::ZERO
+        };
+        // What the part has of its own (`StaticInstance`): its lightmap's place, its lamps (the shader works in Bevy's
+        // space: the game's (x, y, z) is (x, z, -y)) and its probe's irradiance.
+        let mut row = crate::render::material::StaticInstance {
+            lightmap_offset_scale: Vec4::from_array(place),
+            ..default()
+        };
+        let lights: Vec<ObjectLight> = lighting
+            .lamps
+            .iter()
+            .map(|&i| {
+                let lamp = &self.lamps[i];
+                ObjectLight {
+                    position: bevy_space(lamp.at),
+                    reach: lamp.radius,
+                    colour: lamp.colour,
+                }
+            })
+            .collect();
+        row.set_lights(&lights);
+        if let Some(probe) = lighting.probe.map(|i| &self.probes[i]) {
+            for (rows, v) in row.irradiance.iter_mut().zip(probe.irradiance.as_chunks::<4>().0) {
+                *rows = Vec4::from_array(*v);
+            }
+        }
+        // The lamps of its registers that flicker: render/lamp_flicker.rs gives the row their colours times the factor.
+        let fed_by = if lighting.lamps.iter().any(|&i| self.lamps[i].variation > 0.0) {
+            lighting.lamps.clone()
+        } else {
+            Vec::new()
+        };
         let cache_key = StaticKey {
             object: key.to_owned(),
             atlas: atlas.clone(),
-            place: place.map(f32::to_bits),
-            lamps: lighting.lamps.clone(),
-            ambient: lighting.ambient.to_array().map(f32::to_bits),
-            probe: lighting.probe,
+            ambient: ambient.to_array().map(f32::to_bits),
+            cube: lighting
+                .probe
+                .map(|i| self.probes[i].cube.to_ascii_lowercase())
+                .unwrap_or_default(),
         };
         if let Some(found) = self.cache.statics.get(&cache_key) {
-            return found.clone();
+            return (found.clone(), crate::render::material::add_static_instance(row, fed_by));
         }
         let defaults = self.defaults;
         let mut texture = |slot: &str, fallback: &Handle<Image>| {
@@ -1562,35 +1610,10 @@ impl Loader<'_> {
         .unwrap_or_else(|| self.defaults.black.clone());
 
         let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
-        // g_vLightParams[4] is the area's ambient only for an object flagged 0x10000 (`ObjectLighting::owner_prop`: some
-        // mesh of its model uses prop.mat), whatever the mesh's own shader; 0 on every other Static1 draw of the
-        // unmodified game (elgara-agent's tower and Redcliffe captures: a level's meshes carry no such flag), their
-        // lightmap and the lamps being all their light. Eluvian's frame_capture of Redcliffe's castle gate
-        // (plc_portcullis_01, prop.mat): g_vLightParams[4] = (0.16, 0.2, 0.16), the level's commonest ambient.
-        let ambient = if lighting.owner_prop {
-            lighting.ambient
-        } else {
-            Vec3::ZERO
-        };
         let mut params = DaoStaticParams {
-            lightmap_offset_scale: Vec4::from_array(place),
             ambient: ambient.extend(1.0),
             ..default()
         };
-        // The shader works in Bevy's space: the game's (x, y, z) is (x, z, -y).
-        let lights: Vec<ObjectLight> = lighting
-            .lamps
-            .iter()
-            .map(|&i| {
-                let lamp = &self.lamps[i];
-                ObjectLight {
-                    position: bevy_space(lamp.at),
-                    reach: lamp.radius,
-                    colour: lamp.colour,
-                }
-            })
-            .collect();
-        params.set_lights(&lights);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
             params.tint = tint;
@@ -1619,14 +1642,10 @@ impl Loader<'_> {
             params.fog_colour = colour.extend(intensity * intensity);
             params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
         }
-        if let Some(probe) = lighting.probe.map(|i| &self.probes[i]) {
-            for (row, v) in params.irradiance.iter_mut().zip(probe.irradiance.as_chunks::<4>().0) {
-                *row = Vec4::from_array(*v);
-            }
-        }
         let reflection = self.probe_cube(lighting);
         let handle = self.statics.add(DaoStatic {
             params,
+            instances: crate::render::material::STATIC_INSTANCES,
             decal,
             lightmap,
             normal_map,
@@ -1635,14 +1654,9 @@ impl Loader<'_> {
             reflection,
             relief_map,
             state: object.draw,
-            fed_by: if lighting.lamps.iter().any(|&i| self.lamps[i].variation > 0.0) {
-                lighting.lamps.clone()
-            } else {
-                Vec::new()
-            },
         });
         self.cache.statics.insert(cache_key, handle.clone());
-        handle
+        (handle, crate::render::material::add_static_instance(row, fed_by))
     }
 
     /// The game's character shader for a figure's part (material.rs's DaoCharacter): its textures
@@ -3582,6 +3596,7 @@ pub fn spawn_level(
                             PathMaterials {
                                 vanilla: Vanilla::Distortion(distortion),
                                 enhanced: nothing,
+                                instance: None,
                             },
                         ));
                         if node.mesh.as_ref().is_some_and(|m| m.cut_away) {
@@ -4357,6 +4372,7 @@ fn spawn_model_tree(
                     PathMaterials {
                         vanilla: Vanilla::Character(pass),
                         enhanced: nothing,
+                        instance: None,
                     },
                 ));
                 if cut_away {

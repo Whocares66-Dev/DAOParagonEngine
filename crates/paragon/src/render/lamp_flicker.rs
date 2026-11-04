@@ -34,7 +34,7 @@
 //! Lightmaps do not flicker: they are baked textures of the level's meshes, which nothing in the light state's fill touches;
 //! only the (up to three) lamp registers of a mesh carry the factor. The effects' lamps (vfx/lights.rs) are not covered.
 
-use crate::render::material::DaoStatic;
+use crate::render::material::{set_static_instance_colours, static_instance_feeds};
 use crate::world::level::LevelLights;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -189,33 +189,32 @@ fn enhanced_lights(mut lamps: Query<(&LampFlicker, &SteadyLumens, &mut PointLigh
     }
 }
 
-/// The vanilla path: the factor on the colour registers of the level's static materials that a flickering lamp feeds
-/// (`DaoStatic::fed_by`, the lamps of its registers in order). The figures' are set where they are chosen (figure_light.rs).
+/// The vanilla path: the factor on the colour registers of the level's static meshes that a flickering lamp feeds (their
+/// rows of the instance buffer, the lamps of their registers in order). The figures' are set where they are chosen
+/// (figure_light.rs).
 fn vanilla_statics(
     flickers: Query<&LampFlicker, Changed<LampFlicker>>,
     all: Query<&LampFlicker>,
     lights: Option<Res<LevelLights>>,
-    mut statics: ResMut<Assets<DaoStatic>>,
 ) {
     let (Some(lights), true) = (lights, !flickers.is_empty()) else {
         return;
     };
     let factors = Factors::of(&all);
-    let due: Vec<AssetId<DaoStatic>> = statics
-        .iter()
-        .filter(|(_, m)| m.fed_by.iter().any(|&i| factors.0.contains_key(&LampSlot::Lamp(i))))
-        .map(|(id, _)| id)
-        .collect();
-    for id in due {
-        let Some(mut material) = statics.get_mut(id) else {
+    for (row, fed_by) in static_instance_feeds() {
+        if !fed_by.iter().any(|&i| factors.0.contains_key(&LampSlot::Lamp(i))) {
             continue;
-        };
-        for (register, &i) in material.fed_by.clone().iter().enumerate().take(4) {
-            let Some(lamp) = lights.lamp(i) else {
-                continue;
-            };
-            material.params.light_color[register] = (lamp.colour * factors.get(LampSlot::Lamp(i))).extend(1.0);
         }
+        let colours: Vec<Vec4> = fed_by
+            .iter()
+            .take(4)
+            .map(|&i| {
+                lights.lamp(i).map_or(Vec4::ZERO, |lamp| {
+                    (lamp.colour * factors.get(LampSlot::Lamp(i))).extend(1.0)
+                })
+            })
+            .collect();
+        set_static_instance_colours(row, &colours);
     }
 }
 

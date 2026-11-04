@@ -1395,6 +1395,7 @@ fn tree_materials(
     PathMaterials {
         vanilla: Vanilla::Tree(vanilla),
         enhanced,
+        instance: None,
     }
 }
 

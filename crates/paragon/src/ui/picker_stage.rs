@@ -227,6 +227,7 @@ fn clones(
                     bevy::camera::visibility::DynamicSkinnedMeshBounds,
                     bevy::animation::AnimationTargetId,
                     MeshMaterial3d<crate::render::material::DaoStatic>,
+                    bevy::mesh::MeshTag,
                     MeshMaterial3d<crate::render::material::DaoCharacter>,
                     MeshMaterial3d<StandardMaterial>,
                     ChildOf,

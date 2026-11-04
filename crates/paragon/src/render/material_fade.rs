@@ -72,6 +72,7 @@ impl FadeAssets<'_> {
                             .map_or(original.vanilla.clone(), |m| Vanilla::Character(self.characters.add(m))),
                         other => other.clone(),
                     },
+                    instance: original.instance,
                     enhanced: self
                         .standard
                         .get(&original.enhanced)
