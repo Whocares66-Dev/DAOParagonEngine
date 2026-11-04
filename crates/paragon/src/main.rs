@@ -323,6 +323,13 @@ fn main() -> AppExit {
                 primary_window: Some(Window {
                     title: format!("Paragon - {level}"),
                     resolution: window_size().into(),
+                    // The game's PresentationInterval (`Options::vsync`): Fifo waits for the refresh, as DEFAULT does;
+                    // IMMEDIATE is Bevy's AutoNoVsync.
+                    present_mode: if ui::options::Options::load().vsync() {
+                        bevy::window::PresentMode::Fifo
+                    } else {
+                        bevy::window::PresentMode::AutoNoVsync
+                    },
                     ..default()
                 }),
                 ..default()

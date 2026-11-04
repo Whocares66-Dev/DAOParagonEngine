@@ -289,6 +289,16 @@ impl Options {
         (n("VideoOptions.ResolutionWidth"), n("VideoOptions.ResolutionHeight"))
     }
 
+    /// Whether the game waits for the display's refresh: `VideoOptions.UseVSync`, kept by `ApplyVideoSelections`
+    /// (0x005DEE10, its last store, 0x005DF071) in 0x00C1EB50, which the device's reset (`ResetDevice` 0x00865B40,
+    /// 0x00865B83) turns into the present parameters' PresentationInterval: DEFAULT (0, the display's refresh) when it is set,
+    /// IMMEDIATE (0x80000000) when not. That the option at CClientOptions+0x450 that store reads is UseVSync is inferred (#169):
+    /// the options' apply (0x005E1170) takes a changed UseVSync to the graphics' slot 0xE0. The RefreshRate and the triple
+    /// buffering are the full-screen device's and not read here (a windowed device's refresh is the desktop's).
+    pub fn vsync(&self) -> bool {
+        self.number("VideoOptions.UseVSync") != 0.0
+    }
+
     /// The configured size (the file's, else the window's).
     fn size(&self) -> (u32, u32) {
         let n = |k: &str| self.values.get(k).and_then(|t| t.parse::<u32>().ok());
