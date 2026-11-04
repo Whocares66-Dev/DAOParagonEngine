@@ -726,7 +726,7 @@ fn walk(
                 // Back to the pause, unless something else has taken the creature's clip meanwhile.
                 Kind::Stop | Kind::Turn => {
                     if walker.motion == Motion::Stopping {
-                        walker.motion = Motion::Idle;
+                        walker.set_state(Motion::Idle);
                     }
                     if let (Some(p), Some(player), Some(transitions)) =
                         (performer, player.as_deref_mut(), transitions.as_deref_mut())
@@ -762,13 +762,13 @@ fn walk(
                 commands.entity(entity).remove::<RootMotion>();
                 root = None;
             }
-            walker.motion = Motion::Idle;
+            walker.set_state(Motion::Idle);
         }
 
         // Setting off (`UpdateMotion`'s mode 4, `EnterStart`): the stop clip named is forgotten; a run out of combat plays
         // its start by the angle to its way, the creature's speed at once at its run's; else (a walk, a fight) its cycle.
         if moving && walker.motion == Motion::Idle {
-            walker.motion = Motion::Moving;
+            walker.set_state(Motion::Moving);
             walker.stop_row = 0;
             walker.turning = None;
             let angle = if way.length_squared() > 1e-6 {
@@ -826,7 +826,7 @@ fn walk(
             let angle = turn_between(walker.facing, target);
             let degrees = angle.abs().to_degrees();
             if degrees > TURN_ANGLE {
-                walker.motion = Motion::Turning;
+                walker.set_state(Motion::Turning);
                 if let Some(row) = turn_row(degrees, angle > 0.0)
                     && let (Some((node, gad, totals)), Some(player), Some(transitions)) =
                         (clip_of(row), player.as_deref_mut(), transitions.as_deref_mut())
@@ -920,7 +920,7 @@ fn walk(
                 // State 3: the path done, speed 0, the heading kept for the fast turn. A start clip under way is let end
                 // first (its MvmtLock, 0.1 s into `pauserunf`, keeps mode 4 from the stop: INFERRED (#169), the lock's
                 // events are not raised here, so a start is always taken as locked).
-                walker.motion = Motion::Stopping;
+                walker.set_state(Motion::Stopping);
                 walker.speed = 0.0;
                 walker.heading = (way.length_squared() > 1e-6).then(|| f32::atan2(-way.x, way.y));
                 if !starting {
@@ -980,12 +980,12 @@ fn walk(
                 .turning
                 .is_none_or(|t| turn_between(walker.facing, t).abs().to_degrees() < TURN_ANGLE)
         {
-            walker.motion = Motion::Idle;
+            walker.set_state(Motion::Idle);
             walker.turning = None;
         }
         // A stop with no clip held ends at once (the anim controller's mode 8 left, state 3 to 0).
         if walker.motion == Motion::Stopping && walker.held.is_none() && !held_now {
-            walker.motion = Motion::Idle;
+            walker.set_state(Motion::Idle);
             // The controller's mode 1 (`EndTransition` 0x00A6BF70, `0xA6BCC0`: a stop with no clip is a crossfade to the idle,
             // the Motion tree to 0 and the base idle back to 1) is the controller's own, whoever moved the creature: a
             // follower's follow has no command whose arrival would play the pause.

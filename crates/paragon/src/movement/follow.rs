@@ -91,14 +91,15 @@ pub(crate) fn mark_controlled(
     mut targets: MessageWriter<crate::camera::CameraTarget>,
     creatures: Query<(Entity, &ScriptObject, &InheritedVisibility), With<Walker>>,
     players: Query<Entity, With<Player>>,
-    marked: Query<(Entity, &Transform), With<Controlled>>,
+    mut marked: Query<(Entity, &Transform, &mut Walker), With<Controlled>>,
 ) {
     let controlled = paragon_script::controlled(&world.0);
     // Nobody controlled (the engine's -1: a load's saved none, SetControllable(false) leaving none):
     // nothing is the one the camera follows or the orders move.
     if controlled == paragon_script::OBJECT_INVALID {
-        for (e, _) in &marked {
+        for (e, _, mut walker) in &mut marked {
             commands.entity(e).remove::<Controlled>();
+            walker.reset_steering();
         }
         return;
     }
@@ -115,9 +116,11 @@ pub(crate) fn mark_controlled(
         return;
     };
     let mut was = None;
-    for (e, at) in &marked {
+    for (e, at, mut walker) in &mut marked {
         if e != entity {
             commands.entity(e).remove::<Controlled>();
+            // The selection's first leaves it: `CCParty::SetSelection` (0x00636A61) resets its steering (0x00763830).
+            walker.reset_steering();
             was = Some(at.translation);
         }
     }
@@ -213,5 +216,46 @@ mod tests {
         app.update();
         assert!(app.world().get::<Controlled>(fresh).is_some());
         assert!(app.world().get::<Controlled>(stale).is_none());
+    }
+
+    /// The selection's first leaving it resets that creature's steering (`CCParty::SetSelection` 0x00636A61, 0x00763830): the
+    /// keys' drive stops, a walk a click gave it goes on.
+    #[test]
+    fn control_leaving_a_creature_stops_its_drive() {
+        use crate::movement::transition::Motion;
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .add_message::<crate::camera::CameraTarget>()
+            .add_systems(Update, mark_controlled);
+        let hero = app.world().resource::<ScriptWorld>().0.hero();
+        let walking = |driven| Walker {
+            motion: Motion::Moving,
+            speed: 4.0,
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            driven,
+            ..Default::default()
+        };
+        let driven = app
+            .world_mut()
+            .spawn((
+                ScriptObject(hero),
+                walking(true),
+                Controlled,
+                InheritedVisibility::HIDDEN,
+                Transform::default(),
+            ))
+            .id();
+        app.world_mut().spawn((
+            ScriptObject(hero),
+            Walker::default(),
+            Player,
+            InheritedVisibility::VISIBLE,
+            Transform::default(),
+        ));
+        app.update();
+        let left = app.world().get::<Walker>(driven).unwrap();
+        assert_eq!(left.motion, Motion::Stopping);
+        assert!(left.path.is_empty());
     }
 }

@@ -870,7 +870,7 @@ pub(crate) fn hard_stop(
 ) {
     performer.moving = false;
     walker.stop(false);
-    walker.motion = crate::movement::transition::Motion::Idle;
+    walker.set_state(crate::movement::transition::Motion::Idle);
     walker.held = None;
     walker.stop_row = 0;
     walker.stop_pending = false;

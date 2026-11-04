@@ -132,6 +132,25 @@ fn stop_drive(walker: &mut crate::world::level::Walker) {
     walker.stop(true);
 }
 
+/// `PlayerSteering::Update`'s stop (0x00764150, 0x00764190): the steering (its kept direction, +0x10 to +0x18) is nothing and
+/// the creature is driven (+0xB24). A creature walking a path that a click gave it is not (`Walker::driven` is the drive's own,
+/// set by `Drive` 0x007A8E77), so keys let go no longer stop it. The test is the state each frame, not the frame the keys
+/// went up: a frame the steering did not run (a conversation's, a pause) is made up when it does.
+/// INFERRED (#169): the test of `g_clientExoApp` +0x100 beside it (0x00764186, the stop only where it is 0) is not read: that
+/// field is taken as 0.
+pub fn ends_drive(direction: Vec2, driven: bool) -> bool {
+    direction == Vec2::ZERO && driven
+}
+
+/// `PlayerSteering::StopIfNoInput` (0x00763C90, from `GameModeExplore::OnPausedChanged` 0x0070B96F when the game goes on): a
+/// creature that is driven (+0xB24 is 1) with the steering's kept direction zero is stopped. The direction is the one the
+/// last update kept, not the keys now: during a pause none ran.
+pub fn stop_if_no_input(walker: &mut crate::world::level::Walker, kept: Vec2) {
+    if ends_drive(kept, walker.driven) {
+        stop_drive(walker);
+    }
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(crate) fn drive_leader(
     mouse: Res<ButtonInput<MouseButton>>,
@@ -139,6 +158,7 @@ pub(crate) fn drive_leader(
     buttons: Res<crate::input::controls::MouseButtons>,
     motion: Res<AccumulatedMouseMotion>,
     time: Res<Time>,
+    clock: Res<Time<Virtual>>,
     game: Res<crate::camera::GameCamera>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     grid: Option<Res<crate::movement::walk::Grid>>,
@@ -157,6 +177,8 @@ pub(crate) fn drive_leader(
     mut turning_camera: Local<bool>,
     // The camera's yaw as the steering last took it (+0x30).
     mut steering_yaw: Local<f32>,
+    // Whether the game was paused when the steering last ran (`GameModeExplore::OnPausedChanged`, 0x0070B96F).
+    mut was_paused: Local<bool>,
 ) {
     if !game.is_on() || dialogue.is_playing() {
         return;
@@ -164,6 +186,15 @@ pub(crate) fn drive_leader(
     let (Some(grid), Ok((at, mut walker, object))) = (grid, walkers.single_mut()) else {
         return;
     };
+    // The explore mode updates no steering in a pause; the game going on again, `StopIfNoInput` (0x00763C90).
+    let paused = clock.is_paused();
+    if paused {
+        *was_paused = true;
+        return;
+    }
+    if std::mem::take(&mut *was_paused) {
+        stop_if_no_input(&mut walker, *was);
+    }
     let free_look = inputs.down(NumberedInput::FreeLookMode);
     if !free_look {
         *steering_yaw = game.yaw();
@@ -186,7 +217,6 @@ pub(crate) fn drive_leader(
     let unit = if length > 1e-6 { wanted / length } else { Vec2::ZERO };
     let direction = ease(*was, unit, time.delta_secs());
     let began = direction != Vec2::ZERO && *was == Vec2::ZERO;
-    let ended = direction == Vec2::ZERO && *was != Vec2::ZERO;
     *was = direction;
     let way = right * direction.x + forward * direction.y;
     // The camera's way and the player's turning of it (0x00763CD0): when that ends with the leader standing, past 90 degrees
@@ -235,7 +265,7 @@ pub(crate) fn drive_leader(
         }
     }
     if way == Vec2::ZERO {
-        if ended {
+        if ends_drive(direction, walker.driven) {
             stop_drive(&mut walker);
         }
         return;
@@ -251,6 +281,8 @@ pub(crate) fn drive_leader(
     }
     walker.path = vec![at.translation, ahead.extend(grid.0.height(row, column))];
     walker.next = 1;
+    // `Drive` (0x007A8E77) sets +0xB24 as it gives the controller the direction.
+    walker.driven = true;
 }
 
 #[cfg(test)]
@@ -273,6 +305,81 @@ mod tests {
         assert_eq!(walker.motion, Motion::Stopping);
         assert_eq!(walker.speed, 0.0);
         assert!(walker.stop_pending);
+    }
+
+    fn driven_walker() -> crate::world::level::Walker {
+        use crate::movement::transition::Motion;
+        crate::world::level::Walker {
+            motion: Motion::Moving,
+            speed: 4.0,
+            path: vec![Vec3::ZERO, Vec3::X],
+            next: 1,
+            driven: true,
+            ..Default::default()
+        }
+    }
+
+    /// `PlayerSteering::Update` (0x00764150): the steering nothing ends a drive only while the creature is driven (+0xB24).
+    #[test]
+    fn keys_let_go_end_a_drive_only_while_driven() {
+        assert!(ends_drive(Vec2::ZERO, true));
+        assert!(!ends_drive(Vec2::ZERO, false));
+        assert!(!ends_drive(Vec2::Y, true));
+    }
+
+    /// A walk a click gave the creature is not the keys': with the steering nothing it goes on (it was stopped on master, by
+    /// the frame the keys went up).
+    #[test]
+    fn a_click_walk_is_not_stopped_by_no_input() {
+        use crate::movement::transition::Motion;
+        let mut walker = driven_walker();
+        walker.driven = false;
+        stop_if_no_input(&mut walker, Vec2::ZERO);
+        assert_eq!(walker.motion, Motion::Moving);
+        assert_eq!(walker.path.len(), 2);
+        assert!(!walker.stop_pending);
+    }
+
+    /// `StopIfNoInput` (0x00763C90): driven and a kept direction of zero stops; a kept direction does not.
+    #[test]
+    fn the_game_going_on_stops_a_drive_the_keys_let_go_in_the_pause() {
+        use crate::movement::transition::Motion;
+        let mut walker = driven_walker();
+        stop_if_no_input(&mut walker, Vec2::Y);
+        assert_eq!(walker.motion, Motion::Moving);
+        stop_if_no_input(&mut walker, Vec2::ZERO);
+        assert_eq!(walker.motion, Motion::Stopping);
+        assert!(walker.path.is_empty());
+        assert!(walker.stop_pending);
+    }
+
+    /// `SetState(0)` clears the drive (0x00A63854), the stop (state 3) does not: the flag outlives the stop clip.
+    #[test]
+    fn the_drive_ends_with_the_controllers_idle() {
+        use crate::movement::transition::Motion;
+        let mut walker = driven_walker();
+        stop_drive(&mut walker);
+        assert_eq!(walker.motion, Motion::Stopping);
+        assert!(walker.driven, "still driven while it stops");
+        walker.set_state(Motion::Idle);
+        assert!(!walker.driven);
+        // And a new state never sets it.
+        walker.set_state(Motion::Moving);
+        assert!(!walker.driven);
+    }
+
+    /// `PlayerSteering::Reset` (0x00763830): a driven creature stops, another is left as it is.
+    #[test]
+    fn reset_stops_only_a_driven_creature() {
+        use crate::movement::transition::Motion;
+        let mut walker = driven_walker();
+        walker.reset_steering();
+        assert_eq!(walker.motion, Motion::Stopping);
+        let mut walking = driven_walker();
+        walking.driven = false;
+        walking.reset_steering();
+        assert_eq!(walking.motion, Motion::Moving);
+        assert_eq!(walking.path.len(), 2);
     }
 
     #[test]

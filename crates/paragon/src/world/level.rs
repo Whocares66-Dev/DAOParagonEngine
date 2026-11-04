@@ -183,9 +183,35 @@ pub struct Walker {
     /// A stop asked of a walk under way ([`Walker::stop`]) whose stop clip the walk system has yet to play (`FollowPath`'s
     /// `EnterStop` 0x00A6AD50 is the engine's, run in the controller's update).
     pub stop_pending: bool,
+    /// Whether the keys drive it (`MovementController` +0xF4, `CCCreature` +0xB24): set by the drive sub-action
+    /// (`CSSubActionHandler::Drive`, 0x007A8E77) for the controlled creature, cleared by `SetState(0)` (0x00A63854,
+    /// [`Walker::set_state`]) and by the move update where its path has no waypoint or the controller is idle
+    /// (`CSSubActionHandler::MoveUpdate`, 0x007A937D). Its readers: `PlayerSteering::Update` (0x00764150) and
+    /// `StopIfNoInput` (0x00763C90) stop a drive only while it is set, `PlayerSteering::Reset` (0x00763830) likewise, and
+    /// `MovementController::Update` (0x00A644E0) steps along the desired direction where it is set, along the path where it
+    /// is not (the steering's one-metre waypoint stands in for that step: movement/steer.rs).
+    pub driven: bool,
 }
 
 impl Walker {
+    /// `MovementController::SetState` (0x00A63800): the state, and with it 0 (idle) the drive over (0x00A63854: +0xF4 cleared).
+    /// Every change of `motion` goes through here, so the flag never outlives the state it belongs to.
+    pub fn set_state(&mut self, to: crate::movement::transition::Motion) {
+        self.motion = to;
+        if to == crate::movement::transition::Motion::Idle {
+            self.driven = false;
+        }
+    }
+
+    /// `PlayerSteering::Reset` (0x00763830, from `CCParty::SetSelection` 0x00636A61 for the creature the selection leaves):
+    /// a creature the keys drive is stopped (`StopMoving`, 0x00763810), as the keys let go. The camera-turn latch it also clears
+    /// (+0x3C) is steer.rs's own.
+    pub fn reset_steering(&mut self) {
+        if self.driven {
+            self.stop(true);
+        }
+    }
+
     /// `CCCreature::StopMovement` (0x006A9430): the path dropped (`MovementPath::Reset`) and, with `request_stop`
     /// (StopMovement(true)), `MovementController::RequestStop` (0x00A63AC0): a state 1 or 2 goes to 3, a 4 to 0. A
     /// walk's stop clip is then played by the walk system (`stop_pending`), a standing turn simply ends. Every place that
@@ -198,13 +224,13 @@ impl Walker {
         }
         match self.motion {
             crate::movement::transition::Motion::Moving => {
-                self.motion = crate::movement::transition::Motion::Stopping;
+                self.set_state(crate::movement::transition::Motion::Stopping);
                 self.speed = 0.0;
                 self.heading = None;
                 self.stop_pending = self.held.is_none();
             }
             crate::movement::transition::Motion::Turning => {
-                self.motion = crate::movement::transition::Motion::Idle;
+                self.set_state(crate::movement::transition::Motion::Idle);
                 self.turning = None;
             }
             _ => {}
