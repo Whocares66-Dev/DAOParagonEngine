@@ -847,6 +847,8 @@ struct Movie {
     art_hidden: bool,
     /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui_paperdoll.rs).
     picture_bound: bool,
+    /// The movie has been drawn once, so its picture holds something to keep while nothing changes.
+    drawn: bool,
     /// The loading screen's Outro has been played.
     outro_played: bool,
     /// The movie was told `_root.FinishSceneFromGame` (a screen closed): not told again as it is dropped.
@@ -942,6 +944,7 @@ fn spawn_nodes(
             book_black: None,
             art_hidden: false,
             picture_bound: false,
+            drawn: false,
             outro_played: false,
             finished: false,
             hid: false,
@@ -2548,6 +2551,7 @@ fn drive(
                 movie.book_black = None;
                 movie.art_hidden = false;
                 movie.picture_bound = false;
+                movie.drawn = false;
                 movie.outro_played = false;
                 shared.0.frames.lock().unwrap()[i] = None;
             }
@@ -2978,7 +2982,14 @@ fn drive(
         for line in gui.take_traces() {
             debug!("gui {} trace: {line}", movie.name);
         }
-        gui.render();
+        // The movie's picture is kept while it is unchanged: Ruffle walks and draws the whole stage at each call, and nine
+        // movies of the HUD did that every frame (5 ms of a 13 ms update). A movie with a picture of the engine's own
+        // (the paperdoll's figure, drawn by the world) changes without the movie knowing.
+        let outside = PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name);
+        if !movie.drawn || outside || gui.needs_render() {
+            gui.render();
+            movie.drawn = true;
+        }
         // Drawn over the frame, the movie has no picture of its own.
         let own = gui.texture().filter(|_| !shared.0.layers.is_on());
         shared.0.frames.lock().unwrap()[i] = own.map(|texture| (texture, movie.image.id()));

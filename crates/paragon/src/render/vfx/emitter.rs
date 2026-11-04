@@ -460,7 +460,7 @@ pub(crate) fn simulate_emitters(
                 continue;
             };
             // An emitter updated only when seen (all but the mesh emitters', 0x00583F80) neither ages nor spawns nor draws while
-            // its object was not seen (Update 0x00552CF0, 0x00552D00-0x00552D57; `effect_seen`).
+            // its object was not seen (the exe also writes the float at +0x398 as 0, 0x0055349C; its use is not read) (Update 0x00552CF0, 0x00552D00-0x00552D57; `effect_seen`).
             let chunky = matches!(asset.materials.get(sim.item), Some(Some(VfxMaterial::Mesh(..))));
             if emitter.update_only_when_visible && !seen && !chunky {
                 if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
@@ -597,9 +597,10 @@ pub(crate) fn simulate_emitters(
 }
 
 /// Whether an effect's object was seen this frame: the flag 0x20 of the owner's flags (+0x260) that the emitters' update tests.
-/// Each frame the scene clears it on every object (`ClearObjectsFlag20` 0x00466xxx, in `ResolveVisibilityAndDraw` 0x00467050)
+/// Each frame the scene clears it on every object (`ClearObjectsVisibleFlag` 0x00467000, in `ResolveVisibilityAndDraw` 0x00467050)
 /// and Umbra's visibility query, through the commander (`EclipseUmbraCommander::command` 0x0045C8E0, command 0x30), sets it on the
-/// owner of each node it reports visible. The query is the camera's frustum and Umbra's occlusion; Paragon has the frustum
+/// owner of each node it reports visible (one without the flag already and whose kind, slot 0x1C, is not 0x15; an emitter
+/// node's is 6, `GetKind` 0x00550030). The query is the camera's frustum and Umbra's occlusion; Paragon has the frustum
 /// alone (inferred, #169), over a sphere about each emitter's node reaching its particles and a metre more (the node's bounds,
 /// set from the record at the object's setup, are not read). Without a camera it is seen.
 fn effect_seen(effect: &VisualEffect, frustum: Option<&Frustum>, globals: &Query<&GlobalTransform>) -> bool {

@@ -292,8 +292,9 @@ impl Options {
     /// Whether the game waits for the display's refresh: `VideoOptions.UseVSync`, kept by `ApplyVideoSelections`
     /// (0x005DEE10, its last store, 0x005DF071) in 0x00C1EB50, which the device's reset (`ResetDevice` 0x00865B40,
     /// 0x00865B83) turns into the present parameters' PresentationInterval: DEFAULT (0, the display's refresh) when it is set,
-    /// IMMEDIATE (0x80000000) when not. That the option at CClientOptions+0x450 that store reads is UseVSync is inferred (#169):
-    /// the options' apply (0x005E1170) takes a changed UseVSync to the graphics' slot 0xE0. The RefreshRate and the triple
+    /// IMMEDIATE (0x80000000) when not. The option at CClientOptions+0x450 that store reads is UseVSync (its name, 0x005EB6B1;
+    /// `LoadFromDragonAgeIni` also writes 0x00C1EB50, at 0x005E66A1, and the options' apply takes a changed UseVSync to the
+    /// graphics' slot 0xE0). The RefreshRate and the triple
     /// buffering are the full-screen device's and not read here (a windowed device's refresh is the desktop's).
     pub fn vsync(&self) -> bool {
         self.number("VideoOptions.UseVSync") != 0.0

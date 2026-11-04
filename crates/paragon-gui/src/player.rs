@@ -561,6 +561,11 @@ impl Gui {
         self.preloaded
     }
 
+    /// Whether the movie has changed since it was last drawn (a frame run, an event, the view): `Player::needs_render`.
+    pub fn needs_render(&self) -> bool {
+        self.player.lock().unwrap().needs_render()
+    }
+
     pub fn render(&mut self) {
         // The staging belts of the frames the render world has submitted since, free again (layers.rs).
         self.with_backend(|b| {
