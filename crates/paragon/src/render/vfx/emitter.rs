@@ -20,7 +20,7 @@ use crate::render::vfx::playing::{MOST_STEP, VisualEffect};
 use crate::render::vfx::start::BoundShape;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::LevelRoot;
-use bevy::camera::primitives::Aabb;
+use bevy::camera::primitives::{Aabb, Frustum, Sphere};
 use bevy::math::Affine3A;
 use bevy::prelude::*;
 use daolib_sys::Emitter;
@@ -268,6 +268,18 @@ pub(crate) struct EmitterSim {
     pub(crate) mesh: Handle<Mesh>,
 }
 
+impl EmitterSim {
+    /// How far its particles lie from where it last was, in the level's metres.
+    fn reach(&self) -> f32 {
+        let Some((at, _)) = self.previous else { return 0.0 };
+        let at = Vec3::from(at.translation);
+        self.particles
+            .iter()
+            .map(|p| p.position.distance(at))
+            .fold(0.0, f32::max)
+    }
+}
+
 #[cfg(test)]
 impl EmitterSim {
     /// An emitter's sim with nothing born from it yet, as the tests begin: no particles, not armed.
@@ -338,6 +350,7 @@ pub(crate) fn simulate_emitters(
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut draw: EmitterDraw,
     cameras: Query<&GlobalTransform, With<PathCamera>>,
+    frusta: Query<&Frustum, With<PathCamera>>,
     mut visibility: Query<&mut Visibility>,
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
@@ -411,6 +424,7 @@ pub(crate) fn simulate_emitters(
             })
         };
         let world_shapes: Vec<WorldShape> = effect.shapes.iter().filter_map(world_shape).collect();
+        let seen = effect_seen(effect, frusta.single().ok(), &globals);
         for sim in &mut effect.emitters {
             let item = &asset.effect.items[sim.item];
             let Some(emitter) = item.emitter.as_ref() else { continue };
@@ -445,6 +459,15 @@ pub(crate) fn simulate_emitters(
                 }
                 continue;
             };
+            // An emitter updated only when seen (all but the mesh emitters', 0x00583F80) neither ages nor spawns nor draws while
+            // its object was not seen (Update 0x00552CF0, 0x00552D00-0x00552D57; `effect_seen`).
+            let chunky = matches!(asset.materials.get(sim.item), Some(Some(VfxMaterial::Mesh(..))));
+            if emitter.update_only_when_visible && !seen && !chunky {
+                if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {
+                    v.set_if_neq(Visibility::Hidden);
+                }
+                continue;
+            }
             let now = to_level * global.affine();
             // The inheritance frame: 1 the emitter, 2 its parent, 3 the model's root.
             let frame_entity = match emitter.particle_inheritance {
@@ -467,7 +490,6 @@ pub(crate) fn simulate_emitters(
             });
             // A mesh emitter has no visibility, emit-bit or opacity gate on its update, so it ages and spawns culled or faded
             // (0x00583F80), and its presimulation has no minimum step.
-            let chunky = matches!(asset.materials.get(sim.item), Some(Some(VfxMaterial::Mesh(..))));
             if sim.previous.is_none()
                 && asset.effect.presimulate_time > 0.0
                 && (chunky || !emitter.update_only_when_visible)
@@ -572,6 +594,27 @@ pub(crate) fn simulate_emitters(
             }
         }
     }
+}
+
+/// Whether an effect's object was seen this frame: the flag 0x20 of the owner's flags (+0x260) that the emitters' update tests.
+/// Each frame the scene clears it on every object (`ClearObjectsFlag20` 0x00466xxx, in `ResolveVisibilityAndDraw` 0x00467050)
+/// and Umbra's visibility query, through the commander (`EclipseUmbraCommander::command` 0x0045C8E0, command 0x30), sets it on the
+/// owner of each node it reports visible. The query is the camera's frustum and Umbra's occlusion; Paragon has the frustum
+/// alone (inferred, #169), over a sphere about each emitter's node reaching its particles and a metre more (the node's bounds,
+/// set from the record at the object's setup, are not read). Without a camera it is seen.
+fn effect_seen(effect: &VisualEffect, frustum: Option<&Frustum>, globals: &Query<&GlobalTransform>) -> bool {
+    let Some(frustum) = frustum else { return true };
+    effect.emitters.iter().any(|sim| {
+        let Some(node) = effect.nodes.get(sim.item).and_then(|&n| globals.get(n).ok()) else {
+            return false;
+        };
+        let reach = sim.reach();
+        let sphere = Sphere {
+            center: node.translation_vec3a(),
+            radius: reach + 1.0,
+        };
+        frustum.intersects_sphere(&sphere, false)
+    })
 }
 
 /// The party members whose effects a cut stops: those it has not bound.
