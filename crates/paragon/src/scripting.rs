@@ -530,6 +530,7 @@ fn conjuring_to_world(
 /// The world's clock to the game's (held in a cutscene: `World::tick`), and every event due delivered.
 pub(crate) fn run_scripts(
     time: Res<Time>,
+    clock: Res<Time<Virtual>>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
@@ -539,6 +540,7 @@ pub(crate) fn run_scripts(
     mut door_kinds: Local<HashMap<(i32, i32), Option<bool>>>,
 ) {
     world.0.tick(time.elapsed_secs_f64());
+    world.0.set_paused(clock.is_paused());
     // CREATURE_SPAWN_DEAD for the creatures placed or let go since the last frame (Functions::spawn_dead).
     for object in std::mem::take(&mut world.0.spawn_dead_pending) {
         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {

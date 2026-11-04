@@ -356,6 +356,10 @@ pub struct World {
     /// wait ([`Self::next_due_to`]) and no creature is updated ([`Self::update_held`]). A conversation (mode 4), a line's
     /// cut included, holds nothing (DAOLib dev/CUTSCENES.md, a line's cut in dialogue mode).
     held: bool,
+    /// The game paused (`CClientExoApp::SetPaused` 0x005D6740, which calls SetWorldClocksStopped 0x005D5540 as the cut's
+    /// enter does): no creature is updated, so no command begins ([`Self::update_held`]). The host sets it from its clock
+    /// ([`Self::set_paused`]); the delayed events' wait in a pause is not modelled.
+    paused: bool,
     /// How far `now` is behind the host's clock: the seconds the world has been held so far ([`Self::tick`]).
     held_for: f64,
     // Handles are never freed yet: a script's stack, a saved action or a local may hold one, and
@@ -537,6 +541,7 @@ impl Default for World {
             random: 0x9E37_79B9_7F4A_7C15,
             queue: Vec::new(),
             held: false,
+            paused: false,
             held_for: 0.0,
             engines: HashMap::new(),
             next_engine: 1,
@@ -1399,9 +1404,16 @@ impl World {
     /// Whether a creature's update is skipped this frame: the world is held (a cutscene: the AIMaster pass 0x0064B010 does
     /// not run, mode 5's slot 18 being false and the pass testing app+0x100 at 0x0064B01C; DAOLib dev/CUTSCENES.md), or the
     /// creature is frozen by a conversation (`frozen`). Its commands, movement, perception, effects' ageing, regeneration,
-    /// threat and decay all stand.
+    /// threat and decay all stand. A paused game updates none either.
     pub fn update_held(&self, id: u32) -> bool {
-        self.held || self.frozen.contains(&id)
+        self.held || self.paused || self.frozen.contains(&id)
+    }
+
+    /// The game is paused or not (the host's clock; `CClientExoApp::SetPaused` 0x005D6740): a paused world updates no
+    /// creature, so a command queued in a pause (the save's own: the module's GAMEMODE_CHANGE handler gives the party a
+    /// Wait) begins when the game goes on, as the original's saves hold it queued.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
     }
 
     /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,
@@ -1944,6 +1956,18 @@ mod clock_tests {
         w.tick(15.0);
         assert_eq!(w.now, 11.0, "on from where it stood, less the 4 s held");
         assert_eq!(w.play_time(), 15.0);
+    }
+
+    /// A paused game updates no creature, so a command queued in the pause is not begun: the save's own Wait is queued
+    /// in the loading mode and begins when the game goes on.
+    #[test]
+    fn a_paused_game_updates_no_creature() {
+        let mut w = World::default();
+        assert!(!w.update_held(7));
+        w.set_paused(true);
+        assert!(w.update_held(7));
+        w.set_paused(false);
+        assert!(!w.update_held(7));
     }
 
     /// In a held world the delayed events (DelayEvent, SignalEvent without bProcessImmediate: AddEventDeltaTime) wait,

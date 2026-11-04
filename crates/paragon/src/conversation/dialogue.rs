@@ -501,6 +501,8 @@ struct Playing {
     ambient: bool,
     /// A line played (+0x3C set): PlayLine's ambient switch is on its branch for a line after the first (0x007F1FBE).
     started: bool,
+    /// The journal's record for it is open (`Journal::BeginConversationRecord`), made at its first shown line.
+    recorded: bool,
     /// Its participants, the owner and the hero, bound (frozen in dialogue mode); a release (0x007F0790) lets go only a
     /// bound one. How the engine binds these two is not read (inferred, #169: its dialogue mode's own freeze); the list below
     /// holds the creatures its line cuts bind.
@@ -1062,10 +1064,15 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
         return false;
     };
     switch(run.world, &l, true);
-    if !l.ambient {
+    if !l.ambient && !passed_over(run.talks, &l) {
         // GameModeDialog::ShowLine (0x0068E3D4) adds the line to the journal's newest conversation (AddConversationLine
-        // 0x006F25E0): the speaker's name strref and the line's. That it is called for a line passed over, and the strref of
-        // a speaker with no name (the hero's, which the player gave), are INFERRED (#169).
+        // 0x006F25E0): the speaker's name strref and the line's. The dialogue mode opens the record (BeginConversation
+        // 0x0069156F) when the start ends on a line to show, so a line passed over (a blank one, which no saved record
+        // holds) is not added and a conversation that goes ambient before one is shown has no record; both seen against the
+        // original's saves (#373). The strref of a speaker with no name (the hero's, which the player gave) is INFERRED (#169).
+        if !std::mem::replace(&mut playing.recorded, true) {
+            run.world.0.journal.begin_conversation();
+        }
         let speaker = speaker_of(run.world, playing.owner, &l);
         let name = run
             .world
@@ -1228,8 +1235,6 @@ fn start(
         } else {
             // A conversation clears its owner's barks.
             clear_barks(&mut commands, &mut run, &barks, &mut ended, |b| b.owner == s.owner);
-            // GameModeDialog::BeginConversation (0x0069156F) opens the journal's record for it, before its first line.
-            run.world.0.journal.begin_conversation();
             let mut playing = Playing {
                 owner: s.owner,
                 owner_tag: s.tag.clone(),
@@ -1250,6 +1255,7 @@ fn start(
                 end: end_of,
                 ambient: false,
                 started: false,
+                recorded: false,
                 bound: false,
                 participants: Participants::default(),
                 camera_offset: Vec3::ZERO,
@@ -2377,6 +2383,7 @@ mod tests {
             end: end_action(&Conversation::default()),
             ambient: false,
             started: false,
+            recorded: false,
             bound: true,
             participants: Participants::default(),
             camera_offset: Vec3::ZERO,

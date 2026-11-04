@@ -9,3 +9,4 @@
 /SavegamePartyList/SavegamePartyPoolMembers[*]/SavegameCurrentActionQueue/SavegameCurrentCommand/SavegameCommandID  # the command counter
 /SavegamePartyList/SavegamePartyPoolMembers[*]/SavegameCurrentActionQueue/SavegameSubactionList[*]/SavegameSubactionTimeIndex  # the clock
 /SavegamePlayerchar/SavegamePlayerCharChar/SavegameCommandList[*]/SavegameCommandID  # the command counter
+/SavegamePartyList/SavegamePartyPoolMembers[*]/SavegameCommandList[*]/SavegameCommandID  # the command counter
