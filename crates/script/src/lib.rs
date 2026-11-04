@@ -150,7 +150,7 @@ pub use world::placement::{Controller, Placed, SafeProbe};
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};
 pub use world::properties::{
-    health_of, party_properties_saved, property, property_kind, regenerate, regeneration_of, restore_dead,
-    restore_party_property, restore_passives, restore_property, restore_regeneration, saved_modifier,
+    health_of, party_properties_saved, property, property_ids, property_kind, regenerate, regeneration_of,
+    restore_dead, restore_party_property, restore_passives, restore_property, restore_regeneration, saved_modifier,
 };
 pub use world::{CHAR_TYPE, ConversationGlobals, DAY_MS, Journal, JournalEntry, Locals, Object, ObjectType, World};

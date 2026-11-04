@@ -679,6 +679,9 @@ pub struct Tree {
     /// (`SetSelectedChar` 0x0060C830, which leaves the controlled creature be). Any selection change makes it the controlled
     /// one again (`CCParty::OnSelectionChanged` 0x00637220).
     pub selected_char: Option<u32>,
+    /// The screens' creature where it is none of the party: in camp the arrows walk the party's pool (`SelectAdjacentCharacter`
+    /// 0x0060EE60), whose record shows each follower as the party's.
+    pub outsider: Option<Member>,
     /// The creature controlled when the tree was last made, for that change.
     pub last_controlled: u32,
     /// `CCParty::IsInCamp` (0x0062F250): the controlled area is the party's camp (`paragon_script::in_camp`).
@@ -972,7 +975,7 @@ impl Tree {
         match *root {
             "Party" => self.party(rest),
             // The screen's creature, under either name.
-            "GUI" if rest.first() == Some(&"SelectedChar") => self.member(self.selected, &rest[1..]),
+            "GUI" if rest.first() == Some(&"SelectedChar") => self.selected_member(&rest[1..]),
             "GUI" => match rest {
                 ["GuiHighlights", _, _] | ["Dragging"] | ["DragData", ..] => Some("0".into()),
                 // The book the screens are read in, drawn behind and over them while one is up.
@@ -1139,7 +1142,7 @@ impl Tree {
             }),
             "GameMode" if rest == ["CloseSceneCompletely"] => Some("1".into()),
             "GUICharacterRecord" if rest == ["GameCompletionPercentage"] => Some(self.completion.to_string()),
-            "SelectedChar" => self.member(self.selected, rest),
+            "SelectedChar" => self.selected_member(rest),
             "GameModeController" => match rest {
                 ["CurrentGameMode"] => Some((self.game_mode as i32).to_string()),
                 _ => None,
@@ -1671,6 +1674,14 @@ impl Tree {
         }
     }
 
+    /// A path below the screens' creature, a member of the party or the one outside it.
+    fn selected_member(&self, rest: &[&str]) -> Option<String> {
+        match self.members.get(self.selected) {
+            Some(_) => self.member(self.selected, rest),
+            None => self.member_fields(self.outsider.as_ref()?, true, rest),
+        }
+    }
+
     /// A member's path below `Party.Members.<i>`: nothing for no such member (so the interface hides it).
     fn member(&self, i: usize, rest: &[&str]) -> Option<String> {
         self.member_fields(self.members.get(i)?, i == self.selected, rest)
@@ -1778,7 +1789,7 @@ impl Tree {
     pub fn observed(&self, path: &str) -> Option<String> {
         if matches!(path, "GUI.SelectedChar" | "SelectedChar") {
             use std::hash::{Hash, Hasher};
-            let m = self.members.get(self.selected)?;
+            let m = self.members.get(self.selected).or(self.outsider.as_ref())?;
             let mut h = std::collections::hash_map::DefaultHasher::new();
             m.name.hash(&mut h);
             let mut props: Vec<_> = m.attributes.iter().collect();

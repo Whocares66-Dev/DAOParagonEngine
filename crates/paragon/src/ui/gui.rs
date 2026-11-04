@@ -1272,6 +1272,7 @@ fn refresh_tree(
         // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
         let mut properties: Vec<i32> = o.properties.keys().map(|(p, _)| *p).collect();
         properties.extend([7, 8]);
+        properties.extend(paragon_script::property_ids(w));
         properties.sort_unstable();
         properties.dedup();
         // As the engine's producer fills each property's mirror (CCreatureStats 0x0071E300, DAOLib dev/GUI.md "A
@@ -1364,11 +1365,6 @@ fn refresh_tree(
     if tree.module_name != w.module_name {
         tree.module_name.clone_from(&w.module_name);
     }
-    // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
-    tree.pool = paragon_script::party_pool(w)
-        .into_iter()
-        .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
-        .collect();
     let controlled = paragon_script::controlled(w);
     tree.in_camp = paragon_script::in_camp(w);
     // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220 →
@@ -1380,6 +1376,16 @@ fn refresh_tree(
     // Nobody controlled: no member is the selected one.
     let selected_id = tree.selected_char.unwrap_or(controlled);
     tree.selected = ids.iter().position(|&i| i == selected_id).unwrap_or(usize::MAX);
+    tree.outsider = if tree.selected == usize::MAX {
+        view(selected_id)
+    } else {
+        None
+    };
+    // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
+    tree.pool = paragon_script::party_pool(w)
+        .into_iter()
+        .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
+        .collect();
     tree.selection = paragon_script::selection(w);
     tree.hold = w.party_state.hold;
     // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but for the

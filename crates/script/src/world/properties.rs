@@ -349,6 +349,17 @@ pub fn property_kind(world: &World, property: i32) -> i32 {
     }
 }
 
+/// The ids of properties.gda's rows as read so far, the creature-own ones: every creature has all of them (a template's load
+/// resets each, 0x00795C10), so a creature's mirror in the interface (CCreatureStats 0x0071E300) holds each, the engine-linked
+/// ones' totals worked out from the attributes though nothing was ever stored.
+pub fn property_ids(world: &World) -> Vec<i32> {
+    world
+        .property_rows
+        .as_ref()
+        .map(|rows| rows.keys().copied().filter(|p| *p < HEROIC_FIRST).collect())
+        .unwrap_or_default()
+}
+
 impl Functions<'_> {
     /// properties.gda's rows, read once from the data tables and kept on the world; none where
     /// there are no tables (then `row`'s stand-ins).
