@@ -140,6 +140,9 @@ pub struct ItemTemplate {
     /// Its CraftingRecipeID: a recipe's row of crafting_recipes (the template load 0x007572D0 reads it at 0x0075760F
     /// into the item's +0x670, the data tree's `RecipeID`; DAOLib dev/ITEMS.md, 806d525; 0 where the template has none).
     pub crafting_recipe: i32,
+    /// Its InvSubgroup (the template load reads it into the item's +0x5BC, 0x007572D0 at 0x0075741A; the inventory
+    /// and store lists' "sort by type" orders by it, 0x007F8410): 0 where the template has none.
+    pub sub_group: i32,
 }
 
 /// One of a creature template's items: its `.uti`, its slot (the entry's GFF3 struct ID, an
@@ -201,6 +204,9 @@ pub struct ItemData {
     pub value: i32,
     /// The Cost of its template (+0x5B8, `BaseCost` in a save): what `value` is counted from.
     pub base_cost: i32,
+    /// The template's InvSubgroup (+0x5BC), which the lists' sort by type reads; copied with the item (`CopyFrom`
+    /// 0x007589D0), not saved.
+    pub sub_group: i32,
     pub ability: i32,
     /// What its stats added to its wearer's property modifiers while equipped: (property,
     /// amount), taken off as they were put on.
@@ -266,6 +272,7 @@ impl ItemData {
             stored: None,
             value: t.cost,
             base_cost: t.cost,
+            sub_group: t.sub_group,
             ability: t.ability,
             applied: Vec::new(),
             props: ItemProps {

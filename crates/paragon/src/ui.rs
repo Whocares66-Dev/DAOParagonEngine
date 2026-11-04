@@ -30,6 +30,8 @@ pub(crate) mod fog;
 pub(crate) mod gui;
 pub(crate) mod hud;
 #[cfg(feature = "gui")]
+pub(crate) mod item_order;
+#[cfg(feature = "gui")]
 pub(crate) mod journal;
 pub(crate) mod loadscreen;
 #[cfg(feature = "gui")]

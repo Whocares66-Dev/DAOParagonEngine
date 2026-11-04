@@ -128,11 +128,18 @@ impl Functions<'_> {
     /// object's area and place.
     pub(crate) fn put_in(&mut self, to: u32, item: u32) {
         let holder = self.world.pack_of(to);
+        // An `Inventory` keeps its backpack, its plot items and its money in three locations and lists them in that order
+        // (`Inventory` slot 3 0x00740430, inventory.md), so a backpack item arriving goes before the plot items that are
+        // in the one list here, and a restore does not leave them first.
+        let at = (self.world.is_inventory(holder) && self.in_backpack(item)).then(|| {
+            let held = &self.world.get(holder).map_or(&[][..], |o| &o.inventory[..]);
+            held.iter().position(|&i| !self.in_backpack(i)).unwrap_or(held.len())
+        });
         let Some(o) = self.world.get_mut(holder) else {
             return;
         };
         if !o.inventory.contains(&item) {
-            o.inventory.push(item);
+            o.inventory.insert(at.unwrap_or(o.inventory.len()), item);
         }
         let (area, position) = self
             .world

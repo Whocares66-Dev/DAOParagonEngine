@@ -1131,7 +1131,7 @@ fn refresh_tree(
     } else if tree.container.is_some() || matches!(tree.screen, Screen::Inventory | Screen::Store) {
         let category = tree.category;
         let store_up = tree.screen == Screen::Store;
-        let mut items: Vec<crate::ui::tree::ItemView> = w
+        let items: Vec<crate::ui::tree::ItemView> = w
             .backpack(w.party())
             .iter()
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
@@ -1139,12 +1139,7 @@ fn refresh_tree(
             .filter(|i| !(store_up && i.plot))
             .filter(|i| in_category(i, category, false))
             .collect();
-        match tree.sort {
-            1 => items.sort_by_key(|a| a.name.to_lowercase()),
-            2 => items.sort_by_key(|a| std::cmp::Reverse(a.id)),
-            _ => items.sort_by_key(|i| (i.panel, i.base_item)),
-        }
-        items
+        crate::ui::item_order::listed(items, tree.sort)
     } else {
         Vec::new()
     };
@@ -1173,12 +1168,15 @@ fn refresh_tree(
             name,
             markup,
             markdown,
-            items: w
-                .backpack(s)
-                .iter()
-                .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
-                .filter(|i| in_category(i, category, true))
-                .collect(),
+            // A store's own location keeps the sort mode 0 (no message sets it), so its list is always by type.
+            items: crate::ui::item_order::listed(
+                w.backpack(s)
+                    .iter()
+                    .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+                    .filter(|i| in_category(i, category, true))
+                    .collect(),
+                0,
+            ),
         }
     });
     // The item upgrade's lists (gui_upgrade.rs): the backpack in its own order, and each member's items of the weapon set it
@@ -1656,6 +1654,7 @@ fn item_view(
         description: template.description.unwrap_or_default(),
         slots: base.slots,
         panel: base.panel,
+        sub_group: data.sub_group,
         material: data.material,
         properties: data.props.properties.clone(),
         powers: data.props.powers.clone(),

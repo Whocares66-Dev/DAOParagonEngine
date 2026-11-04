@@ -5102,6 +5102,7 @@ pub enum ItemInt {
     AbilityID,
     CraftingRecipeID,
     ModelVariation,
+    InvSubgroup,
 }
 
 /// An item template's text fields.

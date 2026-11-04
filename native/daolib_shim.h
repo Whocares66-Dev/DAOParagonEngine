@@ -1032,6 +1032,7 @@ extern "C"
         DL_UTI_ABILITY_ID,
         DL_UTI_CRAFTING_RECIPE_ID,
         DL_UTI_MODEL_VARIATION,
+        DL_UTI_INV_SUBGROUP,
         // .utp 201..: a placeable's (templates::utp::Placeable)
         DL_UTP_GROUP_ID = 201,
         DL_UTP_TEAM_ID,

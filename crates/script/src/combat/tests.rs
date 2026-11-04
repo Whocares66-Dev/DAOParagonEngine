@@ -901,6 +901,7 @@ fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
         newly_acquired: false,
         value: 0,
         base_cost: 0,
+        sub_group: 0,
         trade: 0,
         stored: None,
         ability: 0,

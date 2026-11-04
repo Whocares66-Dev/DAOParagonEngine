@@ -203,6 +203,8 @@ pub struct ItemView {
     pub ability: i32,
     /// Its row's StorePanel, which the inventory's category tabs filter by.
     pub panel: i32,
+    /// Its template's InvSubgroup (item +0x5BC), which the lists' sort by type orders by (item_order.rs).
+    pub sub_group: i32,
     pub irremovable: bool,
     /// Its trade state (item +0x5C0: 1 just bought from a store, 2 just sold to one), the store screen's prices read it.
     pub store_flag: i32,

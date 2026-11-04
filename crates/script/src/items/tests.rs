@@ -657,6 +657,24 @@ fn a_follower_joining_the_pool_moves_its_pack_and_money_into_the_partys() {
 }
 
 #[test]
+fn an_inventory_lists_its_backpack_before_its_plot_items() {
+    // The `Inventory` lists its backpack, then its plot items (slot 3 0x00740430): an item put in afterwards, as a restore
+    // does, goes before the plot items, not after.
+    let data = Tables::new();
+    let mut w = World::default();
+    let hero = w.hero();
+    let make = |w: &mut World, what: &str| {
+        let v = call(w, &data, hero, 212, &[s(what), O(hero), I(1), s(""), I(0), I(1)]);
+        let [O(i)] = v[..] else { panic!() };
+        i
+    };
+    let plot = make(&mut w, "sword");
+    w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+    let (a, b) = (make(&mut w, "robe"), make(&mut w, "shield"));
+    assert_eq!(w.backpack(hero), [a, b, plot]);
+}
+
+#[test]
 fn the_pool_join_merges_stacks_keeps_the_limit_and_events_go_to_the_party_and_the_controlled() {
     // The join's move (0x006A8C10, lib-agent-2-pinv-events.md): stacks merged, the slot limit kept,
     // what fits nowhere left in the creature's own list. The shared pack's events go to the party

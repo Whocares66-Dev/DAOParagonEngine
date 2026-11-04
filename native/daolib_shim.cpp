@@ -3901,6 +3901,7 @@ extern "C"
                 case DL_UTI_ABILITY_ID: return put(i->AbilityID());
                 case DL_UTI_CRAFTING_RECIPE_ID: return put(i->CraftingRecipeID());
                 case DL_UTI_MODEL_VARIATION: return put(i->ModelVariation());
+                case DL_UTI_INV_SUBGROUP: return put(i->InvSubgroup());
                 default: break;
                 }
             }

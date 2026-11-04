@@ -258,6 +258,7 @@ fn item_templates_read_the_same_both_ways() {
             (ItemInt::Heraldry, "Heraldry"),
             (ItemInt::AbilityID, "AbilityID"),
             (ItemInt::CraftingRecipeID, "CraftingRecipeID"),
+            (ItemInt::InvSubgroup, "InvSubgroup"),
         ];
         for (field, path) in ints {
             diff.check(path, name, g.int(path), t.int(field));

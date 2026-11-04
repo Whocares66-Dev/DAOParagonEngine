@@ -419,6 +419,7 @@ impl paragon_script::Data for InstallData<'_> {
                 .unwrap_or_default(),
             properties,
             crafting_recipe: int(ItemInt::CraftingRecipeID).unwrap_or(0),
+            sub_group: int(ItemInt::InvSubgroup).unwrap_or(0),
         })
     }
 
