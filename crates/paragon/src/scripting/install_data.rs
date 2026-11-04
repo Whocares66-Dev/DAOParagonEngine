@@ -59,15 +59,6 @@ pub fn with_install_data<T>(
     answer
 }
 
-/// A creature given its template's items as its spawn gives them (paragon_script's
-/// give_template_items): its weapons and armour equipped, its backpack's. No script runs.
-pub fn give_template_items(world: &mut World, install: &daolib_sys::Index, creature: u32, utc: &str) {
-    let data = InstallData::new(install, None);
-    let mut functions = paragon_script::Functions::new(world);
-    functions.data = Some(&data);
-    paragon_script::give_template_items(&mut functions, creature, utc);
-}
-
 /// A placeable given its template's items as its load gives them (paragon_script's give_placeable_items).
 /// No script runs.
 pub fn give_placeable_items(world: &mut World, install: &daolib_sys::Index, placeable: u32, utp: &str) {

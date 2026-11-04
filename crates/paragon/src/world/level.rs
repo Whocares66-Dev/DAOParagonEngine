@@ -6217,7 +6217,12 @@ pub fn spawn_area(
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
-    (mut module_loaded, mut shown_area, warm): (ResMut<ModuleLoaded>, ResMut<ShownArea>, Option<Res<WarmUp>>),
+    (mut module_loaded, mut shown_area, warm, mut script_cache): (
+        ResMut<ModuleLoaded>,
+        ResMut<ShownArea>,
+        Option<Res<WarmUp>>,
+        ResMut<crate::scripting::ScriptCache>,
+    ),
 ) {
     let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
         return;
@@ -6644,7 +6649,17 @@ pub fn spawn_area(
             world.0.add_to_area(object);
             {
                 let _phase = daolib_sys::profile::phase("give_template_items");
-                crate::scripting::install_data::give_template_items(&mut world.0, &install.0, object, &placed.template);
+                // With the scripts: an equipped item's property effects (a weapon's -1 Dexterity, its armour
+                // penetration) are scripted effects, whose APPLY_EFFECT runs rules_core's handler (the modifier
+                // is that script's ApplyEffectModifyProperty), as on any equip (that the area load's equip runs it
+                // too is INFERRED from vanilla's numbers, #169: the load's equip path is unread). Without a script
+                // runner the effect was listed and its modifier never made; the later material scaling
+                // (`scale_equipped_items`: stats off, stats on) then took off what was never put on, and the native
+                // came out at the template's base. Vanilla's native alpha: Dexterity 18 on base 19, armour
+                // penetration 0.5 (DAOParagonEngine #22).
+                crate::scripting::with_functions(&mut world, &install.0, &mut script_cache, None, |f| {
+                    paragon_script::give_template_items(f, object, &placed.template)
+                });
             }
             // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.
             world.0.spawn_dead_pending.push(object);

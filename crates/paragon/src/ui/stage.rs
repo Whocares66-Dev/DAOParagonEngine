@@ -203,7 +203,10 @@ fn keep_figure(
         if let Ok(bytes) = install.0.read("default_player.utc") {
             let gff = daolib_sys::Creature::parse(&bytes).ok();
             let resolved = daolib_sys::Resolved::resolve(&install.0, &bytes).ok();
-            crate::scripting::install_data::give_template_items(&mut world.0, &install.0, hero, "default_player");
+            // No script runs: the creation screen's figure is dressed, not equipped through the scripts.
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                paragon_script::give_template_items(f, hero, "default_player")
+            });
             if let Some(h) = world.0.get_mut(hero) {
                 if let Some(r) = resolved {
                     h.appearance = r.appearance;
