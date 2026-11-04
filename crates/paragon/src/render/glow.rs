@@ -113,7 +113,7 @@ fn hover(
     }
 }
 
-fn interactive(o: &paragon_script::Object) -> bool {
+pub(crate) fn interactive(o: &paragon_script::Object) -> bool {
     o.active && o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 

@@ -33,18 +33,73 @@ const RING_PARTY: i64 = 30005;
 
 const RING_CONTROLLED: i64 = 30006;
 
-/// The rings under the party: a creature's ring is the engine's own effect (`CCCreature` +0xA08 its handle, +0xA0C its
+/// The ring of a creature that is neither in the party nor hostile, while it is in combat (0x7532).
+const RING_NEUTRAL: i64 = 30002;
+
+/// The enemy's ring (0x753B) and the one of the enemy under the cursor (0x753C); their `+0xE` rows are the same two when the
+/// controlled creature has [`RING_ABILITY`].
+const RING_ENEMY: i64 = 30011;
+
+const RING_ENEMY_TARGETED: i64 = 30012;
+
+const RING_ABILITY_ROW_OFFSET: i64 = 14;
+
+/// The ability whose holder, controlled, makes an enemy's rings the `+0xE` ones (`HasAbility(controlled, 0x15, 0)` at
+/// 0x006AAD5F; abi_base row 21, which the table lists as COMBAT_MOVEMENT: the user's reading of it as the backstab is not
+/// checked, INFERRED, #169).
+const RING_ABILITY: i32 = 0x15;
+
+/// What `CCCreature::UpdateSelectionRing` (0x006AAC50) reads of a creature once its mode (slot 0x40), its death (slot 0x1D0)
+/// and its deactivation (+0x421) have let it through.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct RingInputs {
+    /// Active in the party (+0x4F8, `IsInParty`), and the one controlled (`ForScript_IsControlled`).
+    pub party: bool,
+    pub controlled: bool,
+    /// Seen by the party (+0xB80, (`CreatureData::seen_by_party`)) and interactive (+0x42C).
+    pub seen: bool,
+    pub interactive: bool,
+    /// Hostile (+0x4E8, `IsHostile`), in the combat state (+0x624, set by `SetCombatState` for state 1) and under the
+    /// cursor (+0xA10, `SetCursorTargeted` 0x006AAE00, from `UpdateSelectedTargetMarker` 0x00712700).
+    pub hostile: bool,
+    pub in_combat: bool,
+    pub targeted: bool,
+    /// The creature controlled has [`RING_ABILITY`].
+    pub controlled_has_ability: bool,
+}
+
+/// The ring row the engine gives a creature (0x006AAC50 to `SetSelectionVfx` 0x006A5F90), none for 0.
+pub(crate) fn ring_row(i: RingInputs) -> Option<i64> {
+    if i.party {
+        return Some(if i.controlled { RING_CONTROLLED } else { RING_PARTY });
+    }
+    if !(i.seen && i.interactive) {
+        return None;
+    }
+    let plus = if i.controlled_has_ability {
+        RING_ABILITY_ROW_OFFSET
+    } else {
+        0
+    };
+    if i.hostile {
+        Some(if i.targeted { RING_ENEMY_TARGETED } else { RING_ENEMY } + plus)
+    } else {
+        i.in_combat.then_some(RING_NEUTRAL)
+    }
+}
+
+/// The rings under the creatures: a creature's ring is the engine's own effect (`CCCreature` +0xA08 its handle, +0xA0C its
 /// row), placed by 0x006A5F90 (the old one removed through `VfxManager::Remove`, the new made by `VfxManager::Place` on
-/// the creature with no location) with the row 0x006AAC50 chooses: for a party member 30005, or 30006 for the one
-/// controlled (`ForScript_IsControlled`); none for one whose slot 0x1D0 answers 1 or whose deactivation is pending
-/// (+0x421). The other creatures' rings (30002 neutral, 30011 and 30012 an enemy and the one targeted, 30025 and
-/// 30026 with a backstab) want flags not read (+0xB80, +0x42C, +0xA10), and are not drawn. 0x006AAC50's first test is
+/// the creature with no location) with the row 0x006AAC50 chooses ([`ring_row`]); none for one whose slot 0x1D0 answers 1
+/// or whose deactivation is pending (+0x421). 0x006AAC50's first test is
 /// the current game mode's slot 0x40 (the client's +0x114, its +0x74), which takes every ring away where it answers
 /// no: `GameModeCombat`'s answers yes (0x004137C0); `GameModeExplore`'s (0x0070B540) yes in combat (its +0x5C 1), or
 /// with the explore camera in the tactical view (`CameraControllerExplore` slot 0x3C, 0x0076EF50: its +0x90, the view
 /// flag zc < 0.5, CAMERA.md), or with input state 0x3A held; every other mode's (dialog, cutscene, GUI, ...) is the
 /// base's no (0x005C5E80). Inferred: input state 0x3A, whose binding is not read, taken as never held; that the slot
-/// 0x1D0's 1 is death.
+/// 0x1D0's 1 is death; that the cursor's creature (the glow's hover) is the global 0x00C06798 the target marker keeps; that
+/// `IsHostile` is hostility to the creature controlled (the setter's test 0x0064B9A0, not read whole). The engine
+/// re-chooses when its callers ask (a cursor change, a perception change, a mode change); here every frame.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn selection_rings(
     mut commands: Commands,
@@ -58,6 +113,7 @@ pub(crate) fn selection_rings(
     rings: Query<&RingOf>,
     roots: Query<Entity, With<LevelRoot>>,
     camera: Option<Res<crate::camera::GameCamera>>,
+    glow: Option<Res<crate::render::glow::ObjectGlow>>,
 ) {
     let Ok(level_root) = roots.single() else { return };
     let w = &world.0;
@@ -69,22 +125,23 @@ pub(crate) fn selection_rings(
     };
     let members = paragon_script::party_members(w);
     let controlled = paragon_script::controlled(w);
+    let hover = glow.as_deref().and_then(|g| g.hover);
+    let controlled_has_ability = w.get(controlled).is_some_and(|c| c.abilities.contains(&RING_ABILITY));
     for (entity, object, ring) in &objects {
         let want = w
             .get(object.0)
-            .filter(|o| {
-                shown
-                    && o.active
-                    && o.kind == paragon_script::ObjectType::Creature
-                    && members.contains(&object.0)
-                    && !w.is_dead(object.0)
-            })
-            .map(|_| {
-                if object.0 == controlled {
-                    RING_CONTROLLED
-                } else {
-                    RING_PARTY
-                }
+            .filter(|o| shown && o.active && o.kind == paragon_script::ObjectType::Creature && !w.is_dead(object.0))
+            .and_then(|o| {
+                ring_row(RingInputs {
+                    party: members.contains(&object.0),
+                    controlled: object.0 == controlled,
+                    seen: o.creature.seen_by_party,
+                    interactive: crate::render::glow::interactive(o),
+                    hostile: paragon_script::hostile_to(w, controlled, object.0),
+                    in_combat: o.state.get("combat_state").copied().unwrap_or(0) == 1,
+                    targeted: hover == Some(object.0),
+                    controlled_has_ability,
+                })
             });
         if ring.and_then(|r| rings.get(r.0).ok()).map(|r| r.row) == want {
             continue;
@@ -201,6 +258,81 @@ pub(crate) fn aim_ring(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn seen(hostile: bool) -> RingInputs {
+        RingInputs {
+            seen: true,
+            interactive: true,
+            hostile,
+            ..RingInputs::default()
+        }
+    }
+
+    /// 0x006AAC50: the party's rows need nothing else; a creature outside it needs to be seen and interactive; a hostile one
+    /// has 30011, 30012 under the cursor, and both +14 with the controlled creature's ability; a neutral one 30002 only in
+    /// the combat state.
+    #[test]
+    fn the_ring_is_chosen_as_the_engine_chooses_it() {
+        let party = RingInputs {
+            party: true,
+            ..RingInputs::default()
+        };
+        assert_eq!(ring_row(party), Some(30005));
+        assert_eq!(
+            ring_row(RingInputs {
+                controlled: true,
+                ..party
+            }),
+            Some(30006)
+        );
+        // Not seen or not interactive: none, whatever else.
+        assert_eq!(
+            ring_row(RingInputs {
+                seen: false,
+                ..seen(true)
+            }),
+            None
+        );
+        assert_eq!(
+            ring_row(RingInputs {
+                interactive: false,
+                ..seen(true)
+            }),
+            None
+        );
+        assert_eq!(ring_row(seen(true)), Some(30011));
+        assert_eq!(
+            ring_row(RingInputs {
+                targeted: true,
+                ..seen(true)
+            }),
+            Some(30012)
+        );
+        let able = RingInputs {
+            controlled_has_ability: true,
+            ..seen(true)
+        };
+        assert_eq!(ring_row(able), Some(30025));
+        assert_eq!(ring_row(RingInputs { targeted: true, ..able }), Some(30026));
+        assert_eq!(ring_row(seen(false)), None);
+        assert_eq!(
+            ring_row(RingInputs {
+                in_combat: true,
+                ..seen(false)
+            }),
+            Some(30002)
+        );
+        // A neutral one is not targeted nor changed by the ability.
+        assert_eq!(
+            ring_row(RingInputs {
+                in_combat: true,
+                targeted: true,
+                controlled_has_ability: true,
+                ..seen(false)
+            }),
+            Some(30002)
+        );
+    }
 
     /// A creature's ring is the other end of its effect's relationship: the effect gone (its root a child of the creature, so
     /// taken by a shape change), the creature has no ring left to keep, and the ring system draws it for the new figure.

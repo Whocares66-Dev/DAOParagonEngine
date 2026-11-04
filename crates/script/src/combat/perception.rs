@@ -410,6 +410,12 @@ pub(crate) fn appear(world: &mut World, perceiver: u32, other: u32) {
     }
     c.perceived.push(other);
     c.announced.insert(other, hostile);
+    // `AddPerceived` marks what an active party member takes in as seen by the party (0x006B3291).
+    if crate::party::in_party(world, perceiver)
+        && let Some(o) = world.get_mut(other)
+    {
+        o.creature.seen_by_party = true;
+    }
     send_appear(world, perceiver, other, vec![hostile.into(), stealth.into(), 0, 0]);
 }
 
@@ -610,6 +616,12 @@ fn update(
             p.creature.perceived.retain(|&x| x != o);
             p.creature.announced.remove(&o)
         });
+        // The controlled creature's loss of it takes the mark away (0x006B8C1B..0x006B8C2F).
+        if crate::party::controlled(world) == perceiver
+            && let Some(x) = world.get_mut(o)
+        {
+            x.creature.seen_by_party = false;
+        }
         let hostile = if world.get(o).is_some() {
             hostile_to(world, perceiver, o)
         } else {
@@ -1470,6 +1482,27 @@ mod tests {
         perceive_with(&mut w, blind_rooms, SEE);
         assert!(!perceives(&w, me, foe));
         assert!(events(&mut w).iter().any(|e| e.0 == me && e.1 == DISAPPEAR));
+    }
+
+    /// +0xB80 (0x006B3291, 0x006B8C2F): an active party member's taking a creature in marks it seen by the party; the
+    /// controlled creature's losing it clears the mark; a creature taken by one outside the party is not marked.
+    #[test]
+    fn the_party_marks_what_it_perceives() {
+        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        perceive(&mut w, SEE);
+        assert!(perceives(&w, me, foe) && !w.get(foe).unwrap().creature.seen_by_party);
+        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        w.get_mut(me)
+            .unwrap()
+            .state
+            .insert("follower_state", crate::party::ACTIVE);
+        w.party_state.selection = vec![me];
+        perceive(&mut w, SEE);
+        assert!(w.get(foe).unwrap().creature.seen_by_party);
+        w.get_mut(foe).unwrap().position = [90.0, 0.0, 0.0];
+        perceive(&mut w, SEE);
+        assert!(!perceives(&w, me, foe));
+        assert!(!w.get(foe).unwrap().creature.seen_by_party);
     }
 
     #[test]

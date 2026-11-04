@@ -113,6 +113,11 @@ pub struct CreatureData {
     pub head: Option<f32>,
     /// Whether each one perceived was hostile when last announced (APPEAR) (perception.rs).
     pub announced: HashMap<u32, bool>,
+    /// The byte at creature +0xB80: seen by the party. Set when an active party member's `AddPerceived` (0x006B3240, the
+    /// APPEAR path, 0x006B3291) takes this creature into its list; cleared when the controlled creature's update loses it
+    /// (`UpdatePerception` 0x006B89B0, 0x006B8C2F), and at the creature's making (`InitMembers` 0x006B4070, 0x006B4163). The
+    /// selection ring of a creature not in the party waits for it (`UpdateSelectionRing` 0x006AAC50).
+    pub seen_by_party: bool,
     /// Those perceived whose hostility a change of group or of group hostility may have changed,
     /// to be announced again at the next perception update (the exe's pending list, +0xC28:
     /// DAOLib dev/script_commands/reaction.md).
