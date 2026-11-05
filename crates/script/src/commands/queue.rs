@@ -422,6 +422,14 @@ impl World {
         // before, the other commands' resets not yet weighed against what reads the record after a use's end.
         if done.kind == USE_ABILITY {
             self.ability_target_ended(object);
+            // UseAbilityEnd (0x00746BA0) does nothing of the effects' and the item's part for a command that ended in success (its
+            // status, +0x50, 1: 0x00746BE6; the impact let the place go already); else it lets go the place an item ability held
+            // (0x00746CDE), by the cast record's item (ability type 4, 0x00746CB1). The record's item is set only by an item
+            // ability's use (its object 1), which is the type's test.
+            if status != SUCCESSFUL {
+                let item = self.get(object).map_or(OBJECT_INVALID, |o| o.creature.cast.item);
+                crate::items::can_use::release_for_use(self, object, item);
+            }
         }
         if done.kind == EXECUTE_EFFECT {
             crate::combat::ability::reset_cast_record(self, object);

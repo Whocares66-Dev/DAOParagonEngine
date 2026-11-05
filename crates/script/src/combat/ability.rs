@@ -670,7 +670,16 @@ pub fn ability_pending(
         f.log
             .push(format!("COMMAND_PENDING (ability {ability}) of {caster}: {error}"));
     }
-    match f.world.get(caster).map(|o| o.command_result) {
+    // An item ability holds its item's place for the caster (0x007A8715..0x007A8790) before the answer is looked at: a refusal
+    // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.
+    let answer = f.world.get(caster).map(|o| o.command_result);
+    let item_ability = f
+        .data
+        .is_some_and(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "") == Some(ITEM_TYPE));
+    if item_ability && !crate::items::can_use::reserve_for_use(f.world, caster, item) {
+        return Err(FAILED);
+    }
+    match answer {
         Some(RESULT_SUCCESS) => Ok(()),
         _ => Err(FAILED),
     }
@@ -753,6 +762,11 @@ pub fn cast_impact(
 ) {
     // Int 1 from the caster's cast record, as SetAbilityResult filled it (combat.rs's CastRecord; 0 for no creature).
     let result = world.get(caster).map_or(0, |o| o.creature.cast.resistance);
+    // An item ability used by a party member lets go its item's place as it raises the impact (`UseAbility` 0x007A7440 at 0x007A77F1;
+    // others' impacts are queued and let it go at the use's end). Only an item ability has an item.
+    if crate::party::in_party(world, caster) {
+        crate::items::can_use::release_for_use(world, caster, item);
+    }
     cast_impact_with(world, caster, ability, target, item, point, more, result);
 }
 
@@ -856,6 +870,9 @@ pub fn animation_impact(world: &mut World, data: Option<&dyn Data>, creature: u3
     record.hits += 1;
     let record = *record;
     let area = o.area;
+    if data.and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "")) == Some(ITEM_TYPE) {
+        crate::items::can_use::release_for_use(world, creature, record.item);
+    }
     let mut e = EventData::new(ABILITY_CAST_IMPACT);
     e.creator = creature;
     e.target = record.target;
@@ -1712,6 +1729,7 @@ mod item_tests {
             applied: Vec::new(),
             props: Default::default(),
             runes: Vec::new(),
+            reservations: Vec::new(),
         });
         world.get_mut(hero).unwrap().inventory.push(item);
         (world, hero, item)

@@ -2,13 +2,17 @@
 //! "CanUseItem"), what command 812 and the interface's `CreatureCanUseItem` (0x00715180) ask, and what it is made of, which
 //! the tooltip's lines ask too (`ui/requirements.rs`).
 //!
-//! Inferred: a creature's equippable slots (+0xCB0, unread, which `HasEquippableSlotMatch` 0x0069F110 tests) take the item,
-//! and no stack is reserved in full (item +0x6EC; nothing here reserves an item yet).
+//! Its tail (0x006AEB7C..0x006AEC0C) asks two more things: that the item's `EquippableSlots` (0 for none, as `CItem::GetEquippableSlots`
+//! 0x00A66440 answers where the column is missing) share a bit with the creature's available slots (`HasEquippableSlotMatch`
+//! 0x0069F110; +0xCB0, which `CCCreature::LoadEquipmentLayout` 0x006A3EB0 reads from `equipmentlayout` at the end of the creature's
+//! load, 0x006AC064), and that the item's stack is not used in full by others: fewer creatures holding a place for it (+0x6EC) than its
+//! stack, or this one among them. The places are made at an item ability's pending step and let go at its end (below).
 
 use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
 use crate::combat::TOTAL;
 use crate::vm::events::{EventData, run_event};
 use crate::vm::functions::Functions;
+use crate::vm::value::OBJECT_INVALID;
 use crate::world::ObjectType;
 use crate::world::game::Data;
 
@@ -20,6 +24,8 @@ const EVENT_RESTRICTION: i32 = 70;
 const CAN_USE_ITEM: &str = "can_use_item";
 /// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`, `globals` row 18 (`CCItem::IgnoresRequirements` 0x00755E50; 10000 in the shipped table).
 pub const IGNORE_REQUIREMENTS: i32 = 10_000;
+/// `equipmentlayout`, GDA table 161 (`CCCreature::LoadEquipmentLayout` 0x006A3EB0).
+const EQUIPMENT_LAYOUT: i32 = 161;
 /// `INVALID_ITEM_ABILITY`, an item's ability when it has none.
 const NO_ITEM_ABILITY: i32 = 200_000;
 /// Combat Magic (0x427F).
@@ -67,6 +73,40 @@ pub fn item_requirement(
 /// below 1e-6 or at least the requirement.
 pub fn meets_requirement(total: f32, value: f32, in_pool: bool) -> bool {
     !in_pool || total < 1e-6 || value <= total
+}
+
+/// A creature's available equipment slots, a mask (+0xCB0): all of them (the constructor's -1, 0x006BA6EE) until
+/// `CCCreature::LoadEquipmentLayout` (0x006A3EB0, from the end of `CCCreature::Load` 0x006AC064) goes through the table's rows in
+/// order, the first row and every row whose `Tag` is the creature's own (as strings, case and all) giving `AvailableEquipmentSlots`:
+/// the last of them stands. No table leaves it as it was.
+pub fn available_slots(d: &dyn Data, tag: &str) -> i32 {
+    let mut slots = -1;
+    for index in 0..d.m2da_rows(EQUIPMENT_LAYOUT, "").unwrap_or(0) {
+        let Some(row) = d.m2da_row_id(EQUIPMENT_LAYOUT, index, "") else {
+            continue;
+        };
+        if index == 0
+            || d.m2da_string(EQUIPMENT_LAYOUT, "Tag", row, "")
+                .is_some_and(|t| t == tag)
+        {
+            slots = d
+                .m2da_int(EQUIPMENT_LAYOUT, "AvailableEquipmentSlots", row, "")
+                .unwrap_or(slots);
+        }
+    }
+    slots
+}
+
+/// The tail's slot test (0x006AEB82..0x006AEB97): an item with no equippable slot is not asked; else one of them must be among the
+/// creature's available ones (`HasEquippableSlotMatch`, 0x0069F110).
+pub fn slot_fits(item_slots: i32, available: i32) -> bool {
+    item_slots == 0 || item_slots & available != 0
+}
+
+/// The tail's stack test (0x006AEBDD..0x006AEC0A): a stack with fewer places held than items is free to any; a full one only to the
+/// creatures holding a place (`CCItem::HasReservation`).
+pub fn stack_free_to(stack: i32, reservations: &[u32], creature: u32) -> bool {
+    (reservations.len() as i64) < i64::from(stack) || reservations.contains(&creature)
 }
 
 /// An item's restriction asked of a creature (0x006AEA10..0x006AEB4C, as `MeetsItemPropertyCondition` 0x006ACF60): the creature's
@@ -155,7 +195,44 @@ impl Functions<'_> {
                 return false;
             }
         }
-        true
+        // The tail: a slot the creature can equip it in, then a stack not used in full by others (0x006AEB7C).
+        let tag = self.world.get(creature).map_or("", |o| o.tag.as_str());
+        let item_slots = self.base_column(item, "EquippableSlots").unwrap_or(0);
+        slot_fits(item_slots, available_slots(d, tag))
+            && self
+                .item(item)
+                .is_some_and(|i| stack_free_to(i.stack, &i.reservations, creature))
+    }
+}
+
+/// A creature's place held for an item's use, at the pending step of an item ability (`CSSubActionHandler::UseAbilityPending`
+/// 0x007A8600, 0x007A8715..0x007A8790): the item must be the creature's own, or the party's where the creature is active in the
+/// party; and the stack not used in full by others, or the creature already among them; then the place is made if it is not
+/// there (`CCItem::AddReservationIfAbsent` 0x007A83C0). False fails the use (-1).
+pub(crate) fn reserve_for_use(world: &mut crate::world::World, creature: u32, item: u32) -> bool {
+    let Some(i) = world.get(item).and_then(|o| o.item.as_ref()) else {
+        return true;
+    };
+    let owned = i.owner == creature || (i.owner == world.party() && crate::party::in_party(world, creature));
+    if !owned || !stack_free_to(i.stack, &i.reservations, creature) {
+        return false;
+    }
+    if let Some(i) = world.get_mut(item).and_then(|o| o.item.as_mut())
+        && !i.reservations.contains(&creature)
+    {
+        i.reservations.push(creature);
+    }
+    true
+}
+
+/// A creature's place let go (`Core::VectorRemoveValue` on +0x6EC, which the exe's `CCItem::AddReservation` 0x006AEC10 is, named for
+/// the opposite): at the end of an item ability's use (`Commands::UseAbilityEnd` 0x00746BA0, 0x00746CDE), and where its impact
+/// is raised (`CCCreature::RaiseAbilityImpact` 0x006AF600; the direct use's, 0x007A77F1).
+pub(crate) fn release_for_use(world: &mut crate::world::World, creature: u32, item: u32) {
+    if item != OBJECT_INVALID
+        && let Some(i) = world.get_mut(item).and_then(|o| o.item.as_mut())
+    {
+        i.reservations.retain(|c| *c != creature);
     }
 }
 
@@ -230,5 +307,76 @@ mod tests {
         assert!(!has_item_ability(200_000));
         assert!(!has_item_ability(-1));
         assert!(has_item_ability(11_106));
+    }
+
+    /// `equipmentlayout`: the default row, a row for a tagged creature (a hound's slots, no armour).
+    struct Layouts(bool);
+
+    impl Data for Layouts {
+        fn m2da_int(&self, _: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (column == "AvailableEquipmentSlots").then_some([0x3FF7, 0xC_2000][row as usize])
+        }
+
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+
+        fn m2da_string(&self, _: i32, _: &str, row: i32, _: &str) -> Option<String> {
+            Some(["DEFAULT", "gen00fl_dog"][row as usize].into())
+        }
+
+        fn m2da_rows(&self, _: i32, _: &str) -> Option<i32> {
+            self.0.then_some(2)
+        }
+
+        fn m2da_row_id(&self, _: i32, index: i32, _: &str) -> Option<i32> {
+            Some(index)
+        }
+    }
+
+    /// An item that fits none of the slots a creature can equip in is refused it (0x006AEB82), whoever it is; one with no
+    /// slot at all is not asked.
+    #[test]
+    fn an_item_with_no_slot_the_creature_can_equip_in_is_refused() {
+        let armour = 1 << 4;
+        let (people, hound) = (
+            available_slots(&Layouts(true), "gen00fl_alistair"),
+            available_slots(&Layouts(true), "gen00fl_dog"),
+        );
+        assert!(slot_fits(armour, people));
+        assert!(!slot_fits(armour, hound));
+        assert!(slot_fits(0, hound));
+        // No table: every slot, as the constructor leaves it.
+        assert!(slot_fits(armour, available_slots(&Layouts(false), "gen00fl_dog")));
+    }
+
+    /// A stack is not used by more creatures than it has items: a full one is free only to those holding a place
+    /// (`UseAbilityPending` 0x007A8600, `CanUseItem` 0x006AE8B0), and a use's end lets the place go.
+    #[test]
+    fn a_stack_used_in_full_is_free_only_to_those_holding_a_place() {
+        use crate::world::World;
+        let mut world = World::default();
+        let (hero, other) = (
+            world.hero(),
+            world.add(ObjectType::Creature, "other", "", OBJECT_INVALID, [0.0; 3]),
+        );
+        world
+            .get_mut(other)
+            .unwrap()
+            .state
+            .insert("follower_state", crate::party::ACTIVE);
+        let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, [0.0; 3]);
+        let mut data = crate::items::ItemData::of(&Default::default());
+        data.owner = world.party();
+        world.get_mut(item).unwrap().item = Some(data);
+        let free_to = |world: &World, c: u32| {
+            let i = world.get(item).unwrap().item.as_ref().unwrap();
+            stack_free_to(i.stack, &i.reservations, c)
+        };
+        assert!(reserve_for_use(&mut world, hero, item));
+        assert!(free_to(&world, hero) && !free_to(&world, other));
+        assert!(!reserve_for_use(&mut world, other, item));
+        release_for_use(&mut world, hero, item);
+        assert!(reserve_for_use(&mut world, other, item));
     }
 }

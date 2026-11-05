@@ -216,6 +216,10 @@ pub struct ItemData {
     /// Its rune slots (the exe's +0x4BC, `RuneSlots` to the interface): each the id of the rune attached there, or
     /// OBJECT_INVALID for an empty one (the exe's -1); sized by the material's setter (runes.rs).
     pub runes: Vec<u32>,
+    /// The creatures a use of the item (an item ability) holds a place for (+0x6EC): made at a use's pending step
+    /// (`CCItem::AddReservationIfAbsent` 0x007A83C0) and let go at its end (0x006AEC10 and the end handler 0x00746BA0), so that a
+    /// stack is not used by more creatures than it has items; not saved.
+    pub reservations: Vec<u32>,
 }
 
 /// Where a stored item was: the party's or the follower's id, and for a follower's equipment its slot and weapon set.
@@ -286,6 +290,7 @@ impl ItemData {
                 ..ItemProps::default()
             },
             runes: Vec::new(),
+            reservations: Vec::new(),
         }
     }
 }
