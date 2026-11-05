@@ -33,15 +33,24 @@ pub(crate) fn has_loot(world: &World, o: &crate::world::Object) -> bool {
             .any(|&i| world.get(i).and_then(|i| i.item.as_ref()).is_some_and(|i| i.droppable))
 }
 
+/// The name slot 0x130 (0x0074CFC0) copies to the bag: the creature's, the scripts' (SetName) else its template's.
+fn bag_name(f: &Functions<'_>, creature: u32) -> Option<String> {
+    let c = f.world.get(creature)?;
+    c.strings
+        .get("name")
+        .cloned()
+        .or_else(|| f.data.and_then(|d| d.creature_name(&c.resref)))
+}
+
 /// SpawnBodyBag, as `CCCreature::ForScript_SpawnBodyBag` (`0x006A91E0`, read here): first, whatever follows, a
 /// DecayBehaviour 3 creature (Rage Demon, Shade, Ash Wraith) has `SetDecayDelay(1000)` (0x0069F360), bag or none, so one
 /// with nothing to loot fades a second on; then, unless forced, only for a creature dead and not (without loot and with
-/// no bag yet) nor pooled (+0xB60, `decay::pooled`: the area pools are not modelled, so zero). Made ammunition is no loot (#320, `default_ammo`). The bag is the placeable `gen_ip_bodybag` at the
-/// creature's place and facing, active, made once and moved there again after; the creature keeps its body bag and the
-/// bag its creature (+0x664 on the placeable: kept as "body_bag_of"). Nothing moves into it here (the bag's slot 0x130
-/// only copies the creature's name, lib-agent-2's reading): the creature's droppable items, backpack then worn, and its
-/// money go into the bag when it is opened or the corpse decays (0x006B9620; decay.rs). Nothing for a
-/// creature in no area. The bag is the script world's: drawing it is the host's.
+/// no bag yet) nor pooled (+0xB60, `decay::pooled`). Made ammunition is no loot (#320, `default_ammo`). The bag is the
+/// placeable `gen_ip_bodybag` at the creature's place and facing, active, made once and moved there again after; the
+/// creature keeps its body bag and the bag its creature (+0x664 on the placeable: kept as "body_bag_of"). Nothing moves
+/// into it here (the bag's slot 0x130 only copies the creature's name, lib-agent-2's reading; `bag_name`): the
+/// creature's droppable items, backpack then worn, and its money go into the bag when it is opened or the corpse decays
+/// (0x006B9620; decay.rs). Nothing for a creature in no area. The bag is the script world's: drawing it is the host's.
 pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) {
     if f.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
@@ -49,6 +58,7 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
     if super::decay::behaviour(f, creature) == 3 {
         super::decay::set_decay_delay(f.world, creature, 1000.0);
     }
+    let name = bag_name(f, creature);
     let world = &mut *f.world;
     let Some(o) = world.get(creature) else { return };
     if world.get(o.area).is_none() {
@@ -74,6 +84,11 @@ pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) 
         b.script = BODY_BAG_SCRIPT.to_owned();
         b.state.insert("interactive", 1);
         b.state.insert("body_bag_of", creature as i32);
+        // Slot 0x130 (0x0074CFC0) copies the creature's name to the bag, so the loot panel is titled with it and keeps
+        // it after the corpse has decayed.
+        if let Some(name) = name {
+            b.strings.insert("name", name);
+        }
     }
     if let Some(o) = world.get_mut(creature) {
         o.state.insert("body_bag", bag as i32);

@@ -951,6 +951,25 @@ fn body_bag_spawned_for_the_dead_with_loot() {
     assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(OBJECT_INVALID)]);
 }
 
+/// The loot panel of a corpse is titled with the dead creature's name, which the bag holds itself (so it outlives the corpse):
+/// SpawnBodyBag's slot 0x130 (0x0074CFC0) copies the creature's name to the bag.
+#[test]
+fn the_body_bag_carries_the_dead_creatures_name() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().strings.insert("name", "Bandit Leader".into());
+    item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    call(&mut w, c, 672, &[O(c), I(0)]);
+    let [O(bag)] = call(&mut w, c, 827, &[O(c)])[..] else {
+        panic!()
+    };
+    assert_eq!(
+        w.get(bag).unwrap().strings.get("name").map(String::as_str),
+        Some("Bandit Leader")
+    );
+}
+
 #[test]
 fn the_threat_tables_cap_and_floor() {
     // UpdateThreatTable as threatsystem.md reads the exe (0x00741D80).

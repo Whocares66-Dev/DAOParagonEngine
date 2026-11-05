@@ -20,6 +20,11 @@ pub trait Data {
     fn projectile_length(&self, _projectile: i32) -> Option<f32> {
         None
     }
+    /// A creature template's name as the game shows it (its .utc LocName's text); none where the host has no templates or
+    /// the template has no name.
+    fn creature_name(&self, _resref: &str) -> Option<String> {
+        None
+    }
     /// A plot by its GUID or its resref (core's plot::PlotOf over its plt_<resref>.plo); none
     /// where the host has no plots or no such plot.
     fn plot(&self, _plot: &str) -> Option<std::sync::Arc<crate::world::plots::PlotData>> {

@@ -304,6 +304,13 @@ impl paragon_core::Data for InstallData<'_> {
         self.cell(table, column, row, file)?.text().map(str::to_owned)
     }
 
+    // Names are the interface's text: a build without it has none (the trait's default).
+    #[cfg(feature = "gui")]
+    fn creature_name(&self, resref: &str) -> Option<String> {
+        let file = daolib_sys::Creature::parse(&self.install.read(&format!("{resref}.utc")).ok()?).ok()?;
+        self.talks?.text_of(|strings| file.name_text(strings))
+    }
+
     fn string(&self, id: i32) -> Option<String> {
         self.talks?.string(u32::try_from(id).ok()?)
     }
