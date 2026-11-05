@@ -1,0 +1,554 @@
+//! The views the interface's data tree holds (issue #19; moved from the app's tree.rs, #392): a creature of the party, an item,
+//! a quest, a save, a store, as the movies read them. Plain data, and the text each answers for a path below it.
+
+use std::collections::HashMap;
+
+use crate::{Abilities, ChainEntry, EffectData, TacticsData};
+
+/// A creature of the party, as the interface sees it.
+#[derive(Clone, Debug, Default)]
+pub struct Member {
+    pub id: u32,
+    pub name: String,
+    pub tag: String,
+    /// The `Portrait` token: the name of its picture, once there is one.
+    pub portrait: Option<String>,
+    /// `PortraitProperties.PortraitTint`: the backdrop the ring shows behind the picture, its portraits row's, which the
+    /// record takes from the table when its renderer is made (0x007F3740); the hero's is 1, its row not read.
+    pub portrait_tint: i32,
+    /// Property (the attribute's number) to (current, total); the depletable ones have a current, the others read -1.
+    pub attributes: HashMap<i32, (f32, f32)>,
+    /// Property to (base, modifier): what `Attributes.N.Base` and `.Modifier` read.
+    pub bases: HashMap<i32, (f32, f32)>,
+    /// Whether the quickbar's lock keeps it from items with an ability ([`crate::quickbar_locked_out`]).
+    pub quickbar_locked_out: bool,
+    pub class_has_mana: bool,
+    /// `Stats.ClassName`: the class's name in the talk table.
+    pub class_name: String,
+    /// The race (`Stats.Race`) and the hero's background, the ranks of the record's icons.
+    pub race: i32,
+    /// Its gender, as `GetGender` answers it (`CCCreature::GetGender` 0x006A3650: the appearance record's byte +0x50; 2 female).
+    pub gender: i32,
+    /// Whether the creature is in combat (`InCombat`), and its auto level-up switch (`Stats.AutoLevelUp`).
+    pub in_combat: bool,
+    /// `AbilityUpkeepCost` (creature+0x754): minus the reserve of the sustained abilities, which the bar draws.
+    pub ability_upkeep_cost: f32,
+    /// `SetCanChangeEquipment(FALSE)` (creature +0x5F4, the attribute `CanChangeEquipment` that `CCCreature::InitMembers` 0x006B4DB4 files
+    /// under the creature's token, which the save writer stores as SavegameCreatureCanChangeEquipment): the paperdoll and the
+    /// inventory lock their slots.
+    pub equipment_locked: bool,
+    pub auto_level: bool,
+    /// Whether it can level up from its sheet (`CanLevelUpFromCharacterSheet`).
+    pub can_level_up: bool,
+    /// The creature's stored level-up flag (+0xB84, `UpdateCanLevelUp` 0x006ACA10), the party bar's `PortraitLevelUp` mark.
+    pub portrait_level_up: bool,
+    /// The slot to item map of what it wears in its active weapon set, and which set that is.
+    pub equipment: HashMap<i32, ItemView>,
+    pub weapon_set: i32,
+    /// The abilities it has (`HasAbility`), in the script world's order (its per-type lists: `Abilities::of_type`).
+    pub abilities: Abilities,
+    /// Its quick bar's lock (LockQuickslotBar).
+    pub quickbar_locked: bool,
+    /// What the party bar says of the command under way and of the one waiting: its text and its icon (`CurrentAction`,
+    /// `CurrentActionIcon`, `PendingAction`, `PendingActionIcon`), blank for none.
+    pub action: (String, String),
+    pub pending: (String, String),
+    /// Its tactics (`Tactics`, the tactics screen's), as the script world keeps them; none outside the party's pool.
+    pub tactics: Option<TacticsData>,
+    /// Its effect bar's icons (`EffectList`), one per ability that has a lasting effect on it.
+    pub effects: Vec<EffectIcon>,
+}
+
+/// One of a creature's effect icons (`EffectDisplayEntry`, filled by `SyncFromEffect` 0x006A4360): `AbilityID` and
+/// `IsConsideredHostile`, which the effect bar reads (the movie's own `GetValue`s). Its remaining-time fields (the entry's
+/// fraction and milliseconds left) are not given: no path read for them in the movies' scripts here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EffectIcon {
+    pub ability: i32,
+    pub hostile: bool,
+}
+
+/// What `CCCreature::RefreshEffectList` (0x006B9470) lists for a creature: the effects `EffectsHolder::GetAbilityEffects`
+/// (0x00A64FA0) collects, one icon per ability, in the holder's order. A matcher rejects an effect when its test equals
+/// the matcher's flag (`CGameEffect::MatchesAll` 0x00A64770): an ability of 0, a duration type of INSTANT (1), a type of 4
+/// (visual), 6 or 10; and `EffectsHolder::CollectEffects` (0x00A64D80) adds a duration type of 5 (innate) or 6 (death) and
+/// an invalid effect. An icon's hostility is the effects table's `BConsiderHostile` at the effect's type
+/// (`CGameEffect::ConsidersHostile` 0x00A653B0, table 0x88).
+pub fn effect_icons(effects: &[EffectData], hostile_type: impl Fn(i32) -> bool) -> Vec<EffectIcon> {
+    let mut icons: Vec<EffectIcon> = Vec::new();
+    for e in effects {
+        let shown = e.ability != 0
+            && !matches!(e.duration_type, 1 | 5 | 6)
+            && !matches!(e.kind, 4 | 6 | 10)
+            && !e.invalid
+            && icons.iter().all(|i| i.ability != e.ability);
+        if shown {
+            icons.push(EffectIcon {
+                ability: e.ability,
+                hostile: hostile_type(e.kind),
+            });
+        }
+    }
+    icons
+}
+
+/// One quickbar slot: an ability, with what its tooltip and icon read.
+#[derive(Clone, Debug, Default)]
+pub struct Slot {
+    pub ability: i32,
+    pub name: String,
+    /// Its icon, a texture's name (abi_base's Icon).
+    pub icon: String,
+    /// The row's columns the interface reads, by their names in abi_base.
+    pub columns: HashMap<&'static str, f32>,
+    /// What is left of its cooldown, 0 ready and (0,1] cooling (`CooldownPercentage`).
+    pub cooling: f32,
+    /// The engine's "cannot use now" (the disabled overlay) and its reason, a string reference (0 for none): the one rule
+    /// the commands' checks run too (`crate::quickslot_usable`; DAOLib dev/ABILITIES.md, "Why an ability is
+    /// greyed").
+    pub unusable: bool,
+    pub error: i32,
+    /// The ability instance's Status (`SetAbilityGuiAttribute` 0x00719A40): 1 for a sustained ability switched on, which
+    /// the slot's ActiveHighlight shows.
+    pub status: i32,
+    /// The item an item slot is used from (`SourceItem`, the AbilityInstance's +0xB8; -1 where none) and its template
+    /// (`RefTemplate`, item +0x1CC), as 0x0062D760 fills them (DAOLib dev/GUI.md gui4a).
+    pub source: Option<ItemView>,
+    pub ref_template: String,
+}
+
+/// The conversation shown, as the movie reads it (`Conversation.*`): the NPC line, the replies with their icons, whether the
+/// replies are offered yet.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConversationView {
+    pub line: String,
+    /// Each reply's text (empty for a lone "continue") and icon (0 none).
+    pub responses: Vec<(String, i32)>,
+    pub ready: bool,
+    pub has_voice: bool,
+    /// The line's voice has played out (`Conversation.OnNPCLineFinished` is the movie's to be told).
+    pub voice_over: bool,
+    /// A slideshow's: the line's picture (`Conversation.Picture`, a texture's name), empty for none; and whether the
+    /// conversation is one, its scene the Slideshow (0x30) in place of the Conversation.
+    pub picture: String,
+    pub slideshow: bool,
+}
+
+/// An item as the inventory movie reads it (`<token>.ID`, `.Name`, `.Icon`, ...).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemView {
+    pub id: u32,
+    pub tag: String,
+    pub name: String,
+    pub description: String,
+    pub icon: String,
+    pub base_item: i32,
+    pub stack: i32,
+    pub cost: i32,
+    pub unique: bool,
+    pub damaged: bool,
+    pub plot: bool,
+    /// bitm_base's EquippableSlots, a mask of the equipment slots (`Item.EquippableSlots`).
+    pub slots: i32,
+    /// The item's MaterialType (a row of materialtypes).
+    pub material: i32,
+    /// Its ability (`AbilityID`), -1 for none.
+    pub ability: i32,
+    /// Its row's StorePanel, which the inventory's category tabs filter by.
+    pub panel: i32,
+    /// Its template's InvSubgroup (item +0x5BC), which the lists' sort by type orders by (item_order.rs).
+    pub sub_group: i32,
+    pub irremovable: bool,
+    /// Its trade state (item +0x5C0: 1 just bought from a store, 2 just sold to one), the store screen's prices read it.
+    pub store_flag: i32,
+    /// Item +0x620.
+    pub newly_acquired: bool,
+    /// A store holds it in infinite supply.
+    pub infinite: bool,
+    /// bitm_base's RuneSlots of its base item (item +0x4D8, `RuneSlotMask`): the equipment slots a rune fits.
+    pub rune_mask: i32,
+    /// Its rune slots (item +0x4BC, `RuneSlots`), each the rune in it or none.
+    pub runes: Vec<Option<ItemView>>,
+    /// Its item properties (item +0x680, rows of itemprps).
+    pub properties: Vec<i32>,
+    /// Their powers (item +0x69C), one for each of `properties`.
+    pub powers: Vec<i32>,
+    /// The properties among them that are restrictions (itemprps `IPType` 3), worked out when the view is made.
+    pub restrictions: Vec<i32>,
+    /// Item +0x640, `Indestructible`.
+    pub indestructible: bool,
+    /// Item +0x5D0, `DefaultAmmo`: the engine's made ammunition.
+    pub default_ammo: bool,
+}
+
+/// An ability listed for the level-up screen: its place in the list and what the screen reads of its abi_base row.
+#[derive(Clone, Debug, Default)]
+pub struct ChainView {
+    pub entry: ChainEntry,
+    pub name: String,
+    /// The row's numbers by the names the movie reads them under (`AbilityTemplate.<name>`).
+    pub columns: HashMap<&'static str, f32>,
+}
+
+impl ChainView {
+    /// A path below the member: `AbilityTemplate.*`, `DisplayState`.
+    pub fn field(&self, rest: &[&str]) -> Option<String> {
+        let column = |name: &str| self.columns.get(name).copied().map(number);
+        match rest {
+            ["AbilityTemplate", "Name"] => Some(self.name.clone()),
+            ["AbilityTemplate", "Rank"] => Some((self.entry.row + 1).to_string()),
+            ["AbilityTemplate", "RequiresCombatTraining"] => Some("0".into()),
+            ["AbilityTemplate", c] => column(c).or_else(|| Some("0".into())),
+            ["DisplayState"] => Some(self.entry.state.to_string()),
+            ["IsError"] | ["IsWarning"] | ["PendingActivation"] | ["Error"] | ["Warning"] | ["Status"] => {
+                Some("0".into())
+            }
+            ["CooldownPercentage"] => Some("0".into()),
+            _ => None,
+        }
+    }
+}
+
+/// The container the loot panel shows (`Container.*`, `GUIInventory.ContainerView`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContainerView {
+    pub id: u32,
+    pub tag: String,
+    pub name: String,
+    pub items: Vec<ItemView>,
+    /// Whether the panel takes items put into it (`CanAddItemsToContainer`: not a body's or a chest OpenInventory shut to it).
+    pub can_add: bool,
+}
+
+/// What the movies read of the paperdoll (`Paperdoll.CameraMode`, `Paperdoll.PaperCreature.*`).
+/// The store the store screen shows (`Store`, the token OpenStoreMessage binds): its name, its mark-up and mark-down (in
+/// percent, which the movie prices the items by) and what it holds, as the screen's category filter lists it.
+#[derive(Clone, Debug, Default)]
+pub struct StoreView {
+    pub id: u32,
+    pub name: String,
+    pub markup: i32,
+    pub markdown: i32,
+    pub items: Vec<ItemView>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PaperdollView {
+    pub camera_mode: i32,
+    /// The picture of the figure's head, once there is one.
+    pub portrait: Option<String>,
+    /// The backdrop's tint (`PortraitProperties.PortraitTint`).
+    pub tint: i32,
+}
+
+/// A world map pin (`WorldMap.PrimaryMap.Locations.<n>.*`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PinView {
+    pub name: String,
+    pub tooltip: String,
+    pub tag: String,
+    pub area: String,
+    pub kind: i32,
+    /// 1 not active, 2 active, 3 greyed out, 4 unlockable, 5 completed, 6 destroyed.
+    pub state: i32,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// A quest as the journal lists it (`Journal.PlotList.<n>.*`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuestView {
+    pub resref: String,
+    pub parent: String,
+    pub group: String,
+    pub name: String,
+    pub description: String,
+    pub completed: bool,
+    pub updated: bool,
+    pub area: String,
+}
+
+/// A quest group (`Journal.PlotGroups.<n>.*`), a plot of the group type.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GroupView {
+    pub resref: String,
+    pub name: String,
+    pub priority: i32,
+}
+
+/// A codex entry (`...CodexList.<n>.*`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodexView {
+    pub resref: String,
+    pub name: String,
+    pub locked: bool,
+    pub updated: bool,
+    pub index: i32,
+    pub descriptions: Vec<String>,
+}
+
+/// A codex group (`Journal.CodexGroups.<n>.*`), a row of plottypes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodexGroupView {
+    pub group: i32,
+    pub name: String,
+    pub entries: Vec<CodexView>,
+}
+
+/// What the journal screen reads (`Journal.*`), made while it is up.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct JournalView {
+    pub plots: Vec<QuestView>,
+    pub completed: Vec<QuestView>,
+    pub groups: Vec<GroupView>,
+    pub codex: Vec<CodexGroupView>,
+    /// The quest `SetActiveQuest` marked.
+    pub active: String,
+}
+
+impl QuestView {
+    pub fn field(&self, rest: &[&str]) -> Option<String> {
+        let flag = |b: bool| Some(u8::from(b).to_string());
+        match rest {
+            ["ResRef"] => Some(self.resref.clone()),
+            ["ParentPlot"] => Some(self.parent.clone()),
+            ["PlotGroup"] => Some(self.group.clone()),
+            ["Name"] | ["Title"] => Some(self.name.clone()),
+            ["Description"] => Some(self.description.clone()),
+            ["Completed"] => flag(self.completed),
+            ["Updated"] => flag(self.updated),
+            ["AreaTag"] => Some(self.area.clone()),
+            ["OfferId"] => Some(String::new()),
+            _ => None,
+        }
+    }
+}
+
+/// One save of the list the save and load screens show (`SaveLoad.SaveFileList.<n>.*`).
+#[derive(Clone, Debug, Default)]
+pub struct SaveEntry {
+    pub name: String,
+    /// The slot and kind the movie hands back (gui_saves.rs: -1 for "New Save").
+    pub slot: i32,
+    pub kind: i32,
+    pub area: String,
+    pub time_played: String,
+    pub last_played: String,
+    pub story: String,
+    pub class_id: i32,
+    pub level: i32,
+    /// The picture's file (a DDS), or none.
+    pub screenshot: String,
+    /// What opens it (`savegame::open`'s name).
+    pub load: String,
+    pub hero: String,
+    pub own: bool,
+    pub at: u64,
+}
+
+/// One character of the hero list (`SaveLoad.HeroList.<n>.*`).
+#[derive(Clone, Debug, Default)]
+pub struct HeroEntry {
+    pub name: String,
+    pub race: String,
+    pub gender: String,
+    pub background: String,
+    pub class: String,
+    pub class_id: i32,
+    pub level: i32,
+    pub time_played: String,
+    pub last_played: String,
+    pub location: String,
+    pub screenshot: String,
+}
+
+/// What `SaveLoadProxy` holds for the screens.
+#[derive(Clone, Debug, Default)]
+pub struct SaveView {
+    /// `SaveLoad.Mode`: 1 save, 2 load, 0 none.
+    pub mode: i32,
+    pub hero: String,
+    pub heroes: Vec<HeroEntry>,
+    pub files: Vec<SaveEntry>,
+    /// `SaveLoad.OpenSlot`: the next free slot, 0 where there is none.
+    pub open_slot: i32,
+}
+
+impl SaveEntry {
+    pub fn field(&self, rest: &[&str]) -> Option<String> {
+        Some(match rest {
+            ["Name"] => self.name.clone(),
+            ["Slot"] => self.slot.to_string(),
+            ["SaveType"] => self.kind.to_string(),
+            ["Area"] => self.area.clone(),
+            ["TimePlayed"] => self.time_played.clone(),
+            ["LastPlayed"] => self.last_played.clone(),
+            ["Story"] => self.story.clone(),
+            ["ClassID"] => self.class_id.to_string(),
+            ["Level"] => self.level.to_string(),
+            ["Screenshot"] => self.screenshot.clone(),
+            _ => return None,
+        })
+    }
+}
+
+impl HeroEntry {
+    pub fn field(&self, rest: &[&str]) -> Option<String> {
+        Some(match rest {
+            ["Name"] => self.name.clone(),
+            ["Race"] => self.race.clone(),
+            ["Gender"] => self.gender.clone(),
+            ["Background"] => self.background.clone(),
+            ["Class"] => self.class.clone(),
+            ["ClassID"] => self.class_id.to_string(),
+            ["Level"] => self.level.to_string(),
+            ["TimePlayed"] => self.time_played.clone(),
+            ["LastPlayed"] => self.last_played.clone(),
+            ["LastLocation"] => self.location.clone(),
+            ["Screenshot"] => self.screenshot.clone(),
+            _ => return None,
+        })
+    }
+}
+
+/// What `DragonAgeGUISystem::OnGameModeChanged` (0x0060BC60) does with the HUD's seven scenes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hud {
+    /// All seven up (`ShowHud`, slot 0x6C): explore and combat.
+    #[default]
+    Up,
+    /// NavBar, ArmyControl, Minimap, Portraits and Quickbar shown, FloatyLayer and Notifications hidden: the GUI mode over a
+    /// full-screen panel or a box, creation over a panel, a save's load.
+    Panel,
+    /// All seven down (`HideHud` 0x00606D50 or `CloseHud` 0x00606CF0).
+    Down,
+}
+
+/// A call the engine makes into a movie: `object.method` on the movie named, with its arguments.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Invoke {
+    pub movie: String,
+    pub object: String,
+    pub method: String,
+    /// A string argument: InvokeCallbackMessage always passes one (0x0060EDC1); the engine's own calls none.
+    pub argument: Option<String>,
+}
+
+impl Invoke {
+    pub fn new(movie: &str, object: &str, method: &str) -> Self {
+        Self {
+            movie: movie.into(),
+            object: object.into(),
+            method: method.into(),
+            argument: None,
+        }
+    }
+}
+
+/// `GUIBookback` (scene 0x3B; both false from the constructor 0x007178B0).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BookBack {
+    /// `ShowContents` (+0xC0): 0 on a fresh show (0x007169D0), on the close (0x00717090) and when the book is hidden
+    /// (`SetShowBookBack` 0x0060B1A0), 1 only on `ShowBookContents` (0x00716A40), which the book's own frame 2 sends. The pages
+    /// wait on it (`BookContents.SetupShowContents`).
+    pub show_contents: bool,
+    /// `ShowBlack` (+0xD0): 1 while the world map is the loading screen (0x006C60D5), 0 on the world map's close (0x0072EF61).
+    pub show_black: bool,
+}
+pub fn number(n: f32) -> String {
+    if n.fract() == 0.0 {
+        format!("{}", n as i64)
+    } else {
+        format!("{n}")
+    }
+}
+
+impl ItemView {
+    /// A path below the item's token.
+    pub fn field(&self, rest: &[&str]) -> Option<String> {
+        let flag = |b: bool| Some(u8::from(b).to_string());
+        match rest {
+            ["ID"] => Some(self.id.to_string()),
+            ["Tag"] => Some(self.tag.clone()),
+            ["Name"] => Some(self.name.clone()),
+            ["Description"] => Some(self.description.clone()),
+            ["Icon"] => Some(self.icon.clone()),
+            ["BaseItemID"] => Some(self.base_item.to_string()),
+            ["StackSize"] => Some(self.stack.to_string()),
+            ["Cost"] => Some(self.cost.to_string()),
+            ["Unique"] => flag(self.unique),
+            ["Damaged"] => flag(self.damaged),
+            ["ObjectID"] => Some(self.id.to_string()),
+            ["MaterialType"] => Some(self.material.to_string()),
+            ["EquippableSlots"] => Some(self.slots.to_string()),
+            // ITEM_ABILITY_INVALID (ItemUtils.as) where the item has none.
+            ["AbilityID"] => Some(if self.ability > 0 { self.ability } else { 200_000 }.to_string()),
+            ["Irremovable"] => flag(self.irremovable),
+            ["StoreFlag"] => Some(self.store_flag.to_string()),
+            ["InfiniteStock"] => flag(self.infinite),
+            ["RuneSlotMask"] => Some(self.rune_mask.to_string()),
+            ["RecipeID"] => Some("0".into()),
+            ["NewlyAcquired"] => flag(self.newly_acquired),
+            ["Indestructible"] => flag(self.indestructible),
+            ["DefaultAmmo"] => flag(self.default_ammo),
+            // The two lists as the movies read them (ItemUtils.as: `GetNumMembers` of the list, then each member by its
+            // index): the count, then a property's itemprps row or its power.
+            ["Properties"] => Some(self.properties.len().to_string()),
+            ["Properties", k] => self.properties.get(k.parse::<usize>().ok()?).map(i32::to_string),
+            ["PropertyPowers"] => Some(self.powers.len().to_string()),
+            ["PropertyPowers", k] => self.powers.get(k.parse::<usize>().ok()?).map(i32::to_string),
+            ["RuneSlots"] => Some(self.runes.len().to_string()),
+            // A slot: the rune's id, nothing for an empty one (the movie reads it as null).
+            ["RuneSlots", k] => self
+                .runes
+                .get(k.parse::<usize>().ok()?)?
+                .as_ref()
+                .map(|r| r.id.to_string()),
+            ["RuneSlots", k, rest @ ..] => self.runes.get(k.parse::<usize>().ok()?)?.as_ref()?.field(rest),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_effect_bar_lists_one_icon_per_lasting_ability_effect() {
+        let effect = |ability, duration_type, kind| EffectData {
+            ability,
+            duration_type,
+            kind,
+            ..Default::default()
+        };
+        let mut invalid = effect(7, 2, 1012);
+        invalid.invalid = true;
+        let list = [
+            effect(200253, 4, 1012),
+            // Twice the same ability: one icon.
+            effect(200253, 4, 1013),
+            effect(0, 2, 1012),
+            effect(8, 1, 1012),
+            effect(9, 2, 4),
+            effect(10, 5, 1012),
+            effect(11, 6, 7),
+            invalid,
+            effect(12, 2, 1058),
+        ];
+        let icons = effect_icons(&list, |kind| kind == 1058);
+        assert_eq!(
+            icons,
+            vec![
+                EffectIcon {
+                    ability: 200253,
+                    hostile: false
+                },
+                EffectIcon {
+                    ability: 12,
+                    hostile: true
+                }
+            ]
+        );
+    }
+}
