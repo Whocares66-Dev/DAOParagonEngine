@@ -747,15 +747,9 @@ mod tests {
     /// on stone, a sword on chain mail, the menu's click.
     #[test]
     fn the_sound_tables_give_the_events_the_engine_builds() {
-        let game = std::env::var("PARAGON_GAME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
-            });
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let text = |t: &str, row, column: &str| cell_text(&install, t, row, column);
         // Surface 5 is Stone (AUDIO.md 8.3).
         assert_eq!(
