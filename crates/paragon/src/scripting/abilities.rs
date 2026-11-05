@@ -152,6 +152,8 @@ pub struct Casting {
     target: u32,
     /// The ground target's place (the command's vector), the game's coordinates.
     point: Vec3,
+    /// An object target's place when last seen alive, for a projectile launched after the target is gone.
+    seen: Vec3,
     /// The item an item ability is used from (the command's object 1, or found by its string's tag), else OBJECT_INVALID.
     item: u32,
     row: paragon_script::AbilityRow,
@@ -557,6 +559,7 @@ impl Abilities<'_> {
             ability,
             target,
             point,
+            seen: point,
             item,
             row,
             reach,
@@ -829,6 +832,7 @@ impl Abilities<'_> {
             self.end(object, &state, paragon_script::TARGET_DESTROYED, body);
             return (None, None);
         };
+        state.seen = there;
         let here = body.at.translation;
         // A melee use walks to its place on the target's melee ring, as an attack does (-5 where the
         // ring has no room); any other to within its reach.
@@ -1338,7 +1342,7 @@ impl Abilities<'_> {
     fn impact(&mut self, object: u32, state: &Casting, body: &Caster<'_>) -> Option<Projectile> {
         let now = self.now;
         let (ability, target) = (state.ability, state.target);
-        let to = self.aim(state).unwrap_or(state.point);
+        let to = destination(&self.world.0, state.target, state.point, state.seen);
         if let Some(flight) = state.flight {
             let point = to.to_array();
             self.with(|f| {
@@ -1406,6 +1410,16 @@ impl Abilities<'_> {
         ));
         None
     }
+}
+
+/// Where a projectile flies to (`CProjectile::GetDestination` 0x007E7120): the target's place while its object exists,
+/// dead or not (the body stays and its model hook is read), else the point kept (`point` for a ground target, `seen` the
+/// target's last place for an object one). A killed target is not the origin, which is a ground target's unset point.
+fn destination(world: &World, target: u32, point: Vec3, seen: Vec3) -> Vec3 {
+    if target == paragon_script::OBJECT_INVALID {
+        return point;
+    }
+    world.get(target).map_or(seen, |o| Vec3::from_array(o.position))
 }
 
 /// Each creature's use-ability command carried out (S5: abilities), and each projectile flown.
@@ -1508,7 +1522,6 @@ pub(super) fn use_abilities(
             .world
             .0
             .get(p.target)
-            .filter(|_| !abilities.world.0.creature_dead(p.target))
             .map_or(p.to, |o| Vec3::from_array(o.position))
             + Vec3::Z * PROJECTILE_HEIGHT;
         let ground = abilities.ground;
@@ -1764,6 +1777,7 @@ mod cast_end_tests {
             ability: 90129,
             target,
             point: Vec3::ZERO,
+            seen: Vec3::ZERO,
             item: paragon_script::OBJECT_INVALID,
             row: paragon_script::AbilityRow::default(),
             reach: Some(1.0),
@@ -1982,5 +1996,27 @@ mod cast_end_tests {
             .collect();
         assert_eq!(completes.len(), 1);
         assert_eq!(completes[0].1[..2], [USE_ABILITY, SUCCESSFUL]);
+    }
+}
+
+#[cfg(test)]
+mod destination_tests {
+    use super::*;
+    use paragon_script::ObjectType;
+
+    /// A spell whose target dies, or is destroyed, before it is launched flies to where the target lies or stood, never
+    /// to the origin (`CProjectile::GetDestination` 0x007E7120: the object's place while it exists, else the stored point).
+    #[test]
+    fn a_projectile_whose_target_is_killed_does_not_fly_to_the_origin() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let target = w.add(ObjectType::Creature, "t", "", area, [40.0, 25.0, 0.0]);
+        let seen = Vec3::new(40.0, 25.0, 0.0);
+        // Killed: the body is still an object, so it is where it lies (the destination does not look at its health).
+        let lies = Vec3::new(41.0, 25.0, 0.0);
+        w.get_mut(target).unwrap().position = lies.to_array();
+        assert_eq!(destination(&w, target, Vec3::ZERO, seen), lies);
+        w.destroy(target);
+        assert_eq!(destination(&w, target, Vec3::ZERO, seen), seen);
     }
 }
