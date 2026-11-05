@@ -184,6 +184,52 @@ fn cleanup_finished<T: Asset + Decodable>(
     }
 }
 
+/// Whether the application is the foreground one: the one source of truth for it. Vanilla keeps it as the platform's
+/// +0x5D byte (set by WM_ACTIVATEAPP, `Eclipse::PlatformWin32::OnWindowMessage` 0x00414970 case 0x1C, read by
+/// `IsWindowActive` 0x004169A0); here the window's focus, which Bevy reports.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppActive(pub bool);
+
+impl Default for AppActive {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+/// Whether a sound is silent: its own mute, or the application not being the foreground one. Vanilla's whole game
+/// goes on when inactive (EclipseGame::Update 0x00412EB0 and PumpMessages 0x004147B0 read no active flag; the only
+/// handling of focus is the cursor's clip and release, vfunctions 11, 12 and 14 of the platform's vtable
+/// 0x00AE076C), and its sound stops because FMOD plays through DirectSound (CContentRenderer_FMOD::Init 0x005C54B0
+/// sets output type 6), whose buffers sound only for the focused window: the sounds keep their place meanwhile
+/// (INFERRED from DirectSound's focus rule, #169). So a sink is muted, not paused: it goes on and is heard again at
+/// the point it has reached.
+pub fn silenced(own_mute: bool, active: bool) -> bool {
+    own_mute || !active
+}
+
+/// Takes the window's focus into [`AppActive`].
+fn track_focus(mut events: MessageReader<bevy::window::WindowFocused>, mut active: ResMut<AppActive>) {
+    for e in events.read() {
+        if active.0 != e.focused {
+            active.0 = e.focused;
+        }
+    }
+}
+
+/// Mutes every sound while the application is inactive and gives each back its own mute when it is active again.
+fn apply_focus(active: Res<AppActive>, mut sinks: Query<(&mut AudioSink, &PlaybackSettings)>) {
+    for (mut sink, settings) in &mut sinks {
+        let want = silenced(settings.muted, active.0);
+        if sink.is_muted() != want {
+            if want {
+                sink.mute();
+            } else {
+                sink.unmute();
+            }
+        }
+    }
+}
+
 /// The plugin, and [`AddDeviceAudio`] to register a source type with it.
 pub struct AudioDevicePlugin;
 
@@ -191,6 +237,9 @@ impl Plugin for AudioDevicePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GlobalVolume>()
             .init_resource::<AudioOutput>()
+            .init_resource::<AppActive>()
+            .add_systems(PreUpdate, track_focus)
+            .add_systems(PostUpdate, apply_focus.after(PlaySet))
             .add_device_audio::<bevy::audio::AudioSource>()
             .add_systems(PostUpdate, reopen_output.before(PlaySet));
     }
@@ -216,6 +265,32 @@ impl AddDeviceAudio for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A focus loss silences every playing sound and a focus gain restores it, each to its own mute.
+    #[test]
+    fn inactive_silences_every_sound_and_active_restores_it() {
+        assert!(!silenced(false, true));
+        assert!(silenced(false, false));
+        assert!(silenced(true, true), "its own mute stays");
+        assert!(silenced(true, false));
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.init_resource::<AppActive>();
+        app.add_systems(PostUpdate, apply_focus);
+        let (player, _queue) = Player::new();
+        let e = app
+            .world_mut()
+            .spawn((AudioSink::new(player), PlaybackSettings::default()))
+            .id();
+        app.update();
+        assert!(!app.world().get::<AudioSink>(e).unwrap().is_muted());
+        app.world_mut().resource_mut::<AppActive>().0 = false;
+        app.update();
+        assert!(app.world().get::<AudioSink>(e).unwrap().is_muted());
+        app.world_mut().resource_mut::<AppActive>().0 = true;
+        app.update();
+        assert!(!app.world().get::<AudioSink>(e).unwrap().is_muted());
+    }
 
     /// A lost device drops every sink (so each sound plays again on the new stream) and clears the flag.
     #[test]
