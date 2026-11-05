@@ -24,34 +24,9 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::ui::tree::Screen;
 use bevy::prelude::*;
-use paragon_core::ChanterBoard;
 
 /// The entries' list, as the movie names it.
-const ENTRIES: &str = "Journal.ChanterBoard.ChanterEntries";
-
-/// A path below `Journal.ChanterBoard`.
-pub fn get(board: &ChanterBoard, rest: &[&str]) -> Option<String> {
-    match rest {
-        ["Header"] => Some(board.header.clone()),
-        ["ChanterEntries"] => Some(board.entries.len().to_string()),
-        ["ChanterEntries", n, tail @ ..] => {
-            let e = board.entries.get(n.parse::<usize>().ok()?)?;
-            match tail {
-                ["PlotName"] => Some(e.plot_name.clone()),
-                ["JournalText"] => Some(e.journal_text.clone()),
-                ["PlotResRef"] => Some(e.plot_res_ref.clone()),
-                ["Accepted"] => Some(u8::from(e.accepted).to_string()),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-/// How many entries the board's list has (`GetNumMembers Journal.ChanterBoard.ChanterEntries`), none for another path.
-pub fn count(board: Option<&ChanterBoard>, path: &str) -> Option<usize> {
-    (path == ENTRIES).then(|| board.map_or(0, |b| b.entries.len()))
-}
+pub use paragon_core::panels::chanters::{count, get};
 
 /// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not played).
 pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
@@ -137,7 +112,7 @@ pub(crate) fn message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::ChanterEntry;
+    use paragon_core::{ChanterBoard, ChanterEntry, panels::chanters::ENTRIES};
 
     #[test]
     fn the_movie_reads_the_board_and_its_accept_is_seen_at_once() {

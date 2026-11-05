@@ -30,58 +30,12 @@ const USE_PLOT_ACTION: i32 = 68;
 /// plotactiondefines' number in the data tables (m2da_base).
 const TABLE_PLOTACTIONDEFINES: i32 = 142;
 
-/// One button as the movie reads it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ArmySlot {
-    pub id: i32,
-    pub state: i32,
-    pub health: i32,
-    pub updated: bool,
-}
-
-/// The bar as the movie reads it (`ArmyControl.*`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ArmyView {
-    pub action_set: i32,
-    pub new_action_set: bool,
-    pub enabled: bool,
-    pub slots: Vec<ArmySlot>,
-}
-
-/// The engine's empty ArmyInfo: id 0, state 0, health -1, not updated.
-fn empty() -> ArmySlot {
-    ArmySlot {
-        health: -1,
-        ..Default::default()
-    }
-}
+pub use paragon_core::panels::army::{ArmySlot, ArmyView, empty};
 
 /// A path the bar answers: `Some(answer)`, `None` for one it does not know.
 pub fn get(tree: &Tree, path: &str) -> Option<Option<String>> {
-    let rest = path.strip_prefix("ArmyControl.")?;
-    let view = tree.army.as_ref()?;
-    let flag = |b: bool| Some(u8::from(b).to_string());
-    let parts: Vec<&str> = rest.split('.').collect();
-    Some(match parts.as_slice() {
-        ["ActionSet"] => Some(view.action_set.to_string()),
-        ["NewActionSet"] => flag(view.new_action_set),
-        ["Enabled"] => flag(view.enabled),
-        ["Armies", n, f] => {
-            let blank = empty();
-            let s = view.slots.get(n.parse::<usize>().ok()?).unwrap_or(&blank);
-            match *f {
-                "ArmyId" => Some(s.id.to_string()),
-                "State" => Some(s.state.to_string()),
-                "Health" => Some(s.health.to_string()),
-                "Updated" => flag(s.updated),
-                "CooldownPercent" => Some("0".into()),
-                _ => None,
-            }
-        }
-        _ => None,
-    })
+    paragon_core::panels::army::get(tree.army.as_ref(), path)
 }
-
 /// The bar's data from the script world each frame: the saved set's list built once the table is read, the movie's
 /// writes taken back, the view for the tokens.
 pub(crate) fn sync(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<crate::world::level::Install>) {

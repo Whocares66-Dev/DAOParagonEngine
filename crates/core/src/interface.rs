@@ -13,8 +13,10 @@ pub(crate) mod functions;
 mod game_mode;
 pub(crate) mod gui;
 pub(crate) mod levelup;
+pub mod panels;
 pub(crate) mod quickbar;
 pub(crate) mod sound;
+pub mod views;
 pub(crate) mod worldmap;
 
 #[cfg(test)]

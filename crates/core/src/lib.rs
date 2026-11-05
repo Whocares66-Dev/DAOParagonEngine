@@ -119,8 +119,10 @@ pub use interface::levelup::{
     SKILL_POINTS, SPECIALIZATION_POINTS, Spending, Step, TALENT_POINTS, plan as plan_level_up,
     points as level_up_points,
 };
+pub use interface::panels;
 pub use interface::quickbar::{QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, set_quickslot};
 pub use interface::sound::SoundRequest;
+pub use interface::views;
 pub use interface::worldmap::{
     LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap, merge_loaded_maps,
 };
