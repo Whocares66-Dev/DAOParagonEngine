@@ -562,3 +562,18 @@ None: no `immortal` except in 2a (Leliana and the dog, to see the fight end), no
 2. Fort Drakon's front gate from a fresh play for the balance (Leliana and the dog against two guards in 24 s).
 3. A vanilla save just before the Gauntlet would make the Urn's take-option checkable from the original's state; the fresh run's saves do it meanwhile.
 4. Click the start menu's Load Game into the epilogue (rather than `paragon/load` in a menu-started session) to close the credits path for good.
+
+## Paired section 1 (Lyna Slot_301, the Lower Ruins, the arcane horror; master f6ac769, 2026-11-04)
+
+The method: the same save and the same inputs in the game (Eluvian, an instance of its own, the eluvian plugin only) and in Paragon (a scratch profile, the add-ins), the state and the pictures compared. The stretch: Slot_301 (the hall after the skeleton fight), a move to (-196, 142, -10) down the stairs, the horror's encounter begins, the hero ordered to attack it, the default tactics, until the party is dead. The next saves (Slot_302, 303) were not reached: the party loses this fight in both games (the game: 86 s; Paragon: 132 s), so the stretch ends in the wipe, which is itself the first finding (the encounter is meant to be won with tactics or by avoiding the horror's paralysis; the old note "the party dies in every fight" holds for this one in the game too).
+
+| Difference | Kind | Where |
+|---|---|---|
+| Creatures carry no blood: the game's hero and party are spattered after the fights (gore level in the save, `mml_fGoreThreshold`), Paragon's are clean; the gore is saved, read and scripted but never drawn | visual, large | #408 (cause and plan) |
+| Minimap shows the sleeping ground skeletons as red dots before a fight; the game's shows none | visual/mechanical | #409 |
+| The party wipe takes 132 s in Paragon, 86 s in the game; the order of deaths and the party's `Wait`s differ; the horror's cast order and cadence match | mechanical | #410 (paragon-agent-2's; needs a replay with the order timing matched) |
+| A cast on a target that dies during the cast flies 257 m for 13 s (aim falls back to the point, the origin); the in-flight code cites 0x007E7120 for that fallback, not compared with the game | mechanical, small | noted in #410 |
+
+No code was changed: the one chosen difference (gore) is large (a 3D map binding, a uniform in each character family, a driver system), so its cause and plan are on #408. The scene's lighting and materials otherwise agree by eye with the game from the same spot (the walls, the torches, the astrolabe, the statues, the HUD).
+
+Tools: the game's `eluvian.events.jsonl` (all events, with the damage and command lists) beats `game_events`' 500-event window; `paragon/snapshot` and the trace carry the same facts on Paragon's side; the comparison scripts are in the run's scratch.
