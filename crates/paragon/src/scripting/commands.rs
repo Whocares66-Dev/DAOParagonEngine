@@ -220,6 +220,7 @@ pub(crate) fn carry_out(
         &mut ClipSet,
         &mut Transform,
         &mut crate::world::level::Walker,
+        Option<&mut crate::creature::root_motion::RootMotion>,
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
     ground: Option<Res<crate::movement::ground::Ground>>,
@@ -230,7 +231,7 @@ pub(crate) fn carry_out(
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
-    for (object, mut performer, mut player, mut transitions, mut at, mut walker) in &mut creatures {
+    for (object, mut performer, mut player, mut transitions, mut at, mut walker, mut motion) in &mut creatures {
         // sf-creatures: the dead do nothing (their death is `die`'s); nor do a conversation's
         // participants (World.frozen), whose update the engine skips in dialogue mode, nor anyone in a
         // held world (a cutscene: World::update_held).
@@ -789,7 +790,11 @@ pub(crate) fn carry_out(
         if executing_effect(&world.0, object.0) {
             continue;
         }
-        let Some(mut command) = world.0.start_next(object.0).cloned() else {
+        let next = world.0.start_next(object.0).cloned();
+        // The command that ended is ended before the next begins (`StepCommands` 0x0073D320: `EndShared` 0x00746900, then
+        // `StartNextCommand`): its stop reaches the walker before the next command's walk gives it a path.
+        crate::movement::command_end::apply_ends_of(&mut world.0, object.0, &mut walker, motion.as_deref_mut());
+        let Some(mut command) = next else {
             continue;
         };
         let mut resumed_animation = None;

@@ -13,6 +13,28 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::Walker;
 use bevy::prelude::*;
 
+/// One creature's pending command ends applied (`EndShared` 0x00746900): the walker stopped unless driven, its move target
+/// dropped, the root motion's ease flags cleared. The commands' system calls it right after `start_next` and before the next
+/// command's start is carried out, as the exe ends a command before the next begins; the system below takes the rest.
+pub(crate) fn apply_ends_of(
+    world: &mut paragon_core::World,
+    object: u32,
+    walker: &mut Walker,
+    motion: Option<&mut RootMotion>,
+) {
+    if !world.command_ends.iter().any(|e| e.object == object) {
+        return;
+    }
+    world.command_ends.retain(|e| e.object != object);
+    if paragon_core::end_shared::end_movement(walker.driven).stop {
+        walker.stop(true);
+        walker.move_target = None;
+    }
+    if let Some(motion) = motion {
+        motion.clear_flags();
+    }
+}
+
 pub(crate) fn apply_command_ends(
     mut commands: Commands,
     mut world: ResMut<ScriptWorld>,
@@ -25,11 +47,7 @@ pub(crate) fn apply_command_ends(
     let resets = std::mem::take(&mut world.bypass_change_detection().0.root_motion_resets);
     for (entity, object, mut walker, motion) in &mut creatures {
         if ends.iter().any(|e| e.object == object.0) {
-            let end = paragon_core::end_shared::end_movement(walker.driven);
-            // The exe ends a command before the next begins; here the commands' system may already have begun the next one
-            // and given the walker its path, which a stop would drop (the new walk cuts the old state by itself).
-            let begun = walker.is_walking() && world.0.get(object.0).is_some_and(|o| o.current.is_some());
-            if end.stop && !begun {
+            if paragon_core::end_shared::end_movement(walker.driven).stop {
                 walker.stop(true);
                 walker.move_target = None;
             }
