@@ -1167,8 +1167,10 @@ mod tests {
     /// update is the place the vector held does not stand its way to a failure before then.
     #[test]
     fn the_count_is_armed_by_a_step_or_a_search() {
-        let mut s = Stall::default();
-        s.previous = Some([0.0, 0.0]);
+        let mut s = Stall {
+            previous: Some([0.0, 0.0]),
+            ..Stall::default()
+        };
         for _ in 0..50 {
             assert!(!s.stood([0.0, 0.0], 100.0, true, 3));
         }
