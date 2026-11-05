@@ -577,3 +577,23 @@ The method: the same save and the same inputs in the game (Eluvian, an instance 
 No code was changed: the one chosen difference (gore) is large (a 3D map binding, a uniform in each character family, a driver system), so its cause and plan are on #408. The scene's lighting and materials otherwise agree by eye with the game from the same spot (the walls, the torches, the astrolabe, the statues, the HUD).
 
 Tools: the game's `eluvian.events.jsonl` (all events, with the damage and command lists) beats `game_events`' 500-event window; `paragon/snapshot` and the trace carry the same facts on Paragon's side; the comparison scripts are in the run's scratch.
+
+## Paired section 2 (Redcliffe, the vanilla save ladder; master 4b2597f, 2026-11-05): partly done
+
+The method as in section 1, but only Paragon's side was played (every DAOrigins slot of the machine was taken by other sessions, so no Eluvian instance was started; the vanilla side is the ladder's saves, their facts in `scratch/ladder/ladder.md` and the inputs log). Saves copied to a scratch profile (`PARAGON_DOCUMENTS`), `PARAGON_ADDINS` the local add-ins, the remote control on 15890.
+
+| Stretch | Paragon followed? |
+|---|---|
+| Slot_14 to Slot_15 (siege's end, Teagan at the mill, the windmill) | Yes. Load of Slot_14 gives the saved village (54 creatures, plots as ladder.md: SIEGE_OVER, OUTCOME_NORMAL, PLAYER_RETURNS_FROM_SIEGE; the dead's flags set, the creatures of the save stand as the save has them, inactive). The talk with Teagan opens, Isolde and Alistair join it, the replies of the ladder's log are all offered in the same order ("Why didn't you mention this before?", "Careful, this could be an ambush.", "Then we must decide quickly...", "It seems you have little choice.", "What exactly am I supposed to do in there?", "I don't believe that. I will rescue you all; I promise."), it ends with MEET_AT_MILL TALKED_TO_TEAGAN, PC_HAS_RING, TEAGAN_AGREED_TO_FOLLOW_ISOLDE, TEAGAN_WENT_WITH_ISOLDE, ISOLDE_TALKS_AT_MILL, and the windmill door puts the party in arl190ar_windmill at (1.8, -11.5, 0.2), level data and XP 18190 as in Slot_15. |
+| Slot_15 to Slot_16 (windmill, dungeon, main floor, courtyard) | Partly. The dungeon loads with its undead, the three hostile corpses fight and die (the party immortal, a named skip), Jowan's conversation opens by itself when the party reaches him and its whole tree, with the ladder's replies, ends with "I think you'll stay in your cell for now." (Jowan stays in his cell). The cell block's only way out is the main-floor door (-24, 67.9); from the main floor the cellar door (66.3, 31.2, to `arl210wp_from_cold_room`) was ordered: the hero walked there through the castle's ~35 hostiles, alone (the followers stayed fighting 40 m behind), and the order's `use` ran (`use arl220ip_door_cellar` logged) but no transition happened in 3 minutes with 13 hostiles round the party at 1 health (all immortal): the fight did not progress and the door did not open. Not followed to Slot_16. |
+| Slot_16 to 18, 18 to 19 | Not played. |
+
+Observations and open items (none fixed, no code changed):
+- The cellar door's use with the party in combat made no area transition; whether vanilla refuses a transition in combat (or the door's use needs the hero out of combat) is unread; to check with a vanilla run and the exe's DoAreaTransition path (`0x...` not looked up). Worth an issue once confirmed.
+- A far walk target in the dungeon (`move` to a point in another room, as (3, 6) from the cell block) goes nowhere and leaves the hero standing (the shut-door rule of the walk grid, `walkgrid.rs`, "a path barred by a door is no path"): the same as vanilla's INVALID_PATH in ladder.md; the cell block connects to the dungeon's south half only through the main floor.
+- The dialogue lines' text carries its markup (`<desc>Sigh</desc>`, `<emp>you</emp>`) in the remote's `paragon/dialogue`; whether the subtitle shows it was not compared.
+- The conversation's reply list is shown while the NPC line is still playing, but `choose` is refused until the line ends; vanilla's order not compared.
+- Followers do not follow a hero ordered to run through enemies (they stay in their own fights), so the hero crosses alone at 1 health: vanilla's follower behaviour in that case not compared (AI: paragon-agent-2's).
+- The ladder's vanilla screenshots (shots/LADDER14.jpg) are black, so pictures could not be compared; a Paragon frame of Alistair/Isolde's conversation and the dungeon corridor are in scratch/pair2.
+
+Tools (scratch/pair2): `rc.py` (compact snapshot with plots), `cr.py` (creatures near the hero), `conv.py` (drive a conversation with the ladder's replies).
