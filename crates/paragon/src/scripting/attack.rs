@@ -491,6 +491,7 @@ impl Attacking<'_> {
             if let Some(shot) = s.shot.as_mut()
                 && !shot.launched
                 && now >= shot.launch_at
+                && paragon_script::in_scene(&self.world.0, object)
             {
                 shot.launched = true;
                 shot.last = now;
@@ -648,6 +649,11 @@ impl Attacking<'_> {
                     continue;
                 }
                 s.impacts[i].done = true;
+                // The impact is an event of the swing's animation (DAOLib dev/COMBAT.md): a creature the band pass has taken out
+                // of the scene (60 m from the camera) plays none, so the blow does not land; the command goes on to its end.
+                if !paragon_script::in_scene(&self.world.0, object) {
+                    continue;
+                }
                 // An impact raises the blow of its own hand; a hand with no record raises none (the demon's "|Left" clips).
                 let blow = s.impacts[i]
                     .hand

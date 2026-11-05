@@ -792,8 +792,13 @@ impl Abilities<'_> {
             } => {
                 let mut launched = None;
                 let mut then = then;
-                for _ in 0..impacts.due(now) {
-                    launched = self.impact(object, &state, body).or(launched);
+                // The cast clip's impact is an event of its animation: a creature out of the scene (60 m from the camera) plays
+                // none (DAOLib dev/COMBAT.md, "The impact comes from the animation"), so the cast ends without it.
+                let due = impacts.due(now);
+                if paragon_script::in_scene(&self.world.0, object) {
+                    for _ in 0..due {
+                        launched = self.impact(object, &state, body).or(launched);
+                    }
                 }
                 state.phase = CastPhase::Cast { impacts, until, then };
                 // The cast clip done, the clip that follows it plays: the animation set's Done (0x00696C50), asked of the

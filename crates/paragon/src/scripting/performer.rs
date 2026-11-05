@@ -1517,6 +1517,8 @@ pub(super) fn lod_bands(
             paragon_script::band_of(distance, paragon_script::band(&world.0, id), cutscene)
         };
         paragon_script::set_band(&mut world.0, id, Some(band));
+        // The same pass shows the creature or hides it by its distance (0x006184E0): out of the scene it raises no animation event.
+        paragon_script::set_in_scene(&mut world.0, id, paragon_script::shown_at(distance));
     }
 }
 

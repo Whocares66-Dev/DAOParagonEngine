@@ -125,10 +125,11 @@ pub use party::follow::{
 };
 pub use party::item_abilities::rebuild_after_load as rebuild_item_abilities;
 pub use party::{
-    BAND_PERIOD, GIFT_ITEM, ON_SELECT, ai_level, band, band_of, controlled, deselect, in_camp, in_pool, join_new_game,
-    leader, members as party_members, members_in_order, on_death, party_ai, pool as party_pool, restore_follower_state,
-    restore_selected, select, select_all, select_next, selection, set_ai_level, set_band, set_follower_state,
-    set_party_ai, set_selection, update_ai_level, update_all_ai_levels, updated as ai_updated,
+    BAND_PERIOD, CREATURE_SHOW_DISTANCE, GIFT_ITEM, ON_SELECT, ai_level, band, band_of, controlled, deselect, in_camp,
+    in_pool, in_scene, join_new_game, leader, members as party_members, members_in_order, on_death, party_ai,
+    pool as party_pool, restore_follower_state, restore_selected, select, select_all, select_next, selection,
+    set_ai_level, set_band, set_follower_state, set_in_scene, set_party_ai, set_selection, shown_at, update_ai_level,
+    update_all_ai_levels, updated as ai_updated,
 };
 pub use party::{
     approval_records, gift_item, restore_approval, take_approval_notices, take_autosave, take_items_alert,

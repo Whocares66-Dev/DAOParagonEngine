@@ -474,6 +474,44 @@ pub fn band(world: &World, o: u32) -> Option<i32> {
     world.get(o).and_then(|c| c.state.get(AI_BAND).copied())
 }
 
+/// The state key of a creature taken out of the scene by distance (see [`set_in_scene`]); absent for in the scene.
+const OUT_OF_SCENE: &str = "out_of_scene";
+
+/// How far from the camera a creature is shown (`g_creatureShowDistance`, 0x00BFD440 on GOG; DAOLib dev/COMBAT.md, "The
+/// impact comes from the animation"): 60 m in the image, which the game writes again from the graphics detail whenever it
+/// applies it (0x00458EB0: 30, 35, 50 or 60 m by the level; INFERRED: only the top level is ported, the setting is not
+/// read, nor the follower under 60 m that `LodManager`'s pass 0x006184E0 keeps shown at the lower ones).
+pub const CREATURE_SHOW_DISTANCE: f32 = 60.0;
+
+/// Whether the band pass (`LodManager` 0x006184E0, the same pass that gives the bands) shows a creature at this distance:
+/// nearer than the show distance. INFERRED: that the test reads the band's distance (the size factor and a dead
+/// creature's 1.2 included) and not the raw one.
+pub fn shown_at(distance: f32) -> bool {
+    distance < CREATURE_SHOW_DISTANCE
+}
+
+/// The band pass shows or hides a creature (object slot 79, 0x006AA890 for a creature; a hidden one fades and its model
+/// leaves the scene, 0x00695A90). INFERRED: the half-second fade is not modelled, a hidden creature is out at once.
+/// Nothing is changed for one in a conversation or a cutscene (`IsObjectInDialogOrCutscene`), as the pass leaves it.
+pub fn set_in_scene(world: &mut World, o: u32, shown: bool) {
+    if !is_creature(world, o) || world.update_held(o) {
+        return;
+    }
+    if let Some(c) = world.get_mut(o) {
+        if shown {
+            c.state.remove(OUT_OF_SCENE);
+        } else {
+            c.state.insert(OUT_OF_SCENE, 1);
+        }
+    }
+}
+
+/// Whether a creature's model is in the scene, so animated: an object out of it raises no animation event (DAOLib
+/// dev/COMBAT.md, "The impact comes from the animation"), so none of its blows lands.
+pub fn in_scene(world: &World, o: u32) -> bool {
+    world.get(o).is_none_or(|c| !c.state.contains_key(OUT_OF_SCENE))
+}
+
 /// The selection made one creature (CCParty::SetSelection 0x006368F0): false where it already is
 /// just that. Control passes to it, each AI level given; no command is cleared, no event raised.
 pub fn set_selection(world: &mut World, o: u32) -> bool {
@@ -1430,6 +1468,24 @@ mod tests {
         assert_eq!(band_of(9.9, Some(2), false), 0);
         assert_eq!(band_of(28.9, Some(3), false), 2);
         assert_eq!(band_of(29.2, Some(0), false), 2);
+    }
+
+    /// A creature far from the camera is out of the scene, where it plays no animation and so lands no blow (the band pass
+    /// 0x006184E0; DAOLib dev/COMBAT.md, "The impact comes from the animation"); one in a conversation is left as it was.
+    #[test]
+    fn a_creature_far_from_the_camera_is_out_of_the_scene_unless_held_in_a_conversation() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
+        assert!(in_scene(&w, c));
+        set_in_scene(&mut w, c, shown_at(1000.0));
+        assert!(!in_scene(&w, c));
+        set_in_scene(&mut w, c, shown_at(5.0));
+        assert!(in_scene(&w, c));
+        w.frozen.insert(c);
+        set_in_scene(&mut w, c, shown_at(1000.0));
+        assert!(in_scene(&w, c));
     }
 
     /// A save's approval records are the creatures with approval enabled and their approval, and a load makes them again.
