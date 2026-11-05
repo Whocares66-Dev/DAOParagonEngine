@@ -406,10 +406,16 @@ mod tests {
             Some(eyes),
             Some([270.0582, 300.2379, 1.2033]),
         );
-        assert!((0..3).all(|i| (from[i] - [270.5984, 300.2127, 2.9106][i]).abs() < 2e-3), "{from:?}");
+        assert!(
+            (0..3).all(|i| (from[i] - [270.5984, 300.2127, 2.9106][i]).abs() < 2e-3),
+            "{from:?}"
+        );
         let length = (look[0] * look[0] + look[1] * look[1] + look[2] * look[2]).sqrt();
         let aim = [look[0] / length, look[1] / length, look[2] / length];
-        assert!((0..3).all(|i| (aim[i] - [0.7661, 0.6393, -0.0665][i]).abs() < 1e-3), "{aim:?}");
+        assert!(
+            (0..3).all(|i| (aim[i] - [0.7661, 0.6393, -0.0665][i]).abs() < 1e-3),
+            "{aim:?}"
+        );
         assert!((SHOT_FOV / (16.0 / 9.0) - 22.5).abs() < 1e-4);
     }
 }
