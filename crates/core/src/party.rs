@@ -1697,6 +1697,32 @@ mod tests {
         assert!(!w.object_in_dialog_or_cutscene(c));
     }
 
+    /// A far fight between two creatures of no party is not kept animated: the show distance's exception is for a
+    /// creature whose attack target is in the active party (`LodManager::PutInBand` 0x006184E0 at 0x0061862D: `IsInParty`
+    /// of the combat data's target, 0x00631830), so out of the camera's show distance such a pair is out of the scene, and
+    /// with it every swing's impact event (`CCCreature::OnAnimationEvent` 0x006C0BF0 is the only way a blow is raised,
+    /// `OnAnimEventAttackImpact` -> 0x006A6230 -> 0x006A6080).
+    #[test]
+    fn a_far_fight_between_creatures_of_no_party_is_out_of_the_scene() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
+        w.interface.graphics_detail_level = 0;
+        w.get_mut(a).unwrap().creature.attack_target = Some(b);
+        w.get_mut(b).unwrap().creature.attack_target = Some(a);
+        assert!(!shown_at(&w, a, 40.0) && !shown_at(&w, b, 40.0));
+        // The same distance against the party keeps it in.
+        w.get_mut(a).unwrap().creature.attack_target = Some(hero);
+        assert!(shown_at(&w, a, 40.0));
+        // Hidden, it is out of the scene once the fade is over and counts the time away.
+        let shown = shown_at(&w, b, 40.0);
+        set_visible(&mut w, b, shown, 0.0, 0.0);
+        tick_scene(&mut w, 0.6, 0.6);
+        assert!(!in_scene(&w, b) && away(&w, b) > 0.0);
+    }
+
     /// A deactivated object leaves the scene through the same fade as the pass's hides, and is drawn until it has; one
     /// loaded inactive was never drawn; an activation hands the object back to the band pass, which it asks for at once
     /// (`CCObject::SetActive` 0x00698CD0: `SetVisible(0)`, and for a scene-controlled object not bound to a conversation no
