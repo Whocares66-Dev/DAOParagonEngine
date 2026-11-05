@@ -438,7 +438,7 @@ impl Plugin for MixerPlugin {
     fn build(&self, app: &mut App) {
         app.add_device_audio::<Clip>()
             .init_resource::<Listener>()
-            .insert_resource(Volumes::from_options(&crate::ui::options::Options::load()))
+            .insert_resource(Volumes::from_options(&crate::ui::options::load()))
             .add_systems(PostUpdate, (place_listener, drive.in_set(DriveSet)).chain());
     }
 }

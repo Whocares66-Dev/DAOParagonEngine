@@ -1152,7 +1152,7 @@ pub fn spawn(
         return;
     }
     let started = std::time::Instant::now();
-    let detail = crate::ui::options::Options::load().number("VideoOptions.GraphicsDetailLevel") as i32;
+    let detail = crate::ui::options::load().number("VideoOptions.GraphicsDetailLevel") as i32;
     let file = |id: i32| -> Option<String> {
         let name = layout.trees.get(usize::try_from(id).ok()?)?.to_ascii_lowercase();
         Some(if name.ends_with(".spt") {

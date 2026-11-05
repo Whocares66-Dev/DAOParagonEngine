@@ -3,7 +3,6 @@
 
 use crate::audio::mixer::Volumes;
 use crate::ui::gui::SharedTree;
-use crate::ui::options::Options;
 use bevy::prelude::*;
 
 /// The options' messages. False where the message is not one.
@@ -17,7 +16,7 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
             true
         }
         "ClientOptions.CommitOptions" => {
-            tree.0.lock().unwrap().options.commit();
+            crate::ui::options::commit(&mut tree.0.lock().unwrap().options);
             true
         }
         "ClientOptions.RestoreDefaults" => {
@@ -54,7 +53,7 @@ pub fn apply(
 ) {
     let mut t = tree.0.lock().unwrap();
     if !t.options.loaded() {
-        t.options = Options::load();
+        t.options = crate::ui::options::load();
     }
     if t.keys.is_empty() {
         t.keys = default_keys(&install.0);

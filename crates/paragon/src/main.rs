@@ -342,7 +342,7 @@ fn main() -> AppExit {
                     resolution: window_size().into(),
                     // The game's PresentationInterval (`Options::vsync`): Fifo waits for the refresh, as DEFAULT does;
                     // IMMEDIATE is Bevy's AutoNoVsync.
-                    present_mode: if ui::options::Options::load().vsync() {
+                    present_mode: if ui::options::load().vsync() {
                         bevy::window::PresentMode::Fifo
                     } else {
                         bevy::window::PresentMode::AutoNoVsync
@@ -567,7 +567,7 @@ fn window_size() -> UVec2 {
             let v: Vec<u32> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
             (v.len() == 2).then(|| UVec2::new(v[0], v[1]))
         })
-        .unwrap_or_else(|| ui::options::Options::load().resolution().into())
+        .unwrap_or_else(|| ui::options::load().resolution().into())
 }
 
 fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {

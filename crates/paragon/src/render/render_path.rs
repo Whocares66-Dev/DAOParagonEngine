@@ -224,7 +224,7 @@ fn swap_materials(
 /// The multisampling the game's device is made with: VideoOptions.AntialiasingLevel, the sample count of the back buffer
 /// (DragonAge.ini; 0 or 1 none), as far as Bevy has it (2, 4, 8).
 fn game_msaa() -> Msaa {
-    match crate::ui::options::Options::load().number("VideoOptions.AntialiasingLevel") as u32 {
+    match crate::ui::options::load().number("VideoOptions.AntialiasingLevel") as u32 {
         0 | 1 => Msaa::Off,
         2 | 3 => Msaa::Sample2,
         4..=7 => Msaa::Sample4,

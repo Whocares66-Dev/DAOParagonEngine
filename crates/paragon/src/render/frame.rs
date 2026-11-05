@@ -928,7 +928,7 @@ fn load_curve(install: &Index, images: &mut Assets<Image>, name: &str) -> Option
 /// off in the last list, 0x0064C9FE), with the options: detail (0x00458EB0) and EnableFrameBufferEffects (0x00459128). da_init,
 /// the initial effects the start-up would load, is no resource of the game.
 fn start(mut commands: Commands, install: Res<crate::world::level::Install>, mut images: ResMut<Assets<Image>>) {
-    let options = crate::ui::options::Options::load();
+    let options = crate::ui::options::load();
     let mut effects = FrameEffects {
         install: Some(install.0.clone()),
         detail: (options.number("VideoOptions.GraphicsDetailLevel") as i32).clamp(0, 3),

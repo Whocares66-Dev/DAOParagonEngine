@@ -165,8 +165,8 @@ fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
 /// The graphics detail option into the script world (`GetGraphicsDetailLevel`, 0x00654CE0): the player's DragonAge.ini
 /// with Paragon's kept changes over it (options.rs), read once; set again whenever the world is a new one (a load).
 fn graphics_detail(mut world: ResMut<ScriptWorld>, mut level: Local<Option<i32>>) {
-    let level = *level
-        .get_or_insert_with(|| crate::ui::options::Options::load().number("VideoOptions.GraphicsDetailLevel") as i32);
+    let level =
+        *level.get_or_insert_with(|| crate::ui::options::load().number("VideoOptions.GraphicsDetailLevel") as i32);
     if world.0.interface.graphics_detail_level != level {
         world.0.interface.graphics_detail_level = level;
     }

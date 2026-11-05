@@ -53,7 +53,7 @@ pub struct MouseButtons {
 
 impl Default for MouseButtons {
     fn default() -> Self {
-        let swapped = crate::ui::options::Options::load().number("ControlOptions.SwapMouseButtons") != 0.0;
+        let swapped = crate::ui::options::load().number("ControlOptions.SwapMouseButtons") != 0.0;
         if swapped {
             Self {
                 act: MouseButton::Left,
@@ -84,7 +84,7 @@ pub struct MouseOptions {
 
 impl Default for MouseOptions {
     fn default() -> Self {
-        let options = crate::ui::options::Options::load();
+        let options = crate::ui::options::load();
         Self {
             sensitivity: options.number("ControlOptions.MouseSensitivity"),
             invert_x: options.number("ControlOptions.InvertXAxis") != 0.0,

@@ -135,7 +135,7 @@ struct Maps {
 
 /// VideoOptions.GraphicsDetailLevel, clamped to 0 to 3 as the start-up's reader does before giving it (0x0040E4F0).
 pub fn graphics_detail() -> i32 {
-    detail_of(&crate::ui::options::Options::load())
+    detail_of(&crate::ui::options::load())
 }
 
 pub fn detail_of(options: &crate::ui::options::Options) -> i32 {
@@ -143,7 +143,7 @@ pub fn detail_of(options: &crate::ui::options::Options) -> i32 {
 }
 
 fn read_quality(mut commands: Commands) {
-    let options = crate::ui::options::Options::load();
+    let options = crate::ui::options::load();
     let detail = detail_of(&options);
     let maps = match detail {
         _ if options.number("VideoOptions.EnableShadows") == 0.0 => None,

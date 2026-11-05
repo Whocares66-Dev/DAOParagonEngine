@@ -307,7 +307,7 @@ fn keys(mut keys: MessageReader<crate::input::KeyMessage>, mut movies: ResMut<Mo
 /// waits on them, gui.rs). Not modelled: the skip refused while `FirstRun` is 1, and FirstRun's clearing (the ini is not
 /// written).
 pub fn startup_movies(world: &mut World) {
-    let options = crate::ui::options::Options::load();
+    let options = crate::ui::options::load();
     let value = |key: &str| options.get(&["Movies", key]);
     if value("DisableIntroMovies").is_some_and(|v| v.trim() != "0") {
         info!("start-up movies: DisableIntroMovies is set");

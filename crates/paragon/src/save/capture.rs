@@ -1174,7 +1174,7 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
     let asked = world
         .get_resource_mut::<crate::scripting::ScriptWorld>()
         .is_some_and(|mut w| paragon_core::take_autosave(&mut w.0));
-    if !asked || crate::ui::options::Options::load().number("GameOptions.AutoSave") == 0.0 {
+    if !asked || crate::ui::options::load().number("GameOptions.AutoSave") == 0.0 {
         return;
     }
     let character = {
