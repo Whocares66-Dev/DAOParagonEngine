@@ -265,6 +265,17 @@ fn apply(
                     walker.facing = facing;
                 }
                 let here = transform.translation;
+                // One placed dead (CREATURE_SPAWN_DEAD 1) never had a capsule (0x006B1ED0 returns early for a dead creature):
+                // MoveTo (0x006BBB70) goes to UpdateController (0x006B6880), whose no-capsule branch places nothing unless
+                // +0x7B0 is set (INFERRED: that it is not, for a corpse), so its die clip's translation does not move it. The
+                // game keeps Niall's body where the area places it, z 0 and all.
+                if script
+                    .0
+                    .get(object.0)
+                    .is_some_and(|o| o.locals.ints.get(paragon_script::SPAWN_DEAD).copied().unwrap_or(0) == 1)
+                {
+                    continue;
+                }
                 let z = g.map_or(here.z, |g| g.walk_height(here.to_array(), [here.x, here.y]));
                 let placed = plain_placement(place, z);
                 positions.insert(object.0, placed.to_array());
