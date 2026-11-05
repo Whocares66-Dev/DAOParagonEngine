@@ -336,11 +336,41 @@ mod tests {
     #[test]
     fn a_search_by_the_path_end_alone_neither_settles_nor_restarts_the_count() {
         // Flag 3: both. State 2: the settling, the count kept. The path's end alone, or a search under way: neither.
-        assert_eq!(search_block(true, true, false), SearchBlock { settles: true, restarts: true });
-        assert_eq!(search_block(true, false, true), SearchBlock { settles: true, restarts: false });
-        assert_eq!(search_block(true, true, true), SearchBlock { settles: true, restarts: false });
-        assert_eq!(search_block(true, false, false), SearchBlock { settles: false, restarts: false });
-        assert_eq!(search_block(false, true, false), SearchBlock { settles: false, restarts: false });
+        assert_eq!(
+            search_block(true, true, false),
+            SearchBlock {
+                settles: true,
+                restarts: true
+            }
+        );
+        assert_eq!(
+            search_block(true, false, true),
+            SearchBlock {
+                settles: true,
+                restarts: false
+            }
+        );
+        assert_eq!(
+            search_block(true, true, true),
+            SearchBlock {
+                settles: true,
+                restarts: false
+            }
+        );
+        assert_eq!(
+            search_block(true, false, false),
+            SearchBlock {
+                settles: false,
+                restarts: false
+            }
+        );
+        assert_eq!(
+            search_block(false, true, false),
+            SearchBlock {
+                settles: false,
+                restarts: false
+            }
+        );
     }
 
     fn run(here: f32, target: f32, sight: bool) -> Ranged {
