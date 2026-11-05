@@ -292,6 +292,11 @@ pub(crate) fn drive_leader(
         let in_combat = |w: &paragon_core::World, o: u32| crate::scripting::attack::fighting(w, o);
         let mut f = paragon_core::Functions::new(&mut world.0);
         f.data = Some(&data);
+        // `Drive` (0x007A8C20, after its `SetWeaponState` at 0x007A8E06) switches off the modes whose AutoCancel has bit 0, each
+        // time the drive is asked for (a changed steering, or a creature not yet driven).
+        if !walker.driven || walker.desired != Some(direction) {
+            f.cancel_auto_modals(object.0);
+        }
         paragon_core::in_way::drive(
             &mut f,
             object.0,

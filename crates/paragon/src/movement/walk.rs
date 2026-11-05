@@ -42,7 +42,7 @@ impl Plugin for WalkPlugin {
                     draw_route,
                     // The movement controller after the commands have given this frame's moves and turns, before the root
                     // motion of its clips places the creatures (creature/root_motion.rs).
-                    (set_transitions, walk)
+                    (crate::movement::command_end::apply_command_ends, set_transitions, walk)
                         .chain()
                         .after(crate::scripting::commands::carry_out)
                         .before(crate::creature::root_motion::RootMotionSet),

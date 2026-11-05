@@ -519,6 +519,10 @@ impl Attacking<'_> {
                 && shot.load_at.is_some_and(|t| now >= t)
                 && now < shot.launch_at
             {
+                // `OnAnimEventProjectileLoad` (0x006B6F60): the made projectile queued, the look-at's loaded set on.
+                if !shot.held && let Some(o) = self.world.0.get_mut(object) {
+                    o.creature.loaded.load(shot.key());
+                }
                 shot.held = true;
                 self.arrows.push(crate::render::arrows::ArrowSeen {
                     shooter: object,
@@ -533,6 +537,10 @@ impl Attacking<'_> {
             {
                 shot.launched = true;
                 shot.last = now;
+                // `RaiseProjectileLaunched` (0x006AFA40): the look-at's byte cleared, the oldest queued projectile popped.
+                if let Some(o) = self.world.0.get_mut(object) {
+                    o.creature.loaded.launched();
+                }
                 shot.arrow = self.world.0.get(object).map(|o| {
                     paragon_core::Flying::new(o.creature.prop01.unwrap_or([
                         o.position[0],
@@ -1144,12 +1152,15 @@ pub(super) struct Body<'a> {
 }
 
 impl Body<'_> {
-    /// Stopped where it is, its pause playing.
+    /// The exe's stop (`Commands::EndShared` 0x00746A0C: `RequestStop` 0x00A63AC0 unless the keys drive it, `paragon_core::end_shared`),
+    /// its pause playing where it was already standing; a walker that was moving goes to state 3 and the walk system plays its
+    /// stop clip and then hands to the pause.
     pub(super) fn stand(&mut self) {
-        self.walker.path.clear();
-        self.walker.next = 0;
-        let pause = self.performer.pause;
-        self.transitions.play(self.player, pause, BLEND).repeat();
+        self.walker.stop(!self.walker.driven);
+        if self.walker.motion == crate::movement::transition::Motion::Idle {
+            let pause = self.performer.pause;
+            self.transitions.play(self.player, pause, BLEND).repeat();
+        }
     }
 
     /// Stopped where it is, the clip of row `row` played with the blend code -2.0: a fade over a fifth of the clip's

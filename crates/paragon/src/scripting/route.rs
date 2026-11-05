@@ -202,6 +202,21 @@ pub(super) fn step_search(
         return;
     }
     search.calls += 1;
+    // The first run of MoveToLocation (0x007A99B0 at 0x007A9B96), ApproachRanged (0x007AA200 at 0x007AA4AB) and ApproachMelee
+    // (0x007AA560 at 0x007AA786) switches off the modes whose AutoCancel has bit 0, after their `SetWeaponState`; a retarget's
+    // search is the same run going on.
+    if search.calls == 1
+        && matches!(
+            search.then,
+            Then::Move { retarget: false, .. }
+                | Then::Object { .. }
+                | Then::Use { .. }
+                | Then::Talk { .. }
+                | Then::Interact
+        )
+    {
+        with_functions(world, install, cache, talks, |f| f.cancel_auto_modals(object));
+    }
     // The first run of sub-action 14 or 15 chooses the walk's goal, vector 1 (SetApproachGoal 0x007A6CA0, PlainApproachGoal
     // 0x007A31C0): the place made safe. A use's spot (4) is the place itself; a follow's retarget writes vectors 0 and 1
     // itself and skips it (DAOLib dev/PARTY.md).

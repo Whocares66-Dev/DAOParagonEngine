@@ -106,6 +106,12 @@ impl RootMotion {
         }
     }
 
+    /// `EndShared`'s `animation +0xE8..+0xEA = 0` (0x00746AE8 region): the placement's ease flags off, so its position and yaw
+    /// stop easing to the target; the clip held, its time and the place reached stay (`paragon_core::RootHold::end_shared`).
+    pub fn clear_flags(&mut self) {
+        self.lerp = None;
+    }
+
     /// The root motion of a victim's clip, its output stepped by the movement controller: lerped to the placement's
     /// `target` place and `yaw` (radians), where it has them, by `end_ms`.
     pub fn placed(mut self, target: Option<Vec3>, yaw: Option<f32>, end_ms: i32) -> Self {
