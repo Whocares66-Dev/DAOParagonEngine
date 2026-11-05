@@ -1,0 +1,192 @@
+//! An area transition's rules as plain data (issue #392), moved out of the app's world/transition.rs: when a request is dropped, which
+//! waypoint it arrives at, which loading screen it shows and how the party is placed about the arrival point. The app unloads and
+//! loads the area, reads the walk grid and the ground and moves the camera; what it finds of them comes in as values or as the
+//! `safe` closure of [`place_party`].
+
+use crate::world::World;
+
+/// A transition to the area the party is already in is dropped: the loading mode's state 7 (0x006C7236) finds the target's id
+/// equal to the controlled creature's area and sets no load. Nothing is saved, unloaded or loaded, the waypoint isn't read and the
+/// arrival isn't reached (DAOLib dev/LOAD_EVENTS.md:202; issue #140). Scripts move within an area with UT_LocalJump and
+/// UT_TeamJump instead.
+pub fn is_current_area(current: Option<&str>, target: &str) -> bool {
+    current.is_some_and(|a| a.eq_ignore_ascii_case(target))
+}
+
+/// The waypoint a request names among an area's, by tag: none for an empty tag or one no waypoint has. Then the point is the origin,
+/// facing +y (0x006C7080, 0x006C7288 .. 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib dev/LOAD_EVENTS.md,
+/// "An arrival at an empty or unknown waypoint"; #72), and the party is placed about it as about a waypoint (0x006C73C0).
+pub fn find_waypoint<'a, T: Copy>(waypoints: impl IntoIterator<Item = (&'a str, T)>, waypoint: &str) -> Option<T> {
+    if waypoint.is_empty() {
+        return None;
+    }
+    waypoints
+        .into_iter()
+        .find(|(tag, _)| tag.eq_ignore_ascii_case(waypoint))
+        .map(|(_, at)| at)
+}
+
+/// The screen the engine shows: LightLoading when the area is in the list in memory (state 5), Loading when another list is
+/// swapped in (state 4; 0x006C7080).
+pub fn same_list(current: Option<&str>, target: Option<&str>) -> bool {
+    current.is_some() && current == target
+}
+
+/// Where the party arrives: the waypoint's point, and its right and ahead directions (the waypoint's turn applied to x and y)
+/// and facing in the game's degrees.
+#[derive(Clone, Copy, Debug)]
+pub struct Arrival {
+    pub at: [f32; 3],
+    pub right: [f32; 3],
+    pub ahead: [f32; 3],
+    pub facing: f32,
+}
+
+/// The hero where the transition put it: a place a script or a cutscene's end left queued for it (`World::placed`, applied in the
+/// next frame) belongs to the area left, and would pull it back.
+pub fn put_hero(world: &mut World, position: [f32; 3], facing: f32) {
+    let hero = world.hero();
+    world.placed.retain(|o| *o != hero);
+    if let Some(o) = world.get_mut(hero) {
+        o.position = position;
+        o.facing = facing;
+    }
+}
+
+/// The party's other members come along (followers outside it too), each at its slot of the engine's arrival formation about the
+/// waypoint (PlaceParty 0x006C73C0, which asks PartyFollow::SlotLocation 0x007605B0): the slot GetFollowerSlot counts from the
+/// controlled creature (0x00631D90, `slot_of`), its offset (x right, y forward, metres) on the sides the party has (the byte
+/// +0x450, flipped by a turn against the leader's facing, 0x0062EB50), turned to the waypoint's facing, at the nearest safe place
+/// within 20 m (GetSafeLocation 0x0073E370 as 0x006C73C0 calls it: the spot if it is free, else square rings about it by half a
+/// cell, a line from the spot to the place asked; the creature check and the physics rays are not ported), which `safe` finds
+/// from the world, the member and the spot, putting the point on the ground (0x0073E75B) or giving none; all facing the waypoint's
+/// way; their commands dropped (draw_made draws them in the new area). Not yet: the walk test to the leader.
+///
+/// The rest of the party pool comes too, whatever its state (AVAILABLE, UNAVAILABLE, SUSPENDED): not into the formation but
+/// deactivated at its old place (the arrival, 0x006C73C0, walks the pool at party+0x244 and gives each member outside the active
+/// party SetActive(false), its coordinates kept; lib-agent-2's reading). The scripts activate them there (bhm100tr_jowan_caught
+/// finds UNAVAILABLE Jowan and Lily through Party_GetFollowerByTag).
+pub fn place_party(
+    world: &mut World,
+    arrival: Arrival,
+    mut safe: impl FnMut(&World, u32, [f32; 3]) -> Option<[f32; 3]>,
+) {
+    let hero = world.hero();
+    let Some(area) = world.get(hero).map(|h| h.area) else {
+        return;
+    };
+    let mut members: Vec<u32> = crate::party::members(world)
+        .into_iter()
+        .filter(|m| *m != hero)
+        .collect();
+    members.extend(world.party_state.non_party.iter().copied().filter(|m| *m != hero));
+    let rest: Vec<u32> = crate::party::pool(world)
+        .into_iter()
+        .filter(|m| *m != hero && !members.contains(m))
+        .collect();
+    for m in rest {
+        if let Some(o) = world.get_mut(m) {
+            o.area = area;
+            o.active = false;
+        }
+    }
+    let controlled = crate::party::controlled(world);
+    let swapped = world.party_state.follow.swapped;
+    for member in members {
+        // A creature in neither list counts as the last (-1 past the table: slot_raw's), which the table's last slot takes as a
+        // slot past it does.
+        let slot = crate::party::follow::slot_of(world, member, controlled).unwrap_or(crate::party::follow::SLOTS);
+        // The controlled creature is put at the arrival point itself (0x006C74B8).
+        let (x, y) = if member == controlled {
+            (0.0, 0.0)
+        } else {
+            crate::party::follow::slot_offset(slot, true, swapped)
+        };
+        let mut spot = [0.0; 3];
+        for (i, s) in spot.iter_mut().enumerate() {
+            *s = arrival.at[i] + arrival.right[i] * x + arrival.ahead[i] * y;
+        }
+        if let Some(found) = safe(world, member, spot) {
+            spot = found;
+        }
+        if let Some(o) = world.get_mut(member) {
+            o.area = area;
+            o.position = spot;
+            o.facing = arrival.facing;
+            o.commands.clear();
+            o.current = None;
+            // A member's move ending clears its deactivation pending and no more (World::command_ended); this drop of its move is
+            // silent, so it is cleared here.
+            o.deactivating = false;
+        }
+        // sf-creatures (#18): placed, so that a member already drawn (one the area itself places, entered again: the camp's
+        // Alistair, Daveth and Jory back from the Wilds, drawn by spawn_area where the script world had them, in the area left)
+        // is moved to its slot rather than its old place copied back from its entity (places_to_world).
+        if !world.placed.contains(&member) {
+            world.placed.push(member);
+        }
+    }
+    // The area changed under the party: UpdateAILevel for every creature (the show/hide pass, 0x006AA890).
+    crate::party::update_all_ai_levels(world);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::ObjectType;
+
+    #[test]
+    fn the_area_the_party_is_in_is_the_current_one_whatever_the_case() {
+        assert!(is_current_area(Some("Lak303ar"), "lak303AR"));
+        assert!(!is_current_area(Some("lak303ar"), "bhm100ar"));
+        assert!(!is_current_area(None, "lak303ar"));
+    }
+
+    #[test]
+    fn a_waypoint_is_found_by_tag_and_an_empty_or_unknown_one_is_none() {
+        let points = [("wp_a", 1), ("WP_B", 2)];
+        assert_eq!(find_waypoint(points, "wp_b"), Some(2));
+        assert_eq!(find_waypoint(points, "wp_c"), None);
+        assert_eq!(find_waypoint(points, ""), None);
+    }
+
+    #[test]
+    fn the_light_screen_is_for_an_area_of_the_list_in_memory() {
+        assert!(same_list(Some("a"), Some("a")));
+        assert!(!same_list(Some("a"), Some("b")));
+        assert!(!same_list(None, None));
+        assert!(!same_list(Some("a"), None));
+    }
+
+    #[test]
+    fn the_hero_put_by_a_transition_drops_its_queued_place() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.placed.push(hero);
+        put_hero(&mut world, [1.0, 2.0, 3.0], 90.0);
+        assert!(world.placed.is_empty());
+        let o = world.get(hero).unwrap();
+        assert_eq!((o.position, o.facing), ([1.0, 2.0, 3.0], 90.0));
+    }
+
+    #[test]
+    fn the_party_arrives_about_the_waypoint_with_the_controlled_creature_on_it() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        world.get_mut(hero).unwrap().area = area;
+        let arrival = Arrival {
+            at: [10.0, 20.0, 0.5],
+            right: [1.0, 0.0, 0.0],
+            ahead: [0.0, 1.0, 0.0],
+            facing: 0.0,
+        };
+        let mut asked = Vec::new();
+        place_party(&mut world, arrival, |_, member, spot| {
+            asked.push((member, spot));
+            None
+        });
+        // No member beyond the hero: nothing asked, and the hero is left where the transition put it.
+        assert!(asked.is_empty());
+    }
+}

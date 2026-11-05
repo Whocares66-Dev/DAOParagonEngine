@@ -56,12 +56,10 @@ fn change_area(world: &mut World) {
     // the target's id equal to the controlled creature's area and sets no load. Nothing is saved, unloaded or loaded,
     // the waypoint isn't read and the arrival isn't reached (DAOLib dev/LOAD_EVENTS.md:202; issue #140). Scripts move
     // within an area with UT_LocalJump and UT_TeamJump instead.
-    if world
-        .resource::<AreaToShow>()
-        .0
-        .as_ref()
-        .is_some_and(|a| a.tag.eq_ignore_ascii_case(&tag))
-    {
+    if paragon_core::transition::is_current_area(
+        world.resource::<AreaToShow>().0.as_ref().map(|a| a.tag.as_str()),
+        &tag,
+    ) {
         info!("area transition to {tag} at {waypoint}: the area is the current one, so nothing is done");
         return;
     }
@@ -90,14 +88,10 @@ fn change_area(world: &mut World) {
             return;
         }
     };
-    let found = (!waypoint.is_empty())
-        .then(|| {
-            area.waypoints
-                .iter()
-                .find(|w| w.tag.eq_ignore_ascii_case(&waypoint))
-                .map(|w| (w.at, w.turn))
-        })
-        .flatten();
+    let found = paragon_core::transition::find_waypoint(
+        area.waypoints.iter().map(|w| (w.tag.as_str(), (w.at, w.turn))),
+        &waypoint,
+    );
     // An empty tag, or one no waypoint of the area has: the point is the origin, facing +y (0x006C7080, 0x006C7288 ..
     // 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib dev/LOAD_EVENTS.md, "An arrival at an empty or
     // unknown waypoint"; #72). The party is then placed about it as about a waypoint (0x006C73C0).
@@ -122,7 +116,7 @@ fn change_area(world: &mut World) {
     // is swapped in (state 4; 0x006C7080).
     let same_list = {
         let w = &world.resource::<ScriptWorld>().0;
-        w.current_list().is_some() && w.current_list() == w.list_of(&tag).as_deref()
+        paragon_core::transition::same_list(w.current_list(), w.list_of(&tag).as_deref())
     };
     info!(
         "area transition: list {:?} to {:?}",
@@ -205,21 +199,14 @@ fn change_area(world: &mut World) {
     let mut heroes = world.query_filtered::<&Transform, With<crate::world::level::Player>>();
     if let Some(at) = heroes.iter(world).next().copied() {
         let mut script = world.resource_mut::<ScriptWorld>();
-        let hero = script.0.hero();
-        script.0.placed.retain(|o| *o != hero);
-        if let Some(o) = script.0.get_mut(hero) {
-            o.position = at.translation.to_array();
-            o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
-        }
+        paragon_core::transition::put_hero(
+            &mut script.0,
+            at.translation.to_array(),
+            at.rotation.to_euler(EulerRot::ZYX).0.to_degrees(),
+        );
     }
-    // The party's other members come along (followers outside it too), each at its slot of the engine's arrival
-    // formation about the waypoint (PlaceParty 0x006C73C0, which asks PartyFollow::SlotLocation 0x007605B0): the slot
-    // GetFollowerSlot counts from the controlled creature (0x00631D90, `slot_of`), its offset (x right, y forward, metres)
-    // on the sides the party has (the byte +0x450, flipped by a turn against the leader's facing, 0x0062EB50), turned to the
-    // waypoint's facing, at the nearest safe place within 20 m (GetSafeLocation 0x0073E370 as 0x006C73C0 calls it: the spot
-    // if it is free, else square rings about it by half a cell, a line from the spot to the place asked; the creature
-    // check and the physics rays are not ported); all facing the waypoint's way;
-    // their commands dropped (draw_made draws them in the new area). Not yet: the walk test to the leader.
+    // The party's other members come along, placed by `paragon_core::transition::place_party` (the engine's arrival formation,
+    // PlaceParty 0x006C73C0); the nearest safe place about each slot is found here, on the walk grid and the ground.
     let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
     let install = world
         .get_resource::<crate::world::level::Install>()
@@ -227,93 +214,37 @@ fn change_area(world: &mut World) {
     let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
     {
         let mut script = world.resource_mut::<ScriptWorld>();
-        let hero = script.0.hero();
-        let arrival = start;
-        if let Some((area, at, turn)) = script.0.get(hero).map(|h| {
-            let (at, turn) = arrival;
-            (h.area, at, turn)
-        }) {
-            let mut members: Vec<u32> = paragon_core::party_members(&script.0)
-                .into_iter()
-                .filter(|m| *m != hero)
-                .collect();
-            members.extend(script.0.party_state.non_party.iter().copied().filter(|m| *m != hero));
-            // The rest of the party pool comes too, whatever its state (AVAILABLE, UNAVAILABLE,
-            // SUSPENDED): not into the formation but deactivated at its old place (the arrival,
-            // 0x006C73C0, walks the pool at party+0x244 and gives each member outside the active
-            // party SetActive(false), its coordinates kept; lib-agent-2's reading). The scripts
-            // activate them there (bhm100tr_jowan_caught finds UNAVAILABLE Jowan and Lily through
-            // Party_GetFollowerByTag).
-            let rest: Vec<u32> = paragon_core::party_pool(&script.0)
-                .into_iter()
-                .filter(|m| *m != hero && !members.contains(m))
-                .collect();
-            for m in rest {
-                if let Some(o) = script.0.get_mut(m) {
-                    o.area = area;
-                    o.active = false;
-                }
+        let (at, turn) = start;
+        let arrival = paragon_core::transition::Arrival {
+            at: at.to_array(),
+            right: (turn * Vec3::X).to_array(),
+            ahead: (turn * Vec3::Y).to_array(),
+            facing: turn.to_euler(EulerRot::ZYX).0.to_degrees(),
+        };
+        paragon_core::transition::place_party(&mut script.0, arrival, |script, member, spot| {
+            let spot = Vec3::from_array(spot);
+            let grid = grid.as_ref()?;
+            let found = grid.get_safe_location(
+                spot.truncate(),
+                0.0,
+                crate::movement::walkgrid::ARRIVAL_REACH,
+                // The member's own size and ghost flag, as the walks the scripts give it have.
+                install
+                    .as_ref()
+                    .map_or_else(crate::movement::walkgrid::Mover::default, |install| {
+                        crate::scripting::route::mover_of(install, script, member)
+                    }),
+                true,
+            )?;
+            // The found point is put on the ground (0x0073E75B): the collision's, else the grid's.
+            let (row, column) = grid.cell_of(found);
+            let z = grid.height(row, column);
+            let mut spot = found.extend(z);
+            if let Some(ground) = &ground {
+                spot.z = ground.height([found.x, found.y, z]);
             }
-            let right = turn * Vec3::X;
-            let ahead = turn * Vec3::Y;
-            let facing = turn.to_euler(EulerRot::ZYX).0.to_degrees();
-            let controlled = paragon_core::controlled(&script.0);
-            let swapped = script.0.party_state.follow.swapped;
-            for member in members {
-                // A creature in neither list counts as the last (-1 past the table: slot_raw's), which the table's last
-                // slot takes as a slot past it does.
-                let slot = paragon_core::slot_of(&script.0, member, controlled).unwrap_or(paragon_core::SLOTS);
-                // The controlled creature is put at the arrival point itself (0x006C74B8).
-                let (x, y) = if member == controlled {
-                    (0.0, 0.0)
-                } else {
-                    paragon_core::slot_offset(slot, true, swapped)
-                };
-                let mut spot = at + right * x + ahead * y;
-                if let Some(grid) = &grid
-                    && let Some(found) = grid.get_safe_location(
-                        spot.truncate(),
-                        0.0,
-                        crate::movement::walkgrid::ARRIVAL_REACH,
-                        // The member's own size and ghost flag, as the walks the scripts give it have.
-                        install
-                            .as_ref()
-                            .map_or_else(crate::movement::walkgrid::Mover::default, |install| {
-                                crate::scripting::route::mover_of(install, &script.0, member)
-                            }),
-                        true,
-                    )
-                {
-                    // The found point is put on the ground (0x0073E75B): the collision's, else the grid's.
-                    let (row, column) = grid.cell_of(found);
-                    let z = grid.height(row, column);
-                    spot = found.extend(z);
-                    if let Some(ground) = &ground {
-                        spot.z = ground.height([found.x, found.y, z]);
-                    }
-                }
-                if let Some(o) = script.0.get_mut(member) {
-                    o.area = area;
-                    o.position = spot.to_array();
-                    o.facing = facing;
-                    o.commands.clear();
-                    o.current = None;
-                    // A member's move ending clears its deactivation pending and no more
-                    // (World::command_ended); this drop of its move is silent, so it is cleared here.
-                    o.deactivating = false;
-                }
-                // sf-creatures (#18): placed, so that a member already drawn (one the area itself
-                // places, entered again: the camp's Alistair, Daveth and Jory back from the Wilds,
-                // drawn by spawn_area where the script world had them, in the area left) is moved
-                // to its slot rather than its old place copied back from its entity
-                // (places_to_world).
-                if !script.0.placed.contains(&member) {
-                    script.0.placed.push(member);
-                }
-            }
-            // The area changed under the party: UpdateAILevel for every creature (the show/hide pass, 0x006AA890).
-            paragon_core::update_all_ai_levels(&mut script.0);
-        }
+            Some(spot.to_array())
+        });
     }
     // The camera behind and above where the party arrives, looking the way the waypoint faces: the free camera's, which the
     // camera rig (camera/rig.rs) leaves alone; the explore camera's pose covers it from the next frame.
