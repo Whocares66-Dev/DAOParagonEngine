@@ -1,0 +1,348 @@
+//! How a conversation is staged and filmed: the dialogue mode's rules (`GameModeDialog`, the exe's 0x0068D270 to 0x006913E0), as
+//! numbers and choices with no engine in them. The app (crates/paragon/src/conversation/) keeps the camera's transform, the
+//! bones, the movement controllers and the systems; each rule here names the function that decides it.
+//!
+//! Read 2026-11-05 (the conversation-staging spec, checked by a second reader): the exe films a line two ways and no other,
+//! the fixed close-up of its speaker for a line with no cut ([`dialogue_shot`], recomputed every frame) and the line's cut's
+//! own camera; and the only body turn of a conversation is the owner's, at its start ([`entry_steps`]).
+//!
+//! INFERRED (#169), not confirmed by the second reader: the close-up's figures, 15 degrees, a field of view of 40 degrees
+//! over the aspect, 0.06 m and 2 degrees ([`SHOT_SWING`], [`SHOT_FOV`], [`SHOT_DROP`], [`SHOT_AIM`]); and the pause row played at
+//! the start. To be measured against the running game.
+
+/// A line's timer is its voice's (or cut's) length less this (`s_replyLeadSeconds`, 0x00C01810), none below 0
+/// (`ShowLine` 0x0068E250's common tail).
+pub const LINE_LEAD: f32 = 0.3;
+/// A NoVOIngame line's length (`s_noVoiceLineSeconds`, 0x00C01814).
+pub const NO_VOICE_SECONDS: f32 = 1.0;
+/// The seconds `Skip` is ignored after a lone empty reply was taken by the mode's update (`+0x258 = 1.0`, 0x0068DF4A and
+/// 0x0068DEA4 of `GameModeDialog::Update` 0x0068DDD0).
+pub const SKIP_LOCKOUT: f32 = 1.0;
+
+/// The close-up's distance from the speaker's eyes, metres (`PlaceDialogueCamera` 0x0068D4B0; the factor 0.9).
+pub const SHOT_DISTANCE: f32 = 0.9;
+/// The close-up is swung this far about z from the line to the partner, degrees (INFERRED).
+pub const SHOT_SWING: f32 = 15.0;
+/// The camera looks back at the eyes turned this much, degrees (INFERRED).
+pub const SHOT_AIM: f32 = 2.0;
+/// The camera looks this far below the eyes, metres (INFERRED).
+pub const SHOT_DROP: f32 = 0.06;
+/// The close-up's vertical field of view over the aspect, degrees (INFERRED).
+pub const SHOT_FOV: f32 = 40.0;
+
+/// A line with no cut: its voice's length (`None` for no voice file: 0, INFERRED), or 1.0 for a NoVOIngame line, less
+/// [`LINE_LEAD`], none below 0. The seconds until its replies are offered (`GameModeDialog::ShowLine` 0x0068E250).
+pub fn line_timer(voice: Option<f32>, no_vo: bool) -> f32 {
+    let length = if no_vo {
+        NO_VOICE_SECONDS
+    } else {
+        voice.unwrap_or(0.0)
+    };
+    (length - LINE_LEAD).max(0.0)
+}
+
+/// A line with a cut: the cut's run time, or 1.0 where the cut plays until its voice completes (`CutscenePlayUntilVoCompletes`,
+/// player +0x11C) and the line is NoVOIngame, less [`LINE_LEAD`], none below 0 (`ShowLine` 0x0068E250, at 0x0068E4B4).
+pub fn cut_line_timer(run_time: f32, play_until_vo: bool, no_vo: bool) -> f32 {
+    let length = if play_until_vo && no_vo {
+        NO_VOICE_SECONDS
+    } else {
+        run_time
+    };
+    (length - LINE_LEAD).max(0.0)
+}
+
+/// The close-up of a line with no cut: where the camera stands and the direction it looks, from the speaker's feet `at`, in
+/// the game's space (z up). `facing` is the speaker's facing vector (object +0x130); `eyes` the speaker's eyes from its feet,
+/// turned by its facing (`CCCreature::EyesLocal` 0x006A1BF0), `None` for anything but a creature, whose eyes are `(0, 0, 1)`;
+/// `partner` the camera partner's feet ([`partner_is`]), `None` for no partner.
+///
+/// With a partner: from the eyes, 0.9 m toward the partner's feet on the flat (xy, the eyes' offset taken off), a creature's
+/// along the normalised line, anything else's 90% of the way unnormalised, swung [`SHOT_SWING`] degrees about z. With none: the
+/// eyes taken as `(0, 0)` offset and the camera 0.9 m along the speaker's facing (`v = 0.9 * facing`, 0x0068D4B0), swung the
+/// same. The look is the way back to the eyes, turned [`SHOT_AIM`] degrees, [`SHOT_DROP`] low.
+pub fn dialogue_shot(
+    at: [f32; 3],
+    facing: [f32; 3],
+    eyes: Option<[f32; 3]>,
+    partner: Option<[f32; 3]>,
+) -> ([f32; 3], [f32; 3]) {
+    let creature = eyes.is_some();
+    let (off, v) = match partner {
+        Some(p) => {
+            let off = eyes.unwrap_or([0.0, 0.0, 1.0]);
+            let d = [p[0] - at[0] - off[0], p[1] - at[1] - off[1]];
+            let length = (d[0] * d[0] + d[1] * d[1]).sqrt();
+            let v = if creature {
+                if length > 1e-6 {
+                    [SHOT_DISTANCE * d[0] / length, SHOT_DISTANCE * d[1] / length, 0.0]
+                } else {
+                    [0.0, SHOT_DISTANCE, 0.0]
+                }
+            } else {
+                [SHOT_DISTANCE * d[0], SHOT_DISTANCE * d[1], 0.0]
+            };
+            (off, v)
+        }
+        None => (
+            [0.0; 3],
+            [SHOT_DISTANCE * facing[0], SHOT_DISTANCE * facing[1], SHOT_DISTANCE * facing[2]],
+        ),
+    };
+    let turn = |v: [f32; 3], degrees: f32| {
+        let (s, c) = degrees.to_radians().sin_cos();
+        [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]]
+    };
+    let swung = turn(v, SHOT_SWING);
+    let aim = turn(swung, SHOT_AIM);
+    (
+        [at[0] + off[0] + swung[0], at[1] + off[1] + swung[1], at[2] + off[2] + swung[2]],
+        [-aim[0], -aim[1], -aim[2] - SHOT_DROP],
+    )
+}
+
+/// The close-up's vertical field of view, degrees, for the renderer's aspect (`40 / aspect`, 0x0068D4B0).
+pub fn dialogue_fov(aspect: f32) -> f32 {
+    SHOT_FOV / aspect
+}
+
+/// The camera partner (`GetCameraPartner` 0x0068D270): the controlled creature, unless it owns the conversation, and then the
+/// hero (`GetHeroCreature` 0x0068CFA0: the party's +0x1F8). `None` where there is no controlled creature to be the partner
+/// (an invalid id): the hero is the partner then.
+pub fn partner_is(controlled: u32, owner: u32, hero: u32, invalid: u32) -> u32 {
+    if controlled != invalid && controlled != owner {
+        controlled
+    } else {
+        hero
+    }
+}
+
+/// A lone empty reply: the offered replies are one, and it is the "continue" (id -1, or a line with no text). The mode's update
+/// takes it by itself when the line is over (0x0068DDD0), and the same test holds for the cut line's (+0x1B4 aside).
+pub fn lone_reply(offered: usize, first_empty: bool) -> bool {
+    offered == 1 && first_empty
+}
+
+/// What `Skip` does with the replies (`HandleMessage_SkipDialogMessage` 0x0068DC10): there are replies and the first is empty
+/// (the vector not empty; the test is on the first reply alone, 0x0068DD20): it is taken, TakeReply (0x0068D8F0) at once, with no
+/// lockout.
+pub fn skip_takes_reply(offered: usize, first_empty: bool) -> bool {
+    offered > 0 && first_empty
+}
+
+/// The post-skip lockout (`+0x258`): set to [`SKIP_LOCKOUT`] by the update's own taking of a lone continue, run down by the frame,
+/// and `Skip` returns at once while it is above 0 (0x0068DC3A). A reply chosen is not held back by it (`QueueReply` 0x0068D020
+/// tests only the index).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lockout(f32);
+
+impl Lockout {
+    /// A lone continue taken by the update (0x0068DEA4, 0x0068DF4A).
+    pub fn start(&mut self) {
+        self.0 = SKIP_LOCKOUT;
+    }
+
+    /// A frame's seconds, as the update subtracts them (0x0068DE0C) while the mode is not finished.
+    pub fn tick(&mut self, dt: f32) {
+        self.0 -= dt;
+    }
+
+    /// Whether `Skip` is ignored now.
+    pub fn locked(&self) -> bool {
+        self.0 > 0.0
+    }
+}
+
+/// Whether a line's start sends EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86): a line with no cut whose speaker is a creature that
+/// exists (`ShowLine` 0x0068E250's no-cut branch; the cut-bound path sends it at each bind instead). Once per such line, to the
+/// module, from the speaker, delivered at once (`AIMaster::DeliverNow(speaker, module, 10, event)`).
+pub fn sends_enters_dialogue(line_has_cut: bool, speaker_is_creature: bool) -> bool {
+    !line_has_cut && speaker_is_creature
+}
+
+/// The event's number.
+pub const EVENT_CREATURE_ENTERS_DIALOGUE: i32 = 86;
+
+/// A step of the dialogue mode's entry (`BeginConversation` 0x006913E0), in the order it is done.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EntryStep {
+    /// The controlled creature's movement controller to state 0 (`SetState(0)`, at step 5).
+    StopControlled,
+    /// The owner's commands cleared, hard (`ForScript_ClearAllCommands(1, 1)`).
+    ClearCommands,
+    /// The owner plays the pause, row 1, speed 1.0, blend code -1.0: the weight jumps (`CCCreature::Play` 0x006AA7E0).
+    PlayPause,
+    /// The owner's movement controller idle at once (`HardStop` 0x00A63AF0).
+    HardStop,
+    /// The owner turned on its feet toward this direction (`SetDesiredFacing` 0x00A638B0, the standing turn, no snap).
+    Face([f32; 3]),
+}
+
+/// What the dialogue mode's entry does to the people in it: the controlled creature stopped, and, with the owner and the camera
+/// partner both existing, the owner's commands cleared, the pause played, the controller hard-stopped, and the owner turned to
+/// the partner. The partner is not turned. The owner standing on the partner has no direction to face.
+pub fn entry_steps(controlled: bool, owner: Option<[f32; 3]>, partner: Option<[f32; 3]>) -> Vec<EntryStep> {
+    let mut steps = Vec::new();
+    if controlled {
+        steps.push(EntryStep::StopControlled);
+    }
+    if let (Some(o), Some(p)) = (owner, partner) {
+        steps.extend([EntryStep::ClearCommands, EntryStep::PlayPause, EntryStep::HardStop]);
+        let d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+        let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if length > 1e-6 {
+            steps.push(EntryStep::Face([d[0] / length, d[1] / length, d[2] / length]));
+        }
+    }
+    steps
+}
+
+/// The area's stage entry a line's cut stands on: of those with the line's name, the nearest to the party leader in xy, the z
+/// term zeroed (`CCArea::FindNearestNamedEntry` 0x0067CDD0, `fldz; fmul` at 0x0067CEB6). The leader is the party's +0x1E8
+/// (`SetStageByTag` 0x007D2AA0), not the hero. The first of equals.
+pub fn nearest_entry_xy(entries: &[[f32; 3]], leader: [f32; 3]) -> Option<usize> {
+    let far = |e: &[f32; 3]| (e[0] - leader[0]).powi(2) + (e[1] - leader[1]).powi(2);
+    let mut best: Option<usize> = None;
+    for (i, e) in entries.iter().enumerate() {
+        if best.is_none_or(|b| far(e) < far(&entries[b])) {
+            best = Some(i);
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: [f32; 3], b: [f32; 3]) -> bool {
+        (0..3).all(|i| (a[i] - b[i]).abs() < 1e-5)
+    }
+
+    /// 0x0068E250: the voice's length, 1.0 for a NoVOIngame line, less 0.3, none below 0; a cut's run time the same, 1.0 where it
+    /// plays until its voice and the line has none.
+    #[test]
+    fn a_lines_timer_is_its_length_less_the_lead() {
+        assert!((line_timer(Some(4.3), false) - 4.0).abs() < 1e-6);
+        assert!((line_timer(Some(4.3), true) - 0.7).abs() < 1e-6);
+        assert_eq!(line_timer(None, false), 0.0);
+        assert_eq!(line_timer(Some(0.1), false), 0.0);
+        assert!((cut_line_timer(9.3, false, true) - 9.0).abs() < 1e-5);
+        assert!((cut_line_timer(9.3, true, false) - 9.0).abs() < 1e-5);
+        assert!((cut_line_timer(9.3, true, true) - 0.7).abs() < 1e-6);
+    }
+
+    /// 0x0068D4B0: from the eyes, 0.9 m toward the partner's feet, swung 15 degrees; looking back at the eyes, 6 cm low, 2
+    /// degrees off.
+    #[test]
+    fn a_line_is_shot_from_the_speakers_eyes_toward_the_partners_feet() {
+        let eyes = [0.0, 0.0, 1.7];
+        let (from, look) = dialogue_shot([0.0; 3], [0.0, 1.0, 0.0], Some(eyes), Some([5.0, 0.0, 0.0]));
+        let turned = 15f32.to_radians();
+        assert!(close(from, [0.9 * turned.cos(), 0.9 * turned.sin(), 1.7]));
+        let aim = 17f32.to_radians();
+        assert!(close(look, [-0.9 * aim.cos(), -0.9 * aim.sin(), -0.06]));
+        // The eyes' offset is taken off the way to the partner on the flat.
+        let (from, _) = dialogue_shot([1.0, 1.0, 0.0], [0.0, 1.0, 0.0], Some([0.0, 2.0, 1.7]), Some([1.0, 6.0, 0.0]));
+        let (s, c) = turned.sin_cos();
+        assert!(close(from, [1.0 - 0.9 * s, 3.0 + 0.9 * c, 1.7]));
+        // A placeable's: 90% of the way, unnormalised, from 1 m up (the caller gives it no eyes: the (0, 0, 1) default).
+        let (from, _) = dialogue_shot([0.0; 3], [0.0, 1.0, 0.0], None, Some([10.0, 0.0, 0.0]));
+        assert!(close(from, [9.0 * turned.cos(), 9.0 * turned.sin(), 1.0]));
+    }
+
+    /// 0x0068D4B0 with no partner: 0.9 m along the speaker's facing, no eyes' offset, swung the same.
+    #[test]
+    fn with_no_partner_the_camera_is_09_m_along_the_speakers_facing() {
+        let (from, look) = dialogue_shot([2.0, 3.0, 0.0], [0.0, 1.0, 0.0], Some([0.0, 0.0, 1.7]), None);
+        let turned = 15f32.to_radians();
+        assert!(close(from, [2.0 - 0.9 * turned.sin(), 3.0 + 0.9 * turned.cos(), 0.0]));
+        // It looks back along the swung line, 6 cm low.
+        let aim = 17f32.to_radians();
+        assert!(close(look, [0.9 * aim.sin(), -0.9 * aim.cos(), -0.06]));
+        // On the spot (a partner standing on its eyes' foot), a creature is looked at from straight ahead, not from NaN.
+        let (from, _) = dialogue_shot([0.0; 3], [0.0, 1.0, 0.0], Some([0.0; 3]), Some([0.0; 3]));
+        assert!(from.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn the_field_of_view_is_40_degrees_over_the_aspect() {
+        assert!((dialogue_fov(2.0) - 20.0).abs() < 1e-6);
+    }
+
+    /// 0x0068D270: the controlled creature, or the hero where the controlled one owns the conversation (or none is controlled).
+    #[test]
+    fn the_partner_is_the_controlled_creature_or_the_hero() {
+        let invalid = u32::MAX;
+        assert_eq!(partner_is(5, 9, 1, invalid), 5);
+        assert_eq!(partner_is(9, 9, 1, invalid), 1);
+        assert_eq!(partner_is(invalid, 9, 1, invalid), 1);
+    }
+
+    /// 0x0068DDD0 and 0x0068DC10: a lone empty reply is taken by itself; Skip takes a first reply that is empty.
+    #[test]
+    fn a_lone_empty_reply_is_the_one_taken_by_itself() {
+        assert!(lone_reply(1, true));
+        assert!(!lone_reply(1, false));
+        assert!(!lone_reply(2, true));
+        assert!(!lone_reply(0, true));
+        assert!(skip_takes_reply(1, true));
+        assert!(skip_takes_reply(3, true));
+        assert!(!skip_takes_reply(0, true));
+        assert!(!skip_takes_reply(2, false));
+    }
+
+    /// 0x0068DDD0 and 0x0068DC3A: Skip is ignored for a second after the update takes a lone continue.
+    #[test]
+    fn skip_is_ignored_for_a_second_after_a_lone_continue() {
+        let mut lockout = Lockout::default();
+        assert!(!lockout.locked());
+        lockout.start();
+        assert!(lockout.locked());
+        lockout.tick(0.6);
+        assert!(lockout.locked());
+        lockout.tick(0.6);
+        assert!(!lockout.locked());
+    }
+
+    /// 0x0068E250: event 86 once per no-cut line with a creature speaker.
+    #[test]
+    fn event_86_is_sent_for_a_no_cut_line_with_a_creature_speaker() {
+        assert!(sends_enters_dialogue(false, true));
+        assert!(!sends_enters_dialogue(true, true));
+        assert!(!sends_enters_dialogue(false, false));
+    }
+
+    /// 0x006913E0: the controlled creature idles; the owner's commands are cleared, the pause played, the controller stopped, and
+    /// the owner turned to the partner (not the partner to the owner).
+    #[test]
+    fn the_owner_stops_and_turns_to_the_partner_at_the_start() {
+        let steps = entry_steps(true, Some([0.0, 0.0, 0.0]), Some([0.0, -2.0, 0.0]));
+        assert_eq!(
+            steps,
+            [
+                EntryStep::StopControlled,
+                EntryStep::ClearCommands,
+                EntryStep::PlayPause,
+                EntryStep::HardStop,
+                EntryStep::Face([0.0, -1.0, 0.0]),
+            ]
+        );
+        // No partner or no owner: only the controlled creature stops. On the partner's spot: stopped, with nothing to face.
+        assert_eq!(entry_steps(true, Some([0.0; 3]), None), [EntryStep::StopControlled]);
+        assert!(entry_steps(false, None, Some([0.0; 3])).is_empty());
+        assert_eq!(
+            entry_steps(false, Some([1.0; 3]), Some([1.0; 3])),
+            [EntryStep::ClearCommands, EntryStep::PlayPause, EntryStep::HardStop]
+        );
+    }
+
+    /// 0x0067CEB6: the entry nearest the leader in xy, the height ignored.
+    #[test]
+    fn the_stage_is_the_entry_nearest_the_leader_on_the_flat() {
+        let entries = [[10.0, 0.0, 0.0], [3.0, 4.0, 50.0], [0.0, 6.0, 0.0]];
+        // Entry 1 is 5 m away on the flat (50 m up, which does not count); entry 2 is 6.
+        assert_eq!(nearest_entry_xy(&entries, [0.0; 3]), Some(1));
+        assert_eq!(nearest_entry_xy(&[], [0.0; 3]), None);
+    }
+}

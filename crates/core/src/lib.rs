@@ -32,6 +32,7 @@ pub use items::runes;
 pub mod screens;
 pub mod store;
 pub mod strafe;
+pub mod staging;
 pub mod sync;
 mod tables;
 pub mod traps;
