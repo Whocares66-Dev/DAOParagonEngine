@@ -775,7 +775,25 @@ impl Attacking<'_> {
                 grid: self.grid,
                 walker: &mut *body.walker,
             };
-            match state.approach.walk(cx, goal, ranged.is_none(), ranged.is_none()) {
+            let at_step = here.truncate();
+            let walk = state.approach.walk(cx, goal, ranged.is_none(), ranged.is_none());
+            // PARAGON_SCRIPT_TRACE: each update of the approach's move update (0x007A9130), for a frame-exact comparison with
+            // the game's (#375): the frame's ms, the search's calls so far (RequestPath 0x0073EA80 answering 4), the path the
+            // walker holds after the step, and the speed and place the update began with.
+            if self.log {
+                let search = state.approach.search.map_or(0, |(_, calls)| calls);
+                let line = format!(
+                    "{now:.3} s: object {object} approach update: dt {:.1} ms, search calls {search}, path {} next {}, speed {:.2}, at {:.3}, {:.3}",
+                    self.ms,
+                    body.walker.path.len(),
+                    body.walker.next,
+                    body.walker.speed,
+                    at_step.x,
+                    at_step.y,
+                );
+                self.say(line);
+            }
+            match walk {
                 Walk::Ended(status) => self.end(object, status, body),
                 Walk::Going(Some(started)) => {
                     if started.fresh {
