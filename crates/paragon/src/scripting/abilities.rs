@@ -910,15 +910,20 @@ impl Abilities<'_> {
             }
             // The ability's approach (sub-action 4, 15 or 14: 0x00743F50) runs the move update 0x007A9130 as an attack's does,
             // with each approach's flag 1 set, so it runs on a long path (#277; approach.rs).
+            let ground = self.ground;
+            let mut unblocked = paragon_script::in_way::Blocked::Clear;
             let cx = Cx {
                 object,
                 now,
                 ms: self.ms,
                 here: here.truncate(),
+                z: here.z,
                 world: &mut self.world.0,
                 install: self.install,
                 grid: self.grid,
                 walker: &mut *body.walker,
+                blocked: body.performer.as_deref_mut().map_or(&mut unblocked, |p| &mut p.blocked),
+                view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
             };
             match state.approach.walk(cx, goal, state.melee, true) {
                 Walk::Ended(status) => {

@@ -235,11 +235,11 @@ pub(crate) fn carry_out(
         // The creature's movement tick (CCCreature::vfunction69 0x006BB890, the living's): its blocked state counted down in
         // the frame's ms; a wait for a creature in its way with time left drops a walk under way (0x006A2A20: the path's
         // data zeroed, the movement state 0), the creature standing where it is, its goal kept for the search after.
-        if performer.blocked.tick((time.delta_secs() * 1000.0).round() as i32)
-            && performer.moving
-            && walker.next < walker.path.len()
-        {
-            performer.held = walker.path.last().copied();
+        if performer.blocked.tick((time.delta_secs() * 1000.0).round() as i32) && walker.next < walker.path.len() {
+            // A move keeps its goal for the search after; an approach (an attack's, an ability's) keeps its own.
+            if performer.moving {
+                performer.held = walker.path.last().copied();
+            }
             trace_lines.push(format!(
                 "{now:.2} s: object {} waits for a creature in its way",
                 object.0

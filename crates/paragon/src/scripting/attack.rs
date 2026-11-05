@@ -776,11 +776,15 @@ impl Attacking<'_> {
                 now,
                 ms: self.ms,
                 here: here.truncate(),
+                z: here.z,
                 world: &mut self.world.0,
                 install: self.install,
                 grid: self.grid,
                 walker: &mut *body.walker,
+                blocked: &mut body.performer.blocked,
+                view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
             };
+            let ground = self.ground;
             let at_step = here.truncate();
             let walk = state.approach.walk(cx, goal, ranged.is_none(), ranged.is_none());
             // PARAGON_SCRIPT_TRACE: each update of the approach's move update (0x007A9130), for a frame-exact comparison with

@@ -47,10 +47,16 @@ pub(super) struct Cx<'a> {
     /// The frame's milliseconds, the creature's own.
     pub(super) ms: f32,
     pub(super) here: Vec2,
+    /// The creature's height (the in-the-way probe is 3-D).
+    pub(super) z: f32,
     pub(super) world: &'a mut paragon_script::World,
     pub(super) install: &'a daolib_sys::Index,
     pub(super) grid: Option<&'a crate::movement::walk::Grid>,
     pub(super) walker: &'a mut crate::world::level::Walker,
+    /// The creature's blocked state (`[creature+0xA40]`'s +0), the move update's creature-in-the-way reaction's.
+    pub(super) blocked: &'a mut paragon_script::in_way::Blocked,
+    /// Whether a creature's room is seen from another's (the in-the-way candidates' room mask).
+    pub(super) view: &'a dyn Fn(&paragon_script::World, u32, u32) -> bool,
 }
 
 /// A path taken in a step.
@@ -178,9 +184,16 @@ impl Approach {
         if self.timeout.is_some_and(|t| cx.now - self.started > t) {
             return Walk::Ended(TIMEOUT);
         }
+        // Waiting for a creature in its way (state 4): the move update answers 0 at its head (0x007A9190), no search, no
+        // walk, no standing count; the creature's tick dropped its path.
+        if matches!(*cx.blocked, paragon_script::in_way::Blocked::Waiting(_)) {
+            return Walk::Going(None);
+        }
         let walked = cx.walker.next >= cx.walker.path.len();
-        // A goal chosen again this update (a ranged approach's) is searched whatever it moved by.
-        let moved = std::mem::take(&mut self.regoaled) || goal_moved(self.goal, cx.here, goal, melee);
+        // A goal chosen again this update (a ranged approach's) is searched whatever it moved by; so is one whose wait for a
+        // creature in its way has run out (state 2: the move update's search block is forced like flag 3's, 0x007A9190).
+        let repath = *cx.blocked == paragon_script::in_way::Blocked::Repath;
+        let moved = std::mem::take(&mut self.regoaled) || repath || goal_moved(self.goal, cx.here, goal, melee);
         self.begun = true;
         let mut started = None;
         if self.search.is_some() || walked || moved {
@@ -214,6 +227,9 @@ impl Approach {
                         points: path.len(),
                     });
                     self.goal = Some(goal);
+                    // A fresh search settles the blocked state for 200 ms (0x007A92A1-0x007A92A7; INFERRED for an approach,
+                    // whose goal chooser arms flag 3 as 0x007A6CA0 does: `SetApproachGoal`).
+                    cx.blocked.searched();
                     self.stall.restart(cx.here.to_array());
                     cx.walker.path = path;
                     cx.walker.next = 1;
@@ -236,6 +252,27 @@ impl Approach {
                 end.to_array(),
                 false,
                 cx.walker.move_target.is_some(),
+            );
+        }
+        // The creature in the walker's way, after the step along the path (the move update's walk part, 0x007A95DF: out of
+        // combat 0x007A3810 then the reaction 0x007A3A20, in combat 0x007A8FF0 and the reaction): it waits 200 to 399 ms or
+        // searches its way again, where the controller's capsule would hold it against the creature, its legs going on.
+        if let Some(next) = cx.walker.path.get(cx.walker.next).copied() {
+            let data = crate::scripting::install_data::InstallData::new(cx.install, None);
+            let at = [cx.here.x, cx.here.y, cx.z];
+            let fight = fighting(cx.world, cx.object);
+            let mut f = paragon_script::Functions::new(cx.world);
+            f.data = Some(&data);
+            paragon_script::in_way::step(
+                &mut f,
+                cx.object,
+                at,
+                [next.x - at[0], next.y - at[1], next.z - at[2]],
+                false,
+                fight,
+                cx.blocked,
+                &|w, o| fighting(w, o),
+                cx.view,
             );
         }
         // Standing too long fails the approach (0x007A9130): -4 as no path does.
