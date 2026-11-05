@@ -1,0 +1,3 @@
+# Bevy's fast-build setup (its .cargo/config_fast_builds.toml): the LLD linker the toolchain ships.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
