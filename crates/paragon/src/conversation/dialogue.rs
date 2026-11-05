@@ -2033,17 +2033,10 @@ mod tests {
     #[cfg(feature = "gui")]
     #[test]
     fn a_reply_reads_as_the_engine_builds_it() {
-        let game = std::env::var("PARAGON_GAME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
-            });
-        if !game.join("bin_ship").exists() {
+        let Some(index) = crate::test_support::install() else {
             return;
-        }
-        let index =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let talks = Talks::new(Arc::new(index));
+        };
+        let talks = Talks::new(index);
         // "What do you know of this place?", Leliana's reply in den211.
         let asked = ConversationLine {
             player: true,
