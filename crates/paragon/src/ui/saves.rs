@@ -13,6 +13,7 @@ use crate::conversation::dialogue::Talks;
 use crate::scripting::ScriptWorld;
 use crate::ui::tree::{HeroEntry, SaveEntry, Screen};
 use bevy::prelude::*;
+use paragon_core::panels::saves::{hero_folders, kind_word, newest_first, original_folder, own_slot, stem};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -36,10 +37,6 @@ pub struct OwnMeta {
     pub background: i32,
 }
 
-fn stem(slot: i32) -> String {
-    format!("slot_{slot}")
-}
-
 fn meta_path(stem: &str) -> PathBuf {
     crate::save::capture::saves_dir().join(format!("{stem}.meta.json"))
 }
@@ -52,49 +49,11 @@ fn file_stem(name: &str) -> String {
         .map_or_else(|| name.to_owned(), |s| s.to_string_lossy().into_owned())
 }
 
-/// A save's name in the list (the record's `Name`), as the proxy makes it (0x006CF550, its `%ls%ls%ls` at 0x006CF8BB): the
-/// kind's word, strref 399579 "Auto-save" for an autosave (1), 336243 "Quick Save" for the quicksave (2), 395082
-/// "Post-Campaign Save" (3), none for a manual save (0); with a word, ` (<slot>) - ` after it (0x00B10F74); then the save's
-/// own name (the metadata's 16808), else the area's (16800), else `fallback`. So an autosave lists as
-/// `Auto-save (2) - Redcliffe`, a manual save with no name as its area. `fallback` is the proxy's string argument, taken
-/// here for the save's folder or file (inferred: what 0x006D0A50 passes was not followed).
+/// A save's name in the list (the record's `Name`): [`paragon_core::panels::saves::list_name`] with the kind's word from the talk
+/// table.
 fn list_name(talks: &Talks, kind: i32, slot: i32, save_name: &str, area: &str, fallback: &str) -> String {
-    let word = match kind {
-        1 => talks.string(399_579),
-        2 => talks.string(336_243),
-        3 => talks.string(395_082),
-        _ => None,
-    }
-    .unwrap_or_default();
-    let middle = if word.is_empty() {
-        String::new()
-    } else {
-        format!(" ({slot}) - ")
-    };
-    let rest = [save_name, area]
-        .into_iter()
-        .find(|s| !s.is_empty())
-        .unwrap_or(fallback);
-    format!("{word}{middle}{rest}")
-}
-
-/// An own save's slot and kind by its file's stem: `slot_<n>` a manual save (kind 0), `autosave_<character>_<n>` an
-/// autosave (kind 1, capture.rs's `autosave_name`), `quicksave_<character>_<n>` the quicksave (kind 2, `quicksave_name`);
-/// another a manual save past the slots.
-fn own_slot(stem: &str) -> (i32, i32) {
-    if let Some(n) = stem.strip_prefix("slot_").and_then(|n| n.parse::<i32>().ok()) {
-        return (n, 0);
-    }
-    for (prefix, kind) in [("autosave_", 1), ("quicksave_", 2)] {
-        if let Some(n) = stem
-            .strip_prefix(prefix)
-            .and_then(|rest| rest.rsplit_once('_'))
-            .and_then(|(_, n)| n.parse::<i32>().ok())
-        {
-            return (n, kind);
-        }
-    }
-    (9000, 0)
+    let word = kind_word(kind).and_then(|id| talks.string(id)).unwrap_or_default();
+    paragon_core::panels::saves::list_name(&word, slot, save_name, area, fallback)
 }
 
 /// The picture of an own save, beside it.
@@ -153,7 +112,7 @@ pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
             at: meta.saved_at,
         });
     }
-    out.sort_by_key(|e| std::cmp::Reverse(e.at));
+    newest_first(&mut out);
     out
 }
 
@@ -175,14 +134,7 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
         };
         for folder in dir.filter_map(Result::ok) {
             let name = folder.file_name().to_string_lossy().into_owned();
-            let Some((kind, number)) = [
-                ("Slot_", 10),
-                ("AutoSave_", 11),
-                ("QuickSave_", 12),
-                ("PostCampaign_", 13),
-            ]
-            .into_iter()
-            .find_map(|(prefix, kind)| Some((kind, name.strip_prefix(prefix)?.parse::<i32>().ok()?))) else {
+            let Some((kind, number)) = original_folder(&name) else {
                 continue;
             };
             let Some(das) = daolib_sys::save::slot_file(&folder.path()) else {
@@ -232,7 +184,7 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
             });
         }
     }
-    out.sort_by_key(|e| std::cmp::Reverse(e.at));
+    newest_first(&mut out);
     out
 }
 
@@ -256,8 +208,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
             .map(|e| crate::save::savewrite::hero_folder(&e.hero))
             .filter(|h| !h.is_empty()),
     );
-    names.sort_by_key(|n| n.to_lowercase());
-    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    hero_folders(&mut names);
     let mut heroes: Vec<(u64, HeroEntry)> = names
         .into_iter()
         .map(|name| {
@@ -332,7 +283,7 @@ fn saves_of(install: &daolib_sys::Index, hero: &str, all: bool, talks: &Talks) -
             .into_iter()
             .filter(|e| if e.own { all || e.kind == 0 } else { all }),
     );
-    out.sort_by_key(|e| std::cmp::Reverse(e.at));
+    newest_first(&mut out);
     out
 }
 
@@ -854,15 +805,6 @@ mod tests {
         assert_eq!(tree.saves.hero, "Leliana");
         hero_selected(&mut tree, "SaveLoad.LoadGame 1 0");
         assert_eq!(tree.saves.hero, "Leliana");
-    }
-
-    /// An own save's file names its slot and kind: a manual slot, a character's autosave (a name with `_` in it too).
-    #[test]
-    fn own_saves_slot_and_kind_by_file() {
-        assert_eq!(own_slot("slot_7"), (7, 0));
-        assert_eq!(own_slot("autosave_Tester_3"), (3, 1));
-        assert_eq!(own_slot("autosave_Two_Names_2"), (2, 1));
-        assert_eq!(own_slot("lot_camp1"), (9000, 0));
     }
 
     /// The list's name as 0x006CF550 makes it: no word for a manual save, which shows its own name, else its area, else
