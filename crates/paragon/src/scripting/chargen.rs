@@ -251,10 +251,9 @@ mod chargen_tests {
     }
 
     /// The hero a creation makes, its world kept.
-    fn made(c: &Chargen) -> Option<(ScriptWorld, daolib_sys::Index)> {
+    fn made(c: &Chargen) -> Option<(ScriptWorld, std::sync::Arc<daolib_sys::Index>)> {
         let game = game()?;
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let install = crate::test_support::install()?;
         let mut world = ScriptWorld(world_of_campaign(&game, &install));
         let mut cache = ScriptCache::default();
         make_character(&mut world, &install, &mut cache, None, c).expect("made");
