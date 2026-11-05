@@ -85,19 +85,6 @@ fn placeable_collisions(
     }
 }
 
-/// Whether a point is inside an outline (the crossing rule).
-fn inside(p: Vec2, outline: &[Vec2]) -> bool {
-    let mut odd = false;
-    let n = outline.len();
-    for i in 0..n {
-        let (a, b) = (outline[i], outline[(i + n - 1) % n]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            odd = !odd;
-        }
-    }
-    odd
-}
-
 /// Each creature's crossings of the area's triggers and areas of effect, as ENTER and EXIT to each: the one record of
 /// what a creature stands in and its diff (paragon_core's `creatures_moved`, the engine's 0x006AE100; DAOLib
 /// dev/script_commands/aoe.md, "A creature walking in"), a trigger's test its outline here (0x00799130, an even-odd
@@ -109,7 +96,7 @@ fn cross_triggers(triggers: Res<Triggers>, mut world: ResMut<ScriptWorld>) {
             .0
             .iter()
             .find(|t| t.0 == trigger)
-            .is_some_and(|(_, outline)| inside(Vec2::new(at[0], at[1]), outline))
+            .is_some_and(|(_, outline)| paragon_core::use_rules::inside([at[0], at[1]], outline))
     };
     paragon_core::creatures_moved(&mut world.0, &ids, &holds);
 }
@@ -131,41 +118,11 @@ pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: 
         .get(object)
         .and_then(|o| placeable_action(install, &o.resref, o.state.get("placeable_state").copied().unwrap_or(0)))
         .unwrap_or(0);
-    // The order runs EVENT_TYPE_PLACEABLE_ONCLICK (78) at once on the user's own script (lib-agent-2's
-    // reading of Orders::UseObject), the event's target the placeable and its creator the user:
-    // player_core passes it on to its target (SignalEvent(GetEventTarget(ev), ev)).
-    let mut click = paragon_core::EventData::new(78);
-    click.target = object;
-    click.creator = user;
-    click.objects = vec![object];
-    let at = world.0.now;
-    world.0.queue_to(
-        user,
-        paragon_core::Queued {
-            at,
-            event: click,
-            script: None,
-        },
-    );
-    world.0.clear_all_commands(user);
-    world.0.add_command(
-        user,
-        paragon_core::CommandData {
-            kind: paragon_core::USE_OBJECT,
-            ints: vec![action],
-            objects: vec![object],
-            ..paragon_core::CommandData::default()
-        },
-    );
+    paragon_core::use_rules::use_order(&mut world.0, object, user, action);
     info!("use order: {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
 }
 
-/// Whether an object can be used or selected: SetObjectInteractive (676) off makes it neither, as
-/// a placeable's state with no actions does (a door's Dead row), but leaves it drawn (lib-agent-2,
-/// SetPlaceableState at 0x0074F9D0).
-fn interactive(o: &paragon_core::Object) -> bool {
-    o.state.get("interactive").copied().unwrap_or(1) != 0
-}
+use paragon_core::use_rules::interactive;
 
 /// A placeable's use action in a state, by its template (sf-objects; see `use_object`).
 fn placeable_action(install: &daolib_sys::Index, resref: &str, state: i32) -> Option<i32> {
