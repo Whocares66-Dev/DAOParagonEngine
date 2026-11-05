@@ -1735,6 +1735,38 @@ pub(super) fn places_to_world(
     }
 }
 
+/// A creature a script has just placed (`SetPosition`, a pooled creature taken by `CreateObject`: the world's `placed`) is moved
+/// where the script put it before any command of this frame begins. The exe's `SetPosition` writes the object's place at
+/// once (0x006B5EF0), and the commands that follow read it; `places_to_world`, later in the frame, would leave a command
+/// beginning in the frame of the placement to search from the creature's drawn place (a pooled creature taken from its
+/// parking at (65505, 65505) found no path, #417). `places_to_world` still takes the list and does the same.
+pub(super) fn place_early(
+    world: Res<ScriptWorld>,
+    mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
+    mut creatures: Query<(
+        Entity,
+        &ScriptObject,
+        &mut Transform,
+        Option<&mut crate::world::level::Walker>,
+    )>,
+) {
+    if world.0.placed.is_empty() {
+        return;
+    }
+    for (entity, object, mut at, walker) in &mut creatures {
+        if !world.0.placed.contains(&object.0) {
+            continue;
+        }
+        let Some(o) = world.0.get(object.0) else { continue };
+        teleports.write(crate::render::vfx::PlaceTeleport(entity));
+        at.translation = Vec3::from_array(o.position);
+        at.rotation = Quat::from_rotation_z(o.facing.to_radians());
+        if let Some(mut walker) = walker {
+            walker.facing = o.facing.to_radians();
+        }
+    }
+}
+
 /// The places of an object's model's nodes that `places_to_world` gives the script world, in the level's space.
 #[derive(Default)]
 struct ModelPlaces {

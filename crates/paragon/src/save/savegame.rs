@@ -351,7 +351,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         can_level_up: _,     // not restored: derived from the points (CanLevelUp 0x006ACBC0)
         controllable: _,     // not restored: no reader of it yet
         non_party: _,        // the caller (adopt_party) lists it
-        pool_name: _,        // not restored: the party picker's
+        pool_name,           // the area's pool it joins (SetLocation 0x006B6E0B, CCArea::AddPooledObject)
+        pool_available,      // the pool reference's available byte (0x405F)
         money: _,            // the party's purse, restored with the party
         class_ranks: _,      // not restored: no reader of it yet
         morph: _,            // the hero's head, embedded by the caller
@@ -366,6 +367,20 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     } = c;
     let queued = f.world.queue_len();
     let now = f.world.now;
+    // An area's pooled creature rejoins its area's pool, in the order the area's creatures are restored (the exe's
+    // SetLocation 0x006B6E0B adds it as it enters). The party's own pool is another thing.
+    // LoadFromStruct 0x006BF5E0..: the name (0x405E) ensures the reference, and the byte (0x405F), where the save has one,
+    // sets it (its constructor leaves it available); then SetLocation adds it to its area's pool.
+    if !pool_name.is_empty()
+        && !paragon_script::party_pool(f.world).contains(&id)
+        && let Some(area) = f.world.get(id).map(|o| o.area)
+    {
+        f.world.ensure_pool_ref(id, pool_name);
+        if let Some(available) = *pool_available {
+            f.world.set_pool_available(id, available);
+        }
+        f.world.add_pooled(area, id);
+    }
     if let Some(o) = f.world.get_mut(id) {
         o.set_loaded_active(c.active);
         o.position = c.position;

@@ -1308,6 +1308,12 @@ pub(crate) fn carry_out(
                     .map(|o| o.position),
             };
             let Some(target) = target.map(Vec3::from_array) else {
+                if trace {
+                    info!(
+                        "{now:.2} s: object {} has no target to move to ({:?})",
+                        object.0, command.objects
+                    );
+                }
                 // CommandMoveToObject's start (0x00746F00) with an id that names no object adds no sub-action, and a
                 // command with none ends in success (DAOLib dev/script_commands/commands.md); the others fail.
                 world.0.complete(

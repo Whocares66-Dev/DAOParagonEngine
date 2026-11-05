@@ -307,6 +307,7 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
     o.roam_radius = c.roam_radius;
     o.roam_center = c.roam_center;
     o.pool_name = a.s(&c.pool_name);
+    o.pool_available = c.pool_available.map_or(-1, i32::from);
     o.has_stats = i32::from(c.has_stats);
     (o.spells, o.spell_count) = a.v(c.spells.clone());
     (o.talents, o.talent_count) = a.v(c.talents.clone());

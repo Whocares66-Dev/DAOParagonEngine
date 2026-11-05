@@ -75,16 +75,17 @@ pub fn set_decay_delay(world: &mut World, creature: u32, ms: f64) {
     }
 }
 
-/// Whether a dead creature may decay (0x006A3AD0): yes if a delay was set; no for a party member (inferred),
-/// a NoPermDeath one (+0xBD8), or one placed dead (CREATURE_SPAWN_DEAD above 0); else only behaviours 0 and 3.
-/// The decay-blocking effect (type 4) and +0xBD4 are not read.
+/// Whether a dead creature may decay (`CanCorpseDecay` 0x006A3AD0): yes if a delay was set; no for a NoPermDeath one (+0xBD8)
+/// that has no pool reference (a pooled creature's +0xBD8 is the script's `bNoPermDeath`, kept for `GetCanDiePermanently`, and
+/// does not stop its decay), for a member of the party's pool (`IsInPartyPool`), or one placed dead (CREATURE_SPAWN_DEAD above 0);
+/// else only behaviours 0 and 3. +0xBD4 is not read (INFERRED, #169).
 pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
     let Some(o) = f.world.get(creature) else { return false };
     if o.creature.decay.delay_set {
         return true;
     }
     if crate::party::pool(f.world).contains(&creature)
-        || o.state.get("no_perm_death").is_some_and(|&v| v != 0)
+        || (o.creature.pool.is_none() && o.state.get("no_perm_death").is_some_and(|&v| v != 0))
         || o.locals
             .ints
             .get(crate::effects::death::SPAWN_DEAD)
@@ -95,8 +96,8 @@ pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
     matches!(behaviour(f, creature), 0 | 3)
 }
 
-/// `Decay(atEnd)` (0x006B98E0), once (+0x794): not with no bag before 15 s dead, nor for a corpse that may not
-/// decay (the area pool's +0xB60 is not modelled). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so
+/// `DecayCorpse(atEnd)` (0x006B98E0), once (+0x794): not with no bag before 15 s dead, nor for a corpse that may not
+/// decay, nor for a pooled creature (+0xB60: it is lent again, never destroyed, `decay_corpses`). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so
 /// the body goes as the fade ends; the world's destroy path takes it) and moves the loot into the body bag. The
 /// bag stays (the creature's destroy leaves it, `World::destroy`). Of the bag's placing at the corpse (0x007526F0) only
 /// its model is played (`dress_body_bag`): the bag was made at the corpse's place; its update (0x0069B900) is not.
@@ -106,7 +107,7 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     if o.creature.decay.stepped || (bag.is_none() && o.creature.decay.dead_ms < NO_BAG_WAIT_MS) {
         return;
     }
-    if !decayable(f, creature) {
+    if o.creature.pool.is_some() || !decayable(f, creature) {
         return;
     }
     let delay = if at_end { 0.0 } else { STEP_LEFT_MS / 1000.0 };
@@ -167,6 +168,11 @@ pub fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
         if f.world.update_held(id) {
             continue;
         }
+        // A pooled creature that is not active is waiting in its pool: nothing updates it (`UpdateCorpseDecay`'s first test,
+        // slot 0x1D0, INFERRED to be the creature's activity).
+        if f.world.get(id).is_some_and(|o| o.creature.pool.is_some() && !o.active) {
+            continue;
+        }
         if !f.world.creature_dead(id) {
             // Revived (the health handler sets +0xC88 to 0): the decay starts again.
             if let Some(o) = f.world.get_mut(id) {
@@ -190,6 +196,11 @@ pub fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
             f.world.decay.pending.retain(|&p| p != id);
             if !stepped {
                 step(f, id, true);
+            }
+            // The end of `UpdateCorpseDecay` (0x006BC670): a pooled creature is deactivated (slot 0x140(0), `SetActive`), which
+            // makes it available again for `CreateObject` ([`World::set_active`]), dead as it is until it is taken.
+            if f.world.get(id).is_some_and(|o| o.creature.pool.is_some()) {
+                f.world.set_active(id, false);
             }
             continue;
         }

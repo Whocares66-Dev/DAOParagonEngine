@@ -736,11 +736,15 @@ impl Functions<'_> {
                 }
                 m.push(Value::Int(0));
             }
-            // CreatePool: no pools; FALSE, the creatures being placed as the area places them.
+            // CreatePool (0x006598D0, DAOLib dev/script_commands/objects.md): the pool in the area of the controlled
+            // creature (`Functions::create_pool`).
             213 => {
-                m.pop()?;
-                m.pop_int()?;
-                m.push(Value::Int(0));
+                let template = m.pop_string()?;
+                let size = m.pop_int()?;
+                let area = crate::party::controlled(self.world);
+                let area = self.world.get(area).map_or(0, |c| c.area);
+                let made = self.create_pool(area, &template, size);
+                m.push(Value::Int(made.into()));
             }
             310 => {
                 let id = m.pop_int()?;

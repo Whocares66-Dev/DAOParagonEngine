@@ -464,6 +464,208 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
     assert_eq!(w.get(loading).unwrap().position, [5.0, 0.0, 7.0]);
 }
 
+/// A pool of two hurlocks parked and available (what `CreatePoolCreatures` 0x00687570 leaves), in an area.
+fn pooled(w: &mut World) -> (u32, u32, u32) {
+    let area = area_with(w);
+    let ids: Vec<u32> = (0..2)
+        .map(|i| {
+            let id = w.add(
+                ObjectType::Creature,
+                &format!("pool_hurlock{i}"),
+                "hurlock",
+                area,
+                crate::world::pool::PARKING,
+            );
+            w.get_mut(id).unwrap().active = false;
+            w.ensure_pool_ref(id, "hurlock.utc");
+            w.add_pooled(area, id);
+            id
+        })
+        .collect();
+    (area, ids[0], ids[1])
+}
+
+fn here(area: u32) -> crate::commands::Location {
+    crate::commands::Location {
+        area,
+        position: [3.0, 4.0, 0.0],
+        facing: 90.0,
+        orientation: None,
+    }
+}
+
+/// `CCArea::CreateObject` (0x00687830): where the area has a pool of the template, the first available member is taken and
+/// made unavailable (0x0069E300), put at the location, and nothing new is made; the second call takes the second.
+#[test]
+fn a_pooled_template_is_taken_from_its_pool() {
+    let mut w = World::default();
+    let (area, first, second) = pooled(&mut w);
+    let before = w.ids().len();
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
+    assert!(f.world.get(first).unwrap().active);
+    assert_eq!(f.world.get(first).unwrap().position, [3.0, 4.0, 0.0]);
+    assert!(!f.world.pool_available(first));
+    // Asked by its resource's name too ("hurlock.utc").
+    assert_eq!(f.create_object(32, "hurlock.utc", here(area), "", false), second);
+    assert!(
+        !f.world.get(second).unwrap().active,
+        "bSpawnActive 0 leaves it inactive"
+    );
+    assert_eq!(f.world.ids().len(), before, "nothing was made");
+}
+
+/// A pool with nothing available gives nothing; a member made available again (`SetActive(false)`, 0x006B5D90 ->
+/// 0x0069E300) is the one taken next.
+#[test]
+fn an_exhausted_pool_gives_nothing_and_a_freed_member_is_reused() {
+    let mut w = World::default();
+    let (area, first, second) = pooled(&mut w);
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
+    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), second);
+    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), OBJECT_INVALID);
+    f.world.set_active(first, false);
+    assert!(
+        f.world.pool_available(first),
+        "SetActive(false) frees a pooled creature"
+    );
+    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
+    // Being active is not being available: the second, active and taken, stays taken.
+    assert!(!f.world.pool_available(second));
+}
+
+/// `SetActive(false)` frees a pooled creature unless its head is gone (the appearance's +0x5D).
+#[test]
+fn a_decapitated_pooled_creature_is_not_freed_by_being_deactivated() {
+    let mut w = World::default();
+    let (_, first, second) = pooled(&mut w);
+    w.set_pool_available(first, false);
+    w.set_pool_available(second, false);
+    w.get_mut(second).unwrap().state.insert("decapitated", 1);
+    w.set_active(first, false);
+    w.set_active(second, false);
+    assert!(w.pool_available(first));
+    assert!(!w.pool_available(second));
+}
+
+/// `ResetPooledCreature` (0x006AB900): a taken corpse has its health back (the health handler revives it) and the team it
+/// began with.
+#[test]
+fn a_taken_corpse_is_reset() {
+    let mut w = World::default();
+    let (area, first, _) = pooled(&mut w);
+    {
+        let o = w.get_mut(first).unwrap();
+        o.state.insert("team", 7);
+        o.state.insert("team_original", 2);
+        o.properties
+            .insert((crate::combat::HEALTH, crate::world::properties::TOTAL), 30.0);
+    }
+    w.set_dead_for_test(first, true);
+    assert!(w.creature_dead(first));
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
+    assert!(!f.world.creature_dead(first));
+    assert_eq!(f.world.get(first).unwrap().state.get("team"), Some(&2));
+}
+
+/// The pool's slots: `CreatePool` 0x00687410 opens `size` empty slots, in the loading mode only, for 1 to 50 and a template with no
+/// pool yet; `CreatePoolCreatures` 0x00687570 fills each with a parked, tagged, inactive, available creature.
+#[test]
+fn a_pool_is_opened_empty_and_filled_at_the_load() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    assert!(!f.create_pool(area, "wolf", 3), "not outside the loading mode");
+    f.world.interface.game_mode = GameMode::Loading;
+    assert!(!f.create_pool(area, "wolf", 0));
+    assert!(!f.create_pool(area, "wolf", 51));
+    assert!(f.create_pool(area, "wolf.utc", 3));
+    assert!(!f.create_pool(area, "wolf", 3), "that pool exists");
+    assert_eq!(
+        f.world.pool(area, "wolf"),
+        Some(&[crate::world::pool::EMPTY_SLOT; 3][..])
+    );
+    assert_eq!(f.world.first_available_pooled(area, "wolf"), None);
+    f.create_pool_creatures(area);
+    let slots = f.world.pool(area, "wolf").unwrap().to_vec();
+    assert_eq!(slots.len(), 3);
+    for (i, id) in slots.iter().enumerate() {
+        let o = f.world.get(*id).expect("made");
+        assert_eq!(o.tag, format!("pool_wolf{i}"));
+        assert!(!o.active);
+        assert_eq!(o.position, crate::world::pool::PARKING);
+        assert!(f.world.pool_available(*id));
+    }
+    // Again: no slot is empty, nothing more is made.
+    let count = f.world.ids().len();
+    f.create_pool_creatures(area);
+    assert_eq!(f.world.ids().len(), count);
+}
+
+/// A save's pool members rejoin the pool in the order the area loads them (`AddPooledObject` 0x00687360 appends once and fills
+/// no slot), with the availability byte they were saved with (0x405F; the reference's constructor 0x0069F870 leaves it true where
+/// the save has none); a pool already open is not reopened.
+#[test]
+fn a_saves_pool_is_restored_with_its_availability() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let a = w.add(ObjectType::Creature, "pool_ghoul0", "ghoul", area, [1.0, 1.0, 0.0]);
+    let b = w.add(ObjectType::Creature, "pool_ghoul1", "ghoul", area, [2.0, 1.0, 0.0]);
+    let c = w.add(ObjectType::Creature, "pool_ghoul2", "ghoul", area, [3.0, 1.0, 0.0]);
+    for (id, available) in [(a, Some(false)), (b, None), (c, Some(true))] {
+        w.ensure_pool_ref(id, "Ghoul.utc");
+        if let Some(available) = available {
+            w.set_pool_available(id, available);
+        }
+        w.add_pooled(area, id);
+        w.add_pooled(area, id);
+    }
+    assert_eq!(
+        w.pool(area, "ghoul.utc"),
+        Some(&[a, b, c][..]),
+        "appended once, in order"
+    );
+    assert_eq!(w.first_available_pooled(area, "ghoul"), Some(b));
+    w.interface.game_mode = GameMode::Loading;
+    let mut f = Functions::new(&mut w);
+    assert!(!f.create_pool(area, "ghoul", 5), "the area's pool exists");
+}
+
+/// A pooled creature dead for the corpse time is deactivated and so freed, never destroyed (UpdateCorpseDecay 0x006BC670 ends with
+/// slot 0x140(0); DecayCorpse 0x006B98E0 skips a creature with a pool reference).
+#[test]
+fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_not_destroyed() {
+    let mut w = World::default();
+    let (area, first, _) = pooled(&mut w);
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.create_object(32, "hurlock", here(area), "", true), first);
+    f.world.set_dead_for_test(first, true);
+    f.world.get_mut(first).unwrap().creature.decay.dead_ms = 59_000.0;
+    f.world.now += 2.0;
+    crate::combat::decay::decay_corpses(&mut f, 2.0);
+    f.world.destroy_due();
+    let o = f.world.get(first).expect("a pooled creature is not destroyed");
+    assert!(!o.active);
+    assert!(f.world.pool_available(first));
+    assert_eq!(f.world.first_available_pooled(area, "hurlock"), Some(first));
+}
+
+/// GetResRef (0x006594E0) reads the wide string at +0x1CC, which `CCCreature::LoadTemplate` (0x006A27B0) filled from the resref it
+/// was given: for a pooled creature, `CreatePoolCreatures` gave it the pool's resource as `CreatePool` had it, extension and all.
+#[test]
+fn a_pooled_creatures_resref_is_its_pools_resource() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let plain = w.add(ObjectType::Creature, "t", "hurlock", area, [0.0; 3]);
+    let pooled = w.add(ObjectType::Creature, "pool_hurlock0", "hurlock", area, [0.0; 3]);
+    w.ensure_pool_ref(pooled, "hurlock.utc");
+    let answer = |w: &mut World, o: u32| crate::combat::tests::call(w, plain, 208, &[Value::Object(o)]);
+    assert_eq!(answer(&mut w, plain), [Value::String("hurlock".into())]);
+    assert_eq!(answer(&mut w, pooled), [Value::String("hurlock.utc".into())]);
+}
+
 #[test]
 fn nearest_by_tag() {
     let mut world = World::default();

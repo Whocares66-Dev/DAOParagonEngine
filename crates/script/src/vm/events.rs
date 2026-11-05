@@ -159,12 +159,24 @@ pub fn dispatch(
             world.queue_to(target, queued);
             continue;
         }
+        // Step 5 goes on with `CreatePoolCreatures` for the controlled creature's area (0x006C9186, after the world update
+        // and the list's scripts): the pools its scripts opened (`CreatePool`, loading mode only) get their creatures.
+        if matches!(kind, 39 | 43) && std::mem::take(&mut world.pools_due) {
+            let area = world
+                .object(crate::party::controlled(world))
+                .map_or(crate::vm::value::OBJECT_INVALID, |c| c.area);
+            let mut functions = Functions::new(world);
+            functions.data = data;
+            functions.create_pool_creatures(area);
+            done.log.append(&mut functions.log);
+        }
         if matches!(kind, 38 | 42)
             && world
                 .get(target)
                 .is_some_and(|o| o.kind == crate::world::ObjectType::Area)
         {
             world.list_scripts.preload_ran();
+            world.pools_due = true;
         }
         deliver(world, scripts, data, &mut done, target, queued);
     }
@@ -474,6 +486,34 @@ mod tests {
         assert!(o.current.is_none(), "the use under way ended");
         assert_eq!(o.commands.len(), 1);
         assert!(o.commands[0].is_static, "a static command stays");
+    }
+
+    /// An area load's step 5 (0x006C9186, `GameModeLoading::AreaLoadSteps`): the pools a script opened in the loading mode get their
+    /// creatures after the area's PRELOADEXIT and before its POSTLOADEXIT is delivered, in the controlled creature's area.
+    #[test]
+    fn a_pools_creatures_are_made_between_preloadexit_and_postloadexit() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        crate::party::set_selection(&mut world, hero);
+        world.interface.game_mode = crate::interface::GameMode::Loading;
+        assert!(world.open_pool(area, "arl101cr_undead.utc", 4));
+        for kind in [38, 39] {
+            let mut e = EventData::new(kind);
+            e.target = area;
+            let at = world.now;
+            world.queue(Queued {
+                at,
+                event: e,
+                script: None,
+            });
+        }
+        dispatch(&mut world, &mut table(), None);
+        let slots = world.pool(area, "arl101cr_undead").unwrap().to_vec();
+        assert_eq!(slots.len(), 4);
+        assert!(slots.iter().all(|&s| world.get(s).is_some_and(|o| !o.active)));
+        assert!(world.first_available_pooled(area, "arl101cr_undead").is_some());
     }
 
     /// The EXIT's creator is the controlled creature (`[[app+0xD0]+0x5C]`, 0x0069D2E0 at 0x0068B0F7), not the hero: with a

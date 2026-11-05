@@ -292,7 +292,11 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
     Some(SavedCreature {
         plot_giver: state("plot_giver").unwrap_or(0) != 0,
         id,
-        template: o.resref.clone(),
+        template: o
+            .creature
+            .pool
+            .as_ref()
+            .map_or_else(|| o.resref.clone(), |p| p.name.clone()),
         tag: o.tag.clone(),
         position: o.position,
         orientation: quaternion(o.facing),
@@ -324,7 +328,9 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         follower_follow: state("follow_party_leader").unwrap_or(1) != 0,
         roam_radius: o.roam_radius,
         roam_center: o.roam.as_ref().map_or([0.0; 3], |r| r.position),
-        pool_name: String::new(),
+        // The pool reference (+0xB60): the name (0x405E) is the resource's, with its extension, as the exe's CreatePool keeps it.
+        pool_name: o.creature.pool.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
+        pool_available: o.creature.pool.as_ref().map(|p| p.available),
         has_stats: !o.properties.is_empty(),
         spells: Vec::new(),
         talents: abilities,

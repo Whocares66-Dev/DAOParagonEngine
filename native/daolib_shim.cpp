@@ -8269,6 +8269,7 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
     o.roam_radius = c.roamRadius.value_or(0.0f);
     Put(o.roam_center, c.roamCenter.value_or(sv::Vec3{}));
     o.pool_name = a.Str(c.poolName.value_or(L""));
+    o.pool_available = c.poolAvailable ? static_cast<int32_t>(*c.poolAvailable) : -1;
     o.has_stats = c.stats.has_value();
     if (c.stats)
     {

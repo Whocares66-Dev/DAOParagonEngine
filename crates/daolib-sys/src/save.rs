@@ -207,6 +207,7 @@ mod sys {
         pub roam_radius: f32,
         pub roam_center: [f32; 3],
         pub pool_name: *const c_char,
+        pub pool_available: i32,
         pub has_stats: i32,
         pub spells: *const i32,
         pub spell_count: u32,
@@ -919,6 +920,8 @@ pub struct SavedCreature {
     pub roam_radius: f32,
     pub roam_center: [f32; 3],
     pub pool_name: String,
+    /// A pool member's availability byte (0x405F, the pool object's +0x1C): none where the save has none.
+    pub pool_available: Option<bool>,
     /// False where the save has no stats list for it (core's `stats` none: the template's Combatant flag is set, the writer saves combatants' stats only): the template's stats stay. Not "never active".
     pub has_stats: bool,
     pub spells: Vec<i32>,
@@ -1527,6 +1530,7 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
         roam_radius: c.roam_radius,
         roam_center: c.roam_center,
         pool_name: cs(c.pool_name),
+        pool_available: (c.pool_available >= 0).then_some(c.pool_available != 0),
         has_stats: c.has_stats != 0,
         spells: list(c.spells, c.spell_count).to_vec(),
         talents: list(c.talents, c.talent_count).to_vec(),

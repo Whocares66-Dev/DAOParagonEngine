@@ -40,7 +40,7 @@ use paragon_script::World;
 use performer::effects::effect_poses;
 use performer::{
     PlayRow, additive_animations, appear_clips, bound_to_cut, deathblow, evade, fetch_clips, idle_twitch, lod_bands,
-    mark_named_nodes, move_weapons, places_to_world, play_rows, scene_fades, trace_clips,
+    mark_named_nodes, move_weapons, place_early, places_to_world, play_rows, scene_fades, trace_clips,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -323,6 +323,7 @@ impl Plugin for ScriptPlugin {
                     graphics_detail,
                     ambient_continue,
                     run_scripts,
+                    place_early,
                     use_abilities,
                     conjuring_to_world,
                     fetch_clips,

@@ -187,6 +187,9 @@ pub struct CreatureData {
     /// The corpse decay's state (decay.rs): the milliseconds since death (+0xC88), whether a delay was
     /// set (+0xC8C), whether the decay step has run (+0x794), and the fade's alpha (+0x190) while it runs.
     pub decay: crate::combat::decay::CorpseDecay,
+    /// Its pool reference (`CCCreature` +0xB60, `CreaturePoolRef`): the area pool it belongs to and whether it may be taken
+    /// (world/pool.rs).
+    pub pool: Option<crate::world::pool::PoolRef>,
     /// The areas of effect and triggers it stands in (+0xBA8, a `std::vector<unsigned int>`, one record for both): set by
     /// its own crossings (0x006AE100) and by an area of effect's scan (0x007E5950) (aoe.rs); what `IsInAOE` (0x006AE2B0)
     /// and `GetCreaturesInAOE` (0x007E5E60) read.

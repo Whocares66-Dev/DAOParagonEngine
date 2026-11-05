@@ -1519,6 +1519,7 @@ extern "C"
         float roam_radius;
         float roam_center[3];
         const char *pool_name;
+        int32_t pool_available; // the pool member's availability byte (0x405F): -1 where the save has none, else 0 or 1
         int32_t has_stats; // 0: the template's stats stay
         const int32_t *spells;
         uint32_t spell_count;

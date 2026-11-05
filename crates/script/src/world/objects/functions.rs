@@ -310,8 +310,8 @@ impl Functions<'_> {
                 let l = self.pop_location(m)?;
                 let script = m.pop_string()?;
                 let active = m.pop_int()? != 0;
-                m.pop_int()?; // bNoPermDeath: pools are not kept
-                let made = self.create_object(kind, &template, l, &script, active);
+                let no_perm_death = m.pop_int()?; // kept as +0xBD8 by a pooled creature only (0x00669550)
+                let made = self.create_object_flagged(kind, &template, l, &script, active, no_perm_death);
                 m.push(Value::Object(made));
             }
             707 => {
@@ -961,6 +961,15 @@ impl World {
         }
         if !active && !kept {
             self.dying.retain(|d| d.creature != o);
+            // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes available
+            // again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's +0x5D, the
+            // Decapitate event 0x006AAC20; the host's "decapitated" state, which nothing sets yet: INFERRED, #169).
+            let headless = self
+                .get(o)
+                .is_some_and(|x| x.state.get("decapitated").is_some_and(|&v| v != 0));
+            if !headless {
+                self.set_pool_available(o, true);
+            }
         }
     }
 

@@ -8,6 +8,7 @@ pub(crate) mod game;
 pub(crate) mod objects;
 pub(crate) mod placement;
 pub(crate) mod plots;
+pub(crate) mod pool;
 pub(crate) mod properties;
 
 use std::collections::{HashMap, VecDeque};
@@ -511,6 +512,10 @@ pub struct World {
     pub spawn_dead_pending: Vec<u32>,
     /// How many tag registrations there have been (`Object::registered`).
     registrations: u64,
+    /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
+    pools: Vec<pool::AreaPool>,
+    /// Whether an area's load has reached its step 5 (PRELOADEXIT delivered), where `CreatePoolCreatures` runs (0x006C9186).
+    pub(crate) pools_due: bool,
     /// Each area's list by its resref and its tag, lowercase: the campaign's tree (the host's).
     area_lists: HashMap<String, String>,
     /// The running campaign's .cif package list, lower-cased (`IsPackageLoaded`).
@@ -630,6 +635,8 @@ impl Default for World {
             moving: Default::default(),
             spawn_dead_pending: Vec::new(),
             registrations: 0,
+            pools: Vec::new(),
+            pools_due: false,
             area_lists: HashMap::new(),
             packages: Vec::new(),
             current_list: None,

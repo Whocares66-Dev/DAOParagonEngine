@@ -732,6 +732,12 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
     Put(c.trackable, v.trackable, make);
     Put(c.roamRadius, v.roam_radius, false);
     Put(c.roamCenter, V3(v.roam_center), false);
+    // A pool member (CreaturePoolRef, +0xB60): its pool's name (0x405E) and whether it is free (0x405F, the byte at the pool
+    // object's +0x1C), written wherever the creature has a pool, the original's or not.
+    if (v.pool_name != nullptr && v.pool_name[0] != '\0')
+        Put(c.poolName, Wide(v.pool_name), true);
+    if (v.pool_available >= 0)
+        Put(c.poolAvailable, static_cast<std::uint8_t>(v.pool_available != 0), true);
     // A corpse's clock and its bag (SavegameCreatureTimeBeforeDecay's TimeSinceDeath 16481, BodybagId 16600).
     Put(c.timeSinceDeath, v.time_since_death, false);
     if (v.body_bag_id >= 0)

@@ -374,6 +374,12 @@ impl Functions<'_> {
                 return Ok(());
             }
             if let Some(x) = self.world.get_mut(o).filter(|o| fits(o)) {
+                // SetTeamId (0x0065BC30) writes the current team (+0x3C4) and not the original (+0x3C8), which a pooled
+                // creature's reset (0x006AB900) puts back: the team the creature had before its first change is kept.
+                if key == "team" {
+                    let before = x.state.get(key).copied().unwrap_or(-1);
+                    x.state.entry("team_original").or_insert(before);
+                }
                 x.state.insert(key, v);
                 // Only 1 enters combat; any other value runs the leave, which puts the attack target back to none
                 // (0x006ABBF0, DAOLib dev/ANIMATION.md).

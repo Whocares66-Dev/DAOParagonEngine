@@ -6,10 +6,53 @@ use crate::interface::GameMode;
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::ObjectType;
+use crate::world::pool::PARKING;
 
 impl Functions<'_> {
-    /// `CreateObject`'s work (and the remote's spawn): the object made from its template.
+    /// `CreateObject`'s work (and the remote's spawn): the object made from its template, with no `bNoPermDeath`.
     pub fn create_object(&mut self, kind: i32, template: &str, l: Location, script: &str, active: bool) -> u32 {
+        self.create_object_flagged(kind, template, l, script, active, 0)
+    }
+
+    /// `CCArea::CreateObject` (0x00687830) as the script's `CreateObject` handler (0x00669550) uses it. The area asked is the
+    /// controlled creature's, not the location's: where it has a pool of the template (+0x1D0, [`crate::world::pool`]) the
+    /// creature is one taken from it ([`Self::take_pooled`]), else a new one is made. The handler then, for a creature that
+    /// has a pool reference, runs `ResetPooledCreature` again and keeps a non-zero `bNoPermDeath` as its +0xBD8.
+    pub fn create_object_flagged(
+        &mut self,
+        kind: i32,
+        template: &str,
+        l: Location,
+        script: &str,
+        active: bool,
+        no_perm_death: i32,
+    ) -> u32 {
+        let name = crate::world::pool::pool_key(template);
+        // The controlled creature's area (0x0069D2E0, then its Area); with no controlled creature (a host without a party, a
+        // test) the location's, INFERRED.
+        let area = self
+            .world
+            .object(crate::party::controlled(self.world))
+            .map(|c| c.area)
+            .filter(|&a| self.world.get(a).is_some())
+            .unwrap_or(l.area);
+        if kind_of(kind) == Some(ObjectType::Creature) && self.world.pool(area, &name).is_some() {
+            let id = self.take_pooled(area, &name, l, script, active);
+            if id != OBJECT_INVALID {
+                self.reset_pooled_creature(id);
+                if no_perm_death != 0
+                    && let Some(o) = self.world.get_mut(id)
+                {
+                    o.state.insert("no_perm_death", no_perm_death);
+                }
+            }
+            return id;
+        }
+        self.make_object(kind, template, l, script, active)
+    }
+
+    /// A new object from its template (`CCArea::CreateObjectFromTemplate` 0x006861F0).
+    fn make_object(&mut self, kind: i32, template: &str, l: Location, script: &str, active: bool) -> u32 {
         let name = template.strip_suffix(".utc").or_else(|| template.strip_suffix(".utp"));
         let name = name.unwrap_or(template).to_ascii_lowercase();
         match kind_of(kind) {
@@ -84,6 +127,101 @@ impl Functions<'_> {
                 id
             }
             _ => OBJECT_INVALID,
+        }
+    }
+}
+
+impl Functions<'_> {
+    /// The pooled branch of `CCArea::CreateObject` (0x00687830, GOG): the first creature of the pool that is available
+    /// (`CreaturePoolRef::GetAvailable` 0x0069E310) is made unavailable (0x0069E300), `ResetPooledCreature` (0x006AB900,
+    /// [`Self::reset_pooled_creature`]) and `CCObject::SetPosition(location, 0)` (0x00695540: the place stored as given, its z
+    /// the location's, then `CCCreature::OnPositionChanged` 0x006B5EF0, which snaps to the ground only through a physics
+    /// controller, +0x770, and a parked creature has none: `SetActive(false)` destroyed it). Then the handler's orientation
+    /// and `SetActive(bSpawnActive)` (0x006B5D90), whose activation makes the controller (`CreatePhysicsController`
+    /// 0x006B1ED0, with the forced snap outside the loading mode: [`Self::snap_placement_forced`] as `make_object` has it), and the
+    /// override script (0x00669550). A pooled creature sends no SPAWN (DAOLib dev/LOAD_EVENTS.md). A pool with none available gives
+    /// OBJECT_INVALID: the exe's return register at the loop's end is unread (INFERRED, #169).
+    fn take_pooled(&mut self, area: u32, name: &str, l: Location, script: &str, active: bool) -> u32 {
+        let Some(id) = self.world.first_available_pooled(area, name) else {
+            return OBJECT_INVALID;
+        };
+        self.world.set_pool_available(id, false);
+        self.reset_pooled_creature(id);
+        let was_active = self.world.get(id).is_some_and(|o| o.active);
+        if let Some(o) = self.world.get_mut(id) {
+            o.position = l.position;
+            o.facing = l.facing;
+        }
+        self.world.set_active(id, active);
+        if active && !was_active && self.world.interface.game_mode != GameMode::Loading {
+            let landed = self.snap_placement_forced(id, l.position);
+            if let Some(o) = self.world.get_mut(id) {
+                o.position = landed;
+            }
+        }
+        if !script.is_empty()
+            && let Some(o) = self.world.get_mut(id)
+        {
+            o.script = script.to_string();
+        }
+        self.world.place(id);
+        id
+    }
+
+    /// `CCCreature::ResetPooledCreature` (0x006AB900): for a creature with a pool reference that is not available (it has just
+    /// been taken), its health (property 7) and its property 8 set to their totals (`SetCurrent(p, total, 1)`, 0x0071B320:
+    /// the health handler runs, so a corpse is revived by it, `OnHealthChanged` 0x006BC4B0), its team taken out of the area's
+    /// team of the current one and put in the original's, and its slot 0xB0 `Play(1, 1.0, -1.0, 1)` (the idle row at once,
+    /// which stands a corpse up: the host's, from its health). The original team (+0x3C8) is the team the creature had before
+    /// a script first changed it (INFERRED: a save does not keep it here).
+    pub(crate) fn reset_pooled_creature(&mut self, id: u32) {
+        if self.world.get(id).is_none_or(|o| o.creature.pool.is_none()) || self.world.pool_available(id) {
+            return;
+        }
+        for property in [crate::combat::HEALTH, 8] {
+            let total = self
+                .property(id, property, crate::world::properties::TOTAL)
+                .unwrap_or(0.0);
+            self.set_property(id, property, crate::world::properties::CURRENT, total);
+        }
+        if let Some(o) = self.world.get_mut(id)
+            && let Some(&original) = o.state.get("team_original")
+        {
+            o.state.insert("team", original);
+        }
+    }
+
+    /// `CCArea::CreatePool` (0x00687410) for the script's `CreatePool` (0x006598D0, DAOLib dev/script_commands/objects.md), in
+    /// the controlled creature's area: the pool opened with its slots empty ([`World::open_pool`]; the creatures come at the
+    /// load's step 5, [`Self::create_pool_creatures`]). Answers whether it made one.
+    pub fn create_pool(&mut self, area: u32, template: &str, size: i32) -> bool {
+        self.world.get(area).is_some() && self.world.open_pool(area, template, size)
+    }
+
+    /// `CCArea::CreatePoolCreatures` (0x00687570, from the area load's step 5, 0x006C9186): for each pool of the area, each
+    /// slot still empty gets a creature made from the template (`CreateObjectFromTemplate` type 6) at [`PARKING`], its id put
+    /// in the slot, a pool reference ensured (0x0069FCC0), tagged `pool_<template><index>` and `SetActive(false)` (slot
+    /// 0x140), which makes it available (`World::set_active`). A template that does not load leaves its slot empty.
+    pub fn create_pool_creatures(&mut self, area: u32) {
+        for (name, slots) in self.world.empty_pool_slots(area) {
+            for index in slots {
+                let at = Location {
+                    area,
+                    position: PARKING,
+                    facing: 180.0,
+                    orientation: None,
+                };
+                let id = self.make_object(32, &name, at, "", false);
+                if id == OBJECT_INVALID {
+                    continue;
+                }
+                self.world.fill_pool_slot(area, &name, index, id);
+                self.world.ensure_pool_ref(id, &name);
+                // `ECString::Left(name, length - 4)`: the exe cuts the extension's four characters whatever the name is.
+                let stem = name.char_indices().rev().nth(3).map_or("", |(at, _)| &name[..at]);
+                self.world.retag(id, &format!("pool_{stem}{index}"));
+                self.world.set_active(id, false);
+            }
         }
     }
 }
