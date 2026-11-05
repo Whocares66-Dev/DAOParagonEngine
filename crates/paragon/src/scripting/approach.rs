@@ -357,7 +357,8 @@ mod tests {
     #[test]
     fn an_approach_waiting_for_a_creature_in_its_way_does_nothing() {
         let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        let Ok(install) = daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))) else {
+        let Ok(install) = daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index")))
+        else {
             return;
         };
         let mut world = paragon_script::World::default();
@@ -380,9 +381,15 @@ mod tests {
                 view: &|_, _, _| true,
             };
             // Standing for 6.6 s in combat with the counter running would have ended it with -4; waiting, it goes on.
-            assert!(matches!(approach.walk(cx, Vec2::new(5.0, 5.0), true, true), Walk::Going(None)));
+            assert!(matches!(
+                approach.walk(cx, Vec2::new(5.0, 5.0), true, true),
+                Walk::Going(None)
+            ));
         }
-        assert!(!approach.stall.stood(here.to_array(), 0.0, true, 4), "the standing count did not run");
+        assert!(
+            !approach.stall.stood(here.to_array(), 0.0, true, 4),
+            "the standing count did not run"
+        );
         assert!(approach.search.is_none() && approach.goal.is_none());
     }
 }
