@@ -329,19 +329,7 @@ pub struct ModuleLoaded {
 /// The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and, for a new game,
 /// MODULE_START (19), queued to the module; a saved game's load sends MODULE_LOAD alone (DAOLib dev/LOAD_EVENTS.md).
 pub fn send_module_events(world: &mut paragon_core::World, from_save: bool) {
-    let module = world.module();
-    let kinds: &[i32] = if from_save { &[20] } else { &[20, 19] };
-    for &kind in kinds {
-        let mut e = paragon_core::EventData::new(kind);
-        e.target = module;
-        e.creator = module;
-        let at = world.now;
-        world.queue(paragon_core::Queued {
-            at,
-            event: e,
-            script: None,
-        });
-    }
+    paragon_core::area_rules::send_module_events(world, from_save);
 }
 
 /// The box of every placed model's origin, in Bevy's space, for the camera.
@@ -6362,26 +6350,20 @@ pub fn spawn_area(
     let module = world.0.module();
     let now = world.0.now;
     let area_object = {
-        let id = world.0.add_as(
+        // The area file's whole VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) before the save's over it.
+        let id = paragon_core::area_rules::add_area_object(
+            &mut world.0,
             area.saved_id,
-            paragon_core::ObjectType::Area,
             &area.tag,
-            &area.tag,
-            module,
-            [0.0; 3],
+            &area.script,
+            area.declared_locals(),
         );
-        let mut declared = paragon_core::Locals::default();
-        if let Some(a) = world.0.get_mut(id) {
-            a.script = area.script.clone();
-            // The area file's whole VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) before the save's over it.
-            a.locals = area.declared_locals();
-            declared = a.locals.clone();
-            // What the save tree kept of the area object: its variables and effects, over the file's.
-            if let Some((vars, effects)) = &area.saved_state {
-                crate::save::savegame::apply_area_state(a, vars, effects, now);
-            }
+        // What the save tree kept of the area object: its variables and effects, over the file's.
+        if let Some((vars, effects)) = &area.saved_state
+            && let Some(a) = world.0.get_mut(id)
+        {
+            crate::save::savegame::apply_area_state(a, vars, effects, now);
         }
-        world.0.declared_vars.insert(id, declared);
         id
     };
     shown_area.0 = Some(area_object);
@@ -6391,18 +6373,15 @@ pub fn spawn_area(
     // The hero's event script is default_player.utc's, given when the world is made
     // (scripting::world_of_campaign).
     let hero = world.0.hero();
-    if let Some(h) = world.0.get_mut(hero) {
-        h.area = area_object;
-    }
-    // Its area list the current one, which GetObjectByTag searches (World::by_tag).
-    world.0.enter(area_object);
+    // The hero in it, and its area list the current one, which GetObjectByTag searches (World::by_tag).
+    paragon_core::area_rules::enter_area(&mut world.0, area_object);
     if module_loaded.from_save {
         crate::save::savegame::adopt_party(&mut world.0, area_object);
         // The load runs in mode 9 (Loading), state 2 (a saved game's load), until the area's last load event has run
         // (savegame::end_loading).
         world.0.begin_loading(2);
     }
-    if !module_loaded.sent && !module_loaded.held {
+    if paragon_core::area_rules::module_events_due(module_loaded.sent, module_loaded.held) {
         module_loaded.sent = true;
         send_module_events(&mut world.0, module_loaded.from_save);
     }
@@ -6412,34 +6391,27 @@ pub fn spawn_area(
     // 28e94d5).
     let mut outlines = Vec::new();
     for t in area.triggers.iter().filter(|t| t.kind == 5 || t.kind < 0) {
-        let id = world.0.add_as(
-            t.placed.saved.as_ref().map(|s| s.id()),
-            paragon_core::ObjectType::Trigger,
-            &t.placed.tag,
-            &t.placed.template,
-            area_object,
-            t.placed.at.to_array(),
-        );
-        // An object restored from a save sends no SPAWN (its first-entry flag set: World::mark_spawned).
-        if t.placed.saved.is_none() {
-            world.0.add_to_area(id);
-        } else {
-            world.0.mark_spawned(id);
-        }
         let template = (t.kind < 0)
             .then(|| crate::world::area::template_script(&install.0, &format!("{}.utt", t.placed.template)))
             .flatten();
-        if let Some(o) = world.0.get_mut(id) {
-            o.active = t.placed.active;
-            match template {
-                Some(tt) => {
-                    o.script = tt.script;
-                    o.locals = tt.locals;
-                }
-                None => o.script = t.script.clone(),
-            }
-            t.placed.set_vars(&mut o.locals);
-        }
+        let id = paragon_core::area_rules::add_trigger(
+            &mut world.0,
+            area_object,
+            paragon_core::area_rules::TriggerObject {
+                saved_id: t.placed.saved.as_ref().map(|s| s.id()),
+                restored: t.placed.saved.is_some(),
+                tag: &t.placed.tag,
+                template: &t.placed.template,
+                at: t.placed.at.to_array(),
+                active: t.placed.active,
+                template_locals: template.map(|tt| paragon_core::area_rules::TemplateLocals {
+                    script: tt.script,
+                    locals: tt.locals,
+                }),
+                region_script: &t.script,
+            },
+            |locals| t.placed.set_vars(locals),
+        );
         if let Some(saved) = &t.placed.saved {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
                 crate::save::savegame::apply_saved(f, id, saved)
@@ -6453,18 +6425,18 @@ pub fn spawn_area(
     commands.insert_resource(crate::world::interact::Triggers(outlines));
     // The waypoints, objects the scripts find by tag (a transition's destination, a patrol's).
     for wp in &area.waypoints {
-        let id = world.0.add_as(
+        let id = paragon_core::area_rules::add_waypoint(
+            &mut world.0,
+            area_object,
             wp.saved.as_ref().map(|s| s.id()),
-            paragon_core::ObjectType::Waypoint,
             &wp.tag,
             &wp.template,
-            area_object,
             wp.at.to_array(),
+            wp.active,
+            wp.turn.to_euler(EulerRot::ZYX).0.to_degrees(),
         );
+        // Its map note, which the area map shows while it is enabled (CCWayPoint load, exe 0x007C4522).
         if let Some(o) = world.0.get_mut(id) {
-            o.active = wp.active;
-            o.facing = wp.turn.to_euler(EulerRot::ZYX).0.to_degrees();
-            // Its map note, which the area map shows while it is enabled (CCWayPoint load, exe 0x007C4522).
             crate::ui::fog::set_map_note(o, wp.map_note);
         }
         if let Some(saved) = &wp.saved {
@@ -6477,22 +6449,21 @@ pub fn spawn_area(
     // script, variables, mark-up and mark-down and stock; one a save restored (#154) is its template's with what the save
     // kept laid over, its stock the save's. A store reads no ObjectID from a save: it gets a new id at each load (SAVES.md).
     for st in &area.stores {
-        let id = world.0.add_as(
-            None,
-            paragon_core::ObjectType::Store,
+        let id = paragon_core::area_rules::add_store(
+            &mut world.0,
+            area_object,
             &st.tag,
             &st.template,
-            area_object,
             st.at.to_array(),
+            st.active,
+            crate::world::area::template_script(&install.0, &format!("{}.utm", st.template)).map(|tt| {
+                paragon_core::area_rules::TemplateLocals {
+                    script: tt.script,
+                    locals: tt.locals,
+                }
+            }),
+            |locals| st.set_vars(locals),
         );
-        if let Some(tt) = crate::world::area::template_script(&install.0, &format!("{}.utm", st.template))
-            && let Some(o) = world.0.get_mut(id)
-        {
-            o.script = tt.script;
-            o.locals = tt.locals;
-            o.active = st.active;
-            st.set_vars(&mut o.locals);
-        }
         let template = crate::world::area::store_template(&install.0, &st.template);
         if let Some(saved) = &st.saved {
             if let Some(o) = world.0.get_mut(id) {

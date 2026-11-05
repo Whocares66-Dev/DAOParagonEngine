@@ -43,52 +43,30 @@ pub struct Placed {
     pub saved: Option<crate::save::savegame::SavedObject>,
 }
 
-/// An instance's fields as script states, those it has alone (`Placed::instance_state`).
+/// An instance's fields as script states, those it has alone (`Placed::instance_state`): core's rule over its values.
 fn instance_state_of(f: &daolib_sys::InstanceFields) -> Vec<(&'static str, i32)> {
-    [
-        ("treasure_category", f.treasure_category),
-        ("pick_lock_level", f.pick_lock),
-        ("trap_detection_difficulty", f.trap_detection),
-        ("trap_disarm_difficulty", f.trap_disarm),
-        ("interactive", f.is_selectable.map(i32::from)),
-        ("interactive", f.useable.map(i32::from)),
-        ("team", f.team),
-        ("rank", f.rank),
-    ]
-    .into_iter()
-    .filter_map(|(key, value)| value.map(|v| (key, v)))
-    .collect()
+    paragon_core::area_rules::instance_state(&paragon_core::area_rules::InstanceValues {
+        treasure_category: f.treasure_category,
+        pick_lock: f.pick_lock,
+        trap_detection: f.trap_detection,
+        trap_disarm: f.trap_disarm,
+        is_selectable: f.is_selectable,
+        useable: f.useable,
+        team: f.team,
+        rank: f.rank,
+    })
 }
 
 impl Placed {
-    /// Its own fields as script states, to be set over its template's (#275). The engine loads the template, then runs the
-    /// object's field reader over the .are instance (a placeable: 0x0074EFE0 loads the .utp through slot +0x1C0 at
-    /// 0x0074F0BE, then CCPlaceable::ReadFields 0x00750370 through slot +0x5C with flag 2 at 0x0074F0FA; a creature:
-    /// CCCreature::ReadFields 0x006C06F0), each field read with the current value as its default (0x00A37050), so a field
-    /// the instance has replaces the template's and one it lacks leaves it. The states are the getters' (paragon-core's
-    /// objects.rs FIELDS and creature.rs STATES): PickLock getter 157's, TrapDetection 411's and TrapDisarm 413's,
-    /// TreasureCategory a placeable's 817's and a creature's 315's, IsSelectable the interactive flag (SetObjectInteractive,
-    /// getter 677), Useable a placeable's interactive flag (the same), TeamId and Rank GetTeam's (807) and GetCreatureRank's
-    /// (183). InteractRadius and Trackable have no reader in Paragon yet.
+    /// Its own fields as script states, to be set over its template's (#275; the engine's reading is in
+    /// `paragon_core::area_rules::instance_state`).
     pub fn instance_state(&self) -> Vec<(&'static str, i32)> {
         instance_state_of(&self.fields)
     }
 
     /// Its own VarTable set over a template's variables: ints, floats, strings and resources.
     pub fn set_vars(&self, locals: &mut paragon_core::Locals) {
-        for (name, value) in &self.vars {
-            locals.ints.insert(name.clone(), *value as i32);
-        }
-        for (name, value) in &self.floats {
-            locals.floats.insert(name.clone(), *value);
-        }
-        for (name, kind, value) in &self.texts {
-            if *kind == 12 {
-                locals.resources.insert(name.clone(), value.clone());
-            } else {
-                locals.strings.insert(name.clone(), value.clone());
-            }
-        }
+        paragon_core::area_rules::set_vars(locals, &self.vars, &self.floats, &self.texts);
     }
 }
 
@@ -144,17 +122,10 @@ pub struct Trigger {
 impl From<&daolib_sys::AreaObject> for Placed {
     fn from(o: &daolib_sys::AreaObject) -> Self {
         let [x, y, z, w] = o.turn;
+        let names = paragon_core::area_rules::names(&o.template, &o.tag);
         Self {
-            template: if o.template.is_empty() {
-                o.tag.clone()
-            } else {
-                o.template.clone()
-            },
-            tag: if o.tag.is_empty() {
-                o.template.clone()
-            } else {
-                o.tag.clone()
-            },
+            template: names.0,
+            tag: names.1,
             at: Vec3::from_array(o.at),
             turn: Quat::from_xyzw(x, y, z, w).normalize(),
             active: o.active,
@@ -175,24 +146,8 @@ impl Area {
     /// The area object's variables as the area is made with them, before a save's are laid over: the `.are`'s whole
     /// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) and AREA_ID.
     pub fn declared_locals(&self) -> paragon_core::Locals {
-        let mut l = paragon_core::Locals::default();
-        for (name, value) in &self.variables.ints {
-            l.ints.insert(name.clone(), *value as i32);
-        }
-        for (name, value) in &self.variables.floats {
-            l.floats.insert(name.clone(), *value);
-        }
-        for (name, kind, value) in &self.variables.texts {
-            if *kind == 12 {
-                l.resources.insert(name.clone(), value.clone());
-            } else {
-                l.strings.insert(name.clone(), value.clone());
-            }
-        }
-        if let Some(n) = self.area_id {
-            l.ints.insert("AREA_ID".into(), n);
-        }
-        l
+        let v = &self.variables;
+        paragon_core::area_rules::declared_locals(&v.ints, &v.floats, &v.texts, self.area_id)
     }
 
     /// The area named (`.are`, no extension), if the install has it.

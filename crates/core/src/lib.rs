@@ -168,11 +168,13 @@ pub use vm::functions::{Functions, arity_of};
 pub use vm::list_scripts::list_scripts_of;
 pub use vm::machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use vm::value::{Engine, Kind, OBJECT_INVALID, Value};
+pub use world::area as area_rules;
 pub use world::creature::{
     DEFAULT_SOUND_SET, SOUND_SET, load_sound_set, restore_immortal, set_immortal, set_sound_set, sound_set, state_key,
 };
 pub use world::doors;
 pub use world::game::{Data, ObjectTemplate};
+pub use world::interact as use_rules;
 pub use world::objects::placeables::placeable_animation_done;
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use world::placement::{Contact, Controller, Disc, Placed, RAY_LIFT, SafeProbe, segment_clear_of_creatures};
@@ -183,4 +185,5 @@ pub use world::properties::{
     restore_dead, restore_party_property, restore_passives, restore_property, restore_regeneration, saved_modifier,
     update_can_level_up,
 };
+pub use world::transition;
 pub use world::{CHAR_TYPE, ConversationGlobals, DAY_MS, Journal, JournalEntry, Locals, Object, ObjectType, World};

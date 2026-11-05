@@ -434,8 +434,7 @@ pub fn use_spot(
         let from = [p.x, p.y, grid.height(row, column) + paragon_core::EYE_HEIGHT];
         ground.placeable_clear(from, aim, target.id)
     };
-    let patch = patches_of(install, target.appearance)
-        .and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()));
+    let patch = patches_of(install, target.appearance).and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()));
     let user_at = user.truncate();
     match patch {
         Some(patch) => grid.use_spot(
@@ -457,7 +456,9 @@ pub fn use_spot(
             (!retry && grid.is_free(spot, mover.stamp_radius()) && (!door || sees(spot)))
                 .then(|| grid.get_safe_location(spot, 0.0, no_patch_spot_reach(door), mover, true))
                 .flatten()
-                .or_else(|| grid.get_safe_location(at, 0.0, no_patch_centre_reach(personal_space, interact), mover, false))
+                .or_else(|| {
+                    grid.get_safe_location(at, 0.0, no_patch_centre_reach(personal_space, interact), mover, false)
+                })
         }
     }
 }

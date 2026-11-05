@@ -96,7 +96,11 @@ pub fn no_patch_spot(at: [f32; 2], user: [f32; 2], radius: f32) -> [f32; 2] {
     }
     // `Vec2::normalize_or_zero`.
     let rcp = (dx * dx + dy * dy).sqrt().recip();
-    let (nx, ny) = if rcp.is_finite() && rcp > 0.0 { (dx * rcp, dy * rcp) } else { (0.0, 0.0) };
+    let (nx, ny) = if rcp.is_finite() && rcp > 0.0 {
+        (dx * rcp, dy * rcp)
+    } else {
+        (0.0, 0.0)
+    };
     [at[0] + nx * radius, at[1] + ny * radius]
 }
 

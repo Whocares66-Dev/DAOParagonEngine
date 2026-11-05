@@ -3,14 +3,17 @@
 //! it from what it loads (the module, its areas and what they place) and keeps it beside Bevy's
 //! entities; the script functions read and change it.
 
+pub mod area;
 pub(crate) mod creature;
 pub mod doors;
 pub(crate) mod game;
+pub mod interact;
 pub(crate) mod objects;
 pub(crate) mod placement;
 pub(crate) mod plots;
 pub(crate) mod pool;
 pub(crate) mod properties;
+pub mod transition;
 
 use std::collections::{HashMap, VecDeque};
 
