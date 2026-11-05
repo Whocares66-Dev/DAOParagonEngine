@@ -276,6 +276,10 @@ impl paragon_core::Data for InstallData<'_> {
         })
     }
 
+    fn location_safe(&self, at: [f32; 3], probe: &paragon_core::SafeProbe) -> Option<bool> {
+        crate::movement::walk::current().map(|grid| crate::movement::walk::location_safe(&grid, at, probe))
+    }
+
     fn capsule_overlaps(&self, feet: [f32; 3], radius: f32, height: f32, above: f32) -> Option<bool> {
         crate::movement::ground::current().map(|g| g.overlaps_capsule(feet, radius, height, above))
     }

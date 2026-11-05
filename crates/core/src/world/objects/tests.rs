@@ -1387,22 +1387,65 @@ fn locations_kept_in_locals_and_changed() {
     assert_eq!(world.get(c).unwrap().locals.locations["L"].area, area);
 }
 
+/// A host whose walk grid has no free ground at a place `IsFree` refuses (0x0073DE70's first test).
+struct Walled;
+
+impl crate::world::game::Data for Walled {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn location_safe(&self, at: [f32; 3], probe: &crate::SafeProbe) -> Option<bool> {
+        // The command's own radius reaches the host as the probe's half.
+        assert_eq!(probe.half, 0.5);
+        Some(at[0] < 10.0)
+    }
+}
+
 #[test]
-fn a_location_is_safe_where_no_creature_stands() {
+fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it() {
+    // ISLOCATIONSAFE 0x0065AF40 with IsLocationSafe 0x0073DE70 (creatureCheck 0): the one ray across the 1 m footprint is
+    // blocked by a creature's controller on it; a creature near the spot but off the ray's line does not block, and a
+    // place whose creature stands past the ray's end is safe. No object is asked: any caller gives the same answers.
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, [5.0, 5.0, 0.0]);
     let mut ops = Vec::new();
-    for (a, x, y) in [(area, 5.2, 5.0), (area, 1.0, 2.0), (OBJECT_INVALID, 1.0, 2.0)] {
+    for (a, x, y) in [
+        (area, 5.4, 5.4),           // the creature lies on the diagonal, 0.57 m from the centre: blocked
+        (area, 5.4, 4.6),           // as near, but across the other diagonal: clear
+        (area, 6.5, 6.5),           // along the diagonal but past the ray's end: clear
+        (area, 1.0, 2.0),           // far from it
+        (OBJECT_INVALID, 1.0, 2.0), // not an area
+    ] {
         ops.extend(location(a, x, y, 0.0));
         ops.push(Op::Action { command: 456, args: 1 });
     }
-    let got = run(&mut world, c, ops.clone());
-    assert_eq!(got, [Value::Int(0), Value::Int(1), Value::Int(0)]);
-    // A dead one does not take the place.
+    let want = [0, 1, 1, 1, 0].map(Value::Int);
+    assert_eq!(run(&mut world, c, ops.clone()), want);
+    let other = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    assert_eq!(run(&mut world, other, ops.clone()), want);
+    // A dead creature's controller is gone from the ray.
     world.set_dead_for_test(c, true);
-    let got = run(&mut world, c, ops);
-    assert_eq!(got, [Value::Int(1), Value::Int(1), Value::Int(0)]);
+    assert_eq!(run(&mut world, c, ops.clone())[0], Value::Int(1));
+    // The host's grid has the say too: IsFree refusing a place makes it unsafe with no creature near.
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Walled);
+    let mut ops = location(area, 12.0, 0.0, 0.0);
+    ops.push(Op::Action { command: 456, args: 1 });
+    ops.extend(location(area, 2.0, 0.0, 0.0));
+    ops.push(Op::Action { command: 456, args: 1 });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    machine.run(&script, &mut f).unwrap();
+    assert_eq!(machine.stack(), [Value::Int(0), Value::Int(1)]);
 }
 
 #[test]

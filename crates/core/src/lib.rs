@@ -72,7 +72,9 @@ pub use combat::melee_ring::{
     RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
     refresh_bodies as refresh_melee_bodies, sweep as sweep_melee_rings, within_band,
 };
-pub use combat::modal::{BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now};
+pub use combat::modal::{
+    AbilityGuiAttribute, BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now,
+};
 pub use combat::perception::cache_hostility;
 pub use combat::perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use combat::perception::{
@@ -172,7 +174,7 @@ pub use world::creature::{
 pub use world::game::{Data, ObjectTemplate};
 pub use world::objects::placeables::placeable_animation_done;
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
-pub use world::placement::{Contact, Controller, Disc, Placed, SafeProbe, segment_clear_of_creatures};
+pub use world::placement::{Contact, Controller, Disc, Placed, RAY_LIFT, SafeProbe, segment_clear_of_creatures};
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};
 pub use world::properties::{

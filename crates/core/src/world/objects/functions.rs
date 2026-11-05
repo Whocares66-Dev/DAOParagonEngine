@@ -18,9 +18,9 @@ pub(super) const OBJECTS: u8 = 0x43;
 pub(super) const ITEM_PROPERTY: u8 = 0x14;
 pub(super) const PLAYER: u8 = 0x15;
 
-/// How near a creature's position another stands for the place to be taken (`IsLocationSafe`):
-/// a creature's personal space, apr_base's PERSPACE, is not read; half a metre.
-const PERSONAL_SPACE: f32 = 0.5;
+/// The radius of the movement path `ISLOCATIONSAFE` (0x0065AF40) builds, `MovementPath::SetRadius(0.5, -1)`: a literal, no
+/// creature's PerSpace (the script command has no object).
+const LOCATION_SAFE_RADIUS: f32 = 0.5;
 
 /// How far a safe SetPosition searches for a safe spot (0xAE7308).
 pub(super) const SAFE_POSITION_REACH: f32 = 5.0;
@@ -539,16 +539,17 @@ impl Functions<'_> {
                 m.push(v);
             }
             456 => {
-                // IsLocationSafe: in an area, and no living creature standing there. The walkmesh
-                // is not here (the walk grid is the host's), so walkable is not asked.
+                // ISLOCATIONSAFE (0x0065AF40): takes no object. No area at the location's id: 0. Else CCArea::IsLocationSafe
+                // (0x0073DE70) with creatureCheck 0: the walk grid's IsFree and one ray clear of the level and every creature's
+                // controller (none excepted), the radius the literal 0.5. No test of creatures' positions.
                 let l = self.pop_location(m)?;
-                let safe = self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area)
-                    && !self.world.ids().into_iter().filter_map(|o| self.world.get(o)).any(|o| {
-                        o.kind == ObjectType::Creature
-                            && !self.world.creature_dead(o.id)
-                            && o.area == l.area
-                            && (o.position[0] - l.position[0]).hypot(o.position[1] - l.position[1]) < PERSONAL_SPACE
-                    });
+                let safe = self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) && {
+                    let probe = self.safe_probe_at(l.area, LOCATION_SAFE_RADIUS, None);
+                    match self.data.and_then(|d| d.location_safe(l.position, &probe)) {
+                        Some(safe) => safe,
+                        None => probe.controllers_clear_of_ray(l.position),
+                    }
+                };
                 m.push(Value::Int(safe.into()));
             }
             659 => {

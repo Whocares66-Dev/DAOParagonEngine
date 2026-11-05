@@ -177,6 +177,9 @@ pub struct CreatureData {
     /// The blend-tree changes its modal abilities asked for and the host has not played (`Engine_SetModalAbilityGUI`
     /// 0x0071DA90 and `SwitchModalAbilityOff` 0x006B9970): the host drains it.
     pub blend_tree_changes: Vec<crate::combat::modal::BlendTreeChange>,
+    /// What the interface is to be told of its modal abilities (`SetAbilityGuiAttribute` from 0x0071DA90): the last value
+    /// per ability not yet shown. No host drains it yet (the HUD's quickbar has no hook): [`AbilityGuiAttribute`](crate::combat::modal::AbilityGuiAttribute).
+    pub ability_gui: Vec<crate::combat::modal::AbilityGuiAttribute>,
     /// `AbilityUpkeepCost` (creature+0x754, value +0x760): the sum of float 0 of the held upkeep effects (0x3F8), which the
     /// effects manager hands holder slot 0x80 (0x0069EB40) after an apply or removal of one (0x007A11BD, 0x007A0A57). The
     /// scripts pass each cost negative. Not saved; 0 after a load.

@@ -45,6 +45,9 @@ pub const SNAP_REACH: f32 = 10.0;
 /// How far the snap's NearestFree goes for a moving creature (`SnapToGround` 0x006B1790 pushes 0x3F800000 at 0x006B1896).
 pub const NEAREST_FREE_REACH: f32 = 1.0;
 
+/// How far 0x0067CFA0 lifts both ends of IsLocationSafe's ray (0xB0DAA0, 0.500001).
+pub const RAY_LIFT: f32 = 0.500_001;
+
 /// A creature's controller capsule: its radius, the cylinder's height and the centre's height over the feet.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Controller {
@@ -194,6 +197,18 @@ impl SafeProbe {
     }
 }
 
+impl SafeProbe {
+    /// Whether the ray's hit test meets none of the other creatures' controllers (`IsSegmentClearExceptMover` 0x0067CFA0 over
+    /// 0x0073DE70's ray): from (x - s, y - s, z) to (x + s, y + s, z + 2 s) about `at`, both ends lifted by [`RAY_LIFT`].
+    /// Standalone reference for hosts without physics, which test the level's shapes in the same ray.
+    pub fn controllers_clear_of_ray(&self, at: [f32; 3]) -> bool {
+        let s = self.half;
+        let from = [at[0] - s, at[1] - s, at[2] + RAY_LIFT];
+        let to = [at[0] + s, at[1] + s, at[2] + 2.0 * s + RAY_LIFT];
+        !self.others.iter().any(|c| c.meets_segment(from, to))
+    }
+}
+
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
@@ -254,23 +269,17 @@ impl Functions<'_> {
         Controller::new(height, space)
     }
 
-    /// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6 PerSpace,
-    /// 0.1) (the movement parameters' +4, :249/:306), and the other living creatures' controllers in its area, which the
-    /// ray's hit test counts besides the level's shapes (the mover's own passes).
-    ///
-    /// With `creature_check` (the script SetPosition's GetSafeLocation passes creatureCheck 1, PATHFINDING.md :808) the
-    /// spot is also tested against the creatures' discs (0x0073D780, [`SafeProbe::discs`]); the snap, jumps and
-    /// GETSAFELOCATION pass 0.
-    pub fn safe_probe(&self, object: u32, creature_check: bool) -> SafeProbe {
-        let appearance = self.world.get(object).map_or(0, |o| o.appearance);
-        let half = (0.6 * crate::combat::attack::per_space_of(self.data, appearance)).max(0.1);
-        let area = self.world.get(object).map_or(OBJECT_INVALID, |o| o.area);
+    /// What IsLocationSafe's ray needs for a place and not a mover (0x0073DE70): `half` is s, the mover's movement parameters'
+    /// +4, and `except` the mover whose own controller passes, none for a caller with no mover (`ISLOCATIONSAFE` 0x0065AF40
+    /// builds a path whose radius is the literal 0.5). The living creatures' controllers in `area` are the ray's hit
+    /// test's besides the level's shapes. No discs: creatureCheck is for [`Self::safe_probe`].
+    pub fn safe_probe_at(&self, area: u32, half: f32, except: Option<u32>) -> SafeProbe {
         let others = self
             .world
             .ids()
             .into_iter()
             .filter(|&id| {
-                id != object
+                Some(id) != except
                     && self
                         .world
                         .get(id)
@@ -285,6 +294,25 @@ impl Functions<'_> {
                 })
             })
             .collect();
+        SafeProbe {
+            half,
+            others,
+            ..SafeProbe::default()
+        }
+    }
+
+    /// What IsLocationSafe's ray needs of the world for a mover (0x0073DE70, DAOLib dev/PATHFINDING.md): s = max(0.6 PerSpace,
+    /// 0.1) (the movement parameters' +4, :249/:306), and the other living creatures' controllers in its area, which the
+    /// ray's hit test counts besides the level's shapes (the mover's own passes).
+    ///
+    /// With `creature_check` (the script SetPosition's GetSafeLocation passes creatureCheck 1, PATHFINDING.md :808) the
+    /// spot is also tested against the creatures' discs (0x0073D780, [`SafeProbe::discs`]); the snap, jumps and
+    /// GETSAFELOCATION pass 0.
+    pub fn safe_probe(&self, object: u32, creature_check: bool) -> SafeProbe {
+        let appearance = self.world.get(object).map_or(0, |o| o.appearance);
+        let half = (0.6 * crate::combat::attack::per_space_of(self.data, appearance)).max(0.1);
+        let area = self.world.get(object).map_or(OBJECT_INVALID, |o| o.area);
+        let SafeProbe { others, .. } = self.safe_probe_at(area, half, Some(object));
         // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own movement
         // parameters' +4 (max(0.6 PerSpace, 0.1)) at its xy (the filters: vtable +0x1D0 IsDead, +0x138 GetEffectsEmit =
         // shown in its room and (party side or not stealthed), and the +0x70 member's +0x6C IsActive; DAOLib's PATHFINDING.md

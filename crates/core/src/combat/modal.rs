@@ -63,6 +63,17 @@ pub struct BlendTreeChange {
     pub queued: bool,
 }
 
+/// What the interface is told of a modal ability (`CCCreatureStats::SetAbilityGuiAttribute` 0x0071D690: the creature's
+/// ability instance's vtable slot +0x54, attribute 1): 1 a mode switched on, 0 off.
+///
+/// Paragon's HUD has no hook for it yet: the quickbar's per-ability active state is the movie's own and nothing sets it,
+/// so the host does not drain the list. It would go to the HUD's quickbar slots of the ability (ui/hud.rs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AbilityGuiAttribute {
+    pub ability: i32,
+    pub value: i32,
+}
+
 impl Functions<'_> {
     /// `0x006B9970`: the creature's scripts asked to switch a modal ability off (the module's head).
     pub(crate) fn switch_modal_off(&mut self, creature: u32, ability: i32) {
@@ -97,42 +108,60 @@ impl Functions<'_> {
             .filter(|t| !t.is_empty())
     }
 
-    /// `Engine_SetModalAbilityGUI` (0x0071DA90): a mode on is added to the stats' list unless it is there, off is taken out
-    /// by value. Then its blend tree: on, when the held weapons allow it (the main hand's bitm_base column 0x074DC804, or
-    /// the off hand's, reads 1, a missing value being 1; no item at all is allowed), queues sub-action 0x88; off queues 0x89.
+    /// `Engine_SetModalAbilityGUI` (0x0071DA90, `ForScript_Engine_SetModalAbilityGUI`; the creature's stats' owner is the
+    /// creature, which must exist): a mode on is added to the stats' list unless it is there, off is taken out if it is
+    /// there. Only a real change of the list asks for its blend tree (an on already on, an off already off, ask nothing),
+    /// and only when the ability has one and [`Self::held_items_allow_tree`] says the hands allow it, off as on: sub-action
+    /// 0x88 (on, third parameter `quiet == 0`, which the command passes as 0) or 0x89 (off). Then the interface is told of
+    /// the ability (`SetAbilityGuiAttribute` 0x0071D690 with 1 on, 0 off, INT_MIN for no change), recorded in
+    /// [`CreatureData::ability_gui`](crate::combat::CreatureData). `SwitchModalAbilityOff` ([`Self::switch_modal_off`]) is
+    /// another path with no hand test.
     pub(crate) fn set_modal_ability(&mut self, creature: u32, ability: i32, on: bool) {
+        if self.world.get(creature).is_none() {
+            return;
+        }
         let tree = self.blend_tree(ability);
-        let allowed = on && self.held_items_allow_tree(creature);
+        let hands_allow = self.held_items_allow_tree(creature);
         let Some(o) = self.world.get_mut(creature) else { return };
-        if on {
-            if !o.creature.modal.contains(&ability) {
-                o.creature.modal.push(ability);
-            }
-        } else {
+        let listed = o.creature.modal.contains(&ability);
+        let changed = on != listed;
+        if on && changed {
+            o.creature.modal.push(ability);
+        } else if changed {
             o.creature.modal.retain(|&a| a != ability);
         }
-        if let Some(tree) = tree.filter(|_| allowed || !on) {
+        if !changed {
+            // The GUI call goes out with INT_MIN, which the interface's instance ignores (INFERRED, #169).
+            return;
+        }
+        if let Some(tree) = tree.filter(|_| hands_allow) {
             o.creature
                 .blend_tree_changes
                 .push(BlendTreeChange { tree, on, queued: true });
         }
+        let value = i32::from(on);
+        match o.creature.ability_gui.iter_mut().find(|g| g.ability == ability) {
+            Some(g) => g.value = value,
+            None => o.creature.ability_gui.push(AbilityGuiAttribute { ability, value }),
+        }
     }
 
-    /// Whether a mode's blend tree may play with what the creature holds (see [`Self::set_modal_ability`]).
+    /// Whether the hands let a mode's blend tree play (0x0071DA90's `ok`): each hand counts as 1, an empty one too, and a
+    /// held item's base item (+0x464) gives its bitm_base column 0x074DC804 where the row has one; the tree plays when
+    /// either hand reads 1. Only two items whose values are both other than 1 forbid it.
     fn held_items_allow_tree(&self, creature: u32) -> bool {
         let Some(o) = self.world.get(creature) else { return true };
-        let bases: Vec<i32> = [crate::items::SLOT_MAIN, crate::items::SLOT_OFFHAND]
-            .iter()
-            .filter_map(|s| o.equipped.get(s))
-            .filter_map(|&i| self.world.get(i).and_then(|i| i.item.as_ref()).map(|i| i.base_item))
-            .collect();
-        bases.is_empty()
-            || bases.iter().any(|&b| {
-                self.data
-                    .and_then(|d| d.m2da_int_hashed(TABLE_ITEMS, ITEM_ALLOWS_TREE, b))
-                    .unwrap_or(1)
-                    == 1
-            })
+        let hand = |slot: &i32| {
+            o.equipped
+                .get(slot)
+                .and_then(|&i| self.world.get(i).and_then(|i| i.item.as_ref()))
+                .and_then(|i| {
+                    self.data
+                        .and_then(|d| d.m2da_int_hashed(TABLE_ITEMS, ITEM_ALLOWS_TREE, i.base_item))
+                })
+                .unwrap_or(1)
+        };
+        hand(&crate::items::SLOT_MAIN) == 1 || hand(&crate::items::SLOT_OFFHAND) == 1
     }
 
     /// The four movement sub-actions' check, after their `SetWeaponState` (`Drive` 0x007A8C20 at 0x007A8E06,
@@ -291,6 +320,9 @@ mod tests {
     const PLAIN: i32 = 100;
     const OTHER: i32 = 300;
     const FORMS: i32 = 17007;
+    /// Base items: the ones whose bitm_base ModalabilityBlendTree is 0 (so they do not let a tree play) and 1.
+    const SHIELD: i32 = 1;
+    const SWORD: i32 = 2;
 
     struct Rows;
 
@@ -301,6 +333,14 @@ mod tests {
                 (TABLE_ABILITIES, "Condition_Group", PLAIN | OTHER) => Some(0),
                 (TABLE_ABILITIES, "AutoCancel", PLAIN) => Some(1),
                 (TABLE_ABILITIES, "AutoCancel", _) => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_int_hashed(&self, table: i32, column: i32, row: i32) -> Option<i32> {
+            // bitm_base's ModalabilityBlendTree: a shield's base item says 0, a sword's 1, a base item with no row none.
+            match (table == TABLE_ITEMS && column == ITEM_ALLOWS_TREE, row) {
+                (true, SHIELD) => Some(0),
+                (true, SWORD) => Some(1),
                 _ => None,
             }
         }
@@ -542,6 +582,87 @@ mod tests {
         assert_eq!(
             world.get(c).unwrap().creature.blend_tree_changes,
             [tree(false, true), tree(false, false)]
+        );
+    }
+
+    fn hold(world: &mut World, c: u32, slot: i32, base_item: i32) {
+        let item = world.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, [0.0; 3]);
+        world.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+            base_item,
+            stack: 1,
+            ..Default::default()
+        }));
+        world.get_mut(c).unwrap().equipped.insert(slot, item);
+    }
+
+    #[test]
+    fn a_modal_toggle_asks_for_its_animation_only_on_a_change_and_the_hands_allow_it_either_way() {
+        // 0x0071DA90: the blend tree is queued inside the branch that changed the list, on and off alike, when the ability
+        // has a tree and `ok` (either hand reading 1, an empty hand counting as 1); an unchanged call asks nothing.
+        use crate::items::{SLOT_MAIN, SLOT_OFFHAND};
+        let (mut world, _, c) = scene(&[]);
+        let toggle = |world: &mut World, ability, on| {
+            let mut f = Functions::new(world);
+            f.data = Some(&Rows);
+            f.set_modal_ability(c, ability, on);
+            std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes).len()
+        };
+        // Twice on is one request, twice off is one.
+        assert_eq!([toggle(&mut world, BEAR, true), toggle(&mut world, BEAR, true)], [1, 0]);
+        assert_eq!(
+            [toggle(&mut world, BEAR, false), toggle(&mut world, BEAR, false)],
+            [1, 0]
+        );
+        // Two shields (value 0 in both hands): neither on nor off asks, the list still changes.
+        hold(&mut world, c, SLOT_MAIN, SHIELD);
+        hold(&mut world, c, SLOT_OFFHAND, SHIELD);
+        assert_eq!(toggle(&mut world, BEAR, true), 0);
+        assert_eq!(modes(&world, c), [BEAR]);
+        assert_eq!(toggle(&mut world, BEAR, false), 0);
+        assert!(modes(&world, c).is_empty());
+        // A shield and an empty hand: the empty hand counts as 1, so both ask.
+        world.get_mut(c).unwrap().equipped.remove(&SLOT_OFFHAND);
+        assert_eq!(
+            [toggle(&mut world, BEAR, true), toggle(&mut world, BEAR, false)],
+            [1, 1]
+        );
+        // A base item with no row reads 1 as well.
+        hold(&mut world, c, SLOT_OFFHAND, 99);
+        assert_eq!(toggle(&mut world, BEAR, true), 1);
+        // An ability without a tree asks nothing, and its list changes.
+        assert_eq!(toggle(&mut world, OTHER, true), 0);
+        assert_eq!(modes(&world, c), [OTHER, BEAR]);
+    }
+
+    #[test]
+    fn the_interface_is_told_of_a_mode_only_when_its_state_changes() {
+        // 0x0071DA90's last call, SetAbilityGuiAttribute 0x0071D690: 1 on, 0 off, nothing for a call that changed nothing.
+        let (mut world, _, c) = scene(&[]);
+        let gui = |w: &World| w.get(c).unwrap().creature.ability_gui.clone();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, OTHER, false);
+        assert!(gui(&world).is_empty());
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, OTHER, true);
+        f.set_modal_ability(c, OTHER, true);
+        assert_eq!(
+            gui(&world),
+            [AbilityGuiAttribute {
+                ability: OTHER,
+                value: 1
+            }]
+        );
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, OTHER, false);
+        assert_eq!(
+            gui(&world),
+            [AbilityGuiAttribute {
+                ability: OTHER,
+                value: 0
+            }]
         );
     }
 

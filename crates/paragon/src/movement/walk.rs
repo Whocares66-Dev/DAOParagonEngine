@@ -142,7 +142,7 @@ pub fn safe_spot_of(
 /// nothing is hit; a hit on the mover's own controller passes too, and the creatures' controllers are tested here as
 /// capsules (INFERRED: a creature shape's flags byte is 0x10 and its id is the creature's) with the mover's left out.
 fn ray_clear(ground: Option<&crate::movement::ground::Ground>, probe: &paragon_core::SafeProbe, at: [f32; 3]) -> bool {
-    const LIFT: f32 = 0.500_001;
+    const LIFT: f32 = paragon_core::RAY_LIFT;
     let s = probe.half;
     let from = [at[0] - s, at[1] - s, at[2] + LIFT];
     let to = [at[0] + s, at[1] + s, at[2] + 2.0 * s + LIFT];
@@ -155,6 +155,14 @@ fn ray_clear(ground: Option<&crate::movement::ground::Ground>, probe: &paragon_c
                 .is_some()
         })
         || !probe.creatures_clear([at[0], at[1]]))
+}
+
+/// `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe` 0x0073DE70, creatureCheck 0): the grid's IsFree at the
+/// spot with the path's radius 0.5 halved ([`WalkGrid::is_free_with`], no stamps), and the one ray ([`ray_clear`]) over the
+/// level and the probe's controllers.
+pub fn location_safe(grid: &WalkGrid, at: [f32; 3], probe: &paragon_core::SafeProbe) -> bool {
+    grid.is_free_with(Vec2::new(at[0], at[1]), probe.half * 0.5, false, false)
+        && ray_clear(crate::movement::ground::current().as_ref(), probe, at)
 }
 
 /// The overlay of walkable cells.

@@ -97,6 +97,13 @@ pub trait Data {
     fn room_views(&self, _world: &crate::World, _a: u32, _b: u32) -> Option<bool> {
         None
     }
+    /// `CCArea::IsLocationSafe` (0x0073DE70) for the script command `ISLOCATIONSAFE` (0x0065AF40), which has no mover:
+    /// the walk grid's `IsFree` at `at` with the radius 0.25 (the path's 0.5 halved) and the one ray over the level's shapes
+    /// and the probe's controllers ([`crate::SafeProbe::half`] 0.5). None where the host has no walk grid: the core then
+    /// takes the walk as free and tests the creatures' controllers alone.
+    fn location_safe(&self, _at: [f32; 3], _probe: &crate::SafeProbe) -> Option<bool> {
+        None
+    }
     fn ground_height(&self, _at: [f32; 3]) -> Option<f32> {
         None
     }
