@@ -1,5 +1,5 @@
 //! The store screen (#148): the game's store movie (store.gfx, scene 0x20) over the store OpenStore opened, its buying and
-//! selling done as the engine's `Store` does them (paragon-script's store.rs).
+//! selling done as the engine's `Store` does them (paragon-core's store.rs).
 //!
 //! What was taken from where:
 //! - OpenStore (0x0065A8B0) sends the store OpenStoreMessage, which binds it to the data tree's `Store` and opens the
@@ -31,7 +31,7 @@ use bevy::prelude::*;
 pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
     if let Some(store) = cx.world.0.interface.store.take() {
         crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
-            paragon_script::store::close(f, store)
+            paragon_core::store::close(f, store)
         });
     }
     info!("gui: store closed");
@@ -89,9 +89,9 @@ pub(crate) fn message(
             let (who, item) = (who as u32, item as u32);
             let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 if name == "Store.BuyItem" {
-                    paragon_script::store::buy(f, store, who, item, count)
+                    paragon_core::store::buy(f, store, who, item, count)
                 } else {
-                    paragon_script::store::sell(f, store, item, count)
+                    paragon_core::store::sell(f, store, item, count)
                 }
             });
             match done {
@@ -101,7 +101,7 @@ pub(crate) fn message(
                     // A purchase the backpack refused flashes the store's full overlay (`Store.FlashFullOverlay`,
                     // 0x007ECF00). The message argument the movie takes is unused by `Store.ShowFullOverlay`
                     // (a sound and a fade), so none is sent: inferred.
-                    if why == paragon_script::store::Refused::NoRoom && name == "Store.BuyItem" {
+                    if why == paragon_core::store::Refused::NoRoom && name == "Store.BuyItem" {
                         tree.0.lock().unwrap().invokes.push(crate::ui::tree::Invoke::new(
                             "store",
                             "Store",

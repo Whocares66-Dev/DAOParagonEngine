@@ -67,7 +67,7 @@ use crate::scripting::ScriptWorld;
 use crate::scripting::install_data::InstallData;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_script::OBJECT_INVALID;
+use paragon_core::OBJECT_INVALID;
 
 /// abi_* (Abilities), ranges.gda, apr_* (Appearances) and vfx_persistent: their worksheets (m2da_base).
 const ABILITIES: i32 = 1;
@@ -198,25 +198,25 @@ fn number(install: &daolib_sys::Index, worksheet: i32, row: i32, column: &str) -
 /// `GameModeExplore::ValidTarget` (0x0070D550): whether an ability of `target_type` may be aimed at `id`. A creature: the
 /// controlled one needs the self bit; a dead one the body bit; one not hostile the friendly bit; a hostile member of the
 /// party 0x80; any other hostile the hostile bit. A placeable needs the placeable bit; anything else is taken.
-pub fn valid_target(w: &paragon_script::World, id: u32, target_type: i32) -> bool {
+pub fn valid_target(w: &paragon_core::World, id: u32, target_type: i32) -> bool {
     let Some(o) = w.get(id) else { return false };
     let bit = |b: i32| target_type & b != 0;
     match o.kind {
-        paragon_script::ObjectType::Creature => {
-            let controlled = paragon_script::controlled(w);
+        paragon_core::ObjectType::Creature => {
+            let controlled = paragon_core::controlled(w);
             if id == controlled {
                 bit(TARGET_SELF)
             } else if w.creature_dead(id) {
                 bit(TARGET_BODY)
-            } else if !paragon_script::hostile_to(w, controlled, id) {
+            } else if !paragon_core::hostile_to(w, controlled, id) {
                 bit(TARGET_FRIENDLY)
-            } else if paragon_script::members_in_order(w).contains(&id) {
+            } else if paragon_core::members_in_order(w).contains(&id) {
                 bit(TARGET_PARTY_HOSTILE)
             } else {
                 bit(TARGET_HOSTILE)
             }
         }
-        paragon_script::ObjectType::Placeable => bit(TARGET_PLACEABLE),
+        paragon_core::ObjectType::Placeable => bit(TARGET_PLACEABLE),
         _ => true,
     }
 }
@@ -243,8 +243,8 @@ pub fn perform_ability(
     }
     if world.0.get(caster).is_some() {
         let data = InstallData::new(install, talks);
-        let from = paragon_script::ItemFrom::Slot(item);
-        if let Err(refusal) = paragon_script::can_use_ability(&world.0, Some(&data), caster, ability, from, conjuring) {
+        let from = paragon_core::ItemFrom::Slot(item);
+        if let Err(refusal) = paragon_core::can_use_ability(&world.0, Some(&data), caster, ability, from, conjuring) {
             let why = refusal
                 .reason
                 .and_then(|r| talks.and_then(|t| t.string(r as u32)))
@@ -386,9 +386,9 @@ fn end_checks(
     let data = InstallData::new(&install.0, talks.as_deref());
     // The aim lives in explore and combat: 0x00711480 ends it on leaving them for any other.
     let ends = !w.interface.game_mode.is_explore_or_combat()
-        || paragon_script::controlled(w) != aim.caster
+        || paragon_core::controlled(w) != aim.caster
         || w.get(aim.caster).is_none()
-        || paragon_script::usable(w, Some(&data), aim.caster, aim.ability).is_err();
+        || paragon_core::usable(w, Some(&data), aim.caster, aim.ability).is_err();
     if ends {
         debug!("aim of {} ended", aim.ability);
         targeting.end();
@@ -430,7 +430,7 @@ pub struct PickPoint<'w, 's> {
 }
 
 impl PickPoint<'_, '_> {
-    fn point(&self, w: &paragon_script::World) -> Option<Vec3> {
+    fn point(&self, w: &paragon_core::World) -> Option<Vec3> {
         match *self.under {
             UnderCursor::Ground { at, .. } => Some(at),
             UnderCursor::Object(id) => w.get(id).map(|o| Vec3::from(o.position)),
@@ -448,7 +448,7 @@ impl PickPoint<'_, '_> {
 
     /// The pick's record good for the aim (0x0070F030): walkable ground with the ground bit, or an object taken. A
     /// portrait's creature stands for the cursor object, not the record.
-    fn record_valid(&self, w: &paragon_script::World, aim: &Aim, portrait: Option<u32>) -> bool {
+    fn record_valid(&self, w: &paragon_core::World, aim: &Aim, portrait: Option<u32>) -> bool {
         match *self.under {
             UnderCursor::Ground { walkable: true, .. } | UnderCursor::Cursor { walkable: true, .. } => {
                 aim.target_type & TARGET_GROUND != 0
@@ -550,7 +550,7 @@ fn update_aim(
             if aim.shape == Shape::Creature || !good {
                 return None;
             }
-            let controlled = paragon_script::controlled(w);
+            let controlled = paragon_core::controlled(w);
             let me = w.get(controlled)?;
             let me_at = Vec3::from(me.position);
             let at = pick
@@ -578,7 +578,7 @@ fn update_aim(
                     generation: aim.generation,
                 },
             };
-            let size_of = |o: &paragon_script::Object, spaces: &mut HashMap<i32, f32>| {
+            let size_of = |o: &paragon_core::Object, spaces: &mut HashMap<i32, f32>| {
                 *spaces
                     .entry(o.appearance)
                     .or_insert_with(|| number(&install.0, APPEARANCES, o.appearance, "PerSpace").unwrap_or(0.0))
@@ -594,7 +594,7 @@ fn update_aim(
                 if o.area != area_of || !o.active {
                     continue;
                 }
-                let creature = o.kind == paragon_script::ObjectType::Creature;
+                let creature = o.kind == paragon_core::ObjectType::Creature;
                 let place = Vec3::from(o.position).truncate();
                 if creature {
                     // The room's query, then +0x42C and not the controlled creature.
@@ -603,7 +603,7 @@ fn update_aim(
                     if !near || !interactive || id == controlled {
                         continue;
                     }
-                } else if o.kind != paragon_script::ObjectType::Placeable {
+                } else if o.kind != paragon_core::ObjectType::Placeable {
                     // Only a placeable of the rest ever glows (glow.rs).
                     continue;
                 }
@@ -665,7 +665,7 @@ fn segment_meets(a: Vec2, b: Vec2, p: Vec2, r: f32) -> bool {
 /// the cursor object is, else the shape's `_invalid`; `_pressed` put on while the select button is held (input 0x4A
 /// `Pre_PerformAbility`, button 0xC at 0x006E6773).
 pub fn cursor_name(
-    w: &paragon_script::World,
+    w: &paragon_core::World,
     aim: &Aim,
     under: &UnderCursor,
     portrait: Option<u32>,

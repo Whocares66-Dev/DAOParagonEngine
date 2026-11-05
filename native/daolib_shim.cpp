@@ -5639,7 +5639,7 @@ extern "C"
         };
         // A launcher in hand with nothing in RANGEDAMMO has ammunition made (Equipment::OnItemAdded 0x00797D10): of its
         // bitm_base Ammo base item, and its variation row's DefaultAmmoVariation, 1 where it has none (MakeAmmunition
-        // 0x006A0750): the quiver on an archer's back. A world's item list has its own (paragon_script's default_ammo).
+        // 0x006A0750): the quiver on an archer's back. A world's item list has its own (paragon_core's default_ammo).
         const auto numberOf = [&](std::int32_t table, std::int32_t row, const char *column) -> std::optional<std::int32_t> {
             double number = 0;
             char text[8];

@@ -23,7 +23,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 daolib-sys.workspace = true
-paragon-script.workspace = true
+paragon-core.workspace = true
 paragon-convert.workspace = true
 paragon-gui = { workspace = true, optional = true }
 # The remote control's mailbox (Bevy's own channel), read by a thread while an area load holds the main thread (#207).

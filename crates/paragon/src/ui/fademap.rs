@@ -106,7 +106,7 @@ pub(crate) fn open(
     let w = &world.0;
     let wm = &w.interface.world_map;
     let player_area = w
-        .get(paragon_script::controlled(w))
+        .get(paragon_core::controlled(w))
         .and_then(|c| w.get(c.area))
         .map(|a| a.tag.to_ascii_lowercase())
         .unwrap_or_default();

@@ -379,7 +379,7 @@ pub(crate) fn simulate_emitters(
     let silent = cutscenes
         .playing
         .as_ref()
-        .map(|p| silenced_in_cut(paragon_script::party_members(&world.0), &p.bound_objects()))
+        .map(|p| silenced_in_cut(paragon_core::party_members(&world.0), &p.bound_objects()))
         .unwrap_or_default();
     let real_step = real.delta_secs();
     let to_level = root.affine().inverse();

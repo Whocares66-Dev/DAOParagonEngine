@@ -187,7 +187,7 @@ fn setup(mut commands: Commands, real: Option<Res<RealHud>>) {
 }
 
 /// An object's property value (properties.gda's row, value type 3 the current); none where unset.
-fn value(o: &paragon_script::Object, property: i32, kind: i32) -> Option<f32> {
+fn value(o: &paragon_core::Object, property: i32, kind: i32) -> Option<f32> {
     o.properties.get(&(property, kind)).copied()
 }
 
@@ -208,7 +208,7 @@ pub fn quickbar(
     world: &ScriptWorld,
 ) -> Vec<QuickSlot> {
     let w = &world.0;
-    let controlled = paragon_script::controlled(w);
+    let controlled = paragon_core::controlled(w);
     let Some(bar) = w.interface.quickbars.get(&controlled) else {
         return Vec::new();
     };
@@ -224,7 +224,7 @@ pub fn quickbar(
         .iter()
         .filter(|((b, _), s)| *b == bar.current && s.ability != 0)
         .map(
-            |(&(_, slot), &paragon_script::QuickSlot { ability, item, .. })| QuickSlot {
+            |(&(_, slot), &paragon_core::QuickSlot { ability, item, .. })| QuickSlot {
                 slot,
                 ability,
                 name: number(ability, "NameStrRef")
@@ -276,7 +276,7 @@ pub fn pick(
     else {
         return;
     };
-    let hero = paragon_script::controlled(&world.0);
+    let hero = paragon_core::controlled(&world.0);
     let hit = crate::input::controls::creature_under_ray(&world.0, &install.0, cast, hero, &scene, &creatures);
     if let Some(object) = hit {
         // A party member is selected (Party::Select, Shift adding); any other creature is marked.
@@ -286,16 +286,16 @@ pub fn pick(
         // clicked would become the controlled creature (seen: a genlock controlled, then destroyed, and the party
         // deaf to orders). What keeps the engine's select to the party (the binding's condition, or the hover value
         // 0x0070F270 gives for a hostile) is not read: inferred (#169).
-        let member = paragon_script::members_in_order(&world.0).contains(&object);
-        if member && paragon_script::select(&mut world.0, object, add) {
+        let member = paragon_core::members_in_order(&world.0).contains(&object);
+        if member && paragon_core::select(&mut world.0, object, add) {
             taken.0 = true;
             return;
         }
         // A hostile one (`SelectHostileUnderCursorMessage` 0x00712DE0, bound under the cursor over a hostile, 0x00710120):
         // each selected member's attack target (its combat data's +4) becomes it, which an AutoTarget ability then uses
         // (aim.rs). Its primary action sent for each member that 0x00710B60 answers is not read, not ported.
-        if paragon_script::hostile_to(&world.0, hero, object) {
-            for member in paragon_script::selection(&world.0) {
+        if paragon_core::hostile_to(&world.0, hero, object) {
+            for member in paragon_core::selection(&world.0) {
                 if let Some(o) = world.0.get_mut(member) {
                     o.creature.attack_target = Some(object);
                 }
@@ -327,11 +327,9 @@ fn double_click(
         return;
     }
     let now = time.elapsed_secs_f64();
-    let controlled = paragon_script::controlled(&world.0);
+    let controlled = paragon_core::controlled(&world.0);
     let (at, before) = std::mem::replace(&mut *last, (now, controlled));
-    if now - at < DOUBLE_CLICK
-        && before != controlled
-        && paragon_script::members_in_order(&world.0).contains(&controlled)
+    if now - at < DOUBLE_CLICK && before != controlled && paragon_core::members_in_order(&world.0).contains(&controlled)
     {
         targets.write(crate::camera::CameraTarget::Snap);
         *last = (f64::NEG_INFINITY, controlled);
@@ -366,7 +364,7 @@ fn quickbar_keys(
     let slot = usize::from(n.saturating_sub(1));
     let Some(talks) = talks else { return };
     // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
-    let caster = paragon_script::controlled(&world.0);
+    let caster = paragon_core::controlled(&world.0);
     let conjuring = crate::scripting::abilities::conjuring_of(&casts, caster);
     let Some(s) = quickbar(&install.0, &talks, &world)
         .into_iter()
@@ -418,19 +416,19 @@ pub fn order_ability(
     // FLAG_PLAYER) goes to the back of the queue after the add behaviour's clear (QueueCommand 0x0073CD10 with the
     // override -1: commands.gda's row 25, AddBehavior 2, AddBehaviorSelf 1), which takes off the Wait the party's AI
     // gives an idle controlled creature (AI_SetPartyAllowedToAttack); the AI holds off while the queue is not empty.
-    let area = world.0.get(caster).map_or(paragon_script::OBJECT_INVALID, |o| o.area);
-    let order = paragon_script::CommandData {
-        kind: paragon_script::USE_ABILITY,
+    let area = world.0.get(caster).map_or(paragon_core::OBJECT_INVALID, |o| o.area);
+    let order = paragon_core::CommandData {
+        kind: paragon_core::USE_ABILITY,
         ints: vec![ability],
         floats: vec![-1.0],
         objects: vec![target],
         strings: vec![String::new()],
-        location: point.map(|position| paragon_script::Location {
+        location: point.map(|position| paragon_core::Location {
             area,
             position,
-            ..paragon_script::Location::default()
+            ..paragon_core::Location::default()
         }),
-        ..paragon_script::CommandData::default()
+        ..paragon_core::CommandData::default()
     };
     crate::scripting::queue_player_order(world, install, cache, talks, caster, order);
 }
@@ -453,7 +451,7 @@ fn update(
     let hero_id = w.hero();
     let Some(hero) = w.get(hero_id) else { return };
     // A bar's fill: the current value over the highest seen (a stand-in for the total).
-    let mut fill = |id: u32, o: &paragon_script::Object, property: i32| -> (f32, f32) {
+    let mut fill = |id: u32, o: &paragon_core::Object, property: i32| -> (f32, f32) {
         let now = value(o, property, 3).unwrap_or(0.0);
         let top = highest.entry((id, property)).or_insert(now);
         *top = top.max(now);

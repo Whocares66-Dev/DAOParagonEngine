@@ -8,26 +8,26 @@ use super::move_update::Band;
 use super::performer::{run_flag, runs};
 use super::{ScriptCache, ScriptWorld, with_functions};
 use bevy::prelude::*;
-use paragon_script::SUCCESSFUL;
+use paragon_core::SUCCESSFUL;
 
 /// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
-/// appearance, `paragon_script::per_space`: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), whether it is
+/// appearance, `paragon_core::per_space`: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), whether it is
 /// wide follows from it (`Mover::is_wide`, section 12), and its class is the ghost flag (`creature+0xC90`: which of the
 /// creature stamps it minds, `crate::movement::creature_stamps`).
 pub(crate) fn mover_of(
     install: &daolib_sys::Index,
-    world: &paragon_script::World,
+    world: &paragon_core::World,
     object: u32,
 ) -> crate::movement::walkgrid::Mover {
     let data = InstallData::new(install, None);
     let o = world.get(object);
     crate::movement::walkgrid::Mover {
-        size: paragon_script::per_space_of(Some(&data), o.map_or(0, |o| o.appearance)),
+        size: paragon_core::per_space_of(Some(&data), o.map_or(0, |o| o.appearance)),
         class: u8::from(o.is_some_and(crate::movement::creature_stamps::is_ghost)),
         // RequestPath's limit (0x0073EDEA): 0.003 s, twice that over AI level 3, counted in expansions.
         budget: Some(
             crate::movement::walkgrid::EXPANSIONS_IN_3_MS
-                * if paragon_script::ai_level(world, object) <= 3 {
+                * if paragon_core::ai_level(world, object) <= 3 {
                     1
                 } else {
                     2
@@ -40,7 +40,7 @@ pub(crate) fn mover_of(
 /// free and was moved by NearestFree puts the creature there, as SetPosition does (the script world's `placed`,
 /// applied to its drawn place in the next frame by `places_to_world`).
 fn find_route(
-    world: &mut paragon_script::World,
+    world: &mut paragon_core::World,
     install: &daolib_sys::Index,
     grid: &crate::movement::walk::Grid,
     object: u32,
@@ -478,7 +478,7 @@ pub(super) fn step_search(
 
 /// [`find_route`] with the answer 6's call kept, for a caller that asks again each update while the search answers 4.
 pub(super) fn request_path(
-    world: &mut paragon_script::World,
+    world: &mut paragon_core::World,
     install: &daolib_sys::Index,
     grid: &crate::movement::walk::Grid,
     object: u32,
@@ -502,7 +502,7 @@ pub(super) fn request_path(
         // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object
         // COMMAND_COMPLETE (-9) then carries (a stand-in cell of the stamps, see WalkGrid::stamper).
         let (row, column) = grid.0.cell_of(barred);
-        let blocker = grid.0.stamper(row, column).unwrap_or(paragon_script::OBJECT_INVALID);
+        let blocker = grid.0.stamper(row, column).unwrap_or(paragon_core::OBJECT_INVALID);
         world.path_blockers.insert(object, blocker);
         debug!("object {object}: path from {from:?} to {to:?} barred at {barred:?}, blocker {blocker}");
         return PathAnswer::Barred { call: route.call };

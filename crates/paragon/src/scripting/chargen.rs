@@ -117,7 +117,7 @@ pub fn chargen_event_on(
     strings: Vec<String>,
 ) -> Result<Vec<String>, String> {
     let module = world.0.module();
-    let mut e = paragon_script::EventData::new(kind);
+    let mut e = paragon_core::EventData::new(kind);
     e.creator = module;
     e.target = module;
     e.objects = vec![creature];
@@ -138,7 +138,7 @@ pub fn finish_character(
     let module = world.0.module();
     let hero = world.0.hero();
     let event = |kind: i32, ints: Vec<i32>, strings: Vec<String>| {
-        let mut e = paragon_script::EventData::new(kind);
+        let mut e = paragon_core::EventData::new(kind);
         e.creator = module;
         e.target = module;
         e.objects = vec![hero];
@@ -180,7 +180,7 @@ pub fn end_character(
     let log = chargen_event(world, install, cache, talks, 59, vec![0, exit], Vec::new())?;
     // Chargen's end joins the hero to the empty active party (0x0069DF10 -> SetFollowerState(hero,
     // ACTIVE) 0x0069E015): leader and selection.
-    paragon_script::join_new_game(&mut world.0);
+    paragon_core::join_new_game(&mut world.0);
     Ok(log)
 }
 
@@ -264,12 +264,12 @@ mod chargen_tests {
             cache: &mut cache.0,
         };
         let data = InstallData::new(&install, None);
-        paragon_script::dispatch(&mut world.0, &mut scripts, Some(&data));
+        paragon_core::dispatch(&mut world.0, &mut scripts, Some(&data));
         Some((world, install))
     }
 
     fn base(world: &ScriptWorld, property: i32) -> f32 {
-        paragon_script::property(&world.0, world.0.hero(), property, 2)
+        paragon_core::property(&world.0, world.0.hero(), property, 2)
     }
 
     /// What a made hero is, to compare.
@@ -344,7 +344,7 @@ mod chargen_tests {
             start: w.area_transition.clone(),
             name: o.strings.get("name").cloned().unwrap_or_default(),
             tag: o.tag.clone(),
-            party: paragon_script::party_members(w),
+            party: paragon_core::party_members(w),
             appearance: o.appearance,
         }
     }

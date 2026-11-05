@@ -15,7 +15,7 @@ use crate::world::level::{ClipTree, Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use paragon_script::movement::{eased_speed, move_rate};
+use paragon_core::movement::{eased_speed, move_rate};
 use std::sync::{Arc, RwLock};
 
 pub struct WalkPlugin;
@@ -96,7 +96,7 @@ pub fn safe_spot(
     max_radius: f32,
     reachable: bool,
     toward: Option<Vec2>,
-    probe: &paragon_script::SafeProbe,
+    probe: &paragon_core::SafeProbe,
 ) -> Option<[f32; 3]> {
     safe_spot_of(
         grid,
@@ -117,7 +117,7 @@ pub fn safe_spot_of(
     max_radius: f32,
     reachable: bool,
     toward: Option<Vec2>,
-    probe: &paragon_script::SafeProbe,
+    probe: &paragon_core::SafeProbe,
     mover: crate::movement::walkgrid::Mover,
 ) -> Option<[f32; 3]> {
     let centre = Vec2::new(at[0], at[1]);
@@ -141,11 +141,7 @@ pub fn safe_spot_of(
 /// (x - s, y - s, z) to (x + s, y + s, z + 2 s), both ends lifted 0.500001 (0xB0DAA0), s the probe's half. It passes when
 /// nothing is hit; a hit on the mover's own controller passes too, and the creatures' controllers are tested here as
 /// capsules (INFERRED: a creature shape's flags byte is 0x10 and its id is the creature's) with the mover's left out.
-fn ray_clear(
-    ground: Option<&crate::movement::ground::Ground>,
-    probe: &paragon_script::SafeProbe,
-    at: [f32; 3],
-) -> bool {
+fn ray_clear(ground: Option<&crate::movement::ground::Ground>, probe: &paragon_core::SafeProbe, at: [f32; 3]) -> bool {
     const LIFT: f32 = 0.500_001;
     let s = probe.half;
     let from = [at[0] - s, at[1] - s, at[2] + LIFT];
@@ -163,7 +159,7 @@ fn ray_clear(
 
 /// The existing inferred 2-D disc safety policy (0x0073D780, placement.rs), evaluated by PhysX.
 /// A sphere against this flat capsule gives the same summed radii without a custom segment-distance kernel.
-fn creatures_clear(probe: &paragon_script::SafeProbe, at: [f32; 2]) -> bool {
+fn creatures_clear(probe: &paragon_core::SafeProbe, at: [f32; 2]) -> bool {
     let s = probe.half;
     let segment = daolib_sys::Geometry::Capsule {
         a: [at[0] - s, at[1] - s, 0.0],
@@ -368,7 +364,7 @@ pub(crate) fn click_route(
     };
     // With a creature in the level, a click is where it walks to: as the game's, a move order to the
     // controlled creature, carried out as the scripts' are; none for a dead one. #34: the party's
-    // group move (paragon-script's group_move, 0x006389F0): the player's order (the follow leaves
+    // group move (paragon-core's group_move, 0x006389F0): the player's order (the follow leaves
     // it), the other selected members each to its slot about the point, a move under way
     // retargeted in place; what else they were doing hard-cleared by the new move's add behaviour (a cast cut short;
     // commands.gda row 20, issue_move).
@@ -399,7 +395,7 @@ pub(crate) fn click_route(
             // toggle (+0x4A8), which only the steering reads (PlayerSteering::ReadInput 0x00763A00). Whether the walk then
             // runs is the move update's, on a long path only (`runs`, 0x007A9130).
             let run = true;
-            paragon_script::group_move(
+            paragon_core::group_move(
                 w,
                 [hit.x, hit.y, height.unwrap_or(at.translation.z)],
                 run,
@@ -950,8 +946,8 @@ fn walk(
         // stops, toward the facing asked while it turns. While a clip holds the creature, the turn is handed to its root
         // motion (used where the clip has no turn of its own).
         let aim = walker.move_target.filter(|_| strafe.is_some()).and_then(|target| {
-            let f = paragon_script::Functions::new(&mut script.bypass_change_detection().0);
-            paragon_script::strafe::aim_point(&f, target, at.translation.to_array())
+            let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
+            paragon_core::strafe::aim_point(&f, target, at.translation.to_array())
                 .map(|p| Vec2::new(p[0] - at.translation.x, p[1] - at.translation.y))
                 .filter(|d| d.length_squared() > 1e-6)
                 .map(|d| f32::atan2(-d.x, d.y))
@@ -1119,7 +1115,7 @@ fn walk(
                         mover.x * face.y - mover.y * face.x,
                     )
                 };
-                let weights = paragon_script::strafe::weights(paragon_script::strafe::strafe(angle, cross));
+                let weights = paragon_core::strafe::weights(paragon_core::strafe::strafe(angle, cross));
                 let strafe_rate = walker.speed / set.clip_speed.max(0.01);
                 if strafing && let Some(clips) = transitions.as_deref_mut() {
                     // The first leaf is the main clip: the others weigh against it (`ClipSet`'s shares).
@@ -1189,7 +1185,7 @@ fn walk(
             (Some(g), Some(o)) => controller_move(
                 g,
                 script.bypass_change_detection(),
-                data.as_ref().map(|d| d as &dyn paragon_script::Data),
+                data.as_ref().map(|d| d as &dyn paragon_core::Data),
                 o.0,
                 &positions,
                 at.translation,
@@ -1211,9 +1207,9 @@ fn walk(
     }
 }
 
-/// `MovementController::StepPosition` (0x00A63D50), the rule in paragon_script::movement.
+/// `MovementController::StepPosition` (0x00A63D50), the rule in paragon_core::movement.
 pub(crate) fn step_position(here: Vec2, direction: Vec2, speed: f32, dt: f32) -> Vec2 {
-    Vec2::from(paragon_script::movement::step_position(
+    Vec2::from(paragon_core::movement::step_position(
         here.to_array(),
         direction.to_array(),
         speed,
@@ -1221,9 +1217,9 @@ pub(crate) fn step_position(here: Vec2, direction: Vec2, speed: f32, dt: f32) ->
     ))
 }
 
-/// The path follower's frame (`AdvanceAlongPath` 0x00A63F40), the rule in paragon_script::movement.
+/// The path follower's frame (`AdvanceAlongPath` 0x00A63F40), the rule in paragon_core::movement.
 pub(crate) fn follow(here: Vec2, way: Vec2, step: f32) -> (Vec2, bool) {
-    let (to, passed) = paragon_script::movement::follow(here.to_array(), way.to_array(), step);
+    let (to, passed) = paragon_core::movement::follow(here.to_array(), way.to_array(), step);
     (Vec2::from(to), passed)
 }
 
@@ -1235,7 +1231,7 @@ pub(crate) fn follow(here: Vec2, way: Vec2, step: f32) -> (Vec2, bool) {
 pub(crate) fn controller_move(
     ground: &crate::movement::ground::Ground,
     script: &mut crate::scripting::ScriptWorld,
-    data: Option<&dyn paragon_script::Data>,
+    data: Option<&dyn paragon_core::Data>,
     object: u32,
     positions: &std::collections::HashMap<u32, [f32; 3]>,
     at: Vec3,
@@ -1243,10 +1239,10 @@ pub(crate) fn controller_move(
     walker: &mut Walker,
     dt: f32,
 ) -> Vec3 {
-    let mut f = paragon_script::Functions::new(&mut script.0);
+    let mut f = paragon_core::Functions::new(&mut script.0);
     f.data = data;
     let capsule = f.controller_of(object);
-    let others = paragon_script::movement::obstacles(&f, object, positions, next.to_array());
+    let others = paragon_core::movement::obstacles(&f, object, positions, next.to_array());
     // A step that found no ground left the capsule apart from the creature: it starts from there.
     let start = walker
         .capsule
@@ -1285,9 +1281,9 @@ fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker, With<crate
     }
 }
 
-/// `MovementController::CornerFactor` (0x00A63450), the rule in paragon_script::movement.
+/// `MovementController::CornerFactor` (0x00A63450), the rule in paragon_core::movement.
 pub(crate) fn slope_factor(normal: Vec3, facing: Vec3) -> f32 {
-    paragon_script::movement::slope_factor(normal.to_array(), facing.to_array())
+    paragon_core::movement::slope_factor(normal.to_array(), facing.to_array())
 }
 
 #[cfg(test)]
@@ -1319,10 +1315,10 @@ mod physics_tests {
 
     #[test]
     fn safety_rays_meet_controllers_at_the_correct_height() {
-        let controller = paragon_script::Controller::new(1.7, 0.5);
-        let probe = paragon_script::SafeProbe {
+        let controller = paragon_core::Controller::new(1.7, 0.5);
+        let probe = paragon_core::SafeProbe {
             half: 0.3,
-            others: vec![paragon_script::Placed {
+            others: vec![paragon_core::Placed {
                 controller,
                 feet: [0.0; 3],
             }],
@@ -1331,13 +1327,13 @@ mod physics_tests {
         assert!(!ray_clear(None, &probe, [0.0; 3]));
         assert!(ray_clear(None, &probe, [2.0, 0.0, 0.0]));
         assert!(ray_clear(None, &probe, [0.0, 0.0, 3.0]));
-        let point_probe = paragon_script::SafeProbe { half: 0.0, ..probe };
+        let point_probe = paragon_core::SafeProbe { half: 0.0, ..probe };
         assert!(!ray_clear(None, &point_probe, [0.0; 3]));
     }
 
     #[test]
     fn physx_safety_discs_keep_the_existing_flat_policy() {
-        let probe = paragon_script::SafeProbe {
+        let probe = paragon_core::SafeProbe {
             half: 0.3,
             others: vec![],
             discs: vec![([0.5, 0.0], 0.3), ([2.0, 3.0], 0.1)],

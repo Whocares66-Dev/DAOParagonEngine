@@ -277,8 +277,8 @@ pub(crate) fn start_effects(
     let mut places: HashMap<(u32, i32), ([f32; 3], f32)> = HashMap::new();
     let area = world
         .0
-        .get(paragon_script::controlled(&world.0))
-        .map_or(paragon_script::OBJECT_INVALID, |o| o.area);
+        .get(paragon_core::controlled(&world.0))
+        .map_or(paragon_core::OBJECT_INVALID, |o| o.area);
     if let Some(a) = world.0.get(area) {
         for e in &a.effects {
             if let (Some(row), Some(&at)) = (visual_of(e), e.vectors.first()) {
@@ -349,7 +349,7 @@ pub(crate) fn start_effects(
         let appearance = world
             .0
             .get(object)
-            .filter(|o| o.kind == paragon_script::ObjectType::Creature)
+            .filter(|o| o.kind == paragon_core::ObjectType::Creature)
             .map_or(0, |o| o.appearance);
         let size = if appearance > 0 {
             library.space_of(&install.0, appearance)
@@ -435,7 +435,7 @@ pub(crate) fn start_effects(
             .0
             .get_mut(object)
             .and_then(|o| o.effects.iter_mut().find(|e| Some(e.id) == id))
-            .filter(|e| e.kind == paragon_script::TYPE_VISUAL_EFFECT && !e.visual_fitted && !e.marks.contains(&5))
+            .filter(|e| e.kind == paragon_core::TYPE_VISUAL_EFFECT && !e.visual_fitted && !e.marks.contains(&5))
         {
             e.visual_fitted = true;
             if let Some((kind, seconds)) = fitted_duration(&effect.asset, e.duration_type, e.duration) {
@@ -465,7 +465,7 @@ const EFFECT_TYPE_AOE: i32 = 5;
 /// reads that int (effect +0x54, `GetInteger(2)` at 0x0079FC44) and, above 0 on an effect still valid, makes that row on
 /// the holder (its slot +0x40), keeping the handle at +0x74. So the cones' EffectConeCasting (1030, its vfx the ability's
 /// VFX_Impact0) is drawn on the caster, its crust row at the caster's hooks (#225), and a DOT's fire on its target.
-fn visual_of(e: &paragon_script::EffectData) -> Option<i64> {
+fn visual_of(e: &paragon_core::EffectData) -> Option<i64> {
     // An innate visual stopped by its holder's death draws nothing: the diff above plays its cessation, and its
     // restart at revival starts it fresh (death's apply 0x007A12E0 / 0x007A0C50, its removal 0x007A1410; DAOLib
     // EFFECTS.md 06c6d5b).
@@ -473,7 +473,7 @@ fn visual_of(e: &paragon_script::EffectData) -> Option<i64> {
         return None;
     }
     match e.kind {
-        paragon_script::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
+        paragon_core::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
         EFFECT_TYPE_AOE => e.ints.get(2).filter(|&&r| r > 0).map(|&r| i64::from(r)),
         _ => None,
     }

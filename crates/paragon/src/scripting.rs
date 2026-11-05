@@ -1,5 +1,5 @@
 //! The game's behaviour, Paragon's side (dev/plan.md, workstreams 4 to 6): the script world
-//! (`paragon-script`'s `World`) kept as a resource beside the entities, its events dispatched each
+//! (`paragon-core`'s `World`) kept as a resource beside the entities, its events dispatched each
 //! frame, and each creature's current command carried out on its entity: an animation played
 //! from its clips for its length and loops, a wait waited. A command Paragon cannot carry out yet
 //! ends at once as failed (`COMMAND_FAILED`), so a queue never stalls on it.
@@ -35,8 +35,8 @@ use chargen::new_game;
 use commands::{carry_out, show_active, stance, test_move};
 use death::{death_hooks, die, fade_corpses};
 use install_data::InstallData;
-use paragon_script::GameMode;
-use paragon_script::World;
+use paragon_core::GameMode;
+use paragon_core::World;
 use performer::effects::effect_poses;
 use performer::{
     PlayRow, additive_animations, appear_clips, apply_mode_trees, bound_to_cut, deathblow, evade, fetch_clips,
@@ -69,7 +69,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
         h.script = t.script;
         h.locals = t.locals;
         // The template load's sound set (0x006C06F0): default_player's, until character creation's SetSoundSet.
-        paragon_script::load_sound_set(&mut world, hero, &t.sound_set);
+        paragon_core::load_sound_set(&mut world, hero, &t.sound_set);
     }
     let file = game.join("modules").join("single player").join("singleplayer.cif");
     let campaign = std::fs::read(&file)
@@ -85,7 +85,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             // list scripts' runner compares it without case (0x006FBC58 → 0x004C0350).
             world.module_name = "single player".into();
             let module = world.module();
-            let mut declared = paragon_script::Locals::default();
+            let mut declared = paragon_core::Locals::default();
             if let Some(m) = world.get_mut(module) {
                 m.script = campaign.script.clone();
                 for (name, kind, value) in campaign.variables {
@@ -206,7 +206,7 @@ impl ScriptTrace {
 
 /// The scripts read so far, by name, shared by the event dispatcher and the conversations.
 #[derive(Resource, Default)]
-pub struct ScriptCache(HashMap<String, Option<Arc<paragon_script::Script>>>);
+pub struct ScriptCache(HashMap<String, Option<Arc<paragon_core::Script>>>);
 
 /// Runs a script at once for `caller` (`OBJECT_SELF`), as the engine's RunScript does for a
 /// conversation's condition or action (0x00A31E70): the int it returns, if it returns one.
@@ -218,7 +218,7 @@ pub fn run_now(
     name: &str,
     caller: u32,
 ) -> Result<Option<i32>, String> {
-    use paragon_script::Scripts as _;
+    use paragon_core::Scripts as _;
     let stem = name.strip_suffix(".ncs").unwrap_or(name);
     let mut scripts = InstallScripts {
         install,
@@ -226,17 +226,17 @@ pub fn run_now(
     };
     let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_script::Functions::new(&mut world.0);
+    let mut functions = paragon_core::Functions::new(&mut world.0);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
-    let mut machine = paragon_script::Machine::default();
+    let mut machine = paragon_core::Machine::default();
     machine.caller = caller;
     let result = machine.run(&script, &mut functions);
     for line in functions.log.drain(..) {
         info!("script: {line}");
     }
     result.map_err(|e| e.to_string())?;
-    Ok(machine.stack().first().and_then(paragon_script::Value::int))
+    Ok(machine.stack().first().and_then(paragon_core::Value::int))
 }
 
 /// Runs an object's script on an event at once (not queued), as the engine does for the character
@@ -248,9 +248,9 @@ pub fn event_now(
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
     target: u32,
-    event: paragon_script::EventData,
+    event: paragon_core::EventData,
 ) -> Result<Vec<String>, String> {
-    use paragon_script::Scripts as _;
+    use paragon_core::Scripts as _;
     let name = world.0.get(target).map(|o| o.script.clone()).unwrap_or_default();
     if name.is_empty() {
         return Err(format!("object {target} has no script"));
@@ -261,10 +261,10 @@ pub fn event_now(
     };
     let script = scripts.load(&name).ok_or_else(|| format!("no script {name}"))?;
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_script::Functions::new(&mut world.0);
+    let mut functions = paragon_core::Functions::new(&mut world.0);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
-    let result = paragon_script::run_event(&mut functions, &script, target, event);
+    let result = paragon_core::run_event(&mut functions, &script, target, event);
     let log = std::mem::take(&mut functions.log);
     result.map_err(|e| e.to_string())?;
     Ok(log)
@@ -279,7 +279,7 @@ pub(crate) fn queue_player_order(
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
     object: u32,
-    command: paragon_script::CommandData,
+    command: paragon_core::CommandData,
 ) -> bool {
     let mut scripts = InstallScripts {
         install,
@@ -287,7 +287,7 @@ pub(crate) fn queue_player_order(
     };
     let data = InstallData::new(install, talks);
     let (queued, log) =
-        paragon_script::queue_player_command_now(&mut world.0, &mut scripts, Some(&data), object, command);
+        paragon_core::queue_player_command_now(&mut world.0, &mut scripts, Some(&data), object, command);
     for line in log {
         info!("script: {line}");
     }
@@ -301,14 +301,14 @@ pub(crate) fn with_functions<T>(
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
-    call: impl FnOnce(&mut paragon_script::Functions<'_>) -> T,
+    call: impl FnOnce(&mut paragon_core::Functions<'_>) -> T,
 ) -> T {
     let mut scripts = InstallScripts {
         install,
         cache: &mut cache.0,
     };
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_script::Functions::new(&mut world.0);
+    let mut functions = paragon_core::Functions::new(&mut world.0);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
     let answer = call(&mut functions);
@@ -445,12 +445,12 @@ fn tutorial_option(tree: Option<Res<crate::ui::gui::SharedTree>>, mut world: Res
 /// taken by the machine, each once; one that does not read or decode is named in the log once.
 struct InstallScripts<'a> {
     install: &'a daolib_sys::Index,
-    cache: &'a mut HashMap<String, Option<Arc<paragon_script::Script>>>,
+    cache: &'a mut HashMap<String, Option<Arc<paragon_core::Script>>>,
 }
 
 impl InstallScripts<'_> {
     /// `load`, a failure reported at `level` (a list script's absence is expected: `load_list_script`).
-    fn load_reporting(&mut self, name: &str, quiet: bool) -> Option<Arc<paragon_script::Script>> {
+    fn load_reporting(&mut self, name: &str, quiet: bool) -> Option<Arc<paragon_core::Script>> {
         let key = name.to_ascii_lowercase();
         if let Some(found) = self.cache.get(&key) {
             return found.clone();
@@ -469,18 +469,18 @@ impl InstallScripts<'_> {
     }
 }
 
-impl paragon_script::Scripts for InstallScripts<'_> {
-    fn load(&mut self, name: &str) -> Option<Arc<paragon_script::Script>> {
+impl paragon_core::Scripts for InstallScripts<'_> {
+    fn load(&mut self, name: &str) -> Option<Arc<paragon_core::Script>> {
         self.load_reporting(name, false)
     }
 
-    fn load_list_script(&mut self, name: &str) -> Option<Arc<paragon_script::Script>> {
+    fn load_list_script(&mut self, name: &str) -> Option<Arc<paragon_core::Script>> {
         self.load_reporting(name, true)
     }
 }
 
 /// A script from the install: its instructions decoded and each taken as the machine's.
-fn load_script(install: &daolib_sys::Index, name: &str) -> Result<paragon_script::Script, String> {
+fn load_script(install: &daolib_sys::Index, name: &str) -> Result<paragon_core::Script, String> {
     let ncs = install
         .read(&format!("{name}.ncs"))
         .and_then(|b| daolib_sys::Ncs::parse(&b))
@@ -492,7 +492,7 @@ fn load_script(install: &daolib_sys::Index, name: &str) -> Result<paragon_script
         .code
         .iter()
         .map(|i| {
-            let fields = paragon_script::Fields {
+            let fields = paragon_core::Fields {
                 opcode: i.opcode,
                 kind: i.kind,
                 value: i.value,
@@ -501,16 +501,16 @@ fn load_script(install: &daolib_sys::Index, name: &str) -> Result<paragon_script
                 real: i.real,
                 text: &i.text,
             };
-            paragon_script::op_of(&fields)
-                .map(|op| paragon_script::Instruction { offset: i.offset, op })
+            paragon_core::op_of(&fields)
+                .map(|op| paragon_core::Instruction { offset: i.offset, op })
                 .map_err(|e| format!("at 0x{:x}: {e}", i.offset))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(paragon_script::Script::new(name, code))
+    Ok(paragon_core::Script::new(name, code))
 }
 
 /// The party leaves its area: the controlled creature's EXIT to the area it is in, delivered at once, before the area is
-/// written (`paragon_script::controlled_exits_area`: 0x0068B050, reached from the area-list swap's first step and from a
+/// written (`paragon_core::controlled_exits_area`: 0x0068B050, reached from the area-list swap's first step and from a
 /// transition within the list's arrival alike).
 pub(crate) fn exit_area(
     install: Res<crate::world::level::Install>,
@@ -524,7 +524,7 @@ pub(crate) fn exit_area(
         cache: &mut cache.0,
     };
     let data = InstallData::new(&install.0, talks.as_deref());
-    let done = paragon_script::controlled_exits_area(&mut world.0, &mut scripts, Some(&data));
+    let done = paragon_core::controlled_exits_area(&mut world.0, &mut scripts, Some(&data));
     for line in done.log {
         info!("script: {line}");
     }
@@ -553,10 +553,10 @@ fn conjuring_to_world(
         .map(|(s, _)| s.0)
         .collect();
     for o in filed.difference(&now) {
-        paragon_script::set_conjuring(&mut world.0, *o, false);
+        paragon_core::set_conjuring(&mut world.0, *o, false);
     }
     for o in now.difference(&filed) {
-        paragon_script::set_conjuring(&mut world.0, *o, true);
+        paragon_core::set_conjuring(&mut world.0, *o, true);
     }
     *filed = now;
 }
@@ -586,7 +586,7 @@ pub(crate) fn run_scripts(
         cache: &mut cache.0,
     };
     let data = InstallData::new(&install.0, talks.as_deref());
-    let done = paragon_script::dispatch(&mut world.0, &mut scripts, Some(&data));
+    let done = paragon_core::dispatch(&mut world.0, &mut scripts, Some(&data));
     // The events are drained first, then the creatures are updated (World_Update 0x0064B010: `AIMaster::Update`, the creature tree, then each
     // active object's update, perception among them), so a creature made last frame has had its spawn event (the autoscale
     // script: its Level) before its first perception, and what perception raises is delivered by the next frame's drain.
@@ -610,21 +610,21 @@ pub(crate) fn run_scripts(
                     .ids()
                     .into_iter()
                     .filter_map(|id| world.0.get(id))
-                    .filter(|o| o.kind == paragon_script::ObjectType::Placeable && Some(o.area) == hero_area)
+                    .filter(|o| o.kind == paragon_core::ObjectType::Placeable && Some(o.area) == hero_area)
                     .filter_map(|o| crate::world::rooms::door_of(o, &install.0, &mut door_kinds))
                     .collect();
                 let blocked = |a: i32, b: i32| crate::world::rooms::pair_blocked(&doors, a, b);
-                paragon_script::perceive_with(&mut world.0, &|w, a, b| ground.views(w, a, b), &|w, a, b| {
+                paragon_core::perceive_with(&mut world.0, &|w, a, b| ground.views(w, a, b), &|w, a, b| {
                     ground.walks(w, a, b, &blocked) && ground.sees(w, a, b)
                 })
             }
-            None => paragon_script::perceive(&mut world.0, &|_, _, _| true),
+            None => paragon_core::perceive(&mut world.0, &|_, _, _| true),
         }
     } else {
         // World_Update's rebuild of the creature trees is not the perception's: it runs in every mode (0x0064B05F).
         match &ground {
-            Some(ground) => paragon_script::rebuild_creature_trees(&mut world.0, &|w, a, b| ground.views(w, a, b)),
-            None => paragon_script::rebuild_creature_trees(&mut world.0, &|_, _, _| true),
+            Some(ground) => paragon_core::rebuild_creature_trees(&mut world.0, &|w, a, b| ground.views(w, a, b)),
+            None => paragon_core::rebuild_creature_trees(&mut world.0, &|_, _, _| true),
         }
     }
     for line in done.log {
@@ -632,27 +632,27 @@ pub(crate) fn run_scripts(
     }
     // The temporary effects whose time is up, each with its REMOVE_EFFECT, and the deaths left to
     // the default (no death animation is played yet): the host's to ask for each frame.
-    let mut functions = paragon_script::Functions::new(&mut world.0);
+    let mut functions = paragon_core::Functions::new(&mut world.0);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
     // The deaths it finishes are DEATH (4) delivered by the host, not through the queue: traced as the queued ones are.
     let dying: Vec<u32> = functions.world.dying.iter().map(|d| d.creature).collect();
-    paragon_script::expire_effects(&mut functions);
-    // The areas of effect's update: their first heartbeat and their end (paragon_script's aoe.rs; the creatures' own
+    paragon_core::expire_effects(&mut functions);
+    // The areas of effect's update: their first heartbeat and their end (paragon_core's aoe.rs; the creatures' own
     // crossings are interact.rs's).
-    paragon_script::update_areas_of_effect(&mut functions, (time.delta_secs() * 1000.0) as u32);
+    paragon_core::update_areas_of_effect(&mut functions, (time.delta_secs() * 1000.0) as u32);
     let finished: Vec<u32> = dying
         .into_iter()
         .filter(|d| !functions.world.dying.iter().any(|x| x.creature == *d))
         .collect();
     // Health and mana or stamina regenerating, as the engine's creature update does.
-    paragon_script::regenerate(&mut functions, time.delta_secs());
+    paragon_core::regenerate(&mut functions, time.delta_secs());
     // The threat decay and proximity term (0x00741AC0, from CCCreature::Update).
-    paragon_script::decay_threat(&mut functions, time.delta_secs() * 1000.0);
+    paragon_core::decay_threat(&mut functions, time.delta_secs() * 1000.0);
     // The update's own events: the roam check (0x006A2D30) and the heartbeat (0x006BE889).
-    paragon_script::raise_update_events(functions.world, time.delta_secs() * 1000.0);
+    paragon_core::raise_update_events(functions.world, time.delta_secs() * 1000.0);
     // The dead creatures' decay (decay.rs): the fade is `creature.decay.fade`; the end destroys the creature.
-    paragon_script::decay_corpses(&mut functions, time.delta_secs());
+    paragon_core::decay_corpses(&mut functions, time.delta_secs());
     for line in functions.log.drain(..) {
         info!("script: {line}");
     }
@@ -664,7 +664,7 @@ pub(crate) fn run_scripts(
     // CCCreature::Update's last call, 0x006BE958, after the effects' ageing and the regeneration): each command whose
     // sub-actions a past frame finished ends in success, its COMMAND_COMPLETE run at once, unless the drain above
     // cleared it. The runners below (`use_abilities`, `carry_out`, `effect_poses`) then start and run what is next.
-    let heads = paragon_script::end_finished_commands(&mut world.0, Some(&mut scripts), Some(&data));
+    let heads = paragon_core::end_finished_commands(&mut world.0, Some(&mut scripts), Some(&data));
     for line in heads.log {
         info!("script: {line}");
     }
@@ -683,14 +683,14 @@ pub(crate) fn run_scripts(
 #[cfg(test)]
 mod clock_tests {
     use super::{ScriptWorld, creature_clock};
-    use paragon_script::GameMode;
+    use paragon_core::GameMode;
 
     /// A creature's command timers run on the world's clock, which stands while a script's cutscene holds the world (the
     /// creature's Update dt is world time, DAOLib dev/TURN_BASED.md; a cut holds the world timer and every Update, dev/CUTSCENES.md):
     /// a wait due 2 s after it began, 1 s before a 5 s cut, is still 1 s off after it, not done at once.
     #[test]
     fn a_commands_wait_stands_through_a_cutscene() {
-        let mut world = ScriptWorld(paragon_script::World::default());
+        let mut world = ScriptWorld(paragon_core::World::default());
         world.0.tick(10.0);
         let until = creature_clock(&world) + 2.0;
         world.0.tick(11.0);

@@ -6,7 +6,7 @@
 //! (0x007A964C), the flat distance at most float 2 + 0.05, and then `StopMovement(true)` (0x006A9430) and the answer 1,
 //! whatever the path or the speed (0x007A9770). Vector 1 is the goal SetApproachGoal 0x007A6CA0 chose, not the target; float 2
 //! is set once, to `most - least` (floats 0 and 1 after ClampRangeFloats 0x007A2270) at the first run of 14 and 15, to 0
-//! at that of 4. A walk that ends outside the band stands, and the standing counter fails it with -4 (`paragon_script::Stall`).
+//! at that of 4. A walk that ends outside the band stands, and the standing counter fails it with -4 (`paragon_core::Stall`).
 //! The sub-actions do not cut the path: they walk toward the goal and the band stops them.
 
 use super::ScriptWorld;
@@ -32,7 +32,7 @@ impl Band {
 
     /// Whether `here` is in it (WithinBand 0x007A3090 with least 0): the walk's one end.
     pub(super) fn holds(&self, here: Vec2) -> bool {
-        paragon_script::within_band(here.to_array(), self.goal.to_array(), self.float2, 0.0)
+        paragon_core::within_band(here.to_array(), self.goal.to_array(), self.float2, 0.0)
     }
 }
 
@@ -58,7 +58,7 @@ pub(super) fn target_gone(dead: bool, allow_dead: bool, itself: bool, away: f32)
 /// `most`, else the point as it is.
 pub(super) fn plain_goal(
     grid: &crate::movement::walkgrid::WalkGrid,
-    probe: &paragon_script::SafeProbe,
+    probe: &paragon_core::SafeProbe,
     mover: crate::movement::walkgrid::Mover,
     place: Vec3,
     creature: Vec2,
@@ -120,7 +120,7 @@ pub(super) fn use_arrived(world: &ScriptWorld, target: u32, here: Vec2, spot: Ve
 pub(super) fn reach_asked(world: &ScriptWorld, begun: bool, target: u32) -> bool {
     !begun
         || world.0.get(target).is_some_and(|o| {
-            o.kind != paragon_script::ObjectType::Creature && o.state.get("base_type").copied() != Some(1)
+            o.kind != paragon_core::ObjectType::Creature && o.state.get("base_type").copied() != Some(1)
         })
 }
 

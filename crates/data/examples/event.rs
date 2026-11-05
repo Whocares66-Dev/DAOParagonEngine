@@ -3,9 +3,7 @@
 //! type). The creature is made from its .utc (its EventScript, VarTable and appearance), the
 //! scripts and tables are the install's.
 use daolib_sys::{Creature, CreatureInt, CreatureText, Index, Ncs, TemplateVar};
-use paragon_script::{
-    Data, EventData, Fields, Instruction, ObjectType, Queued, Script, Scripts, World, dispatch, op_of,
-};
+use paragon_core::{Data, EventData, Fields, Instruction, ObjectType, Queued, Script, Scripts, World, dispatch, op_of};
 use std::collections::HashMap;
 use std::sync::Arc;
 

@@ -1,6 +1,6 @@
 //! The crafting screen: the game's crafting.gfx (the full-screen GUI `Crafting`, scene 0x26, layer 3, with the book),
 //! opened where a script calls ShowCraftingGUI (a crafting skill's use: skill_crafting.ncs). Which recipes it lists, what
-//! each needs and making one are paragon-script's `crafting` module, read from the exe's `GUICrafting`; this file is the
+//! each needs and making one are paragon-core's `crafting` module, read from the exe's `GUICrafting`; this file is the
 //! screen: the data tree the movie reads, the request taken, the movie's messages routed.
 //!
 //! What was taken from where:
@@ -11,7 +11,7 @@
 //!   `.ProductAbilityID`, `.HaveAllIngredients`, `.ID` and lists `.Ingredients` (`.Name`, `.Icon`, `.Need`, `.Have`). A tab
 //!   is `SetValue GUICrafting.Skill <ability>`; Create sends `GUICrafting.CraftItem <recipe ID> <selected character>` and
 //!   at once reads the recipe's HaveAllIngredients again; Close sends `GUI.HideFullScreenGUI`.
-//! - The engine (0x0060B300, 0x007276E0, 0x007262D0, 0x00726430: paragon-script's crafting.rs says each): the recipes are
+//! - The engine (0x0060B300, 0x007276E0, 0x007262D0, 0x00726430: paragon-core's crafting.rs says each): the recipes are
 //!   built when the scene is shown and counted again after each craft. The craft's handler runs inside the movie's send in
 //!   the game, and so here (gui.rs `dispatch`): the world's craft is made and the screen's recipes are counted again from
 //!   the world in the same call, before the movie's read.
@@ -24,7 +24,7 @@ use crate::ui::gui::SharedTree;
 use crate::ui::tree::Screen;
 use bevy::prelude::*;
 use daolib_sys::{Item, ItemInt, ItemLoc, ItemText};
-use paragon_script::crafting;
+use paragon_core::crafting;
 
 /// One ingredient of a recipe, as the movie reads it (`GUICrafting.Recipes.<i>.Ingredients.<k>.*`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -154,7 +154,7 @@ fn template(
 /// The screen's `GUICrafting` from the world: the known recipes with a product, each one's ingredients counted in the
 /// party's backpack (0x007276E0, then 0x007262D0).
 fn build(
-    f: &paragon_script::Functions<'_>,
+    f: &paragon_core::Functions<'_>,
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::Talks,
     skill: i32,

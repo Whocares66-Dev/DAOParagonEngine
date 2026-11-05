@@ -1,5 +1,5 @@
 [package]
-name = "paragon-script"
+name = "paragon-core"
 description = "The game's script virtual machine: its compiled scripts (.ncs) run as the engine runs them"
 edition.workspace = true
 license.workspace = true

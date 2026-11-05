@@ -13,8 +13,8 @@ use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult, RemotePlugin, http::RemoteHttpPlugin};
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use paragon_script::GameMode;
-use paragon_script::{CommandData, Location};
+use paragon_core::GameMode;
+use paragon_core::{CommandData, Location};
 use serde_json::{Value, json};
 
 pub struct ParagonRemotePlugin;
@@ -69,13 +69,13 @@ impl Plugin for ParagonRemotePlugin {
             // #34: the party's selection, control, hold and follow, and the player's move order.
             .with_method_main("paragon/party", party)
             .with_method_main("paragon/follower", follower)
-            // The tactics screen's rows as the script world keeps them (paragon_script::tactics_of), for a test.
+            // The tactics screen's rows as the script world keeps them (paragon_core::tactics_of), for a test.
             .with_method_main("paragon/tactics", tactics)
             // Issue #20: a saved game of the original loaded: character, kind and number as the game lists them.
             .with_method_main("paragon/load", load)
             .with_method_main("paragon/save", save)
             .with_method_main("paragon/give", give)
-            // The gift screen's give: an item of the party's backpack to a follower (paragon_script::gift_item).
+            // The gift screen's give: an item of the party's backpack to a follower (paragon_core::gift_item).
             .with_method_main("paragon/gift", gift)
             // #154: a store's state, and a trade with it as the store screen makes one.
             .with_method_main("paragon/store", store)
@@ -415,7 +415,7 @@ fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                let l = paragon_script::Location {
+                let l = paragon_core::Location {
                     area,
                     position: at,
                     facing,
@@ -588,7 +588,7 @@ fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// engine angle `Object::facing` holds (0 along +y, as `Vector::ToAngle` 0x004EE570 gives it), in (-180, 180]; the
 /// object keeps the engine angle and a script's `GetFacing` mirrors it itself (DAOLib dev/script_commands/posorient.md).
 fn script_facing(engine: f32) -> f32 {
-    paragon_script::mirror_facing(engine)
+    paragon_core::mirror_facing(engine)
 }
 
 /// Every creature of the script world placed in the area: id, tag, place, facing, its command
@@ -681,8 +681,8 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if kind == "move"
         && param(&params, "player")
             .and_then(Value::as_bool)
-            .unwrap_or_else(|| paragon_script::controlled(script) == object)
-        && paragon_script::controlled(script) == object
+            .unwrap_or_else(|| paragon_core::controlled(script) == object)
+        && paragon_core::controlled(script) == object
         && let Some(to) = float3(param(&params, "to"))
     {
         if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
@@ -694,7 +694,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         let ground =
             |spot: [f32; 3], toward: [f32; 3]| crate::movement::follow::free_toward(grid.as_ref()?, spot, toward);
         let z = script.get(object).map_or(0.0, |o| o.position[2]);
-        paragon_script::group_move(script, [to[0], to[1], z], run, Some(&ground));
+        paragon_core::group_move(script, [to[0], to[1], z], run, Some(&ground));
         return Ok(json!({ "object": object }));
     }
     let area = script.get(object).map_or(0, |o| o.area);
@@ -716,31 +716,31 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             let player = kind == "move"
                 && param(&params, "player")
                     .and_then(Value::as_bool)
-                    .unwrap_or_else(|| paragon_script::controlled(script) == object);
+                    .unwrap_or_else(|| paragon_core::controlled(script) == object);
             let run = kind == "move"
                 && param(&params, "run")
                     .and_then(Value::as_bool)
                     .unwrap_or(player && script.party_state.run);
             let mut c = CommandData {
                 kind: if kind == "move" {
-                    paragon_script::MOVE_TO_LOCATION
+                    paragon_core::MOVE_TO_LOCATION
                 } else {
-                    paragon_script::JUMP_TO_LOCATION
+                    paragon_core::JUMP_TO_LOCATION
                 },
                 ints: vec![run.into(), 0],
                 location: Some(to),
                 ..CommandData::default()
             };
             if kind == "move" {
-                c.set_flag(paragon_script::FLAG_RUN, run);
-                c.set_flag(paragon_script::FLAG_PLAYER, player);
+                c.set_flag(paragon_core::FLAG_RUN, run);
+                c.set_flag(paragon_core::FLAG_PLAYER, player);
             }
             c
         }
         // A conversation started as CommandStartConversation starts one: its walk, then the
         // dialogue event to the target (`dialog` names a file, else the target's own).
         "talk" => CommandData {
-            kind: paragon_script::START_CONVERSATION,
+            kind: paragon_core::START_CONVERSATION,
             objects: vec![target.ok_or_else(|| bad("talk wants a target (a tag)"))?],
             strings: vec![
                 param(&params, "dialog")
@@ -753,7 +753,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         // A use of an object as CommandUseObject gives one (the click's order, interact.rs): its walk to the use spot,
         // then EVENT_TYPE_USE; `action` the placeable action asked (the one the placeable's state offers by default, as a click's).
         "use" => CommandData {
-            kind: paragon_script::USE_OBJECT,
+            kind: paragon_core::USE_OBJECT,
             ints: vec![num("action").map_or(use_action.unwrap_or(0), |a| a as i32)],
             objects: vec![target.ok_or_else(|| bad("use wants a target (a tag or #id)"))?],
             ..CommandData::default()
@@ -761,7 +761,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         // InteractWithObject's command on this creature (the initiator): `animation` the interaction's row, `loops`, pose 1 with
         // its exit, and `player` to skip the reposition.
         "interact" => CommandData {
-            kind: paragon_script::INTERACT,
+            kind: paragon_core::INTERACT,
             ints: vec![
                 num("animation").unwrap_or(0.0) as i32,
                 1,
@@ -778,12 +778,12 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             ..CommandData::default()
         },
         "turn" => CommandData {
-            kind: paragon_script::TURN,
+            kind: paragon_core::TURN,
             floats: vec![num("facing").unwrap_or(0.0) as f32],
             ..CommandData::default()
         },
         "play" => CommandData {
-            kind: paragon_script::PLAY_ANIMATION,
+            kind: paragon_core::PLAY_ANIMATION,
             ints: vec![
                 num("animation").unwrap_or(1.0) as i32,
                 num("loops").unwrap_or(1.0) as i32,
@@ -794,18 +794,18 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         },
         // Sheathing (sub-action 48): `draw` 1 draws, 0 sheathes, 2 toggles; `delay` the milliseconds before.
         "sheathe" => CommandData {
-            kind: paragon_script::SHEATHING,
+            kind: paragon_core::SHEATHING,
             ints: vec![num("draw").unwrap_or(1.0) as i32, num("delay").unwrap_or(0.0) as i32],
             ..CommandData::default()
         },
         "wait" => CommandData {
-            kind: paragon_script::WAIT,
+            kind: paragon_core::WAIT,
             floats: vec![num("seconds").unwrap_or(1.0) as f32],
             ..CommandData::default()
         },
         // S5: CommandAttack(target, bForced 0).
         "attack" => CommandData {
-            kind: paragon_script::ATTACK,
+            kind: paragon_core::ATTACK,
             ints: vec![0],
             objects: target.into_iter().collect(),
             ..CommandData::default()
@@ -814,14 +814,14 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         "deathblow" => {
             let t = target.ok_or_else(|| bad("deathblow wants a target (a tag)"))?;
             if let Some(o) = script.get_mut(object) {
-                o.creature.attack.hands[0] = paragon_script::Hand {
-                    result: paragon_script::RESULT_DEATHBLOW,
+                o.creature.attack.hands[0] = paragon_core::Hand {
+                    result: paragon_core::RESULT_DEATHBLOW,
                     target: t,
                     effect: 0,
                 };
             }
             CommandData {
-                kind: paragon_script::DEATHBLOW,
+                kind: paragon_core::DEATHBLOW,
                 ints: vec![0],
                 objects: vec![t],
                 ..CommandData::default()
@@ -841,20 +841,20 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             // (94) and its order line; any other creature's is a script's CommandUseAbility. `player` says otherwise.
             let player = param(&params, "player")
                 .and_then(Value::as_bool)
-                .unwrap_or_else(|| paragon_script::selection(script).contains(&object));
+                .unwrap_or_else(|| paragon_core::selection(script).contains(&object));
             let mut c = CommandData {
-                kind: paragon_script::USE_ABILITY,
+                kind: paragon_core::USE_ABILITY,
                 ints: vec![ability],
                 floats: vec![-1.0],
-                location: Some(paragon_script::Location {
+                location: Some(paragon_core::Location {
                     position: point,
                     ..Default::default()
                 }),
-                objects: vec![target.unwrap_or(paragon_script::OBJECT_INVALID)],
+                objects: vec![target.unwrap_or(paragon_core::OBJECT_INVALID)],
                 strings: vec![String::new()],
                 ..CommandData::default()
             };
-            c.set_flag(paragon_script::FLAG_PLAYER, player);
+            c.set_flag(paragon_core::FLAG_PLAYER, player);
             c
         }
         other => {
@@ -866,7 +866,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
         script.clear_all_commands(object);
     }
-    if c.kind == paragon_script::USE_ABILITY && c.flag(paragon_script::FLAG_PLAYER) {
+    if c.kind == paragon_core::USE_ABILITY && c.flag(paragon_core::FLAG_PLAYER) {
         // The player's order, QueueCommand's modal check at once inside it (`queue_player_order`).
         let install = world.resource::<crate::world::level::Install>().0.clone();
         world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
@@ -911,13 +911,13 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     if let Some(o) = control {
-        paragon_script::select(script, o, false);
+        paragon_core::select(script, o, false);
     }
     if let Some(o) = add {
-        paragon_script::select(script, o, true);
+        paragon_core::select(script, o, true);
     }
     if param(&params, "all").and_then(Value::as_bool).unwrap_or(false) {
-        paragon_script::select_all(script);
+        paragon_core::select_all(script);
     }
     if let Some(hold) = param(&params, "hold").and_then(Value::as_bool) {
         script.party_state.hold = hold;
@@ -931,27 +931,27 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         c.state.insert("follow_party_leader", on.into());
     }
     if let Some((o, on)) = ai {
-        paragon_script::set_party_ai(script, o, on);
+        paragon_core::set_party_ai(script, o, on);
     }
     if let Some(point) = order {
         // What each mover was doing is hard-cleared by its new move's add behaviour (issue_move, commands.gda row 20).
         let z = script
-            .get(paragon_script::controlled(script))
+            .get(paragon_core::controlled(script))
             .map_or(0.0, |o| o.position[2]);
         let ground =
             |spot: [f32; 3], toward: [f32; 3]| crate::movement::follow::free_toward(grid.as_ref()?, spot, toward);
         let run = script.party_state.run;
-        paragon_script::group_move(script, [point[0], point[1], z], run, Some(&ground));
+        paragon_core::group_move(script, [point[0], point[1], z], run, Some(&ground));
     }
     if let Some(target) = attack {
-        paragon_script::party_attack(script, target);
+        paragon_core::party_attack(script, target);
     }
-    let controlled = paragon_script::controlled(script);
+    let controlled = paragon_core::controlled(script);
     let perceived = script
         .get(controlled)
         .map(|o| o.creature.perceived.clone())
         .unwrap_or_default();
-    let mut members = paragon_script::members_in_order(script);
+    let mut members = paragon_core::members_in_order(script);
     let outside: Vec<u32> = script
         .party_state
         .non_party
@@ -967,11 +967,11 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             Some(json!({
                 "id": m,
                 "tag": o.tag,
-                "slot": (m != controlled).then(|| paragon_script::slot_of(script, m, controlled)).flatten(),
+                "slot": (m != controlled).then(|| paragon_core::slot_of(script, m, controlled)).flatten(),
                 "position": o.position,
                 "facing": script_facing(o.facing),
                 "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints,
-                    "to": c.location.map(|l| l.position), "player": c.flag(paragon_script::FLAG_PLAYER) })),
+                    "to": c.location.map(|l| l.position), "player": c.flag(paragon_core::FLAG_PLAYER) })),
                 "queued": o.commands.len(),
                 "perceived": perceived.contains(&m),
                 "follow": o.state.get("follow_party_leader"),
@@ -980,9 +980,9 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         })
         .collect();
     Ok(json!({
-        "selection": paragon_script::selection(script),
+        "selection": paragon_core::selection(script),
         "controlled": controlled,
-        "leader": paragon_script::leader(script),
+        "leader": paragon_core::leader(script),
         "hold": script.party_state.hold,
         "run": script.party_state.run,
         "swapped": script.party_state.follow.swapped,
@@ -1002,7 +1002,7 @@ fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         (None, None) => return Err(bad("follower wants a tag or an id")),
     };
     let state = param(&params, "state").and_then(Value::as_i64).unwrap_or(1) as i32;
-    paragon_script::set_follower_state(&mut world.resource_mut::<ScriptWorld>().0, id, state);
+    paragon_core::set_follower_state(&mut world.resource_mut::<ScriptWorld>().0, id, state);
     Ok(json!({ "object": id, "state": state }))
 }
 
@@ -1017,7 +1017,7 @@ fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         (None, Some(tag)) => object_of(world, tag)?,
         (None, None) => return Err(bad("tactics wants a tag or an id")),
     };
-    let Some(t) = paragon_script::tactics_of(&world.resource::<ScriptWorld>().0, id) else {
+    let Some(t) = paragon_core::tactics_of(&world.resource::<ScriptWorld>().0, id) else {
         return Ok(json!({ "object": id, "tactics": null }));
     };
     let rows: Vec<Value> = t
@@ -1058,7 +1058,7 @@ fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let before = script
         .get(follower)
         .map_or(0, |o| o.state.get("approval").copied().unwrap_or(0));
-    paragon_script::gift_item(script, follower, item);
+    paragon_core::gift_item(script, follower, item);
     Ok(json!({ "follower": follower, "item": item, "approval_before": before }))
 }
 
@@ -1078,7 +1078,7 @@ fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
             let made = crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                paragon_script::create_items_in(f, object, &item, count)
+                paragon_core::create_items_in(f, object, &item, count)
             });
             Ok(json!({ "object": object, "item": made }))
         })
@@ -1109,9 +1109,9 @@ fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     d.markup = markup.unwrap_or(d.markup);
                     d.markdown = markdown.unwrap_or(d.markdown);
                 }
-                let buyer = paragon_script::controlled(f.world);
-                let sold = sell.map(|i| format!("{:?}", paragon_script::store::sell(f, store, i, count)));
-                let bought = buy.map(|i| format!("{:?}", paragon_script::store::buy(f, store, buyer, i, count)));
+                let buyer = paragon_core::controlled(f.world);
+                let sold = sell.map(|i| format!("{:?}", paragon_core::store::sell(f, store, i, count)));
+                let bought = buy.map(|i| format!("{:?}", paragon_core::store::buy(f, store, buyer, i, count)));
                 (sold, bought)
             })
         })
@@ -1154,7 +1154,7 @@ fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
             let equipped = crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
-                paragon_script::equip_item(f, object, item, slot)
+                paragon_core::equip_item(f, object, item, slot)
             });
             Ok(json!({ "object": object, "item": item, "slot": slot, "equipped": equipped }))
         })
@@ -1188,12 +1188,12 @@ fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// A creature's quick bars (`tag`, else the controlled creature): the bar shown, the lock, and each slot's bar, number,
 /// ability, item id (whether it still exists), its copies (tag and template), and on the bar shown whether it may be used
-/// now with CanUseAbility's reason and its text (`paragon_script::quickslot_usable`). `set` {slot, ability, tag, learn} first puts
-/// a slot as SetQuickslot does (`paragon_script::set_quickslot`, on the bar shown).
+/// now with CanUseAbility's reason and its text (`paragon_core::quickslot_usable`). `set` {slot, ability, tag, learn} first puts
+/// a slot as SetQuickslot does (`paragon_core::set_quickslot`, on the bar shown).
 fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let o = match param(&params, "tag").and_then(Value::as_str) {
         Some(t) => object_of(world, t)?,
-        None => paragon_script::controlled(&world.resource::<ScriptWorld>().0),
+        None => paragon_core::controlled(&world.resource::<ScriptWorld>().0),
     };
     let conjuring = {
         let mut casts = world.query::<(&ScriptObject, &crate::scripting::abilities::Casting)>();
@@ -1217,7 +1217,7 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             {
                 c.abilities.insert(ability);
             }
-            paragon_script::set_quickslot(
+            paragon_core::set_quickslot(
                 w,
                 Some(&data),
                 o,
@@ -1246,7 +1246,7 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     "template": copies.map(|c| c.template.clone()),
                 });
                 if b == bar.current {
-                    let usable = paragon_script::quickslot_usable(w, Some(&data), o, n, conjuring);
+                    let usable = paragon_core::quickslot_usable(w, Some(&data), o, n, conjuring);
                     let reason = usable.err().flatten();
                     v["usable"] = json!(usable.is_ok());
                     v["reason"] = json!(reason);
@@ -1284,12 +1284,12 @@ fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 .collect()
         })
         .unwrap_or_default();
-    let spend = paragon_script::Spending {
+    let spend = paragon_core::Spending {
         attributes,
         abilities: ids("abilities"),
         specializations: ids("specializations"),
     };
-    let points = |p: paragon_script::Points| json!({ "attribute": p.attribute, "skill": p.skill, "talent": p.talent, "specialization": p.specialization });
+    let points = |p: paragon_core::Points| json!({ "attribute": p.attribute, "skill": p.skill, "talent": p.talent, "specialization": p.specialization });
     let install = world.resource::<crate::world::level::Install>().0.clone();
     world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
@@ -1348,7 +1348,7 @@ fn run(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// its number, `args` in the command's own order, each `{"int": 1}`, `{"float": 1.0}`, `{"string": "a"}` or `{"object": 130}`.
 /// The cells it leaves on the stack, as text.
 fn script_command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    use paragon_script::{Machine, Op, Script, Value as Cell};
+    use paragon_core::{Machine, Op, Script, Value as Cell};
     let command = param(&params, "command")
         .and_then(Value::as_u64)
         .ok_or_else(|| bad("script wants a command number"))? as u16;
@@ -1389,7 +1389,7 @@ fn script_command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
     let script = std::sync::Arc::new(Script::assemble("remote", ops));
     let caller = world
         .get_resource::<ScriptWorld>()
-        .map(|w| paragon_script::controlled(&w.0))
+        .map(|w| paragon_core::controlled(&w.0))
         .unwrap_or(0);
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let result = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
@@ -1425,7 +1425,7 @@ fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // `delay`: seconds from now (a pending event, as DelayCommand's, for a test of the saves' event queue).
     let delay = param(&params, "delay").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
     let script = &mut world.resource_mut::<ScriptWorld>().0;
-    let mut e = paragon_script::EventData::new(kind as i32);
+    let mut e = paragon_core::EventData::new(kind as i32);
     e.target = object;
     e.creator = script.hero();
     // `creator`: an object's id (or a tag) for the event's creator, as an attacker is the ATTACKED event's.
@@ -1443,7 +1443,7 @@ fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
     e.ints = ints;
     let at = script.now + delay;
-    script.queue(paragon_script::Queued {
+    script.queue(paragon_core::Queued {
         at,
         event: e,
         script: None,
@@ -1675,7 +1675,7 @@ fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                         .keys()
                         .find(|k| **k == name.as_str())
                         .copied()
-                        .or_else(|| paragon_script::state_key(name)),
+                        .or_else(|| paragon_core::state_key(name)),
                     value.as_i64(),
                 ) {
                     o.state.insert(key, v as i32);
@@ -1724,7 +1724,7 @@ fn object_json(world: &World, id: u32) -> Value {
         "resources": o.locals.resources,
         "properties": properties,
         "abilities": abilities,
-        // sf-objects: its perception list and modal abilities on (paragon-script's combat.rs).
+        // sf-objects: its perception list and modal abilities on (paragon-core's combat.rs).
         "perceived": o.creature.perceived,
         // Its threat table, [enemy, value] in the order the AI reads it (GetThreatEnemy, GetThreatValueByObjectID).
         "threat": o.creature.threat,
@@ -1747,7 +1747,7 @@ fn object_json(world: &World, id: u32) -> Value {
         "totals": (1..=60)
             .map(|p| (
                 p.to_string(),
-                json!([paragon_script::property(script, id, p, 1), paragon_script::property(script, id, p, 3)]),
+                json!([paragon_core::property(script, id, p, 1), paragon_core::property(script, id, p, 3)]),
             ))
             .collect::<serde_json::Map<_, _>>(),
         // The same with each effect's duration type, length and seconds left (none while it has no end), for
@@ -1766,7 +1766,7 @@ fn object_json(world: &World, id: u32) -> Value {
                 "vfx": e.visual_row(),
             }))
             .collect::<Vec<_>>(),
-        // Items (paragon-script's items.rs): equipped by slot, the backpack, each by id and
+        // Items (paragon-core's items.rs): equipped by slot, the backpack, each by id and
         // template; an item's own holder and stack.
         "equipped": o
             .equipped
@@ -1781,7 +1781,7 @@ fn object_json(world: &World, id: u32) -> Value {
             .map(|i| json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) }))
             .collect::<Vec<_>>(),
         "money": script.get(script.pack_of(o.id)).and_then(|p| p.state.get("money")).copied().unwrap_or(0),
-        // The corpse decay (paragon-script's decay.rs): ms since death, whether the step ran, the fade alpha.
+        // The corpse decay (paragon-core's decay.rs): ms since death, whether the step ran, the fade alpha.
         "decay": json!({ "deadMs": o.creature.decay.dead_ms, "stepped": o.creature.decay.stepped, "fade": o.creature.decay.fade, "destroyAt": o.destroy_at, "totalMs": script.decay.total_ms, "limit": script.decay.limit }),
         "maxInventory": script.max_slots(o.id),
         "sharedInventory": script.pack_of(o.id) != o.id,
@@ -1819,7 +1819,7 @@ fn mode_name(mode: GameMode) -> &'static str {
 /// locals, the object module, area, hero, controlled, a creature's key or an id, the type int, float, string or
 /// object; `file` writes it there as well. Not given: the events `cursor`, Paragon having no events bus.
 fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    use paragon_script::{OBJECT_INVALID, ObjectType};
+    use paragon_core::{OBJECT_INVALID, ObjectType};
     use std::collections::HashMap;
     let paused = world.resource::<Time<Virtual>>().is_paused();
     let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
@@ -1835,7 +1835,7 @@ fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let script = &world.resource::<ScriptWorld>().0;
     let hero = script.hero();
     let area = script.get(hero).map_or(OBJECT_INVALID, |h| h.area);
-    let mut creatures: Vec<&paragon_script::Object> = script
+    let mut creatures: Vec<&paragon_core::Object> = script
         .ids()
         .into_iter()
         .filter_map(|id| script.get(id))
@@ -1859,7 +1859,7 @@ fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     };
     let depletable = |id: u32, p: i32| {
         // PROPERTY_VALUE_CURRENT 3 and PROPERTY_VALUE_TOTAL 1, as Eluvian's Depletable asks them.
-        json!({ "current": paragon_script::property(script, id, p, 3), "max": paragon_script::property(script, id, p, 1) })
+        json!({ "current": paragon_core::property(script, id, p, 3), "max": paragon_core::property(script, id, p, 1) })
     };
     let mut listed = serde_json::Map::new();
     for o in &creatures {
@@ -1900,7 +1900,7 @@ fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             }),
         );
     }
-    let party: Vec<Value> = paragon_script::party_members(script).into_iter().map(key_of).collect();
+    let party: Vec<Value> = paragon_core::party_members(script).into_iter().map(key_of).collect();
     let (day, ms) = script.world_timer();
     let mut answer = json!({
         "schema": "eluvian/snapshot 1",
@@ -1909,12 +1909,12 @@ fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         "mode": mode_name(script.interface.game_mode),
         "paused": paused,
         // The world timer a save writes and a load restores, in seconds: a day is DAY_MS.
-        "gameTime": f64::from(day) * (paragon_script::DAY_MS / 1000) as f64 + f64::from(ms) / 1000.0,
+        "gameTime": f64::from(day) * (paragon_core::DAY_MS / 1000) as f64 + f64::from(ms) / 1000.0,
         "worldTime": { "day": day, "ms": ms },
         "frame": frame,
         "creatures": listed,
         "party": party,
-        "controlled": key_of(paragon_script::controlled(script)),
+        "controlled": key_of(paragon_core::controlled(script)),
     });
     if let Some(plots) = plots {
         answer["plots"] = plots;
@@ -1937,7 +1937,7 @@ fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 "module" => script.module(),
                 "area" => area,
                 "hero" => hero,
-                "controlled" => paragon_script::controlled(script),
+                "controlled" => paragon_core::controlled(script),
                 _ => by_key
                     .get(object)
                     .copied()
@@ -2142,7 +2142,7 @@ fn sight(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     })
 }
 
-/// SetPosition's snap alone (issue #144, paragon-script's `placement.rs`): the creature `tag` put at `to` [x, y, z] as the
+/// SetPosition's snap alone (issue #144, paragon-core's `placement.rs`): the creature `tag` put at `to` [x, y, z] as the
 /// script command does with safe 0, so the jump's walk-grid pre-check (GetSafeLocation) is not in the way. Answers where it
 /// landed.
 fn set_position(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -2173,7 +2173,7 @@ fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let value = param(&params, "value").and_then(Value::as_bool).unwrap_or(true);
     // As Engine_SetImmortal sets it (0x006AD130: the flag +0x2C0 and, on a creature, its Health's minimum 1), so a
     // blow's damage keeps it at 1 health as the scripts' own SetImmortal does.
-    paragon_script::set_immortal(&mut world.resource_mut::<ScriptWorld>().0, object, value.into());
+    paragon_core::set_immortal(&mut world.resource_mut::<ScriptWorld>().0, object, value.into());
     Ok(json!({ "object": object, "immortal": value }))
 }
 
@@ -2210,7 +2210,7 @@ fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let id = 900_000 + script.effect_poses.len() as i32 + script.get(object).map_or(0, |o| o.effects.len() as i32);
     // Its row's flags and animation as the effect's constructor copies them (effects.gda), so what it disables is disabled.
     let (flags, animation) = {
-        use paragon_script::Data;
+        use paragon_core::Data;
         let data = crate::scripting::install_data::InstallData::new(&install, None);
         let column = |c: &str| data.m2da_int(136, c, kind, "").unwrap_or(0);
         (column("Flags"), column("Animation"))
@@ -2220,7 +2220,7 @@ fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let row = param(&params, "row").and_then(Value::as_i64).map(|r| r as i32);
     let seconds = param(&params, "seconds").and_then(Value::as_f64).map(|s| s as f32);
     if let Some(o) = script.get_mut(object) {
-        o.effects.push(paragon_script::EffectData {
+        o.effects.push(paragon_core::EffectData {
             id,
             kind,
             flags,
@@ -2229,13 +2229,13 @@ fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             ints: row.map(|r| vec![r]).unwrap_or_default(),
             vectors: at.map(|a| vec![a]).unwrap_or_default(),
             duration_type: if seconds.is_some() {
-                paragon_script::DURATION_TEMPORARY
+                paragon_core::DURATION_TEMPORARY
             } else {
                 0
             },
             duration: seconds.unwrap_or(0.0),
             ends: seconds.map(|s| now + f64::from(s)),
-            ..paragon_script::EffectData::default()
+            ..paragon_core::EffectData::default()
         });
     }
     script.effect_poses.push((object, id, true));
@@ -2322,13 +2322,13 @@ fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     Ok(json!({ "plot": name, "flag": flag, "value": now, "set": value.is_some() }))
 }
 
-/// The tutorials' control (paragon-script's tutorials.rs), debug: `{consume?: "head" | "all"}` first takes the head or all
+/// The tutorials' control (paragon-core's tutorials.rs), debug: `{consume?: "head" | "all"}` first takes the head or all
 /// (`ConsumeTutorial`), then answers the pages waiting (title and text resolved), `enabled`, `paused` and `show`.
 fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let consume = match param(&params, "consume").and_then(Value::as_str) {
         None => None,
-        Some("head") => Some(paragon_script::tutorials::Consume::Head),
-        Some("all") => Some(paragon_script::tutorials::Consume::All),
+        Some("head") => Some(paragon_core::tutorials::Consume::Head),
+        Some("all") => Some(paragon_core::tutorials::Consume::All),
         Some(_) => return Err(bad("consume is head or all")),
     };
     if let Some(what) = consume {
@@ -2345,7 +2345,7 @@ fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     Ok(json!({ "entries": entries, "enabled": t.enabled, "paused": t.paused, "show": t.show }))
 }
 
-/// The loot panel's buttons (`paragon_script::acquire_all_items`, `acquire_item`, `container_acquire_item`):
+/// The loot panel's buttons (`paragon_core::acquire_all_items`, `acquire_item`, `container_acquire_item`):
 /// `{container, item?, into?}`, the container and the receiver `into` ("selected", the controlled creature, by
 /// default, or a tag or id) as a tag or an id. With no `item`: Take All from the container into the receiver.
 /// With one: that item (which the container, when given, must hold) taken into the receiver, or, where `into`
@@ -2366,8 +2366,8 @@ fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         Some(v) if !selected => Some(who(world, v)?),
         _ => None,
     };
-    let to_default = paragon_script::controlled(&world.resource::<ScriptWorld>().0);
-    if into.is_none() && to_default == paragon_script::OBJECT_INVALID {
+    let to_default = paragon_core::controlled(&world.resource::<ScriptWorld>().0);
+    if into.is_none() && to_default == paragon_core::OBJECT_INVALID {
         return Err(bad("nobody is controlled, give `into`"));
     }
     let install = world.resource::<crate::world::level::Install>().0.clone();
@@ -2378,7 +2378,7 @@ fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             let placeable = script
                 .0
                 .get(to)
-                .is_some_and(|o| o.kind == paragon_script::ObjectType::Placeable);
+                .is_some_and(|o| o.kind == paragon_core::ObjectType::Placeable);
             // The tags before the take: a merged item is gone after it.
             let tags: std::collections::HashMap<u32, String> = container
                 .into_iter()
@@ -2390,7 +2390,7 @@ fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             let taken =
                 crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
                     match (container, item) {
-                        (Some(c), None) => Ok(paragon_script::acquire_all_items(f, to, c)),
+                        (Some(c), None) => Ok(paragon_core::acquire_all_items(f, to, c)),
                         (c, Some(i)) => {
                             if let Some(c) = c
                                 && !f.world.backpack(c).contains(&i)
@@ -2398,9 +2398,9 @@ fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                                 return Err(bad("the container does not hold that item"));
                             }
                             Ok(if placeable {
-                                paragon_script::container_acquire_item(f, to, i)
+                                paragon_core::container_acquire_item(f, to, i)
                             } else {
-                                paragon_script::acquire_item(f, to, i)
+                                paragon_core::acquire_item(f, to, i)
                             })
                         }
                         (None, None) => Err(bad("loot wants a container or an item")),

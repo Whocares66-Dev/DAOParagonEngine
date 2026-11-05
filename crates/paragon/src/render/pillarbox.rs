@@ -24,7 +24,7 @@ use bevy::render::render_resource::{
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::ViewTarget;
 use bevy::window::PrimaryWindow;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 
 pub struct PillarboxPlugin;
 

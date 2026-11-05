@@ -196,7 +196,7 @@ pub struct Walker {
     /// driven and moving: the drive has no path. Dropped with the stop (state 3 steps nothing).
     pub desired: Option<Vec2>,
     /// The creature its controller faces and strafes toward (`MovementController` +0xD0 moveTargetId with +0xF8 hasMoveTarget):
-    /// set and cleared by `IsWithinCombatApproachRange` (`paragon_script::strafe::within_approach_range`) for the drive and a
+    /// set and cleared by `IsWithinCombatApproachRange` (`paragon_core::strafe::within_approach_range`) for the drive and a
     /// move's walk, cleared with the controller's idle (`SetState(0)` calls `ClearMoveTarget`, 0x00A63841). Only a creature with
     /// the strafe clips takes one (`strafe`).
     pub move_target: Option<u32>,
@@ -314,15 +314,15 @@ pub struct ModuleLoaded {
 
 /// The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and, for a new game,
 /// MODULE_START (19), queued to the module; a saved game's load sends MODULE_LOAD alone (DAOLib dev/LOAD_EVENTS.md).
-pub fn send_module_events(world: &mut paragon_script::World, from_save: bool) {
+pub fn send_module_events(world: &mut paragon_core::World, from_save: bool) {
     let module = world.module();
     let kinds: &[i32] = if from_save { &[20] } else { &[20, 19] };
     for &kind in kinds {
-        let mut e = paragon_script::EventData::new(kind);
+        let mut e = paragon_core::EventData::new(kind);
         e.target = module;
         e.creator = module;
         let at = world.now;
-        world.queue(paragon_script::Queued {
+        world.queue(paragon_core::Queued {
             at,
             event: e,
             script: None,
@@ -5150,7 +5150,7 @@ impl Drawing<'_, '_, '_, '_> {
             _ => None,
         };
         // The combat movement tree's strafe leaves (apr_base's CombatMoveTree, by node name), for the moves it makes facing its
-        // target in combat (movement/walk.rs; `paragon_script::strafe`).
+        // target in combat (movement/walk.rs; `paragon_core::strafe`).
         let strafe_at: Option<[usize; 6]> = 'strafe: {
             let Ok(daolib_sys::Cell::Text(tree)) = install.table_cell("apr_base.gda", appearance, "CombatMoveTree")
             else {
@@ -5318,7 +5318,7 @@ impl Drawing<'_, '_, '_, '_> {
 /// The looks a creature is drawn from where they are not its template's alone: its appearance as the scripts set it, where
 /// that is not its template's (a shape taken), else its template in what it wears now (a loaded game's: Anora in her
 /// disguise; a scaled item's material): the appearance's slots are its items' whoever it is (0x006C16E0 -> 0x00748DA0).
-pub fn creature_look(install: &Index, world: &paragon_script::World, id: u32) -> Option<daolib_sys::Look> {
+pub fn creature_look(install: &Index, world: &paragon_core::World, id: u32) -> Option<daolib_sys::Look> {
     // Its appearance as the scripts set it, where that is not its template's (a shape
     // taken): drawn from it alone.
     let look = world.get(id).filter(|o| o.appearance > 0).and_then(|o| {
@@ -5361,10 +5361,10 @@ pub fn creature_look(install: &Index, world: &paragon_script::World, id: u32) ->
     })
 }
 
-/// A body bag's model once its corpse has decayed (paragon_script's decay step keeps the corpse's appearance on it,
+/// A body bag's model once its corpse has decayed (paragon_core's decay step keeps the corpse's appearance on it,
 /// 0x007526F0 → 0x0074CB80): apr_base's CorpseModel of that appearance, or PLC_BonePile_01_0 where it is empty. The
 /// bag is drawn and met (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
-pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_script::Object) -> Option<String> {
+pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::Object) -> Option<String> {
     let appearance = *o.state.get("corpse_appearance").filter(|&&a| a != 0)?;
     Some(
         install
@@ -5436,8 +5436,8 @@ pub fn draw_made(
         .filter_map(|id| {
             let o = world.0.get(id)?;
             let creature = match o.kind {
-                paragon_script::ObjectType::Creature => true,
-                paragon_script::ObjectType::Placeable => false,
+                paragon_core::ObjectType::Creature => true,
+                paragon_core::ObjectType::Placeable => false,
                 _ => return None,
             };
             (o.area == area_object && !o.resref.is_empty()).then(|| {
@@ -6350,13 +6350,13 @@ pub fn spawn_area(
     let area_object = {
         let id = world.0.add_as(
             area.saved_id,
-            paragon_script::ObjectType::Area,
+            paragon_core::ObjectType::Area,
             &area.tag,
             &area.tag,
             module,
             [0.0; 3],
         );
-        let mut declared = paragon_script::Locals::default();
+        let mut declared = paragon_core::Locals::default();
         if let Some(a) = world.0.get_mut(id) {
             a.script = area.script.clone();
             // The area file's whole VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) before the save's over it.
@@ -6400,7 +6400,7 @@ pub fn spawn_area(
     for t in area.triggers.iter().filter(|t| t.kind == 5 || t.kind < 0) {
         let id = world.0.add_as(
             t.placed.saved.as_ref().map(|s| s.id()),
-            paragon_script::ObjectType::Trigger,
+            paragon_core::ObjectType::Trigger,
             &t.placed.tag,
             &t.placed.template,
             area_object,
@@ -6441,7 +6441,7 @@ pub fn spawn_area(
     for wp in &area.waypoints {
         let id = world.0.add_as(
             wp.saved.as_ref().map(|s| s.id()),
-            paragon_script::ObjectType::Waypoint,
+            paragon_core::ObjectType::Waypoint,
             &wp.tag,
             &wp.template,
             area_object,
@@ -6465,7 +6465,7 @@ pub fn spawn_area(
     for st in &area.stores {
         let id = world.0.add_as(
             None,
-            paragon_script::ObjectType::Store,
+            paragon_core::ObjectType::Store,
             &st.tag,
             &st.template,
             area_object,
@@ -6489,7 +6489,7 @@ pub fn spawn_area(
             });
         } else if let Some(t) = template {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                paragon_script::store::stock(f, id, &t)
+                paragon_core::store::stock(f, id, &t)
             });
         }
     }
@@ -6586,7 +6586,7 @@ pub fn spawn_area(
         // over them, usable with E.
         let object = world.0.add_as(
             placed.saved.as_ref().map(|s| s.id()),
-            paragon_script::ObjectType::Placeable,
+            paragon_core::ObjectType::Placeable,
             &placed.tag,
             &placed.template,
             area_object,
@@ -6605,7 +6605,7 @@ pub fn spawn_area(
             o.facing = placed.turn.to_euler(EulerRot::ZYX).0.to_degrees();
             // Its state from the area's InitialState, as the engine's load sets it
             // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
-            o.state.insert(paragon_script::PLACEABLE_STATE, placed.state.max(0));
+            o.state.insert(paragon_core::PLACEABLE_STATE, placed.state.max(0));
             // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
             o.state.insert(crate::world::rooms::ROOM_1, placed.rooms.0);
             o.state.insert(crate::world::rooms::ROOM_2, placed.rooms.1);
@@ -6632,7 +6632,7 @@ pub fn spawn_area(
                 .insert(crate::conversation::dialogue::Dialog(t.dialog.clone()));
         }
         if let (Some(o), Some(t)) = (world.0.get_mut(object), template) {
-            // sf-creatures: HasConversation's answer (paragon-script's has_conversation), which
+            // sf-creatures: HasConversation's answer (paragon-core's has_conversation), which
             // placeable_core asks before BeginConversation (the basement's talking statue).
             if !t.dialog.is_empty() {
                 o.state.insert("has_conversation", 1);
@@ -6641,7 +6641,7 @@ pub fn spawn_area(
             o.locals = t.locals;
             o.state.extend(t.state);
             o.strings.extend(t.strings);
-            // Its Appearance, for its state controller (paragon-script's objects.rs).
+            // Its Appearance, for its state controller (paragon-core's objects.rs).
             o.appearance = t.appearance.unwrap_or(0);
             placed.set_vars(&mut o.locals);
         }
@@ -6686,7 +6686,7 @@ pub fn spawn_area(
         // wakes the inactive with SetObjectActive: the Fade's demons, Mouse's other shapes).
         let object = world.0.add_as(
             placed.saved.as_ref().map(|s| s.id()),
-            paragon_script::ObjectType::Creature,
+            paragon_core::ObjectType::Creature,
             &placed.tag,
             &placed.template,
             area_object,
@@ -6700,7 +6700,7 @@ pub fn spawn_area(
         };
         // The template load's sound set (0x006C06F0): its default and its set, a save's laid over them below.
         if let Some(t) = &template {
-            paragon_script::load_sound_set(&mut world.0, object, &t.sound_set);
+            paragon_core::load_sound_set(&mut world.0, object, &t.sound_set);
         }
         if let Some(o) = world.0.get_mut(object) {
             o.active = placed.active;
@@ -6774,7 +6774,7 @@ pub fn spawn_area(
                 // came out at the template's base. Vanilla's native alpha: Dexterity 18 on base 19, armour
                 // penetration 0.5 (DAOParagonEngine #22).
                 crate::scripting::with_functions(&mut world, &install.0, &mut script_cache, None, |f| {
-                    paragon_script::give_template_items(f, object, &placed.template)
+                    paragon_core::give_template_items(f, object, &placed.template)
                 });
             }
             // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.
@@ -6811,19 +6811,19 @@ pub fn spawn_area(
         if kind == loads[0] && !module_loaded.from_save {
             world.0.world_map_area_load();
         }
-        let mut e = paragon_script::EventData::new(kind);
+        let mut e = paragon_core::EventData::new(kind);
         e.target = target;
         // The hero: the area scripts read the load events' creator as the player
         // (bhm000ar_generic_area's `oPC = GetEventCreator(ev)`), though the probe's logs showed 0. ENTER's is the
         // controlled creature, as CCArea::AddObject 0x0068BF90 queues it for that one alone (CCPlayer::GetControlledCreature 0x0069D2E0, the field
         // GetControlledCreatureId 0x005D5CA0 does; paragon-agent-2's reading with #292); at a first load it is the hero.
         e.creator = if kind == 8 {
-            paragon_script::controlled(&world.0)
+            paragon_core::controlled(&world.0)
         } else {
             hero
         };
         let at = world.0.now;
-        world.0.queue(paragon_script::Queued {
+        world.0.queue(paragon_core::Queued {
             at,
             event: e,
             script: None,

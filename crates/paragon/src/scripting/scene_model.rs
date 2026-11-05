@@ -1,4 +1,4 @@
-//! An object's model as the scene has it (paragon_script's `Scene`, the band pass's show and hide, LodManager 0x006184E0),
+//! An object's model as the scene has it (paragon_core's `Scene`, the band pass's show and hide, LodManager 0x006184E0),
 //! a creature's and a placeable's alike: its clips do not run while it is out of the scene (`CCObject::SetVisible`
 //! 0x0069A950 takes the model out, and the animations of the scene's objects are the ones advanced, so the events of its
 //! clips, a placeable's sound among them, are not raised), its model fades over the half second before it goes
@@ -66,7 +66,7 @@ pub(super) fn scene_model(
     mut assets: FadeAssets,
 ) {
     for (entity, object, player, held, faded, placeable) in &mut creatures {
-        let (o, in_scene) = (object.0, paragon_script::in_scene(&world.0, object.0));
+        let (o, in_scene) = (object.0, paragon_core::in_scene(&world.0, object.0));
         match (in_scene, held) {
             (false, Some(mut held)) => {
                 if let Some(mut player) = player {
@@ -92,7 +92,7 @@ pub(super) fn scene_model(
         if world.0.get(o).is_none_or(|c| c.creature.decay.fade.is_some()) {
             continue;
         }
-        let alpha = paragon_script::scene_alpha(&world.0, o);
+        let alpha = paragon_core::scene_alpha(&world.0, o);
         let last = faded.map(|f| f.0);
         if alpha >= 1.0 && last.is_none() || last == Some(alpha) {
             continue;

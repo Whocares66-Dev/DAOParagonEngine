@@ -2,7 +2,7 @@
 //! name, each with the strings pushed just before it (a plot's or a tag's name): `cargo run -p
 //! paragon-data --example calls -- bhm600pt_harrowing`.
 use daolib_sys::{Index, Ncs, ldf_functions};
-use paragon_script::{Fields, Op, op_of};
+use paragon_core::{Fields, Op, op_of};
 use std::collections::HashMap;
 
 fn main() {

@@ -80,7 +80,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 
 /// An action is live this far past its interval (0x00B10B98).
 const NEAR: f32 = 1e-4;
@@ -1532,7 +1532,7 @@ fn camera_lift(
 /// level, in the cleared black frame (#199). Checked in the running game (#292): Wynne's `1p_200_noparty_wynne` lines 259
 /// to 265, forced in the Brecilian forest with the party-at-camp flag set, play in the black frame and end with the party
 /// at the origin (room -3) there too; the stage is the party camp's (`cam100ar_camp_plains`' StageList), and the line is
-/// reached only while the camp's flag is set, which the hero's leaving the camp clears (`paragon_script::controlled_exits_area`).
+/// reached only while the camp's flag is set, which the hero's leaving the camp clears (`paragon_core::controlled_exits_area`).
 fn line_stage(
     cut: &Cutscene,
     line: &ConversationLine,
@@ -1603,7 +1603,7 @@ fn bound_object(
             }
         }
     } else if tag.eq_ignore_ascii_case("PLAYER") {
-        Some(paragon_script::leader(&world.0))
+        Some(paragon_core::leader(&world.0))
     } else {
         match party_member_of(world, tag, replacements, 0) {
             Some(member) => member,
@@ -1661,7 +1661,7 @@ fn party_member_of(
     if tag.encode_utf16().count() < 10 || !tag.starts_with("HENCH") {
         return None;
     }
-    let party = paragon_script::members_in_order(&world.0);
+    let party = paragon_core::members_in_order(&world.0);
     if tag[5..].starts_with(':') {
         let name = &tag[6..];
         return Some(
@@ -1973,7 +1973,7 @@ fn finish(
     if script.is_empty() {
         return;
     }
-    if let Err(e) = crate::scripting::run_now(world, install, cache, talks, &script, paragon_script::OBJECT_INVALID) {
+    if let Err(e) = crate::scripting::run_now(world, install, cache, talks, &script, paragon_core::OBJECT_INVALID) {
         warn!("cutscene end script {script}: {e}");
     }
 }
@@ -2031,7 +2031,7 @@ fn follow_dialogue(
         && let Some(participants) = dialogue.participants_mut()
     {
         let speaker = crate::conversation::dialogue::speaker_of(&world, *owner, line);
-        let released = participants.release_others(speaker, paragon_script::leader(&world.0));
+        let released = participants.release_others(speaker, paragon_core::leader(&world.0));
         release_effects(&mut world, &released);
     }
     // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5).
@@ -2133,7 +2133,7 @@ fn drive_gore(
     }
     for (&object, &gore) in &asked {
         if let Some(o) = world.0.get_mut(object)
-            && o.kind == paragon_script::ObjectType::Creature
+            && o.kind == paragon_core::ObjectType::Creature
             && o.gore != gore
         {
             o.gore = gore;
@@ -2294,7 +2294,7 @@ fn prepare(
     let tree_name = playing.cut.blend_tree.clone();
     // AutoAdjustHeight's constructor reads the leader's height, once for the cut.
     if playing.auto_lift.is_none() {
-        let leader = paragon_script::leader(&world.0);
+        let leader = paragon_core::leader(&world.0);
         playing.auto_lift = Some(figures.iter().find(|(o, _)| o.0 == leader).map_or(0.0, |(_, t)| {
             crate::world::level::appearance_height(&install.0, t.appearance, t.gender) - DEFAULT_HEIGHT
         }));
@@ -2863,7 +2863,7 @@ mod tests {
     fn a_cut_binds_the_party_members_its_henchman_actors_name() {
         let mut world = ScriptWorld::default();
         let area = world.0.add(
-            paragon_script::ObjectType::Area,
+            paragon_core::ObjectType::Area,
             "area",
             "area",
             world.0.module(),
@@ -2873,8 +2873,8 @@ mod tests {
         let mut follower = |tag: &str| {
             let o = world
                 .0
-                .add(paragon_script::ObjectType::Creature, tag, tag, area, [0.0; 3]);
-            paragon_script::set_follower_state(&mut world.0, o, 1);
+                .add(paragon_core::ObjectType::Creature, tag, tag, area, [0.0; 3]);
+            paragon_core::set_follower_state(&mut world.0, o, 1);
             o
         };
         let (first, second) = (follower("gen00fl_alistair"), follower("gen00fl_wynne"));
@@ -2970,7 +2970,7 @@ mod tests {
             let mut ecs = World::new();
             let mut world = ScriptWorld::default();
             let area = world.0.add(
-                paragon_script::ObjectType::Area,
+                paragon_core::ObjectType::Area,
                 "area",
                 "area",
                 world.0.module(),
@@ -2991,7 +2991,7 @@ mod tests {
             for (i, tag) in ["teagan", "perth"].into_iter().enumerate() {
                 let object = world
                     .0
-                    .add(paragon_script::ObjectType::Creature, tag, tag, area, [1.0, 2.0, 0.0]);
+                    .add(paragon_core::ObjectType::Creature, tag, tag, area, [1.0, 2.0, 0.0]);
                 let entity = ecs.spawn(bound).id();
                 let acted = &mut playing.actors[i];
                 acted.entity = Some(entity);

@@ -10,10 +10,10 @@
 //!   or by dropping it on the paperdoll (`PaperDoll.AcceptDrop`): both send `GameModeController.GiftItem <GUI.SelectedChar.ID>
 //!   <item>`, the follower being the one selected in the party bar. The page's approval bar (`ApprovalBar`) observes
 //!   `Party.Approval` and shows the change as its own floating "+N" / "-N" over the bar.
-//! - The engine: GiftItemMessage is GameModeGUI's (0x00718210, DAOLib dev/message_handlers.csv), paragon-script's
+//! - The engine: GiftItemMessage is GameModeGUI's (0x00718210, DAOLib dev/message_handlers.csv), paragon-core's
 //!   `gift_item`; the scripts move the item and change the approval. AdjustFollowerApproval with bNotify queues a type-8
 //!   notification on the party (party+0x330, 0x006298F0, DAOLib dev/script_commands/Party.md), a pending one for the same
-//!   follower taking the amount and going if the sum is 0: here paragon-script's notices, taken each frame into the
+//!   follower taking the amount and going if the sum is 0: here paragon-core's notices, taken each frame into the
 //!   alert list.
 //! - notifications.gfx's ActionScript: `NotificationArea` observes `Party.Alerts` and rebuilds every alert on each notice
 //!   (`RemoveAllChildren`), plays each new one's sound and writes `.New` 0 for it (one with `.WasUber` set is shown silent,
@@ -33,7 +33,7 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::Creature;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 use std::collections::VecDeque;
 
 /// The alert type of a quest's update or completion, and of the new-quest banner (Alert.as's ALERT_QUEST).
@@ -336,10 +336,10 @@ pub fn set(alerts: &mut Alerts, path: &str, value: &str) -> bool {
 
 /// Each frame: the approval records as the world holds them, and the notices the scripts queued taken into the alerts.
 pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res<Talks>, install: Res<Install>) {
-    let notices = paragon_script::take_approval_notices(&mut world.0);
-    let items_received = paragon_script::take_items_alert(&mut world.0);
-    let level_ups = paragon_script::take_level_up_notices(&mut world.0);
-    // SetPlotFlag's quest alerts and banners (paragon-script `journal_flag`), in the order raised.
+    let notices = paragon_core::take_approval_notices(&mut world.0);
+    let items_received = paragon_core::take_items_alert(&mut world.0);
+    let level_ups = paragon_core::take_level_up_notices(&mut world.0);
+    // SetPlotFlag's quest alerts and banners (paragon-core `journal_flag`), in the order raised.
     let quest_notices = std::mem::take(&mut world.0.interface.quest_notices);
     let quest_banners = std::mem::take(&mut world.0.interface.quest_banners);
     let w = &world.0;
@@ -360,7 +360,7 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
             })
             .unwrap_or_else(|| o.tag.clone())
     };
-    let approvals: Vec<ApprovalView> = paragon_script::approval_records(w)
+    let approvals: Vec<ApprovalView> = paragon_core::approval_records(w)
         .into_iter()
         .map(|(id, approval, desc)| {
             let id = id as u32;
@@ -418,7 +418,7 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
 
 /// `Party.HideUberAlert`: the banner played (`UberNotificationArea.ClearHeadAlert`) taken off, a quest's small alert in its
 /// place (`Alerts::hide_uber`); `Journal::IsInCompletedPlots` (0x006EBBF0) asked of the world's journal.
-pub fn hide_uber(alerts: &mut Alerts, world: &paragon_script::World) {
+pub fn hide_uber(alerts: &mut Alerts, world: &paragon_core::World) {
     let journal = &world.journal;
     alerts.hide_uber(world.interface.game_mode, |resref| {
         journal.completed.iter().any(|e| e.resref.eq_ignore_ascii_case(resref))

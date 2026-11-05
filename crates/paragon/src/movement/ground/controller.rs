@@ -531,7 +531,7 @@ mod tests {
         ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])
     }
 
-    // A hero's capsule: radius 0.3, cylinder 0.9, centre 0.85 over the feet (paragon_script::Controller::new(1.7, 0.5)).
+    // A hero's capsule: radius 0.3, cylinder 0.9, centre 0.85 over the feet (paragon_core::Controller::new(1.7, 0.5)).
     const RADIUS: f32 = 0.3;
     const HEIGHT: f32 = 0.9;
     const ABOVE: f32 = 0.85;

@@ -1,9 +1,9 @@
 subsystem,decision,where,reason
 Rendering,partial,"render_path.rs, material.rs, shaders/, frame.rs, grade.rs; #25 #26 #32","Bevy draws; the game's shader families are ported one by one for the vanilla path, Direct3D 9's plumbing is not needed"
-Messaging,partial,"crates/script (events, commands); #12 #13","the engine's messages between its client and server halves are what the scripts' events and commands stand on; Paragon has one world, so only what the messages do is needed"
+Messaging,partial,"crates/core (events, commands); #12 #13","the engine's messages between its client and server halves are what the scripts' events and commands stand on; Paragon has one world, so only what the messages do is needed"
 GUI,deferred,#19,the user: UI later; the game's GUI is Scaleform movies driven by these
-Game,partial,crates/script; #21,"the rules the scripts and the AI lean on: combat, effects, items, the party"
-Scripting,partial,crates/script; #11 #27,the machine answers all 676 functions; the handlers are being read and checked group by group
+Game,partial,crates/core; #21,"the rules the scripts and the AI lean on: combat, effects, items, the party"
+Scripting,partial,crates/core; #11 #27,the machine answers all 676 functions; the handlers are being read and checked group by group
 Data,partial,DAOLib core,"the game's formats, read by DAOLib's core, which Paragon links"
 Physics,partial,ground.rs; native/physx_queries.cpp; #306; #21 (perception),"DAOLib reads the assets; CPU PhysX 5.9.1 supplies queries, BVHs and the default SDK capsule controller; DAO displacement wrapper and optional Rust comparison controller remain"
 GameModes,partial,"scripting.rs, dialogue.rs","explore, combat, conversation and cutscene modes as the scripts set them"
@@ -16,7 +16,7 @@ Audio,partial,audio/; #30; DAOLib #191 #192,"the banks (.fsb) and projects (.fev
 Conversation,partial,dialogue.rs; #15 #29,conversations played from the .dlg; line cuts and stage cameras not yet
 Core,replaced,Rust and Bevy,"threads, memory, strings and containers of the engine's own"
 App,replaced,Bevy's App,"the application's loop, window and options"
-AI,partial,crates/script; #21,the AI is mostly scripts; what the engine adds is to read
+AI,partial,crates/core; #21,the AI is mostly scripts; what the engine adds is to read
 Input,partial,"camera.rs, walk.rs, interact.rs","clicks, the explore camera's keys and wheel"
 Camera,done,camera.rs,"the explore camera as lib-agent-2 read it, matched in framing against the game"
 Tools,undecided,,not read: debug and developer functions

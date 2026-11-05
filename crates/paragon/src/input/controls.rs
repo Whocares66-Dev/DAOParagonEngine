@@ -38,7 +38,7 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 
 /// The mouse travel, in mickeys summed over x and y with their signs, that makes a held act button an orbit
 /// (`DelayCameraLookOffset`; latched past it either way, 0x007EDF31-0x007EDF43).
@@ -211,7 +211,7 @@ pub fn update_cursor(
         let Some(ray) = cast.ray() else {
             break 'pick UnderCursor::Nothing;
         };
-        let controlled = paragon_script::controlled(w);
+        let controlled = paragon_core::controlled(w);
         if let Some(collision) = scene.ground.as_deref() {
             break 'pick match cursor_pick(w, &install.0, cast, controlled, collision, &scene, &creatures) {
                 Picked::Object(target) => UnderCursor::Object(target),
@@ -330,7 +330,7 @@ fn act_button(
         return;
     }
     let w = &world.0;
-    let controlled = paragon_script::controlled(w);
+    let controlled = paragon_core::controlled(w);
     if w.get(controlled).is_none() || w.creature_dead(controlled) {
         return;
     }
@@ -395,7 +395,7 @@ fn pick_system(
         w,
         &install.0,
         cast,
-        paragon_script::controlled(w),
+        paragon_core::controlled(w),
         collision,
         &scene,
         &creatures,
@@ -490,7 +490,7 @@ impl PickScene<'_, '_> {
 /// engine has one pick for both: UpdateCursor 0x0070F270, SelectPartyMemberUnderCursorMessage 0x0070C0B0 selecting
 /// explore+0xCC). In a level with no collision scene, a creature's body met before the walk grid's ground. #253.
 pub fn creature_under_ray(
-    w: &paragon_script::World,
+    w: &paragon_core::World,
     install: &daolib_sys::Index,
     cast: Segment,
     except: u32,
@@ -498,10 +498,7 @@ pub fn creature_under_ray(
     creatures: &Creatures,
 ) -> Option<u32> {
     let ray = cast.ray()?;
-    let is_creature = |id: u32| {
-        w.get(id)
-            .is_some_and(|o| o.kind == paragon_script::ObjectType::Creature)
-    };
+    let is_creature = |id: u32| w.get(id).is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
     match scene.ground.as_deref() {
         Some(ground) => match cursor_pick(w, install, cast, except, ground, scene, creatures) {
             Picked::Object(id) if is_creature(id) => Some(id),
@@ -520,7 +517,7 @@ pub fn creature_under_ray(
 }
 
 /// A creature's PerSpace and Height (Height_F for a woman), the appearance's: what its selection capsule is made of.
-fn body_size(install: &daolib_sys::Index, c: &paragon_script::Object) -> (f32, f32) {
+fn body_size(install: &daolib_sys::Index, c: &paragon_core::Object) -> (f32, f32) {
     let number = |column: &str| {
         install
             .worksheet_cell(2, c.appearance, column)
@@ -556,8 +553,8 @@ fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32) {
 /// bit 2, for the living and the dead alike, `body`), the nearer of the two; active and drawn creatures only. Both
 /// carry the creature's id.
 fn creature_bodies<'a>(
-    w: &paragon_script::World,
-    size: impl Fn(&paragon_script::Object) -> (f32, f32),
+    w: &paragon_core::World,
+    size: impl Fn(&paragon_core::Object) -> (f32, f32),
     body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
     ray: Ray3d,
     except: u32,
@@ -568,7 +565,7 @@ fn creature_bodies<'a>(
         .filter_map(|(entity, o, at, _)| {
             let c = w
                 .get(o.0)
-                .filter(|c| c.kind == paragon_script::ObjectType::Creature && c.active)?;
+                .filter(|c| c.kind == paragon_core::ObjectType::Creature && c.active)?;
             let (ps, height) = size(c);
             let selection = (!w.creature_dead(o.0)).then(|| selection_capsule(at.translation(), ps, height));
             selection
@@ -583,8 +580,8 @@ fn creature_bodies<'a>(
 
 /// The nearest body the ray meets before the ground (`ground_at`, the ray's distance to it).
 fn creature_hit<'a>(
-    w: &paragon_script::World,
-    size: impl Fn(&paragon_script::Object) -> (f32, f32),
+    w: &paragon_core::World,
+    size: impl Fn(&paragon_core::Object) -> (f32, f32),
     body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
     ray: Ray3d,
     except: u32,
@@ -605,7 +602,7 @@ fn creature_hit<'a>(
 /// (a `.phy` and no mesh) is met, and a ray between an open gate's wings meets the ground behind.
 #[allow(clippy::too_many_arguments)]
 fn cursor_pick(
-    w: &paragon_script::World,
+    w: &paragon_core::World,
     install: &daolib_sys::Index,
     cast: Segment,
     controlled: u32,
@@ -620,7 +617,7 @@ fn cursor_pick(
 /// control's `paragon/pick` shows them, for comparing a pick with the game's.
 #[allow(clippy::too_many_arguments)]
 fn cursor_pick_traced(
-    w: &paragon_script::World,
+    w: &paragon_core::World,
     install: &daolib_sys::Index,
     cast: Segment,
     controlled: u32,
@@ -654,7 +651,7 @@ fn cursor_pick_traced(
         for (entity, o, at, v) in creatures.iter() {
             let Some(c) = w
                 .get(o.0)
-                .filter(|c| c.kind == paragon_script::ObjectType::Creature && c.active)
+                .filter(|c| c.kind == paragon_core::ObjectType::Creature && c.active)
             else {
                 continue;
             };
@@ -818,7 +815,7 @@ fn pick(
 /// A placeable's rooms' state +0x6E4 is 1, in view (0x0074D8C0; see [`object_verdict`]): any of its RoomIDs in view,
 /// or with none the room it stands in; a room Paragon does not know, or a level with no collision scene, in view.
 pub fn placeable_in_view(
-    w: &paragon_script::World,
+    w: &paragon_core::World,
     scene: Option<&crate::movement::ground::Ground>,
     rooms: &crate::world::rooms::RoomVisibility,
     id: u32,
@@ -834,7 +831,7 @@ pub fn placeable_in_view(
 }
 
 fn object_verdict(
-    w: &paragon_script::World,
+    w: &paragon_core::World,
     scene: &crate::movement::ground::Ground,
     rooms: &crate::world::rooms::RoomVisibility,
     controlled: u32,
@@ -843,15 +840,15 @@ fn object_verdict(
     let Some(o) = w.get(id) else { return Verdict::Stop };
     let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
     match o.kind {
-        paragon_script::ObjectType::Creature => {
+        paragon_core::ObjectType::Creature => {
             let stealth = o.state.get("stealth").copied().unwrap_or(0) != 0;
             let passed = id == controlled
                 || !interactive
                 || stealth
-                || (w.creature_dead(id) && paragon_script::lootable_body_bag(w, id).is_none());
+                || (w.creature_dead(id) && paragon_core::lootable_body_bag(w, id).is_none());
             if passed { Verdict::Skip } else { Verdict::Take }
         }
-        paragon_script::ObjectType::Placeable => {
+        paragon_core::ObjectType::Placeable => {
             if interactive && placeable_in_view(w, Some(scene), rooms, id) {
                 Verdict::Take
             } else {
@@ -867,7 +864,7 @@ fn act_on(world: &mut ScriptWorld, install: &daolib_sys::Index, target: u32, con
     let w = &mut world.0;
     if !w
         .get(target)
-        .is_some_and(|o| o.kind == paragon_script::ObjectType::Creature)
+        .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature)
     {
         crate::world::interact::use_object(world, install, target, controlled);
         return;
@@ -877,25 +874,25 @@ fn act_on(world: &mut ScriptWorld, install: &daolib_sys::Index, target: u32, con
         // A corpse's use goes to its bag in its place (GameModeExplore::PerformActionOnTarget 0x00712830, then
         // Orders::UseObject; DAOLib dev/GUI.md, "What the click does by target"). #238: the Wilds' blood vials are taken
         // this way.
-        if let Some(bag) = paragon_script::lootable_body_bag(w, target) {
+        if let Some(bag) = paragon_core::lootable_body_bag(w, target) {
             crate::world::interact::use_object(world, install, bag, controlled);
         }
         return;
     }
     if kind == KIND_ATTACK {
         // Orders::Attack for each selected member.
-        for member in paragon_script::selection(w) {
+        for member in paragon_core::selection(w) {
             if w.creature_dead(member) {
                 continue;
             }
             w.clear_all_commands(member);
-            let mut order = paragon_script::CommandData {
-                kind: paragon_script::ATTACK,
+            let mut order = paragon_core::CommandData {
+                kind: paragon_core::ATTACK,
                 ints: vec![0],
                 objects: vec![target],
-                ..paragon_script::CommandData::default()
+                ..paragon_core::CommandData::default()
             };
-            order.set_flag(paragon_script::FLAG_PLAYER, true);
+            order.set_flag(paragon_core::FLAG_PLAYER, true);
             w.add_command(member, order);
         }
         info!("attack {}", w.get(target).map_or("?", |o| o.tag.as_str()));
@@ -918,20 +915,20 @@ pub const KIND_NONE: i32 = -1;
 /// a corpse 8 (use) when it has a lootable body bag (`CCCreature::HasLootableBodyBag` 0x006AB100), else 0; a hostile
 /// one 4 (attack, by its `IsHostile` at +0x4E8, here `hostile_to`); one it talks to 3 ([`talks`]); another member of
 /// the active party in a fight -1; else 0.
-pub fn creature_kind(w: &paragon_script::World, target: u32, has_dialog: bool) -> i32 {
-    let controlled = paragon_script::controlled(w);
+pub fn creature_kind(w: &paragon_core::World, target: u32, has_dialog: bool) -> i32 {
+    let controlled = paragon_core::controlled(w);
     if w.creature_dead(target) {
-        return if paragon_script::lootable_body_bag(w, target).is_some() {
+        return if paragon_core::lootable_body_bag(w, target).is_some() {
             KIND_USE
         } else {
             0
         };
     }
-    if paragon_script::hostile_to(w, controlled, target) {
+    if paragon_core::hostile_to(w, controlled, target) {
         KIND_ATTACK
     } else if talks(w, target, has_dialog) {
         KIND_TALK
-    } else if target != controlled && paragon_script::members_in_order(w).contains(&target) {
+    } else if target != controlled && paragon_core::members_in_order(w).contains(&target) {
         KIND_NONE
     } else {
         0
@@ -949,12 +946,12 @@ pub fn creature_kind(w: &paragon_script::World, target: u32, has_dialog: bool) -
 /// - else 0, nothing, and no move either, the ground not being under the cursor.
 ///
 /// The test of +0x7F0 ahead of the last (0 lets it run) is not read and is taken as 0 (inferred).
-fn talks(world: &paragon_script::World, object: u32, has_dialog: bool) -> bool {
-    let controlled = paragon_script::controlled(world);
+fn talks(world: &paragon_core::World, object: u32, has_dialog: bool) -> bool {
+    let controlled = paragon_core::controlled(world);
     if object == controlled || world.get(object).is_none() {
         return false;
     }
-    if paragon_script::members_in_order(world).contains(&object) {
+    if paragon_core::members_in_order(world).contains(&object) {
         return world
             .get(controlled)
             .is_some_and(|c| c.state.get("combat_state").copied().unwrap_or(0) == 0);
@@ -972,20 +969,20 @@ fn talks(world: &paragon_script::World, object: u32, has_dialog: bool) -> bool {
 /// of its own kind), 2 for row 18 "Initiate Dialog" in both, so `ClearAllCommands(1)` first: a second click does not
 /// queue a second conversation (seen in play before this). The target's AI level raised to 1 where it is 0 is the AI
 /// master's, not kept.
-fn talk_order(world: &mut paragon_script::World, target: u32) {
-    let Some(&speaker) = paragon_script::selection(world).first() else {
+fn talk_order(world: &mut paragon_core::World, target: u32) {
+    let Some(&speaker) = paragon_core::selection(world).first() else {
         return;
     };
-    if paragon_script::hostile_to(world, speaker, target) {
+    if paragon_core::hostile_to(world, speaker, target) {
         return;
     }
-    let mut order = paragon_script::CommandData {
-        kind: paragon_script::START_CONVERSATION,
+    let mut order = paragon_core::CommandData {
+        kind: paragon_core::START_CONVERSATION,
         objects: vec![target],
         strings: vec![String::new()],
-        ..paragon_script::CommandData::default()
+        ..paragon_core::CommandData::default()
     };
-    order.set_flag(paragon_script::FLAG_PLAYER, true);
+    order.set_flag(paragon_core::FLAG_PLAYER, true);
     world.clear_all_commands(speaker);
     world.add_command(speaker, order);
 }
@@ -1089,12 +1086,8 @@ fn drag_box(
                     })
                     .collect();
                 let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-                let kept = if shift {
-                    paragon_script::selection(w)
-                } else {
-                    Vec::new()
-                };
-                taken = paragon_script::members_in_order(w)
+                let kept = if shift { paragon_core::selection(w) } else { Vec::new() };
+                taken = paragon_core::members_in_order(w)
                     .into_iter()
                     .filter(|m| !w.creature_dead(*m) && (inside.contains(m) || kept.contains(m)))
                     .collect();
@@ -1116,9 +1109,9 @@ fn drag_box(
         let taken = std::mem::take(&mut drag.taken);
         if let Some((&first, rest)) = taken.split_first() {
             let w = &mut world.0;
-            paragon_script::select(w, first, false);
+            paragon_core::select(w, first, false);
             for &m in rest {
-                paragon_script::select(w, m, true);
+                paragon_core::select(w, m, true);
             }
         }
     }
@@ -1206,12 +1199,12 @@ mod tests {
             Some(0.0)
         );
     }
-    use paragon_script::{ObjectType, World};
+    use paragon_core::{ObjectType, World};
 
     fn with_hero() -> (World, u32, u32) {
         let mut w = World::default();
         let hero = w.hero();
-        paragon_script::restore_selected(&mut w, hero, paragon_script::OBJECT_INVALID);
+        paragon_core::restore_selected(&mut w, hero, paragon_core::OBJECT_INVALID);
         let area = w.get(hero).map_or(0, |o| o.area);
         (w, hero, area)
     }
@@ -1240,7 +1233,7 @@ mod tests {
         let h = w.get(hero).unwrap();
         let talks: Vec<_> = h.current.iter().chain(h.commands.iter()).collect();
         assert_eq!(talks.len(), 1);
-        assert_eq!(talks[0].kind, paragon_script::START_CONVERSATION);
+        assert_eq!(talks[0].kind, paragon_core::START_CONVERSATION);
         assert_eq!(talks[0].objects, vec![friend]);
     }
 
@@ -1251,7 +1244,7 @@ mod tests {
         let (mut w, hero, area) = with_hero();
         let friend = w.add(ObjectType::Creature, "friend", "friend", area, [2.0, 0.0, 0.0]);
         let (object, place) = (ScriptObject(friend), GlobalTransform::from(Transform::IDENTITY));
-        let size = |_: &paragon_script::Object| (0.4, 1.8);
+        let size = |_: &paragon_core::Object| (0.4, 1.8);
         let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
         let pick = |ray: Ray3d, except: u32, ground: Option<f32>, visible: Visibility| {
             creature_hit(

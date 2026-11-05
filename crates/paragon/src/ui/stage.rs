@@ -205,7 +205,7 @@ fn keep_figure(
             let resolved = daolib_sys::Resolved::resolve(&install.0, &bytes).ok();
             // No script runs: the creation screen's figure is dressed, not equipped through the scripts.
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
-                paragon_script::give_template_items(f, hero, "default_player")
+                paragon_core::give_template_items(f, hero, "default_player")
             });
             if let Some(h) = world.0.get_mut(hero) {
                 if let Some(r) = resolved {

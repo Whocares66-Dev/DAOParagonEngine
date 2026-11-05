@@ -1068,8 +1068,8 @@ fn tree_cut_fade(
 /// 1.0471967 at 0x00AF70A8, the cap 3.0 at 0x00AF0C38), fov the camera's slot 33 (+0x84, radians). INFERRED (#169): that
 /// that slot is the vertical angle Bevy's projection holds; the "rendering not enabled" and capture-movie cases (1.0)
 /// are not ported. No mode or perspective camera known: 1.
-fn lod_mode_scale(mode: Option<paragon_script::GameMode>, fov: Option<f32>) -> f32 {
-    use paragon_script::GameMode;
+fn lod_mode_scale(mode: Option<paragon_core::GameMode>, fov: Option<f32>) -> f32 {
+    use paragon_core::GameMode;
     match (mode, fov) {
         (Some(GameMode::Explore | GameMode::Combat) | None, _) | (_, None) => 1.0,
         (Some(_), Some(fov)) if fov > 0.0 => (1.047_197_1 / fov).min(3.0).powi(2),
@@ -1421,7 +1421,7 @@ mod tests {
     #[test]
     fn mode_scale_cut_alpha_and_billboard_weight() {
         use super::{billboard_weight, cut_alpha, lod_mode_scale};
-        use paragon_script::GameMode;
+        use paragon_core::GameMode;
         let sixty = 60f32.to_radians();
         assert_eq!(lod_mode_scale(Some(GameMode::Explore), Some(0.2)), 1.0);
         assert_eq!(lod_mode_scale(Some(GameMode::Combat), Some(0.2)), 1.0);

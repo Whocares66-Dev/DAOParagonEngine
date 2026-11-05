@@ -1,5 +1,5 @@
 //! The interact command (type 37) carried out on a creature's entity (GitHub #360 item 1): its reposition, then the sync
-//! animation of sub-action 53 (0x007A6EA0). What is pure, the placement and the phases, is `paragon_script::interact`.
+//! animation of sub-action 53 (0x007A6EA0). What is pure, the placement and the phases, is `paragon_core::interact`.
 //!
 //! The reading (GOG 1.05, two readings reconciled by paragon-agent-2): the start (`Commands::InteractStart` 0x00743690)
 //! walks the creature to the placeable's table-123 spot within 0.1 m and turns it to the row's facing, or approaches the
@@ -13,18 +13,18 @@
 //! type-37 command (the script gives it one), where the exe's initiator also plays them in the same step unless already
 //! playing; the controller being off is modelled as the others' sweeps not meeting the creature
 //! (`INTERACTION_COUNT`, movement/walk.rs); the turn to the partner (sub-action 39) is taken to the partner's position;
-//! the placeable's direction is its facing (see `paragon_script::interact`).
+//! the placeable's direction is its facing (see `paragon_core::interact`).
 
 use super::attack::Body;
 use super::install_data::InstallData;
 use super::performer::{BLEND, Performer};
 use super::{FAILED, ScriptTrace, ScriptWorld};
 use bevy::prelude::*;
-use paragon_script::interact::{self, Interaction, Reposition, Step};
-use paragon_script::{CommandData, LOOPING, ObjectType, SUCCESSFUL};
+use paragon_core::interact::{self, Interaction, Reposition, Step};
+use paragon_core::{CommandData, LOOPING, ObjectType, SUCCESSFUL};
 
 /// The script world object's state key for the controller's interaction count (`creature+0x778`): absent is 1.
-pub use paragon_script::movement::INTERACTION_COUNT;
+pub use paragon_core::movement::INTERACTION_COUNT;
 
 /// The animation tables' number (anim_base): a row's `Type` bit 0 says it loops.
 const TABLE_ANIMATIONS: i32 = 0;
@@ -79,7 +79,7 @@ fn direction_of(facing_degrees: f32) -> [f32; 2] {
 }
 
 /// The clips an interact command may play on its creature (for `fetch_clips`).
-pub(super) fn clip_rows(world: &paragon_script::World, data: &InstallData, command: &CommandData) -> Vec<i32> {
+pub(super) fn clip_rows(world: &paragon_core::World, data: &InstallData, command: &CommandData) -> Vec<i32> {
     let partner_creature = command
         .objects
         .first()
@@ -93,7 +93,7 @@ pub(super) fn clip_rows(world: &paragon_script::World, data: &InstallData, comma
 /// The start (0x00743690): the command's state and the walk it queues, or the status it ends with at once (a start that
 /// finds no partner data completes with success; a partner gone is the approach's or the animation's -7).
 pub(super) fn begin(
-    world: &paragon_script::World,
+    world: &paragon_core::World,
     install: &daolib_sys::Index,
     object: u32,
     command: &CommandData,
@@ -110,7 +110,7 @@ pub(super) fn begin(
         .then(|| interact::sync_placement(&data, id))
         .flatten()
         .map(|r| (r, p.position, direction_of(p.facing)));
-    let per_space = paragon_script::per_space_of(Some(&data), me.appearance);
+    let per_space = paragon_core::per_space_of(Some(&data), me.appearance);
     let choice = interact::reposition(command.flag(interact::FLAG_SKIP), row, me.position, per_space);
     let (stage, turn, walk) = match choice {
         Reposition::Nothing => (Stage::Playing, None, None),
@@ -245,8 +245,7 @@ pub(super) fn tick(
                 ));
                 return true;
             }
-            let looping =
-                paragon_script::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1 != 0;
+            let looping = paragon_core::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1 != 0;
             let clip = body.performer.clips.get(&row).copied();
             // A clip the creature lacks is 0 s long: the phase is over at once.
             let length = clip.map_or(0.0, |c| c.1);

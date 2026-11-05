@@ -5196,8 +5196,8 @@ dependencies = [
  "chrono",
  "daolib-sys",
  "paragon-convert",
+ "paragon-core",
  "paragon-gui",
- "paragon-script",
  "rodio",
  "serde",
  "serde_json",
@@ -5213,11 +5213,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paragon-core"
+version = "0.1.0"
+
+[[package]]
 name = "paragon-data"
 version = "0.1.0"
 dependencies = [
  "daolib-sys",
- "paragon-script",
+ "paragon-core",
 ]
 
 [[package]]
@@ -5237,10 +5241,6 @@ dependencies = [
  "url",
  "wgpu",
 ]
-
-[[package]]
-name = "paragon-script"
-version = "0.1.0"
 
 [[package]]
 name = "parking"

@@ -9,7 +9,7 @@ use crate::render::vfx::start::{LocationAnchor, spawn_effect};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::prelude::*;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 
 /// On the effect that draws a creature's selection ring: the creature it stands under, and its row. The creature's
 /// [`Ring`] is the other end, so it goes with the effect (the effect's nodes are the creature's children, and a shape change
@@ -53,9 +53,9 @@ const RING_ABILITY: i32 = 0x15;
 /// (0x0064B9A0) of the creature's group (+0x3C0) to the party leader's, read as 1; a stored flag the engine recomputes at
 /// those two, so read here from the groups as they are. A creature or leader that is not there is not hostile (0x006A8BF1).
 /// A reaction override (SetReactionOverride) is the object-to-object test's (0x0064B900), not this one's.
-fn hostile_to_leader(w: &paragon_script::World, id: u32) -> bool {
+fn hostile_to_leader(w: &paragon_core::World, id: u32) -> bool {
     let group = |o: u32| w.get(o).map(|o| o.state.get("group").copied().unwrap_or(0));
-    match (group(id), group(paragon_script::leader(w))) {
+    match (group(id), group(paragon_core::leader(w))) {
         (Some(creature), Some(leader)) => w.hostile(creature, leader),
         _ => false,
     }
@@ -135,14 +135,14 @@ pub(crate) fn selection_rings(
         GameMode::Explore => camera.is_some_and(|c| c.is_on() && c.tactical()),
         _ => false,
     };
-    let members = paragon_script::party_members(w);
-    let controlled = paragon_script::controlled(w);
+    let members = paragon_core::party_members(w);
+    let controlled = paragon_core::controlled(w);
     let hover = glow.as_deref().and_then(|g| g.hover);
     let controlled_has_ability = w.get(controlled).is_some_and(|c| c.abilities.contains(&RING_ABILITY));
     for (entity, object, ring) in &objects {
         let want = w
             .get(object.0)
-            .filter(|o| shown && o.active && o.kind == paragon_script::ObjectType::Creature && !w.is_dead(object.0))
+            .filter(|o| shown && o.active && o.kind == paragon_core::ObjectType::Creature && !w.is_dead(object.0))
             .and_then(|o| {
                 ring_row(RingInputs {
                     party: members.contains(&object.0),

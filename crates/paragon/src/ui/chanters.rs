@@ -1,6 +1,6 @@
 //! The Chanter's board (#153): the game's chanters.gfx (the full-screen GUI `Chanters`, scene 0x16, layer 3, no book),
 //! opened where a script calls ShowChantersGUI. The board's rules (which quests it lists, Accept, Clear) are
-//! paragon-script's `chanters` module, read from the exe's handlers; this file is the screen: the movie's paths, the
+//! paragon-core's `chanters` module, read from the exe's handlers; this file is the screen: the movie's paths, the
 //! request taken, the messages routed.
 //!
 //! What was taken from where:
@@ -24,7 +24,7 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::ui::tree::Screen;
 use bevy::prelude::*;
-use paragon_script::ChanterBoard;
+use paragon_core::ChanterBoard;
 
 /// The entries' list, as the movie names it.
 const ENTRIES: &str = "Journal.ChanterBoard.ChanterEntries";
@@ -137,7 +137,7 @@ pub(crate) fn message(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_script::ChanterEntry;
+    use paragon_core::ChanterEntry;
 
     #[test]
     fn the_movie_reads_the_board_and_its_accept_is_seen_at_once() {

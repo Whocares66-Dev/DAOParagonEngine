@@ -375,9 +375,9 @@ pub(crate) fn place(
         .iter()
         .next()
         .map_or(Vec2::new(1920.0, 1080.0), |w| Vec2::new(w.width(), w.height()));
-    let party = paragon_script::members_in_order(&world.0);
-    let selected = paragon_script::selection(&world.0);
-    let controlled = paragon_script::controlled(&world.0);
+    let party = paragon_core::members_in_order(&world.0);
+    let selected = paragon_core::selection(&world.0);
+    let controlled = paragon_core::controlled(&world.0);
     // The party in order, each with whether it is selected (party +0x234, +0x184).
     let members: Vec<(Vec3, bool)> = party
         .iter()
@@ -392,7 +392,7 @@ pub(crate) fn place(
             .filter_map(|&m| world.0.get(m)?.creature.attack_target)
             .collect::<bevy::platform::collections::HashSet<_>>()
             .into_iter()
-            .filter(|&t| paragon_script::hostile_to(&world.0, controlled, t))
+            .filter(|&t| paragon_core::hostile_to(&world.0, controlled, t))
             .filter_map(|t| world.0.get(t).filter(|o| o.active))
             .map(|o| Vec3::from(o.position))
             .collect()

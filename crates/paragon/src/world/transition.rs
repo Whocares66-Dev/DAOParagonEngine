@@ -233,7 +233,7 @@ fn change_area(world: &mut World) {
             let (at, turn) = arrival;
             (h.area, at, turn)
         }) {
-            let mut members: Vec<u32> = paragon_script::party_members(&script.0)
+            let mut members: Vec<u32> = paragon_core::party_members(&script.0)
                 .into_iter()
                 .filter(|m| *m != hero)
                 .collect();
@@ -244,7 +244,7 @@ fn change_area(world: &mut World) {
             // party SetActive(false), its coordinates kept; lib-agent-2's reading). The scripts
             // activate them there (bhm100tr_jowan_caught finds UNAVAILABLE Jowan and Lily through
             // Party_GetFollowerByTag).
-            let rest: Vec<u32> = paragon_script::party_pool(&script.0)
+            let rest: Vec<u32> = paragon_core::party_pool(&script.0)
                 .into_iter()
                 .filter(|m| *m != hero && !members.contains(m))
                 .collect();
@@ -257,17 +257,17 @@ fn change_area(world: &mut World) {
             let right = turn * Vec3::X;
             let ahead = turn * Vec3::Y;
             let facing = turn.to_euler(EulerRot::ZYX).0.to_degrees();
-            let controlled = paragon_script::controlled(&script.0);
+            let controlled = paragon_core::controlled(&script.0);
             let swapped = script.0.party_state.follow.swapped;
             for member in members {
                 // A creature in neither list counts as the last (-1 past the table: slot_raw's), which the table's last
                 // slot takes as a slot past it does.
-                let slot = paragon_script::slot_of(&script.0, member, controlled).unwrap_or(paragon_script::SLOTS);
+                let slot = paragon_core::slot_of(&script.0, member, controlled).unwrap_or(paragon_core::SLOTS);
                 // The controlled creature is put at the arrival point itself (0x006C74B8).
                 let (x, y) = if member == controlled {
                     (0.0, 0.0)
                 } else {
-                    paragon_script::slot_offset(slot, true, swapped)
+                    paragon_core::slot_offset(slot, true, swapped)
                 };
                 let mut spot = at + right * x + ahead * y;
                 if let Some(grid) = &grid
@@ -312,7 +312,7 @@ fn change_area(world: &mut World) {
                 }
             }
             // The area changed under the party: UpdateAILevel for every creature (the show/hide pass, 0x006AA890).
-            paragon_script::update_all_ai_levels(&mut script.0);
+            paragon_core::update_all_ai_levels(&mut script.0);
         }
     }
     // The camera behind and above where the party arrives, looking the way the waypoint faces: the free camera's, which the

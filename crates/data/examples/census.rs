@@ -4,7 +4,7 @@
 //! script functions by calls, the most called first (dev/plan.md, workstream 3's order), marked
 //! where the machine has them, and every call whose argument count is not the machine's.
 use daolib_sys::{Index, Ncs};
-use paragon_script::{Fields, Op, arity_of, op_of};
+use paragon_core::{Fields, Op, arity_of, op_of};
 use std::collections::HashMap;
 
 fn main() {

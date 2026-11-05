@@ -13,7 +13,7 @@ rust-version = "1.99"
 # Pinned (the user, 2026-10-17): a move to a later release is a step of its own.
 bevy = { version = "=0.20.0", features = ["dds", "free_camera", "mp3", "pbr_specular_textures", "tonemapping_luts"] }
 daolib-sys = { path = "crates/daolib-sys" }
-paragon-script = { path = "crates/script" }
+paragon-core = { path = "crates/core" }
 paragon-convert = { path = "crates/convert" }
 paragon-data = { path = "crates/data" }
 paragon-gui = { path = "crates/paragon-gui" }

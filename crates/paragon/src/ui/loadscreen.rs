@@ -28,7 +28,7 @@ use crate::world::level::{LevelRoot, ModuleLoaded};
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

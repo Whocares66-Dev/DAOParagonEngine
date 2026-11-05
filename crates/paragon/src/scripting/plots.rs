@@ -1,4 +1,4 @@
-//! The game's plots, for the scripts (paragon-script's plots.rs): every `.plo` the install has,
+//! The game's plots, for the scripts (paragon-core's plots.rs): every `.plo` the install has,
 //! read by core (plot::PlotOf) once, on the first plot asked for, and found by GUID (as the
 //! scripts' plt_* constants and the conversations name a plot) or by resref, with or without
 //! its "plt_". The plots are the game's files and never change while it runs. A plot's flag is read and set here
@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::{ScriptCache, ScriptWorld, with_functions};
 use bevy::log::{info, warn};
-use paragon_script::{PlotData, PlotFlagData};
+use paragon_core::{PlotData, PlotFlagData};
 
 static PLOTS: OnceLock<HashMap<String, Arc<PlotData>>> = OnceLock::new();
 
@@ -96,7 +96,7 @@ fn sorted(plots: &HashMap<String, Arc<PlotData>>) -> Vec<Arc<PlotData>> {
 
 /// A plot's flag as the engine reads it for a conversation's condition (0x007F0D30, the plot's
 /// script always called): a stored flag as kept, a defined one (128 and up) the plot script's
-/// answer, the script run as the hero with `owner` as the event's object 0 (paragon-script's
+/// answer, the script run as the hero with `owner` as the event's object 0 (paragon-core's
 /// plots.rs, after DAOLib dev/PLOTS.md).
 pub fn plot_flag(
     world: &mut ScriptWorld,

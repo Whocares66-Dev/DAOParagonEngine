@@ -338,7 +338,7 @@ fn choose(
 /// 0x0070CDA0's name for an object under the cursor: a creature's by the click's kind, an interactive placeable's by its
 /// action's row of `placeable_interactions`, else "standard" (the "_pressed" is the caller's).
 fn object_cursor(
-    w: &paragon_script::World,
+    w: &paragon_core::World,
     install: &daolib_sys::Index,
     id: u32,
     secondary: bool,
@@ -348,11 +348,11 @@ fn object_cursor(
         return STANDARD.to_owned();
     };
     match o.kind {
-        paragon_script::ObjectType::Creature => {
+        paragon_core::ObjectType::Creature => {
             let mut kind = crate::input::controls::creature_kind(w, id, has_dialog);
             // The secondary's kind (0x0070CC50; DAOLib dev/GUI.md's table): nothing for a member of the party; otherwise
             // the primary's (a corpse's use for its body bag).
-            if secondary && kind != KIND_ATTACK && paragon_script::members_in_order(w).contains(&id) {
+            if secondary && kind != KIND_ATTACK && paragon_core::members_in_order(w).contains(&id) {
                 kind = 0;
             }
             match kind {
@@ -364,7 +364,7 @@ fn object_cursor(
             }
             .to_owned()
         }
-        paragon_script::ObjectType::Placeable => {
+        paragon_core::ObjectType::Placeable => {
             if o.state.get("interactive").copied().unwrap_or(1) == 0 {
                 return STANDARD.to_owned();
             }
@@ -386,12 +386,12 @@ fn object_cursor(
 
 /// 0x006A8860 (the controlled creature, the placeable): false only for an Unlock the creature can neither pick (no
 /// key needed, the lock under 10000, HIDDEN_ROGUE known) nor open with the key in its backpack.
-fn can_do(w: &paragon_script::World, placeable: &paragon_script::Object, action: i32) -> bool {
+fn can_do(w: &paragon_core::World, placeable: &paragon_core::Object, action: i32) -> bool {
     if action != ACTION_UNLOCK {
         return true;
     }
     let state = |k: &str| placeable.state.get(k).copied().unwrap_or(0);
-    let controlled = paragon_script::controlled(w);
+    let controlled = paragon_core::controlled(w);
     let Some(creature) = w.get(controlled) else {
         return false;
     };

@@ -283,7 +283,7 @@ pub(crate) struct Door {
 /// BlockVis (DAOLib dev/COMBAT.md); it blocks while active and its state has BlockVis (0x0074BCC0). `kinds` keeps each
 /// (appearance, state)'s BlockVis.
 pub(crate) fn door_of(
-    o: &paragon_script::Object,
+    o: &paragon_core::Object,
     install: &daolib_sys::Index,
     kinds: &mut HashMap<(i32, i32), Option<bool>>,
 ) -> Option<Door> {
@@ -293,7 +293,7 @@ pub(crate) fn door_of(
     if a < 0 || b < 0 || a == b || o.appearance <= 0 {
         return None;
     }
-    let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+    let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
     let mut blocks_in = |state: i32| {
         *kinds
             .entry((o.appearance, state))
@@ -394,7 +394,7 @@ fn update_rooms(
         return;
     }
     // The party's rooms in its order, each once; a dead member contributes nothing.
-    let party: Vec<i32> = paragon_script::members_in_order(&script.0)
+    let party: Vec<i32> = paragon_core::members_in_order(&script.0)
         .into_iter()
         .filter(|&m| script.0.get(m).is_some_and(|o| o.active) && !script.0.creature_dead(m))
         .filter_map(|m| ground.room_of(&script.0, m))
@@ -481,7 +481,7 @@ fn update_rooms(
     let mut hidden = HashSet::new();
     let never = |room: i32| vis.state.get(&room) == Some(&NEVER_SEEN);
     // Once, not per object: each is a walk over every object of the world (#333).
-    let members = paragon_script::party_members(&script.0);
+    let members = paragon_core::party_members(&script.0);
     for object in &objects {
         let rooms = script
             .0

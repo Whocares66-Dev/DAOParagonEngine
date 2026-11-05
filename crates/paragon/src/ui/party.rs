@@ -1,6 +1,6 @@
 //! The party picker (#147): the game's partypicker.gfx (scene 0x1B, GameModePartyPicker, game mode 12), opened where the
 //! scripts call ShowPartyPickerGUI. The picker's rules (who is offered and locked, a click, Accept's states and events)
-//! are paragon-script's `screens` module, read from the exe's handlers; this file is the screen: the movie's paths, the
+//! are paragon-core's `screens` module, read from the exe's handlers; this file is the screen: the movie's paths, the
 //! scene's pointer, the messages routed.
 //!
 //! What was taken from where:
@@ -31,8 +31,8 @@ use crate::world::level::Install;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use paragon_script::GameMode;
-use paragon_script::screens::PARTYPICKER_INIT;
+use paragon_core::GameMode;
+use paragon_core::screens::PARTYPICKER_INIT;
 
 /// What the picker's screen shows: the chosen in order (the hero first), the locked, the follower under the pointer.
 #[derive(Clone, Debug, Default)]
@@ -43,7 +43,7 @@ pub struct PickerView {
     pub over: Option<(u32, String, String)>,
     /// Each follower's name, tag, portrait token and portrait tint, for the movie's paths.
     pub names: std::collections::HashMap<u32, (String, String, Option<String>, i32)>,
-    /// The `partypicker` 2DA's tags in its ID order: the entries' order (paragon-script's `picker_offered`).
+    /// The `partypicker` 2DA's tags in its ID order: the entries' order (paragon-core's `picker_offered`).
     pub order: Vec<String>,
     /// PanCameraLeft (-1) and PanCameraRight (1), queued for the stage's camera (gui_picker_stage.rs).
     pub pans: Vec<f32>,
@@ -112,19 +112,19 @@ pub(crate) fn open(
         }
     }
     let module = world.0.module();
-    let mut e = paragon_script::EventData::new(PARTYPICKER_INIT);
+    let mut e = paragon_core::EventData::new(PARTYPICKER_INIT);
     e.creator = module;
     e.target = module;
     if let Err(err) = crate::scripting::event_now(&mut world, &install.0, &mut cache, Some(&talks), module, e) {
         warn!("party picker: PARTYPICKER_INIT: {err}");
     }
     let w = &world.0;
-    let (chosen, locked) = paragon_script::screens::picker_start(w);
+    let (chosen, locked) = paragon_core::screens::picker_start(w);
     let order = picker_order(&install.0);
     info!(
         "party picker: open (status {}), chosen {chosen:?}, locked {locked:?}, offered {:?}",
         w.interface.party_picker,
-        paragon_script::screens::picker_offered(w, &order)
+        paragon_core::screens::picker_offered(w, &order)
     );
     world.0.set_game_mode(GameMode::PartyPicker, false);
     let mut t = tree.0.lock().unwrap();
@@ -173,7 +173,7 @@ pub(crate) fn pointer(
         return;
     };
     let w = &world.0;
-    let offered = paragon_script::screens::picker_offered(w, &picker.order);
+    let offered = paragon_core::screens::picker_offered(w, &picker.order);
     for &o in offered.iter().chain(&picker.chosen) {
         let Some(obj) = w.get(o) else { continue };
         let name = obj.strings.get("name").cloned().unwrap_or_else(|| {
@@ -221,10 +221,10 @@ pub(crate) fn pointer(
         // The description (GameModePartyPicker's update, 0x0076C9E2): string 0x4F7B7 ("Level"), a space, the creature's level
         // (its property 15, the one the vector's sixteenth element of 0x00630460 holds: inferred), a space and the class's
         // name (CCCreatureStats' +0x7C, the class's NameStrRef as gui.rs's `Stats.ClassName`).
-        let level = paragon_script::property(w, o, 15, 1) as i32;
+        let level = paragon_core::property(w, o, 15, 1) as i32;
         let class = install
             .0
-            .worksheet_cell(3, paragon_script::property(w, o, 27, 1) as i32, "NameStrRef")
+            .worksheet_cell(3, paragon_core::property(w, o, 27, 1) as i32, "NameStrRef")
             .ok()
             .and_then(|c| c.number())
             .and_then(|n| talks.string(n as u32))
@@ -242,9 +242,9 @@ pub(crate) fn pointer(
     }
 }
 
-/// A follower clicked (paragon-script's `picker_toggle`).
-fn toggle(w: &paragon_script::World, picker: &mut PickerView, o: u32, status: i32) {
-    if paragon_script::screens::picker_toggle(w, &mut picker.chosen, status, o) {
+/// A follower clicked (paragon-core's `picker_toggle`).
+fn toggle(w: &paragon_core::World, picker: &mut PickerView, o: u32, status: i32) {
+    if paragon_core::screens::picker_toggle(w, &mut picker.chosen, status, o) {
         info!("party picker: {o} toggled, chosen {:?}", picker.chosen);
     }
 }
@@ -269,11 +269,11 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
     match name {
         "UnselectPartyMember" | "UnselectPartyMemberMessage" => {
             if let Ok(slot) = args.trim().parse::<usize>() {
-                paragon_script::screens::picker_unselect_slot(&world.0, &mut picker.chosen, status, slot);
+                paragon_core::screens::picker_unselect_slot(&world.0, &mut picker.chosen, status, slot);
             }
         }
         "ClearPartyPicker" | "ClearPartyPickerMessage" => {
-            paragon_script::screens::picker_clear(&world.0, &mut picker.chosen, status);
+            paragon_core::screens::picker_clear(&world.0, &mut picker.chosen, status);
         }
         "PanCameraLeft" | "PanCameraLeftMessage" => picker.pans.push(-1.0),
         "PanCameraRight" | "PanCameraRightMessage" => picker.pans.push(1.0),
@@ -288,8 +288,8 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
             t.screen = Screen::None;
             drop(t);
             // The states and events (DROPPED, ADDED, CLOSED, queued in the engine's order), then the mode left.
-            let offered = paragon_script::screens::picker_offered(&world.0, &picker.order);
-            paragon_script::screens::picker_submit(&mut world.0, &offered, &picker.chosen);
+            let offered = paragon_core::screens::picker_offered(&world.0, &picker.order);
+            paragon_core::screens::picker_submit(&mut world.0, &offered, &picker.chosen);
             close(world);
         }
         "ExitPartyPickerMessage" => {
@@ -311,7 +311,7 @@ fn close(world: &mut ScriptWorld) {
     let w = &mut world.0;
     let base = w.interface.base_mode;
     w.set_game_mode(base, false);
-    info!("party picker: closed, the party {:?}", paragon_script::party_members(w));
+    info!("party picker: closed, the party {:?}", paragon_core::party_members(w));
 }
 
 /// GameModePartyPicker has no world pass (its slot 18 is the false stub 0x005C5E80, where explore's and GUI's answer true),

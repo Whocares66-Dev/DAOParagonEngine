@@ -34,7 +34,7 @@ impl Plugin for InteractPlugin {
 /// What `placeable_collisions` keeps between frames.
 #[derive(Default)]
 struct CollisionState {
-    tracker: paragon_script::traps::PlaceableCollisions,
+    tracker: paragon_core::traps::PlaceableCollisions,
     /// Whether a placeable_types row has a non-zero EnableCollisionEvent, by row.
     enabled: std::collections::HashMap<i32, bool>,
 }
@@ -43,7 +43,7 @@ struct CollisionState {
 /// `placeable_types` row has a non-zero EnableCollisionEvent (`CCPlaceable::AddToScene` 0x0074F7A0 makes the boxes'
 /// trigger twins, `PhysicsActor::CreateTriggerShapes` 0x00820120 with 0.2; `CPhysicsTriggerReport::OnTrigger` 0x007E96B0
 /// -> `RaisePlaceableCollisionEvent` 0x0074DAA0). A per-frame overlap test of the creature's capsule with each box stands
-/// for PhysX's trigger reports (INFERRED), and the rule on the overlaps is `paragon_script::traps::PlaceableCollisions`'.
+/// for PhysX's trigger reports (INFERRED), and the rule on the overlaps is `paragon_core::traps::PlaceableCollisions`'.
 /// The event is delivered at the next drain, `AIMaster::Update` coming before the physics step in the world pass, so this
 /// runs after `run_scripts`. The creature's movement state is `World::moving` (the host keeps it as the walkers move).
 /// Unpaused is the game's clock running and the world not held by a cutscene (INFERRED for the cutscene: no creature is
@@ -59,11 +59,11 @@ fn placeable_collisions(
         return;
     };
     let paused = time.is_paused() || script.0.world_held();
-    let who = paragon_script::controlled(&script.0);
+    let who = paragon_core::controlled(&script.0);
     let moving = script.0.moving.contains(&who);
     let mut overlapping = std::collections::HashSet::new();
     if !paused && let Some(feet) = script.0.get(who).map(|o| o.position) {
-        let capsule = paragon_script::Functions::new(&mut script.bypass_change_detection().0).controller_of(who);
+        let capsule = paragon_core::Functions::new(&mut script.bypass_change_detection().0).controller_of(who);
         let CollisionState { enabled, .. } = &mut *state;
         let enabled = std::cell::RefCell::new(enabled);
         let world = &script.0;
@@ -81,7 +81,7 @@ fn placeable_collisions(
         overlapping = ground.trigger_overlaps(capsule, feet, &wanted);
     }
     for placeable in state.tracker.step(paused, who, moving, &overlapping) {
-        paragon_script::traps::raise_collision(&mut script.0, placeable, who);
+        paragon_core::traps::raise_collision(&mut script.0, placeable, who);
     }
 }
 
@@ -99,7 +99,7 @@ fn inside(p: Vec2, outline: &[Vec2]) -> bool {
 }
 
 /// Each creature's crossings of the area's triggers and areas of effect, as ENTER and EXIT to each: the one record of
-/// what a creature stands in and its diff (paragon_script's `creatures_moved`, the engine's 0x006AE100; DAOLib
+/// what a creature stands in and its diff (paragon_core's `creatures_moved`, the engine's 0x006AE100; DAOLib
 /// dev/script_commands/aoe.md, "A creature walking in"), a trigger's test its outline here (0x00799130, an even-odd
 /// crossing count in x and y).
 fn cross_triggers(triggers: Res<Triggers>, mut world: ResMut<ScriptWorld>) {
@@ -111,7 +111,7 @@ fn cross_triggers(triggers: Res<Triggers>, mut world: ResMut<ScriptWorld>) {
             .find(|t| t.0 == trigger)
             .is_some_and(|(_, outline)| inside(Vec2::new(at[0], at[1]), outline))
     };
-    paragon_script::creatures_moved(&mut world.0, &ids, &holds);
+    paragon_core::creatures_moved(&mut world.0, &ids, &holds);
 }
 
 /// A placeable used by `user`: a use-object order, as a click gives it (what the user was doing
@@ -134,14 +134,14 @@ pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: 
     // The order runs EVENT_TYPE_PLACEABLE_ONCLICK (78) at once on the user's own script (lib-agent-2's
     // reading of Orders::UseObject), the event's target the placeable and its creator the user:
     // player_core passes it on to its target (SignalEvent(GetEventTarget(ev), ev)).
-    let mut click = paragon_script::EventData::new(78);
+    let mut click = paragon_core::EventData::new(78);
     click.target = object;
     click.creator = user;
     click.objects = vec![object];
     let at = world.0.now;
     world.0.queue_to(
         user,
-        paragon_script::Queued {
+        paragon_core::Queued {
             at,
             event: click,
             script: None,
@@ -150,11 +150,11 @@ pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: 
     world.0.clear_all_commands(user);
     world.0.add_command(
         user,
-        paragon_script::CommandData {
-            kind: paragon_script::USE_OBJECT,
+        paragon_core::CommandData {
+            kind: paragon_core::USE_OBJECT,
             ints: vec![action],
             objects: vec![object],
-            ..paragon_script::CommandData::default()
+            ..paragon_core::CommandData::default()
         },
     );
     info!("use order: {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
@@ -163,7 +163,7 @@ pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: 
 /// Whether an object can be used or selected: SetObjectInteractive (676) off makes it neither, as
 /// a placeable's state with no actions does (a door's Dead row), but leaves it drawn (lib-agent-2,
 /// SetPlaceableState at 0x0074F9D0).
-fn interactive(o: &paragon_script::Object) -> bool {
+fn interactive(o: &paragon_core::Object) -> bool {
     o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
@@ -175,8 +175,8 @@ fn placeable_action(install: &daolib_sys::Index, resref: &str, state: i32) -> Op
 /// A placeable's action `n` (0 the primary, 1 the secondary) in its present state: `CCPlaceable` slot 0x100
 /// (0x0074C720), its state controller's row (+0x654, the state +0x658) through 0x00A3BAE0, Action0 or Action1. An
 /// Action1 of 4 (Destroy) is 0 when the byte +0x2C4 is set; INFERRED (#169): +0x2C4 not read, taken as clear.
-pub fn placeable_action_of(install: &daolib_sys::Index, o: &paragon_script::Object, n: u8) -> i32 {
-    let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+pub fn placeable_action_of(install: &daolib_sys::Index, o: &paragon_core::Object, n: u8) -> i32 {
+    let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
     placeable_action_n(install, &o.resref, state, n).unwrap_or(0)
 }
 

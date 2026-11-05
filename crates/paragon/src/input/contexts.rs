@@ -19,7 +19,7 @@ use super::tables::Group;
 use crate::input::controls::{DragBox, Orbit, UnderCursor};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 use std::sync::{Arc, Mutex};
 
 /// A movie's fscommand on the input's groups (DAOLib dev/GUI.md's fscommand table), each with the group's name.
@@ -248,22 +248,22 @@ pub fn cursor(
                 }
                 _ => Group::CursorOverNull,
             },
-            Some((id, o)) if o.kind == paragon_script::ObjectType::Creature => {
-                let controlled = paragon_script::controlled(w);
-                let party = id == controlled || paragon_script::members_in_order(w).contains(&id);
+            Some((id, o)) if o.kind == paragon_core::ObjectType::Creature => {
+                let controlled = paragon_core::controlled(w);
+                let party = id == controlled || paragon_core::members_in_order(w).contains(&id);
                 if party {
                     if over.over {
                         Group::CursorOverPortrait
                     } else {
                         Group::CursorOverPartyMember
                     }
-                } else if paragon_script::hostile_to(w, controlled, id) {
+                } else if paragon_core::hostile_to(w, controlled, id) {
                     Group::CursorOverHostileNPC
                 } else {
                     Group::CursorOverFriendlyNPC
                 }
             }
-            Some((_, o)) if o.kind == paragon_script::ObjectType::Placeable => {
+            Some((_, o)) if o.kind == paragon_core::ObjectType::Placeable => {
                 if o.state.get("interactive").copied().unwrap_or(1) != 0 {
                     Group::CursorOverUsableObject
                 } else {

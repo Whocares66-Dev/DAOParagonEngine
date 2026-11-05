@@ -14,7 +14,7 @@
 //!   string 0 the input's text (module_core.nss and sp_module.nss read it so, and module_core sends row 1's, the area
 //!   transition's, on to its owner, whose Placeable_HandlePopupResult takes the party through). The popup layer's handler
 //!   (ScriptDialogResultMessage, 0x007098C0, read) runs the event **at once** on the module (0x0064AD80, SignalEvent's
-//!   immediate path), creator the main controlled creature; paragon-script's `screens::popup_result` makes it, and it is
+//!   immediate path), creator the main controlled creature; paragon-core's `screens::popup_result` makes it, and it is
 //!   run here with `event_now`.
 //! - A script's box holds nothing (the world goes on under it); the game holds one asked for in a conversation until the
 //!   conversation ends, and shows no second over one that is up (Gui.cpp, seen in play).
@@ -57,14 +57,14 @@ fn gate<T>(asked: &mut Vec<T>, up: bool) {
 }
 
 /// The modes that run `ShowPendingDialogBox` (0x0060BA80's callers).
-fn shows_pending(mode: paragon_script::GameMode) -> bool {
-    use paragon_script::GameMode::*;
+fn shows_pending(mode: paragon_core::GameMode) -> bool {
+    use paragon_core::GameMode::*;
     matches!(mode, Explore | Combat | Gui | Pregame | CharGen | Dead)
 }
 
 /// The modes the box needs no switch from (0x0060BAC1).
-fn needs_gui_mode(mode: paragon_script::GameMode) -> bool {
-    use paragon_script::GameMode::*;
+fn needs_gui_mode(mode: paragon_core::GameMode) -> bool {
+    use paragon_core::GameMode::*;
     !matches!(mode, Gui | Pregame | CharGen | Dead)
 }
 
@@ -103,7 +103,7 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
             Some((i, text(label as i32))).filter(|(_, label)| !label.is_empty())
         })
         .collect();
-    let owner = if p.owner == paragon_script::OBJECT_INVALID {
+    let owner = if p.owner == paragon_core::OBJECT_INVALID {
         -1
     } else {
         i64::from(p.owner)
@@ -212,9 +212,9 @@ pub(crate) fn message(
     let owner = n
         .get(2)
         .and_then(|o| u32::try_from(*o).ok())
-        .unwrap_or(paragon_script::OBJECT_INVALID);
+        .unwrap_or(paragon_core::OBJECT_INVALID);
     info!("gui: popup row {kind}: button {button} (owner {owner})");
-    let e = paragon_script::screens::popup_result(&world.0, owner, kind as i32, button as i32, &input);
+    let e = paragon_core::screens::popup_result(&world.0, owner, kind as i32, button as i32, &input);
     let module = world.0.module();
     if let Err(err) = crate::scripting::event_now(world, install, cache, Some(talks), module, e) {
         warn!("gui: popup result: {err}");
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(unset("NoSuch"), None);
     }
 
-    use paragon_script::GameMode;
+    use paragon_core::GameMode;
 
     #[test]
     fn a_second_box_is_dropped_and_none_comes_over_one_up() {

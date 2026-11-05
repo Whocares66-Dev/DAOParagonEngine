@@ -1,6 +1,6 @@
 //! The tactics screen: the game's tactics.gfx (the full-screen GUI `Tactics`, scene 0x17, layer 3, the book), opened by
 //! the navbar's button and the key (`ToggleFullScreenGUI Tactics`), over the creature the interface has selected
-//! (`GUI.SelectedChar`). The tactics themselves are paragon-script's model (combat.rs's `TacticsData`, the exe's
+//! (`GUI.SelectedChar`). The tactics themselves are paragon-core's model (combat.rs's `TacticsData`, the exe's
 //! `PartyTactics`); this file is the screen: the paths the movie reads and writes, its messages, and the lists it is
 //! offered (`ListTactic*`).
 //!
@@ -24,18 +24,18 @@
 //!   tools/gda.py CRC.
 //!
 //! - A row's item (#215): `CommandItem` is the row's `command_item` (`PartyTacticEntry` +0xC8), written by the movie's
-//!   PickAction; `RefreshTacticsData` runs the engine's item refresh (`paragon_script::refresh_tactic_items`, 0x007ACDF0)
+//!   PickAction; `RefreshTacticsData` runs the engine's item refresh (`paragon_core::refresh_tactic_items`, 0x007ACDF0)
 //!   at the next sync with the world, which gives the row the item's tag, resref and ability; `ItemName` and `ItemIcon`
 //!   are the item's (its template's name and icon, else its base item's), or, the item gone, the saved resref's
 //!   (0x007532E0, with the message's flag). The movie sees them when the list token changes (`digest`).
 //! - The abilities offered: the creature's talents, spells and skills, each in the order given
-//!   (`paragon_script::Abilities::talents_spells_skills`, as 0x007AED50 walks 0x007199D0's vectors).
+//!   (`paragon_core::Abilities::talents_spells_skills`, as 0x007AED50 walks 0x007199D0's vectors).
 //!
 //! Not done (each an issue): the items (`ListTacticItems` answers none: the items' abilities are not offered, and so no
 //! Use Item action), the save-preset dialog's custom names, the tutorial highlight.
 
 use crate::ui::tree::{Member, Tree};
-use paragon_script::{OBJECT_INVALID, TACTIC_USE_ITEM, Tactic, TacticsData};
+use paragon_core::{OBJECT_INVALID, TACTIC_USE_ITEM, Tactic, TacticsData};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -572,19 +572,19 @@ fn copy_preset_fields(from: &Tactic, to: &mut Tactic) {
 /// tree.
 pub fn apply_pending(
     tree: &mut Tree,
-    world: &mut paragon_script::World,
+    world: &mut paragon_core::World,
     look: Option<(&daolib_sys::Index, &crate::conversation::dialogue::Talks)>,
 ) {
     let Some(id) = tree.tactics_written.take() else { return };
     if let Some(t) = tree.members.iter().find(|m| m.id == id).and_then(|m| m.tactics.clone()) {
-        paragon_script::restore_tactics(world, id, t);
+        paragon_core::restore_tactics(world, id, t);
     }
     let asked: Vec<(u32, bool)> = std::mem::take(&mut *REFRESH.lock().unwrap());
     for (who, flag) in asked {
-        if !paragon_script::refresh_tactic_items(world, who) {
+        if !paragon_core::refresh_tactic_items(world, who) {
             continue;
         }
-        let rows = paragon_script::tactics_of(world, who);
+        let rows = paragon_core::tactics_of(world, who);
         if let (Some((install, talks)), Some(rows)) = (look, rows.as_ref()) {
             shown_items(world, install, talks, rows, flag);
         }
@@ -598,7 +598,7 @@ pub fn apply_pending(
 /// LocalizedName and Icon, else its base item's NameStrRef and DefaultIcon (as the inventory's items are named); of a
 /// gone one, with the message's flag, the saved resref's template (0x007532E0). Kept by resref.
 fn shown_items(
-    world: &paragon_script::World,
+    world: &paragon_core::World,
     install: &daolib_sys::Index,
     talks: &crate::conversation::dialogue::Talks,
     rows: &TacticsData,
@@ -680,7 +680,7 @@ pub(crate) fn message(
     cache: &mut crate::scripting::ScriptCache,
     talks: &crate::conversation::dialogue::Talks,
 ) -> bool {
-    use paragon_script::{Host as _, Machine, Value};
+    use paragon_core::{Host as _, Machine, Value};
     let Some(rest) = message.strip_prefix(TOKEN).and_then(|r| r.strip_prefix('.')) else {
         return false;
     };
@@ -700,7 +700,7 @@ pub(crate) fn message(
             let (Some(&index), Some(2)) = (n.first(), n.get(1).copied()) else {
                 return true;
             };
-            let Some(mut t) = paragon_script::tactics_of(&world.0, who) else {
+            let Some(mut t) = paragon_core::tactics_of(&world.0, who) else {
                 return true;
             };
             let Some(&preset) = usize::try_from(index).ok().and_then(|i| t.presets.get(i)) else {
@@ -708,7 +708,7 @@ pub(crate) fn message(
             };
             t.dirty = false;
             t.enabled = true;
-            paragon_script::restore_tactics(&mut world.0, who, t);
+            paragon_core::restore_tactics(&mut world.0, who, t);
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
                 let mut m = Machine::default();
                 m.push(Value::Int(preset));
@@ -842,9 +842,9 @@ mod tests {
     /// the world at the next sync and the rows come back; "Off" keeps the rows' per-follower objects.
     #[test]
     fn an_item_pick_is_the_rows_item_and_the_refresh_reaches_the_world() {
-        let mut world = paragon_script::World::default();
-        let area = world.add(paragon_script::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let c = world.add(paragon_script::ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let mut world = paragon_core::World::default();
+        let area = world.add(paragon_core::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let c = world.add(paragon_core::ObjectType::Creature, "c", "c", area, [0.0; 3]);
         world.get_mut(c).unwrap().state.insert("follower_state", 2);
         let mut rows = data();
         rows.entries[0].command = TACTIC_USE_ITEM;
@@ -853,7 +853,7 @@ mod tests {
         rows.entries[1].command = 4;
         rows.entries[1].item_tag = "stale".into();
         rows.entries[1].target_object = Some(c);
-        assert!(paragon_script::restore_tactics(&mut world, c, rows.clone()));
+        assert!(paragon_core::restore_tactics(&mut world, c, rows.clone()));
         let mut tree = Tree {
             members: vec![Member {
                 id: c,
@@ -892,7 +892,7 @@ mod tests {
             before,
             "the token changes, so the movie reads the rows again"
         );
-        assert_eq!(paragon_script::tactics_of(&world, c).as_ref(), Some(t));
+        assert_eq!(paragon_core::tactics_of(&world, c).as_ref(), Some(t));
         // Off: each row reset, its objects kept.
         assert!(hook_message(
             &mut tree,

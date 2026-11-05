@@ -25,7 +25,7 @@ use crate::audio::mixer::{Mixer, VoiceId};
 use crate::audio::soundbank::EventRef;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 
 /// One `#duck:` order.
 #[derive(Clone, Debug, PartialEq)]

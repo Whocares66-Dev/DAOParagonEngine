@@ -100,7 +100,7 @@ Effort is a rough size for one agent, given the readers. Risk is the chance of b
 - **`daolib-sys`**: the C ABI shim (`native/`, C++ calling core) built by CMake with vcpkg's x64 triplet from DAOLib's sources, plus the Rust bindings. The shim exposes whole decoded objects (a mesh's vertex streams, a hierarchy, a room) as flat buffers, so Rust never walks C++ containers. The core's API is C++ and changes without notice, so the shim moves with it; a ctest-style check in Paragon catches a break.
 - **`paragon_assets`**: Bevy `AssetLoader`s over the shim, and an asset source `dao://` resolving names through core's `install::Index` (the game's own order, add-ins and overrides included, so mods work as in the game).
 - **`paragon_render`**: material families as `ExtendedMaterial`s, lightmaps, probes. Bevy's deferred path for parity of looks with the forward D3D9 renderer, then the obvious improvements.
-- **`paragon_script`**: the NCS VM and the command table, generated from DAOLib's `dev/script_commands.csv` and `script.ldf` (a stub per command, filled family by family).
+- **`paragon_core`**: the NCS VM and the command table, generated from DAOLib's `dev/script_commands.csv` and `script.ldf` (a stub per command, filled family by family).
 - **`paragon_game`**: the ECS world: objects by id, the command queue, movement, combat, effects, perception, dialogue, cutscenes.
 - **`paragon_ui`**: Ruffle embedded, the game's side of the movies' calls.
 - **Licence**: DAOLib's core is GPLv3, so Paragon linking it is GPLv3. Bevy (MIT/Apache), Ruffle (MIT/Apache), symphonia (MPL-2.0) and Avian (MIT/Apache) are compatible. FMOD and Bink's own SDKs are not needed if the formats are decoded here. No game file goes into the repo; Paragon reads the player's install.

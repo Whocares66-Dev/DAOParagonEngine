@@ -9,7 +9,7 @@
 //! being set equals it (255 and 1 "set", 0 "clear"), and an action writes it as the flag's value.
 //! A script runs at once with the conversation's owner as OBJECT_SELF; a condition's holds when
 //! it returns an int other than 0 (an empty one passes). A plot's flag is read and set as the engine does it, the plot's
-//! script called (DAOLib dev/PLOTS.md; paragon-script's plots.rs): a defined flag (128 and up) is its answer. Every
+//! script called (DAOLib dev/PLOTS.md; paragon-core's plots.rs): a defined flag (128 and up) is its answer. Every
 //! action and condition first sets the two globals GetConversationEntryParameter and DialogIsAmbient read (`run_action`,
 //! `Runner::holds`). An action answers whether its script could be run (RunScript 0x00A31E70's 1, not the script's own
 //! return), and a reply's that cannot ends the conversation (`advance`, 0x007F1910). A conversation's end action
@@ -24,7 +24,7 @@
 //! A line's Visibility (12206) limits how often it is offered (IsLineAvailable, 0x007F05B0 and
 //! 0x007F0C80; PlayLine records the line, 0x007F1640 and 0x007F1700): 1 once in a conversation (by
 //! its index, on the conversation), 2 once in a game (by its text's string reference, on the
-//! player: paragon-script's `World::lines_spoken`). A line refused so is passed over as one whose
+//! player: paragon-core's `World::lines_spoken`). A line refused so is passed over as one whose
 //! condition fails: an opening, an NPC answer, a reply offered, a bark's next line (#22: Mouse's
 //! barks and lessons in the Harrowing are once in a game).
 //!
@@ -618,7 +618,7 @@ pub(crate) fn speaker_of(world: &ScriptWorld, owner: u32, line: &ConversationLin
     if tag.is_empty() || tag.eq_ignore_ascii_case("OWNER") {
         owner
     } else if tag.eq_ignore_ascii_case("PLAYER") {
-        paragon_script::leader(&world.0)
+        paragon_core::leader(&world.0)
     } else {
         // The tag's first active object: the engine never plays a line with an inactive speaker,
         // so one with none falls back to the owner (lib-agent-2's reading of the lines).
@@ -862,7 +862,7 @@ impl Runner<'_> {
     /// (12207), whether or not it has a script (stores at 0x007F0486 and 0x007F04CA). No script is true.
     fn script_holds(&mut self, l: &ConversationLine) -> bool {
         let check = &l.condition;
-        self.world.0.conversation_globals = paragon_script::ConversationGlobals {
+        self.world.0.conversation_globals = paragon_core::ConversationGlobals {
             parameter: check.parameter,
             ambient: l.ambient,
         };
@@ -906,7 +906,7 @@ impl Runner<'_> {
 /// here it is not passed. A run's unbalanced stack (RunScript's 0 at 0x00A32058–0x00A32087) is not told apart: Paragon's
 /// machine answers such a run as run (inferred, #169).
 fn run_action(run: &mut Runner<'_>, check: &PlotCheck, ambient: bool) -> bool {
-    run.world.0.conversation_globals = paragon_script::ConversationGlobals {
+    run.world.0.conversation_globals = paragon_core::ConversationGlobals {
         parameter: check.parameter,
         ambient,
     };
@@ -1126,12 +1126,12 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
 
 fn end(world: &mut ScriptWorld, owner: u32) {
     // EVENT_TYPE_AMBIENT_CONTINUE (1026), object 0 the creature itself.
-    let mut e = paragon_script::EventData::new(1026);
+    let mut e = paragon_core::EventData::new(1026);
     e.target = owner;
     e.creator = owner;
     e.objects = vec![owner];
     let at = world.0.now;
-    world.0.queue(paragon_script::Queued {
+    world.0.queue(paragon_core::Queued {
         at,
         event: e,
         script: None,
@@ -1168,7 +1168,7 @@ fn start(
     // conversation takes no request until it ends (DAOLib dev/CUTSCENES.md "Who takes it"), so it waits there, and the
     // take hands it back here when it comes to it, mode unchanged until its start is accepted.
     for s in starts.read() {
-        world.0.ask_conversation(paragon_script::ConversationRequest {
+        world.0.ask_conversation(paragon_core::ConversationRequest {
             owner: s.owner,
             tag: s.tag.clone(),
             file: s.file.clone(),
@@ -1496,7 +1496,7 @@ fn asked(
 ) {
     if let Some(file) = world.0.interface.slideshow.take() {
         _ = starts.write(StartConversation {
-            owner: paragon_script::OBJECT_INVALID,
+            owner: paragon_core::OBJECT_INVALID,
             tag: String::new(),
             file,
             forced: true,
@@ -2066,12 +2066,12 @@ mod tests {
     /// leader answers, and the hero, left inactive by the area, is not woken by speaking.
     #[test]
     fn a_player_line_is_the_party_leaders() {
-        let mut world = ScriptWorld(paragon_script::World::default());
+        let mut world = ScriptWorld(paragon_core::World::default());
         let area = world
             .0
-            .add(paragon_script::ObjectType::Area, "a", "a", world.0.module(), [0.0; 3]);
+            .add(paragon_core::ObjectType::Area, "a", "a", world.0.module(), [0.0; 3]);
         let sten = world.0.add(
-            paragon_script::ObjectType::Creature,
+            paragon_core::ObjectType::Creature,
             "gen00fl_sten",
             "gen00fl_sten",
             area,
@@ -2093,7 +2093,7 @@ mod tests {
 
     #[test]
     fn a_line_drawn_by_paragon_shows_the_markup_taken() {
-        let world = ScriptWorld(paragon_script::World::default());
+        let world = ScriptWorld(paragon_core::World::default());
         let tags = vec![
             ("<emp>".to_owned(), "<b>".to_owned()),
             ("</emp>".to_owned(), "</b>".to_owned()),
@@ -2109,7 +2109,7 @@ mod tests {
 
     #[test]
     fn a_line_shown_once_is_passed_over_after() {
-        let mut world = ScriptWorld(paragon_script::World::default());
+        let mut world = ScriptWorld(paragon_core::World::default());
         let line = |visibility, text| ConversationLine {
             text,
             visibility,
@@ -2137,7 +2137,7 @@ mod tests {
     #[test]
     fn a_load_lets_the_waiting_conversations_go() {
         let mut world = World::new();
-        world.insert_resource(ScriptWorld(paragon_script::World::default()));
+        world.insert_resource(ScriptWorld(paragon_core::World::default()));
         world.init_resource::<Messages<StartConversation>>();
         world.init_resource::<OpenAt>();
         let jowan = || StartConversation {
@@ -2147,8 +2147,8 @@ mod tests {
             forced: false,
         };
         let mut script = world.resource_mut::<ScriptWorld>();
-        script.0.set_game_mode(paragon_script::GameMode::Cutscene, true);
-        script.0.ask_conversation(paragon_script::ConversationRequest {
+        script.0.set_game_mode(paragon_core::GameMode::Cutscene, true);
+        script.0.ask_conversation(paragon_core::ConversationRequest {
             owner: 221,
             tag: "bhm100cr_jowan".into(),
             file: "bhm100_jowan".into(),
@@ -2207,7 +2207,7 @@ mod tests {
     /// set to the test (the value written, not a condition), whatever the script did.
     #[test]
     fn an_action_sets_globals_runs_then_writes_the_plot_test() {
-        let mut world = ScriptWorld(paragon_script::World::default());
+        let mut world = ScriptWorld(paragon_core::World::default());
         let talks = Talks::default();
         let mut mock = Mock::default();
         mock.fails.insert("bad".into());
@@ -2244,7 +2244,7 @@ mod tests {
             end: check("done", 7, "p", 2, 1),
             ..Default::default()
         };
-        let mut world = ScriptWorld(paragon_script::World::default());
+        let mut world = ScriptWorld(paragon_core::World::default());
         let talks = Talks::default();
         let mut mock = Mock::default();
         let mut run = Runner {
@@ -2262,7 +2262,7 @@ mod tests {
     /// spoken line's script is run, and 1000 lines passed over in a row fail it.
     #[test]
     fn a_spoken_lines_condition_is_still_run() {
-        let mut world = ScriptWorld(paragon_script::World::default());
+        let mut world = ScriptWorld(paragon_core::World::default());
         let talks = Talks::default();
         let mut mock = Mock::default();
         mock.returns.insert("yes".into(), 1);
@@ -2320,7 +2320,7 @@ mod tests {
     /// 0x007F1910: Advance answers false where a reply's script cannot be run, not where it returns FALSE.
     #[test]
     fn advance_ends_on_an_unrunnable_script_not_on_false() {
-        let mut world = ScriptWorld(paragon_script::World::default());
+        let mut world = ScriptWorld(paragon_core::World::default());
         let talks = Talks::default();
         let mut mock = Mock::default();
         mock.fails.insert("bad".into());
@@ -2342,7 +2342,7 @@ mod tests {
     /// the conversation ambient; the action then sees DialogIsAmbient 1.
     #[test]
     fn the_first_ambient_line_makes_the_conversation_ambient() {
-        let mut world = ScriptWorld(paragon_script::World::default());
+        let mut world = ScriptWorld(paragon_core::World::default());
         let talks = Talks::default();
         let mut mock = Mock::default();
         let hero = world.0.hero();
@@ -2420,19 +2420,15 @@ mod tests {
 
     #[test]
     fn the_range_of_a_bark_is_35_m_in_the_same_area() {
-        let mut world = ScriptWorld(paragon_script::World::default());
+        let mut world = ScriptWorld(paragon_core::World::default());
         let module = world.0.module();
         let hero = world.0.hero();
-        let a = world
-            .0
-            .add(paragon_script::ObjectType::Area, "a", "a", module, [0.0; 3]);
-        let b = world
-            .0
-            .add(paragon_script::ObjectType::Area, "b", "b", module, [0.0; 3]);
+        let a = world.0.add(paragon_core::ObjectType::Area, "a", "a", module, [0.0; 3]);
+        let b = world.0.add(paragon_core::ObjectType::Area, "b", "b", module, [0.0; 3]);
         let mut at = |tag: &str, area: u32, x: f32| {
             world
                 .0
-                .add(paragon_script::ObjectType::Creature, tag, tag, area, [x, 0.0, 0.0])
+                .add(paragon_core::ObjectType::Creature, tag, tag, area, [x, 0.0, 0.0])
         };
         let near = at("near", a, 35.0);
         let far = at("far", a, 35.5);

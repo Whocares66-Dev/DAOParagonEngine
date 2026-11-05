@@ -11,7 +11,7 @@ use super::performer::runs;
 use super::route::{PathAnswer, mover_of, request_path};
 use super::{ScriptCache, ScriptWorld, with_functions};
 use bevy::prelude::*;
-use paragon_script::movement::search_block;
+use paragon_core::movement::search_block;
 
 /// An approach under way.
 #[derive(Clone, Copy, Default)]
@@ -38,9 +38,9 @@ pub(super) struct Approach {
     /// ends only when the walker is idle) and the calls it has had ([`request_path`]).
     pub(super) search: Option<(Vec2, usize)>,
     /// How long the walker has stood (the approach's counter).
-    pub(super) stall: paragon_script::Stall,
+    pub(super) stall: paragon_core::Stall,
     /// The creature-in-the-way reaction's last answer, for the trace.
-    pub(super) blocked_seen: Option<paragon_script::in_way::Blocked>,
+    pub(super) blocked_seen: Option<paragon_core::in_way::Blocked>,
 }
 
 /// What the creature offers a step of the walk.
@@ -52,14 +52,14 @@ pub(super) struct Cx<'a> {
     pub(super) here: Vec2,
     /// The creature's height (the in-the-way probe is 3-D).
     pub(super) z: f32,
-    pub(super) world: &'a mut paragon_script::World,
+    pub(super) world: &'a mut paragon_core::World,
     pub(super) install: &'a daolib_sys::Index,
     pub(super) grid: Option<&'a crate::movement::walk::Grid>,
     pub(super) walker: &'a mut crate::world::level::Walker,
     /// The creature's blocked state (`[creature+0xA40]`'s +0), the move update's creature-in-the-way reaction's.
-    pub(super) blocked: &'a mut paragon_script::in_way::Blocked,
+    pub(super) blocked: &'a mut paragon_core::in_way::Blocked,
     /// Whether a creature's room is seen from another's (the in-the-way candidates' room mask).
-    pub(super) view: &'a dyn Fn(&paragon_script::World, u32, u32) -> bool,
+    pub(super) view: &'a dyn Fn(&paragon_core::World, u32, u32) -> bool,
 }
 
 /// A path taken in a step.
@@ -159,7 +159,7 @@ impl Approach {
             }
             None => {
                 let (most, least) = clamp_range(most, least);
-                if sight && paragon_script::within_band(here.to_array(), target.to_array(), most, least) {
+                if sight && paragon_core::within_band(here.to_array(), target.to_array(), most, least) {
                     return true;
                 }
                 self.seen = target;
@@ -167,7 +167,7 @@ impl Approach {
                 Band::ranged(regoal(), most, least)
             }
         };
-        let (arrived, float2, gave_up) = paragon_script::ranged_run(band.holds(here), sight, band.float2, spaces);
+        let (arrived, float2, gave_up) = paragon_core::ranged_run(band.holds(here), sight, band.float2, spaces);
         band.float2 = float2;
         self.band = Some(band);
         arrived || gave_up
@@ -192,13 +192,13 @@ impl Approach {
         // the same), so the creature-in-the-way reaction below is the update's own part, not an addition of the approach's.
         // Waiting for a creature in its way (state 4, `*this == 4`): the update answers 0 at its head (0x007A9190), no
         // search, no walk, no standing count; the creature's tick dropped its path (0x006A2A20).
-        if matches!(*cx.blocked, paragon_script::in_way::Blocked::Waiting(_)) {
+        if matches!(*cx.blocked, paragon_core::in_way::Blocked::Waiting(_)) {
             return Walk::Going(None);
         }
         let walked = cx.walker.next >= cx.walker.path.len();
         // A goal chosen again this update (a ranged approach's) is searched whatever it moved by; so is one whose wait for a
         // creature in its way has run out (state 2: the move update's search block is forced like flag 3's, 0x007A9190).
-        let repath = *cx.blocked == paragon_script::in_way::Blocked::Repath;
+        let repath = *cx.blocked == paragon_core::in_way::Blocked::Repath;
         // Flag 3: the goal was chosen this update (SetApproachGoal 0x007A6CA0: the first run's, a ranged approach's and a moved
         // target's); the update's search block runs with it or with state 2 (0x007A9190, 0x007A9240).
         let chosen = std::mem::take(&mut self.regoaled) || goal_moved(self.goal, cx.here, goal, melee);
@@ -262,9 +262,9 @@ impl Approach {
         if cx.walker.strafe.is_some() {
             let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0));
             let data = crate::scripting::install_data::InstallData::new(cx.install, None);
-            let mut f = paragon_script::Functions::new(cx.world);
+            let mut f = paragon_core::Functions::new(cx.world);
             f.data = Some(&data);
-            cx.walker.move_target = paragon_script::strafe::within_approach_range(
+            cx.walker.move_target = paragon_core::strafe::within_approach_range(
                 &f,
                 cx.object,
                 end.to_array(),
@@ -280,9 +280,9 @@ impl Approach {
             let data = crate::scripting::install_data::InstallData::new(cx.install, None);
             let at = [cx.here.x, cx.here.y, cx.z];
             let fight = fighting(cx.world, cx.object);
-            let mut f = paragon_script::Functions::new(cx.world);
+            let mut f = paragon_core::Functions::new(cx.world);
             f.data = Some(&data);
-            let verdict = paragon_script::in_way::step(
+            let verdict = paragon_core::in_way::step(
                 &mut f,
                 cx.object,
                 at,
@@ -293,7 +293,7 @@ impl Approach {
                 &|w, o| fighting(w, o),
                 cx.view,
             );
-            if verdict == paragon_script::in_way::Verdict::Blocked {
+            if verdict == paragon_core::in_way::Verdict::Blocked {
                 self.blocked_seen = Some(*cx.blocked);
             }
         }
@@ -302,7 +302,7 @@ impl Approach {
             cx.here.to_array(),
             cx.ms,
             fighting(cx.world, cx.object),
-            paragon_script::ai_level(cx.world, cx.object),
+            paragon_core::ai_level(cx.world, cx.object),
         ) {
             return Walk::Ended(-4);
         }
@@ -365,9 +365,9 @@ mod tests {
         else {
             return;
         };
-        let mut world = paragon_script::World::default();
+        let mut world = paragon_core::World::default();
         let mut walker = crate::world::level::Walker::default();
-        let mut blocked = paragon_script::in_way::Blocked::Waiting(300);
+        let mut blocked = paragon_core::in_way::Blocked::Waiting(300);
         let mut approach = Approach::new(0.0, None);
         let here = Vec2::new(1.0, 1.0);
         for _ in 0..200 {

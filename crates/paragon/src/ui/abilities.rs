@@ -19,7 +19,7 @@
 //! `SelectNextCharacterMessage`) makes it again. Its abilities drag to the quickbar of the page (`SetQuickslot`), and a
 //! click on one it has uses it (`PerformAbility`); its Close sends `HideFullScreenGUI`.
 //!
-//! The lists are made as the level-up's are (paragon-script's `ability_chains`, the one rule), in spellbook mode, for the
+//! The lists are made as the level-up's are (paragon-core's `ability_chains`, the one rule), in spellbook mode, for the
 //! creature selected, ahead of the movie's read (`gui::levelup_chains`).
 
 use crate::ui::tree::{Screen, Tree};

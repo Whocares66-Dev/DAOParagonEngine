@@ -686,7 +686,7 @@ fn make(
 /// paperdoll's own, another's as the world draws it, else its template's in what it wears).
 fn sitter_look(
     install: &daolib_sys::Index,
-    world: &paragon_script::World,
+    world: &paragon_core::World,
     member: u32,
     paper: Option<&Paperdoll>,
 ) -> (String, Option<daolib_sys::Look>) {

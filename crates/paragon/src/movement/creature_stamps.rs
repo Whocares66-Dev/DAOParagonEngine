@@ -27,11 +27,11 @@ use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::Walker;
 use bevy::prelude::*;
-use paragon_script::Data;
+use paragon_core::Data;
 use std::collections::{HashMap, HashSet};
 
 /// The `ghost` state a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
-pub fn is_ghost(o: &paragon_script::Object) -> bool {
+pub fn is_ghost(o: &paragon_core::Object) -> bool {
     o.state.get("ghost").is_some_and(|&g| g != 0)
 }
 
@@ -77,12 +77,12 @@ pub fn sync(
     for (object, walker) in &creatures {
         let id = object.0;
         let Some(o) = world.0.get(id) else { continue };
-        if o.kind != paragon_script::ObjectType::Creature {
+        if o.kind != paragon_core::ObjectType::Creature {
             continue;
         }
         seen.insert(id);
         let row = *rows.entry(o.appearance).or_insert_with(|| Row {
-            personal_space: paragon_script::per_space_of(Some(&data), o.appearance),
+            personal_space: paragon_core::per_space_of(Some(&data), o.appearance),
             decay: data.decay_behaviour(o.appearance).unwrap_or(0),
         });
         let position = Vec2::new(o.position[0], o.position[1]);

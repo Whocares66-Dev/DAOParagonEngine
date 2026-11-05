@@ -4,7 +4,7 @@
 //! (PARAGON_GAME names another).
 
 use daolib_sys::{Index, ldf_functions};
-use paragon_script::arity_of;
+use paragon_core::arity_of;
 use std::collections::HashMap;
 use std::path::PathBuf;
 

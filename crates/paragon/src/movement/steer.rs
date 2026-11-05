@@ -247,12 +247,12 @@ pub(crate) fn drive_leader(
                     .get(object.0)
                     .is_some_and(|o| o.current.is_none() && o.commands.is_empty());
                 if idle {
-                    let command = paragon_script::CommandData {
-                        kind: paragon_script::TURN,
-                        floats: vec![paragon_script::mirror_facing(camera)],
-                        ..paragon_script::CommandData::default()
+                    let command = paragon_core::CommandData {
+                        kind: paragon_core::TURN,
+                        floats: vec![paragon_core::mirror_facing(camera)],
+                        ..paragon_core::CommandData::default()
                     };
-                    paragon_script::queue_command_back(&mut world.0, object.0, command, -1);
+                    paragon_core::queue_command_back(&mut world.0, object.0, command, -1);
                 }
             }
             None => walker.turning = Some(camera.to_radians()),
@@ -266,10 +266,10 @@ pub(crate) fn drive_leader(
             world.0.clear_all_commands(object.0);
             // #34: the steering plans the follow at once (0x0062EB90), and a heading turned past
             // 90 degrees from the creature's facing swaps the formation's sides (0x0062EB50).
-            paragon_script::replan(&mut world.0);
+            paragon_core::replan(&mut world.0);
             let facing = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
             if way != Vec2::ZERO && facing.dot(way) < 0.0 {
-                paragon_script::flip_sides(&mut world.0);
+                paragon_core::flip_sides(&mut world.0);
             }
         }
     }
@@ -289,10 +289,10 @@ pub(crate) fn drive_leader(
     // member there is pushed aside (a move to a safe spot beside the line), as for a move's walk (`in_way::judge`).
     if let (Some(object), Some(install)) = (object, install.as_deref()) {
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        let in_combat = |w: &paragon_script::World, o: u32| crate::scripting::attack::fighting(w, o);
-        let mut f = paragon_script::Functions::new(&mut world.0);
+        let in_combat = |w: &paragon_core::World, o: u32| crate::scripting::attack::fighting(w, o);
+        let mut f = paragon_core::Functions::new(&mut world.0);
         f.data = Some(&data);
-        paragon_script::in_way::drive(
+        paragon_core::in_way::drive(
             &mut f,
             object.0,
             at.translation.to_array(),
@@ -303,9 +303,9 @@ pub(crate) fn drive_leader(
         // `Drive` (0x007A8EF9) then asks whether the creature takes its attack target as its move target: the point a tenth
         // of a metre ahead along its facing, the facing checked (`IsWithinCombatApproachRange` 0x006A8380); else it clears
         // it. Only a creature with the strafe clips takes one.
-        let ahead = at.translation + direction.extend(0.0) * paragon_script::strafe::DRIVE_AHEAD;
+        let ahead = at.translation + direction.extend(0.0) * paragon_core::strafe::DRIVE_AHEAD;
         walker.move_target = walker.strafe.and_then(|_| {
-            paragon_script::strafe::within_approach_range(
+            paragon_core::strafe::within_approach_range(
                 &f,
                 object.0,
                 ahead.to_array(),

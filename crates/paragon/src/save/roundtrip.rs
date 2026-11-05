@@ -12,7 +12,7 @@
 use crate::save::capture::capture;
 use crate::save::savegame;
 use daolib_sys::save::{Save, SavedArea};
-use paragon_script::{Functions, ObjectType, World};
+use paragon_core::{Functions, ObjectType, World};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -180,7 +180,7 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>)> {
     savegame::adopt_party(&mut world, area);
     let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
     let (selected, leader) = (known(save.party.selected), known(save.party.leader));
-    paragon_script::restore_selected(&mut world, selected, leader);
+    paragon_core::restore_selected(&mut world, selected, leader);
     let mut again = capture(
         &world,
         Some(&save),

@@ -370,11 +370,11 @@ fn meta_of(world: &World) -> Meta {
         character,
         name: String::new(),
         seconds_played: w.play_time() as i32,
-        level: paragon_script::property(w, h, 15, 1) as i32,
-        class: paragon_script::property(w, h, 27, 1) as i32,
+        level: paragon_core::property(w, h, 15, 1) as i32,
+        class: paragon_core::property(w, h, 27, 1) as i32,
         gender: w.get(h).and_then(|o| o.state.get("gender").copied()).unwrap_or(0),
         race: w.get(h).and_then(|o| o.state.get("race").copied()).unwrap_or(0),
-        background: paragon_script::property(w, h, 37, 1) as i32,
+        background: paragon_core::property(w, h, 37, 1) as i32,
     }
 }
 

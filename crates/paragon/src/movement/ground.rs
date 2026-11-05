@@ -140,7 +140,7 @@ pub fn current() -> Option<Ground> {
 }
 
 /// A controller's posed capsule for stateless PhysX queries (0x006B1600, DAOLib dev/COLLISION.md section 5).
-pub fn controller_geometry(placed: paragon_script::Placed) -> daolib_sys::Geometry {
+pub fn controller_geometry(placed: paragon_core::Placed) -> daolib_sys::Geometry {
     let c = placed.controller;
     let [x, y, z] = placed.feet;
     let mid = z + c.above;
@@ -283,8 +283,8 @@ impl Ground {
         &self,
         feet: [f32; 3],
         to: [f32; 2],
-        capsule: paragon_script::Controller,
-        others: &[([f32; 3], paragon_script::Controller)],
+        capsule: paragon_core::Controller,
+        others: &[([f32; 3], paragon_core::Controller)],
         slide: &mut controller::Slide,
         dt: f32,
     ) -> controller::Stepped {
@@ -367,7 +367,7 @@ impl Ground {
     /// The overlap query of SetPosition's snap (0x006B1600, `OverlapCapsule` 0x0082EC20, mask 0x02011134, DAOLib #233): a
     /// creature's vertical capsule against the level's shapes and the placeables' that are on. Boxes, spheres and capsules
     /// are solid in core's test, so a creature wholly inside a crate overlaps it. The creatures' controllers (the mask's
-    /// 0x10) are not in the scene: paragon-script's `placement.rs` tests those.
+    /// 0x10) are not in the scene: paragon-core's `placement.rs` tests those.
     pub fn overlaps_capsule(&self, feet: [f32; 3], radius: f32, height: f32, above: f32) -> bool {
         self.0
             .collision
@@ -377,16 +377,16 @@ impl Ground {
 
     /// The trigger boxes of the placeables `wanted` names that a creature's controller `capsule` at `feet` overlaps, as
     /// (script object, shape number) pairs: the engine's trigger twins of a placeable's `.phy` boxes with the box's own
-    /// groups mask having `PLACEABLE_MASK`, grown by `TRIGGER_MARGIN` (`CCPlaceable::AddToScene` 0x0074F7A0; paragon_script's
+    /// groups mask having `PLACEABLE_MASK`, grown by `TRIGGER_MARGIN` (`CCPlaceable::AddToScene` 0x0074F7A0; paragon_core's
     /// `PlaceableCollisions`). INFERRED: the controller is the vertical capsule `overlaps_capsule` takes, not PhysX's own
     /// character controller shape.
     pub fn trigger_overlaps(
         &self,
-        capsule: paragon_script::Controller,
+        capsule: paragon_core::Controller,
         feet: [f32; 3],
         wanted: &dyn Fn(u32) -> bool,
     ) -> std::collections::HashSet<(u32, u32)> {
-        use paragon_script::traps::{PLACEABLE_MASK, TRIGGER_MARGIN};
+        use paragon_core::traps::{PLACEABLE_MASK, TRIGGER_MARGIN};
         let mut found = std::collections::HashSet::new();
         let (Ok(c), Ok(owners)) = (self.0.collision.read(), self.0.owners.lock()) else {
             return found;
@@ -491,7 +491,7 @@ impl Ground {
     /// 0x00648B70 does: a placeable shape (bit 0x4, with its owner's id) is an object, any other a wall. A wall's surface is
     /// the level actor record's sound (0x0081C4F0), none for a shape whose mask has 0x1000 (0x007E67F0 plays nothing there).
     /// A placeable's shape takes its owner object's +0x2F0 (0x005429C0), the model's sound material, which the scene's hit now carries (`Hit::sound`); that the first top node is the model's is `inferred`.
-    pub fn arrow_ray(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<([f32; 3], paragon_script::Struck)> {
+    pub fn arrow_ray(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<([f32; 3], paragon_core::Struck)> {
         let hit = self.first_cast(from, to, mask)?;
         let owner = hit.prop.filter(|_| hit.bits0 & 0x4 != 0).and_then(|p| {
             self.0
@@ -503,7 +503,7 @@ impl Ground {
         let surface = (hit.bits0 & 0x1000 == 0).then_some(hit.sound);
         Some((
             hit.point,
-            owner.map_or(paragon_script::Struck::Wall { surface }, paragon_script::Struck::Object),
+            owner.map_or(paragon_core::Struck::Wall { surface }, paragon_core::Struck::Object),
         ))
     }
 
@@ -604,7 +604,7 @@ impl Ground {
     }
 
     /// The room a creature stands in (see the module), cast once while it stays where it is; none for no room.
-    pub fn room_of(&self, world: &paragon_script::World, id: u32) -> Option<i32> {
+    pub fn room_of(&self, world: &paragon_core::World, id: u32) -> Option<i32> {
         let at = world.get(id)?.position;
         let mut kept = self.0.rooms.lock().ok()?;
         if let Some((was, room)) = kept.get(&id)
@@ -644,7 +644,7 @@ impl Ground {
     /// over both masks; the pass that fills the masks from the layout's visibility lists (0x005C87F0) is called by the
     /// interior load (0x005C8F90) alone. The hostile's room walk (0x00687EC0) also passes between chunks: a chunk has
     /// no connectivity list, and the origin's slot 0x54 is `mov al, 1` for a chunk (0x00722AE0).
-    pub fn views(&self, world: &paragon_script::World, a: u32, b: u32) -> bool {
+    pub fn views(&self, world: &paragon_core::World, a: u32, b: u32) -> bool {
         if self.0.sees.is_empty() {
             return true;
         }
@@ -661,7 +661,7 @@ impl Ground {
     /// rooms all block sight), or the candidate is skipped (unless the party's tracking has it). True where the level has
     /// no room list, in a chunked area (a chunk's slot 0x54 is `mov al, 1`, 0x00722AE0) and in one room. A creature in
     /// no room is [`Ground::views`]' to refuse.
-    pub fn walks(&self, world: &paragon_script::World, a: u32, b: u32, blocked: &dyn Fn(i32, i32) -> bool) -> bool {
+    pub fn walks(&self, world: &paragon_core::World, a: u32, b: u32, blocked: &dyn Fn(i32, i32) -> bool) -> bool {
         if self.0.sees.is_empty() || self.0.chunked {
             return true;
         }
@@ -758,12 +758,12 @@ impl Ground {
     }
 
     /// Whether one creature sees another (0x0067C530): the ray between their eyes, each
-    /// [`paragon_script::EYE_HEIGHT`] above its place, is clear.
-    pub fn sees(&self, world: &paragon_script::World, a: u32, b: u32) -> bool {
+    /// [`paragon_core::EYE_HEIGHT`] above its place, is clear.
+    pub fn sees(&self, world: &paragon_core::World, a: u32, b: u32) -> bool {
         let (Some(a), Some(b)) = (world.get(a), world.get(b)) else {
             return true;
         };
-        let eye = |p: [f32; 3]| [p[0], p[1], p[2] + paragon_script::EYE_HEIGHT];
+        let eye = |p: [f32; 3]| [p[0], p[1], p[2] + paragon_core::EYE_HEIGHT];
         self.clear(eye(a.position), eye(b.position))
     }
 }
@@ -828,7 +828,7 @@ pub(crate) fn placeable_shapes(
     }
     for id in world.0.ids() {
         let Some(o) = world.0.get(id) else { continue };
-        if o.kind != paragon_script::ObjectType::Placeable || o.appearance <= 0 || Some(o.area) != hero_area {
+        if o.kind != paragon_core::ObjectType::Placeable || o.appearance <= 0 || Some(o.area) != hero_area {
             continue;
         }
         // A bag whose corpse has decayed has a model now: its shapes are asked for again, once (a corpse model
@@ -840,7 +840,7 @@ pub(crate) fn placeable_shapes(
         {
             added.remove(&id);
         }
-        let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+        let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
         let is_door = *doors
             .entry(o.appearance)
             .or_insert_with(|| is_door(&install.0, o.appearance));
@@ -1037,7 +1037,7 @@ fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_script::{ObjectType, World};
+    use paragon_core::{ObjectType, World};
 
     fn scene(sees: &[(i32, &[i32])]) -> Ground {
         scene_of(true, sees)
@@ -1259,7 +1259,7 @@ mod tests {
 
     /// From `at` to `to` as a walker gets there: by the ray at `to` (`None`), or by its controller (`Some`), stepped 0.1 m
     /// a frame from where its feet are, as walk.rs steps it, at most as many frames as the way needs and five more.
-    fn walk_to(ground: &Ground, at: [f32; 3], to: [f32; 2], capsule: Option<paragon_script::Controller>) -> [f32; 3] {
+    fn walk_to(ground: &Ground, at: [f32; 3], to: [f32; 2], capsule: Option<paragon_core::Controller>) -> [f32; 3] {
         let Some(capsule) = capsule else {
             return [to[0], to[1], ground.walk_height(at, to)];
         };
@@ -1304,7 +1304,7 @@ mod tests {
         let path = grid
             .find_path(Vec2::from_array(start), Vec2::from_array(end), Some(&ground))
             .expect("a path up the ramp");
-        let capsule = Some(paragon_script::Controller::new(1.7, 0.5));
+        let capsule = Some(paragon_core::Controller::new(1.7, 0.5));
         let mut at = [start[0], start[1], ground.height([start[0], start[1], 9.1])];
         for point in &path[1..] {
             at = walk_to(&ground, at, [point.x, point.y], capsule);
@@ -1350,7 +1350,7 @@ mod tests {
             [11.236, 11.236, 5.257],
         ];
         // An elf in the active party: apr_base Height 1.6, PerSpace 0.35.
-        let capsule = Some(paragon_script::Controller::new(1.6, 0.35));
+        let capsule = Some(paragon_core::Controller::new(1.6, 0.35));
         let mut at = track[0];
         let mut sum = 0.0;
         for game in &track[1..] {
@@ -1375,7 +1375,7 @@ mod tests {
         let Some(ground) = crate::test_support::shared_ground("lak303d") else {
             return;
         };
-        let capsule = paragon_script::Controller::new(1.6, 0.35);
+        let capsule = paragon_core::Controller::new(1.6, 0.35);
         let start = [4.017, 3.053, 0.528];
         for (dx, dy) in [(30.0, 0.0), (-30.0, 0.0), (0.0, 30.0), (0.0, -30.0)] {
             let end = walk_to(&ground, start, [start[0] + dx, start[1] + dy], Some(capsule));
@@ -1453,7 +1453,7 @@ mod tests {
             })
             .and_then(|(a, b)| a.zip(b))
             .unwrap_or((1.7f32, 0.35f32));
-        for (name, capsule) in [("ray", None), ("capsule", Some(paragon_script::Controller::new(h, r)))] {
+        for (name, capsule) in [("ray", None), ("capsule", Some(paragon_core::Controller::new(h, r)))] {
             let mut at = [samples[0][1], samples[0][2], samples[0][3]];
             let (mut worst, mut sum, mut n) = (0.0f32, 0.0f32, 0u32);
             let mut worst_at = at;
@@ -1537,7 +1537,7 @@ mod tests {
             .first()
             .cloned()
             .expect("the plate is kinematic");
-        let capsule = paragon_script::Controller::new(1.8, 0.35);
+        let capsule = paragon_core::Controller::new(1.8, 0.35);
         let step = |ground: &Ground| {
             let mut slide = controller::Slide(0.0);
             let at = std::time::Instant::now();

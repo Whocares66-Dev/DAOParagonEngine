@@ -23,7 +23,7 @@ use crate::audio::mixer::{Listener, Mixer, VoiceId, VoiceSpec};
 use crate::audio::soundbank::{EventRef, Part, Repeat, parts};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 use std::collections::HashSet;
 
 /// The seconds of combat after a conversation, a cutscene or the interface before its track.

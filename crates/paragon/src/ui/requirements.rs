@@ -13,7 +13,7 @@ use crate::ui::tree::{ItemView, Member, Tree};
 use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::Index;
-use paragon_script::Data;
+use paragon_core::Data;
 
 /// `properties` (0x62), for a property's name.
 const PROPERTIES: i32 = 98;
@@ -28,18 +28,18 @@ fn hashed(install: &Index, table: i32, row: i32, column: u32) -> Option<f64> {
 
 /// `IgnoreItemRequirements` (0x00713F00): the item carries the property (0x00755E50).
 pub fn ignores(item: &ItemView) -> bool {
-    item.properties.contains(&paragon_script::IGNORE_REQUIREMENTS)
+    item.properties.contains(&paragon_core::IGNORE_REQUIREMENTS)
 }
 
-/// [`paragon_script::item_requirement`] of an item for a member, or for no one.
+/// [`paragon_core::item_requirement`] of an item for a member, or for no one.
 fn requirement(data: &dyn Data, item: &ItemView, index: usize, creature: Option<&Member>) -> (i32, f32) {
     match creature {
         Some(m) => {
             let has = |a: i32| m.abilities.contains(&a);
             let total = |p: i32| total(m, p);
-            paragon_script::item_requirement(data, item.base_item, item.material, index, Some((&has, &total)))
+            paragon_core::item_requirement(data, item.base_item, item.material, index, Some((&has, &total)))
         }
-        None => paragon_script::item_requirement(data, item.base_item, item.material, index, None),
+        None => paragon_core::item_requirement(data, item.base_item, item.material, index, None),
     }
 }
 
@@ -48,7 +48,7 @@ fn total(member: &Member, property: i32) -> f32 {
 }
 
 /// `CreatureCanUseItem` (0x00715180 → `CCCreature::ForScript_CanUseItem` 0x006AE8B0), from what the screens hold: the script crate's
-/// steps ([`paragon_script::Functions`]' `creature_can_use_item`), a restriction's script answered ahead by [`conditions`] (the
+/// steps ([`paragon_core::Functions`]' `creature_can_use_item`), a restriction's script answered ahead by [`conditions`] (the
 /// exe asks at each call; one not yet asked fails). False for no such item or creature.
 pub fn can_use(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: i64) -> bool {
     let (Some(item), Some(member)) = (
@@ -57,21 +57,21 @@ pub fn can_use(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature:
     ) else {
         return false;
     };
-    if item.damaged || (paragon_script::has_item_ability(item.ability) && member.quickbar_locked_out) {
+    if item.damaged || (paragon_core::has_item_ability(item.ability) && member.quickbar_locked_out) {
         return false;
     }
     let data = InstallData::new(install, Some(talks));
     let in_pool = tree.pool.iter().any(|(id, _)| *id == member.id);
     if !ignores(item) {
-        for index in 0..paragon_script::requirement_count(&data, item.base_item) {
+        for index in 0..paragon_core::requirement_count(&data, item.base_item) {
             let (property, value) = requirement(&data, item, index, Some(member));
-            if !paragon_script::meets_requirement(total(member, property), value, in_pool) {
+            if !paragon_core::meets_requirement(total(member, property), value, in_pool) {
                 return false;
             }
         }
     }
     item.properties.iter().all(|&property| {
-        hashed(install, ITEM_PROPERTIES, property, 0x4FE5_E973).unwrap_or(0.0) as i32 != paragon_script::RESTRICTION
+        hashed(install, ITEM_PROPERTIES, property, 0x4FE5_E973).unwrap_or(0.0) as i32 != paragon_core::RESTRICTION
             || tree
                 .item_conditions
                 .get(&(member.id, item.id, property))
@@ -102,12 +102,12 @@ pub fn answer(tree: &Tree, install: &Index, talks: &Talks, item: u32, creature: 
     if !ignores(item) {
         let data = InstallData::new(install, Some(talks));
         let requires = talks.string(REQUIRES).unwrap_or_default();
-        for index in 0..paragon_script::requirement_count(&data, item.base_item) {
+        for index in 0..paragon_core::requirement_count(&data, item.base_item) {
             let (property, value) = requirement(&data, item, index, member);
             if property == 0 {
                 continue;
             }
-            let ok = member.is_none_or(|m| paragon_script::meets_requirement(total(m, property), value, in_pool));
+            let ok = member.is_none_or(|m| paragon_core::meets_requirement(total(m, property), value, in_pool));
             let label = install
                 .worksheet_cell_hashed(PROPERTIES, property, 0x1F87_2A59)
                 .ok()
@@ -185,7 +185,7 @@ pub(crate) fn conditions(
     };
     for (creature, item, property) in wanted {
         let ok = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-            paragon_script::item_restriction_answer(f, creature, item, property) == 1
+            paragon_core::item_restriction_answer(f, creature, item, property) == 1
         });
         tree.0
             .lock()

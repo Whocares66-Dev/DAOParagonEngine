@@ -58,12 +58,12 @@ pub(super) fn ambient_continue(
         if state & AMBIENT_ENABLED == 0 || state & AMBIENT_RUNNING != 0 || !near {
             continue;
         }
-        let mut event = paragon_script::EventData::new(AMBIENT_CONTINUE);
+        let mut event = paragon_core::EventData::new(AMBIENT_CONTINUE);
         event.target = object.0;
         event.creator = object.0;
         event.objects = vec![hero];
         let at = world.0.now;
-        world.0.queue(paragon_script::Queued {
+        world.0.queue(paragon_core::Queued {
             at,
             event,
             script: None,

@@ -110,7 +110,7 @@ pub fn drive_gore(
         let Some(o) = world
             .0
             .get(object.0)
-            .filter(|o| o.kind == paragon_script::ObjectType::Creature)
+            .filter(|o| o.kind == paragon_core::ObjectType::Creature)
         else {
             continue;
         };

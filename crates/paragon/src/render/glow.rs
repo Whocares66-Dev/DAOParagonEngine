@@ -41,7 +41,7 @@ use crate::input::controls::UnderCursor;
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 
 /// `CCPlaceable` slot 0x1B8's colours: level 1 (0x00C0CBCC) and 2 (0x00C0CBD8).
 const PLACEABLE: Vec3 = Vec3::new(70.0 / 255.0, 70.0 / 255.0, 170.0 / 255.0);
@@ -99,10 +99,10 @@ fn hover(
     let now = match *under {
         UnderCursor::Object(id) if w.interface.game_mode.is_explore_or_combat() && !over.over && drawn(id) => {
             w.get(id).and_then(|o| match o.kind {
-                paragon_script::ObjectType::Creature => {
-                    (!w.creature_dead(id) || paragon_script::lootable_body_bag(w, id).is_some()).then_some(id)
+                paragon_core::ObjectType::Creature => {
+                    (!w.creature_dead(id) || paragon_core::lootable_body_bag(w, id).is_some()).then_some(id)
                 }
-                paragon_script::ObjectType::Placeable => interactive(o).then_some(id),
+                paragon_core::ObjectType::Placeable => interactive(o).then_some(id),
                 _ => None,
             })
         }
@@ -113,20 +113,20 @@ fn hover(
     }
 }
 
-pub(crate) fn interactive(o: &paragon_script::Object) -> bool {
+pub(crate) fn interactive(o: &paragon_core::Object) -> bool {
     o.active && o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
 /// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, read as above): interactive, and a corpse with a lootable
 /// body bag, else hostile, or the mode not combat, or its combat word set. The floaty layer's name plates ask it too
 /// (floaty.rs, 0x006A52C0).
-pub(crate) fn creature_can_glow(w: &paragon_script::World, id: u32) -> bool {
+pub(crate) fn creature_can_glow(w: &paragon_core::World, id: u32) -> bool {
     let Some(o) = w.get(id) else { return false };
     interactive(o)
         && if w.creature_dead(id) {
-            paragon_script::lootable_body_bag(w, id).is_some()
+            paragon_core::lootable_body_bag(w, id).is_some()
         } else {
-            paragon_script::hostile_to(w, paragon_script::controlled(w), id)
+            paragon_core::hostile_to(w, paragon_core::controlled(w), id)
                 // Combat is 0x005D5E70's 1.
                 || w.interface.game_mode != GameMode::Combat
                 || o.state.get("combat_state").copied().unwrap_or(0) != 0
@@ -135,7 +135,7 @@ pub(crate) fn creature_can_glow(w: &paragon_script::World, id: u32) -> bool {
 
 /// `UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives: black for none.
 fn colour_of(
-    w: &paragon_script::World,
+    w: &paragon_core::World,
     ground: Option<&crate::movement::ground::Ground>,
     rooms: &crate::world::rooms::RoomVisibility,
     glow: &ObjectGlow,
@@ -143,14 +143,14 @@ fn colour_of(
     id: u32,
 ) -> Vec3 {
     let Some(o) = w.get(id) else { return Vec3::ZERO };
-    let controlled = paragon_script::controlled(w);
+    let controlled = paragon_core::controlled(w);
     // The mouse-over byte +0x42F: the hovered object, and a hovered corpse's lootable body bag.
     let hovered = glow
         .hover
-        .is_some_and(|h| h == id || (w.creature_dead(h) && paragon_script::lootable_body_bag(w, h) == Some(id)));
+        .is_some_and(|h| h == id || (w.creature_dead(h) && paragon_core::lootable_body_bag(w, h) == Some(id)));
     let lit = glow.key || hovered || inside.contains(&id);
     match o.kind {
-        paragon_script::ObjectType::Placeable => {
+        paragon_core::ObjectType::Placeable => {
             if !interactive(o) || !crate::input::controls::placeable_in_view(w, ground, rooms, id) {
                 Vec3::ZERO
             } else if o.state.get("trap_detected").copied().unwrap_or(0) != 0 {
@@ -161,8 +161,8 @@ fn colour_of(
                 Vec3::ZERO
             }
         }
-        paragon_script::ObjectType::Creature => {
-            let hostile = paragon_script::hostile_to(w, controlled, id);
+        paragon_core::ObjectType::Creature => {
+            let hostile = paragon_core::hostile_to(w, controlled, id);
             match (creature_can_glow(w, id) && lit, hostile) {
                 (false, _) => Vec3::ZERO,
                 (true, true) => HOSTILE,

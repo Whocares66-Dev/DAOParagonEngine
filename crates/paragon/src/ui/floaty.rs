@@ -41,8 +41,8 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::{Install, LevelRoot};
 use bevy::prelude::*;
+use paragon_core::{FloatyRequest, GameMode, ObjectType};
 use paragon_gui::player::ExternalValue;
-use paragon_script::{FloatyRequest, GameMode, ObjectType};
 use std::collections::{BTreeMap, HashMap};
 
 /// A floaty's kind (+0x28): `IsKind`'s number (0x007645D0 1, 0x007645F0 2, 0x00764620 3, 0x00764640 4, 0x00764660 5,
@@ -750,7 +750,7 @@ impl View {
 
 /// The world as the floaties read it this frame.
 struct Frame<'a> {
-    w: &'a paragon_script::World,
+    w: &'a paragon_core::World,
     view: &'a View,
     mode: GameMode,
     tactical: bool,
@@ -770,7 +770,7 @@ impl Frame<'_> {
     /// clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre 3.03 (that +0x64 is that row's is inferred
     /// from these, #169: what writes it is not read). Without a row, the same function's
     /// node `head`, else 1.75 (0x00B0F44C). A placeable's (+0x6C8, 0x00750F80) is inferred.
-    fn height(&self, o: &paragon_script::Object) -> f32 {
+    fn height(&self, o: &paragon_core::Object) -> f32 {
         if o.kind != ObjectType::Creature {
             return PLACEABLE_HEIGHT;
         }
@@ -791,7 +791,7 @@ impl Frame<'_> {
     }
 
     /// The object in the world: active, in the controlled creature's area (+0x1AC, inferred).
-    fn in_world(&self, o: &paragon_script::Object) -> bool {
+    fn in_world(&self, o: &paragon_core::Object) -> bool {
         o.is_active() && Some(o.area) == self.area
     }
 
@@ -803,7 +803,7 @@ impl Frame<'_> {
 
     /// The object hostile (+0x4E8): to the controlled creature (inferred, as glow.rs).
     fn hostile(&self, id: u32) -> bool {
-        !self.members.contains(&id) && paragon_script::hostile_to(self.w, self.controlled, id)
+        !self.members.contains(&id) && paragon_core::hostile_to(self.w, self.controlled, id)
     }
 
     fn eye(&self) -> Vec3 {
@@ -848,8 +848,8 @@ impl Scene for Frame<'_> {
         Stats {
             flags: stats_flags(hostile, in_party, in_combat, self.w.creature_dead(owner)),
             name,
-            current: paragon_script::property(self.w, owner, 7, 3) as i32,
-            total: paragon_script::property(self.w, owner, 7, 1) as i32,
+            current: paragon_core::property(self.w, owner, 7, 3) as i32,
+            total: paragon_core::property(self.w, owner, 7, 1) as i32,
             rank: o.state.get("rank").copied().unwrap_or(0),
         }
     }
@@ -957,8 +957,8 @@ fn update(
     };
     let names = &mut *names;
     let w = &world.0;
-    let controlled = paragon_script::controlled(w);
-    let members = paragon_script::party_members(w);
+    let controlled = paragon_core::controlled(w);
+    let members = paragon_core::party_members(w);
     let area = w.get(controlled).or_else(|| w.get(w.hero())).map(|o| o.area);
     let mut frame = Frame {
         w,
@@ -1071,7 +1071,7 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
         }
     }
     let explore = w.interface.game_mode.is_explore_or_combat();
-    let selection = paragon_script::selection(w);
+    let selection = paragon_core::selection(w);
     let target = selection
         .first()
         .and_then(|&s| w.get(s).and_then(|o| o.creature.attack_target))

@@ -1,12 +1,12 @@
 //! A creature's death played, as ExecuteEffect's sub-action 51 (0x007AAC10) plays its death effect. The death
-//! effect (paragon-script's effects.rs) puts it in `World::dying`; here what it was doing is dropped and the effect's animation
-//! (+0x34, `paragon_script::death_shown`: anim_base's Die 250 for an ordinary death, a deathblow's React) is played, then the
+//! effect (paragon-core's effects.rs) puts it in `World::dying`; here what it was doing is dropped and the effect's animation
+//! (+0x34, `paragon_core::death_shown`: anim_base's Die 250 for an ordinary death, a deathblow's React) is played, then the
 //! loop it goes on to (the row's TransitionTo: Die's is Dead, 3) held; the death is finished (EVENT_TYPE_DEATH on its script)
 //! when the animation's step ends, by `play_death`. An unsync death plays `(anim, 1.0, 2.5, 0)`, its timer the clip's
 //! length (0x007AB1D4-0x007AB24C); a sync death (a deathblow's) goes through 0x007A7290 to 0x007A4D50, which plays the React
 //! at blend 3.0 (its record's +0x24 is 1.0) and sets the timer to the React's AnimationStepLength (read 2026-10-23). The
 //! exe's sub-action then plays Dead (3) held each tick (DAOLib dev/COMBAT.md); that the creature enters it by its clip's
-//! TransitionTo once the clip ends is inferred. With no clip, the death is left to paragon-script's DEATH_DELAY. A creature
+//! TransitionTo once the clip ends is inferred. With no clip, the death is left to paragon-core's DEATH_DELAY. A creature
 //! raised again (its health above 0 again: IsDead is derived from health) stands.
 //!
 //! A decaying corpse's fade (`fade_corpses`) is here too.
@@ -184,7 +184,7 @@ pub(super) fn die(
                 super::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker);
                 // The death effect's animation and whether it is a sync death; a creature dead with none (its health
                 // set to 0 alone) plays Die.
-                let (row, sync) = paragon_script::death_shown(&world.0, object.0).unwrap_or((DIE, false));
+                let (row, sync) = paragon_core::death_shown(&world.0, object.0).unwrap_or((DIE, false));
                 let pause = performer.pause;
                 let mut clip_of = |row: i32| match figure {
                     Some((graph, rest, tree)) => load_row(
@@ -250,7 +250,7 @@ pub(super) fn die(
                     if !ended_in_loop && let Some((dead, _)) = clip_of(DEAD) {
                         transitions.and_then(Next::looping(dead, Some(DEAD)));
                     }
-                    paragon_script::play_death(&mut world.0, object.0, seconds);
+                    paragon_core::play_death(&mut world.0, object.0, seconds);
                     info!(
                         "{now:.2} s: object {} dies: animation {shown}{} ({seconds:.2} s)",
                         object.0,

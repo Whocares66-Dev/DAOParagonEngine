@@ -173,7 +173,7 @@ fn clones(
         let t = tree.0.lock().unwrap();
         let picker = t.picker.as_ref().unwrap();
         let mut ids = vec![world.0.hero()];
-        let offered = paragon_script::screens::picker_offered(&world.0, &picker.order);
+        let offered = paragon_core::screens::picker_offered(&world.0, &picker.order);
         for o in picker.chosen.iter().copied().chain(offered) {
             if !ids.contains(&o) {
                 ids.push(o);
@@ -490,7 +490,7 @@ fn animate(
             continue;
         }
         let (graph, nodes) = AnimationGraph::from_clips(handles);
-        let state = paragon_script::screens::picker_state(&world.0, &chosen, &locked, *id);
+        let state = paragon_core::screens::picker_state(&world.0, &chosen, &locked, *id);
         let mut pose = Pose {
             id: *id,
             state,
@@ -554,7 +554,7 @@ fn poses(
     let dt = time.delta_secs();
     let now = time.elapsed_secs_f64();
     for (mut pose, mut player) in &mut figures {
-        let state = paragon_script::screens::picker_state(&world.0, &chosen, &locked, pose.id);
+        let state = paragon_core::screens::picker_state(&world.0, &chosen, &locked, pose.id);
         let before = pose.state;
         pose.state = state;
         let picked = |s: i32| matches!(s, 1 | 7);
@@ -579,7 +579,7 @@ fn poses(
             && now - *last_sound > SOUND_GAP
         {
             *last_sound = now;
-            world.0.interface.sounds.push(paragon_script::SoundRequest::SoundSet {
+            world.0.interface.sounds.push(paragon_core::SoundRequest::SoundSet {
                 creature: pose.id,
                 entry,
                 probability: 1.0,

@@ -21,7 +21,7 @@ pub struct Member {
     pub attributes: HashMap<i32, (f32, f32)>,
     /// Property to (base, modifier): what `Attributes.N.Base` and `.Modifier` read.
     pub bases: HashMap<i32, (f32, f32)>,
-    /// Whether the quickbar's lock keeps it from items with an ability ([`paragon_script::quickbar_locked_out`]).
+    /// Whether the quickbar's lock keeps it from items with an ability ([`paragon_core::quickbar_locked_out`]).
     pub quickbar_locked_out: bool,
     pub class_has_mana: bool,
     /// `Stats.ClassName`: the class's name in the talk table.
@@ -47,7 +47,7 @@ pub struct Member {
     pub equipment: HashMap<i32, ItemView>,
     pub weapon_set: i32,
     /// The abilities it has (`HasAbility`), in the script world's order (its per-type lists: `Abilities::of_type`).
-    pub abilities: paragon_script::Abilities,
+    pub abilities: paragon_core::Abilities,
     /// Its quick bar's lock (LockQuickslotBar).
     pub quickbar_locked: bool,
     /// What the party bar says of the command under way and of the one waiting: its text and its icon (`CurrentAction`,
@@ -55,7 +55,7 @@ pub struct Member {
     pub action: (String, String),
     pub pending: (String, String),
     /// Its tactics (`Tactics`, the tactics screen's), as the script world keeps them; none outside the party's pool.
-    pub tactics: Option<paragon_script::TacticsData>,
+    pub tactics: Option<paragon_core::TacticsData>,
     /// Its effect bar's icons (`EffectList`), one per ability that has a lasting effect on it.
     pub effects: Vec<EffectIcon>,
 }
@@ -75,7 +75,7 @@ pub struct EffectIcon {
 /// (visual), 6 or 10; and `EffectsHolder::CollectEffects` (0x00A64D80) adds a duration type of 5 (innate) or 6 (death) and
 /// an invalid effect. An icon's hostility is the effects table's `BConsiderHostile` at the effect's type
 /// (`CGameEffect::ConsidersHostile` 0x00A653B0, table 0x88).
-pub fn effect_icons(effects: &[paragon_script::EffectData], hostile_type: impl Fn(i32) -> bool) -> Vec<EffectIcon> {
+pub fn effect_icons(effects: &[paragon_core::EffectData], hostile_type: impl Fn(i32) -> bool) -> Vec<EffectIcon> {
     let mut icons: Vec<EffectIcon> = Vec::new();
     for e in effects {
         let shown = e.ability != 0
@@ -191,7 +191,7 @@ pub struct Slot {
     /// What is left of its cooldown, 0 ready and (0,1] cooling (`CooldownPercentage`).
     pub cooling: f32,
     /// The engine's "cannot use now" (the disabled overlay) and its reason, a string reference (0 for none): the one rule
-    /// the commands' checks run too (`paragon_script::quickslot_usable`; DAOLib dev/ABILITIES.md, "Why an ability is
+    /// the commands' checks run too (`paragon_core::quickslot_usable`; DAOLib dev/ABILITIES.md, "Why an ability is
     /// greyed").
     pub unusable: bool,
     pub error: i32,
@@ -268,7 +268,7 @@ pub struct ItemView {
 /// An ability listed for the level-up screen: its place in the list and what the screen reads of its abi_base row.
 #[derive(Clone, Debug, Default)]
 pub struct ChainView {
-    pub entry: paragon_script::ChainEntry,
+    pub entry: paragon_core::ChainEntry,
     pub name: String,
     /// The row's numbers by the names the movie reads them under (`AbilityTemplate.<name>`).
     pub columns: HashMap<&'static str, f32>,
@@ -600,7 +600,7 @@ pub struct Tree {
     pub picker: Option<crate::ui::party::PickerView>,
     pub picker_status: i32,
     /// The Chanter's board while its screen is up (`Journal.ChanterBoard`), the world's as ShowChantersGUI built it.
-    pub chanters: Option<paragon_script::ChanterBoard>,
+    pub chanters: Option<paragon_core::ChanterBoard>,
     /// The crafting screen's `GUICrafting` while it is up (gui_crafting.rs).
     pub crafting: Option<crate::ui::crafting::CraftingView>,
     /// The item upgrade's backpack and other weapon sets while it is up (gui_upgrade.rs).
@@ -660,7 +660,7 @@ pub struct Tree {
     /// The module's name (module +0x230), which `GetCurrentModuleName` answers (gui.rs).
     pub module_name: String,
     /// `GameModeController.CurrentGameMode`: the game's mode, which the movies read as its `GM_*` number.
-    pub game_mode: paragon_script::GameMode,
+    pub game_mode: paragon_core::GameMode,
     /// `SaveLoad.SavingEnabled` (the proxy's attribute +0x5C, `screens::saving_enabled`): the main menu greys Save without it.
     pub saving_enabled: bool,
     /// The loading screen (loadscreen.rs): its scene is up, `GUILoading.LoadingText`, the area is ready (the movie plays its
@@ -723,7 +723,7 @@ pub struct Tree {
     pub outsider: Option<Member>,
     /// The creature controlled when the tree was last made, for that change.
     pub last_controlled: u32,
-    /// `CCParty::IsInCamp` (0x0062F250): the controlled area is the party's camp (`paragon_script::in_camp`).
+    /// `CCParty::IsInCamp` (0x0062F250): the controlled area is the party's camp (`paragon_core::in_camp`).
     pub in_camp: bool,
     /// The follower the next GUI mode opens on (`SetFollowerForGui` 0x00606C60, +0x1F4; taken by `SelectDefaultCharacter`
     /// 0x0060C890 as the mode enters).
@@ -1953,7 +1953,7 @@ impl Tree {
 mod tests {
     #[test]
     fn the_effect_bar_lists_one_icon_per_lasting_ability_effect() {
-        let effect = |ability, duration_type, kind| paragon_script::EffectData {
+        let effect = |ability, duration_type, kind| paragon_core::EffectData {
             ability,
             duration_type,
             kind,

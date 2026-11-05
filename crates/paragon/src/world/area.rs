@@ -65,7 +65,7 @@ impl Placed {
     /// object's field reader over the .are instance (a placeable: 0x0074EFE0 loads the .utp through slot +0x1C0 at
     /// 0x0074F0BE, then CCPlaceable::ReadFields 0x00750370 through slot +0x5C with flag 2 at 0x0074F0FA; a creature:
     /// CCCreature::ReadFields 0x006C06F0), each field read with the current value as its default (0x00A37050), so a field
-    /// the instance has replaces the template's and one it lacks leaves it. The states are the getters' (paragon-script's
+    /// the instance has replaces the template's and one it lacks leaves it. The states are the getters' (paragon-core's
     /// objects.rs FIELDS and creature.rs STATES): PickLock getter 157's, TrapDetection 411's and TrapDisarm 413's,
     /// TreasureCategory a placeable's 817's and a creature's 315's, IsSelectable the interactive flag (SetObjectInteractive,
     /// getter 677), Useable a placeable's interactive flag (the same), TeamId and Rank GetTeam's (807) and GetCreatureRank's
@@ -75,7 +75,7 @@ impl Placed {
     }
 
     /// Its own VarTable set over a template's variables: ints, floats, strings and resources.
-    pub fn set_vars(&self, locals: &mut paragon_script::Locals) {
+    pub fn set_vars(&self, locals: &mut paragon_core::Locals) {
         for (name, value) in &self.vars {
             locals.ints.insert(name.clone(), *value as i32);
         }
@@ -174,8 +174,8 @@ impl From<&daolib_sys::AreaObject> for Placed {
 impl Area {
     /// The area object's variables as the area is made with them, before a save's are laid over: the `.are`'s whole
     /// VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) and AREA_ID.
-    pub fn declared_locals(&self) -> paragon_script::Locals {
-        let mut l = paragon_script::Locals::default();
+    pub fn declared_locals(&self) -> paragon_core::Locals {
+        let mut l = paragon_core::Locals::default();
         for (name, value) in &self.variables.ints {
             l.ints.insert(name.clone(), *value as i32);
         }
@@ -247,14 +247,14 @@ impl Area {
 /// script functions read (creature.rs's keys).
 pub struct TemplateScript {
     pub script: String,
-    pub locals: paragon_script::Locals,
+    pub locals: paragon_core::Locals,
     pub state: Vec<(&'static str, i32)>,
     /// The text the script functions read (a placeable's KeyName, which GetPlaceableKeyTag answers).
     pub strings: Vec<(&'static str, String)>,
     /// Its conversation (a creature's DialogResRef, a placeable's Conversation); empty for none.
     pub dialog: String,
     /// A creature's SoundSet (the creature's template load, 0x006C06F0, string 0x00B10728 at 0x006C08DF; DAOLib
-    /// dev/AUDIO.md Q10), which paragon-script's `load_sound_set` takes; empty for none.
+    /// dev/AUDIO.md Q10), which paragon-core's `load_sound_set` takes; empty for none.
     pub sound_set: String,
     /// Its PerceptionClass, a row of ranges.gda (m2da 134), where it has one.
     pub perception_class: Option<i32>,
@@ -320,8 +320,8 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
     }
 }
 
-fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_script::Locals {
-    let mut locals = paragon_script::Locals::default();
+fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_core::Locals {
+    let mut locals = paragon_core::Locals::default();
     for (name, value) in vars {
         match value {
             TemplateVar::Int(v) => _ = locals.ints.insert(name, v),
@@ -356,7 +356,7 @@ fn creature_script(file: &Creature) -> TemplateScript {
         ("package_ai", CreatureInt::PackageAI),
         // The template load reads CharType with the creature's own as its default (0x006C0A16, stored by 0x0069E480 at
         // 0x006C0A41), so a template without it leaves it unset (DAOLib dev/script_commands/players.md, IsHero).
-        (paragon_script::CHAR_TYPE, CreatureInt::CharType),
+        (paragon_core::CHAR_TYPE, CreatureInt::CharType),
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
@@ -444,7 +444,7 @@ fn trigger_script(file: &TriggerTemplate) -> TemplateScript {
 /// WillOnlyBuy lists, and the items of its StoreList's panels, each (InventoryRes, StackSize, Infinite). StoreGold and
 /// MaxBuyPrice are in no store template (crates/daolib-sys/tests/templates.rs) and the schema has no field for them:
 /// -1, infinite and no limit, as when absent.
-pub fn store_template(install: &Index, template: &str) -> Option<paragon_script::StoreTemplate> {
+pub fn store_template(install: &Index, template: &str) -> Option<paragon_core::StoreTemplate> {
     let file = install
         .read(&format!("{template}.utm"))
         .and_then(|b| Store::parse(&b))
@@ -453,7 +453,7 @@ pub fn store_template(install: &Index, template: &str) -> Option<paragon_script:
         .stock()
         .into_iter()
         .filter_map(|e| {
-            Some(paragon_script::StoreStock {
+            Some(paragon_core::StoreStock {
                 resref: e.inventory_res.filter(|r| !r.is_empty())?,
                 stack: e.stack_size.unwrap_or(1).max(1) as i32,
                 infinite: e.infinite.unwrap_or(0) != 0,
@@ -461,8 +461,8 @@ pub fn store_template(install: &Index, template: &str) -> Option<paragon_script:
         })
         .collect();
     let rows = |list: Vec<i64>| list.into_iter().map(|v| v as i32).collect();
-    Some(paragon_script::StoreTemplate {
-        data: paragon_script::StoreData {
+    Some(paragon_core::StoreTemplate {
+        data: paragon_core::StoreData {
             markup: file.mark_up().map_or(100, |v| v as i32),
             markdown: file.mark_down().map_or(100, |v| v as i32),
             gold: -1,

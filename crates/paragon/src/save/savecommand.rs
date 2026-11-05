@@ -12,7 +12,7 @@
 
 use bevy::prelude::*;
 use daolib_sys::save::{DataArrays, SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
-use paragon_script::{
+use paragon_core::{
     ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, OBJECT_INVALID,
     PLAY_ANIMATION, Subaction, TURN, Tactic, TacticsData, USE_ABILITY, WAIT, World,
 };
@@ -23,7 +23,7 @@ use paragon_script::{
 const NO_OBJECT: u32 = 0;
 
 /// A SCRIPT facing in degrees as an orientation vector (DAOLib dev/script_commands/locations.md): 0 is -y. A location's
-/// facing here is the engine angle, so it goes through `paragon_script::mirror_facing` on the way.
+/// facing here is the engine angle, so it goes through `paragon_core::mirror_facing` on the way.
 fn direction(facing: f32) -> [f32; 3] {
     let a = facing.to_radians();
     [-a.sin(), -a.cos(), 0.0]
@@ -48,7 +48,7 @@ pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandDa
     let at = |position: [f32; 3], toward: Option<&[f32; 3]>| Location {
         area,
         position,
-        facing: toward.map_or(facing, |v| paragon_script::mirror_facing(facing_of_direction(*v))),
+        facing: toward.map_or(facing, |v| paragon_core::mirror_facing(facing_of_direction(*v))),
         orientation: toward.is_none_or(|v| v[0] == 0.0 && v[1] == 0.0).then_some([0.0; 3]),
     };
     let mut out = CommandData {
@@ -140,7 +140,7 @@ pub fn saved_from_command(c: &CommandData) -> SavedCommand {
         let toward = l
             .turn()
             .is_some()
-            .then(|| direction(paragon_script::mirror_facing(l.facing)));
+            .then(|| direction(paragon_core::mirror_facing(l.facing)));
         std::iter::once(l.position).chain(toward)
     };
     match c.kind {
@@ -189,7 +189,7 @@ pub fn saved_from_command(c: &CommandData) -> SavedCommand {
     SavedCommand {
         kind: c.kind as u8,
         is_static: c.is_static,
-        player_issued: c.flag(paragon_script::FLAG_PLAYER),
+        player_issued: c.flag(paragon_core::FLAG_PLAYER),
         data: d,
     }
 }
@@ -306,7 +306,7 @@ fn tactic_from_saved(e: &SavedTacticEntry) -> Tactic {
         target_object: object(e.target_object),
         condition_object: object(e.condition_object),
         // CommandItem (+0xC8) is not in PTE1: a loaded row has none (the ctor's -1) until the screen picks one.
-        command_item: paragon_script::OBJECT_INVALID,
+        command_item: paragon_core::OBJECT_INVALID,
         item_tag: e.item_tag.clone(),
         item_resref: e.item_resref.clone(),
     }
@@ -341,14 +341,14 @@ pub fn restore_tactics(world: &mut World, object: u32, saved: &SavedTactics) {
             .map(|l| l.iter().map(tactic_from_saved).collect())
             .collect(),
     };
-    if !paragon_script::restore_tactics(world, object, data) {
+    if !paragon_core::restore_tactics(world, object, data) {
         debug!("load: {object} has saved tactics but is not in the pool");
     }
 }
 
 /// A party member's tactics as a save keeps them; none for a creature that has no tactics object.
 pub fn tactics_of(world: &World, object: u32) -> Option<SavedTactics> {
-    let t = paragon_script::tactics_of(world, object)?;
+    let t = paragon_core::tactics_of(world, object)?;
     Some(SavedTactics {
         enabled: t.enabled,
         dirty: t.dirty,
@@ -367,7 +367,7 @@ pub fn tactics_of(world: &World, object: u32) -> Option<SavedTactics> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_script::{MOVE_TO_OBJECT, SHEATHING, START_CONVERSATION, USE_OBJECT};
+    use paragon_core::{MOVE_TO_OBJECT, SHEATHING, START_CONVERSATION, USE_OBJECT};
 
     const AREA: u32 = 77;
     const FACING: f32 = 33.0;
@@ -498,7 +498,7 @@ mod tests {
         assert_eq!(c.location, Some(at([16.25, 233.3, 31.0], FACING).unoriented()));
         assert_eq!(c.location.and_then(|l| l.turn()), None);
         assert_eq!(saved_from_command(&c).data.vectors, vec![[16.25, 233.3, 31.0]]);
-        assert!(c.flag(paragon_script::FLAG_RUN));
+        assert!(c.flag(paragon_core::FLAG_RUN));
         assert!(c.flag(12));
     }
 
@@ -639,19 +639,19 @@ mod tests {
         };
         restore_tactics(&mut world, hero, &saved);
         assert_eq!(tactics_of(&world, hero), Some(saved.clone()));
-        let data = paragon_script::tactics_of(&world, hero).unwrap();
+        let data = paragon_core::tactics_of(&world, hero).unwrap();
         assert_eq!(data.entries[2].condition_object, Some(12));
         assert_eq!(data.entries[2].target_object, None);
         assert!(
-            !paragon_script::party_ai(&world, hero),
+            !paragon_core::party_ai(&world, hero),
             "the table's Enabled is the party AI switch"
         );
         // A creature outside the pool has none, and a save's table for it is let go.
         let stranger = world.add(
-            paragon_script::ObjectType::Creature,
+            paragon_core::ObjectType::Creature,
             "x",
             "x",
-            paragon_script::OBJECT_INVALID,
+            paragon_core::OBJECT_INVALID,
             [0.0; 3],
         );
         restore_tactics(&mut world, stranger, &saved);
@@ -675,7 +675,7 @@ mod tests {
         world.start_next(hero);
         let live = |_: u32, _: &CommandData| {
             Some(vec![Subaction {
-                kind: paragon_script::SUBACTION_WAIT,
+                kind: paragon_core::SUBACTION_WAIT,
                 elapsed_ms: 1000,
                 length_ms: 3000,
                 ints: vec![3000],

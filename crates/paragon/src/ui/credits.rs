@@ -30,7 +30,7 @@ use crate::ui::gui::SharedTree;
 use crate::ui::tree::Screen;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 
 /// The credits' scene id (GUISystem.as's GUI_CREDITS).
 pub const CREDITS_SCENE: i32 = 62;

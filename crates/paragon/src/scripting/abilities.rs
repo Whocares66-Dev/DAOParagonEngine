@@ -1,7 +1,7 @@
 //! Abilities (DAOLib dev/ABILITIES.md, read in the exe by lib-agent-2; dev/TURN_BASED.md, "A
 //! command's timed phases"). One CommandUseAbility is one use, carried out by `use_abilities` for
 //! the hero and the placed creatures alike (the hero has no Performer: its clips are not loaded,
-//! and its use is timed without them). Its phases: the checks (`paragon_script::can_use`, the
+//! and its use is timed without them). Its phases: the checks (`paragon_core::can_use`, the
 //! queuing step 0x00743F50); the approach, into melee reach for a Range 0 ability, else to
 //! ranges.gda's PrimaryRange (line of sight taken as clear: the level's ray test isn't wired); the
 //! turn (stand-in: at once); COMMAND_PENDING on the caster's script (`ability_pending`); the
@@ -32,7 +32,7 @@ use super::performer::{
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::prelude::*;
-use paragon_script::{ATTACK, CommandData, SUCCESSFUL, USE_ABILITY, World};
+use paragon_core::{ATTACK, CommandData, SUCCESSFUL, USE_ABILITY, World};
 use std::time::Duration;
 
 /// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
@@ -156,7 +156,7 @@ pub struct Casting {
     seen: Vec3,
     /// The item an item ability is used from (the command's object 1, or found by its string's tag), else OBJECT_INVALID.
     item: u32,
-    row: paragon_script::AbilityRow,
+    row: paragon_core::AbilityRow,
     /// The distance between centres it is used from; none for the caster itself.
     reach: Option<f32>,
     /// Used from its place on the target's melee ring (`Range` 0 at another object: the UseAbility
@@ -165,8 +165,8 @@ pub struct Casting {
     /// Loops of the conjure's loop clip and that clip's row (`AbilityRow::conjure_loops`).
     loops: i32,
     loop_anim: Option<i32>,
-    flight: Option<paragon_script::Flight>,
-    /// The stance the use asks ([`paragon_script::ability_stance`]), and whether its approach has yet had to move, the
+    flight: Option<paragon_core::Flight>,
+    /// The stance the use asks ([`paragon_core::ability_stance`]), and whether its approach has yet had to move, the
     /// first run that must walk being the one that draws or sheathes over the legs (`CSSubActionHandler::ApproachRanged`
     /// 0x007AA200, past its within-band return).
     stance: Option<bool>,
@@ -176,13 +176,13 @@ pub struct Casting {
     /// The walk into range, the same as an attack's (approach.rs); its timeout is the command's float 5 ([`approach_timeout`]).
     approach: Approach,
     phase: CastPhase,
-    /// The creature's seconds out of the scene (`paragon_script::scene_away`) the phase's animation times have been put back for.
+    /// The creature's seconds out of the scene (`paragon_core::scene_away`) the phase's animation times have been put back for.
     away: f64,
 }
 
 impl Casting {
     /// Puts the cast clip's events back by the seconds the creature has been out of the scene since last asked: its
-    /// animation did not run (see `paragon_script::Scene::away`). The command's own end is a sub-action's wait, not the
+    /// animation did not run (see `paragon_core::Scene::away`). The command's own end is a sub-action's wait, not the
     /// animation's, and stays.
     fn wait_for_scene(&mut self, away: f64) {
         let lost = (away - self.away) as f32;
@@ -355,7 +355,7 @@ enum CastPhase {
     /// insert; DAOLib 5996ac5 dev/COMBAT.md:35) is delivered at that drain. So a CastAnim 0 use's impact (sub-action 8,
     /// 0x007A7440; dev/ABILITIES.md) runs while the use is still current, and an ExecuteEffect its script queues
     /// (Overwhelm's grab) clears it (-2) before it can end. The world holds the command as finished (`World::complete`,
-    /// `World::finished`), and its step's head ends it (`paragon_script::end_finished_commands`, from `run_scripts` after
+    /// `World::finished`), and its step's head ends it (`paragon_core::end_finished_commands`, from `run_scripts` after
     /// the frame's drain), as every command's end is; the use waits here for that end, with the cast-end clip still to
     /// hand back to the pause (`Abilities::ended`'s `until`).
     /// Inferred: the creature's next step is taken as the next frame. The AIMaster's time slice (DAOLib
@@ -374,7 +374,7 @@ pub struct Projectile {
     ability: i32,
     /// The item of an item ability (a grenade): carried to the impact.
     item: u32,
-    /// The caster's cast record's result as the launch took it (`paragon_script::launch_record`, 0x006B6F60): the
+    /// The caster's cast record's result as the launch took it (`paragon_core::launch_record`, 0x006B6F60): the
     /// arrival's int 1.
     result: i32,
     /// Its prj_base row.
@@ -386,14 +386,14 @@ pub struct Projectile {
     target: u32,
     from: Vec3,
     to: Vec3,
-    flight: paragon_script::Flight,
+    flight: paragon_core::Flight,
     launched: f32,
     /// The arrival as predicted at the launch (`Flight::seconds_to`, a 60 Hz prediction): for the launch sound's length
     /// and as the bound past which a flight that never moves is ended; the arrival itself is the per-frame flight's.
     arrives: f32,
-    /// The flight (`paragon_script::Flying`, the one every projectile flies: `CProjectile::UpdateFlying`, 0x007E9170, stepping by
+    /// The flight (`paragon_core::Flying`, the one every projectile flies: `CProjectile::UpdateFlying`, 0x007E9170, stepping by
     /// each frame's own dt), the game time of its last step, and the caster's space its sweep skips (`arrow_sweep_skip`).
-    flying: paragon_script::Flying,
+    flying: paragon_core::Flying,
     last: f32,
     skip: f32,
     /// When it has struck: its target's health then, so the next frame (after the dispatcher has
@@ -532,7 +532,7 @@ impl Abilities<'_> {
         self.trace.push(line);
     }
 
-    fn with<T>(&mut self, call: impl FnOnce(&mut paragon_script::Functions<'_>) -> T) -> T {
+    fn with<T>(&mut self, call: impl FnOnce(&mut paragon_core::Functions<'_>) -> T) -> T {
         with_functions(self.world, self.install, self.cache, self.talks, call)
     }
 
@@ -540,19 +540,11 @@ impl Abilities<'_> {
     fn begin(&mut self, object: u32, command: &CommandData) -> Option<Casting> {
         let now = self.now;
         let ability = command.ints.first().copied().unwrap_or(0);
-        let target = command
-            .objects
-            .first()
-            .copied()
-            .unwrap_or(paragon_script::OBJECT_INVALID);
+        let target = command.objects.first().copied().unwrap_or(paragon_core::OBJECT_INVALID);
         let point = command.location.map_or(Vec3::ZERO, |l| Vec3::from_array(l.position));
         // The item an item ability is used from: the command's object 1, else found by its string 0's tag (CommandUseAbility's
         // sAbilitySourceItemTag; the UseAbility step, 0x00743F50).
-        let given = command
-            .objects
-            .get(1)
-            .copied()
-            .unwrap_or(paragon_script::OBJECT_INVALID);
+        let given = command.objects.get(1).copied().unwrap_or(paragon_core::OBJECT_INVALID);
         let tag = command.strings.first().cloned().unwrap_or_default();
         self.say(format!(
             "{now:.2} s: object {object} begins command {USE_ABILITY} {:?} {:?}: ability {ability} at {target}{}",
@@ -565,31 +557,31 @@ impl Abilities<'_> {
             }
         ));
         let checked = self.with(|f| {
-            let (mut row, item) = paragon_script::check_use_why(f.world, f.data, object, ability, &tag, given)?;
+            let (mut row, item) = paragon_core::check_use_why(f.world, f.data, object, ability, &tag, given)?;
             // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).
-            row.projectile = paragon_script::ability_projectile(f, object, &row);
+            row.projectile = paragon_core::ability_projectile(f, object, &row);
             // The engine's target test (0x00742E00), for every use (0x00744191-0x007441D4): a neutral target is no hostile
             // ability's, and no target only a ground ability's; the command ends at once with no mana spent.
-            if !paragon_script::target_valid(f.world, object, target, row.target_type) {
+            if !paragon_core::target_valid(f.world, object, target, row.target_type) {
                 return Err((-1, "the target is not valid for the ability's target type".to_owned()));
             }
             let reach = if target == object {
                 None
             } else if row.range == 0 && f.world.get(target).is_some() {
-                Some(paragon_script::reach(f, object, target))
-            } else if row.range == 0 && target == paragon_script::OBJECT_INVALID && command.location.is_some() {
+                Some(paragon_core::reach(f, object, target))
+            } else if row.range == 0 && target == paragon_core::OBJECT_INVALID && command.location.is_some() {
                 // A Range 0 use at a ground point: sub-action 14 with floats 0 and 1 left 0, so it walks to within 0.05 m of
                 // the point (0x00743F50, 0x007A99B0; DAOLib dev/ABILITIES.md, "The ground target" [C]).
                 Some(0.0)
             } else {
-                Some(f.data.and_then(|d| row.reach(d)).unwrap_or(paragon_script::MAX_RANGE))
+                Some(f.data.and_then(|d| row.reach(d)).unwrap_or(paragon_core::MAX_RANGE))
             };
             let (loops, loop_anim, flight, stance) = f.data.map_or((0, None, None, None), |d| {
                 (
                     row.conjure_loops(d),
                     row.conjure_loop_anim(d),
-                    paragon_script::Flight::read(d, row.projectile),
-                    paragon_script::ability_stance(f.world, d, object, ability),
+                    paragon_core::Flight::read(d, row.projectile),
+                    paragon_core::ability_stance(f.world, d, object, ability),
                 )
             });
             Ok((row, item, reach, loops, loop_anim, flight, stance))
@@ -629,7 +621,7 @@ impl Abilities<'_> {
             turning: false,
             approach: Approach::new(now, approach_timeout(command)),
             phase: CastPhase::Approach,
-            away: paragon_script::scene_away(&self.world.0, object),
+            away: paragon_core::scene_away(&self.world.0, object),
         })
     }
 
@@ -674,7 +666,7 @@ impl Abilities<'_> {
     ) {
         self.world.0.melee.release(object, None);
         self.end_conjure_effect(object, state);
-        if after.is_some_and(|k| k == ATTACK || k == paragon_script::EXECUTE_EFFECT) {
+        if after.is_some_and(|k| k == ATTACK || k == paragon_core::EXECUTE_EFFECT) {
             body.walker.path.clear();
             body.walker.next = 0;
             return;
@@ -720,14 +712,14 @@ impl Abilities<'_> {
     fn end_conjure_effect(&mut self, object: u32, state: &Casting) {
         let (row, ability) = (state.row.conjure_vfx, state.ability);
         if row > 0 {
-            self.with(|f| paragon_script::remove_visual_effects(f, object, row, ability));
+            self.with(|f| paragon_core::remove_visual_effects(f, object, row, ability));
         }
     }
 
     /// Where the use is aimed: the target's place, else the ground point; none for a target gone
     /// or dead.
     fn aim(&self, state: &Casting) -> Option<Vec3> {
-        if state.target == paragon_script::OBJECT_INVALID {
+        if state.target == paragon_core::OBJECT_INVALID {
             return Some(state.point);
         }
         self.world
@@ -766,7 +758,7 @@ impl Abilities<'_> {
         // The clip's events (a cast's impact, its projectile's load and launch, the clips that follow it) are the animation's,
         // which does not run while the creature is out of the scene; a CastAnim 0 use's impact is not one (sub-action 8 queues
         // it itself, 0x007A7440) and is scheduled in the step that raises it.
-        state.wait_for_scene(paragon_script::scene_away(&self.world.0, object));
+        state.wait_for_scene(paragon_core::scene_away(&self.world.0, object));
         match state.phase {
             CastPhase::Approach => self.approach(object, state, body),
             // Its sub-actions done, still current: it waits for its next step's head (0x0073D320) to end it.
@@ -781,7 +773,7 @@ impl Abilities<'_> {
                 until,
             } => {
                 if now >= wait.0 && now < wait.1 {
-                    let ends = self.with(|f| paragon_script::attack_sight_ends(f, object, state.target));
+                    let ends = self.with(|f| paragon_core::attack_sight_ends(f, object, state.target));
                     let failure = aim_wait_failure(
                         self.ground,
                         &self.world.0,
@@ -891,7 +883,7 @@ impl Abilities<'_> {
         let now = self.now;
         let (ability, target, point) = (state.ability, state.target, state.point.to_array());
         let Some(there) = self.aim(&state) else {
-            self.end(object, &state, paragon_script::TARGET_DESTROYED, body);
+            self.end(object, &state, paragon_core::TARGET_DESTROYED, body);
             return (None, None);
         };
         state.seen = there;
@@ -915,19 +907,19 @@ impl Abilities<'_> {
                 self.end(object, &state, NO_SPACE, body);
                 return (None, None);
             };
-            let arrived = paragon_script::on_place(here.truncate().to_array(), place.to_array())
+            let arrived = paragon_core::on_place(here.truncate().to_array(), place.to_array())
                 || (reach_asked(self.world, state.approach.begun, target)
-                    && self.with(|f| paragon_script::in_melee_reach(f, object, target, place.to_array())));
+                    && self.with(|f| paragon_core::in_melee_reach(f, object, target, place.to_array())));
             (arrived, place)
         } else if let Some(reach) = state.reach {
             // The same sub-action 15 as an attack's (0x007AA200, flag 7 for a projectile: DAOLib dev/ABILITIES.md; the band and its cut,
             // dev/TURN_BASED.md:194): within the band of the target's place stored at the first run, and with a line of sight too,
             // else float 2 is cut a metre a run; given up (-6, no line of sight) where a cut would reach both spaces.
-            let ends = self.with(|f| paragon_script::attack_sight_ends(f, object, state.target));
+            let ends = self.with(|f| paragon_core::attack_sight_ends(f, object, state.target));
             let sees = state.row.projectile == 0
-                || state.target == paragon_script::OBJECT_INVALID
+                || state.target == paragon_core::OBJECT_INVALID
                 || shot_sight(self.ground, &self.world.0, object, state.target, ends);
-            let spaces = self.with(|f| paragon_script::ranged_spaces(f, object, state.target));
+            let spaces = self.with(|f| paragon_core::ranged_spaces(f, object, state.target));
             // The least distance of an ability's approach is 0, so float 2 starts as the range. An approach that gives up for
             // want of a sight is an arrival too (sub-action 15 with flags 7 into the move update; DAOLib dev/ABILITIES.md, "An
             // ability's approach that gives up for want of a sight is an arrival too"), as an attack's is.
@@ -968,7 +960,7 @@ impl Abilities<'_> {
             // The ability's approach (sub-action 4, 15 or 14: 0x00743F50) runs the move update 0x007A9130 as an attack's does,
             // with each approach's flag 1 set, so it runs on a long path (#277; approach.rs).
             let ground = self.ground;
-            let mut unblocked = paragon_script::in_way::Blocked::Clear;
+            let mut unblocked = paragon_core::in_way::Blocked::Clear;
             let cx = Cx {
                 object,
                 now,
@@ -1018,8 +1010,8 @@ impl Abilities<'_> {
                 .to_degrees()
                 > crate::movement::transition::TURN_ANGLE;
             if wait || state.turning {
-                if wait && self.with(|f| paragon_script::turn_disabled(f, object)) {
-                    self.end(object, &state, paragon_script::TURN_DISABLED, body);
+                if wait && self.with(|f| paragon_core::turn_disabled(f, object)) {
+                    self.end(object, &state, paragon_core::TURN_DISABLED, body);
                     return (None, None);
                 }
                 state.turning = true;
@@ -1033,7 +1025,7 @@ impl Abilities<'_> {
         }
         body.face(there);
         let mana = current_of(&self.world.0, object, 8);
-        let pending = self.with(|f| paragon_script::ability_pending(f, object, ability, target, state.item, point));
+        let pending = self.with(|f| paragon_core::ability_pending(f, object, ability, target, state.item, point));
         if let Err(status) = pending {
             self.say(format!(
                 "{now:.2} s: object {object}: COMMAND_PENDING refuses ability {ability}"
@@ -1055,7 +1047,7 @@ impl Abilities<'_> {
             .and_then(|c| c.floats.first().copied())
             .unwrap_or(-1.0);
         let seconds = if state.row.conjure_anim > 0 {
-            paragon_script::conjure_seconds(
+            paragon_core::conjure_seconds(
                 start.map_or(CONJURE_CLIP_SECONDS, |c| c.1),
                 Some(looped.map_or(CONJURE_CLIP_SECONDS, |c| c.1)),
                 state.loops,
@@ -1070,8 +1062,8 @@ impl Abilities<'_> {
         // duration loops till the cast and its cessation plays then.
         if state.row.conjure_vfx > 0 && state.row.conjure_anim > 0 {
             let (row, ability) = (state.row.conjure_vfx, state.ability);
-            let temporary = paragon_script::DURATION_TEMPORARY;
-            self.with(|f| paragon_script::apply_visual_effect(f, object, row, temporary, seconds, ability));
+            let temporary = paragon_core::DURATION_TEMPORARY;
+            self.with(|f| paragon_core::apply_visual_effect(f, object, row, temporary, seconds, ability));
         }
         // The conjure's own draw or sheathe, over its clip, also with no clip for a conjure time of 0; a use with no
         // ConjureAnim has no conjure (0x007A66A0).
@@ -1115,10 +1107,10 @@ impl Abilities<'_> {
         // that object is a creature out of striking reach (`CCCreature::InStrikingReach` 0x006A3DC0; the ring is not
         // asked again), at 0x007A74FE-0x007A7553.
         if target != object
-            && target != paragon_script::OBJECT_INVALID
+            && target != paragon_core::OBJECT_INVALID
             && state.row.range == 0
             && self.world.0.get(target).is_some()
-            && !self.with(|f| paragon_script::in_striking_reach(f, object, target))
+            && !self.with(|f| paragon_core::in_striking_reach(f, object, target))
         {
             self.say(format!(
                 "{now:.2} s: object {object}'s target {target} is out of striking reach for ability {ability}"
@@ -1126,7 +1118,7 @@ impl Abilities<'_> {
             self.end(object, &state, -1, body);
             return (None, None);
         }
-        if let Err(status) = self.with(|f| paragon_script::cast_start(f, object, ability, target, state.item, point)) {
+        if let Err(status) = self.with(|f| paragon_core::cast_start(f, object, ability, target, state.item, point)) {
             self.end(object, &state, status, body);
             return (None, None);
         }
@@ -1319,7 +1311,7 @@ impl Abilities<'_> {
         loaded: Option<&dyn Fn(i32) -> Option<f32>>,
         tree: Option<crate::world::level::ClipTree>,
     ) -> Option<f32> {
-        use paragon_script::Data;
+        use paragon_core::Data;
         let tree = tree.or_else(|| self.clip_tree(object))?;
         let (appearance, gender) = (tree.appearance, tree.gender);
         let data = InstallData::new(self.install, self.talks);
@@ -1415,16 +1407,16 @@ impl Abilities<'_> {
             self.with(|f| {
                 if state.row.flags & 1 != 0 {
                     // A weapon-path projectile (an archer's talent): its arrow is spent as an attack's is.
-                    paragon_script::shot_fired(f, object);
+                    paragon_core::shot_fired(f, object);
                 }
-                paragon_script::projectile_launched(f, object, ability, target, state.item, point)
+                paragon_core::projectile_launched(f, object, ability, target, state.item, point)
             });
             // The launch hands the caster's cast record on to the projectile and resets the caster's (0x006B6F60).
-            let result = paragon_script::launch_record(&mut self.world.0, object).resistance;
+            let result = paragon_core::launch_record(&mut self.world.0, object).resistance;
             let from = body.at.translation;
             let distance = from.truncate().distance(to.truncate());
             let seconds = flight.seconds_to(distance);
-            let skip = paragon_script::arrow_sweep_skip(self.with(|f| paragon_script::per_space(f, object)));
+            let skip = paragon_core::arrow_sweep_skip(self.with(|f| paragon_core::per_space(f, object)));
             self.say(format!(
                 "{now:.2} s: object {object} launches projectile {} of ability {ability} at {target}: {distance:.1} m, {seconds:.2} s",
                 state.row.projectile
@@ -1443,7 +1435,7 @@ impl Abilities<'_> {
                 flight,
                 launched: now,
                 arrives: now + seconds,
-                flying: paragon_script::Flying::new((from + Vec3::Z * PROJECTILE_HEIGHT).to_array()),
+                flying: paragon_core::Flying::new((from + Vec3::Z * PROJECTILE_HEIGHT).to_array()),
                 last: now,
                 skip,
                 struck: None,
@@ -1456,14 +1448,14 @@ impl Abilities<'_> {
             // is empty (ABILITIES.md, ANIMATION.md "Impact timing"). [inferred: the cast's event 7 string is not
             // carried here, so the impact has no int 3, as 0x006AF430(0)'s]
             let data = InstallData::new(self.install, self.talks);
-            let raised = paragon_script::animation_impact(&mut self.world.0, Some(&data), object, "");
+            let raised = paragon_core::animation_impact(&mut self.world.0, Some(&data), object, "");
             self.say(format!(
                 "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} of its cast clip (raised {raised}) at {target} (health {health:?})"
             ));
             return None;
         }
         // No cast clip: the use raises its impact itself (sub-action 8, 0x007A7440), nHit 0.
-        paragon_script::cast_impact(
+        paragon_core::cast_impact(
             &mut self.world.0,
             object,
             ability,
@@ -1483,7 +1475,7 @@ impl Abilities<'_> {
 /// dead or not (the body stays and its model hook is read), else the point kept (`point` for a ground target, `seen` the
 /// target's last place for an object one). A killed target is not the origin, which is a ground target's unset point.
 fn destination(world: &World, target: u32, point: Vec3, seen: Vec3) -> Vec3 {
-    if target == paragon_script::OBJECT_INVALID {
+    if target == paragon_core::OBJECT_INVALID {
         return point;
     }
     world.get(target).map_or(seen, |o| Vec3::from_array(o.position))
@@ -1551,11 +1543,11 @@ pub(super) fn use_abilities(
     };
     // The melee rings: places whose holders have stopped attacking their owner are let go, and the
     // creatures their owners perceive are recorded on the places they stand on.
-    paragon_script::sweep_melee_rings(&mut abilities.world.0);
+    paragon_core::sweep_melee_rings(&mut abilities.world.0);
     // The projectiles the scripts fired fly as the others do, swept by the level's ray (0x007E9170).
     let ground = abilities.ground;
     let data = super::install_data::InstallData::new(abilities.install, abilities.talks);
-    paragon_script::fly_projectiles(&mut abilities.world.0, Some(&data), &mut |a, b, m| {
+    paragon_core::fly_projectiles(&mut abilities.world.0, Some(&data), &mut |a, b, m| {
         ground.and_then(|g| g.arrow_ray(a, b, m))
     });
     let grid = abilities.grid;
@@ -1614,7 +1606,7 @@ pub(super) fn use_abilities(
             // taken as the target, +0x4C0, and the attack record's result 5 is an attack's alone).
             let point = stop.map_or(aim - Vec3::Z * PROJECTILE_HEIGHT, |s| Vec3::from_array(s.stuck));
             let health = current_of(&abilities.world.0, p.target, 7);
-            paragon_script::cast_impact_with(
+            paragon_core::cast_impact_with(
                 &mut abilities.world.0,
                 p.caster,
                 p.ability,
@@ -1700,7 +1692,7 @@ pub(super) fn use_abilities(
                 crate::render::vfx::hold_point(entity, p.crust, &children, &hooks, &names, &globals, to_level)
             {
                 p.start = hold;
-                p.flying = paragon_script::Flying::new(hold.to_array());
+                p.flying = paragon_core::Flying::new(hold.to_array());
             }
             projectile_sounds.write(crate::audio::creature_sound::ProjectileSound {
                 shooter: p.caster,
@@ -1818,7 +1810,7 @@ mod step_length_tests {
 #[cfg(test)]
 mod cast_end_tests {
     use super::*;
-    use paragon_script::{CLEARED, COMMAND_COMPLETE, EXECUTE_EFFECT, ObjectType};
+    use paragon_core::{CLEARED, COMMAND_COMPLETE, EXECUTE_EFFECT, ObjectType};
 
     fn install() -> Option<std::sync::Arc<daolib_sys::Index>> {
         crate::test_support::install()
@@ -1846,8 +1838,8 @@ mod cast_end_tests {
             target,
             point: Vec3::ZERO,
             seen: Vec3::ZERO,
-            item: paragon_script::OBJECT_INVALID,
-            row: paragon_script::AbilityRow::default(),
+            item: paragon_core::OBJECT_INVALID,
+            row: paragon_core::AbilityRow::default(),
             reach: Some(1.0),
             melee: true,
             loops: 0,
@@ -1917,14 +1909,14 @@ mod cast_end_tests {
         );
         let events = due(&mut world.0);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].0, paragon_script::ABILITY_CAST_IMPACT);
+        assert_eq!(events[0].0, paragon_core::ABILITY_CAST_IMPACT);
         // The impact's script queues ExecuteEffect in front (slot 0x1C, add behaviour 2): the use is cleared under it.
         let execute = CommandData {
             kind: EXECUTE_EFFECT,
             is_static: true,
             ..CommandData::default()
         };
-        paragon_script::queue_command_front(&mut world.0, caster, execute, 2);
+        paragon_core::queue_command_front(&mut world.0, caster, execute, 2);
         // The next step's head finds it cleared: nothing to end.
         world.0.advance_step();
         assert!(frame(&mut world, &install, caster, state).is_none());
@@ -1969,11 +1961,7 @@ mod cast_end_tests {
         };
         assert!(abilities.cast(caster, state, &mut body).0.is_none());
         let events = due(&mut world.0);
-        assert!(
-            events
-                .iter()
-                .all(|(kind, _)| *kind != paragon_script::ABILITY_CAST_START)
-        );
+        assert!(events.iter().all(|(kind, _)| *kind != paragon_core::ABILITY_CAST_START));
         let complete = events
             .iter()
             .find(|(kind, _)| *kind == COMMAND_COMPLETE)
@@ -2071,7 +2059,7 @@ mod cast_end_tests {
 #[cfg(test)]
 mod destination_tests {
     use super::*;
-    use paragon_script::ObjectType;
+    use paragon_core::ObjectType;
 
     /// A spell whose target dies, or is destroyed, before it is launched flies to where the target lies or stood, never
     /// to the origin (`CProjectile::GetDestination` 0x007E7120: the object's place while it exists, else the stored point).

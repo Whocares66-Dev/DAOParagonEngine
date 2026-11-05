@@ -31,7 +31,7 @@
 
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 use std::sync::{Arc, Mutex};
 
 /// The loading request's kind for a save (`GameModeLoadingData`'s first word, 0x005D7FC0).
@@ -95,7 +95,7 @@ impl Plugin for SavingPlugin {
 /// the first three kinds while a switch to loading waits or a save is under way) and says nothing when it refuses (the
 /// player's cue is the greyed Save, `SaveLoad.SavingEnabled`). Whether it was asked for.
 pub fn ask(world: &mut World, what: SaveAsk) -> bool {
-    if !paragon_script::screens::save_allowed(&world.resource::<ScriptWorld>().0, what.kind) {
+    if !paragon_core::screens::save_allowed(&world.resource::<ScriptWorld>().0, what.kind) {
         info!(
             "save: {} refused (kind {}): the game does not allow it now",
             what.file, what.kind

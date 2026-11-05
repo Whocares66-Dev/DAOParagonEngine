@@ -678,11 +678,11 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
         area,
         seconds: w.play_time() as i32,
         saved_at: unix_of(std::time::SystemTime::now()),
-        class_id: paragon_script::property(w, h, 27, 1) as i32,
-        level: paragon_script::property(w, h, 15, 1) as i32,
+        class_id: paragon_core::property(w, h, 27, 1) as i32,
+        level: paragon_core::property(w, h, 15, 1) as i32,
         race: w.get(h).and_then(|o| o.state.get("race").copied()).unwrap_or(0),
         gender: w.get(h).and_then(|o| o.state.get("gender").copied()).unwrap_or(0),
-        background: paragon_script::property(w, h, 37, 1) as i32,
+        background: paragon_core::property(w, h, 37, 1) as i32,
     };
     if let Ok(json) = serde_json::to_vec(&meta) {
         let _ = std::fs::write(meta_path(&file_stem(name)), json);
@@ -748,7 +748,7 @@ pub(crate) fn save_load_close(cx: &mut crate::ui::gui::Cx) {
 /// the same scene, so its close does it too.
 pub(crate) fn inventory_close(cx: &mut crate::ui::gui::Cx) {
     crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
-        paragon_script::move_lone_off_hands(f)
+        paragon_core::move_lone_off_hands(f)
     });
 }
 

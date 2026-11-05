@@ -1,6 +1,6 @@
 //! The item upgrade screen (#222): the game's itemupgrade.gfx (the full-screen GUI `ItemUpgrade`, scene 0x25, layer 3, no
 //! book), where the party's runes go into its weapons' and armour's rune slots. OpenItemUpgradeGUI opens it (Sandal's and
-//! Bodahn's conversations); the runes themselves are paragon-script's runes.rs.
+//! Bodahn's conversations); the runes themselves are paragon-core's runes.rs.
 //!
 //! What was taken from where:
 //! - The command: OpenItemUpgradeGUI (0x0065AC40) is `SetFullScreenGUIMessage("ItemUpgrade")` (0x0060B260: the scene by
@@ -242,11 +242,9 @@ pub(crate) fn message(
     };
     let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match (attach, n.as_slice()) {
         (true, [rune, slot, ..]) => {
-            paragon_script::runes::attach_rune(f, item, *rune as u32, usize::try_from(*slot).unwrap_or(usize::MAX))
+            paragon_core::runes::attach_rune(f, item, *rune as u32, usize::try_from(*slot).unwrap_or(usize::MAX))
         }
-        (false, [slot, ..]) => {
-            paragon_script::runes::detach_rune(f, item, usize::try_from(*slot).unwrap_or(usize::MAX))
-        }
+        (false, [slot, ..]) => paragon_core::runes::detach_rune(f, item, usize::try_from(*slot).unwrap_or(usize::MAX)),
         _ => false,
     });
     info!(

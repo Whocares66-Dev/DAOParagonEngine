@@ -7,7 +7,7 @@
 //! this checkout unless DAOLIB_DIR and DAOADDR_DIR say otherwise; DAOLib's files are read at its
 //! origin/master unless DAOLIB_NOTES names another revision. A totals line goes to stderr.
 use daolib_sys::{Index, ldf_functions};
-use paragon_script::arity_of;
+use paragon_core::arity_of;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 

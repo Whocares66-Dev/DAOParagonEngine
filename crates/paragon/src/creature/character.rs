@@ -60,7 +60,7 @@ pub struct WeaponPart {
 /// CAppearance::SetSlotFromItem 0x00748DA0): the active set's and the armour, each with its base item, variation, material
 /// and heraldry, where the template alone would lose what a save or a scaling gave it and ammunition the engine made has no
 /// template.
-pub fn worn_items(world: &paragon_script::World, creature: u32) -> Vec<LookItem> {
+pub fn worn_items(world: &paragon_core::World, creature: u32) -> Vec<LookItem> {
     let Some(o) = world.get(creature) else {
         return Vec::new();
     };
@@ -172,7 +172,7 @@ pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
 }
 
 /// What a creature wears of `equipment` as the cut that bound it has it (`CUT_WORN`).
-pub fn worn_in_cut(o: &paragon_script::Object, equipment: &mut Vec<LookItem>) {
+pub fn worn_in_cut(o: &paragon_core::Object, equipment: &mut Vec<LookItem>) {
     if let Some(inventory) = o.state.get(CUT_WORN) {
         equipment.retain(|item| cut_keeps(*inventory, item.slot));
     }
@@ -183,7 +183,7 @@ pub fn worn_in_cut(o: &paragon_script::Object, equipment: &mut Vec<LookItem>) {
 /// race and gender's first preset in chargenmorphcfg.xml, `<race><gender>_cps_p01.mop`, composed;
 /// DAOLib dev/CHARGEN.md), and what it has equipped (each slot's item's template); none before a
 /// race is chosen.
-pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
+pub fn hero_look(world: &paragon_core::World) -> Option<Look> {
     let hero = world.get(world.hero())?;
     (hero.appearance > 0).then(|| Look {
         appearance: hero.appearance,
@@ -554,7 +554,7 @@ mod tests {
     /// What is worn is the item objects': a save's material over the template's, and ammunition with no template at all.
     #[test]
     fn worn_items_are_the_item_objects() {
-        use paragon_script::{ItemData, ItemTemplate, OBJECT_INVALID, ObjectType, World};
+        use paragon_core::{ItemData, ItemTemplate, OBJECT_INVALID, ObjectType, World};
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
         let creature = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);

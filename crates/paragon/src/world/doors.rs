@@ -119,7 +119,7 @@ fn placeable_looks(
 ) {
     for (entity, object, rest, shown, player) in &mut placeables {
         let Some(o) = world.0.get(object.0) else { continue };
-        let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+        let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
         let seen = shown.is_some();
         // A transition played out: the idle it leads to.
         if let (Some(mut shown), Some(mut player)) = (shown, player)
@@ -141,7 +141,7 @@ fn placeable_looks(
         else {
             continue;
         };
-        let before = o.state.get(paragon_script::PLACEABLE_STATE_BEFORE).copied();
+        let before = o.state.get(paragon_core::PLACEABLE_STATE_BEFORE).copied();
         let mut graph = AnimationGraph::new();
         let mut add = |animation: Option<i32>, sounds: bool| {
             animation
@@ -253,7 +253,7 @@ fn trap_counts(
         let detected = o.state.get("trap_detected").copied().unwrap_or(0) != 0;
         let counted = grid.0.trap_count(object.0);
         if detected && counted.is_none() && !grid.0.trap_sprung(object.0) && o.appearance > 0 {
-            let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+            let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
             let Some(patch) = patch_of(o.appearance, state) else {
                 continue;
             };
@@ -281,7 +281,7 @@ fn trap_counts(
 /// The engine acts on the call; here the state's health stands for it, and only a placeable with a maximum health
 /// (the template's, `max_health`) can be dead, so that one whose template gives it none is not unstamped at spawn
 /// (INFERRED, #169: `Placeable_HandleSpawned`'s raising of the maximum is read only as the area.rs comment has it).
-fn patch_lost_dead(o: &paragon_script::Object, removed_when_dead: impl FnOnce() -> bool) -> bool {
+fn patch_lost_dead(o: &paragon_core::Object, removed_when_dead: impl FnOnce() -> bool) -> bool {
     o.state.get("max_health").is_some_and(|&m| m >= 1)
         && o.state.get("health").copied().unwrap_or(0) < 1
         && !removed_when_dead()
@@ -340,7 +340,7 @@ fn placeable_patches(
         if o.appearance <= 0 {
             continue;
         }
-        let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+        let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
         let before = grid.0.placeable_stamp(object.0);
         let at = Vec2::new(o.position[0], o.position[1]);
         // Its facing as a direction: GetFacing's degrees, 0 along +y turned as the models are.
@@ -412,7 +412,7 @@ pub fn aim_point(position: [f32; 3], node: Option<[f32; 4]>) -> [f32; 3] {
 pub fn use_spot(
     install: &daolib_sys::Index,
     grid: &crate::movement::walkgrid::WalkGrid,
-    target: &paragon_script::Object,
+    target: &paragon_core::Object,
     ground: Option<&crate::movement::ground::Ground>,
     user: Vec3,
     personal_space: f32,
@@ -434,7 +434,7 @@ pub fn use_spot(
     let at = Vec2::new(target.position[0], target.position[1]);
     let turn = target.facing.to_radians();
     let facing = Vec2::new(-turn.sin(), turn.cos());
-    let state = target.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+    let state = target.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
     let mover = crate::movement::walkgrid::Mover::default();
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable: the user's eye over the spot's ground height (the
     // walk grid's cell height, 0x0073DE20) to the placeable's place. The user's eye is the head bone's height (1.75
@@ -444,7 +444,7 @@ pub fn use_spot(
     let sees = |p: Vec2| {
         let Some(ground) = ground else { return true };
         let (row, column) = grid.cell_of(p);
-        let from = [p.x, p.y, grid.height(row, column) + paragon_script::EYE_HEIGHT];
+        let from = [p.x, p.y, grid.height(row, column) + paragon_core::EYE_HEIGHT];
         ground.placeable_clear(from, aim, target.id)
     };
     let patch = patches_of(install, target.appearance)
@@ -510,12 +510,12 @@ pub(crate) fn fade_placeables(
         let door = *doors
             .entry(o.appearance)
             .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
-        let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+        let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
         let blocks = door
             && o.active
             && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
         let alpha = placeable_alpha(
-            paragon_script::scene_alpha(&scene.world.0, object.0),
+            paragon_core::scene_alpha(&scene.world.0, object.0),
             door && !blocks && !on,
         );
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {
@@ -539,8 +539,8 @@ mod tests {
     /// alive, and one with no maximum health (never a damageable) keep it.
     #[test]
     fn a_dead_placeable_that_stays_loses_its_patch() {
-        let mut world = paragon_script::World::default();
-        let id = world.add(paragon_script::ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
+        let mut world = paragon_core::World::default();
+        let id = world.add(paragon_core::ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
         let o = world.get_mut(id).unwrap();
         o.state.insert("max_health", 10);
         o.state.insert("health", 0);
@@ -638,9 +638,9 @@ mod tests {
             }
         }
         let (stairs, appearance, z) = stairs.expect("stairs");
-        let mut world = paragon_script::World::default();
+        let mut world = paragon_core::World::default();
         let id = world.add(
-            paragon_script::ObjectType::Placeable,
+            paragon_core::ObjectType::Placeable,
             &stairs.tag,
             &stairs.template,
             0,
@@ -704,7 +704,7 @@ mod tests {
                     1_000_000 + id as u32,
                     crate::movement::walkgrid::CreatureStamp {
                         position: c.at.truncate(),
-                        personal_space: paragon_script::per_space_of(Some(&data), appearance),
+                        personal_space: paragon_core::per_space_of(Some(&data), appearance),
                         ghost: false,
                         soft: false,
                     },
@@ -736,9 +736,9 @@ mod tests {
             .expect("the door");
         let appearance = crate::world::area::placeable_appearance(&install, &p.template).expect("appearance");
         let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
-        let mut world = paragon_script::World::default();
+        let mut world = paragon_core::World::default();
         let id = world.add(
-            paragon_script::ObjectType::Placeable,
+            paragon_core::ObjectType::Placeable,
             &p.tag,
             &p.template,
             0,
@@ -996,12 +996,12 @@ mod tests {
         let install = crate::test_support::install()?;
         let area = crate::world::area::Area::read(&install, name).expect("area");
         let bare = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
-        let mut world = paragon_script::World::default();
+        let mut world = paragon_core::World::default();
         let mut ids = HashMap::default();
         let mut app = App::new();
         for p in &area.placeables {
             let id = world.add(
-                paragon_script::ObjectType::Placeable,
+                paragon_core::ObjectType::Placeable,
                 &p.tag,
                 &p.template,
                 0,
@@ -1011,7 +1011,7 @@ mod tests {
             object.appearance = crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
             object.active = p.active;
             object.facing = p.turn.to_euler(EulerRot::XYZ).2.to_degrees();
-            object.state.insert(paragon_script::PLACEABLE_STATE, p.state);
+            object.state.insert(paragon_core::PLACEABLE_STATE, p.state);
             ids.insert(p.tag.clone(), id);
             app.world_mut()
                 .spawn((ScriptObject(id), crate::world::interact::Usable));
@@ -1136,7 +1136,7 @@ mod tests {
         let area = crate::world::area::Area::read(&install, "pre100ar_kings_camp_night").expect("area");
         let mut grid = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
         let ground = crate::movement::ground::Ground::read(&install, &area.layout);
-        let mut world = paragon_script::World::default();
+        let mut world = paragon_core::World::default();
         let mut door = None;
         for p in &area.placeables {
             let Some(appearance) = crate::world::area::placeable_appearance(&install, &p.template) else {
@@ -1144,7 +1144,7 @@ mod tests {
             };
             let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
             let id = world.add(
-                paragon_script::ObjectType::Placeable,
+                paragon_core::ObjectType::Placeable,
                 &p.tag,
                 &p.template,
                 0,
@@ -1370,7 +1370,7 @@ mod haven_doorway_tests {
                 true,
                 false,
             );
-            let capsule = paragon_script::Controller::new(1.8, 0.35);
+            let capsule = paragon_core::Controller::new(1.8, 0.35);
             let mut slide = crate::movement::ground::controller::Slide(0.0);
             let mut feet = [-9.75f32, 6.5697, 0.0];
             // The walker passes a waypoint only on it (walk.rs's ARRIVED), so one the controller holds short of is walked
@@ -1470,7 +1470,7 @@ mod open_doorway_tests {
                 ["plc_bdoor01_m"],
                 "the wall's box is kinematic"
             );
-            let capsule = paragon_script::Controller::new(1.8, 0.35);
+            let capsule = paragon_core::Controller::new(1.8, 0.35);
             let mut slide = crate::movement::ground::controller::Slide(0.0);
             // The controller scene built first, with the wall closed: the slide then moves the wall's kinematic actor
             // in it, as the node's update does in the game, not a scene built again.
@@ -1538,7 +1538,7 @@ mod haven_walk_tests {
         // The placeables' shapes, as ground.rs's `placeable_shapes` puts them in: a door's by its state, the rest on.
         for id in world.ids() {
             let Some(o) = world.get(id) else { continue };
-            if o.kind != paragon_script::ObjectType::Placeable || o.appearance <= 0 || !o.active {
+            if o.kind != paragon_core::ObjectType::Placeable || o.appearance <= 0 || !o.active {
                 continue;
             }
             let Some((phy, mmh)) = install
@@ -1549,7 +1549,7 @@ mod haven_walk_tests {
             else {
                 continue;
             };
-            let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+            let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
             let on = !crate::movement::ground::is_door(install, o.appearance)
                 || crate::scripting::install_data::placeable_blocks(install, o.appearance, state) == Some(true);
             let half = o.facing.to_radians() * 0.5;
@@ -1566,7 +1566,7 @@ mod haven_walk_tests {
         // A run's frames (6 m/s, a thirtieth of a second) along a route, the waypoints passed by `follow` or only once
         // stood on; where the walk ends.
         let walk = |points: &[Vec3], on_it: bool| {
-            let capsule = paragon_script::Controller::new(1.8, 0.35);
+            let capsule = paragon_core::Controller::new(1.8, 0.35);
             let mut slide = crate::movement::ground::controller::Slide(0.0);
             let mut feet = points[0].to_array();
             let mut next = 1;

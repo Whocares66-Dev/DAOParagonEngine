@@ -1,5 +1,5 @@
 //! The journal and the codex (issue #19): the game's own `journal` movie over what the plots hold. The engine's journal is
-//! derived from plot flags as they are set (paragon-script's `journal_flag`: a quest plot, entry type 1 of plottypes, takes
+//! derived from plot flags as they are set (paragon-core's `journal_flag`: a quest plot, entry type 1 of plottypes, takes
 //! the text of the flag set); the codex is every plot of a codex type (plottypes' IsCodex), unlocked once one of its flags is
 //! set, its descriptions the journal texts of the flags set, in flag order. Names and texts are the talk table's.
 //!
@@ -111,7 +111,7 @@ impl Scene {
 
     /// `OnShow` (0x00708280): each group from what it is the group of, the codex's written as text into a string
     /// (`NotificationCodexGroup` +0x148, 0x004C2B10), the last codex's as the int it is.
-    pub fn on_show(&mut self, journal: &paragon_script::Journal, codex: &[CodexGroupView]) {
+    pub fn on_show(&mut self, journal: &paragon_core::Journal, codex: &[CodexGroupView]) {
         self.notification_quest_group = plot_group(journal, &self.notification_quest);
         self.notification_codex_group = codex_group(codex, &self.notification_codex).to_string();
         self.last_selected_quest_group = plot_group(journal, &self.last_selected_quest);
@@ -132,7 +132,7 @@ impl Scene {
 /// through 0x004C0DE0, read in Ghidra) in the active plots, else the completed; its group, else the same of its parent; none
 /// found, or a quest with neither, empty. (The exe has no guard against a parent chain that loops; a chain can be no longer
 /// than the lists, so here it ends there.)
-pub fn plot_group(journal: &paragon_script::Journal, quest: &str) -> String {
+pub fn plot_group(journal: &paragon_core::Journal, quest: &str) -> String {
     let mut key = quest;
     for _ in 0..=journal.active.len() + journal.completed.len() {
         let Some(entry) = journal
@@ -198,7 +198,7 @@ fn group_priority(resref: &str) -> i32 {
     }
 }
 
-fn quest(talks: &Talks, e: &paragon_script::JournalEntry) -> QuestView {
+fn quest(talks: &Talks, e: &paragon_core::JournalEntry) -> QuestView {
     QuestView {
         resref: e.resref.clone(),
         parent: e.parent.clone(),
@@ -213,8 +213,8 @@ fn quest(talks: &Talks, e: &paragon_script::JournalEntry) -> QuestView {
 
 /// The plots of a codex type that are unlocked (any flag set), by resref.
 fn unlocked(
-    world: &paragon_script::World,
-    plots: &[std::sync::Arc<paragon_script::PlotData>],
+    world: &paragon_core::World,
+    plots: &[std::sync::Arc<paragon_core::PlotData>],
     codex: &[i32],
 ) -> HashSet<String> {
     plots
@@ -273,7 +273,7 @@ pub fn journal_view(
     watch.next = time.elapsed_secs() + 0.5;
     let types = types.get_or_insert_with(|| codex_types(&install.0, &talks));
     let ids: Vec<i32> = types.iter().map(|(r, _)| *r).collect();
-    let plots: &[std::sync::Arc<paragon_script::PlotData>] = crate::scripting::plots::all(&install.0);
+    let plots: &[std::sync::Arc<paragon_core::PlotData>] = crate::scripting::plots::all(&install.0);
     let now = unlocked(&world.0, plots, &ids);
     if watch.known.is_none() {
         // The first look: what is unlocked is read.
@@ -292,12 +292,12 @@ pub fn journal_view(
 
 /// What the screen reads of the journal, as the world has it now.
 fn view_of(
-    w: &paragon_script::World,
+    w: &paragon_core::World,
     install: &daolib_sys::Index,
     talks: &Talks,
     types: &[(i32, String)],
 ) -> crate::ui::tree::JournalView {
-    let plots: &[std::sync::Arc<paragon_script::PlotData>] = crate::scripting::plots::all(install);
+    let plots: &[std::sync::Arc<paragon_core::PlotData>] = crate::scripting::plots::all(install);
     let j = &w.journal;
     let plots_view: Vec<QuestView> = j.active.iter().map(|e| quest(talks, e)).collect();
     let completed: Vec<QuestView> = j.completed.iter().map(|e| quest(talks, e)).collect();
@@ -341,7 +341,7 @@ fn view_of(
             } else {
                 p.flags
                     .iter()
-                    .filter(|f| paragon_script::plot_stored(&words, f.id) && f.journal != u32::MAX)
+                    .filter(|f| paragon_core::plot_stored(&words, f.id) && f.journal != u32::MAX)
                     .filter_map(|f| talks.string(f.journal))
                     .collect()
             };
@@ -400,8 +400,8 @@ pub fn message(message: &str, world: &mut ScriptWorld, tree: &SharedTree) -> boo
 mod tests {
     use super::*;
 
-    fn entry(resref: &str, parent: &str, group: &str) -> paragon_script::JournalEntry {
-        paragon_script::JournalEntry {
+    fn entry(resref: &str, parent: &str, group: &str) -> paragon_core::JournalEntry {
+        paragon_core::JournalEntry {
             resref: resref.into(),
             parent: parent.into(),
             group: group.into(),
@@ -416,7 +416,7 @@ mod tests {
     /// GetPlotGroup (0x006EBC70): the quest's own group, else the nearest parent's, active before completed, exact case.
     #[test]
     fn a_quests_group_is_its_own_else_its_nearest_parents() {
-        let journal = paragon_script::Journal {
+        let journal = paragon_core::Journal {
             active: vec![entry("own", "", "cir_plot_group"), entry("child", "middle", "")],
             completed: vec![entry("middle", "top", ""), entry("top", "", "arl_plot_group")],
             ..Default::default()
@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn a_parent_chain_that_loops_ends() {
-        let journal = paragon_script::Journal {
+        let journal = paragon_core::Journal {
             active: vec![entry("a", "b", ""), entry("b", "a", "")],
             ..Default::default()
         };
@@ -456,7 +456,7 @@ mod tests {
     /// Show fills the groups from what they are of (0x00708280); close clears the notices and keeps the selection (0x00707CB0).
     #[test]
     fn show_fills_the_groups_and_close_keeps_the_selection() {
-        let journal = paragon_script::Journal {
+        let journal = paragon_core::Journal {
             active: vec![entry("q", "", "g")],
             completed: vec![entry("done", "", "h")],
             ..Default::default()

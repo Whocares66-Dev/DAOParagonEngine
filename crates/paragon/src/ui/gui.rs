@@ -31,11 +31,11 @@ use bevy::render::view::ViewTarget;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
 use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Store};
+use paragon_core::GameMode;
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::layers::{Layer, Layers};
 use paragon_gui::player::{Control, Device, ExternalValue, Gui, Host, InitValue, Reply};
-use paragon_script::GameMode;
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
@@ -806,7 +806,7 @@ fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
 }
 
 /// The engine's ShowScene and its hide, told to the scripts: a scene that has come up raises EVENT_TYPE_GUI_OPENED (and the
-/// inventory's, the level-up's and the tactics' their training events; paragon_script::gui_opened), a scene gone lets go of
+/// inventory's, the level-up's and the tactics' their training events; paragon_core::gui_opened), a scene gone lets go of
 /// its shown flag (gui_closed). The rules' `gui_shown` is the one record of what is up as the scripts know it.
 fn scene_events(
     tree: Res<SharedTree>,
@@ -825,7 +825,7 @@ fn scene_events(
         .filter(|s| !up.iter().any(|&(u, _)| u == *s))
         .collect();
     for scene in gone {
-        paragon_script::gui_closed(&mut world.0, scene);
+        paragon_core::gui_closed(&mut world.0, scene);
         debug!("gui: scene {scene} hidden");
     }
     for (scene, container) in up {
@@ -833,7 +833,7 @@ fn scene_events(
             continue;
         }
         crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-            paragon_script::gui_opened(f, scene, container)
+            paragon_core::gui_opened(f, scene, container)
         });
         info!("gui: scene {scene} shown (GUI_OPENED)");
     }
@@ -982,7 +982,7 @@ fn spawn_nodes(
 /// A creature's name: the scripts' (SetName), else its template's (.utc LocName, a string reference), as GetName gives it
 /// (a follower hired by script, Ostagar's recruits, has no name of its own), else its tag; the templates' kept by resref.
 fn creature_name(
-    o: &paragon_script::Object,
+    o: &paragon_core::Object,
     install: &daolib_sys::Index,
     talks: &Talks,
     names: &mut std::collections::HashMap<String, Option<String>>,
@@ -1040,7 +1040,7 @@ fn refresh_tree(
         w.ids()
             .into_iter()
             .rev()
-            .find_map(|id| w.get(id).filter(|o| o.kind == paragon_script::ObjectType::Area))
+            .find_map(|id| w.get(id).filter(|o| o.kind == paragon_core::ObjectType::Area))
     });
     if let Some(area) = area
         && area_names.0 != area.tag.to_ascii_lowercase()
@@ -1058,7 +1058,7 @@ fn refresh_tree(
     }
     tree.area = area_names.1.clone();
     tree.game_mode = w.interface.game_mode;
-    tree.saving_enabled = paragon_script::screens::saving_enabled(w);
+    tree.saving_enabled = paragon_core::screens::saving_enabled(w);
     tree.completion = w.interface.completion;
     tree.loading_up = load_screen.up;
     tree.loading_text.clone_from(&load_screen.text);
@@ -1174,7 +1174,7 @@ fn refresh_tree(
     // The store screen's store: what OpenStore opened, its stock under the same tabs.
     let (store_up, category) = (tree.screen == Screen::Store, tree.category);
     tree.store = w.interface.store.filter(|s| w.get(*s).is_some() && store_up).map(|s| {
-        let (markup, markdown) = paragon_script::store::marks(w, s);
+        let (markup, markdown) = paragon_core::store::marks(w, s);
         let o = w.get(s);
         let name = o
             .and_then(|o| {
@@ -1216,7 +1216,7 @@ fn refresh_tree(
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
             .collect();
         let mut inactive = Vec::new();
-        for id in paragon_script::members_in_order(w) {
+        for id in paragon_core::members_in_order(w) {
             let Some(o) = w.get(id) else { continue };
             let active = o.state.get("weapon_set").copied().unwrap_or(0);
             for (&(set, _), &item) in &o.weapon_sets {
@@ -1265,7 +1265,7 @@ fn refresh_tree(
     // blank. (Blank, not missing: a path that is not there reads undefined, and the movie loaded that as the icon, a black
     // square beside each portrait.) Where the engine makes them was not read; an item's use is taken as its row's
     // (inferred).
-    let shown = |command: Option<&paragon_script::CommandData>| -> (String, String) {
+    let shown = |command: Option<&paragon_core::CommandData>| -> (String, String) {
         let Some(c) = command else { return Default::default() };
         let cell = |table: i32, row: i32, column: &str| install.0.worksheet_cell(table, row, column).ok();
         let text = |table: i32, row: i32, column: &str| {
@@ -1279,7 +1279,7 @@ fn refresh_tree(
                 .and_then(|n| talks.string(n as u32))
                 .unwrap_or_default()
         };
-        if c.kind == paragon_script::USE_ABILITY {
+        if c.kind == paragon_core::USE_ABILITY {
             let ability = c.ints.first().copied().unwrap_or(0);
             return (string(1, ability, "NameStrRef"), text(1, ability, "Icon"));
         }
@@ -1288,7 +1288,7 @@ fn refresh_tree(
         }
         (string(94, c.kind, "StrRef"), text(94, c.kind, "Icon"))
     };
-    let ids = paragon_script::members_in_order(w);
+    let ids = paragon_core::members_in_order(w);
     let data = crate::scripting::install_data::InstallData::new(&install.0, Some(&talks));
     let mut view = |id: u32| -> Option<Member> {
         let o = w.get(id)?;
@@ -1297,16 +1297,16 @@ fn refresh_tree(
         // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
         let mut properties: Vec<i32> = o.properties.keys().map(|(p, _)| *p).collect();
         properties.extend([7, 8]);
-        properties.extend(paragon_script::property_ids(w));
+        properties.extend(paragon_core::property_ids(w));
         properties.sort_unstable();
         properties.dedup();
         // As the engine's producer fills each property's mirror (CCreatureStats 0x0071E300, DAOLib dev/GUI.md "A
         // creature's Attributes.<id>.<field> tokens"): Total for every kind; an attribute's Base and Modifier; a
         // depletable's Current and Modifier; a field it does not write reads 0.
         for p in properties {
-            let value = |kind| paragon_script::property(w, id, p, kind);
+            let value = |kind| paragon_core::property(w, id, p, kind);
             let total = value(1);
-            let (current, base, modifier) = match paragon_script::property_kind(w, p) {
+            let (current, base, modifier) = match paragon_core::property_kind(w, p) {
                 1 => (0.0, value(2), value(4)),
                 3 => (value(3), 0.0, value(4)),
                 2 => (0.0, 0.0, 0.0),
@@ -1326,15 +1326,12 @@ fn refresh_tree(
         };
         // CCCreature 0x006ACBC0, which GuiExternal::CanLevelUpFromCharacterSheet 0x00713FE0 answers: attribute, skill or
         // talent points (properties 34, 35, 36), or a specialisation point (38) with a specialisation open (#302).
-        let points: f32 = [34, 35, 36]
-            .iter()
-            .map(|p| paragon_script::property(w, id, *p, 1))
-            .sum();
+        let points: f32 = [34, 35, 36].iter().map(|p| paragon_core::property(w, id, *p, 1)).sum();
         let can_level_up =
-            points > 0.0 || (paragon_script::property(w, id, 38, 1) > 0.0 && specialisation_open(w, &data, id));
+            points > 0.0 || (paragon_core::property(w, id, 38, 1) > 0.0 && specialisation_open(w, &data, id));
         Some(Member {
             bases,
-            quickbar_locked_out: paragon_script::quickbar_locked_out(w, id),
+            quickbar_locked_out: paragon_core::quickbar_locked_out(w, id),
             // The command under way, and the first that waits (`PendingAction`: the game's showed an ability ordered
             // while the creature was knocked down; that it is the queue's first is inferred).
             action: shown(o.current.as_ref()),
@@ -1352,9 +1349,9 @@ fn refresh_tree(
             equipment,
             weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
             abilities: o.abilities.clone(),
-            tactics: paragon_script::tactics_of(w, id),
+            tactics: paragon_core::tactics_of(w, id),
             effects: effect_icons(&o.effects, |kind| {
-                use paragon_script::Data;
+                use paragon_core::Data;
                 data.m2da_int(136, "BConsiderHostile", kind, "").unwrap_or(0) != 0
             }),
             quickbar_locked: w.interface.quickbars.get(&id).is_some_and(|b| b.locked),
@@ -1369,11 +1366,11 @@ fn refresh_tree(
             // `Stats.ClassHasMana`: the stats' attribute +0x6C, which CCCreatureStats::SetClassHasMana (0x0071A070)
             // sets to cla_ (table 3) BUsesMana != 0 at the class's row whenever the class is set: the script crate's
             // rule (CanUseAbility's mana or stamina), the class being property 27's base.
-            class_has_mana: paragon_script::uses_mana(Some(&data), paragon_script::property(w, id, 27, 2) as i32),
+            class_has_mana: paragon_core::uses_mana(Some(&data), paragon_core::property(w, id, 27, 2) as i32),
             // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in the
             // talk table, set by CCCreatureStats's producer (0x0071E300) when the class changes (0x00719FC0).
             class_name: class_names
-                .entry(paragon_script::property(w, id, 27, 1) as i32)
+                .entry(paragon_core::property(w, id, 27, 1) as i32)
                 .or_insert_with_key(|class| {
                     install
                         .0
@@ -1395,8 +1392,8 @@ fn refresh_tree(
     if tree.module_name != w.module_name {
         tree.module_name.clone_from(&w.module_name);
     }
-    let controlled = paragon_script::controlled(w);
-    tree.in_camp = paragon_script::in_camp(w);
+    let controlled = paragon_core::controlled(w);
+    tree.in_camp = paragon_core::in_camp(w);
     // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220 →
     // `SetSelectedChar`).
     if tree.last_controlled != controlled {
@@ -1412,22 +1409,22 @@ fn refresh_tree(
         None
     };
     // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
-    tree.pool = paragon_script::party_pool(w)
+    tree.pool = paragon_core::party_pool(w)
         .into_iter()
         .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
         .collect();
-    tree.selection = paragon_script::selection(w);
+    tree.selection = paragon_core::selection(w);
     tree.hold = w.party_state.hold;
     // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but for the
     // screens' arrows): its current bar's slots, as the party data's QuickSlots list is rebuilt from the
     // bar (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
     // ability row read once. An item slot shows its item (0x0062D760: SourceItem, its tag, name and template, and the item's
     // own icon in place of the ability's).
-    let mut slots = vec![Slot::default(); paragon_script::QUICKSLOTS as usize];
+    let mut slots = vec![Slot::default(); paragon_core::QUICKSLOTS as usize];
     if let Some(bar) = w.interface.quickbars.get(&selected_id) {
         for (&(b, n), record) in &bar.slots {
             let (ability, item) = (record.ability, record.item);
-            if b != bar.current || !(0..paragon_script::QUICKSLOTS).contains(&n) || ability == 0 {
+            if b != bar.current || !(0..paragon_core::QUICKSLOTS).contains(&n) || ability == 0 {
                 continue;
             }
             let mut slot = cache
@@ -1480,7 +1477,7 @@ fn refresh_tree(
             let usable = if slot.ability == 0 {
                 Ok(())
             } else {
-                paragon_script::quickslot_usable(w, Some(&data), selected_id, n as i32, conjuring)
+                paragon_core::quickslot_usable(w, Some(&data), selected_id, n as i32, conjuring)
             };
             slot.unusable = usable.is_err();
             slot.error = usable.err().flatten().unwrap_or(0);
@@ -1616,7 +1613,7 @@ impl ItemCache {
                 .worksheet_cell_hashed(107, property, 0x4FE5_E973)
                 .ok()
                 .and_then(|c| c.number())
-                .is_some_and(|n| n as i32 == paragon_script::RESTRICTION)
+                .is_some_and(|n| n as i32 == paragon_core::RESTRICTION)
         })
     }
 
@@ -1663,7 +1660,7 @@ impl ItemCache {
 /// An item as the inventory movie reads it: its name and icon from its template (`.uti`: Name, Icon), else its base item's
 /// (bitm_base's NameStrRef and DefaultIcon).
 fn item_view(
-    w: &paragon_script::World,
+    w: &paragon_core::World,
     install: &daolib_sys::Index,
     talks: &Talks,
     cache: &mut ItemCache,
@@ -1728,7 +1725,7 @@ fn gone_item_view(
     talks: &Talks,
     cache: &mut ItemCache,
     id: u32,
-    copy: &paragon_script::QuickSlot,
+    copy: &paragon_core::QuickSlot,
 ) -> crate::ui::tree::ItemView {
     let template = cache.template(install, talks, &copy.template).clone();
     crate::ui::tree::ItemView {
@@ -1935,7 +1932,7 @@ impl Host for Hook {
                 let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
                 let level = m.attributes.get(&15).map_or(0.0, |a| a.1);
                 let base = |p: i32| m.bases.get(&p).map_or(0.0, |b| b.0);
-                let open = paragon_script::ability_open(&data, level, |a| m.abilities.contains(&a), base, ability);
+                let open = paragon_core::ability_open(&data, level, |a| m.abilities.contains(&a), base, ability);
                 Some(ExternalValue::Bool(open).into())
             }
             // "<creature> <item>" (CreatureCanUseItem 0x00715180 → `CCCreature::ForScript_CanUseItem` 0x006AE8B0): requirements.rs.
@@ -3061,8 +3058,8 @@ fn drive(
     }
     if let Some(member) = portrait_clicked {
         let add = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-        if paragon_script::party_members(&world.0).contains(&member) {
-            let changed = paragon_script::select(&mut world.0, member, add);
+        if paragon_core::party_members(&world.0).contains(&member) {
+            let changed = paragon_core::select(&mut world.0, member, add);
             info!(
                 "portrait click: {} {}",
                 world.0.get(member).map_or("?", |o| o.tag.as_str()),
@@ -3270,9 +3267,9 @@ fn portrait_talk(
     // Another member than the one controlled, the controlled creature having no order (the engine's rule), and no
     // conversation playing.
     if dialogue.is_playing()
-        || member == paragon_script::controlled(&world.0)
-        || !world.0.idle(paragon_script::controlled(&world.0))
-        || !paragon_script::party_members(&world.0).contains(&member)
+        || member == paragon_core::controlled(&world.0)
+        || !world.0.idle(paragon_core::controlled(&world.0))
+        || !paragon_core::party_members(&world.0).contains(&member)
     {
         return;
     }
@@ -3540,7 +3537,7 @@ fn screen_message(
     let name = name.strip_prefix("GUI.").unwrap_or(name);
     let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     // The creature a `GUI.SelectedChar` message goes to.
-    let controlled = paragon_script::controlled(&world.0);
+    let controlled = paragon_core::controlled(&world.0);
     let who = tree.0.lock().unwrap().selected_char.unwrap_or(controlled);
     match name {
         // `ToggleFullScreenGUI <scene>`: hides the scene if it is the one up, else shows it (any other full-screen
@@ -3706,7 +3703,7 @@ fn screen_message(
                 .next()
                 .and_then(|w| w.parse::<f64>().ok())
                 .map(|v| v as i64 as u32);
-            let Some(follower) = follower.filter(|f| paragon_script::party_pool(&world.0).contains(f)) else {
+            let Some(follower) = follower.filter(|f| paragon_core::party_pool(&world.0).contains(f)) else {
                 return true;
             };
             tree.0.lock().unwrap().gui_follower = Some(follower);
@@ -3756,7 +3753,7 @@ fn screen_message(
         // The portraits' select-all toggle (Portraits.as SelectAllToggle_mc: both buttons send it), as `=` does
         // (follow.rs): ToggleFullPartySelectMessage (0x00636E40).
         "Party.ToggleFullPartySelectMessage" | "ToggleFullPartySelectMessage" => {
-            paragon_script::select_all(&mut world.0);
+            paragon_core::select_all(&mut world.0);
         }
         // The portraits' hold toggle writes the party's HoldPositions (Portraits.as HoldPositionToggle_mc: SetValue
         // Party.HoldPositions true, the second button false; party +0xA4, as H toggles it, 0x0062F1F0).
@@ -3781,9 +3778,9 @@ fn screen_message(
         | "SelectNextCharacter"
         | "SelectPreviousCharacter" => {
             let members = if tree.0.lock().unwrap().in_camp {
-                paragon_script::party_pool(&world.0)
+                paragon_core::party_pool(&world.0)
             } else {
-                paragon_script::members_in_order(&world.0)
+                paragon_core::members_in_order(&world.0)
             };
             if let Some(next) = adjacent_member(&members, who, name.starts_with("SelectNext")) {
                 let record_up = {
@@ -3803,10 +3800,10 @@ fn screen_message(
             let item = item as u32;
             let slot = n.get(1).copied().unwrap_or(255);
             let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match name {
-                "SelectedChar.EquipItem" => paragon_script::equip_item(f, who, item, slot),
-                "SelectedChar.UnequipItem" => paragon_script::unequip_item(f, item),
+                "SelectedChar.EquipItem" => paragon_core::equip_item(f, who, item, slot),
+                "SelectedChar.UnequipItem" => paragon_core::unequip_item(f, item),
                 _ => {
-                    paragon_script::destroy_item(f, item);
+                    paragon_core::destroy_item(f, item);
                     true
                 }
             });
@@ -3823,23 +3820,23 @@ fn screen_message(
                 .0
                 .get(who)
                 .and_then(|o| o.current.as_ref())
-                .is_some_and(|c| matches!(c.kind, paragon_script::ATTACK | paragon_script::USE_ABILITY));
+                .is_some_and(|c| matches!(c.kind, paragon_core::ATTACK | paragon_core::USE_ABILITY));
             if busy {
                 world.0.clear_all_commands_hard(who);
             }
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_script::switch_weapon_set(f, who, -1);
+                paragon_core::switch_weapon_set(f, who, -1);
             });
         }
         "SelectedChar.SwitchWeaponSetNow" => {
             if let Some(&set) = n.first() {
                 crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                    paragon_script::switch_weapon_set(f, who, set);
+                    paragon_core::switch_weapon_set(f, who, set);
                 });
             }
         }
         // `FindAbilityChains <creature> <type> <mode>`: the level-up's list of that type for the creature, made by
-        // paragon-script's `ability_chains` (the one rule of what it has and can learn) and served under `CharGenCreature.Stats`.
+        // paragon-core's `ability_chains` (the one rule of what it has and can learn) and served under `CharGenCreature.Stats`.
         "GameModeController.FindAbilityChains" => {
             let (Some(&c), Some(&kind), Some(&mode)) = (n.first(), n.get(1), n.get(2)) else {
                 return true;
@@ -3853,7 +3850,7 @@ fn screen_message(
                 return true;
             };
             info!("gui: gift {item} to {follower}");
-            paragon_script::gift_item(&mut world.0, follower as u32, item as u32);
+            paragon_core::gift_item(&mut world.0, follower as u32, item as u32);
         }
         // An alert faded out or clicked (notifications.gfx's `Alert.Hide`).
         "Party.HideAlert" => {
@@ -3897,7 +3894,7 @@ fn screen_message(
         "GUIInventory.SetBackpackSort" => tree.0.lock().unwrap().sort = n.first().copied().unwrap_or(0),
         "GUIInventory.ClearNewlyAcquiredFlag" => {
             if let Some(&id) = n.first() {
-                paragon_script::clear_newly_acquired(&mut world.0, id as u32);
+                paragon_core::clear_newly_acquired(&mut world.0, id as u32);
             }
         }
         _ => return false,
@@ -3927,7 +3924,7 @@ fn adjacent_member(members: &[u32], from: u32, next: bool) -> Option<u32> {
     Some(members[(at + step) % members.len()])
 }
 
-/// The level-up's list of a type for a creature, made by paragon-script's `ability_chains` (the one rule of what it has and can
+/// The level-up's list of a type for a creature, made by paragon-core's `ability_chains` (the one rule of what it has and can
 /// learn) and served under `CharGenCreature.Stats`.
 #[allow(clippy::too_many_arguments)]
 fn make_chains(
@@ -3941,7 +3938,7 @@ fn make_chains(
     mode: i32,
 ) {
     let entries = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-        paragon_script::ability_chains(f, creature, kind, mode)
+        paragon_core::ability_chains(f, creature, kind, mode)
     });
     let views = entries
         .into_iter()
@@ -4056,13 +4053,9 @@ fn levelup_chains(
         abilities.sort_unstable();
         abilities.hash(&mut h);
         for p in 1..=6 {
-            paragon_script::property(&world.0, creature, p, 1)
-                .to_bits()
-                .hash(&mut h);
+            paragon_core::property(&world.0, creature, p, 1).to_bits().hash(&mut h);
         }
-        paragon_script::property(&world.0, creature, 15, 1)
-            .to_bits()
-            .hash(&mut h);
+        paragon_core::property(&world.0, creature, 15, 1).to_bits().hash(&mut h);
     }
     mode.hash(&mut h);
     kinds.hash(&mut h);
@@ -4493,9 +4486,9 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
             .lock()
             .unwrap()
             .selected_char
-            .unwrap_or_else(|| paragon_script::controlled(&world.0));
+            .unwrap_or_else(|| paragon_core::controlled(&world.0));
         let loot = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-            paragon_script::acquire_all_items(f, to, id)
+            paragon_core::acquire_all_items(f, to, id)
         });
         flash_if_full(tree, loot.failed);
     } else if let Some(id) = message
@@ -4508,9 +4501,9 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
             .lock()
             .unwrap()
             .selected_char
-            .unwrap_or_else(|| paragon_script::controlled(&world.0));
+            .unwrap_or_else(|| paragon_core::controlled(&world.0));
         let loot = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-            paragon_script::acquire_item(f, to, id)
+            paragon_core::acquire_item(f, to, id)
         });
         flash_if_full(tree, loot.failed);
     } else if let Some(id) = message
@@ -4519,14 +4512,14 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
     {
         if let Some(container) = world.0.interface.open_container {
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_script::container_acquire_item(f, container, id)
+                paragon_core::container_acquire_item(f, container, id)
             });
         }
     } else if message == "Container.InventoryClosedMessage" || message == "GUI.HideFullScreenGUI" {
         // The panel closed runs the container's emptied check (an empty body bag is no more interactive).
         if let Some(container) = world.0.interface.open_container.take() {
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_script::close_container(f, container)
+                paragon_core::close_container(f, container)
             });
         }
         // The screen is told it is closing (its `FinishScene`, where a level-up sends its end) before it is taken away.
@@ -4545,7 +4538,7 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         let tag = p.next().unwrap_or_default();
         if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
             let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
-            paragon_script::set_quickslot(&mut world.0, Some(&data), creature, slot, ability, tag);
+            paragon_core::set_quickslot(&mut world.0, Some(&data), creature, slot, ability, tag);
         }
     } else {
         return false;
@@ -4603,11 +4596,11 @@ fn actions(
             let caster = word(1)
                 .map(|c| c as u32)
                 .filter(|c| world.0.get(*c).is_some())
-                .unwrap_or_else(|| paragon_script::controlled(&world.0));
+                .unwrap_or_else(|| paragon_core::controlled(&world.0));
             let item = word(2)
                 .map(|i| i as u32)
                 .filter(|i| world.0.get(*i).is_some_and(|o| o.item.is_some()))
-                .unwrap_or(paragon_script::OBJECT_INVALID);
+                .unwrap_or(paragon_core::OBJECT_INVALID);
             let conjuring = crate::scripting::abilities::conjuring_of(&casts, caster);
             crate::input::aim::perform_ability(
                 &mut world,
@@ -4726,11 +4719,11 @@ pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
 /// from the profile and by `UnlockAchievement`; Paragon's is the script world's `achievement_names`). A base class's
 /// Achievement is empty, so it never counts. The set is seeded from the
 /// player's profile at the world's start (scripting.rs `seed_achievements`).
-fn specialisation_open(w: &paragon_script::World, data: &crate::scripting::install_data::InstallData, id: u32) -> bool {
-    use paragon_script::Data;
+fn specialisation_open(w: &paragon_core::World, data: &crate::scripting::install_data::InstallData, id: u32) -> bool {
+    use paragon_core::Data;
     const TABLE_CLASSES: i32 = 3;
     let Some(o) = w.get(id) else { return false };
-    let class = paragon_script::property(w, id, 27, 1) as i32;
+    let class = paragon_core::property(w, id, 27, 1) as i32;
     let rows = data.m2da_rows(TABLE_CLASSES, "").unwrap_or(0);
     (0..rows)
         .filter_map(|i| data.m2da_row_id(TABLE_CLASSES, i, ""))

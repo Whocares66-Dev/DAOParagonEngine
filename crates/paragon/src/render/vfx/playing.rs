@@ -128,18 +128,18 @@ pub(crate) fn fitted_duration(asset: &EffectAsset, duration_type: i32, duration:
     let only = impact_only(asset);
     match duration_type {
         INSTANT if only => return None,
-        INSTANT | paragon_script::DURATION_TEMPORARY => {}
+        INSTANT | paragon_core::DURATION_TEMPORARY => {}
         _ if !only => return None,
         _ => {}
     }
     let seconds = |phase: usize| asset.phases[phase].as_ref().map_or(0.0, |c| c.seconds.max(0.0));
     let clips = seconds(IMPACT) + seconds(DURATION);
-    if duration_type != paragon_script::DURATION_TEMPORARY {
-        return Some((paragon_script::DURATION_TEMPORARY, clips));
+    if duration_type != paragon_core::DURATION_TEMPORARY {
+        return Some((paragon_core::DURATION_TEMPORARY, clips));
     }
     let lasting = if only { duration.min(clips) } else { duration };
     Some((
-        paragon_script::DURATION_TEMPORARY,
+        paragon_core::DURATION_TEMPORARY,
         (lasting - seconds(CESSATION)).max(0.0),
     ))
 }

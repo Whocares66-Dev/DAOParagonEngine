@@ -1,6 +1,6 @@
 //! The tutorial boxes (#162): what popuplayer.gfx reads of the engine's tutorial control, and its Consume.
 //!
-//! The rules are paragon-script's (`tutorials.rs`, `world.interface.tutorials`): a tutorial plot's flag adds its pages
+//! The rules are paragon-core's (`tutorials.rs`, `world.interface.tutorials`): a tutorial plot's flag adds its pages
 //! (SetPlotFlag's tail, AddTutorial), ConsumeTutorial takes the head or all, and the control's enabled and paused flags
 //! follow the game mode (DAOLib PLOTS.md:22). The movie's PopupLayer (lib-agent-2's FFDec listing) observes the token
 //! `Tutorials.TutorialList` and `Tutorials.Enabled`; while the list has entries and Enabled is not 0 it shows the head's
@@ -91,7 +91,7 @@ pub fn consume(world: &mut ScriptWorld, mode: i32) {
         .0
         .interface
         .tutorials
-        .consume(paragon_script::tutorials::Consume::of(mode));
+        .consume(paragon_core::tutorials::Consume::of(mode));
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ use crate::scripting::ScriptWorld;
 use crate::world::level::Install;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 
 /// How fast the applied occlusion follows its target, per second (0x00AFEBC0; `sound_settings` row 2 says the same and is
 /// not read).

@@ -12,7 +12,7 @@
 //!
 //! A sync or effect victim's clip with a gob track moves it too (the knockdown's fall and get-up, a death): the clip's
 //! placement (`ApplyAnimationPlacement` 0x007A3370, from `PlayClipTimed` 0x007A4D50) gives the root motion a target place
-//! and yaw that `RootMotion::Update` (0x00A65ED0) lerps to over [`paragon_script::sync::end_ms`], and the result goes
+//! and yaw that `RootMotion::Update` (0x00A65ED0) lerps to over [`paragon_core::sync::end_ms`], and the result goes
 //! through the movement controller's step (`ApplyRootMotion`'s vtable 0x11c, `movement::walk::controller_move`), so walls
 //! stop it.
 //!
@@ -21,7 +21,7 @@
 
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
-use paragon_script::movement::{lerp_yaw, plain_placement};
+use paragon_core::movement::{lerp_yaw, plain_placement};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A clip's root motion as the controller needs it before the clip plays.
@@ -147,9 +147,9 @@ struct Lerp {
     time_ms: i32,
 }
 
-/// One update's lerp of a place toward its target (`RootMotion::Update` 0x00A65ED0), the rule in paragon_script::movement.
+/// One update's lerp of a place toward its target (`RootMotion::Update` 0x00A65ED0), the rule in paragon_core::movement.
 pub fn lerp_toward(from: Vec3, target: Vec3, ms: i32, time_ms: i32, end_ms: i32) -> Vec3 {
-    Vec3::from(paragon_script::movement::lerp_toward(
+    Vec3::from(paragon_core::movement::lerp_toward(
         from.to_array(),
         target.to_array(),
         ms,
@@ -264,7 +264,7 @@ fn apply(
                 if script
                     .0
                     .get(object.0)
-                    .is_some_and(|o| o.locals.ints.get(paragon_script::SPAWN_DEAD).copied().unwrap_or(0) == 1)
+                    .is_some_and(|o| o.locals.ints.get(paragon_core::SPAWN_DEAD).copied().unwrap_or(0) == 1)
                 {
                     continue;
                 }
@@ -277,7 +277,7 @@ fn apply(
                 let stepped = crate::movement::walk::controller_move(
                     ground,
                     script.bypass_change_detection(),
-                    data.as_ref().map(|d| d as &dyn paragon_script::Data),
+                    data.as_ref().map(|d| d as &dyn paragon_core::Data),
                     object.0,
                     &positions,
                     transform.translation,

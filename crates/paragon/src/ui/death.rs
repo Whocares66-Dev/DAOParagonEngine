@@ -11,7 +11,7 @@
 //!   contents and pushes SaveLoad in load mode over it; Quit sends `GameModeController.ShutDownToStartMenuMessage`;
 //!   captured's OK sends `GameModeController.DeathResurrectPartyMessage`, which queues EVENT_TYPE_DEATH_RES_PARTY (61) to
 //!   the module with the hero as object 0 (module_core resurrects the party and goes back to explore). The rules (that
-//!   message, saving being off in the mode) are paragon-script's `screens`; `CapturedOnDeath` is never cleared by the engine.
+//!   message, saving being off in the mode) are paragon-core's `screens`; `CapturedOnDeath` is never cleared by the engine.
 //!
 //! The load screen shows the movie's contents again as it closes (SaveLoad's own `InvokeCallbackMessage DeathScreen
 //! DeathScreen.ShowContents`, seen in play).
@@ -25,7 +25,7 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 
 /// What the screen reads, kept in the tree while the mode lasts; the save list made for the load as the mode is entered.
 pub(crate) fn tell(
@@ -77,7 +77,7 @@ pub(crate) fn message(message: &str, world: &mut ScriptWorld) -> bool {
     if message != "GameModeController.DeathResurrectPartyMessage" {
         return false;
     }
-    if paragon_script::screens::death_resurrect(&mut world.0) {
+    if paragon_core::screens::death_resurrect(&mut world.0) {
         info!("death screen: the party raised (DEATH_RES_PARTY)");
     }
     true

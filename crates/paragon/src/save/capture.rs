@@ -21,7 +21,7 @@ use daolib_sys::save::{
     SavedEvent, SavedItem, SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedScriptEvent, SavedStore,
     SavedSubaction, SavedTrigger, SavedWaypoint, Stat, Var, VarValue,
 };
-use paragon_script::{EffectData, Locals, Object, ObjectType, World};
+use paragon_core::{EffectData, Locals, Object, ObjectType, World};
 use std::path::{Path, PathBuf};
 
 /// The folder Paragon keeps its saves in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.
@@ -138,7 +138,7 @@ fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
         .collect()
 }
 
-fn quest_of(e: &paragon_script::JournalEntry) -> SavedQuest {
+fn quest_of(e: &paragon_core::JournalEntry) -> SavedQuest {
     SavedQuest {
         resref: e.resref.clone(),
         parent: e.parent.clone(),
@@ -177,7 +177,7 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         property_effects: i.props.property_effects.clone(),
         // ItemSubitemsResRefs from the rune slots (the writer 0x00754020: none where every slot is empty, else each slot's
         // rune's template, empty for an empty one or a rune gone).
-        subitems: if i.runes.iter().all(|r| *r == paragon_script::OBJECT_INVALID) {
+        subitems: if i.runes.iter().all(|r| *r == paragon_core::OBJECT_INVALID) {
             Vec::new()
         } else {
             i.runes
@@ -221,11 +221,11 @@ fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
         .into_iter()
         .map(|p| {
             // A depletable's regeneration properties (16304, 16303), its own or its row's.
-            let regeneration = paragon_script::regeneration_of(world, o, p);
+            let regeneration = paragon_core::regeneration_of(world, o, p);
             Stat {
                 property: p,
                 base: o.properties.get(&(p, 2)).copied().unwrap_or(0.0),
-                modifier: paragon_script::saved_modifier(
+                modifier: paragon_core::saved_modifier(
                     world,
                     o.id,
                     p,
@@ -279,7 +279,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
             .iter()
             .filter_map(|((s, slot), item)| item_of(world, *item, [*slot as f32, *s as f32, 0.0])),
     );
-    let pooled = paragon_script::party_pool(world).contains(&id) || id == world.hero();
+    let pooled = paragon_core::party_pool(world).contains(&id) || id == world.hero();
     let (plot, plain): (Vec<u32>, Vec<u32>) = o
         .inventory
         .iter()
@@ -352,7 +352,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         // The party-wide properties (ids 2000 and up) are one shared set, written into the hero's record alone and left empty
         // in every other (SavegameHeroicPartyStatList 16352; DAOLib dev/PROPERTIES.md).
         heroic_party_stats: if hero {
-            paragon_script::party_properties_saved(world)
+            paragon_core::party_properties_saved(world)
                 .into_iter()
                 .map(|(index, base)| Stat {
                     property: index,
@@ -400,7 +400,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
             Vec::new()
         },
         // SavegamePlayerSoundSet (16951): the creature's set (+0x96C).
-        sound_set: paragon_script::sound_set(world, id).to_owned(),
+        sound_set: paragon_core::sound_set(world, id).to_owned(),
         class_ranks: Vec::new(),
         commands,
         current_command,
@@ -421,7 +421,7 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
         tag: o.tag.clone(),
         position: o.position,
         orientation: quaternion(o.facing),
-        state: state(paragon_script::PLACEABLE_STATE).unwrap_or(0),
+        state: state(paragon_core::PLACEABLE_STATE).unwrap_or(0),
         useable: state("interactive").unwrap_or(1) != 0,
         active: o.active,
         immortal: state("immortal").unwrap_or(0) != 0,
@@ -481,7 +481,7 @@ fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
 
 /// The objects that go with the party from area to area: the hero, the pool, the followers outside it.
 pub(crate) fn travelling(world: &World) -> Vec<u32> {
-    let mut all = paragon_script::party_pool(world);
+    let mut all = paragon_core::party_pool(world);
     all.push(world.hero());
     all.extend(world.party_state.non_party.iter().copied());
     all
@@ -582,7 +582,7 @@ pub fn capture(
 ) -> Result<Save, String> {
     let hero = world.hero();
     let h = world.get(hero).ok_or("no hero")?;
-    let lead = world.get(paragon_script::controlled(world)).unwrap_or(h);
+    let lead = world.get(paragon_core::controlled(world)).unwrap_or(h);
     let here = world.get(h.area).map(|a| a.tag.clone()).unwrap_or_default();
     // The areas the script world has objects of: each as a saved struct; the base's others kept.
     let mut areas: Vec<SavedArea> = Vec::new();
@@ -718,14 +718,14 @@ pub fn capture(
     let (plot_items, backpack): (Vec<u32>, Vec<u32>) = pack
         .into_iter()
         .partition(|id| world.get(*id).and_then(|o| o.item.as_ref()).is_some_and(|i| i.plot));
-    let approvals = paragon_script::approval_records(world);
+    let approvals = paragon_core::approval_records(world);
     let party = SavedParty {
         id: party_id,
         // In the active list's order first (the order the members joined in), then the rest of the pool by id: a load joins them
         // in this order.
         pool: {
-            let mut order = paragon_script::party_members(world);
-            let rest: Vec<u32> = paragon_script::party_pool(world)
+            let mut order = paragon_core::party_members(world);
+            let rest: Vec<u32> = paragon_core::party_pool(world)
                 .into_iter()
                 .filter(|m| !order.contains(m))
                 .collect();
@@ -745,8 +745,8 @@ pub fn capture(
             .unwrap_or(0),
         max_items: world.max_slots(hero),
         recipes: world.recipes.clone(),
-        selected: paragon_script::selection(world).first().copied().unwrap_or(hero),
-        leader: paragon_script::leader(world),
+        selected: paragon_core::selection(world).first().copied().unwrap_or(hero),
+        leader: paragon_core::leader(world),
         approval: approvals.iter().map(|r| (r.0, r.1)).collect(),
         approval_desc: approvals.iter().filter_map(|r| r.2.map(|d| (r.0, d))).collect(),
         picker_gui_status: world.interface.party_picker,
@@ -789,7 +789,7 @@ pub fn capture(
         next,
     );
     save.world_timer = world.world_timer();
-    save.next_effect_id = paragon_script::effect_counter(world);
+    save.next_effect_id = paragon_core::effect_counter(world);
     save.events = events_of(world);
     if let Some(base) = base {
         keep_stored_poses(&mut save, base, tree);
@@ -880,8 +880,8 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
     // An event due at the same moment, to the millisecond or so of the clocks' rounding, keeps the file's day and time.
     // An event already due when the file was saved is restored as due now (`restore_events` clamps), so it is written at the
     // clock of the capture and not at its own moment: the file's moment stays while it is still overdue.
-    let moment = |e: &SavedEvent| i64::from(e.day) * paragon_script::DAY_MS + i64::from(e.time);
-    let clock = |t: (i32, i32)| i64::from(t.0) * paragon_script::DAY_MS + i64::from(t.1);
+    let moment = |e: &SavedEvent| i64::from(e.day) * paragon_core::DAY_MS + i64::from(e.time);
+    let clock = |t: (i32, i32)| i64::from(t.0) * paragon_core::DAY_MS + i64::from(t.1);
     let (was, now) = (clock(base.world_timer), clock(save.world_timer));
     // The script's own target is the entry's where the file had none, and the caller the script's creator (`restore_events`):
     // an event that is the file's still is written as the file has it, with its none and its caller.
@@ -1099,7 +1099,7 @@ pub fn split_save_abilities(save: &mut Save, install: &daolib_sys::Index) {
 /// given (`AddAbility` 0x0071EAC0 appends to its type's vector). An item's ability (type 4) is not saved: the item gives
 /// it again; one with no row is in none (`AddAbility` returns before the add).
 fn split_abilities<'a>(creatures: impl Iterator<Item = &'a mut SavedCreature>, type_of: &dyn Fn(i32) -> Option<i32>) {
-    use paragon_script::{Abilities, SKILL_ABILITY, SPELL_ABILITY, TALENT_ABILITY};
+    use paragon_core::{Abilities, SKILL_ABILITY, SPELL_ABILITY, TALENT_ABILITY};
     for c in creatures {
         let mut all = Abilities::default();
         all.extend(std::mem::take(&mut c.talents));
@@ -1162,7 +1162,7 @@ pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
 
 /// DoAutoSave's request (script command 513, DAOLib dev/script_commands/players.md): with the options' `AutoSave` on, the
 /// engine sends the save proxy a SaveGameMessage of slot -1 (the proxy chooses) and kind 1, an autosave with no name. The
-/// mode controller's check (0x006CB740) is made as the script asks (`paragon_script::interface::may_autosave`: refused
+/// mode controller's check (0x006CB740) is made as the script asks (`paragon_core::interface::may_autosave`: refused
 /// only around loading), and the proxy's +0x5C (GM_DEAD's) does not gate it. The slot is the character's first free of
 /// four, else its oldest ([`autosave_slot`]), chosen as the message is handled, loaded with `paragon:<name>`. The option
 /// is read from the game's ini when asked for. The save itself is the loading mode's, under the Saving scene (saving.rs);
@@ -1171,7 +1171,7 @@ pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
 pub fn autosave(world: &mut bevy::ecs::world::World) {
     let asked = world
         .get_resource_mut::<crate::scripting::ScriptWorld>()
-        .is_some_and(|mut w| paragon_script::take_autosave(&mut w.0));
+        .is_some_and(|mut w| paragon_core::take_autosave(&mut w.0));
     if !asked || crate::ui::options::Options::load().number("GameOptions.AutoSave") == 0.0 {
         return;
     }
@@ -1331,7 +1331,7 @@ mod tests {
         // The selection and the leader, as the host restores them (savegame.rs).
         let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
         let (selected, leader) = (known(save.party.selected), known(save.party.leader));
-        paragon_script::restore_selected(&mut world, selected, leader);
+        paragon_core::restore_selected(&mut world, selected, leader);
         let again = capture(
             &world,
             Some(&save),
@@ -1382,7 +1382,7 @@ mod tests {
     /// from what another captured captures the same (save, load, save).
     #[test]
     fn commands_tactics_events_and_clocks_round_trip() {
-        use paragon_script::{CommandData, Queued, WAIT};
+        use paragon_core::{CommandData, Queued, WAIT};
         let mut world = World::default();
         world.now = 40.0;
         world.set_clocks(450_280, 5_610_030, 4_241.0);
@@ -1402,10 +1402,10 @@ mod tests {
             );
         }
         let walking = CommandData {
-            kind: paragon_script::MOVE_TO_LOCATION,
+            kind: paragon_core::MOVE_TO_LOCATION,
             ints: vec![1],
             flags: vec![false, true],
-            location: Some(paragon_script::Location {
+            location: Some(paragon_core::Location {
                 area,
                 position: [3.0, 4.0, 0.0],
                 facing: 90.0,
@@ -1434,7 +1434,7 @@ mod tests {
             ..tactics
         };
         crate::save::savecommand::restore_tactics(&mut world, hero, &tactics);
-        let mut event = paragon_script::EventData::new(1001);
+        let mut event = paragon_core::EventData::new(1001);
         event.creator = hero;
         event.target = hero;
         event.ints = vec![5];
@@ -1508,8 +1508,8 @@ mod tests {
         let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
         savegame::adopt_party(&mut world, area);
         let id = world.add(ObjectType::Creature, "alistair", "alistair", area, [1.0, 2.0, 0.0]);
-        paragon_script::restore_follower_state(&mut world, id, 1);
-        paragon_script::restore_approval(&mut world, &[(id as i32, 37, Some(555))]);
+        paragon_core::restore_follower_state(&mut world, id, 1);
+        paragon_core::restore_approval(&mut world, &[(id as i32, 37, Some(555))]);
         let tree = savegame::SaveTree::default();
         let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
         assert_eq!(first.party.approval, vec![(id as i32, 37)]);
@@ -1531,10 +1531,10 @@ mod tests {
             .iter()
             .map(|&(i, l)| (i, l, read.party.approval_desc.iter().find(|d| d.0 == i).map(|d| d.1)))
             .collect();
-        paragon_script::restore_approval(&mut again, &records);
+        paragon_core::restore_approval(&mut again, &records);
         assert_eq!(
-            paragon_script::approval_records(&again),
-            paragon_script::approval_records(&world)
+            paragon_core::approval_records(&again),
+            paragon_core::approval_records(&world)
         );
     }
 
@@ -1546,7 +1546,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
         savegame::adopt_party(&mut world, area);
         let id = world.add(ObjectType::Creature, "sten", "sten", area, [1.0, 2.0, 0.0]);
-        paragon_script::restore_follower_state(&mut world, id, 1);
+        paragon_core::restore_follower_state(&mut world, id, 1);
         let saved = SavedCreature {
             follower_state: 1,
             follower_locked: true,
@@ -1555,7 +1555,7 @@ mod tests {
             ..Default::default()
         };
         {
-            let mut f = paragon_script::Functions::new(&mut world);
+            let mut f = paragon_core::Functions::new(&mut world);
             savegame::apply_creature(&mut f, id, &saved);
         }
         let again = creature_of(&world, id, false, &|_, _| None).expect("captured");
@@ -1573,7 +1573,7 @@ mod tests {
         let states = [("sten", 1), ("morrigan", 2), ("wynne", 7)];
         for (tag, state) in states {
             let id = world.add(ObjectType::Creature, tag, tag, area, [1.0, 2.0, 0.0]);
-            paragon_script::restore_follower_state(&mut world, id, state);
+            paragon_core::restore_follower_state(&mut world, id, state);
             if tag == "sten" {
                 world.get_mut(id).unwrap().creature.modal.extend([200, 201]);
             }
@@ -1600,7 +1600,7 @@ mod tests {
         savegame::adopt_party(&mut again, area2);
         for m in &read.party.pool {
             let id = again.add(ObjectType::Creature, &m.template, &m.tag, area2, m.position);
-            paragon_script::restore_follower_state(&mut again, id, m.follower_state);
+            paragon_core::restore_follower_state(&mut again, id, m.follower_state);
             again
                 .get_mut(id)
                 .unwrap()
@@ -1617,18 +1617,14 @@ mod tests {
                 "{tag}"
             );
         }
-        assert_eq!(
-            paragon_script::party_members(&again).len(),
-            3,
-            "the hero, Sten and Wynne"
-        );
+        assert_eq!(paragon_core::party_members(&again).len(), 3, "the hero, Sten and Wynne");
     }
 
     /// A Paragon save from before the state was kept wrote a bool: true reads as ACTIVE.
     /// The engine's made ammunition is never written (item +0x5D0), a real item in the same slot is.
     #[test]
     fn made_ammunition_is_not_saved() {
-        use paragon_script::{ItemData, ItemTemplate, ObjectType};
+        use paragon_core::{ItemData, ItemTemplate, ObjectType};
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, [0.0; 3]);
         let mut item = |made: bool, slot: i32| {
@@ -1654,7 +1650,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
         savegame::adopt_party(&mut world, area);
         let store = world.add(ObjectType::Store, "store_tst", "store_tst", area, [4.0, 5.0, 0.0]);
-        world.get_mut(store).unwrap().store = Some(paragon_script::StoreData {
+        world.get_mut(store).unwrap().store = Some(paragon_core::StoreData {
             markup: 150,
             markdown: 50,
             gold: 400,
@@ -1662,19 +1658,19 @@ mod tests {
             will_not_buy: vec![5, 7],
             will_only_buy: Vec::new(),
         });
-        let mut f = paragon_script::Functions::new(&mut world);
+        let mut f = paragon_core::Functions::new(&mut world);
         for (resref, stack, infinite) in [("gen_im_wep_sword", 1, false), ("gen_im_potion", 3, true)] {
-            let item = paragon_script::SavedItem {
+            let item = paragon_core::SavedItem {
                 resref: resref.into(),
                 stack,
                 value: 70,
-                props: paragon_script::ItemProps {
+                props: paragon_core::ItemProps {
                     infinite,
                     ..Default::default()
                 },
                 ..Default::default()
             };
-            paragon_script::restore_item(&mut f, store, &item, paragon_script::Holding::Pack);
+            paragon_core::restore_item(&mut f, store, &item, paragon_core::Holding::Pack);
         }
         let tree = savegame::SaveTree::default();
         let first = capture(&world, None, &tree, &|_| Vec::new(), &|_, _| None).expect("capture");
@@ -1701,11 +1697,11 @@ mod tests {
         let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
         savegame::adopt_party(&mut again, area2);
         let store2 = again.add(ObjectType::Store, "store_tst", "store_tst", area2, saved.position);
-        again.get_mut(store2).unwrap().store = Some(paragon_script::StoreData {
+        again.get_mut(store2).unwrap().store = Some(paragon_core::StoreData {
             will_not_buy: vec![5],
             ..Default::default()
         });
-        savegame::apply_store(&mut paragon_script::Functions::new(&mut again), store2, &saved);
+        savegame::apply_store(&mut paragon_core::Functions::new(&mut again), store2, &saved);
         let d = again.get(store2).unwrap().store.clone().unwrap();
         assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (150, 50, 400, 900));
         assert_eq!(d.will_not_buy, [5, 7], "the template's row once, the save's added");
@@ -1733,7 +1729,7 @@ mod tests {
             o.facing = 90.0;
             o.script = "bdn200ip_floor_pad".into();
             o.tag = "AOE_PRESSURE_PLATE_SQR_DWF".into();
-            o.aoe = Some(paragon_script::AoeData {
+            o.aoe = Some(paragon_core::AoeData {
                 row: 10,
                 shape: b'R',
                 width: 1.5,
@@ -1807,7 +1803,7 @@ mod tests {
         // A creature on it after the load: listed again by its crossing, with ENTER queued to the area of effect.
         let c = again.add(ObjectType::Creature, "c", "c", area2, [4.2, 5.1, 0.5]);
         again.get_mut(c).unwrap().properties.insert((7, 3), 50.0);
-        paragon_script::creatures_moved(&mut again, &[], &|_, _| false);
+        paragon_core::creatures_moved(&mut again, &[], &|_, _| false);
         assert!(again.get(c).unwrap().creature.regions.contains(&id));
         assert!(
             again
@@ -1826,15 +1822,15 @@ mod tests {
         let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
         savegame::adopt_party(&mut world, area);
         let store = world.add(ObjectType::Store, "store_tst", "store_tst", area, [4.0, 5.0, 0.0]);
-        world.get_mut(store).unwrap().store = Some(paragon_script::StoreData::default());
-        let mut f = paragon_script::Functions::new(&mut world);
-        let boots = paragon_script::SavedItem {
+        world.get_mut(store).unwrap().store = Some(paragon_core::StoreData::default());
+        let mut f = paragon_core::Functions::new(&mut world);
+        let boots = paragon_core::SavedItem {
             resref: "gen_im_arm_boo".into(),
             stack: 1,
             ..Default::default()
         };
-        let id = paragon_script::restore_item(&mut f, store, &boots, paragon_script::Holding::Pack).expect("item");
-        let visual = paragon_script::EffectData {
+        let id = paragon_core::restore_item(&mut f, store, &boots, paragon_core::Holding::Pack).expect("item");
+        let visual = paragon_core::EffectData {
             id: 900,
             kind: 4,
             duration_type: 3,
@@ -1860,8 +1856,8 @@ mod tests {
         let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
         savegame::adopt_party(&mut again, area2);
         let store2 = again.add(ObjectType::Store, "store_tst", "store_tst", area2, saved.position);
-        again.get_mut(store2).unwrap().store = Some(paragon_script::StoreData::default());
-        savegame::apply_store(&mut paragon_script::Functions::new(&mut again), store2, &saved);
+        again.get_mut(store2).unwrap().store = Some(paragon_core::StoreData::default());
+        savegame::apply_store(&mut paragon_core::Functions::new(&mut again), store2, &saved);
         let item = again.get(saved.items[0].id).expect("the item under its id");
         assert_eq!(item.effects.len(), 1);
         assert_eq!((item.effects[0].id, item.effects[0].ints.clone()), (900, vec![77]));
@@ -1869,12 +1865,12 @@ mod tests {
 
         // Worn in the boots' slot: the on-equip replays it.
         let hero = again.hero();
-        let worn = paragon_script::SavedItem {
+        let worn = paragon_core::SavedItem {
             effects: vec![visual],
             ..boots
         };
-        let mut f = paragon_script::Functions::new(&mut again);
-        let w = paragon_script::restore_item(&mut f, hero, &worn, paragon_script::Holding::Slot { slot: 6, set: 0 })
+        let mut f = paragon_core::Functions::new(&mut again);
+        let w = paragon_core::restore_item(&mut f, hero, &worn, paragon_core::Holding::Slot { slot: 6, set: 0 })
             .expect("worn");
         assert_eq!(again.applied_visuals, [(w, 900, 77)]);
     }
@@ -1948,7 +1944,7 @@ mod tests {
             [0.0; 3],
         );
         {
-            let mut f = paragon_script::Functions::new(&mut fresh);
+            let mut f = paragon_core::Functions::new(&mut fresh);
             savegame::apply_creature(&mut f, corpse, &creature);
             savegame::apply_placeable(&mut f, bag, &placeable);
         }
@@ -1991,7 +1987,7 @@ mod tests {
             [0.0; 3],
         );
         {
-            let mut f = paragon_script::Functions::new(&mut fresh);
+            let mut f = paragon_core::Functions::new(&mut fresh);
             savegame::apply_placeable(&mut f, bag, &placeable);
         }
         assert_eq!(fresh.get(bag).unwrap().state.get("corpse_appearance"), Some(&3));
@@ -2012,7 +2008,7 @@ mod tests {
         let area = fresh.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
         let chest = fresh.add_as(Some(chest), ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
         {
-            let mut f = paragon_script::Functions::new(&mut fresh);
+            let mut f = paragon_core::Functions::new(&mut fresh);
             savegame::apply_placeable(&mut f, chest, &placeable);
         }
         assert_eq!(fresh.get(chest).unwrap().state.get("trap_detected"), Some(&1));
@@ -2041,7 +2037,7 @@ mod tests {
         let chest = fresh.add_as(Some(chest), ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
         fresh.get_mut(chest).unwrap().state.insert("pick_lock_level", 10_000);
         {
-            let mut f = paragon_script::Functions::new(&mut fresh);
+            let mut f = paragon_core::Functions::new(&mut fresh);
             savegame::apply_placeable(&mut f, chest, &placeable);
         }
         let state = &fresh.get(chest).unwrap().state;

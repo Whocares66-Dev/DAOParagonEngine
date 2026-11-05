@@ -75,7 +75,7 @@ pub(crate) fn dialogue_view(
         .then(|| dialogue.speaker(&world))
         .flatten()
         .and_then(|id| Some((id, place(id)?)));
-    let controlled = paragon_script::controlled(&world.0);
+    let controlled = paragon_core::controlled(&world.0);
     let partner_id = if dialogue.owner() == Some(controlled) {
         world.0.hero()
     } else {
@@ -101,7 +101,7 @@ pub(crate) fn dialogue_view(
     let creature = world
         .0
         .get(speaker)
-        .is_some_and(|o| o.kind == paragon_script::ObjectType::Creature);
+        .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
     let off = if creature {
         eyes_from(speaker_entity, at, &children, &bones)
     } else {

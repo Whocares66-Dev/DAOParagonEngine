@@ -7,7 +7,7 @@ use crate::creature::root_motion::RootMotion;
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld, creature_clock};
 use bevy::prelude::*;
-use paragon_script::SUCCESSFUL;
+use paragon_core::SUCCESSFUL;
 use std::time::Duration;
 
 /// The pose of the effect a creature stands under (sub-action 51 of ExecuteEffect, `0x007AAC10`: lib-agent-2, cbt-kd).
@@ -101,7 +101,7 @@ pub(in crate::scripting) fn end_replaced_motion(commands: &mut Commands, entity:
 /// A pose's clip with a gob track moves its holder (`RootMotion::Update` 0x00A65ED0 runs for a clip holding one, field 4008,
 /// 0x00A38F20): the root motion from the holder's place and facing now, lerped to the placement's target by
 /// `ApplyAnimationPlacement` (0x007A3370, from `PlayClipTimed` 0x007A4D50: the end time `max(101, ftol(percentage x the
-/// clip's ms))`, [`paragon_script::sync::end_ms`]) and its output stepped by the movement controller, so walls stop it
+/// clip's ms))`, [`paragon_core::sync::end_ms`]) and its output stepped by the movement controller, so walls stop it
 /// (creature/root_motion.rs). A clip with none (the loops) moves nobody, and a root motion of the pose before is over.
 /// INFERRED (#169): the root motion's place starts at the holder's (its Reset is unread), the clip's translation scale
 /// (+0x34) and rate (+0x30) are 1 for an effect's clip, `AnimationStepLength` (0x006957A0) is the clip's length, and byte
@@ -117,7 +117,7 @@ pub(in crate::scripting) fn start_motion(
     seconds: f32,
     from: Vec3,
     facing: f32,
-    placed: Option<paragon_script::sync::Placement>,
+    placed: Option<paragon_core::sync::Placement>,
 ) {
     end_replaced_motion(commands, entity);
     let Some(gad) = row_file(install, tree, performer, row)
@@ -126,7 +126,7 @@ pub(in crate::scripting) fn start_motion(
     else {
         return;
     };
-    let end = paragon_script::sync::end_ms(placed.map_or(0.0, |p| p.percentage), (seconds * 1000.0) as i32);
+    let end = paragon_core::sync::end_ms(placed.map_or(0.0, |p| p.percentage), (seconds * 1000.0) as i32);
     let motion = RootMotion::start(gad, from, facing, 1.0, 1.0, 1.0).placed(
         placed.and_then(|p| p.position).map(Vec3::from_array),
         placed.and_then(|p| p.facing).map(f32::to_radians),
@@ -156,24 +156,18 @@ pub(in crate::scripting) fn ability_impacts_of(install: &daolib_sys::Index, file
         .and_then(|b| daolib_sys::clip_events(&b).ok())
         .unwrap_or_default()
         .into_iter()
-        .filter(|e| e.id == paragon_script::ANIMATION_EVENT_ABILITY_IMPACT)
+        .filter(|e| e.id == paragon_core::ANIMATION_EVENT_ABILITY_IMPACT)
         .map(|e| (e.time as f32, e.text))
         .collect();
     impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
     impacts
 }
 
-/// The ability impacts a creature's pose has passed, raised (`paragon_script::animation_impact`,
+/// The ability impacts a creature's pose has passed, raised (`paragon_core::animation_impact`,
 /// `CCCreature::RaiseAbilityImpact` 0x006AF430, from `CCCreature::OnAnimationEvent` 0x006C0BF0's case 7).
-fn raise_pose_impacts(
-    world: &mut paragon_script::World,
-    data: &InstallData<'_>,
-    object: u32,
-    pose: &mut Pose,
-    now: f32,
-) {
+fn raise_pose_impacts(world: &mut paragon_core::World, data: &InstallData<'_>, object: u32, pose: &mut Pose, now: f32) {
     for text in pose.clip.passed(now) {
-        if paragon_script::animation_impact(world, Some(data), object, &text) {
+        if paragon_core::animation_impact(world, Some(data), object, &text) {
             debug!(
                 "{now:.2} s: object {object}'s effect clip (row {}) raises its ability impact",
                 pose.row
@@ -206,18 +200,18 @@ const PAUSE_ROW: i32 = 1;
 /// With them the effect's ability (+0x44) and its object 1 (the partner), which `CCCreature::FillCastRecordFromEffect`
 /// 0x006A3B90 writes into the cast record.
 fn top_effect(
-    world: &paragon_script::World,
+    world: &paragon_core::World,
     object: u32,
-    data: &impl paragon_script::Data,
+    data: &impl paragon_core::Data,
 ) -> Option<(i32, i32, i32, u32, u32)> {
     let o = world.get(object)?;
     o.effects
         .iter()
         .filter(|e| !e.invalid && !DEATH_EFFECTS.contains(&e.kind))
         .filter_map(|e| {
-            let partner = e.objects.get(1).copied().unwrap_or(paragon_script::OBJECT_INVALID);
+            let partner = e.objects.get(1).copied().unwrap_or(paragon_core::OBJECT_INVALID);
             // The same rank the queuing compares by (`CGameEffect::GetAnimationPriority` 0x00A65380).
-            let priority = paragon_script::animation_priority(Some(data), e);
+            let priority = paragon_core::animation_priority(Some(data), e);
             if priority <= 0 {
                 return None;
             }
@@ -257,7 +251,7 @@ pub(in crate::scripting) fn effect_poses(
     mut trace_lines: ResMut<ScriptTrace>,
     bodies: Query<(&ScriptObject, &crate::world::level::ClipTree), With<Performer>>,
 ) {
-    use paragon_script::Data;
+    use paragon_core::Data;
     let now = creature_clock(&world);
     let data = InstallData::new(&install.0, None);
     let asked: std::collections::HashSet<u32> = std::mem::take(&mut world.0.effect_poses)
@@ -361,7 +355,7 @@ pub(in crate::scripting) fn effect_poses(
                 // 51 fills it from the effect shown (`CCCreature::FillCastRecordFromEffect` 0x006A3B90 at 0x007AB171; not
                 // for the native paralysis, whose branch shows no clip).
                 if kind != EFFECT_PARALYZE {
-                    paragon_script::effect_shown(&mut world.0, object.0, ability, partner);
+                    paragon_core::effect_shown(&mut world.0, object.0, ability, partner);
                 }
                 performer.pose = None;
                 end_replaced_motion(&mut commands, entity);
@@ -436,7 +430,7 @@ pub(in crate::scripting) fn effect_poses(
                             .0
                             .get(object.0)
                             .and_then(|o| o.effects.iter().find(|e| e.kind == kind && !e.invalid))
-                            .and_then(|e| paragon_script::sync::placement(&world.0, &data, object.0, e))
+                            .and_then(|e| paragon_core::sync::placement(&world.0, &data, object.0, e))
                     };
                     if let Some(facing) = placed.and_then(|p| p.facing) {
                         walker.facing = facing.to_radians();
@@ -576,10 +570,10 @@ pub(in crate::scripting) fn effect_poses(
 
 /// Whether sub-action 51 still has an effect to show (0x004621C0's top, compared at 0x007AACB7): any valid effect with an
 /// animation priority above 0, the deaths too, which `die` draws rather than the pose (a feign death holds its 32).
-fn shows_an_effect(world: &paragon_script::World, object: u32, data: &dyn paragon_script::Data) -> bool {
+fn shows_an_effect(world: &paragon_core::World, object: u32, data: &dyn paragon_core::Data) -> bool {
     world
         .get(object)
-        .is_some_and(|o| paragon_script::top_animation_effect(Some(data), o).is_some())
+        .is_some_and(|o| paragon_core::top_animation_effect(Some(data), o).is_some())
 }
 
 /// The sub-action 51 of a creature's ExecuteEffect as a save keeps it (`SubAction::Write` 0x00743C70), made of the effect
@@ -590,45 +584,45 @@ fn shows_an_effect(world: &paragon_script::World, object: u32, data: &dyn parago
 /// effects set (a vanilla save has [0, 1, 0, 1] for another), the partner (a sync effect's) always none. None for a
 /// creature with no effect to show.
 pub(in crate::scripting) fn execute_effect_subaction(
-    world: &paragon_script::World,
+    world: &paragon_core::World,
     object: u32,
-    data: &dyn paragon_script::Data,
-) -> Option<paragon_script::Subaction> {
-    let shown = paragon_script::top_animation_effect(Some(data), world.get(object)?)?;
+    data: &dyn paragon_core::Data,
+) -> Option<paragon_core::Subaction> {
+    let shown = paragon_core::top_animation_effect(Some(data), world.get(object)?)?;
     // A save's none (the engine's invalid id), not the script world's.
     let none = u32::MAX;
-    Some(paragon_script::Subaction {
-        kind: paragon_script::SUBACTION_EXECUTE_EFFECT,
+    Some(paragon_core::Subaction {
+        kind: paragon_core::SUBACTION_EXECUTE_EFFECT,
         ints: vec![shown.kind, 0, 0, 0, 0, shown.ability],
         flags: vec![false; 4],
         objects: vec![none, none, none, shown.creator],
-        ..paragon_script::Subaction::default()
+        ..paragon_core::Subaction::default()
     })
 }
 
 /// Whether the creature's command under way is ExecuteEffect (32), its sub-action 51 still on the list (a finished 32
 /// waits for its next step's end: `World::under_way`).
-pub(in crate::scripting) fn executing_effect(world: &paragon_script::World, object: u32) -> bool {
+pub(in crate::scripting) fn executing_effect(world: &paragon_core::World, object: u32) -> bool {
     world
         .under_way(object)
-        .is_some_and(|c| c.kind == paragon_script::EXECUTE_EFFECT)
+        .is_some_and(|c| c.kind == paragon_core::EXECUTE_EFFECT)
 }
 
 /// A creature's update and step for its 32: `CCCreature::Update` (0x006BE6FF-0x006BE720) queues one for a standing top
-/// effect where it has none (`paragon_script::update_execute_effect`; not for a creature whose update is held, a
+/// effect where it has none (`paragon_core::update_execute_effect`; not for a creature whose update is held, a
 /// conversation's or a cut's, nor an inactive one, whose update is taken not to run [I]); then a 32 first in a queue with
 /// nothing under way is begun, as `CCObject::StepCommands` (0x0073D320) begins the next command, where `carry_out` has not
 /// (a creature it passed by this frame). Whether it began one.
-fn start_execute_effect(world: &mut paragon_script::World, object: u32, data: &dyn paragon_script::Data) -> bool {
+fn start_execute_effect(world: &mut paragon_core::World, object: u32, data: &dyn paragon_core::Data) -> bool {
     let updated = world.get(object).is_some_and(|o| o.active) && !world.update_held(object);
     if updated {
-        paragon_script::update_execute_effect(world, Some(data), object);
+        paragon_core::update_execute_effect(world, Some(data), object);
     }
     let next = world
         .get(object)
         .filter(|o| o.current.is_none())
         .and_then(|o| o.commands.front())
-        .is_some_and(|c| c.kind == paragon_script::EXECUTE_EFFECT);
+        .is_some_and(|c| c.kind == paragon_core::EXECUTE_EFFECT);
     if next {
         world.start_next(object);
     }
@@ -638,7 +632,7 @@ fn start_execute_effect(world: &mut paragon_script::World, object: u32, data: &d
 /// The 32 under way has its sub-action 51 done (it answers 1): the command ends in success at the creature's next step
 /// (`World::complete`; `Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900: its COMMAND_COMPLETE
 /// and the cast record's reset, 0x00695420, in the world's end).
-fn end_execute_effect(world: &mut paragon_script::World, object: u32, now: f32, trace: &mut ScriptTrace) {
+fn end_execute_effect(world: &mut paragon_core::World, object: u32, now: f32, trace: &mut ScriptTrace) {
     if !executing_effect(world, object) {
         return;
     }
@@ -649,12 +643,12 @@ fn end_execute_effect(world: &mut paragon_script::World, object: u32, now: f32, 
 #[cfg(test)]
 mod execute_effect_tests {
     use super::*;
-    use paragon_script::{CommandData, EXECUTE_EFFECT, EffectData, ObjectType};
+    use paragon_core::{CommandData, EXECUTE_EFFECT, EffectData, ObjectType};
 
     /// effects.gda's stun (1027: Priority 1, its loop 271) and feign death (1041: Priority 997).
     struct Rows;
 
-    impl paragon_script::Data for Rows {
+    impl paragon_core::Data for Rows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column, row) {
                 (136, "Priority", 1027) => Some(1),
@@ -675,7 +669,7 @@ mod execute_effect_tests {
             id,
             kind,
             animation,
-            duration_type: paragon_script::DURATION_TEMPORARY,
+            duration_type: paragon_core::DURATION_TEMPORARY,
             ..EffectData::default()
         }
     }
@@ -698,7 +692,7 @@ mod execute_effect_tests {
 
     #[test]
     fn a_32_is_saved_with_its_sub_action_51() {
-        let mut world = paragon_script::World::default();
+        let mut world = paragon_core::World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
         let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
         assert!(execute_effect_subaction(&world, c, &Rows).is_none());
@@ -719,7 +713,7 @@ mod execute_effect_tests {
     /// too (DAOLib dev/COMBAT.md, "The death command": sub-action 51 never finishes for a death).
     #[test]
     fn a_32_under_way_is_begun_once() {
-        let mut world = paragon_script::World::default();
+        let mut world = paragon_core::World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
         let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
         world.get_mut(c).unwrap().effects.push(effect(1, 1041, 250));
@@ -736,7 +730,7 @@ mod execute_effect_tests {
     /// record reset (Commands::EndShared 0x00746900). A feign death holds it too, though `die` draws it.
     #[test]
     fn execute_effect_ends_when_no_effect_is_left_to_show() {
-        let mut world = paragon_script::World::default();
+        let mut world = paragon_core::World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
         let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
         world.add_command(
@@ -753,7 +747,7 @@ mod execute_effect_tests {
         assert!(shows_an_effect(&world, c, &Rows));
         let mut trace = ScriptTrace::default();
         // Ended under its standing effect, the 32 comes back on the next update (CCCreature::Update 0x006BE6FF).
-        world.complete(c, paragon_script::CLEARED);
+        world.complete(c, paragon_core::CLEARED);
         start_execute_effect(&mut world, c, &Rows);
         assert!(executing_effect(&world, c));
         while world.next_due_to().is_some() {}
@@ -771,13 +765,13 @@ mod execute_effect_tests {
         assert!(o.current.is_none());
         assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(EXECUTE_EFFECT));
         let (_, q) = world.next_due_to().unwrap();
-        assert_eq!(q.event.kind, paragon_script::COMMAND_COMPLETE);
+        assert_eq!(q.event.kind, paragon_core::COMMAND_COMPLETE);
         assert_eq!(q.event.ints[..2], [EXECUTE_EFFECT, SUCCESSFUL]);
         // Only a 32 under way is ended.
         world.add_command(
             c,
             CommandData {
-                kind: paragon_script::WAIT,
+                kind: paragon_core::WAIT,
                 ..CommandData::default()
             },
         );
@@ -790,7 +784,7 @@ mod execute_effect_tests {
         end_execute_effect(&mut world, c, 2.0, &mut trace);
         assert_eq!(
             world.get(c).unwrap().current.as_ref().map(|p| p.kind),
-            Some(paragon_script::WAIT)
+            Some(paragon_core::WAIT)
         );
     }
 

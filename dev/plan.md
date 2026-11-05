@@ -47,8 +47,8 @@ The user: "Make it a goal to be able to play through the mage origin." From char
 
 - Workstream 1, #8: asked of lib-agent (DAOLib `dev/PARAGON_NCS.md`): the `.ncs` reader and disassembler in core, with DA:O's extensions read in the exe.
 - Workstream 2, #9: in Paragon meanwhile, the VM's types, stack and control flow.
-- Workstream 3, #11: the first families in `paragon-script` (printing, conversions, strings, locals, objects); the census of which functions the shipped scripts call most, from the disassembly when it comes.
-- Workstream 4, #10: the world's objects begun in `paragon-script` (`World`); Paragon to build it from the module and the area.
-- Workstream 5, #12: events begun in `paragon-script`: the queue, the dispatcher, the event functions.
-- Workstream 6, #13: commands begun in `paragon-script`: each object's queue, `start_next` and `complete` for the host, `COMMAND_COMPLETE`, the queue's functions and the first constructors; locations.
+- Workstream 3, #11: the first families in `paragon-core` (printing, conversions, strings, locals, objects); the census of which functions the shipped scripts call most, from the disassembly when it comes.
+- Workstream 4, #10: the world's objects begun in `paragon-core` (`World`); Paragon to build it from the module and the area.
+- Workstream 5, #12: events begun in `paragon-core`: the queue, the dispatcher, the event functions.
+- Workstream 6, #13: commands begun in `paragon-core`: each object's queue, `start_next` and `complete` for the host, `COMMAND_COMPLETE`, the queue's functions and the first constructors; locations.
 - Paragon's side (`scripting.rs`): the script world built from the area, its events dispatched each frame, PlayAnimation and Wait carried out on the creatures; the ambient stand-in gives its batches as commands until the scripts run.

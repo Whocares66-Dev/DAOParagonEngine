@@ -30,9 +30,9 @@ use crate::ui::tree::{PinView, Screen};
 use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
 use daolib_sys::Gff4;
+use paragon_core::GameMode;
 use paragon_gui::atlas::decode_dds;
 use paragon_gui::gfx::Image;
-use paragon_script::GameMode;
 use std::collections::HashMap;
 
 /// The picture of an area's map and where it lies.
@@ -259,7 +259,7 @@ pub struct Fog {
 impl Fog {
     /// The grid of an area, made as the exe's area load makes it (0x0068BB75 to 0x0068BDC0): taken from what the area kept
     /// (this session's or the save tree's) when it is as big as the grid, the areas `LinkAreaMiniMaps` joined OR-ed in.
-    fn make(world: &paragon_script::World, tree: Option<&SaveTree>, tag: &str, map: &AreaMap) -> Option<Grid> {
+    fn make(world: &paragon_core::World, tree: Option<&SaveTree>, tag: &str, map: &AreaMap) -> Option<Grid> {
         if !(map.right > map.left && map.top > map.bottom) {
             return None;
         }
@@ -339,7 +339,7 @@ pub fn map_view(
     if let Some(grid) = fog.grid.as_mut() {
         let place = {
             let w = &world.0;
-            w.get(paragon_script::controlled(w))
+            w.get(paragon_core::controlled(w))
                 .map(|c| (c.position[0], c.position[1]))
         };
         // The cell the creature stands in as the area becomes the current one, and as it changes.
@@ -438,16 +438,16 @@ pub fn map_view(
     let scale = tree.0.lock().unwrap().minimap_scale;
     let mut minimap_positions = positions.clone();
     let mut minimap_flags = flags.clone();
-    let members = paragon_script::party_members(w);
-    let controlled = paragon_script::controlled(w);
+    let members = paragon_core::party_members(w);
+    let controlled = paragon_core::controlled(w);
     for id in map_creatures(w, &members, controlled) {
         let Some(o) = w.get(id) else { continue };
-        if o.kind != paragon_script::ObjectType::Creature || Some(o.area) != area {
+        if o.kind != paragon_core::ObjectType::Creature || Some(o.area) != area {
             continue;
         }
         let in_party = members.contains(&id);
         // +0x4E8 of the creature, its hostility to the controlled creature (as glow.rs and the cursor take it).
-        let hostile = !in_party && paragon_script::hostile_to(w, id, controlled);
+        let hostile = !in_party && paragon_core::hostile_to(w, id, controlled);
         let near = (o.position[0] - hx).hypot(o.position[1] - hy) < 36.0;
         let (x, y) = to_pixels(o.position[0], o.position[1]);
         ids.push(id as i32);
@@ -535,8 +535,8 @@ pub fn map_view(
 
 /// An object's name as the map shows it: what a script named it, its template's, else its tag.
 pub(crate) fn object_name(
-    w: &paragon_script::World,
-    o: &paragon_script::Object,
+    w: &paragon_core::World,
+    o: &paragon_core::Object,
     install: &daolib_sys::Index,
     talks: &Talks,
     names: &mut HashMap<String, String>,
@@ -548,8 +548,8 @@ pub(crate) fn object_name(
         return n;
     }
     let file = match o.kind {
-        paragon_script::ObjectType::Creature => format!("{}.utc", o.resref),
-        paragon_script::ObjectType::Placeable => format!("{}.utp", o.resref),
+        paragon_core::ObjectType::Creature => format!("{}.utc", o.resref),
+        paragon_core::ObjectType::Placeable => format!("{}.utp", o.resref),
         _ => return o.tag.clone(),
     };
     names
@@ -557,7 +557,7 @@ pub(crate) fn object_name(
         .or_insert_with(|| {
             let bytes = install.read(&file).ok();
             let name = match o.kind {
-                paragon_script::ObjectType::Creature => bytes
+                paragon_core::ObjectType::Creature => bytes
                     .and_then(|b| daolib_sys::Creature::parse(&b).ok())
                     .and_then(|g| talks.text_of(|strings| g.name_text(strings))),
                 _ => bytes
@@ -581,7 +581,7 @@ pub(crate) fn object_name(
 ///
 /// `MapNoteVisible` is true within 34.2 m of an explored cell (0x007C9A50), or whatever there is no grid to say.
 fn pins(
-    w: &paragon_script::World,
+    w: &paragon_core::World,
     area: Option<u32>,
     install: &daolib_sys::Index,
     talks: &Talks,
@@ -589,7 +589,7 @@ fn pins(
     grid: Option<&Grid>,
     names: &mut HashMap<String, String>,
 ) -> (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>) {
-    use paragon_script::ObjectType;
+    use paragon_core::ObjectType;
     let shown = |x: f32, y: f32| grid.is_none_or(|g| g.near(x, y, SEEN));
     let mut givers = Vec::new();
     let mut destinations = Vec::new();
@@ -865,12 +865,12 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
 /// 0x00634076), then the controlled creature last (`GUIMap::OnShow` 0x0072F410 appends it as that function does). A creature no member
 /// perceives is not listed, hostile or not: a sleeper out of sight shows no dot. The `+0xCB4` byte that also lists a
 /// perceived creature (`GetMinimapFlags` 0x006A4270 reads it as flag 4) is INFERRED unset: nothing here sets it.
-fn map_creatures(w: &paragon_script::World, members: &[u32], controlled: u32) -> Vec<u32> {
+fn map_creatures(w: &paragon_core::World, members: &[u32], controlled: u32) -> Vec<u32> {
     let mut list: Vec<u32> = members.iter().copied().filter(|&m| m != controlled).collect();
     for &m in members {
         let Some(p) = w.get(m) else { continue };
         for &c in &p.creature.perceived {
-            if paragon_script::hostile_to(w, m, c) && !list.contains(&c) {
+            if paragon_core::hostile_to(w, m, c) && !list.contains(&c) {
                 list.push(c);
             }
         }
@@ -921,7 +921,7 @@ mod rim_tests {
 #[cfg(test)]
 mod creature_list_tests {
     use super::*;
-    use paragon_script::{ObjectType, World};
+    use paragon_core::{ObjectType, World};
 
     /// The maps list what the party perceives, not what is merely hostile and near: a hostile no member has perceived
     /// (asleep out of sight) shows no dot, the same one once perceived does, and the controlled creature is last

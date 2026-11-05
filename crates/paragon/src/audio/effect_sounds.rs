@@ -5,7 +5,7 @@ use crate::render::vfx::playing::{CESSATION, DONE, DURATION, IMPACT, VisualEffec
 use crate::scripting::ScriptWorld;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_script::GameMode;
+use paragon_core::GameMode;
 
 /// The sounds of the effects playing (#30; DAOLib dev/AUDIO.md Q9, lib-agent-2's reading of
 /// `CCVisualEffect` 0x007EA220): each phase an effect enters plays its row's sound if it has one,

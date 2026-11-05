@@ -146,7 +146,7 @@ const SLOT_CHEST: i32 = 4;
 
 /// A creature's sound materials (0x006A0910): apr_base's footstep type, size, unarmed material and
 /// default armour; the chest's material over the default; the hands' weapons' `InvSoundType`.
-pub fn materials(install: &Index, world: &paragon_script::World, id: u32) -> Option<Materials> {
+pub fn materials(install: &Index, world: &paragon_core::World, id: u32) -> Option<Materials> {
     let o = world.get(id)?;
     let a = o.appearance.max(1);
     let apr = "apr_base.gda";
@@ -589,12 +589,12 @@ fn clip_sounds(
                 }
                 let target = w.get(record.target);
                 let path = match target {
-                    Some(t) if t.kind == paragon_script::ObjectType::Creature => {
+                    Some(t) if t.kind == paragon_core::ObjectType::Creature => {
                         let armour = materials(install, w, t.id).map_or(0, |m| m.armour);
                         material_label(install, armour)
                             .and_then(|l| cell_text(install, "sound_weapon_hits.gda", hand_material(left), &l))
                     }
-                    Some(t) if t.kind == paragon_script::ObjectType::Placeable => {
+                    Some(t) if t.kind == paragon_core::ObjectType::Placeable => {
                         material_label(install, hand_material(left))
                             .and_then(|l| cell_text(install, "placeable_types.gda", t.appearance, &l))
                     }

@@ -147,12 +147,12 @@ pub struct Released {
 /// this, for the release.
 pub fn bind_effects(world: &mut ScriptWorld, object: u32) -> bool {
     let module = world.0.module();
-    let mut e = paragon_script::EventData::new(86);
+    let mut e = paragon_core::EventData::new(86);
     e.target = module;
     e.creator = object;
     e.objects = vec![object];
     let now = world.0.now;
-    world.0.queue(paragon_script::Queued {
+    world.0.queue(paragon_core::Queued {
         at: now,
         event: e,
         script: None,

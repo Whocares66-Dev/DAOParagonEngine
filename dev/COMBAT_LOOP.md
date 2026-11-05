@@ -14,7 +14,7 @@ So "the hero swings once" and "the companions stand idle" are not missing AI: th
 
 ## The loop, step by step
 
-1. **Perception** (engine; DAOLib COMBAT.md "Perception", `crates/script/src/perception.rs`, 0x006B89B0 / 0x006B8540): a creature that comes into another's perception raises `PERCEPTION_APPEAR` to the perceiver, objects 0 = the one perceived, ints 0 = hostile, 1 = stealthed, 2 = hostility changed.
+1. **Perception** (engine; DAOLib COMBAT.md "Perception", `crates/core/src/perception.rs`, 0x006B89B0 / 0x006B8540): a creature that comes into another's perception raises `PERCEPTION_APPEAR` to the perceiver, objects 0 = the one perceived, ints 0 = hostile, 1 = stealthed, 2 = hostility changed.
 2. **Combat begins** (`rules_core.nss`:827–): on a hostile APPEAR,
    - a non-follower records the threat (`AI_Threat_UpdateEnemyAppeared`), sets its combat state (`SetCombatState(TRUE)`) and clears its commands (`WR_ClearAllCommands(TRUE)`);
    - anyone **not controlled**: a non-follower runs its first round (or, more than 25 m away with a ranged weapon, a `CommandWait` of 0–2 s first), a follower runs `AI_DetermineCombatRound()` at once;

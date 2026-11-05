@@ -13,7 +13,7 @@ use super::route::{Searching, Then, mover_of, step_search};
 use super::{FAILED, ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::ClipSet;
 use bevy::prelude::*;
-use paragon_script::{
+use paragon_core::{
     ATTACK, CommandData, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
     MOVE_TO_POINTS, PLAY_ANIMATION, PlayingAnimation, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS,
     TURN, USE_ABILITY, USE_OBJECT, WAIT,
@@ -106,7 +106,7 @@ pub(super) fn stance(
                 is_static: true,
                 ..CommandData::default()
             };
-            paragon_script::queue_command_front(&mut world.0, object.0, enter, -1);
+            paragon_core::queue_command_front(&mut world.0, object.0, enter, -1);
         }
         // A humanoid leaving combat with WeaponsDrawn set does nothing (0x006ABBF0): its weapons and trees stay.
         let kept = edge && !fighting && humanoid && template_drawn;
@@ -186,8 +186,8 @@ pub(crate) fn show_active(
     for (object, mut visibility, cut_hidden, shot_hidden) in &mut objects {
         // An object in a room the party has never seen is not drawn (rooms.rs); its scripts and AI run on. Nor is one
         // out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as the pass
-        // does, once its fade is over: `paragon_script::drawn`).
-        let wanted = if paragon_script::drawn(&world.0, object.0)
+        // does, once its fade is over: `paragon_core::drawn`).
+        let wanted = if paragon_core::drawn(&world.0, object.0)
             && !rooms.hidden.contains(&object.0)
             && !cut_hidden
             && !shot_hidden
@@ -203,7 +203,7 @@ pub(crate) fn show_active(
 }
 
 /// Each creature's current command carried out: finished when its last step is done (`World::complete`: a success
-/// ends at the next frame's step head, `paragon_script::end_finished_commands` from `run_scripts`, a failure at once),
+/// ends at the next frame's step head, `paragon_core::end_finished_commands` from `run_scripts`, a failure at once),
 /// begun when there is one and nothing under way or finished.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn carry_out(
@@ -390,7 +390,7 @@ pub(crate) fn carry_out(
         // A walker waiting for a creature in its way takes no new goal until the wait is out: the move update answers 0 at
         // its head in state 4, flag 3 or not (0x007A9190).
         if performer.moving
-            && !matches!(performer.blocked, paragon_script::in_way::Blocked::Waiting(_))
+            && !matches!(performer.blocked, paragon_core::in_way::Blocked::Waiting(_))
             && let Some(goal) = performer.goal
             && let Some(to) = world.0.get(object.0).and_then(|o| {
                 o.current
@@ -447,7 +447,7 @@ pub(crate) fn carry_out(
         }
         // Out of a move, no standing is counted: the next move's count starts from nothing.
         if !performer.moving {
-            performer.stall = paragon_script::Stall::default();
+            performer.stall = paragon_core::Stall::default();
             performer.follow = None;
         }
         // A move is done when its path is walked and the creature has stopped.
@@ -485,7 +485,7 @@ pub(crate) fn carry_out(
                     performer.talking = None;
                     performer.follow = None;
                     walker.stop(true);
-                    world.0.complete(object.0, paragon_script::TARGET_DESTROYED);
+                    world.0.complete(object.0, paragon_core::TARGET_DESTROYED);
                     let pause = performer.pause;
                     transitions.play(&mut player, pause, BLEND).repeat();
                     trace_lines.push(format!("{now:.2} s: object {} loses its target", object.0));
@@ -526,16 +526,16 @@ pub(crate) fn carry_out(
                 }
             }
             // A creature in the way (the move update 0x007A9130, read 2026-10-25, checked by lib-agent-2 in DAOLib 1e13674:
-            // `paragon_script::in_way`). Waiting (state 4), the update answers 0x007A3190(creature, 0) at its head
+            // `paragon_core::in_way`). Waiting (state 4), the update answers 0x007A3190(creature, 0) at its head
             // (0x007A9190): nothing walks, no standing is counted, no arrival. Not ported: that answer's -8 when 0x007A2AE0
             // says the command is done, and 0x007A3B90 (0x007A961A), which in a conversation (mode 4) holds a walker about
             // to step into the dialogue's rectangle in state 4 with the timer 0x7FFFFFFF.
-            if matches!(performer.blocked, paragon_script::in_way::Blocked::Waiting(_)) {
+            if matches!(performer.blocked, paragon_core::in_way::Blocked::Waiting(_)) {
                 continue;
             }
             // State 2: its way searched afresh to the same goal (0x007A9190 forces flag 3; 0x007A9240), the standing
             // count kept (0x007A9250 resets it only for another state).
-            if performer.blocked == paragon_script::in_way::Blocked::Repath
+            if performer.blocked == paragon_core::in_way::Blocked::Repath
                 && let Some(goal) = performer.held.take().or_else(|| walker.path.last().copied())
                 && let Some(command) = world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id)
             {
@@ -576,12 +576,12 @@ pub(crate) fn carry_out(
                     .0
                     .get(object.0)
                     .and_then(|o| o.current.as_ref())
-                    .is_some_and(|c| c.flag(paragon_script::in_way::FLAG_FOLLOW));
+                    .is_some_and(|c| c.flag(paragon_core::in_way::FLAG_FOLLOW));
                 let in_combat = fighting(&world.0, object.0);
                 let data = InstallData::new(&install.0, None);
-                let mut f = paragon_script::Functions::new(&mut world.0);
+                let mut f = paragon_core::Functions::new(&mut world.0);
                 f.data = Some(&data);
-                let verdict = paragon_script::in_way::step(
+                let verdict = paragon_core::in_way::step(
                     &mut f,
                     object.0,
                     at.translation.to_array(),
@@ -594,13 +594,13 @@ pub(crate) fn carry_out(
                     &|w, a, b| ground.as_deref().is_none_or(|g| g.views(w, a, b)),
                 );
                 match verdict {
-                    paragon_script::in_way::Verdict::Done => {
+                    paragon_core::in_way::Verdict::Done => {
                         walker.stop(true);
                         performer.band = None;
                         met_controlled = true;
                         trace_lines.push(format!("{now:.2} s: object {} met the controlled creature", object.0));
                     }
-                    paragon_script::in_way::Verdict::Blocked => {
+                    paragon_core::in_way::Verdict::Blocked => {
                         trace_lines.push(format!(
                             "{now:.2} s: object {} blocked: {:?}",
                             object.0, performer.blocked
@@ -613,7 +613,7 @@ pub(crate) fn carry_out(
                 // clears it; a creature with the strafe clips only.
                 if walker.strafe.is_some() {
                     let goal = walker.path.last().copied().unwrap_or(at.translation);
-                    walker.move_target = paragon_script::strafe::within_approach_range(
+                    walker.move_target = paragon_core::strafe::within_approach_range(
                         &f,
                         object.0,
                         goal.to_array(),
@@ -646,7 +646,7 @@ pub(crate) fn carry_out(
                         at.translation.truncate().to_array(),
                         time.delta_secs() * 1000.0,
                         fighting(&world.0, object.0),
-                        paragon_script::ai_level(&world.0, object.0),
+                        paragon_core::ai_level(&world.0, object.0),
                     )
                 {
                     performer.deadline = None;
@@ -838,7 +838,7 @@ pub(crate) fn carry_out(
         }
         // ExecuteEffect (32): its start (0x00742B70) adds sub-action 51 (`CSSubActionHandler::ExecuteEffect` 0x007AAC10),
         // which `effect_poses` carries out and ends.
-        if command.kind == paragon_script::EXECUTE_EFFECT {
+        if command.kind == paragon_core::EXECUTE_EFFECT {
             continue;
         }
         // S5: an attack, begun here and carried out each frame by `Attacking::carry_out`.
@@ -853,11 +853,7 @@ pub(crate) fn carry_out(
                 }
                 o.state.insert("weapons_unsheathed", 1);
             }
-            let target = command
-                .objects
-                .first()
-                .copied()
-                .unwrap_or(paragon_script::OBJECT_INVALID);
+            let target = command.objects.first().copied().unwrap_or(paragon_core::OBJECT_INVALID);
             performer.attack = Some(AttackState {
                 command: command.id,
                 target,
@@ -895,11 +891,7 @@ pub(crate) fn carry_out(
         // UT_Talk begins it). Reach: a creature's (InteractRadius 0) is max(3, PerSpace + 1), taken
         // as 3; a placeable's is a spot before it, here the walkable ground nearest it.
         if command.kind == START_CONVERSATION {
-            let target = command
-                .objects
-                .first()
-                .copied()
-                .unwrap_or(paragon_script::OBJECT_INVALID);
+            let target = command.objects.first().copied().unwrap_or(paragon_core::OBJECT_INVALID);
             let file = command.strings.first().cloned().unwrap_or_default();
             let Some(there) = world.0.get(target).map(|o| (Vec3::from_array(o.position), o.kind)) else {
                 // The exe faults on a missing target (no check at 0x00745355).
@@ -907,7 +899,7 @@ pub(crate) fn carry_out(
                 continue;
             };
             let here = at.translation;
-            let placeable = there.1 == paragon_script::ObjectType::Placeable;
+            let placeable = there.1 == paragon_core::ObjectType::Placeable;
             if !placeable && here.truncate().distance(there.0.truncate()) <= TALK_REACH {
                 speak_to(&mut world.0, target, object.0, file);
                 continue;
@@ -960,7 +952,7 @@ pub(crate) fn carry_out(
                         performer.searching = Some(Searching {
                             command: command.id,
                             goal: walk.goal,
-                            range: (paragon_script::interact::REPOSITION_RANGE, 0.0),
+                            range: (paragon_core::interact::REPOSITION_RANGE, 0.0),
                             calls: 0,
                             then: Then::Interact,
                         });
@@ -992,7 +984,7 @@ pub(crate) fn carry_out(
         // mover's rate (sub-action 42, TurnToward: commands.md), done once faced.
         if command.kind == TURN {
             // CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)): the walker's is the engine's.
-            let to = paragon_script::mirror_facing(command.floats.first().copied().unwrap_or(0.0)).to_radians();
+            let to = paragon_core::mirror_facing(command.floats.first().copied().unwrap_or(0.0)).to_radians();
             walker.turning = Some(to);
             performer.moving = true;
             // The standing turn, its clip over 30 degrees out of combat, is the movement controller's (state 4:
@@ -1019,7 +1011,7 @@ pub(crate) fn carry_out(
         if command.kind == SWITCH_WEAPON_SETS {
             let set = command.ints.first().copied().unwrap_or(-1);
             with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                paragon_script::switch_weapon_set(f, object.0, set);
+                paragon_core::switch_weapon_set(f, object.0, set);
             });
             world.0.complete(object.0, SUCCESSFUL);
             continue;
@@ -1109,7 +1101,7 @@ pub(crate) fn carry_out(
                 p.state.insert("placeable_action", action);
             }
             let personal_space = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                paragon_script::per_space(f, object.0)
+                paragon_core::per_space(f, object.0)
             });
             let ask = |world: &ScriptWorld, retry: bool| {
                 grid.as_ref().map_or(Some(there.truncate()), |g| {
@@ -1180,7 +1172,7 @@ pub(crate) fn carry_out(
             && let Some(target) = command.objects.first().and_then(|o| world.0.get(*o))
         {
             let there = Vec3::from_array(target.position).truncate();
-            let placeable = target.kind == paragon_script::ObjectType::Placeable;
+            let placeable = target.kind == paragon_core::ObjectType::Placeable;
             let here = at.translation.truncate();
             // ApproachRanged (0x007AA200) clamps floats 0 and 1 first (ClampRangeFloats 0x007A2270), tests the band
             // (WithinBand 0x007A3090) and walks to a goal float 1 from the target (`move_update::plain_goal`).
@@ -1200,13 +1192,13 @@ pub(crate) fn carry_out(
                     away,
                 ))
             {
-                world.0.complete(object.0, paragon_script::TARGET_DESTROYED);
+                world.0.complete(object.0, paragon_core::TARGET_DESTROYED);
                 continue;
             }
             // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
             let flee = (!placeable && away != 0.0).then(|| {
                 with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                    paragon_script::per_space(f, object.0)
+                    paragon_core::per_space(f, object.0)
                 })
             });
             // The approach (sub-action 4 to a placeable, 15 to anything else: 0x00746F00) runs the move update 0x007A9130
@@ -1214,7 +1206,7 @@ pub(crate) fn carry_out(
             // is in range already or flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once).
             let deadline = command.floats.get(5).copied().filter(|t| *t > 0.0).map(|t| now + t);
             if placeable
-                || (flee.is_none() && !paragon_script::within_band(here.to_array(), there.to_array(), range, least))
+                || (flee.is_none() && !paragon_core::within_band(here.to_array(), there.to_array(), range, least))
             {
                 performer.follow = (!placeable && flee.is_none()).then_some(move_update::Follow {
                     command: command.id,
@@ -1259,7 +1251,7 @@ pub(crate) fn carry_out(
                     // walk (Direct 0x00A626F0) fails at its first sample.
                     let lifted = g.0.lifted(object.0);
                     let grid = lifted.as_ref().unwrap_or(&g.0);
-                    let goal = paragon_script::flee_goal(
+                    let goal = paragon_core::flee_goal(
                         here.to_array(),
                         there.to_array(),
                         away,
@@ -1335,7 +1327,7 @@ pub(crate) fn carry_out(
                 let target = match (command.kind, command.objects.first()) {
                     (JUMP_TO_OBJECT, Some(&to)) => {
                         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                            paragon_script::jump_spot(f, object.0, to)
+                            paragon_core::jump_spot(f, object.0, to)
                         })
                         .map_or(target, Vec3::from_array)
                     }
@@ -1388,8 +1380,8 @@ pub(crate) fn carry_out(
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
             }
-            // #34: a group move's member sets off after its delay (paragon-script's MOVE_DELAY).
-            let delay = command.ints.get(paragon_script::MOVE_DELAY).copied().unwrap_or(0);
+            // #34: a group move's member sets off after its delay (paragon-core's MOVE_DELAY).
+            let delay = command.ints.get(paragon_core::MOVE_DELAY).copied().unwrap_or(0);
             if command.kind == MOVE_TO_LOCATION && delay > 0 {
                 performer.start_at = Some(now + delay as f32 / 1000.0);
                 continue;
@@ -1470,7 +1462,7 @@ pub(crate) fn carry_out(
             continue;
         }
         // A deathblow is `deathblow`'s, from the next frame.
-        if command.kind == paragon_script::DEATHBLOW {
+        if command.kind == paragon_core::DEATHBLOW {
             continue;
         }
         match begin(&command, now) {
@@ -1519,7 +1511,7 @@ pub(super) fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut don
         CommandData {
             kind: MOVE_TO_LOCATION,
             ints: vec![0, 0],
-            location: Some(paragon_script::Location {
+            location: Some(paragon_core::Location {
                 area,
                 position: [x, y, 0.0],
                 facing: 0.0,
@@ -1538,13 +1530,13 @@ const TALK_REACH: f32 = 3.0;
 /// EVENT_TYPE_DIALOGUE (18) run on a creature's or placeable's script, as a start-conversation
 /// command's sub-action 12 runs it: its creator the speaker, resource 0 the dialog named; the
 /// command done with success.
-pub(super) fn speak_to(world: &mut paragon_script::World, target: u32, speaker: u32, file: String) {
-    let mut e = paragon_script::EventData::new(18);
+pub(super) fn speak_to(world: &mut paragon_core::World, target: u32, speaker: u32, file: String) {
+    let mut e = paragon_core::EventData::new(18);
     e.target = target;
     e.creator = speaker;
     e.resources = vec![file];
     let at = world.now;
-    world.queue(paragon_script::Queued {
+    world.queue(paragon_core::Queued {
         at,
         event: e,
         script: None,
@@ -1555,7 +1547,7 @@ pub(super) fn speak_to(world: &mut paragon_script::World, target: u32, speaker: 
 /// EVENT_TYPE_USE (14) to a placeable, its user the creator, int 0 1 where the user is on its
 /// front side (the scripts' bVariation: a door swings away from its user). Its front is taken as
 /// its model's +y turned by its facing. A body bag whose creature is still there is filled first, on any
-/// use (0x006B9620, before the action check of sub-action 21: `paragon_script::fill_body_bag`).
+/// use (0x006B9620, before the action check of sub-action 21: `paragon_core::fill_body_bag`).
 pub(super) fn use_placeable(
     script: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -1565,13 +1557,13 @@ pub(super) fn use_placeable(
     user: u32,
 ) {
     with_functions(script, install, cache, talks, |f| {
-        paragon_script::fill_body_bag(f, target)
+        paragon_core::fill_body_bag(f, target)
     });
     let world = &mut script.0;
     // A creature using a placeable with TrapFlag 1 springs its trap (event 16, where enabled) and the use returns without
     // USE (`CSSubActionHandler::UseObject` 0x007A78F0). INFERRED: after the body bag's fill, which is the creature's
     // (0x006B9620), before UseObject's own action check.
-    if paragon_script::traps::trap_on_use(world, target, user) {
+    if paragon_core::traps::trap_on_use(world, target, user) {
         info!("trap {}", world.get(target).map_or("?", |o| o.tag.as_str()));
         return;
     }
@@ -1584,12 +1576,12 @@ pub(super) fn use_placeable(
         }
         _ => true,
     };
-    let mut e = paragon_script::EventData::new(14);
+    let mut e = paragon_core::EventData::new(14);
     e.target = target;
     e.creator = user;
     e.ints = vec![i32::from(front)];
     let at = world.now;
-    world.queue(paragon_script::Queued {
+    world.queue(paragon_core::Queued {
         at,
         event: e,
         script: None,
@@ -1610,7 +1602,7 @@ enum Resume {
     Animation {
         animation: i32,
         phase: u8,
-        saved: paragon_script::Subaction,
+        saved: paragon_core::Subaction,
     },
     /// A move through points (52): the waypoint index it was at; the route is made again from where the creature stands.
     Waypoint(i32),
@@ -1622,8 +1614,8 @@ enum Resume {
 
 /// How a command with these saved sub-actions resumes. The waits' and animations' own time and phase are kept; the
 /// others are the nearest behaviour, a fresh begin, which is said.
-fn resume_of(command: &CommandData, subs: &[paragon_script::Subaction]) -> Resume {
-    use paragon_script::{
+fn resume_of(command: &CommandData, subs: &[paragon_core::Subaction]) -> Resume {
+    use paragon_core::{
         SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS, SUBACTION_SWING, SUBACTION_WAIT,
     };
     let find = |kind: u32| subs.iter().find(|s| s.kind == kind);
@@ -1674,10 +1666,10 @@ pub(crate) fn live_subactions(
     command: &CommandData,
     until: Option<f32>,
     animating: Option<(&PlayingAnimation, (f32, f32))>,
-    kept: Option<&paragon_script::Subaction>,
+    kept: Option<&paragon_core::Subaction>,
     now: f32,
-) -> Option<Vec<paragon_script::Subaction>> {
-    use paragon_script::{SUBACTION_ANIMATION, SUBACTION_WAIT, Subaction};
+) -> Option<Vec<paragon_core::Subaction>> {
+    use paragon_core::{SUBACTION_ANIMATION, SUBACTION_WAIT, Subaction};
     let ms = |seconds: f32| (seconds * 1000.0).round() as i32;
     match command.kind {
         WAIT => {
@@ -1733,10 +1725,10 @@ pub(crate) fn live_subactions(
 /// writes the record only for an effect of another type than int 0: 0x007AAC10), so a record a load put back and the
 /// performer has not taken up stands; else it is made of the effect shown (`execute_effect_subaction`).
 fn executing_effect_subactions(
-    world: &paragon_script::World,
+    world: &paragon_core::World,
     object: u32,
-    data: &dyn paragon_script::Data,
-) -> Option<Vec<paragon_script::Subaction>> {
+    data: &dyn paragon_core::Data,
+) -> Option<Vec<paragon_core::Subaction>> {
     // An inactive creature's update and steps do not run (0x006BE6FF; INFERRED, #169): its 32 stands queued, as the
     // game's file has it, and is not begun here.
     if !world.get(object)?.active {
@@ -1754,7 +1746,7 @@ fn executing_effect_subactions(
 /// `live_subactions`): what `capture` asks of an object and its command under way.
 pub(crate) fn live_of(
     world: &bevy::ecs::world::World,
-) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_script::Subaction>> + '_ {
+) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_core::Subaction>> + '_ {
     let script = world.get_resource::<ScriptWorld>();
     let install = world.get_resource::<crate::world::level::Install>();
     let now = script.map_or(0.0, creature_clock);
@@ -1766,7 +1758,7 @@ pub(crate) fn live_of(
         }
     }
     move |object, command| {
-        if command.kind == paragon_script::EXECUTE_EFFECT {
+        if command.kind == paragon_core::EXECUTE_EFFECT {
             return executing_effect_subactions(&script?.0, object, &InstallData::new(&install?.0, None));
         }
         let (until, animating, kept) = held.get(&object)?;
@@ -1803,7 +1795,7 @@ fn begin(command: &CommandData, now: f32) -> Option<(f32, Option<AnimationNodeIn
 #[cfg(test)]
 mod resume_tests {
     use super::*;
-    use paragon_script::{
+    use paragon_core::{
         SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS, SUBACTION_PENDING, SUBACTION_SWING,
         SUBACTION_WAIT, Subaction,
     };

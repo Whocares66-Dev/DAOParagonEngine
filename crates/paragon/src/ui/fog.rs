@@ -10,7 +10,7 @@
 //! `img://mapmask.dds` and blends the map's picture with it. The grid is saved as SavegameAreaMap (16016), taken on a load only
 //! when its size is the grid's own (0x007C9620), and the grids of the areas `LinkAreaMiniMaps` joined are OR-ed in (0x007C9640).
 
-use paragon_script::Object;
+use paragon_core::Object;
 
 /// A cell's side in metres (the double at 0xB1B7C0).
 const CELL: f64 = 6.0;

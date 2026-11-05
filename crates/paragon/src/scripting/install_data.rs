@@ -4,7 +4,7 @@
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{ItemInt, ItemText};
-use paragon_script::World;
+use paragon_core::World;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -47,10 +47,10 @@ pub(crate) struct InstallData<'a> {
 pub fn with_install_data<T>(
     world: &mut World,
     install: &daolib_sys::Index,
-    call: impl FnOnce(&mut paragon_script::Functions<'_>) -> T,
+    call: impl FnOnce(&mut paragon_core::Functions<'_>) -> T,
 ) -> T {
     let data = InstallData::new(install, None);
-    let mut functions = paragon_script::Functions::new(world);
+    let mut functions = paragon_core::Functions::new(world);
     functions.data = Some(&data);
     let answer = call(&mut functions);
     for line in functions.log.drain(..) {
@@ -59,19 +59,19 @@ pub fn with_install_data<T>(
     answer
 }
 
-/// A placeable given its template's items as its load gives them (paragon_script's give_placeable_items).
+/// A placeable given its template's items as its load gives them (paragon_core's give_placeable_items).
 /// No script runs.
 pub fn give_placeable_items(world: &mut World, install: &daolib_sys::Index, placeable: u32, utp: &str) {
     let data = InstallData::new(install, None);
-    let mut functions = paragon_script::Functions::new(world);
+    let mut functions = paragon_core::Functions::new(world);
     functions.data = Some(&data);
-    paragon_script::give_placeable_items(&mut functions, placeable, utp);
+    paragon_core::give_placeable_items(&mut functions, placeable, utp);
 }
 
 /// Whether a placeable's state blocks sight (its state controller's BlockVis): none where it has no
 /// controller. A door's collision follows it (0x0074D350, ground.rs).
 pub(crate) fn placeable_blocks(install: &daolib_sys::Index, appearance: i32, state: i32) -> Option<bool> {
-    use paragon_script::Data;
+    use paragon_core::Data;
     InstallData::new(install, None)
         .placeable_state(appearance, state)
         .map(|r| r[6] != 0)
@@ -129,7 +129,7 @@ impl<'a> InstallData<'a> {
     }
 }
 
-impl paragon_script::Data for InstallData<'_> {
+impl paragon_core::Data for InstallData<'_> {
     /// The add-ins' list scripts table (`M2DA::M2DA(L"PRCSCR_")`, 0x006FBA00): every prcscr_*.gda the game has, in the
     /// order it lists them (core's SortFiles, through the shim), merged as the engine merges a table (DAOLib dev/FILES.md,
     /// "Which row"): of one ID the first file's row, a file without an ID column taking no part (0x004ECA10), the rows
@@ -209,7 +209,7 @@ impl paragon_script::Data for InstallData<'_> {
         ])
     }
 
-    fn plot(&self, plot: &str) -> Option<Arc<paragon_script::PlotData>> {
+    fn plot(&self, plot: &str) -> Option<Arc<paragon_core::PlotData>> {
         super::plots::plot(self.install, plot)
     }
 
@@ -225,7 +225,7 @@ impl paragon_script::Data for InstallData<'_> {
         crate::movement::ground::current().map(|g| g.attack_sight(from, to, ignore, feet))
     }
 
-    fn room_views(&self, world: &paragon_script::World, a: u32, b: u32) -> Option<bool> {
+    fn room_views(&self, world: &paragon_core::World, a: u32, b: u32) -> Option<bool> {
         crate::movement::ground::current().map(|g| g.views(world, a, b))
     }
 
@@ -237,7 +237,7 @@ impl paragon_script::Data for InstallData<'_> {
         &self,
         at: [f32; 3],
         max_radius: f32,
-        probe: &paragon_script::SafeProbe,
+        probe: &paragon_core::SafeProbe,
     ) -> Option<Option<[f32; 3]>> {
         crate::movement::walk::current()
             .map(|grid| crate::movement::walk::safe_spot(&grid, at, max_radius, true, None, probe))
@@ -248,7 +248,7 @@ impl paragon_script::Data for InstallData<'_> {
         at: [f32; 3],
         max_radius: f32,
         toward: Option<[f32; 2]>,
-        probe: &paragon_script::SafeProbe,
+        probe: &paragon_core::SafeProbe,
     ) -> Option<Option<[f32; 3]>> {
         crate::movement::walk::current().map(|grid| {
             crate::movement::walk::safe_spot(&grid, at, max_radius, false, toward.map(Vec2::from_array), probe)
@@ -259,7 +259,7 @@ impl paragon_script::Data for InstallData<'_> {
         crate::movement::ground::current().map(|g| g.overlaps_capsule(feet, radius, height, above))
     }
 
-    fn controllers_overlap(&self, a: paragon_script::Placed, b: paragon_script::Placed) -> Option<bool> {
+    fn controllers_overlap(&self, a: paragon_core::Placed, b: paragon_core::Placed) -> Option<bool> {
         Some(crate::movement::ground::controller_geometry(a).overlaps(crate::movement::ground::controller_geometry(b)))
     }
 
@@ -338,14 +338,14 @@ impl paragon_script::Data for InstallData<'_> {
         i32::try_from(self.install.worksheet_columns(table).ok()?.len()).ok()
     }
 
-    // -- Objects' templates (paragon-script's CreateObject; added for runtime-created objects).
+    // -- Objects' templates (paragon-core's CreateObject; added for runtime-created objects).
 
     /// A `.utc`'s or `.utp`'s script, VarTable, state, abilities and conversation as an area's
     /// spawn reads them (area.rs's `template_script`), with its Tag, its appearance (a creature's
     /// Appearance Data/Appearance_Type, a placeable's Appearance) and its perception range
     /// (ranges.gda's PrimaryRange at its PerceptionClass); a creature's `humanoid` and `parts_built`
     /// states as `body_states` gives a placed one's.
-    fn object_template(&self, resref: &str) -> Option<paragon_script::ObjectTemplate> {
+    fn object_template(&self, resref: &str) -> Option<paragon_core::ObjectTemplate> {
         let t = crate::world::area::template_script(self.install, resref)?;
         let bytes = self.install.read(resref).ok()?;
         let creature = resref.ends_with(".utc");
@@ -371,7 +371,7 @@ impl paragon_script::Data for InstallData<'_> {
         if creature && appearance > 0 {
             state.extend(body_states(self.install, appearance));
         }
-        Some(paragon_script::ObjectTemplate {
+        Some(paragon_core::ObjectTemplate {
             tag: tag.unwrap_or_default(),
             script: t.script,
             locals: t.locals,
@@ -387,16 +387,16 @@ impl paragon_script::Data for InstallData<'_> {
         })
     }
 
-    /// A store's `.utm`: its values and stock (area.rs reads it; paragon-script's store.rs makes the store from it).
-    fn store_template(&self, resref: &str) -> Option<paragon_script::StoreTemplate> {
+    /// A store's `.utm`: its values and stock (area.rs reads it; paragon-core's store.rs makes the store from it).
+    fn store_template(&self, resref: &str) -> Option<paragon_core::StoreTemplate> {
         crate::world::area::store_template(self.install, resref)
     }
 
-    // -- Items' templates (paragon-script's items.rs).
+    // -- Items' templates (paragon-core's items.rs).
 
     /// An item's `.uti`: its base item, material type, stack, tag, cost, flags, ability, script
     /// and VarTable (its name, a LocString, not read yet).
-    fn item_template(&self, resref: &str) -> Option<paragon_script::ItemTemplate> {
+    fn item_template(&self, resref: &str) -> Option<paragon_core::ItemTemplate> {
         let name = format!("{resref}.uti");
         let file = self
             .install
@@ -411,7 +411,7 @@ impl paragon_script::Data for InstallData<'_> {
             .collect();
         let base_item = int(ItemInt::BaseItem).unwrap_or(0);
         let material = int(ItemInt::Material).unwrap_or(0);
-        Some(paragon_script::ItemTemplate {
+        Some(paragon_core::ItemTemplate {
             base_item,
             variation: int(ItemInt::ModelVariation).unwrap_or(0),
             material,
@@ -438,13 +438,13 @@ impl paragon_script::Data for InstallData<'_> {
     /// A creature's `.utc` items: each Equip_ItemList entry's slot its struct ID, its set its
     /// SetNumber; the ItemList's in the backpack. An entry's `.uti` is its TemplateResRef, else
     /// its InventoryRes.
-    fn creature_items(&self, resref: &str) -> Option<paragon_script::TemplateItems> {
+    fn creature_items(&self, resref: &str) -> Option<paragon_core::TemplateItems> {
         let file = self
             .install
             .read(&format!("{resref}.utc"))
             .and_then(|b| daolib_sys::Creature::parse(&b))
             .ok()?;
-        Some(paragon_script::TemplateItems {
+        Some(paragon_core::TemplateItems {
             equipped: template_item_list(file.equipped()),
             backpack: template_item_list(file.carried()),
         })
@@ -452,7 +452,7 @@ impl paragon_script::Data for InstallData<'_> {
 
     /// A placeable's `.utp` items: its ItemList, read as a creature's is (the exe's one list loader,
     /// 0x00761ec0, serves both).
-    fn placeable_items(&self, resref: &str) -> Vec<paragon_script::TemplateItem> {
+    fn placeable_items(&self, resref: &str) -> Vec<paragon_core::TemplateItem> {
         self.install
             .read(&format!("{resref}.utp"))
             .and_then(|b| daolib_sys::Placeable::parse(&b))
@@ -504,12 +504,12 @@ fn model_length(nodes: &[daolib_sys::Node], bounds_of: impl Fn(&str) -> Option<(
     extent.map_or(0.0, |(low, high)| high - low)
 }
 
-fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_script::TemplateItem> {
+fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_core::TemplateItem> {
     entries
         .into_iter()
         .filter_map(|e| {
             let resref = e.template.filter(|r| !r.is_empty())?;
-            Some(paragon_script::TemplateItem {
+            Some(paragon_core::TemplateItem {
                 resref: resref.to_ascii_lowercase(),
                 stack: e.stack_size.map_or(1, |v| v as i32),
                 slot: e.id as i32,
@@ -584,7 +584,7 @@ mod death_loot_tests {
     /// "Activating with an animation queues a Wait").
     #[test]
     fn the_installs_difficulty_and_animation_lengths() {
-        use paragon_script::Data as _;
+        use paragon_core::Data as _;
         let Some(index) = crate::test_support::install() else {
             return;
         };
@@ -610,7 +610,7 @@ mod death_loot_tests {
     /// length of 0.9126 m, the box of its chunks along Y (`LoadModel` 0x007E7390). The value is the point.
     #[test]
     fn the_arrows_length_is_what_vanilla_embeds_it_by() {
-        use paragon_script::Data as _;
+        use paragon_core::Data as _;
         let Some(index) = crate::test_support::install() else {
             return;
         };

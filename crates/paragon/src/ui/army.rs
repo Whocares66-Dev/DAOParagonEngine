@@ -155,10 +155,10 @@ pub fn message(
         return true;
     }
     let w = &world.0;
-    let Some(area) = w.get(paragon_script::controlled(w)).map(|c| c.area) else {
+    let Some(area) = w.get(paragon_core::controlled(w)).map(|c| c.area) else {
         return true;
     };
-    let mut e = paragon_script::EventData::new(USE_PLOT_ACTION);
+    let mut e = paragon_core::EventData::new(USE_PLOT_ACTION);
     e.creator = area;
     e.target = area;
     e.ints = vec![id];
