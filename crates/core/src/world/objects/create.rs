@@ -155,6 +155,14 @@ impl Functions<'_> {
         let Some(id) = self.world.first_available_pooled(area, name) else {
             return OBJECT_INVALID;
         };
+        self.log.push(format!(
+            "create_object: pooled {name} -> {id:x} given location ({:.2}, {:.2}, {:.2}) area {:x} (from {:?})",
+            l.position[0],
+            l.position[1],
+            l.position[2],
+            l.area,
+            self.world.get(id).map(|o| o.position)
+        ));
         self.world.set_pool_available(id, false);
         self.reset_pooled_creature(id);
         let was_active = self.world.get(id).is_some_and(|o| o.active);
@@ -174,6 +182,10 @@ impl Functions<'_> {
         {
             o.script = script.to_string();
         }
+        self.log.push(format!(
+            "create_object: {id:x} after the snap at {:?}",
+            self.world.get(id).map(|o| o.position)
+        ));
         self.world.place(id);
         id
     }

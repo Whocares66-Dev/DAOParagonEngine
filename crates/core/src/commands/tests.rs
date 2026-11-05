@@ -842,6 +842,37 @@ fn steps(ints: [i32; 4], length: &dyn Fn(i32) -> f32) -> (Vec<(Option<i32>, f32)
     }
 }
 
+/// A PlayAnimation's set-up, and only it, drops the creature's walk (`CCCreature::DropWalk` 0x006A2A20 at 0x007A4636 in
+/// `CSSubActionHandler::PlayAnimation` 0x007A4390, inside the flag-0 branch): not a later step, and not the step that fails
+/// for an animation with no row.
+#[test]
+fn play_animation_set_up_drops_the_walk() {
+    let length = |a: i32| if a == 640 { 1.0 } else { 0.0 };
+    let mut p = PlayingAnimation::new(&CommandData {
+        kind: PLAY_ANIMATION,
+        ints: vec![640, 1, 0, 1],
+        ..CommandData::default()
+    });
+    let first = p.step(&Tables, &length);
+    // `drops_walk` is asked of the state before the step, as the exe's flag 0 is read before it is set.
+    let mut before = PlayingAnimation::new(&CommandData {
+        kind: PLAY_ANIMATION,
+        ints: vec![640, 1, 0, 1],
+        ..CommandData::default()
+    });
+    assert!(before.drops_walk(&first));
+    assert!(!p.drops_walk(&first), "after the first step the set-up is done");
+    let _ = before.step(&Tables, &length);
+    // An animation with no row fails at the head of the step, before the set-up.
+    let mut none = PlayingAnimation::new(&CommandData {
+        kind: PLAY_ANIMATION,
+        ints: vec![0, 1, 0, 1],
+        ..CommandData::default()
+    });
+    let step = none.step(&Tables, &length);
+    assert!(!none.drops_walk(&step));
+}
+
 #[test]
 fn play_animation_steps_as_its_sub_action() {
     let length = |a: i32| match a {

@@ -119,6 +119,15 @@ impl PlayingAnimation {
         }
     }
 
+    /// Whether the next step is the sub-action's set-up (its flag 0 still clear, `CSSubActionHandler::PlayAnimation`
+    /// 0x007A4390: before the first step). The set-up plays the clip and then, for a creature, `CCCreature::DropWalk`
+    /// (0x006A2A20, at 0x007A4636): the path cleared and the movement state set to 0, so a stop the command's own start
+    /// asked for (`EndShared`'s `RequestStop`, state 3) never plays its clip. The step answers for an animation with no row
+    /// before any of that ([`AnimationStep::End`] with `INVALID_DATA`), and so drops nothing.
+    pub fn drops_walk(&self, step: &AnimationStep) -> bool {
+        self.phase.is_none() && !matches!(step, AnimationStep::End { status, .. } if *status == INVALID_DATA)
+    }
+
     /// The phase it is in (the sub-action's int 3): 0 a one-shot, 1 a loop, 2 the play-next tail; none before the first
     /// step.
     pub fn phase(&self) -> Option<u8> {

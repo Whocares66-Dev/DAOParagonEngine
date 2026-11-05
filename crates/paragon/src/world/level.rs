@@ -271,6 +271,20 @@ impl Walker {
         }
     }
 
+    /// `CCCreature::DropWalk` (0x006A2A20): the path cleared (`MovementPath::Clear`) and `SetState(0)`, the speed zeroed with it
+    /// (0x00A6383F). Unlike [`Walker::stop`] it asks for no stop clip: a stop asked before it (state 3, `stop_pending`) is gone,
+    /// and the anim controller, finding the state 0, settles to its idle (`UpdateNoMotion` 0x00A6BCC0). A clip already begun
+    /// is not cut. Its callers read: a PlayAnimation's set-up (0x007A4636), `Conjure` (0x007A6728), and the move commands' end
+    /// handlers (0x00746D7D, 0x00746DED; not ported here, INFERRED #169).
+    pub fn drop_walk(&mut self) {
+        self.stop(false);
+        self.set_state(crate::movement::transition::Motion::Idle);
+        self.stop_pending = false;
+        self.speed = 0.0;
+        self.turning = None;
+        self.heading = None;
+    }
+
     /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its path, its
     /// facing, its speed now); a transition clip of the old graph's is dropped.
     fn refigure(&mut self, figure: Walker) {

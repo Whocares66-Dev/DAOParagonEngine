@@ -2117,7 +2117,14 @@ pub(super) fn step_animation(
         let step = row.and_then(|a| clips.get(&a)).map_or(0.0, |&(_, seconds)| seconds);
         Duration::from_secs_f32(blend.seconds(step))
     };
-    match playing.step(&data, &length) {
+    let set_up = playing.clone();
+    let step = playing.step(&data, &length);
+    // The sub-action's set-up plays the clip and then drops a creature's walk (`CCCreature::DropWalk` 0x006A2A20, called at
+    // 0x007A4636 in `PlayAnimation` 0x007A4390), so a stop its command's start asked for plays no clip.
+    if set_up.drops_walk(&step) {
+        body.walker.drop_walk();
+    }
+    match step {
         AnimationStep::Run { play, seconds, blend } => {
             if let (Some(row), Some(&(node, _))) = (play, play.and_then(|a| body.performer.clips.get(&a))) {
                 // A looping row loops (the tree node's flag first, 0x00695390, 0x00A5E940; the table's Type bit 0 where no
