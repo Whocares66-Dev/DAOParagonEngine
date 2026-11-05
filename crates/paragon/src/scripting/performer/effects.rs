@@ -86,14 +86,12 @@ impl PoseClip {
     }
 }
 
-/// A pose begun ends the root motion of the clip it replaces, whatever the pose is: sub-action 51 (0x007AAC10) is begun by a 32
-/// queued at the front, which clears the queue and ends the command under way (`Commands::EndShared` 0x00746900), so the use
-/// clip or the animation under way no longer places its holder. The native paralysis shows no clip, so no [`start_motion`] ends
-/// it: the hero's use clip (2.27 s, a gob track) went on placing it from the place it began at while the Fade portal's
-/// paralysis held it for 2 s, and a jump at the paralysis's end was undone by the clip's last 0.17 s (pair4; the portal
-/// `cir000ip_raw_fade_jump` moved the hero or not by that race). INFERRED (#169): that the replaced clip's root motion is over
-/// (the animation controller's reading of a 32's start is not read; the engine's paused animation of a paralysis is taken as
-/// no longer placing the holder).
+/// `RootMotion::Start` (0x00A65BD0) replaces the clip held: a play that succeeds (`AnimBase::PlayAnimationById` 0x00A5E670, from
+/// `CCCreature::Play` 0x006AA7E0) holds the new clip if it has a gob track and clears the old one otherwise (the rule is
+/// `paragon_core::RootHold::start`). This is called by [`start_motion`], the effects' play, and by nothing else: a pose begun
+/// that plays no clip (the native paralysis) leaves the held clip's root motion running, as the exe does (movement batch,
+/// section 1); the Fade portal's teleport is ended by SETPOSITION's safe branch (`RootMotion::Reset` 0x00A65CF0 at
+/// 0x00655671, `World::root_motion_resets`, movement/command_end.rs), the only SetPosition that resets it.
 pub(in crate::scripting) fn end_replaced_motion(commands: &mut Commands, entity: Entity) {
     commands.entity(entity).remove::<RootMotion>();
 }
@@ -358,7 +356,6 @@ pub(in crate::scripting) fn effect_poses(
                     paragon_core::effect_shown(&mut world.0, object.0, ability, partner);
                 }
                 performer.pose = None;
-                end_replaced_motion(&mut commands, entity);
                 // The effect's creator, another creature, lends its override tree (`CCCreature::vfunction29` 0x006B9170:
                 // `0x006A51C0` answers the name, the appearance record's OverrideTree 0xD56E6E09 at +0x60 of the cache entry
                 // `AppearanceCache::AppearanceEntry` 0x007483E0, and `0x006B5B30`(1, name, 0) loads it with slot 0x8C into
@@ -677,7 +674,7 @@ mod execute_effect_tests {
     /// A save keeps a 32's sub-action 51 made of the effect it shows (type, ability, creator), and none for a creature with
     /// nothing to show.
     #[test]
-    fn a_pose_begun_ends_the_root_motion_of_the_clip_it_replaces() {
+    fn a_play_replaces_the_root_motion_of_the_clip_it_replaces() {
         let Some(install) = crate::test_support::install() else {
             return;
         };

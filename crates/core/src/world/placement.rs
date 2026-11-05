@@ -368,12 +368,16 @@ impl Functions<'_> {
 
     /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit
     /// (`CCCreature::CreatePhysicsController` 0x006B1ED0, DAOLib-independent reading in the movement batch, section 3): it
-    /// exists for a creature that is active (`vtable[0x6C]`, +0x2C5 set and +0x421 clear: [`Object::is_active`]) and not a
-    /// corpse (`dead && DecayBehaviour != 2`, the same test `DEATH` destroys it by: `World::physics_released`). Not read:
-    /// the script local int and `creature+0xC90` that also keep one from being made (INFERRED, #169).
+    /// exists for a creature that is active (`vtable[0x6C]`, +0x2C5 set and +0x421 clear: [`Object::is_active`]), not
+    /// playing dead (`HasSimulateDeath`), with the script local clear, and not a corpse (`dead && DecayBehaviour != 2`, the
+    /// same test `DEATH` destroys it by: `World::physics_released`). Not read: `creature+0xC90` (a "no controller" flag).
     pub fn has_controller(&self, object: u32) -> bool {
         let Some(o) = self.world.get(object) else { return false };
-        if o.kind != ObjectType::Creature || !o.is_active() {
+        if o.kind != ObjectType::Creature || !o.is_active() || crate::effects::death::plays_dead(o) {
+            return false;
+        }
+        // The script local the gate reads is local int 11, taken as CREATURE_SPAWN_DEAD (INFERRED, #169).
+        if o.locals.ints.get(crate::effects::death::SPAWN_DEAD).copied().unwrap_or(0) != 0 {
             return false;
         }
         !self.world.creature_dead(object) || crate::combat::decay::behaviour(self, object) == 2
@@ -607,6 +611,16 @@ mod tests {
         // Pending deactivation also answers inactive (+0x421).
         world.get_mut(other).unwrap().active = true;
         world.get_mut(other).unwrap().deactivating = true;
+        assert!(!Functions::new(&mut world).has_controller(other));
+        // A creature placed dead never had one (the script local the gate reads).
+        world.get_mut(other).unwrap().deactivating = false;
+        assert!(Functions::new(&mut world).has_controller(other));
+        world
+            .get_mut(other)
+            .unwrap()
+            .locals
+            .ints
+            .insert(crate::effects::death::SPAWN_DEAD.into(), 1);
         assert!(!Functions::new(&mut world).has_controller(other));
     }
 

@@ -88,7 +88,9 @@ pub fn sync(
         let position = Vec2::new(o.position[0], o.position[1]);
         let dead = world.0.creature_dead(id);
         let placed = grid.creature_stamp(id).copied();
-        if dead || !o.is_active() {
+        // A creature playing dead (a held SimulateDeath) has its stamp lifted by the death hook (`SEffectsHolder_OnDeath` 0x006B3620,
+        // `LiftObstacle`); INFERRED (#169): that a later move of it places none, as a dead creature's.
+        if dead || paragon_core::plays_dead(o) || !o.is_active() {
             // The death handler lifts (0x006B3620) unless the appearance's DecayBehaviour is 2; a later move lifts anyway
             // and the IsDead gate refuses the new stamp. SetActive off lifts.
             let kept = dead && row.decay == 2 && placed.is_some_and(|p| p.position == position);

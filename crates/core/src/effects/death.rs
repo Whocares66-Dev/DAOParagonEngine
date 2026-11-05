@@ -95,6 +95,12 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
 pub const SPAWN_DEAD: &str = "CREATURE_SPAWN_DEAD";
 /// script.ldf's `EFFECT_TYPE_SIMULATE_DEATH`.
 pub const TYPE_SIMULATE_DEATH: i32 = 1045;
+/// `HasSimulateDeath` (0x0079FD80) of an object: a held SimulateDeath effect (type 0x415) not removed. A creature playing dead
+/// has its stamp lifted by `SEffectsHolder_OnDeath` (0x006B3620: `LiftObstacle`, `RefreshTriggerMembership`).
+pub fn plays_dead(o: &crate::world::Object) -> bool {
+    o.effects.iter().any(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid)
+}
+
 /// The mark the spawn's SimulateDeath carries: `CDataArrays::SetFlag(4, 1)` (0x00A5B890), the DWORD at
 /// index 4 of the effect's flag list (`CDataArrays+0xC`), apart from the flags word `+0x3C` that
 /// GetEffectFlags and GetEffectsFlags read; the test is `HasSimulateDeath(flagOnly)` (0x0079FD80),

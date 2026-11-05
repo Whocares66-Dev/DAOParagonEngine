@@ -520,7 +520,9 @@ impl Attacking<'_> {
                 && now < shot.launch_at
             {
                 // `OnAnimEventProjectileLoad` (0x006B6F60): the made projectile queued, the look-at's loaded set on.
-                if !shot.held && let Some(o) = self.world.0.get_mut(object) {
+                if !shot.held
+                    && let Some(o) = self.world.0.get_mut(object)
+                {
                     o.creature.loaded.load(shot.key());
                 }
                 shot.held = true;

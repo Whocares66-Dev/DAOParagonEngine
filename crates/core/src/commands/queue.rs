@@ -471,7 +471,8 @@ impl World {
             .get_mut(object)
             .map(|o| o.creature.loaded.release())
             .unwrap_or_default();
-        self.command_ends.push(crate::end_shared::CommandEnd { object, destroyed });
+        self.command_ends
+            .push(crate::end_shared::CommandEnd { object, destroyed });
     }
 
     /// A command ended (the exe's shared end, 0x00746900, which every end handler chains to):

@@ -18,8 +18,8 @@ mod combat;
 mod commands;
 pub mod crafting;
 mod creature_update;
-pub mod end_shared;
 mod effects;
+pub mod end_shared;
 pub mod idle_twitch;
 pub mod in_way;
 mod interface;
@@ -88,12 +88,14 @@ pub use commands::{
 };
 pub use creature_update::{HEARTBEAT2, ROAM_DIST_EXCEEDED, raise_update_events};
 pub use effects::animation::{animation_priority, top_animation_effect, update_execute_effect};
+pub use effects::death::plays_dead;
 pub use effects::death::{SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, finish_death, play_death};
 pub use effects::projectiles::{Projectile, fly_projectiles};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData, EngineArguments, TYPE_VISUAL_EFFECT,
     apply_visual_effect, effect_counter, expire_effects, remove_visual_effects, restore_effect_counter,
 };
+pub use end_shared::{CommandEnd, LoadedShots, RootHold};
 pub use interface::chains::{ChainEntry, ability_chains};
 pub use interface::gui::{GUI_OPENED, gui_closed, gui_opened};
 pub use interface::levelup::{
@@ -156,7 +158,6 @@ pub use world::creature::{
 pub use world::game::{Data, ObjectTemplate};
 pub use world::objects::placeables::placeable_animation_done;
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
-pub use end_shared::{CommandEnd, LoadedShots, RootHold};
 pub use world::placement::{Contact, Controller, Disc, Placed, SafeProbe, segment_clear_of_creatures};
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};
