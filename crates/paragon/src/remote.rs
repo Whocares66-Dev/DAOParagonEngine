@@ -1709,6 +1709,9 @@ fn object_json(world: &World, id: u32) -> Value {
         // Its threat table, [enemy, value] in the order the AI reads it (GetThreatEnemy, GetThreatValueByObjectID).
         "threat": o.creature.threat,
         "modal": o.creature.modal,
+        // The command queue (kind, id) behind the current one, and whether the current one is finished.
+        "queue": o.commands.iter().map(|c| json!([c.kind, c.id])).collect::<Vec<_>>(),
+        "finished": script.finished(id),
         "effects": o.effects.len(),
         // Each effect's type and source ability, for looking at what the AI's conditions see.
         "effect_kinds": o.effects.iter().map(|e| json!([e.kind, e.ability])).collect::<Vec<_>>(),

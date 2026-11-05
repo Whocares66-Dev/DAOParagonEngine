@@ -1011,6 +1011,18 @@ impl TagOrTemplate for SavedCreature {
     }
 }
 
+/// A template's name as the files have it: a creature made from a pool is saved under the resource's name it was
+/// pooled by, `arl101cr_undead.utc` (the siege night's save; `CreatePool` takes a resource, 0x006598D0), and a script's
+/// `CreateObject` strips the extension the same way (`Functions::create_object`). Left on, its model and template are
+/// not found: a body of no model, whose commands nothing carries out (#411).
+fn template_name(saved: &str) -> &str {
+    let stem = saved.len().saturating_sub(4);
+    match saved.get(stem..) {
+        Some(ext) if ext.eq_ignore_ascii_case(".utc") || ext.eq_ignore_ascii_case(".utp") => &saved[..stem],
+        _ => saved,
+    }
+}
+
 /// The area the save was made in, read from the install and made the area the save left: the
 /// creatures and placeables as saved (a creature the scripts made is there, one destroyed is
 /// not), the triggers and waypoints of the file with what the save kept of each.
@@ -1028,11 +1040,11 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
         .iter()
         .map(|c| Placed {
             tag: if c.tag.is_empty() {
-                tags_of(&area.creatures, &c.template).unwrap_or_else(|| c.template.clone())
+                tags_of(&area.creatures, template_name(&c.template)).unwrap_or_else(|| c.template.clone())
             } else {
                 c.tag.clone()
             },
-            template: c.template.clone(),
+            template: template_name(&c.template).to_owned(),
             at: Vec3::from_array(c.position),
             turn: turn_of(c.orientation),
             active: c.active,
@@ -1052,11 +1064,11 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
         .iter()
         .map(|p| Placed {
             tag: if p.tag.is_empty() {
-                tags_of(&area.placeables, &p.template).unwrap_or_else(|| p.template.clone())
+                tags_of(&area.placeables, template_name(&p.template)).unwrap_or_else(|| p.template.clone())
             } else {
                 p.tag.clone()
             },
-            template: p.template.clone(),
+            template: template_name(&p.template).to_owned(),
             at: Vec3::from_array(p.position),
             turn: turn_of(p.orientation),
             active: p.active,
@@ -1069,7 +1081,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             rooms: area
                 .placeables
                 .iter()
-                .filter(|f| f.template == p.template)
+                .filter(|f| f.template == template_name(&p.template))
                 .min_by(|a, b| {
                     a.at.distance(Vec3::from_array(p.position))
                         .total_cmp(&b.at.distance(Vec3::from_array(p.position)))
@@ -1536,6 +1548,17 @@ mod tests {
             apply_creature(&mut Functions::new(&mut world), id, &saved);
             assert_eq!(world.get(id).unwrap().creature.items_scaled, scaled);
         }
+    }
+
+    /// A creature the siege's pool made is saved under its resource's name, and must come back under its template's: with
+    /// the extension on, no model or template is found and the creature stands bodiless, its commands never carried out
+    /// (#411; `CreatePool` 0x006598D0 takes a resource, `create_object` strips the extension).
+    #[test]
+    fn a_pooled_creature_comes_back_under_its_templates_name() {
+        assert_eq!(template_name("arl101cr_undead.utc"), "arl101cr_undead");
+        assert_eq!(template_name("ARL101CR_UNDEAD.UTC"), "ARL101CR_UNDEAD");
+        assert_eq!(template_name("arl101cr_undead"), "arl101cr_undead");
+        assert_eq!(template_name("é"), "é");
     }
 
     /// A creature saved shapechanged (the bear's row 9, its own 3 as SavegameAppearanceOriginalType) comes back as the
