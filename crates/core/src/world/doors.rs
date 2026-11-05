@@ -1,0 +1,216 @@
+//! Placeables' and doors' rules as plain data (issue #392), moved out of the app's world/doors.rs: what the exe decides about a
+//! placeable's aim point, whether its walk patch is on the grid, its use spot with no patch, its opacity as a door. Positions
+//! are arrays in the game's space (z up). The app reads the install's tables, the walk grid and the scene, calls these and acts on
+//! the answer.
+
+use crate::world::Object;
+
+/// A placeable's aim point, `CCPlaceable` slot 29 (`0x0074D580`, the point `Combat::LineOfSight` `0x0067C750` rays to; DAOLib
+/// dev/PLACEABLES.md, "The placeable's aim point"): its place; but with a model whose node 1 exists, that node's carried origin
+/// (the point (0, 0, 0, 1) through the node, `node`) divided by its w (`0x00452EF0`, `0x004D4650`) REPLACES the place, it is not
+/// added to it. Which node node 1 is (the model tree's second) and whether its transform is world-space are [I]; the host keeps
+/// no placeable's nodes for the script world, so the callers pass none.
+pub fn aim_point(position: [f32; 3], node: Option<[f32; 4]>) -> [f32; 3] {
+    match node {
+        // The division is skipped when |w| is under a small constant (`0x00B190A4`, its value not read: tiny here).
+        Some([x, y, z, w]) if w.abs() >= 1e-6 => [x / w, y / w, z / w],
+        Some([x, y, z, _]) => [x, y, z],
+        None => position,
+    }
+}
+
+/// The test of whether the engine ever puts a placeable of an appearance on the walk grid, over a non-door's `.phy` shapes' masks
+/// (`CCPlaceable::ApplyWalkPatch` 0x0074DBA0 does nothing when bit 0 (Items) of +0x6D8 is set and +0x638 (BaseType) is not 1, a
+/// door). +0x6D8 is -1 (bit 0 set) from creation; `CCPlaceable::AddToScene` (0x0074F7A0), while it is still -1, with the row's
+/// EnableCollisionEvent read and the model's physics object there, sets it to the OR of the shapes' groups masks (PhysicsObject
+/// slot 0x50; DAOLib dev/COLLISION.md section 2, dev/PLACEABLES.md) and stamps the state's patch (0x0074F867, no active test: an
+/// inactive placeable is stamped then and `SetActive` 0x0074F200 takes it off). A non-door's is changed no more (only a door's
+/// state rewrites its shapes' masks, 0x0074D350). So a model one of whose `.phy` shapes has `MMHShapeCollisionMaskItems` (a
+/// corpse, a bone pile, a coin bag) never has its `.pwk` stamped, in any state, and a door always may. A tripwire's posts and an
+/// oil barrel are Placeables and Nonwalkable (0x81000004) and stamp (#281). A model with no `.phy` has no physics object, so
+/// +0x6D8 stays -1 and it never stamps (no appearance with a `.pwk` lacks a `.phy` in the install).
+/// INFERRED: that a `.phy` whose shapes' masks are all 0 makes a physics object, and so stamps.
+pub fn stamps_with(masks: impl Iterator<Item = u32>) -> bool {
+    masks.fold(0, |m, s| m | s) & 1 == 0
+}
+
+/// A state's index into a placeable's patches, none for a negative state; the patch itself is none past the patch count.
+pub fn patch_index(state: i32) -> Option<usize> {
+    usize::try_from(state).ok()
+}
+
+/// A placeable's facing as a direction on the ground: GetFacing's degrees, 0 along +y turned as the models are.
+pub fn facing_direction(degrees: f32) -> [f32; 2] {
+    let turn = degrees.to_radians();
+    [-turn.sin(), turn.cos()]
+}
+
+/// What a detected-trap check of a placeable does to the walk grid's count: made when the trap is detected and the grid has none
+/// (and it has not sprung), lifted when it is undetected and the grid has a count or a spring on record
+/// (`CCPlaceable::ForScript_SetTrapDetected` 0x0074FBD0 -> 0x0074E5E0 / 0x0074E640 -> `StampPlaceablePatch` 0x00A46E60;
+/// SETTRAPDETECTED 0x0065A740 calls it with force 0). A grid read again has none, so a detected trap is counted anew: slot 87
+/// (0x007500D0) re-applies the flag with force 1, taken as run when the area's placeables are put in (INFERRED, #169: its caller
+/// is unread). A sprung trap stays off until undetected. Only a placeable with an appearance (above 0) is counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrapStep {
+    Count,
+    Lift,
+    Nothing,
+}
+
+/// The step for a placeable: its `trap_detected` state, whether the grid counts it, whether it sprung, its appearance.
+pub fn trap_step(detected: bool, counted: bool, sprung: bool, appearance: i32) -> TrapStep {
+    if detected && !counted && !sprung && appearance > 0 {
+        TrapStep::Count
+    } else if !detected && (counted || sprung) {
+        TrapStep::Lift
+    } else {
+        TrapStep::Nothing
+    }
+}
+
+/// Whether a placeable's walk patch is taken out for being dead: `CCPlaceable::SetCurrentHealth` (slot 73) with health
+/// at or below 0 and a type that is not RemoveWhenDead takes the state's patch out (ApplyWalkPatch flag 1;
+/// one that is removed when dead keeps it until it is destroyed, `remove_when_dead_due`).
+/// The engine acts on the call; here the state's health stands for it, and only a placeable with a maximum health
+/// (the template's, `max_health`) can be dead, so that one whose template gives it none is not unstamped at spawn
+/// (INFERRED, #169: `Placeable_HandleSpawned`'s raising of the maximum is read only as the area.rs comment has it).
+pub fn patch_lost_dead(o: &Object, removed_when_dead: impl FnOnce() -> bool) -> bool {
+    o.state.get("max_health").is_some_and(|&m| m >= 1)
+        && o.state.get("health").copied().unwrap_or(0) < 1
+        && !removed_when_dead()
+}
+
+/// The radius of the circle a placeable with no patch for its state has for the rectangle, 4 times the user's PersonalSpace (read at
+/// 0x0074F240).
+pub fn no_patch_radius(personal_space: f32) -> f32 {
+    4.0 * personal_space
+}
+
+/// Where the one spot is tried for a placeable with no patch: the user's own place within that radius of the centre, else on the line
+/// from the centre to the user at that radius.
+pub fn no_patch_spot(at: [f32; 2], user: [f32; 2], radius: f32) -> [f32; 2] {
+    let (dx, dy) = (user[0] - at[0], user[1] - at[1]);
+    if (dx * dx + dy * dy).sqrt() <= radius {
+        return user;
+    }
+    // `Vec2::normalize_or_zero`.
+    let rcp = (dx * dx + dy * dy).sqrt().recip();
+    let (nx, ny) = if rcp.is_finite() && rcp > 0.0 { (dx * rcp, dy * rcp) } else { (0.0, 0.0) };
+    [at[0] + nx * radius, at[1] + ny * radius]
+}
+
+/// The reach of GetSafeLocation for that one spot: 1.5 m for a door, 3 m for another placeable.
+pub fn no_patch_spot_reach(door: bool) -> f32 {
+    if door { 1.5 } else { 3.0 }
+}
+
+/// The reach of the GetSafeLocation about the centre when that spot fails: 1.5 m + PersonalSpace + InteractRadius (the patch's half
+/// diagonal, which sets this reach, is 0 with no patch).
+pub fn no_patch_centre_reach(personal_space: f32, interact: f32) -> f32 {
+    1.5 + personal_space + interact
+}
+
+/// An open door's opacity, the model's alpha 0x0074E850 gives it (GOG 1.05; DAOLib dev/PLACEABLES.md): only for a
+/// placeable whose BaseType (+0x638) is 1, 1.0 while its state blocks (`DoorBlocks`, 0x0074BCC0) and 0.6 (0x00C0CBC8)
+/// when it does not, unless the game mode is 4 or 5 (a conversation or a cutscene: 0x006403F0 hands it the mode's own
+/// test as the argument and applies it to every placeable as one begins or ends), when it is 1.0. The slot called
+/// (+0x5C of the model, +0x70) is inferred to be the model's opacity: the game's own draw of Redcliffe's open gate
+/// (state 2) is a blended Prop1 with mml_fOpacityMultiplier 0.6, and 1.0 opaque with the gate shut (Eluvian's
+/// frame_capture, 2026-10-24).
+pub const OPEN_DOOR_ALPHA: f32 = 0.6;
+
+/// A placeable's model alpha: its scene's fade (`CCObject::UpdateFade` 0x00695A90, the object's own alpha) times an open
+/// door's. One writer for both, as the model has one opacity (`ApplyFade` 0x00695060 takes the object's alpha and the
+/// door's slot 0x5C call the model's multiplier).
+pub fn placeable_alpha(scene: f32, door_open: bool) -> f32 {
+    scene * if door_open { OPEN_DOOR_ALPHA } else { 1.0 }
+}
+
+/// Whether a door is drawn open (translucent): a door that does not block, outside a conversation or cutscene (`scene_on`).
+/// `blocks` is the state's `DoorBlocks` of an active door (an inactive door does not block).
+pub fn door_open(door: bool, blocks: bool, scene_on: bool) -> bool {
+    door && !blocks && !scene_on
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::ObjectType;
+
+    /// A placeable at 0 health whose type stays loses its patch (SetCurrentHealth); one removed when dead, one
+    /// alive, and one with no maximum health (never a damageable) keep it.
+    #[test]
+    fn a_dead_placeable_that_stays_loses_its_patch() {
+        let mut world = crate::World::default();
+        let id = world.add(ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
+        let o = world.get_mut(id).unwrap();
+        o.state.insert("max_health", 10);
+        o.state.insert("health", 0);
+        assert!(patch_lost_dead(world.get(id).unwrap(), || false));
+        assert!(!patch_lost_dead(world.get(id).unwrap(), || true));
+        world.get_mut(id).unwrap().state.insert("health", 4);
+        assert!(!patch_lost_dead(world.get(id).unwrap(), || false));
+        let o = world.get_mut(id).unwrap();
+        o.state.insert("health", 0);
+        o.state.remove("max_health");
+        assert!(!patch_lost_dead(world.get(id).unwrap(), || false));
+    }
+
+    #[test]
+    fn the_aim_point_is_the_node_in_place_of_the_position() {
+        assert_eq!(aim_point([10.0, 20.0, 1.0], None), [10.0, 20.0, 1.0]);
+        assert_eq!(
+            aim_point([10.0, 20.0, 1.0], Some([1.0, 2.0, 0.5, 1.0])),
+            [1.0, 2.0, 0.5]
+        );
+        assert_eq!(
+            aim_point([10.0, 20.0, 1.0], Some([2.0, 4.0, 1.0, 2.0])),
+            [1.0, 2.0, 0.5]
+        );
+    }
+
+    #[test]
+    fn an_items_shape_keeps_a_placeable_off_the_grid() {
+        assert!(stamps_with([0x8100_0004u32, 0x8100_0004].into_iter()));
+        assert!(stamps_with(std::iter::empty()));
+        assert!(!stamps_with([0x8100_0004u32, 0x8100_0001].into_iter()));
+    }
+
+    #[test]
+    fn a_detected_trap_is_counted_once_and_lifted_when_undetected() {
+        assert_eq!(trap_step(true, false, false, 90), TrapStep::Count);
+        assert_eq!(trap_step(true, true, false, 90), TrapStep::Nothing);
+        assert_eq!(trap_step(true, false, true, 90), TrapStep::Nothing);
+        assert_eq!(trap_step(true, false, false, 0), TrapStep::Nothing);
+        assert_eq!(trap_step(false, true, false, 90), TrapStep::Lift);
+        assert_eq!(trap_step(false, false, true, 90), TrapStep::Lift);
+        assert_eq!(trap_step(false, false, false, 90), TrapStep::Nothing);
+    }
+
+    #[test]
+    fn a_placeable_with_no_patch_tries_the_user_within_four_personal_spaces_else_the_line() {
+        let radius = no_patch_radius(0.5);
+        assert_eq!(radius, 2.0);
+        assert_eq!(no_patch_spot([0.0, 0.0], [1.0, 0.0], radius), [1.0, 0.0]);
+        assert_eq!(no_patch_spot([0.0, 0.0], [10.0, 0.0], radius), [2.0, 0.0]);
+        // On the centre itself: within the radius.
+        assert_eq!(no_patch_spot([3.0, 3.0], [3.0, 3.0], radius), [3.0, 3.0]);
+    }
+
+    #[test]
+    fn facing_zero_is_along_plus_y() {
+        let [x, y] = facing_direction(0.0);
+        assert!(x.abs() < 1e-6 && (y - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_open_door_is_translucent_only_outside_a_conversation() {
+        assert!(door_open(true, false, false));
+        assert!(!door_open(true, true, false));
+        assert!(!door_open(true, false, true));
+        assert!(!door_open(false, false, false));
+        assert_eq!(placeable_alpha(0.5, true), 0.3);
+        assert_eq!(placeable_alpha(0.5, false), 0.5);
+    }
+}

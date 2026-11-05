@@ -4,6 +4,7 @@
 //! entities; the script functions read and change it.
 
 pub(crate) mod creature;
+pub mod doors;
 pub(crate) mod game;
 pub(crate) mod objects;
 pub(crate) mod placement;

@@ -17,6 +17,10 @@ use crate::render::render_path::PathMaterials;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::doors::{
+    TrapStep, aim_point, door_open, facing_direction, no_patch_centre_reach, no_patch_radius, no_patch_spot,
+    no_patch_spot_reach, patch_index, patch_lost_dead, placeable_alpha, stamps_with, trap_step,
+};
 use std::sync::Arc;
 
 pub struct DoorsPlugin;
@@ -231,11 +235,6 @@ fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
         .is_some_and(|phy| stamps_with(daolib_sys::physics_shapes(&phy).iter().map(|s| s.mask)))
 }
 
-/// The test of [`stamps`] over a non-door's shapes' masks: +0x6D8, their OR, without bit 0 (Items).
-fn stamps_with(masks: impl Iterator<Item = u32>) -> bool {
-    masks.fold(0, |m, s| m | s) & 1 == 0
-}
-
 /// A placeable's patches as the grid gets them: [`patches_of`] where the appearance [`stamps`], none where it never does.
 fn grid_patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<daolib_sys::WalkPatch>>> {
     patches_of(install, appearance).filter(|_| stamps(install, appearance))
@@ -261,26 +260,27 @@ fn trap_counts(
             .entry(appearance)
             .or_insert_with(|| grid_patches_of(&install.0, appearance))
             .as_ref()
-            .and_then(|p| usize::try_from(state).ok().and_then(|i| p.get(i).cloned()))
+            .and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()))
     };
     for object in &placeables {
         let Some(o) = world.0.get(object.0) else { continue };
         let detected = o.state.get("trap_detected").copied().unwrap_or(0) != 0;
         let counted = grid.0.trap_count(object.0);
-        if detected && counted.is_none() && !grid.0.trap_sprung(object.0) && o.appearance > 0 {
+        let sprung = grid.0.trap_sprung(object.0);
+        let step = trap_step(detected, counted.is_some(), sprung, o.appearance);
+        if step == TrapStep::Count {
             let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
             let Some(patch) = patch_of(o.appearance, state) else {
                 continue;
             };
-            let turn = o.facing.to_radians();
             let stamp = crate::movement::walkgrid::PlaceableStamp {
                 appearance: o.appearance,
                 state,
                 at: Vec2::new(o.position[0], o.position[1]),
-                facing: Vec2::new(-turn.sin(), turn.cos()),
+                facing: Vec2::from_array(facing_direction(o.facing)),
             };
             grid.0.count_trap(object.0, stamp, &patch);
-        } else if !detected && (counted.is_some() || grid.0.trap_sprung(object.0)) {
+        } else if step == TrapStep::Lift {
             let patch = counted.and_then(|c| patch_of(c.appearance, c.state));
             match patch {
                 Some(patch) => grid.0.uncount_trap(object.0, &patch),
@@ -288,18 +288,6 @@ fn trap_counts(
             }
         }
     }
-}
-
-/// Whether a placeable's walk patch is taken out for being dead: `CCPlaceable::SetCurrentHealth` (slot 73) with health
-/// at or below 0 and a type that is not RemoveWhenDead takes the state's patch out (ApplyWalkPatch flag 1;
-/// one that is removed when dead keeps it until it is destroyed, `remove_when_dead_due`).
-/// The engine acts on the call; here the state's health stands for it, and only a placeable with a maximum health
-/// (the template's, `max_health`) can be dead, so that one whose template gives it none is not unstamped at spawn
-/// (INFERRED, #169: `Placeable_HandleSpawned`'s raising of the maximum is read only as the area.rs comment has it).
-fn patch_lost_dead(o: &paragon_core::Object, removed_when_dead: impl FnOnce() -> bool) -> bool {
-    o.state.get("max_health").is_some_and(|&m| m >= 1)
-        && o.state.get("health").copied().unwrap_or(0) < 1
-        && !removed_when_dead()
 }
 
 /// Each drawn placeable's patch for its state, stamped once and swapped as its state changes; all
@@ -325,7 +313,7 @@ fn placeable_patches(
             .entry(appearance)
             .or_insert_with(|| grid_patches_of(&install.0, appearance))
             .clone()
-            .map(|p| usize::try_from(state).ok().and_then(|i| p.get(i).cloned()))
+            .map(|p| patch_index(state).and_then(|i| p.get(i).cloned()))
     };
     let mut changed = 0;
     let walkable_before = grid.0.walkable_count();
@@ -359,8 +347,7 @@ fn placeable_patches(
         let before = grid.0.placeable_stamp(object.0);
         let at = Vec2::new(o.position[0], o.position[1]);
         // Its facing as a direction: GetFacing's degrees, 0 along +y turned as the models are.
-        let turn = o.facing.to_radians();
-        let facing = Vec2::new(-turn.sin(), turn.cos());
+        let facing = Vec2::from_array(facing_direction(o.facing));
         // Stamped again when its place or facing changes too (the area's placeables are added to the script world
         // before their facings are set, issue #80: a door stamped square to the grid blocked the wrong cells).
         // A dead placeable of a type that stays has its patch taken out (SetCurrentHealth, health <= 0: ApplyWalkPatch
@@ -401,20 +388,6 @@ fn placeable_patches(
     }
 }
 
-/// A placeable's aim point, `CCPlaceable` slot 29 (`0x0074D580`, the point `Combat::LineOfSight` `0x0067C750` rays to; DAOLib
-/// dev/PLACEABLES.md, "The placeable's aim point"): its place; but with a model whose node 1 exists, that node's carried origin
-/// (the point (0, 0, 0, 1) through the node, `node`) divided by its w (`0x00452EF0`, `0x004D4650`) REPLACES the place, it is not
-/// added to it. Which node node 1 is (the model tree's second) and whether its transform is world-space are [I]; the host keeps
-/// no placeable's nodes for the script world, so the callers pass none.
-pub fn aim_point(position: [f32; 3], node: Option<[f32; 4]>) -> [f32; 3] {
-    match node {
-        // The division is skipped when |w| is under a small constant (`0x00B190A4`, its value not read: tiny here).
-        Some([x, y, z, w]) if w.abs() >= 1e-6 => [x / w, y / w, z / w],
-        Some([x, y, z, _]) => [x, y, z],
-        None => position,
-    }
-}
-
 /// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::use_spot`, 0x0074F240 over 0x0074DFB0,
 /// DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing turned as the stamp is, the user's
 /// PersonalSpace, the template's InteractRadius and, for a door, its extra and its line of sight to each spot (the
@@ -447,8 +420,7 @@ pub fn use_spot(
         retry,
     };
     let at = Vec2::new(target.position[0], target.position[1]);
-    let turn = target.facing.to_radians();
-    let facing = Vec2::new(-turn.sin(), turn.cos());
+    let facing = Vec2::from_array(facing_direction(target.facing));
     let state = target.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
     let mover = crate::movement::walkgrid::Mover::default();
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable: the user's eye over the spot's ground height (the
@@ -463,7 +435,7 @@ pub fn use_spot(
         ground.placeable_clear(from, aim, target.id)
     };
     let patch = patches_of(install, target.appearance)
-        .and_then(|p| usize::try_from(state).ok().and_then(|i| p.get(i).cloned()));
+        .and_then(|p| patch_index(state).and_then(|i| p.get(i).cloned()));
     let user_at = user.truncate();
     match patch {
         Some(patch) => grid.use_spot(
@@ -477,34 +449,17 @@ pub fn use_spot(
             &sees,
         ),
         None => {
-            let radius = 4.0 * personal_space;
-            let spot = if user_at.distance(at) <= radius {
-                user_at
-            } else {
-                at + (user_at - at).normalize_or_zero() * radius
-            };
+            let spot = Vec2::from_array(no_patch_spot(
+                at.to_array(),
+                user_at.to_array(),
+                no_patch_radius(personal_space),
+            ));
             (!retry && grid.is_free(spot, mover.stamp_radius()) && (!door || sees(spot)))
-                .then(|| grid.get_safe_location(spot, 0.0, if door { 1.5 } else { 3.0 }, mover, true))
+                .then(|| grid.get_safe_location(spot, 0.0, no_patch_spot_reach(door), mover, true))
                 .flatten()
-                .or_else(|| grid.get_safe_location(at, 0.0, 1.5 + personal_space + interact, mover, false))
+                .or_else(|| grid.get_safe_location(at, 0.0, no_patch_centre_reach(personal_space, interact), mover, false))
         }
     }
-}
-
-/// An open door's opacity, the model's alpha 0x0074E850 gives it (GOG 1.05; DAOLib dev/PLACEABLES.md): only for a
-/// placeable whose BaseType (+0x638) is 1, 1.0 while its state blocks (`DoorBlocks`, 0x0074BCC0) and 0.6 (0x00C0CBC8)
-/// when it does not, unless the game mode is 4 or 5 (a conversation or a cutscene: 0x006403F0 hands it the mode's own
-/// test as the argument and applies it to every placeable as one begins or ends), when it is 1.0. The slot called
-/// (+0x5C of the model, +0x70) is inferred to be the model's opacity: the game's own draw of Redcliffe's open gate
-/// (state 2) is a blended Prop1 with mml_fOpacityMultiplier 0.6, and 1.0 opaque with the gate shut (Eluvian's
-/// frame_capture, 2026-10-24). Drawn as the cut-away meshes are (`FadeAssets`).
-const OPEN_DOOR_ALPHA: f32 = 0.6;
-
-/// A placeable's model alpha: its scene's fade (`CCObject::UpdateFade` 0x00695A90, the object's own alpha) times an open
-/// door's. One writer for both, as the model has one opacity (`ApplyFade` 0x00695060 takes the object's alpha and the
-/// door's slot 0x5C call the model's multiplier).
-fn placeable_alpha(scene: f32, door_open: bool) -> f32 {
-    scene * if door_open { OPEN_DOOR_ALPHA } else { 1.0 }
 }
 
 #[allow(clippy::type_complexity)]
@@ -531,7 +486,7 @@ pub(crate) fn fade_placeables(
             && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
         let alpha = placeable_alpha(
             paragon_core::scene_alpha(&scene.world.0, object.0),
-            door && !blocks && !on,
+            door_open(door, blocks, on),
         );
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {
             continue;
@@ -549,25 +504,6 @@ pub(crate) fn fade_placeables(
 mod tests {
     use super::*;
     use crate::movement::walkgrid::{Mover, WalkGrid};
-
-    /// A placeable at 0 health whose type stays loses its patch (SetCurrentHealth); one removed when dead, one
-    /// alive, and one with no maximum health (never a damageable) keep it.
-    #[test]
-    fn a_dead_placeable_that_stays_loses_its_patch() {
-        let mut world = paragon_core::World::default();
-        let id = world.add(paragon_core::ObjectType::Placeable, "p", "p", 0, [0.0; 3]);
-        let o = world.get_mut(id).unwrap();
-        o.state.insert("max_health", 10);
-        o.state.insert("health", 0);
-        assert!(patch_lost_dead(world.get(id).unwrap(), || false));
-        assert!(!patch_lost_dead(world.get(id).unwrap(), || true));
-        world.get_mut(id).unwrap().state.insert("health", 4);
-        assert!(!patch_lost_dead(world.get(id).unwrap(), || false));
-        let o = world.get_mut(id).unwrap();
-        o.state.insert("health", 0);
-        o.state.remove("max_health");
-        assert!(!patch_lost_dead(world.get(id).unwrap(), || false));
-    }
 
     /// On the real grid: the Circle tower basement's shut door (#213), killed, leaves the grid; detected as a trap, its
     /// cells are counted, and undetected they are not.
@@ -1217,20 +1153,6 @@ mod tests {
         assert!(along.dot(Vec2::new(0.5, 0.866)) > 0.9, "{spot:?}");
     }
 
-    /// `CCPlaceable` slot 29 (0x0074D580): the place, or the node's carried origin over its w in its stead, not added to it.
-    #[test]
-    fn the_aim_point_is_the_node_in_place_of_the_position() {
-        assert_eq!(aim_point([10.0, 20.0, 1.0], None), [10.0, 20.0, 1.0]);
-        assert_eq!(
-            aim_point([10.0, 20.0, 1.0], Some([1.0, 2.0, 0.5, 1.0])),
-            [1.0, 2.0, 0.5]
-        );
-        assert_eq!(
-            aim_point([10.0, 20.0, 1.0], Some([2.0, 4.0, 1.0, 2.0])),
-            [1.0, 2.0, 0.5]
-        );
-    }
-
     /// Issue #96: the spot above is walled off from the courtyard (the door's patch is kind 8, which the fine search
     /// cannot step onto), and the engine's fine search ends a failed search at the nearest cell it reached
     /// (0x00A555B0, 0x00A4D1F0), so the route is a walk to the courtyard's side of the door: two points or more, not
@@ -1290,14 +1212,6 @@ mod tests {
         let reached = end(&app);
         assert!(reached.truncate().distance(landing) < 0.5, "{reached:?}");
         assert!(reached.z > 2.0, "the landing is 2.5 m up: {reached:?}");
-    }
-
-    /// #281: +0x6D8's bit 0 (Items) keeps a non-door off the grid (0x0074DBA0); Placeables | Nonwalkable does not.
-    #[test]
-    fn an_items_shape_keeps_a_placeable_off_the_grid() {
-        assert!(stamps_with([0x8100_0004u32, 0x8100_0004].into_iter()));
-        assert!(stamps_with(std::iter::empty()));
-        assert!(!stamps_with([0x8100_0004u32, 0x8100_0001].into_iter()));
     }
 
     /// #281: the install's tripwires (45, 490) and oil barrel (111) stamp, as a door (90) does; a dwarf's corpse (183) and
