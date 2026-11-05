@@ -280,8 +280,14 @@ fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // As the game saves, in the loading mode under the Saving scene (saving.rs): `quick` as the quicksave key does.
     if param(&params, "kind").and_then(Value::as_str) == Some("quick") {
-        crate::save::saving::quicksave(world);
-        return Ok(json!({ "asked": "quick", "busy": world.resource::<crate::save::saving::Saving>().busy() }));
+        let asked = if param(&params, "ignore_save_gate").and_then(Value::as_bool) == Some(true) {
+            crate::save::saving::quicksave_ignoring_gate(world)
+        } else {
+            crate::save::saving::quicksave(world)
+        };
+        return Ok(
+            json!({ "asked": "quick", "taken": asked, "busy": world.resource::<crate::save::saving::Saving>().busy() }),
+        );
     }
     // `kind` "manual" (`slot`, default 1, and `name`) or "auto": as the save screen and DoAutoSave ask, in the loading mode.
     if let Some(kind @ ("manual" | "auto")) = param(&params, "kind").and_then(Value::as_str) {
@@ -302,17 +308,22 @@ fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             let slot = param(&params, "slot").and_then(Value::as_u64).unwrap_or(1) as u32;
             (1, crate::save::capture::autosave_name(&character, slot))
         };
-        crate::save::saving::ask(
-            world,
-            crate::save::saving::SaveAsk {
-                kind: kind_number,
-                file: file.clone(),
-                name,
-            },
-        );
-        return Ok(
-            json!({ "asked": kind, "file": file, "busy": world.resource::<crate::save::saving::Saving>().busy() }),
-        );
+        let what = crate::save::saving::SaveAsk {
+            kind: kind_number,
+            file: file.clone(),
+            name,
+        };
+        // As the game's handler does (0x006D1C60), a save its gate refuses is not taken (and said so here); `ignore_save_gate`
+        // takes it anyway, for tests of a state the game never offers a save in.
+        let taken = if param(&params, "ignore_save_gate").and_then(Value::as_bool) == Some(true) {
+            crate::save::saving::ask_ignoring_gate(world, what)
+        } else {
+            crate::save::saving::ask(world, what)
+        };
+        return Ok(json!({
+            "asked": kind, "file": file, "taken": taken,
+            "busy": world.resource::<crate::save::saving::Saving>().busy()
+        }));
     }
     let name = param(&params, "name")
         .and_then(Value::as_str)

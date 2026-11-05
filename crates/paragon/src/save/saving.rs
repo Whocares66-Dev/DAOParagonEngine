@@ -90,15 +90,32 @@ impl Plugin for SavingPlugin {
     }
 }
 
-/// A save asked for: the `SaveGameMessage`'s request for the loading mode (0x005D7FC0), taken when the controller takes it.
-pub fn ask(world: &mut World, what: SaveAsk) {
+/// A save asked for: `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60) gates it (`screens::save_allowed`: no manual
+/// or quick save in combat, a conversation, a cutscene, the death screen, a movie, loading or a training session; no save of
+/// the first three kinds while a switch to loading waits or a save is under way) and says nothing when it refuses (the
+/// player's cue is the greyed Save, `SaveLoad.SavingEnabled`). Whether it was asked for.
+pub fn ask(world: &mut World, what: SaveAsk) -> bool {
+    if !paragon_script::screens::save_allowed(&world.resource::<ScriptWorld>().0, what.kind) {
+        info!(
+            "save: {} refused (kind {}): the game does not allow it now",
+            what.file, what.kind
+        );
+        return false;
+    }
+    ask_ignoring_gate(world, what)
+}
+
+/// [`ask`] without the handler's gate, for the remote control's tests (`paragon/save` with `ignore_save_gate`): a save in a
+/// state the game never offers.
+pub fn ask_ignoring_gate(world: &mut World, what: SaveAsk) -> bool {
     let mut saving = world.resource_mut::<Saving>();
     if saving.busy() {
         warn!("save: {} refused, a save is under way", what.file);
-        return;
+        return false;
     }
     info!("save: {} asked (kind {})", what.file, what.kind);
     saving.asked = Some(what);
+    true
 }
 
 /// The loading mode's save, a frame at a time.
@@ -252,31 +269,31 @@ fn write_json(world: &mut World, run: &Run) {
 }
 
 /// The quicksave key (keymap.gda's QuickSave, F5): `SaveGameMessage` slot -1, kind 2, no name (DAOLib dev/SAVES.md "A
-/// quicksave"). The handler (0x006D1C60) asks the controller's gate (0x006CB740), needs saving allowed (+0x5C, off in
-/// GM_DEAD) and the quicksave's one slot (+0x8C is 1: `QuickSave_1`).
+/// quicksave"), gated by [`ask`] and the quicksave's one slot (+0x8C is 1: `QuickSave_1`). Whether it was asked for.
 #[cfg_attr(not(any(feature = "gui", feature = "remote")), allow(dead_code))]
-pub fn quicksave(world: &mut World) {
-    let (allowed, character) = {
-        let w = &world.resource::<ScriptWorld>().0;
-        let allowed = paragon_script::may_autosave(w) && paragon_script::screens::saving_allowed(w);
-        let character = w
-            .get(w.hero())
-            .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
-            .unwrap_or_default();
-        (allowed, character)
-    };
-    if !allowed || world.resource::<Saving>().busy() {
-        info!("quicksave: refused");
-        return;
+pub fn quicksave(world: &mut World) -> bool {
+    let what = quicksave_ask(world);
+    ask(world, what)
+}
+
+/// [`quicksave`] without the gate ([`ask_ignoring_gate`]).
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+pub fn quicksave_ignoring_gate(world: &mut World) -> bool {
+    let what = quicksave_ask(world);
+    ask_ignoring_gate(world, what)
+}
+
+fn quicksave_ask(world: &World) -> SaveAsk {
+    let w = &world.resource::<ScriptWorld>().0;
+    let character = w
+        .get(w.hero())
+        .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
+        .unwrap_or_default();
+    SaveAsk {
+        kind: 2,
+        file: crate::save::capture::quicksave_name(&character),
+        name: String::new(),
     }
-    ask(
-        world,
-        SaveAsk {
-            kind: 2,
-            file: crate::save::capture::quicksave_name(&character),
-            name: String::new(),
-        },
-    );
 }
 
 #[cfg(test)]

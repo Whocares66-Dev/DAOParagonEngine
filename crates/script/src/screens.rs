@@ -42,7 +42,7 @@
 //!
 //! # The death screen (GameModeDead, game mode 2)
 //!
-//! Saving is off in the mode (the base enter sets `SaveLoadProxy`+0x58 to 0 because the mode's +0x68 is 1): [`saving_allowed`].
+//! Saving is off in the mode (the base enter sets `SaveLoadProxy`+0x58 to 0 because the mode's +0x68 is 1): [`saving_enabled`].
 //! DeathResurrectPartyMessage (0x0076E400, checked) queues EVENT_TYPE_DEATH_RES_PARTY (61), creator and target the module,
 //! object 0 the player's creature (0x00694990), and nothing at all without one ([`death_resurrect`]). Nothing clears
 //! `Party.CapturedOnDeath`: its only setter (0x0062EBA0) is called by ShowDeathScreen alone, and neither that handler nor
@@ -213,9 +213,51 @@ pub fn popup_result(world: &World, owner: u32, row: i32, button: i32, input: &st
     e
 }
 
-/// Whether the game may be saved: not in GM_DEAD (the mode turns saving off as it is entered, 0x0076E0F0).
-pub fn saving_allowed(world: &World) -> bool {
-    world.interface.game_mode != GameMode::Dead
+/// What entering `mode` does to the save proxy's saving flag (`SaveLoadProxy` +0x58), read from each mode's constructor, which
+/// sets its two bytes at +0x68 (off) and +0x69 (on), and `GameMode::Enter` (0x00694AE0), which sets the flag to 0 if +0x68 is
+/// set, else to 1 if +0x69 is, else leaves it (then `PublishSavingEnabled`, 0x006CB6F0):
+///
+/// - off: combat (0x0076E9E8), dead (0x0076E0D6), dialogue (0x006910AD), cutscene (0x00692910), pregame (0x0064D5EA),
+///   loading (0x006C5874) and movie (0x006DC619);
+/// - on: explore (0x00713EAF);
+/// - unchanged, so whatever the mode before left: the full-screen GUI, fly cam, fixed, character generation and the party
+///   picker (none of their constructors writes either byte).
+pub fn mode_saving(mode: GameMode) -> Option<bool> {
+    match mode {
+        GameMode::Explore => Some(true),
+        GameMode::Combat
+        | GameMode::Dead
+        | GameMode::Dialog
+        | GameMode::Cutscene
+        | GameMode::Pregame
+        | GameMode::Loading
+        | GameMode::Movie => Some(false),
+        GameMode::Invalid
+        | GameMode::Gui
+        | GameMode::FlyCam
+        | GameMode::Fixed
+        | GameMode::CharGen
+        | GameMode::PartyPicker => None,
+    }
+}
+
+/// The save proxy's `SavingEnabled` attribute (+0x5C, the data path `SaveLoad.SavingEnabled` the main menu greys Save by):
+/// the flag the modes set, and off while a training session runs (`PublishSavingEnabled` 0x006CB6F0 writes 0 if the module's
+/// +0x498 object has a value at +0x88; that is `SetTrainingMode`'s `ScriptBackend`+0x88, INFERRED from the same offset in
+/// 0x00692EF0, not checked that module+0x498 is that object).
+pub fn saving_enabled(world: &World) -> bool {
+    world.interface.saving_flag && world.interface.training_mode == 0
+}
+
+/// Whether a `SaveGameMessage` of `kind` is carried out (`SaveLoadProxy::HandleMessage_SaveGameMessage` 0x006D1C60): every
+/// kind but 3 (the post-campaign save) asks the controller's gate first ([`crate::may_autosave`], 0x006CB740), and a manual
+/// (0) or quick (2) save also needs [`saving_enabled`]. An autosave (1) is gated by the first alone, so a script's
+/// `DoAutoSave` is made in a conversation or in combat; a refusal is silent in the handler (the player sees the greyed button).
+pub fn save_allowed(world: &World, kind: i32) -> bool {
+    if kind == 3 {
+        return true;
+    }
+    crate::may_autosave(world) && (kind == 1 || saving_enabled(world))
 }
 
 /// Captured's OK (DeathResurrectPartyMessage, 0x0076E400): DEATH_RES_PARTY queued for the module, the player's creature
@@ -346,13 +388,64 @@ mod tests {
         );
     }
 
+    /// Manual (0) and quick (2) saves are refused in the modes that turn the proxy's flag off (combat, a conversation, a
+    /// cutscene, the death screen, a movie, loading), and allowed again on re-entering explore (0x006D1C60, 0x00694AE0); an
+    /// autosave (1) is refused by none of them and the post-campaign save (3) by nothing.
     #[test]
-    fn the_dead_cannot_save_and_the_resurrection_is_asked_of_the_module_with_the_hero() {
+    fn no_manual_or_quick_save_is_taken_in_combat_a_conversation_or_a_cutscene() {
+        let mut w = World::default();
+        for kind in [0, 1, 2, 3] {
+            assert!(save_allowed(&w, kind), "explore, kind {kind}");
+        }
+        for mode in [
+            GameMode::Combat,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::Dead,
+            GameMode::Movie,
+        ] {
+            w.set_game_mode(GameMode::Explore, true);
+            w.set_game_mode(mode, true);
+            assert_eq!(w.interface.game_mode, mode);
+            assert!(!save_allowed(&w, 0) && !save_allowed(&w, 2), "{mode:?}");
+            assert!(save_allowed(&w, 1) && save_allowed(&w, 3), "{mode:?}");
+        }
+    }
+
+    /// The full-screen screen's mode writes neither byte: it keeps what the mode under it set, so a menu opened in combat
+    /// stays refused and one opened in explore stays allowed. Training mode turns the attribute off (0x006CB6F0).
+    #[test]
+    fn a_screen_keeps_the_saving_flag_of_the_mode_under_it_and_training_turns_it_off() {
+        let mut w = World::default();
+        w.set_game_mode(GameMode::Gui, true);
+        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        assert!(saving_enabled(&w));
+        w.leave_gui_mode();
+        w.set_game_mode(GameMode::Combat, true);
+        w.set_game_mode(GameMode::Gui, true);
+        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        assert!(!saving_enabled(&w));
+        w.leave_gui_mode();
+        w.set_game_mode(GameMode::Explore, true);
+        assert!(saving_enabled(&w));
+        w.interface.training_mode = 3;
+        assert!(!saving_enabled(&w) && !save_allowed(&w, 0) && save_allowed(&w, 1));
+    }
+
+    /// No save while a switch to loading waits or a save is under way, whatever the kind (0x006CB740), except kind 3.
+    #[test]
+    fn nothing_but_the_post_campaign_save_is_taken_while_loading_a_save() {
+        let mut w = World::default();
+        w.begin_loading(3);
+        assert!(!save_allowed(&w, 0) && !save_allowed(&w, 1) && !save_allowed(&w, 2));
+        assert!(save_allowed(&w, 3));
+    }
+
+    #[test]
+    fn the_resurrection_is_asked_of_the_module_with_the_hero_in_the_death_mode_only() {
         let (mut w, hero, _) = scene();
-        assert!(saving_allowed(&w));
         assert!(!death_resurrect(&mut w));
         w.interface.game_mode = GameMode::Dead;
-        assert!(!saving_allowed(&w));
         assert!(death_resurrect(&mut w));
         assert_eq!(events(&mut w), [(DEATH_RES_PARTY, vec![hero])]);
     }

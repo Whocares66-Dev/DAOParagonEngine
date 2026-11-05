@@ -1047,16 +1047,13 @@ pub fn read(path: &Path) -> Result<Save, String> {
 }
 
 /// The running game as a save (the model), with the save it was loaded from if there was one.
+/// Whether a save may be taken is not asked here but where it is asked for (`saving::ask`, `screens::save_allowed`: the
+/// handler 0x006D1C60 gates the message, and the write runs later in the loading mode, whose flag is off).
 pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
-    // Saving is off while the party is dead (GameModeDead's enter turns it off, DAOLib dev/COMBAT.md "GM_DEAD").
-    if !paragon_script::screens::saving_allowed(&world.resource::<crate::scripting::ScriptWorld>().0) {
-        return Err("saving is off in GM_DEAD".into());
-    }
     capture_any(world)
 }
 
-/// The running game as a save, whatever the mode: an autosave is not gated by the proxy's +0x5C, which GM_DEAD turns off
-/// (DAOLib dev/script_commands/players.md "The slot and the gates").
+/// The running game as a save, whatever the mode (the gate is `saving::ask`'s).
 pub fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
     let script = world.resource::<crate::scripting::ScriptWorld>();
     let base = world.get_resource::<savegame::LoadedGame>().map(|l| l.save.clone());

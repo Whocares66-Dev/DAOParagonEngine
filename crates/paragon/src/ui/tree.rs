@@ -661,6 +661,8 @@ pub struct Tree {
     pub module_name: String,
     /// `GameModeController.CurrentGameMode`: the game's mode, which the movies read as its `GM_*` number.
     pub game_mode: paragon_script::GameMode,
+    /// `SaveLoad.SavingEnabled` (the proxy's attribute +0x5C, `screens::saving_enabled`): the main menu greys Save without it.
+    pub saving_enabled: bool,
     /// The loading screen (loadscreen.rs): its scene is up, `GUILoading.LoadingText`, the area is ready (the movie plays its
     /// Outro) and the movie's outro has ended.
     pub loading_up: bool,
@@ -1210,7 +1212,7 @@ impl Tree {
                 ["Mode"] => Some(self.saves.mode.to_string()),
                 ["OpenSlot"] => Some(self.saves.open_slot.to_string()),
                 ["CurrentHero"] => Some(self.saves.hero.clone()),
-                ["SavingEnabled"] => Some("1".into()),
+                ["SavingEnabled"] => Some(u8::from(self.saving_enabled).to_string()),
                 // The lists' notices: their string forms (the screens rebuild when they change).
                 ["SaveFileList"] => Some(
                     self.saves

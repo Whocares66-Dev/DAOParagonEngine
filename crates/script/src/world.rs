@@ -1314,6 +1314,10 @@ impl World {
         // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
         // place (DAOLib dev/script_commands/game_modes.md).
         self.interface.previous_game_mode = old;
+        // The mode's enter sets the save proxy's saving flag, or leaves it (GameMode::Enter 0x00694AE0).
+        if let Some(on) = crate::screens::mode_saving(mode) {
+            self.interface.saving_flag = on;
+        }
         // Dialogue mode's enter deactivates the hostiles (BeginConversation 0x006913E0) and its leave lets them go
         // (0x006910D0).
         if old == GameMode::Dialog {

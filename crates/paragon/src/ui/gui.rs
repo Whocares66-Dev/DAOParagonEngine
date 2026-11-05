@@ -1056,6 +1056,7 @@ fn refresh_tree(
     }
     tree.area = area_names.1.clone();
     tree.game_mode = w.interface.game_mode;
+    tree.saving_enabled = paragon_script::screens::saving_enabled(w);
     tree.completion = w.interface.completion;
     tree.loading_up = load_screen.up;
     tree.loading_text.clone_from(&load_screen.text);
