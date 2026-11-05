@@ -668,6 +668,22 @@ impl Functions<'_> {
                     return Ok(());
                 }
                 let row = id & 0xFFFF;
+                // The row the model would take: a loaded model whose kind bits do not overlap the new row's is left as it is
+                // (0x00674C80: SetAppearance only where `(model +0x10) & GetModelKind(copy)` is nonzero).
+                let target = if id == -1 {
+                    self.world.get(o).and_then(|c| c.creature.original_appearance)
+                } else {
+                    Some(row)
+                };
+                if let (Some(c), Some(target)) = (self.world.get(o).filter(|o| o.kind == ObjectType::Creature), target)
+                    && target != c.appearance
+                    && !self
+                        .data
+                        .and_then(|d| d.model_takes_appearance(c.appearance, target))
+                        .unwrap_or(true)
+                {
+                    return Ok(());
+                }
                 if let Some(c) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
                     let original = c.creature.original_appearance.get_or_insert(c.appearance);
                     if as_original && id > 0 {
@@ -684,8 +700,8 @@ impl Functions<'_> {
                     self.appearance_changed(o);
                     // A changed row (not forced: SetAppearanceType passes force 0) has the stats' modal check
                     // 0x0071DEE0(0, 0, 1) at 0x006C1591 (modal.rs): while shapechanged, every mode but the shape's
-                    // own is switched off. inferred Taken as the model being loaded (+0x7B4): without it the exe sets the
-                    // row with no SetAppearance, so no check.
+                    // own is switched off. SetAppearance does nothing while +0x7B4 (modelBuildAllowed) is clear; the
+                    // script world has only creatures whose model may be built, so it always runs.
                     if changed {
                         self.check_modal_abilities(o, false, 0, true);
                     }
@@ -722,16 +738,7 @@ impl Functions<'_> {
             672 => {
                 let o = m.pop_object()?;
                 let force = m.pop_int()? != 0;
-                let before = body_bag(self.world, o);
-                spawn_body_bag(self.world, o, force);
-                // A made bag of a DecayBehaviour 3 creature (Rage Demon, Shade, Ash Wraith) sets the decay
-                // delay to 1000 ms: it fades about a second after (COMBAT.md, 0x0069F360(1000)).
-                if before == OBJECT_INVALID
-                    && body_bag(self.world, o) != OBJECT_INVALID
-                    && crate::combat::decay::behaviour(self, o) == 3
-                {
-                    crate::combat::decay::set_decay_delay(self.world, o, 1000.0);
-                }
+                spawn_body_bag(self, o, force);
             }
             729 => {
                 // SetDead: the exe registers no handler for 729 (the coverage example's handler

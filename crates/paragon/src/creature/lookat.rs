@@ -252,6 +252,25 @@ impl LookAt {
 
 impl LookAt {
     /// The next of the creature's random numbers, 0 to 1.
+    /// The look-at put back to neutral, as a creature's death hook does (`SEffectsHolder_OnDeath` 0x006B3620, for a SimulateDeath's
+    /// holder): no conversation partner, no glance, no cut's tracking, both parts looking straight ahead and none turning.
+    pub fn neutral(&mut self) {
+        self.talk = None;
+        self.target = None;
+        self.track = None;
+        self.had = false;
+        self.head_part = Part {
+            yaw: 0.0,
+            pitch: 0.0,
+            speed: -1.0,
+        };
+        self.eyes_part = Part {
+            yaw: 0.0,
+            pitch: 0.0,
+            speed: -1.0,
+        };
+    }
+
     fn random(&mut self) -> f32 {
         self.rng ^= self.rng << 13;
         self.rng ^= self.rng >> 17;

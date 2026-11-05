@@ -45,10 +45,22 @@ pub trait Data {
     fn decay_behaviour(&self, _appearance: i32) -> Option<i32> {
         None
     }
+    /// Whether a creature's loaded model, built for the appearance row `current`, can take the row `new` (`SETAPPEARANCETYPE`
+    /// 0x00674C80: the model's kind bits `+0x10` against `GetModelKind` of the new row); none where the host cannot say,
+    /// taken as yes.
+    fn model_takes_appearance(&self, _current: i32, _new: i32) -> Option<bool> {
+        None
+    }
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
     /// The length in seconds of the clip an animation row plays in a creature's own tree (the exe's 0x00A5F7A0, via
     /// the animation tree of the appearance and gender: `Index::anim_clip`); none where the host has none.
     fn animation_length(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<f32> {
+        None
+    }
+    /// Whether the clip an animation row plays in a creature's own tree loops by the clip node's own flag
+    /// (`AnimBase::IsAnimationLooping` 0x...: the tree's virtual 0x78 over the node `FindTreeNameForClip` finds); none where the
+    /// host has no trees, or the clip is not in the creature's (the table's `Type` bit 0 then decides).
+    fn clip_loops(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<bool> {
         None
     }
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;

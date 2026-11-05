@@ -16,9 +16,10 @@ const DEATH_PRIORITY: i32 = 999;
 const ADD_HARD_CLEAR: i32 = 2;
 
 /// An effect's animation priority, `CGameEffect::GetAnimationPriority` (0x00A65380): 999 for duration type 6 (DEATH); 0 for
-/// a type of 12 and up with no animation (+0x34); else its +0x38, which the constructor (0x00A650C0) copies from
-/// effects.gda's `Priority` for a type of 12 and up and the native types' handlers set themselves: paralysis 998
-/// (0x007A05B0). The other native types are taken to have none, 0 [I: only the death's and the paralysis's handlers read].
+/// a type of 12 and up with no animation (+0x34); else its +0x38, which the constructor (0x00A650C0) copies from effects.gda's
+/// `Priority` and the native types' handlers may set: paralysis 998 (0x007A05B0), the death 999. The other handlers (types 1, 2,
+/// 4, 5, 6, 9, 10, 11) write none (read: 0x007A1820's table and each handler), so a native type has its row's, which is 0
+/// but for the death's and the paralysis's.
 pub fn animation_priority(data: Option<&dyn crate::world::game::Data>, e: &EffectData) -> i32 {
     if e.duration_type == DURATION_DEATH {
         return DEATH_PRIORITY;
@@ -26,7 +27,7 @@ pub fn animation_priority(data: Option<&dyn crate::world::game::Data>, e: &Effec
     if e.kind == TYPE_PARALYZE {
         return PARALYZE_PRIORITY;
     }
-    if e.kind <= LAST_NATIVE || e.animation == 0 {
+    if e.kind > LAST_NATIVE && e.animation == 0 {
         return 0;
     }
     data.and_then(|d| d.m2da_int(TABLE_EFFECTS, "Priority", e.kind, ""))
@@ -95,16 +96,22 @@ pub fn update_execute_effect(world: &mut World, data: Option<&dyn crate::world::
 }
 
 impl Functions<'_> {
-    /// Whether an animation row loops (anim_base's or anim_combat's `Type`, bit 0), as ANIMATION.md has a loop.
-    fn animation_loops(&self, row: i32) -> bool {
+    /// Whether the clip an animation row plays on a creature loops (`CCObject::IsAnimationLooping` 0x00695390): the clip node's own
+    /// flag in the creature's tree where the host can say (`AnimBase::IsAnimationLooping`), else the table's `Type` bit 0
+    /// (anim_combat's, then anim_base's: the exe's no-tree and clip-not-in-the-tree fallback, `AnimTypeHasFlag(row, 1)`).
+    fn animation_loops(&self, creature: u32, row: i32) -> bool {
         const ANIM_BASE: i32 = 0;
         const ANIM_COMBAT: i32 = 104;
-        self.data
-            .and_then(|d| {
-                d.m2da_int(ANIM_COMBAT, "Type", row, "")
-                    .or_else(|| d.m2da_int(ANIM_BASE, "Type", row, ""))
-            })
-            .is_some_and(|t| t & 1 != 0)
+        let Some(data) = self.data else { return false };
+        let node = self.world.get(creature).and_then(|o| {
+            let gender = o.state.get("gender").copied().unwrap_or(1);
+            data.clip_loops(o.appearance, gender, row)
+        });
+        node.unwrap_or_else(|| {
+            data.m2da_int(ANIM_COMBAT, "Type", row, "")
+                .or_else(|| data.m2da_int(ANIM_BASE, "Type", row, ""))
+                .is_some_and(|t| t & 1 != 0)
+        })
     }
 
     /// The holder's slot 0x1C, `CCObject::QueueEffectAnimation` (0x006977C0): an effect whose animation priority
@@ -140,10 +147,8 @@ impl Functions<'_> {
     /// priority above 0): an INSTANT one becomes TEMPORARY, its duration the animation's clip in the target's own tree (the
     /// script's is ignored), and is dropped as invalid when the target already holds an effect of its type. Returns false for
     /// the dropped. A TEMPORARY effect is lengthened by its clip too, unless the clip loops (the script's 0.5 s knockdown played
-    /// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the engine's test is 0x00695390 (the creature's animation set, 0x00A5E940, or else table 0's Type & 1,
-    /// ANIMATION.md:356 [C], its meaning a loop inferred, :1449); the port reads only the Type bit 0:
-    /// anim_base's Type bit 0, so a stun's 'dazed' or a root adds nothing; DAOLib ANIMATION.md, #132). Where the host gives no
-    /// clip lengths the clip is 0.
+    /// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the test is [`Self::animation_loops`], 0x00695390; DAOLib
+    /// ANIMATION.md, #132). Where the host gives no clip lengths the clip is 0.
     pub(super) fn animate_effect(&mut self, target: u32, e: &mut EffectData) -> bool {
         let Some(o) = self.world.get(target) else { return true };
         if o.kind != ObjectType::Creature || e.animation <= 0 {
@@ -157,7 +162,7 @@ impl Functions<'_> {
             return true;
         }
         let instant = e.duration_type == DURATION_INSTANT;
-        let lengthened = e.duration_type == DURATION_TEMPORARY && !self.animation_loops(e.animation);
+        let lengthened = e.duration_type == DURATION_TEMPORARY && !self.animation_loops(target, e.animation);
         if !instant && !lengthened {
             return true;
         }

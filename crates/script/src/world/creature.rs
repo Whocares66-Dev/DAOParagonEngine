@@ -457,22 +457,11 @@ impl Functions<'_> {
             }
             725 => {
                 // Engine_SetModalAbilityGUI: the modal ability switched on or off, as the upkeep
-                // effect's apply and removal (effect_upkeep_h) say. Inferred: that the state
-                // IsModalAbilityActive reads is the one this sets (script.ldf names each in the
-                // other's @sa; the exe's store is not read).
+                // effect's apply and removal (effect_upkeep_h) say (0x0071DA90, modal.rs).
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let on = m.pop_int()? != 0;
-                if let Some(o) = self.world.get_mut(o) {
-                    // Inferred: an ability already on is not listed twice.
-                    if on {
-                        if !o.creature.modal.contains(&ability) {
-                            o.creature.modal.push(ability);
-                        }
-                    } else {
-                        o.creature.modal.retain(|&a| a != ability);
-                    }
-                }
+                self.set_modal_ability(o, ability, on);
             }
             726 => {
                 // IsModalAbilityActive: as Engine_SetModalAbilityGUI set it. Without it the AI

@@ -25,7 +25,11 @@ pub fn play_death(world: &mut World, creature: u32, seconds: f32) {
 /// death effect's creator, as `World::dying` keeps it), and its entry taken out of
 /// `World::dying`. `expire_effects` calls this when the death is due (after [`DEATH_DELAY`], or
 /// when the animation the host gave [`play_death`] ends); a creature not there is finished with no
-/// killer. What the engine does for a party member besides (the party's state) is not read.
+/// killer. Then, as sub-action 51 does after raising it (0x007AAC10, read): a creature in the party (`IsInParty`, +0x504) is
+/// deselected (`CCParty::Deselect` 0x00639DB0, [`crate::party::on_death`]: control passes on where it was the only one
+/// selected), so a dying hero stays selected and controlled through the fall; and unless its decay behaviour is 2 its physics
+/// controller is destroyed (`DestroyPhysicsController`: its id is put in `World::physics_released` for the host to take its
+/// collision body away, which from here on stops blocking rays and the projectiles' mask).
 pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
     let dying = &mut functions.world.dying;
     let killer = dying
@@ -38,6 +42,16 @@ pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
     event.target = creature;
     if let Err(error) = functions.run_on_object(creature, event) {
         functions.log.push(format!("death of {creature}: {error}"));
+    }
+    if functions
+        .world
+        .get(creature)
+        .is_some_and(|o| o.kind == ObjectType::Creature)
+    {
+        crate::party::on_death(functions.world, creature);
+        if crate::combat::decay::behaviour(functions, creature) != 2 {
+            functions.world.physics_released.push(creature);
+        }
     }
 }
 
@@ -84,7 +98,7 @@ pub const TYPE_SIMULATE_DEATH: i32 = 1045;
 /// The mark the spawn's SimulateDeath carries: `CDataArrays::SetFlag(4, 1)` (0x00A5B890), the DWORD at
 /// index 4 of the effect's flag list (`CDataArrays+0xC`), apart from the flags word `+0x3C` that
 /// GetEffectFlags and GetEffectsFlags read; the test is `HasSimulateDeath(flagOnly)` (0x0079FD80),
-/// matcher 0x0079F2E0 with value 4 (its body not read), DAOLib dev/script_commands/effect_access.md,
+/// matcher 0x0079F2E0 `EngineFlagIs(effect, 4)`: `CDataArrays::GetFlag(4) == 1`; DAOLib dev/script_commands/effect_access.md,
 /// "Read for DAOParagonEngine #169".
 pub(super) const SPAWNED_DEAD_MARK: usize = 4;
 
@@ -214,11 +228,7 @@ impl Functions<'_> {
                 due: now + DEATH_DELAY,
             });
         }
-        // #34: a selected creature dying is deselected (0x00639DB0, DAOLib dev/PARTY.md), so
-        // control passes on where it was the only one.
-        if creature {
-            crate::party::on_death(self.world, target);
-        }
+        // The party's Deselect is not here: it runs at DEATH, after the event script (`finish_death`).
     }
 
     /// The death command's write of the health (ExecuteEffect, sub-action 51, 0x007AAC10: in its duration type 6 branch, each

@@ -451,6 +451,13 @@ pub struct World {
     /// pose of the object's top-priority effect (sub-action 51, `0x007AAC10`) over `effects`, which stays the one list. Filled by
     /// `hold_effect` and `remove_effect`.
     pub effect_poses: Vec<(u32, i32, bool)>,
+    /// The creatures a SimulateDeath (0x415) was applied to with no death effect on top and no simulated death held: the holder's
+    /// death hook (`SEffectsHolder_OnDeath` 0x006B3620: look-at neutral, movement stopped, no longer an obstacle) is the host's.
+    pub death_notices: Vec<u32>,
+    /// The creatures whose DEATH was raised and whose decay behaviour is not 2: their physics controller is destroyed
+    /// (`CCCreature::DestroyPhysicsController`, in sub-action 51 after the event, 0x007AAC10), which the host takes as the
+    /// removal of their collision body.
+    pub physics_released: Vec<u32>,
     /// The plot actions control (objects.rs).
     pub plot_actions: crate::world::objects::plot_actions::PlotActions,
     /// The journal as a save keeps it (issue #20): no script command writes it yet, so it is what a load gave.
@@ -615,6 +622,8 @@ impl Default for World {
             area_transition: None,
             additive_animations: Vec::new(),
             effect_poses: Vec::new(),
+            death_notices: Vec::new(),
+            physics_released: Vec::new(),
             plot_actions: Default::default(),
             journal: Default::default(),
             chanter_board: None,

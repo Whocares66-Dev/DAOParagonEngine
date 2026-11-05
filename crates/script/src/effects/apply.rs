@@ -1,7 +1,7 @@
 //! An effect applied to its holder and removed: made, kept, its events raised, its properties modified, and an item's
 //! visual effects.
 
-use super::death::death_animation;
+use super::death::{TYPE_SIMULATE_DEATH, death_animation};
 use super::{
     DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData,
     TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put, removable,
@@ -27,6 +27,16 @@ fn start_visual(e: &mut EffectData, holder: u32) {
     let row = e.ints.first().copied().unwrap_or(0);
     put(&mut e.engine.ints, 2, 0, row);
     put(&mut e.objects, 0, OBJECT_INVALID, holder);
+}
+
+/// EFFECT_TYPE_SCREEN_SHAKE, the manager's type 6.
+const TYPE_CAMERA_SHAKE: i32 = 6;
+
+/// `SEffectsHolder::HasTopDeathEffect` (0x00A...) or a simulated death held: the apply of a SimulateDeath calls the holder's
+/// death hook only without them (0x007A0E30: `!HasTopDeathEffect(holder, false) && !HasSimulateDeath(0)`).
+fn holds_death_state(o: &crate::world::Object, data: Option<&dyn crate::world::game::Data>) -> bool {
+    super::animation::top_animation_effect(data, o).is_some_and(|t| t.duration_type == DURATION_DEATH)
+        || o.effects.iter().any(|x| x.kind == TYPE_SIMULATE_DEATH && !x.invalid)
 }
 
 /// Whether the effects manager has handlers for a type (`InitHandlerTables` 0x007A1820: apply and remove entries for 1, 2 and
@@ -143,13 +153,33 @@ impl Functions<'_> {
         if e.kind == TYPE_DEATH {
             self.apply_death_natively(target, e.creator);
         }
+        // The handler's result for a type with a handler in the manager's table (0x007A0E30 returns it, and
+        // `EffectsManager::AddEffect` 0x007A1920 marks the effect invalid on a 1 and lists it all the same): a screen shake
+        // answers 1 unless it is temporary (`ApplyCameraShake`); the other handlers read answer 0 here.
+        if e.kind == TYPE_CAMERA_SHAKE && e.duration_type != DURATION_TEMPORARY {
+            e.invalid = true;
+            if let Some(o) = self.world.get_mut(target) {
+                o.effects.push(e);
+            }
+            return;
+        }
         if !self.animate_effect(target, &mut e) {
             return;
         }
+        // EFFECT_TYPE_SIMULATE_DEATH (0x415), with no top death effect and no simulated death held: the holder's slot 0x78,
+        // `SEffectsHolder_OnDeath` 0x006B3620 (the look-at neutral, the movement stopped, the corpse no obstacle: the host's, from
+        // `World::death_notices`), before the effect is queued (0x007A1226).
+        if e.kind == TYPE_SIMULATE_DEATH
+            && !e.invalid
+            && self.world.get(target).is_some_and(|o| !holds_death_state(o, self.data))
+        {
+            self.world.death_notices.push(target);
+        }
         // The apply's last step for an effect still valid (0x007A0E30: +0x48 tested at 0x007A1260, the call at 0x007A129E), and
         // the death handler's (0x007A12E0, at 0x007A13EC): the holder's slot 0x1C, which may queue ExecuteEffect. It comes
-        // before the effect is listed (0x0079F180 at 0x007A12A2, taken to be the list's add inferred), so the top effect it compares
-        // with is another.
+        // before the effect is listed: the manager's apply 0x007A0E30 has no list add (0x0079F180 at 0x007A12A2 is
+        // `TryStartEffectAnimation`, which starts a sync animation through holder slots 0x68 and 0x70, the host's); the add is the
+        // caller's (`EffectsManager::AddEffect` 0x007A1920, after the apply returns), so the top effect it compares with is another.
         self.execute_effect(target, &e);
         // EFFECT_TYPE_AOE's native handler (0x007A0230): its area of effect made, its id in the effect's object 0 (aoe.rs).
         if e.kind == TYPE_AOE {
@@ -282,15 +312,23 @@ impl Functions<'_> {
     /// are removed (0x007A0C90; a victim's GRABBED refused ends the grabber's GRABBING, and with it the grab).
     fn sync_refused(&mut self, holder: u32, e: &EffectData) -> bool {
         let Some(data) = self.data else { return false };
-        let Some(why) = crate::sync::refusal(self.world, data, holder, e) else {
+        let Some((why, outranked)) = crate::sync::refusal(self.world, data, holder, e) else {
             return false;
         };
         self.log.push(format!(
             "effect {} of ability {} on {holder} refused: {why}",
             e.kind, e.ability
         ));
+        // The two refusals end the same pair of effects from different ends (0x007A0E30): an effect outranked by the
+        // holder's top has its creator's effects of its ability and creator removed (0x007A0FD1: the object of +0x40); one
+        // whose partner stands too far has the partner's (0x007A1096: the object of `SyncPartner`).
         let (creator, ability) = (e.creator, e.ability);
-        self.remove_effects_where(creator, |x| x.ability == ability && x.creator == creator);
+        let ends = if outranked {
+            creator
+        } else {
+            crate::sync::partner(holder, e)
+        };
+        self.remove_effects_where(ends, |x| x.ability == ability && x.creator == creator);
         true
     }
 

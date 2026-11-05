@@ -27,7 +27,8 @@
 //! (`0x007CC5B0`, every ring by distance less radius) goes on to the next, so with none left the
 //! approach is -5, with no fallback.
 //!
-//! Inferred, each marked: the facing vector (the model's +y turned by `facing`). The near-only places (+9, `RefreshMeleeRing`
+//! The facing vector is the creature's orientation vector (+0x130, `SignedAngleBetween` 0x004D4D10 against +Y gives the bearing
+//! the arc is marked from); Paragon derives it from `facing`, the same where the vector is horizontal and unit. The near-only places (+9, `RefreshMeleeRing`
 //! `0x006AC510`): read 2026-10-24 (DAOLib dev note `pa2-melee-ring-master.md`); the walls are kept ([`RingWalls`]), the slope over
 //! 60 degrees is not (the host has no walk-mesh slope yet). The stand point's inward retry is read (`MeleeRing::StandPoint`
 //! `0x007CBA90`, DAOLib dev/TURN_BASED.md, "Melee ring: bodies, the stand point's retry"): the step is
@@ -44,11 +45,13 @@
 //! `MeleeRing::PlacesCoveredBy` (`0x007CC730`) takes the place under its bearing and walks up and down from it, each way
 //! stopping on a near-only place or at `0x007CB700` (true) or `0x007CB790` (false), then the id goes to the
 //! guard slot (+0x14) of two places beyond each end (`0x007CB920`); `MeleeRing::ClearBody` (`0x007CBBF0`) first clears the body's
-//! old marks. Inferred: the geometry of `0x007CB700` (the place's middle direction against the direction to the point: stop when
-//! the dot product is negative) and `0x007CB790` (the body's circle meets one of the place's triangle's three edges), the guard
-//! marks' start (the places beyond the run's ends) and that `0x007CB200` clears them, that the marks are rebuilt each refresh,
-//! and a ring with bodies and no claimant being let go (the exe empties it, `MeleeRing::Clear`; an UpdateAlways ring of a claimed
-//! target keeps them). The claimants are a list of their own (`+0x30`), so a claimant whose places a body has taken is still
+//! old marks and `0x007CB200` the guard marks (+0x14) of that id. Read: `0x007CB700` (the place's middle direction against the
+//! direction to the point: stop when the dot product is negative), `0x007CB790` (the body's circle meets one of the place's
+//! triangle's three edges, or the point is in the triangle), and the guard marks, symmetric about the bearing place by the run's
+//! count (`MarkMargin` 0x007CB920, `body_places` and `refresh_bodies`). Inferred: that the marks are rebuilt each refresh (the exe
+//! clears a body only when `UpdatePerception` finds it gone, so a body's order of marking may differ where two bodies' guards
+//! meet), and a ring with bodies and no claimant being let go (the exe empties it, `MeleeRing::Clear`; an UpdateAlways ring of a
+//! claimed target keeps them). The claimants are a list of their own (`+0x30`), so a claimant whose places a body has taken is still
 //! the ring's.
 //!
 //! `Stall` is the approach's standing rule (`0x007A9130`, DAOLib dev/TURN_BASED.md, "What ends an
@@ -89,8 +92,8 @@ const STEP: f32 = 9.0;
 const RING_EXTRA: f32 = MELEE_REACH + 0.1;
 /// The most `MeleeRingOffset` moves a centre (`0x00C02204`).
 const MOST_OFFSET: f32 = 0.5;
-/// Places each side of a claimed run that are marked as its margin (the dword at `0x00C111CC`, 1,
-/// its loops running to it inclusive).
+/// Places each side of a claimed run that are marked as its margin: `MarkMargin` (0x007CB920) takes the larger of two statics,
+/// both 1 (0x00C111D0, 0x00C111CC), and its loops run to it inclusive, so two places outward from each end.
 const MARGIN: i32 = 2;
 
 /// A place's body distance when none stands on it (the float 65505.0 the exe's places start with).
@@ -510,6 +513,19 @@ fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     (p[0] - (a[0] + ab[0] * t)).hypot(p[1] - (a[1] + ab[1] * t))
 }
 
+/// `Geometry::PointInTriangle` (0x004EB070), in x and y: `cross(u, v) = u.x v.y - u.y v.x` and the point is in when `cross(p - a,
+/// b - a)`, `cross(p - b, c - b)` and `cross(p - c, a - c)` are all at least 0 (the edges count as inside; only one winding
+/// can hold a point). The ring's places run clockwise from +Y, so centre, vertex, next vertex is the winding that does.
+fn point_in_triangle(p: [f32; 2], a: [f32; 2], b: [f32; 2], c: [f32; 2]) -> bool {
+    let cross = |o: [f32; 2], u: [f32; 2], v: [f32; 2]| (p[0] - o[0]) * (v[1] - u[1]) - (v[0] - u[0]) * (p[1] - o[1]);
+    cross(a, a, b) >= 0.0 && cross(b, b, c) >= 0.0 && cross(c, c, a) >= 0.0
+}
+
+/// The place under a point's bearing from a centre (`PlaceOfPoint`): where a body's run starts.
+fn place_of(centre: [f32; 2], at: [f32; 2]) -> i32 {
+    (bearing(at[0] - centre[0], at[1] - centre[1]) / STEP) as i32
+}
+
 /// The places a body covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`): none unless its centre is, in x and y, strictly
 /// within the ring's stored radius plus `width` (its PersonalSpace) of the ring's centre (`0x004EB340`); inside the radius
 /// it is put ON the radius; then the place under its bearing and the ones up and down from it, each way until a place
@@ -517,9 +533,9 @@ fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 /// normalize(the point less the ring's centre): a negative dot product) or by `0x007CB790` (not covered: the body's circle,
 /// `width` about the point, meets none of the edges of the triangle of the ring's centre and the place's two vertices,
 /// `0x004EB240`: an end strictly inside the circle or the nearest point within the segment at most `width` away, and the
-/// point is not inside that triangle, `0x004EB070`; the point being on or beyond the radius, it is never inside the
-/// triangle, whose far edge is a chord, so that test is not repeated here). Each way also stops at a near-only place (+9);
-/// the place under the bearing is taken whatever it is. The places in order, the lowest-going first.
+/// point is not inside that triangle, `point_in_triangle`). Each way also stops at a near-only place (+9); the place under the
+/// bearing is taken whatever it is. The walk has no cap: with every place covered it lists up to 2n - 1 places, repeats and
+/// all. The places in order, the lowest-going first.
 fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[bool; PLACES]) -> Vec<usize> {
     let (dx, dy) = (at[0] - centre[0], at[1] - centre[1]);
     let d = dx.hypot(dy);
@@ -549,15 +565,17 @@ fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32, near: &[
             return true;
         }
         let (e0, e1) = (on(low), on(low + STEP));
+        // `PlaceCoveredByCircle` 0x007CB790: the circle meets an edge of the place's triangle, or the point lies in it.
         [(centre, e0), (e0, e1), (e1, centre)]
             .iter()
             .all(|(a, b)| segment_distance(point, *a, *b) > width)
+            && !point_in_triangle(point, centre, e0, e1)
     };
     let mut run = vec![c.rem_euclid(n) as usize];
     for dir in [1, -1] {
         for k in 1..n {
             let p = (c + dir * k).rem_euclid(n) as usize;
-            if run.len() >= PLACES || near[p] || turned_away(c + dir * k) {
+            if near[p] || turned_away(c + dir * k) {
                 break;
             }
             if dir > 0 {
@@ -666,7 +684,8 @@ pub fn refresh_bodies(f: &mut Functions<'_>, walls: &RingWalls<'_>) {
                 let b = ring_data(f, who);
                 let run = body_places(centre, g.radius, [at[0], at[1]], b.space, &near);
                 if !run.is_empty() {
-                    bodies.push((who, (at[0] - centre[0]).hypot(at[1] - centre[1]), run));
+                    let place = place_of(centre, [at[0], at[1]]);
+                    bodies.push((who, (at[0] - centre[0]).hypot(at[1] - centre[1]), place, run));
                 }
             }
             marks.push(bodies);
@@ -682,13 +701,15 @@ pub fn refresh_bodies(f: &mut Functions<'_>, walls: &RingWalls<'_>) {
             if ring.empty() && !geoms.get(i).is_some_and(|g| g.data.always) {
                 continue;
             }
-            for (who, distance, run) in marks.get(i).into_iter().flatten() {
+            for (who, distance, place, run) in marks.get(i).into_iter().flatten() {
                 for &p in run {
                     ring.mark_body(p, *who, *distance);
                 }
-                let (first, last) = (run[0] as i32, run[run.len() - 1] as i32);
-                for k in 1..=MARGIN {
-                    for p in [first - k, last + k] {
+                // `MarkMargin` 0x007CB920: guard marks (+0x14) on the free places beyond a span of the list's count n, symmetric about
+                // the place of the unadjusted point, h = (n - 1) >> 1: from p - h - 1 and p + h + 1, `MARGIN` places outward each.
+                let h = (run.len() as i32 - 1) >> 1;
+                for i in 0..MARGIN {
+                    for p in [*place - h - 1 - i, *place + h + 1 + i] {
                         let p = p.rem_euclid(PLACES as i32) as usize;
                         if ring.guard[p] == OBJECT_INVALID {
                             ring.guard[p] = *who;
@@ -1367,6 +1388,46 @@ mod tests {
                         bearing_of(got, [0.0, 0.0])
                     );
                 }
+            }
+        }
+    }
+
+    /// A body standing on the ring's centre is covered on every place round it, and the walk has no cap of 40 places: it lists up
+    /// to 2n - 1 (`PlacesCoveredBy` 0x007CC730); `PointInTriangle` (0x004EB070) holds the edges as inside and one winding only.
+    #[test]
+    fn a_body_standing_on_the_rings_centre_covers_the_places_round_it() {
+        let run = body_places([0.0, 0.0], 1.65, [0.0, 0.0], 0.35, &[false; PLACES]);
+        assert!((0..PLACES).all(|p| run.contains(&p)), "{run:?}");
+        assert_eq!(run.len(), 2 * PLACES - 1);
+        let (p, a, b) = ([0.0, 0.5], [0.0, 0.0], [0.0, 1.0]);
+        // Centre, vertex, next vertex clockwise from +Y: inside, edges included; the other winding holds nothing.
+        let c = [0.2, 0.9];
+        assert!(point_in_triangle([0.05, 0.5], a, b, c) && point_in_triangle(p, a, b, c));
+        assert!(!point_in_triangle([0.05, 0.5], a, c, b) && !point_in_triangle([-0.05, 0.5], a, b, c));
+    }
+
+    /// A body's guard marks sit two places beyond a span of its covered count, symmetric about its bearing's place, not at the
+    /// ends of the run (`MarkMargin` 0x007CB920 from `p - h - 1` and `p + h + 1`, h = (n - 1) >> 1).
+    #[test]
+    fn a_bodys_guard_marks_sit_two_places_beyond_the_count_symmetric_about_its_bearing() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [0.0, 5.0, 0.0]);
+        spot(&mut world, a, target, &|_| true).unwrap();
+        let body = creature(&mut world, [0.1, 1.8, 0.0]);
+        world.get_mut(target).unwrap().creature.perceived = vec![body];
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        let ring = &world.melee.by_target.get(&target).unwrap()[0];
+        let n = ring.body.iter().filter(|b| **b == body).count() as i32;
+        let p = place_of([0.0, 0.0], [0.1, 1.8]);
+        let h = (n - 1) >> 1;
+        for i in 0..MARGIN {
+            for at in [p - h - 1 - i, p + h + 1 + i] {
+                assert_eq!(
+                    ring.guard[at.rem_euclid(PLACES as i32) as usize],
+                    body,
+                    "place {at}, count {n}"
+                );
             }
         }
     }

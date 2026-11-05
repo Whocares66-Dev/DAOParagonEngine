@@ -102,6 +102,42 @@ const DEAD: i32 = 3;
 #[derive(Component)]
 pub(crate) struct Dying;
 
+/// The death hooks the script world asked the host for. A SimulateDeath applied to a creature with no death on top
+/// (`World::death_notices`, 0x007A0E30) runs the holder's slot 0x78, `SEffectsHolder_OnDeath` 0x006B3620: its look-at back to
+/// neutral and its movement controller hard-stopped (`MovementController::HardStop` 0x00A63AF0, [`hard_stop`]); its
+/// `LiftObstacle` and `RefreshTriggerMembership` are not done here (the stamps and triggers follow a creature's life and
+/// position, not this event: a playing-dead creature keeps its stamp, which the exe's hook lifts: left to the movement
+/// side).
+///
+/// `World::physics_released` (a creature's DEATH with a decay behaviour other than 2: `DestroyPhysicsController`) is
+/// drained and does nothing here: the creature's collision body is its walker's, which the other walkers take as an obstacle
+/// and which lives in walk.rs's controller (a corpse is dropped as an obstacle there by `creature_dead`, not by this
+/// release). A change that makes the release exact is inside that controller, paragon-agent's; until then the queue is
+/// emptied so it does not grow.
+pub(super) fn death_hooks(
+    mut commands: Commands,
+    mut world: ResMut<ScriptWorld>,
+    mut creatures: Query<(Entity, &ScriptObject, &mut Performer, &mut crate::world::level::Walker)>,
+    mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
+) {
+    world.0.physics_released.clear();
+    if world.0.death_notices.is_empty() {
+        return;
+    }
+    let notices = std::mem::take(&mut world.0.death_notices);
+    for (entity, object, mut performer, mut walker) in &mut creatures {
+        if !notices.contains(&object.0) {
+            continue;
+        }
+        super::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker);
+        for (of, mut look) in &mut figures {
+            if of.0 == entity {
+                look.neutral();
+            }
+        }
+    }
+}
+
 #[allow(clippy::type_complexity)]
 pub(super) fn die(
     install: Res<crate::world::level::Install>,

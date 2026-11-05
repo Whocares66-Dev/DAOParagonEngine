@@ -166,6 +166,9 @@ pub struct CreatureData {
     /// (effect_upkeep_h's upkeep effect does on its apply and its removal); read by
     /// `IsModalAbilityActive`. In the order they were switched on, which the modal checks walk (0x0071DEE0).
     pub modal: Vec<i32>,
+    /// The blend-tree changes its modal abilities asked for and the host has not played (`Engine_SetModalAbilityGUI`
+    /// 0x0071DA90 and `SwitchModalAbilityOff` 0x006B9970): the host drains it.
+    pub blend_tree_changes: Vec<crate::combat::modal::BlendTreeChange>,
     /// `AbilityUpkeepCost` (creature+0x754, value +0x760): the sum of float 0 of the held upkeep effects (0x3F8), which the
     /// effects manager hands holder slot 0x80 (0x0069EB40) after an apply or removal of one (0x007A11BD, 0x007A0A57). The
     /// scripts pass each cost negative. Not saved; 0 after a load.

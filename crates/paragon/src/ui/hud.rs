@@ -353,6 +353,7 @@ fn quickbar_keys(
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     casts: Query<(&ScriptObject, &crate::scripting::abilities::Casting)>,
     mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
     mut targeting: ResMut<crate::input::aim::AbilityTargeting>,
 ) {
     let Some(n) = messages.read().find_map(|m| match *m {
@@ -376,6 +377,7 @@ fn quickbar_keys(
     crate::input::aim::perform_ability(
         &mut world,
         &install.0,
+        &mut cache,
         Some(&talks),
         &mut targeting,
         s.ability,
@@ -389,7 +391,17 @@ fn quickbar_keys(
 /// 0x00711680; its branches for a mode switched on and for `ProcessWithEvent` are not here, as before): USE_ABILITY with int 0 the ability, object 0 the target (`OBJECT_INVALID` for a point) and vector 0 the
 /// point, queued as the player's (`QueuePlayerCommand` 0x0073D060, FLAG_PLAYER) after commands.gda's add behaviour (hard
 /// behind anything else, soft behind another ability).
-pub fn order_ability(world: &mut ScriptWorld, ability: i32, caster: u32, target: u32, point: Option<[f32; 3]>) {
+#[allow(clippy::too_many_arguments)]
+pub fn order_ability(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    ability: i32,
+    caster: u32,
+    target: u32,
+    point: Option<[f32; 3]>,
+) {
     // Nothing for a caster gone or dead (its slot 0x1D0 answering 1; INFERRED that 1 is death, as glow.rs takes it).
     if world.0.get(caster).is_none() || world.0.creature_dead(caster) {
         info!("ability {ability}: nobody to use it");
@@ -420,7 +432,7 @@ pub fn order_ability(world: &mut ScriptWorld, ability: i32, caster: u32, target:
         }),
         ..paragon_script::CommandData::default()
     };
-    paragon_script::queue_player_command(&mut world.0, caster, order);
+    crate::scripting::queue_player_order(world, install, cache, talks, caster, order);
 }
 
 #[allow(clippy::type_complexity)]

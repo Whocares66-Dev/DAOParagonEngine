@@ -46,6 +46,7 @@ impl Functions<'_> {
                 impact: None,
                 flight,
                 flying: Flying::new(source).with_wide_angle(wide_angle),
+                hits: Vec::new(),
                 last,
                 landed: false,
             });
@@ -74,6 +75,8 @@ pub struct Projectile {
     /// The row's flight, none where no tables were at hand (the projectile then lands on its first update).
     pub flight: Option<Flight>,
     pub flying: Flying,
+    /// The objects it has struck on its way (the hit list, +0x498): each is struck once.
+    pub hits: Vec<u32>,
     /// The game time of its last update.
     pub last: f64,
     pub landed: bool,
@@ -84,7 +87,11 @@ pub struct Projectile {
 /// so no space of one to skip: inferred), and its flight ended on a stop or an arrival, the projectile left where it is to
 /// land ([`land_projectiles`]). One flown past 1000 m is removed with no impact (0x007E9630). The host runs this each frame
 /// before the world's events are taken; a frame of no time moves nothing.
-pub fn fly_projectiles(world: &mut World, ray: &mut dyn FnMut([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>) {
+pub fn fly_projectiles(
+    world: &mut World,
+    data: Option<&dyn crate::world::game::Data>,
+    ray: &mut dyn FnMut([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>,
+) {
     let now = world.now;
     for id in world.ids() {
         let Some(p) = world.get(id).and_then(|o| o.projectile.clone()) else {
@@ -94,6 +101,7 @@ pub fn fly_projectiles(world: &mut World, ray: &mut dyn FnMut([f32; 3], [f32; 3]
             continue;
         }
         let aim = world.get(p.target).map_or(p.point, |t| t.position);
+        let from = world.get(id).map_or(p.flying.at, |o| o.position);
         let mut flying = p.flying;
         let dt = (now - p.last).max(0.0) as f32;
         let (stop, arrived) = match &p.flight {
@@ -122,15 +130,128 @@ pub fn fly_projectiles(world: &mut World, ray: &mut dyn FnMut([f32; 3], [f32; 3]
             world.destroy(id);
             continue;
         }
+        // The second part of the sweep (0x007E8C10), for a row with DynamicCollisions and where no static shape stopped it:
+        // the creatures its step passes through, each struck once, which the impact event names.
+        let passed = match (&p.flight, stop.is_none()) {
+            (Some(flight), true) if flight.dynamic_collisions => {
+                creatures_crossed(world, data, from, flying.at, &p.hits)
+            }
+            _ => Vec::new(),
+        };
         if let Some(o) = world.get_mut(id) {
             o.position = flying.at;
             if let Some(p) = o.projectile.as_mut() {
                 p.flying = flying;
                 p.last = now;
                 p.landed = stop.is_some() || arrived;
+                p.hits.extend(&passed);
             }
         }
+        if !passed.is_empty() {
+            raise_impact(world, id, &passed);
+        }
     }
+}
+
+/// The creatures (alive, in the area shown) a step from `from` to `to` passes through, but those in `skip` (the hit list; a
+/// script projectile has no caster and its item is none): `World::RaycastObjectIds` under mask 0x20002 (0x007E8C10 part 2). INFERRED (#169): the
+/// ray meets a creature's physics shape, which the script world does not keep; here it is a vertical cylinder of the
+/// creature's personal space and [`CREATURE_HEIGHT`], and the sideways rays of a width +0x470 (0 on a script projectile) do
+/// not exist.
+fn creatures_crossed(
+    world: &World,
+    data: Option<&dyn crate::world::game::Data>,
+    from: [f32; 3],
+    to: [f32; 3],
+    skip: &[u32],
+) -> Vec<u32> {
+    // The area shown: the script projectile has none of its own (objects.md), so the hero's.
+    let area = world.get(world.hero()).map_or(OBJECT_INVALID, |h| h.area);
+    let mut found: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|id| !skip.contains(id))
+        .filter(|&id| {
+            let Some(c) = world
+                .get(id)
+                .filter(|c| c.kind == ObjectType::Creature && c.area == area)
+            else {
+                return false;
+            };
+            let radius = crate::combat::attack::per_space_of(data, c.appearance);
+            !world.creature_dead(id) && segment_meets_cylinder(from, to, c.position, radius, CREATURE_HEIGHT)
+        })
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// A creature's height for the sweep above, metres.
+const CREATURE_HEIGHT: f32 = 2.0;
+
+/// Whether the segment meets the upright cylinder of `radius` and `height` standing on `base`.
+fn segment_meets_cylinder(from: [f32; 3], to: [f32; 3], base: [f32; 3], radius: f32, height: f32) -> bool {
+    // Sampled finely along the segment: a bolt's step is metres long and a creature's cylinder tens of centimetres across.
+    let length = (0..3).map(|i| (to[i] - from[i]).powi(2)).sum::<f32>().sqrt();
+    let n = ((length / (radius * 0.5).max(0.05)).ceil() as usize).max(1);
+    (0..=n).any(|k| {
+        let t = k as f32 / n as f32;
+        let at: [f32; 3] = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t);
+        (at[0] - base[0]).hypot(at[1] - base[1]) <= radius && (base[2]..=base[2] + height).contains(&at[2])
+    })
+}
+
+/// `CProjectile::RaiseImpact` with a hit list (0x007E87C0): `EVENT_TYPE_ATTACK_IMPACT` to the projectile's event target, object 0
+/// the target and objects 1 and up the ids struck, due now. A script projectile has no attack record (result 0), and a result of
+/// 0, 3 or 5 sends the event to no one else.
+fn raise_impact(world: &mut World, projectile: u32, struck: &[u32]) {
+    let now = world.now;
+    let Some(o) = world.get(projectile) else { return };
+    let (area, at, Some(p)) = (o.area, o.position, o.projectile.clone()) else {
+        return;
+    };
+    if world.object(p.event_target).is_none() {
+        return;
+    }
+    let mut event = impact_event(projectile, &p, area, at);
+    event.objects.extend(struck);
+    world.queue_to(
+        p.event_target,
+        crate::vm::events::Queued {
+            at: now,
+            event,
+            script: None,
+        },
+    );
+}
+
+/// The default impact event of a script projectile at `at` (see [`land_projectiles`]).
+fn impact_event(id: u32, p: &Projectile, area: u32, at: [f32; 3]) -> EventData {
+    let mut e = EventData::new(ATTACK_IMPACT);
+    e.creator = id;
+    e.target = p.event_target;
+    e.objects = vec![p.event_target];
+    // A script projectile writes none of the attack record, which is born {0, -1, -1}
+    // (0x00697254-0x00697264): int 0 its [0], int 1 its [8] (-1), int 2 the
+    // projectile's +0x4B0, 0 (0x007E8838-0x007E886C). FireProjectile (0x00661C70) writes none of it, read.
+    e.ints = vec![0, -1, 0];
+    // Location 0 is where it is (+0x120), location 1 the model's Y axis (`GetYAxis` 0x004CBD30 of `GetModelRotation`
+    // 0x007E6D80): the flight's direction.
+    let heading = p.flying.heading();
+    e.locations = vec![
+        crate::commands::Location {
+            area,
+            position: at,
+            facing: 0.0,
+            orientation: None,
+        },
+        crate::commands::Location {
+            area,
+            orientation: Some(heading),
+            ..Default::default()
+        },
+    ];
+    e
 }
 
 /// The projectiles whose flight has ended land (the impact, 0x007E89F0, objects.md): each where it stopped, then is destroyed
@@ -142,10 +263,10 @@ pub fn fly_projectiles(world: &mut World, ray: &mut dyn FnMut([f32; 3], [f32; 3]
 /// projectile, nothing added to it. The default is EVENT_TYPE_ATTACK_IMPACT (29, 0x007E87C0):
 /// creator the projectile, object 0 the event target, ints 0 to 2 the attack record's result and
 /// damage effect and the projectile's +0x4B0, location 0 where it is and location 1 an
-/// orientation. A script projectile hits nothing and has no attack record, so object 0 stands
-/// alone and the ints are [0, -1, 0] (the record's born values, 0x00697254; inferred that FireProjectile's handler
-/// leaves the record alone), int 2 being 0 for it, not nType; location 1's orientation
-/// (0x007E6D80) is not read: none. A result of 0 (COMBAT_RESULT_INVALID) sends it to no one else.
+/// orientation. A script projectile has no attack record, so object 0 stands alone and the ints are [0, -1, 0] (the
+/// record's born values, 0x00697254; FireProjectile's handler leaves the record alone), int 2 being 0 for it, not nType;
+/// location 1's orientation is the model's Y axis, the flight's direction (0x007E6D80). A result of 0 (COMBAT_RESULT_INVALID),
+/// 3 or 5 sends it to no one else.
 /// Both are queued due now, as `AIMaster::AddEventDeltaTime(0, 0, ...)` queues them.
 pub(crate) fn land_projectiles(world: &mut World) {
     let now = world.now;
@@ -167,34 +288,12 @@ pub(crate) fn land_projectiles(world: &mut World) {
         };
         let at = o.position;
         if world.object(p.event_target).is_some() {
-            let event = match p.impact.filter(|e| e.kind != 0) {
+            let event = match p.impact.clone().filter(|e| e.kind != 0) {
                 Some(mut e) => {
                     e.creator = id;
                     e
                 }
-                None => {
-                    let mut e = EventData::new(ATTACK_IMPACT);
-                    e.creator = id;
-                    e.target = p.event_target;
-                    e.objects = vec![p.event_target];
-                    // A script projectile writes none of the attack record, which is born {0, -1, -1}
-                    // (0x00697254-0x00697264): int 0 its [0], int 1 its [8] (-1), int 2 the
-                    // projectile's +0x4B0, 0 (0x007E8838-0x007E886C). inferred that 0x00661C70 touches none.
-                    e.ints = vec![0, -1, 0];
-                    e.locations = vec![
-                        crate::commands::Location {
-                            area,
-                            position: at,
-                            facing: 0.0,
-                            orientation: None,
-                        },
-                        crate::commands::Location {
-                            area,
-                            ..Default::default()
-                        },
-                    ];
-                    e
-                }
+                None => impact_event(id, &p, area, at),
             };
             world.queue_to(
                 p.event_target,

@@ -172,6 +172,9 @@ pub struct Flight {
     pub mass: f32,
     /// prj_base's `StaticCollisions` (+0x38): whether the flight is swept against the level (0x007E8C10).
     pub static_collisions: bool,
+    /// prj_base's `DynamicCollisions` (+0x39): whether the flight is also swept for the objects it passes through
+    /// (0x007E8C10 part 2: the traps' and ballistas' bolts hit a creature in their way though no static shape stops them).
+    pub dynamic_collisions: bool,
     /// The row's model's length (+0x46C, `LoadModel` 0x007E7390): a stopped projectile sits that far, in part, into what it
     /// hit ([`crate::combat::attack::stuck_depth`]). 0 where the host has not read the model.
     pub length: f32,
@@ -195,6 +198,9 @@ impl Flight {
         let static_collisions = data
             .m2da_int(TABLE_PROJECTILES, "StaticCollisions", projectile, "")
             .is_some_and(|s| s != 0);
+        let dynamic_collisions = data
+            .m2da_int(TABLE_PROJECTILES, "DynamicCollisions", projectile, "")
+            .is_some_and(|s| s != 0);
         Some(Self {
             initial,
             acceleration,
@@ -203,6 +209,7 @@ impl Flight {
             simulation,
             mass,
             static_collisions,
+            dynamic_collisions,
             length: data.projectile_length(projectile).unwrap_or(0.0),
         })
     }
@@ -413,8 +420,10 @@ pub fn can_use_ability(
         }
         item_tag = world.get(item).map(|o| o.tag.to_ascii_lowercase()).unwrap_or_default();
         // A pool member's own list of item abilities (`HasAbilitySource` 0x0071C0A0 before the checks above, which is
-        // false for one without: REASON_NO_ITEM, 244342): the shared pack is not enough. A worn item is not asked
-        // (its instances are the possessor's, unread: inferred).
+        // false for one without: REASON_NO_ITEM, 244342): the shared pack is not enough. A worn item is asked as a
+        // packed one is, and has no instance: `CCParty::OnItemAdded` 0x006313A0 makes them for the pack alone, equipping
+        // takes the item out of it (`OnItemRemoved` 0x00631470) and the creature's own `Equipment` calls neither, so the
+        // exe refuses a worn item's ability; `packed` is that rule (read, not inferred).
         let packed = world
             .get(item)
             .and_then(|o| o.item.as_ref())

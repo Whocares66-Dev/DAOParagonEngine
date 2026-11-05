@@ -228,6 +228,7 @@ pub fn valid_target(w: &paragon_script::World, id: u32, target_type: i32) -> boo
 pub fn perform_ability(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
     targeting: &mut AbilityTargeting,
     ability: i32,
@@ -264,9 +265,13 @@ pub fn perform_ability(
         .flatten()
         .filter(|t| valid_target(w, *t, target_type));
     if on_caster {
-        use_ability(world, install, talks, targeting, ability, caster, item, caster, None);
+        use_ability(
+            world, install, cache, talks, targeting, ability, caster, item, caster, None,
+        );
     } else if let Some(target) = auto {
-        use_ability(world, install, talks, targeting, ability, caster, item, target, None);
+        use_ability(
+            world, install, cache, talks, targeting, ability, caster, item, target, None,
+        );
     } else {
         begin_targeting(install, targeting, ability, caster, item, target_type);
     }
@@ -330,6 +335,7 @@ fn begin_targeting(
 fn use_ability(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
     targeting: &mut AbilityTargeting,
     ability: i32,
@@ -353,7 +359,16 @@ fn use_ability(
             info!("item {item}: {e}");
         }
     } else {
-        crate::ui::hud::order_ability(world, ability, caster, target, point.map(|p| p.to_array()));
+        crate::ui::hud::order_ability(
+            world,
+            install,
+            cache,
+            talks,
+            ability,
+            caster,
+            target,
+            point.map(|p| p.to_array()),
+        );
     }
     targeting.end();
 }
@@ -462,6 +477,7 @@ fn click(
     install: Res<crate::world::level::Install>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
     mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
     mut targeting: ResMut<AbilityTargeting>,
 ) {
     if !mouse.just_released(buttons.select) {
@@ -475,10 +491,15 @@ fn click(
         return;
     }
     let talks = talks.as_deref();
-    let use_on = |world: &mut ScriptWorld, targeting: &mut AbilityTargeting, target: u32, point: Option<Vec3>| {
+    let use_on = |world: &mut ScriptWorld,
+                  cache: &mut crate::scripting::ScriptCache,
+                  targeting: &mut AbilityTargeting,
+                  target: u32,
+                  point: Option<Vec3>| {
         use_ability(
             world,
             &install.0,
+            cache,
             talks,
             targeting,
             aim.ability,
@@ -490,12 +511,12 @@ fn click(
     };
     if let Some(id) = portrait {
         if valid_target(w, id, aim.target_type) {
-            use_on(&mut world, &mut targeting, id, None);
+            use_on(&mut world, &mut cache, &mut targeting, id, None);
         }
         return;
     }
     if let Some(id) = pick.object().filter(|id| valid_target(w, *id, aim.target_type)) {
-        use_on(&mut world, &mut targeting, id, None);
+        use_on(&mut world, &mut cache, &mut targeting, id, None);
         return;
     }
     let Some(mut point) = pick.point(w) else { return };
@@ -505,7 +526,7 @@ fn click(
     {
         point = from + (point - from).normalize_or_zero() * aim.reach;
     }
-    use_on(&mut world, &mut targeting, OBJECT_INVALID, Some(point));
+    use_on(&mut world, &mut cache, &mut targeting, OBJECT_INVALID, Some(point));
 }
 
 /// `UpdateAim` (0x00710F80) and 0x00710B90: the mark, and what is inside the area.

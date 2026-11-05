@@ -62,7 +62,7 @@ pub use combat::melee_ring::{
     RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place,
     refresh_bodies as refresh_melee_bodies, sweep as sweep_melee_rings, within_band,
 };
-pub use combat::modal::{TYPE_SHAPECHANGE, order_modal_off};
+pub use combat::modal::{BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now};
 pub use combat::perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use combat::perception::{
     Survival, SurvivalTables, blocks_sight, perceive_with, rebuild_creature_trees, refresh_survival, survival,

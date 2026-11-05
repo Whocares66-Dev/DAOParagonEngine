@@ -18,7 +18,7 @@
 //! members the exe leaves without is not read: the party state (which joins the pool, copying the hero's instances) comes
 //! before a creature's stats (0x0071EDC0) and its abilities, and the party's pack after the party list's creatures, but
 //! when the pool's other members are restored against the pack is not. Worn items' own instances (the creature's
-//! possessor, 0x006A2EE0) are not read either: a worn item is not asked.
+//! possessor, 0x006A2EE0) do not exist: equipping makes no instance, so a worn item's ability is refused as the exe does.
 
 use super::{members, pool};
 use crate::items::can_use::has_item_ability;

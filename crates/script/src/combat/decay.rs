@@ -75,17 +75,26 @@ pub fn set_decay_delay(world: &mut World, creature: u32, ms: f64) {
     }
 }
 
-/// Whether a dead creature may decay (`CanCorpseDecay` 0x006A3AD0): yes if a delay was set; no for a NoPermDeath one (+0xBD8)
-/// that has no pool reference (a pooled creature's +0xBD8 is the script's `bNoPermDeath`, kept for `GetCanDiePermanently`, and
-/// does not stop its decay), for a member of the party's pool (`IsInPartyPool`), or one placed dead (CREATURE_SPAWN_DEAD above 0);
-/// else only behaviours 0 and 3. +0xBD4 is not read (INFERRED, #169).
+/// Whether the creature came from an area pool (+0xB60, `SavegameCreaturePoolName`): such a creature escapes the
+/// NoPermDeath refusal, is never decayed (`Decay`, 0x006B98E0) and gets no body bag unforced: its pool reference
+/// (`creature.pool`, the area pool of `world::pool`).
+pub(crate) fn pooled(o: &crate::world::Object) -> bool {
+    o.creature.pool.is_some()
+}
+
+/// Whether a dead creature may decay (`CanCorpseDecay` 0x006A3AD0, in the exe's order): yes if a delay was set (+0xC8C);
+/// no for a NoPermDeath creature (+0xBD8) that is not pooled (+0xB60), or a non-combatant (the template's Combatant,
+/// +0xBD4, nonzero); no for one in the party's pool (`IsInPartyPool`, not the active party), or one placed dead
+/// (CREATURE_SPAWN_DEAD above 0); else only DecayBehaviour 0 and 3. No effect is consulted.
 pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
     let Some(o) = f.world.get(creature) else { return false };
     if o.creature.decay.delay_set {
         return true;
     }
-    if crate::party::pool(f.world).contains(&creature)
-        || (o.creature.pool.is_none() && o.state.get("no_perm_death").is_some_and(|&v| v != 0))
+    let state = |key: &str| o.state.get(key).copied().unwrap_or(0);
+    if (state("no_perm_death") != 0 && !pooled(o))
+        || state("combatant") != 0
+        || crate::party::pool(f.world).contains(&creature)
         || o.locals
             .ints
             .get(crate::effects::death::SPAWN_DEAD)
@@ -96,8 +105,8 @@ pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
     matches!(behaviour(f, creature), 0 | 3)
 }
 
-/// `DecayCorpse(atEnd)` (0x006B98E0), once (+0x794): not with no bag before 15 s dead, nor for a corpse that may not
-/// decay, nor for a pooled creature (+0xB60: it is lent again, never destroyed, `decay_corpses`). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so
+/// `Decay(atEnd)` (0x006B98E0), once (+0x794): not with no bag before 15 s dead, nor for a corpse that may not
+/// decay, nor a pooled one (+0xB60). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so
 /// the body goes as the fade ends; the world's destroy path takes it) and moves the loot into the body bag. The
 /// bag stays (the creature's destroy leaves it, `World::destroy`). Of the bag's placing at the corpse (0x007526F0) only
 /// its model is played (`dress_body_bag`): the bag was made at the corpse's place; its update (0x0069B900) is not.
@@ -107,7 +116,7 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     if o.creature.decay.stepped || (bag.is_none() && o.creature.decay.dead_ms < NO_BAG_WAIT_MS) {
         return;
     }
-    if o.creature.pool.is_some() || !decayable(f, creature) {
+    if !decayable(f, creature) || f.world.get(creature).is_some_and(pooled) {
         return;
     }
     let delay = if at_end { 0.0 } else { STEP_LEFT_MS / 1000.0 };
@@ -120,7 +129,7 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     }
     if let Some(bag) = bag {
         crate::items::loot::fill_body_bag(f, bag);
-        dress_body_bag(f.world, bag, creature);
+        dress_body_bag(f, bag, creature);
     }
 }
 
@@ -129,16 +138,29 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
 /// is 0; from the creature +0x7B0 → +0x58), then `0x0074CB80` names the model, apr_base's `CorpseModel` of that row
 /// (column hash 0xCE39BFCD) or `PLC_BonePile_01_0` where empty, and `0x00752600` sets it. Kept as the bag's
 /// "corpse_appearance" for the host to draw (gen_ip_bodybag's own Appearance, 16, has no model, so the bag is drawn and
-/// picked only from here on). The +0x2BD byte that skips it is not read (inferred 0), nor is the ground snap after it.
-fn dress_body_bag(world: &mut World, bag: u32, creature: u32) {
-    let Some(appearance) = world.get(creature).map(|o| o.appearance & 0xFFFF) else {
+/// picked only from here on). All of it is skipped for a bag whose own destroy is pending (+0x2BD, `destroy_at`). After
+/// the model the bag takes the corpse model's orientation (the creature's facing) and its z is snapped to
+/// `GroundHeight` (0x00685430) at its position, where the host answers one (`Data::ground_height`).
+fn dress_body_bag(f: &mut Functions<'_>, bag: u32, creature: u32) {
+    let Some((appearance, facing)) = f.world.get(creature).map(|o| (o.appearance & 0xFFFF, o.facing)) else {
         return;
     };
-    if let Some(b) = world.get_mut(bag).filter(|b| b.state.contains_key("body_bag_of")) {
-        let kept = b.state.entry("corpse_appearance").or_insert(0);
-        if *kept == 0 {
-            *kept = appearance;
-        }
+    let Some(b) = f
+        .world
+        .get(bag)
+        .filter(|b| b.state.contains_key("body_bag_of") && b.destroy_at.is_none())
+    else {
+        return;
+    };
+    let ground = f.data.and_then(|d| d.ground_height(b.position));
+    let Some(b) = f.world.get_mut(bag) else { return };
+    let kept = b.state.entry("corpse_appearance").or_insert(0);
+    if *kept == 0 {
+        *kept = appearance;
+    }
+    b.facing = facing;
+    if let Some(z) = ground {
+        b.position[2] = z;
     }
 }
 
@@ -234,6 +256,9 @@ mod tests {
         }
         fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
             Some(appearance)
+        }
+        fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
+            Some(at[0] * 0.5 - 2.0)
         }
     }
 
@@ -353,5 +378,83 @@ mod tests {
         assert!(!w.get(bag).unwrap().state.contains_key("body_bag_of"));
         // The step dressed the bag in its corpse's model (0x007526F0): the creature's appearance kept on it.
         assert_eq!(w.get(bag).unwrap().state.get("corpse_appearance"), Some(&3));
+    }
+
+    #[test]
+    fn a_non_combatant_corpse_never_decays_unless_a_delay_was_set() {
+        // CanCorpseDecay 0x006A3AD0: the template's Combatant (+0xBD4) refuses before the behaviour is asked.
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        run(&mut w, 10.0, 7);
+        assert!(w.get(c).is_some());
+        set_decay_delay(&mut w, c, 0.0);
+        run(&mut w, 10.0, 7);
+        assert!(w.get(c).is_none());
+    }
+
+    #[test]
+    fn a_pooled_no_perm_death_creature_may_decay() {
+        // The NoPermDeath refusal needs +0xB60 clear: a pooled creature escapes it (CanCorpseDecay 0x006A3AD0).
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        w.get_mut(c).unwrap().state.insert("no_perm_death", 1);
+        let data = Behaviours;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(!decayable(&f, c));
+        f.world.get_mut(c).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
+            name: "pool".into(),
+            available: false,
+        });
+        assert!(decayable(&f, c));
+    }
+
+    #[test]
+    fn a_behaviour_3_creature_gets_a_decay_delay_even_with_nothing_to_loot() {
+        // SpawnBodyBag 0x006A91E0 sets the delay first, before the loot test: the corpse fades about a second on though
+        // the call made no bag.
+        let mut w = World::default();
+        let c = corpse(&mut w, 3);
+        let other = corpse(&mut w, 0);
+        let data = Behaviours;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        super::super::body_bag::spawn_body_bag(&mut f, c, false);
+        super::super::body_bag::spawn_body_bag(&mut f, other, false);
+        assert_eq!(
+            super::super::body_bag::body_bag(&w, c),
+            crate::vm::value::OBJECT_INVALID
+        );
+        assert!(w.get(c).unwrap().creature.decay.delay_set);
+        assert!(!w.get(other).unwrap().creature.decay.delay_set);
+    }
+
+    #[test]
+    fn a_decayed_corpses_bag_lies_on_the_ground_facing_as_it_did_and_a_dying_bag_is_left() {
+        // InitBodyBagFromCreature 0x007526F0: the model, the corpse's orientation and the GroundHeight snap, none of it for
+        // a bag whose own destroy is pending.
+        let mut w = World::default();
+        let c = corpse(&mut w, 3);
+        let area = w.get(c).unwrap().area;
+        let mut bags = Vec::new();
+        for _ in 0..2 {
+            let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [4.0, 0.0, 9.0]);
+            w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+            bags.push(bag);
+        }
+        w.get_mut(bags[1]).unwrap().destroy_at = Some(1.0);
+        w.get_mut(c).unwrap().facing = 1.25;
+        let data = Behaviours;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        for &bag in &bags {
+            dress_body_bag(&mut f, bag, c);
+        }
+        let (live, dying) = (w.get(bags[0]).unwrap(), w.get(bags[1]).unwrap());
+        assert_eq!((live.position, live.facing), ([4.0, 0.0, 0.0], 1.25));
+        assert!(live.state.contains_key("corpse_appearance"));
+        assert_eq!(dying.position, [4.0, 0.0, 9.0]);
+        assert!(!dying.state.contains_key("corpse_appearance"));
     }
 }

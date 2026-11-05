@@ -7,9 +7,10 @@
 //!   (`COMMAND_TYPE_USE_ABILITY`) and int 1 the ability, objects 0 and 1 the creature, no location. `rules_core` hands
 //!   it to `ability_core`, whose COMMAND_PENDING sees an active modal ability and sends the ability's script
 //!   `EVENT_TYPE_SPELLSCRIPT_DEACTIVATE` (`Ability_DeactivateModalAbility`, ability_core.nss:195-207). After the event,
-//!   an ability whose abi_base `BlendTree` (0x70F463FA) is not empty has its blend tree taken off (a sub-action 0x89, or
-//!   `0x006B5B30(2, tree, 0)`): not ported, as Paragon keeps no blend trees [I: what the two branches choose between,
-//!   `0x0073C600`, is not read].
+//!   an ability whose abi_base `BlendTree` (0x70F463FA) is not empty has its blend tree taken off: a play-animation
+//!   sub-action 0x89 queued when the creature has no current command (`GetCurrentCommandType` 0x0073C600 is 0), else
+//!   `ApplyAnimationTree(2, tree, 0)` at once. Switching a mode on (`SetModalAbilityGUI` 0x0071DA90) queues 0x88 for it
+//!   (when the held weapons allow), off 0x89. Both are kept as [`BlendTreeChange`] for the host to play.
 //! - **The check** (`0x0071DEE0` on the creature's stats, `(auto_cancel, ability, shapechange)`): each of the stats'
 //!   active modal abilities (the stats' (creature +0x7C4) modal list, the vector at stats +0xF8 that
 //!   IsModalAbilityActive and Engine_SetModalAbilityGUI share; walked by index, its size read again each step) is
@@ -44,6 +45,24 @@ use crate::tables::TABLE_ABILITIES;
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`.
 const DURATION_INSTANT: i32 = 1;
 
+/// abi_base's `BlendTree` column (0x70F463FA): the animation tree a sustained mode puts on its creature.
+const BLEND_TREE: &str = "BlendTree";
+/// bitm_base is table 6; its column 0x074DC804 (default 1) says whether a held item lets the mode's tree play.
+const TABLE_ITEMS: i32 = 6;
+const ITEM_ALLOWS_TREE: i32 = 0x074D_C804;
+
+/// A blend tree a modal ability asked the creature to have put on or taken off, which the host plays.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlendTreeChange {
+    /// abi_base's `BlendTree` of the ability.
+    pub tree: String,
+    /// On (sub-action 0x88) or off (0x89).
+    pub on: bool,
+    /// Queued as a play-animation sub-action (after what the creature does); else applied at once
+    /// (`ApplyAnimationTree(creature, 2, tree, 0)`, the switch-off of a creature under a command).
+    pub queued: bool,
+}
+
 impl Functions<'_> {
     /// `0x006B9970`: the creature's scripts asked to switch a modal ability off (the module's head).
     pub(crate) fn switch_modal_off(&mut self, creature: u32, ability: i32) {
@@ -58,6 +77,69 @@ impl Functions<'_> {
             self.log
                 .push(format!("COMMAND_PENDING (modal {ability} off) of {creature}: {error}"));
         }
+        // After the event: the blend tree off, queued when the creature has no current command, else applied at once.
+        if let Some(tree) = self.blend_tree(ability)
+            && let Some(o) = self.world.get_mut(creature)
+        {
+            let queued = o.current.is_none();
+            o.creature.blend_tree_changes.push(BlendTreeChange {
+                tree,
+                on: false,
+                queued,
+            });
+        }
+    }
+
+    /// An ability's abi_base `BlendTree`, none where empty.
+    fn blend_tree(&self, ability: i32) -> Option<String> {
+        self.data
+            .and_then(|d| d.m2da_string(TABLE_ABILITIES, BLEND_TREE, ability, ""))
+            .filter(|t| !t.is_empty())
+    }
+
+    /// `Engine_SetModalAbilityGUI` (0x0071DA90): a mode on is added to the stats' list unless it is there, off is taken out
+    /// by value. Then its blend tree: on, when the held weapons allow it (the main hand's bitm_base column 0x074DC804, or
+    /// the off hand's, reads 1, a missing value being 1; no item at all is allowed), queues sub-action 0x88; off queues 0x89.
+    pub(crate) fn set_modal_ability(&mut self, creature: u32, ability: i32, on: bool) {
+        let tree = self.blend_tree(ability);
+        let allowed = on && self.held_items_allow_tree(creature);
+        let Some(o) = self.world.get_mut(creature) else { return };
+        if on {
+            if !o.creature.modal.contains(&ability) {
+                o.creature.modal.push(ability);
+            }
+        } else {
+            o.creature.modal.retain(|&a| a != ability);
+        }
+        if let Some(tree) = tree.filter(|_| allowed || !on) {
+            o.creature
+                .blend_tree_changes
+                .push(BlendTreeChange { tree, on, queued: true });
+        }
+    }
+
+    /// Whether a mode's blend tree may play with what the creature holds (see [`Self::set_modal_ability`]).
+    fn held_items_allow_tree(&self, creature: u32) -> bool {
+        let Some(o) = self.world.get(creature) else { return true };
+        let bases: Vec<i32> = [crate::items::SLOT_MAIN, crate::items::SLOT_OFFHAND]
+            .iter()
+            .filter_map(|s| o.equipped.get(s))
+            .filter_map(|&i| self.world.get(i).and_then(|i| i.item.as_ref()).map(|i| i.base_item))
+            .collect();
+        bases.is_empty()
+            || bases.iter().any(|&b| {
+                self.data
+                    .and_then(|d| d.m2da_int_hashed(TABLE_ITEMS, ITEM_ALLOWS_TREE, b))
+                    .unwrap_or(1)
+                    == 1
+            })
+    }
+
+    /// The four movement sub-actions' check, after their `SetWeaponState` (`Drive` 0x007A8C20 at 0x007A8E06,
+    /// `MoveToLocation` 0x007A99B0 at 0x007A9B96, `ApproachRanged` 0x007AA200 at 0x007AA4AB, `ApproachMelee` 0x007AA560 at
+    /// 0x007AA786): every mode whose abi_base `AutoCancel` (0x56625C69) has bit 0 is switched off as the creature sets off.
+    pub fn cancel_auto_modals(&mut self, creature: u32) {
+        self.check_modal_abilities(creature, true, 0, false);
     }
 
     /// The ability of the shapechange effect `0x0071DEE0` finds on the creature: 0 for none.
@@ -137,9 +219,9 @@ impl Functions<'_> {
     }
 }
 
-/// QueueCommand's modal check for the use-ability commands queued outside a script (the host's orders), run with the
-/// scripts at hand: `events::dispatch` runs it first. inferred The exe runs it inside the queueing, at once; a command the
-/// host queues has it at the next dispatch, before any event of that dispatch.
+/// QueueCommand's modal check for the use-ability commands queued by a path with no scripts at hand (`add_command`: the
+/// saves' and the performers' own), run with the scripts at hand: `events::dispatch` runs it first. The exe runs it inside
+/// the queueing, at once ([`queue_player_command_now`] does for the host's orders).
 pub(crate) fn run_queued_ability_checks(
     world: &mut crate::world::World,
     scripts: &mut dyn crate::vm::events::Scripts,
@@ -153,6 +235,20 @@ pub(crate) fn run_queued_ability_checks(
     f.data = data;
     f.run_queued_ability_checks();
     f.log
+}
+
+/// The host's player order queued as `queue_player_command` does, with QueueCommand's modal check run at once inside the
+/// queueing (0x0073CEF3), where the exe runs it: a mode of the ability's condition group is off, its DEACTIVATE event
+/// delivered, before the call returns. False where there is no such object; the scripts' log with it.
+pub fn queue_player_command_now(
+    world: &mut crate::world::World,
+    scripts: &mut dyn crate::vm::events::Scripts,
+    data: Option<&dyn crate::world::game::Data>,
+    object: u32,
+    command: crate::commands::CommandData,
+) -> (bool, Vec<String>) {
+    let queued = crate::commands::queue::queue_player_command(world, object, command);
+    (queued, run_queued_ability_checks(world, scripts, data))
 }
 
 /// `Orders::UseAbility` (0x007F6690)'s branch for an ability the creature has switched on as a mode (stats +0x7C4's
@@ -203,17 +299,24 @@ mod tests {
             match (table, column, row) {
                 (TABLE_ABILITIES, "Condition_Group", BEAR | SPIDER) => Some(FORMS),
                 (TABLE_ABILITIES, "Condition_Group", PLAIN | OTHER) => Some(0),
+                (TABLE_ABILITIES, "AutoCancel", PLAIN) => Some(1),
                 (TABLE_ABILITIES, "AutoCancel", _) => Some(0),
                 _ => None,
             }
         }
+        fn model_takes_appearance(&self, _: i32, new: i32) -> Option<bool> {
+            Some(new != UNFIT_ROW)
+        }
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == TABLE_ABILITIES && column == BLEND_TREE && row == BEAR).then(|| "bear_tree".to_owned())
         }
     }
+
+    /// An appearance row the test's creature model cannot take.
+    const UNFIT_ROW: i32 = 77;
 
     struct Table(HashMap<String, Arc<Script>>);
 
@@ -367,5 +470,99 @@ mod tests {
         run(&mut world, &mut scripts, -1);
         assert_eq!(world.get(c).unwrap().appearance, 3);
         assert_eq!(modes(&world, c), [OTHER, BEAR]);
+    }
+
+    #[test]
+    fn modes_are_walked_in_switch_on_order_and_a_removal_passes_over_the_next() {
+        // 0x0071DEE0 walks the stats' vector by index: a mode switched off moves the later ones up and the next is
+        // passed over. SPIDER (first on) goes, BEAR (same group) is then at index 0 and the walk is at 1: it stays.
+        let (mut world, mut scripts, c) = scene(&[SPIDER, BEAR]);
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Rows);
+        f.check_modal_abilities(c, false, BEAR, false);
+        assert_eq!(world.get(c).unwrap().creature.modal, [BEAR]);
+        // Switched on again later, the mode takes the end of the order, not its id's place.
+        let mut f = Functions::new(&mut world);
+        f.set_modal_ability(c, OTHER, true);
+        f.set_modal_ability(c, 5, true);
+        f.set_modal_ability(c, OTHER, true);
+        assert_eq!(world.get(c).unwrap().creature.modal, [BEAR, OTHER, 5]);
+    }
+
+    #[test]
+    fn a_players_ability_order_switches_off_its_group_before_the_order_call_returns() {
+        // QueueCommand 0x0073CD10 runs the check inside the queueing (0x0073CEF3): no dispatch between.
+        let (mut world, mut scripts, c) = scene(&[SPIDER, OTHER]);
+        let (queued, log) = queue_player_command_now(&mut world, &mut scripts, Some(&Rows), c, use_ability(BEAR, c));
+        assert!(queued && log.is_empty(), "{log:?}");
+        assert_eq!(modes(&world, c), [OTHER]);
+        assert!(world.queued_abilities.is_empty());
+    }
+
+    #[test]
+    fn setting_off_to_move_cancels_the_modes_that_ask_for_it() {
+        // The movement sub-actions' (1, 0, 0) check: only a mode whose AutoCancel has bit 0 goes (0x007A8E06).
+        let (mut world, mut scripts, c) = scene(&[PLAIN, OTHER]);
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Rows);
+        f.cancel_auto_modals(c);
+        assert_eq!(modes(&world, c), [OTHER]);
+    }
+
+    #[test]
+    fn a_sustained_modes_blend_tree_goes_on_and_off_with_it() {
+        // 0x0071DA90 queues the tree on (0x88) and off (0x89); the switch-off by the engine (0x006B9970) queues it for an
+        // idle creature and applies it at once for one under a command; the script's own SetModalAbilityGUI off queues
+        // one too, as in the exe, so each switch-off gives two.
+        let (mut world, mut scripts, c) = scene(&[]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, BEAR, true);
+        f.set_modal_ability(c, OTHER, true);
+        let tree = |on, queued| BlendTreeChange {
+            tree: "bear_tree".into(),
+            on,
+            queued,
+        };
+        assert_eq!(
+            std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes),
+            [tree(true, true)]
+        );
+        order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
+        assert_eq!(
+            std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes),
+            [tree(false, true), tree(false, true)]
+        );
+        world.get_mut(c).unwrap().creature.modal.push(BEAR);
+        world.add_command(c, use_ability(PLAIN, c));
+        world.start_next(c);
+        order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
+        assert_eq!(
+            world.get(c).unwrap().creature.blend_tree_changes,
+            [tree(false, true), tree(false, false)]
+        );
+    }
+
+    #[test]
+    fn a_row_the_loaded_model_cannot_take_leaves_the_creature_as_it_is() {
+        // SETAPPEARANCETYPE 0x00674C80 applies the copy only where the model's kind bits overlap the new row's.
+        let (mut world, mut scripts, c) = scene(&[BEAR]);
+        let script = Arc::new(Script::assemble(
+            "set",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(UNFIT_ROW)),
+                Op::Const(Value::Object(0)),
+                Op::Action { command: 178, args: 3 },
+                Op::Retn,
+            ],
+        ));
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Rows);
+        crate::vm::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
+        assert_eq!(world.get(c).unwrap().appearance, 3);
     }
 }

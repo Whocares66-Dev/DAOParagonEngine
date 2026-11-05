@@ -867,7 +867,14 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         script.clear_all_commands(object);
     }
     if c.kind == paragon_script::USE_ABILITY && c.flag(paragon_script::FLAG_PLAYER) {
-        paragon_script::queue_player_command(script, object, c);
+        // The player's order, QueueCommand's modal check at once inside it (`queue_player_order`).
+        let install = world.resource::<crate::world::level::Install>().0.clone();
+        world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+            world.resource_scope(|world, talks: Mut<Talks>| {
+                let mut script = world.resource_mut::<ScriptWorld>();
+                crate::scripting::queue_player_order(&mut script, &install, &mut cache, Some(&talks), object, c);
+            });
+        });
     } else {
         script.add_command(object, c);
     }

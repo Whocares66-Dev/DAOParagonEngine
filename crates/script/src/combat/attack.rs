@@ -185,6 +185,12 @@ impl Flying {
         self
     }
 
+    /// The model's forward axis (its orientation's Y, `GetYAxis` of `GetModelRotation` 0x007E6D80): the flight's direction, zero
+    /// before the launch.
+    pub fn heading(&self) -> [f32; 3] {
+        self.heading
+    }
+
     /// The running speed (the velocity's length).
     pub fn speed(&self) -> f32 {
         distance([0.0; 3], self.velocity)
@@ -888,8 +894,8 @@ pub const DEATHBLOW_REFUSED: i32 = -1;
 ///   non-empty `Neck_Model` in the target's apr_base row.
 /// - `PiercingType` is the main-hand weapon's, table 6: 1 gives 1, 2 gives 0.
 /// - A target that is not combat-humanoid is read by apr_base `ValidDeathBlows`: below 0 none, 0 Appearance 0, 1 Appearance 1, 2
-///   Appearance 1 with a Position of 1 to 5 (`0x006A3780`: which of the large creature's spots the attacker is at, its tables 118 to 122
-///   not read here, so 1).
+///   Appearance 1 with a Position of 1 to 5 (`CCCreature::FindDeathblowSyncPlacement` 0x006A3780: which of the large creature's
+///   spots the attacker is at, from its tables 118 to 122, [`deathblow_position`]; 0 where none is near enough).
 /// - `WeaponWield` is the attacker's weapon style, 0 when Position is not 0.
 /// - `target_look` is the host's apr_base row for a target the world has none for.
 /// - `standin` is the host's (piercing, style) for a creature whose weapons the script world does not hold.
@@ -943,7 +949,7 @@ pub fn deathblow_row(
             }
             2 => {
                 look = 1;
-                position = 1;
+                position = deathblow_position_of(f, attacker, target, appearance);
             }
             v => look = v,
         }
@@ -973,6 +979,87 @@ pub fn deathblow_row(
         n => matches[rand() as usize % n],
     };
     (row, key)
+}
+
+/// A large creature's sync placement table row (`GdaTables::GetSyncPlacement` 0x005CA7B0, tables 118 to 122,
+/// `synclargecreatures1` to `5`, a row per apr_base ID): where an attacker stands to finish it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SyncRow {
+    /// `Percentage` (0x414A699C): the row exists for the search only above 0.
+    pub percentage: f32,
+    /// `Distance` (0x909085DA): from the target, along its orientation turned by `angle_targ`.
+    pub distance: f32,
+    /// `AngleTarg` (0x85FFD766), degrees.
+    pub angle_targ: f32,
+}
+
+/// `s_deathblowSyncMaxDistance` (0x00C02208): the most an attacker may stand from a spot, metres.
+const DEATHBLOW_SYNC_MAX_DISTANCE: f32 = 1.5;
+/// The search's first `best` (0x00B07ECC), a squared distance.
+const DEATHBLOW_SYNC_FIRST_BEST: f32 = 65505.0;
+/// Table 118, the first of the five (`GetSyncPlacement(i + 0x75)` for i = 1 to 5).
+const TABLE_SYNC_PLACEMENT: i32 = 118;
+
+/// Which of a large creature's five sync spots a deathblow's attacker stands at (`CCCreature::FindDeathblowSyncPlacement` 0x006A3780),
+/// 0 for none. In order from table 118: a row missing or with a `Percentage` of 0 or less ends the search (0x006A37E1: it does not
+/// go on to the next table) with the best so far; the spot is the target's position plus its orientation turned by `-AngleTarg`
+/// about +Z, times `Distance`; its squared distance (x, y and z) from the attacker must be under 1.5 m squared and the nearest
+/// so far to count, and a spot within the attacker's own radius squared is taken at once. INFERRED (#169): the sign of the turn
+/// (`Quaternion::FromYawPitchRoll(-AngleTarg, 0, 0)` taken as a counter-clockwise turn about +Z).
+pub fn deathblow_position(
+    attacker: [f32; 3],
+    radius: f32,
+    target: [f32; 3],
+    orientation: [f32; 3],
+    rows: [Option<SyncRow>; 5],
+) -> u8 {
+    let (mut best, mut result) = (DEATHBLOW_SYNC_FIRST_BEST, 0);
+    for (i, row) in rows.into_iter().enumerate() {
+        let Some(row) = row.filter(|r| r.percentage > 0.0) else {
+            return result;
+        };
+        let (sin, cos) = (-row.angle_targ).to_radians().sin_cos();
+        let turned = [
+            orientation[0] * cos - orientation[1] * sin,
+            orientation[0] * sin + orientation[1] * cos,
+            orientation[2],
+        ];
+        let d2: f32 = (0..3)
+            .map(|k| (target[k] + row.distance * turned[k] - attacker[k]).powi(2))
+            .sum();
+        if d2 < DEATHBLOW_SYNC_MAX_DISTANCE * DEATHBLOW_SYNC_MAX_DISTANCE && d2 < best {
+            (best, result) = (d2, i as u8 + 1);
+            if d2 < radius * radius {
+                return result;
+            }
+        }
+    }
+    result
+}
+
+/// [`deathblow_position`] for two creatures of the world: the rows are the target's apr_base ID's in tables 118 to 122, its
+/// orientation the facing's (-sin, cos, 0), the radius the attacker's personal space.
+fn deathblow_position_of(f: &Functions<'_>, attacker: u32, target: u32, appearance: i32) -> i32 {
+    let (Some(a), Some(t), Some(data)) = (f.world.get(attacker), f.world.get(target), f.data) else {
+        return 0;
+    };
+    let rows = std::array::from_fn(|i| {
+        let table = TABLE_SYNC_PLACEMENT + i as i32;
+        let float = |column: &str| data.m2da_float(table, column, appearance, "");
+        Some(SyncRow {
+            percentage: float("Percentage")?,
+            distance: float("Distance")?,
+            angle_targ: float("AngleTarg")?,
+        })
+    });
+    let facing = t.facing.to_radians();
+    i32::from(deathblow_position(
+        a.position,
+        per_space(f, attacker),
+        t.position,
+        [-facing.sin(), facing.cos(), 0.0],
+        rows,
+    ))
 }
 
 /// Whether a script's deathblow type names one of the positional rows (19 to 23).
@@ -1177,6 +1264,7 @@ mod tests {
         simulation: false,
         mass: 0.0,
         static_collisions: true,
+        dynamic_collisions: false,
         length: 0.0,
     };
 
@@ -1271,6 +1359,7 @@ mod tests {
         // A row without StaticCollisions is never swept.
         let spell = Flight {
             static_collisions: false,
+            dynamic_collisions: false,
             ..ARROW
         };
         let mut bolt = launched([0.0; 3], &spell, [10.0, 0.0, 0.0]);
@@ -1789,5 +1878,33 @@ mod tests {
         assert_eq!(swing_timing(Some(1.0), None, false, 1.5, 0.4).seconds, 1.0);
         assert_eq!(swing_timing(None, None, false, 1.5, 0.4).seconds, 1.5);
         assert_eq!(swing_timing(Some(0.0), None, true, 1.5, 0.4).seconds, 1.5);
+    }
+
+    /// The deathblow's attacker takes the nearest of the large creature's sync spots within 1.5 m, and a spot table with no row (or
+    /// a Percentage of 0) ends the search whatever the later tables hold (`FindDeathblowSyncPlacement` 0x006A3780).
+    #[test]
+    fn the_nearest_spot_within_one_and_a_half_metres_is_chosen_and_a_missing_row_ends_the_search() {
+        let row = |distance| {
+            Some(SyncRow {
+                percentage: 0.1,
+                distance,
+                angle_targ: 0.0,
+            })
+        };
+        let at = |rows, radius| deathblow_position([0.0, 2.0, 0.0], radius, [0.0; 3], [0.0, 1.0, 0.0], rows);
+        let none = Some(SyncRow {
+            percentage: 0.0,
+            distance: 2.0,
+            angle_targ: 0.0,
+        });
+        // Spots 1.0, 1.8 and 2.2 m out: the attacker at 2.0 is nearest the second, and keeps it against the third's tie.
+        assert_eq!(at([row(1.0), row(1.8), row(2.2), None, None], 0.1), 2);
+        // A spot within the attacker's own radius is taken at once.
+        assert_eq!(at([row(1.0), row(1.99), row(2.0), None, None], 0.3), 2);
+        // Too far for all: none.
+        assert_eq!(at([row(0.1), row(0.2), None, None, None], 0.3), 0);
+        // The search stops at the first table with no row, or no Percentage, though the fourth would fit.
+        assert_eq!(at([row(0.1), None, row(2.0), row(2.0), row(2.0)], 0.3), 0);
+        assert_eq!(at([row(1.0), none, row(2.0), row(2.0), row(2.0)], 0.3), 1);
     }
 }

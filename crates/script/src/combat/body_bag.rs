@@ -1,5 +1,6 @@
 //! A dead creature's body bag: whether it has loot, and the bag spawned for it.
 
+use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::{ObjectType, World};
 
@@ -32,21 +33,31 @@ pub(crate) fn has_loot(world: &World, o: &crate::world::Object) -> bool {
             .any(|&i| world.get(i).and_then(|i| i.item.as_ref()).is_some_and(|i| i.droppable))
 }
 
-/// SpawnBodyBag, as `CCCreature::ForScript_SpawnBodyBag` (`0x006A91E0`, read here): unless forced, only for a creature
-/// dead and with loot or a bag already, and with its +0xB60 zero (what sets that is not read; inferred zero here,
-/// #169). Made ammunition is no loot (#320, `default_ammo`). The bag is the placeable `gen_ip_bodybag` at the
+/// SpawnBodyBag, as `CCCreature::ForScript_SpawnBodyBag` (`0x006A91E0`, read here): first, whatever follows, a
+/// DecayBehaviour 3 creature (Rage Demon, Shade, Ash Wraith) has `SetDecayDelay(1000)` (0x0069F360), bag or none, so one
+/// with nothing to loot fades a second on; then, unless forced, only for a creature dead and not (without loot and with
+/// no bag yet) nor pooled (+0xB60, `decay::pooled`: the area pools are not modelled, so zero). Made ammunition is no loot (#320, `default_ammo`). The bag is the placeable `gen_ip_bodybag` at the
 /// creature's place and facing, active, made once and moved there again after; the creature keeps its body bag and the
 /// bag its creature (+0x664 on the placeable: kept as "body_bag_of"). Nothing moves into it here (the bag's slot 0x130
 /// only copies the creature's name, lib-agent-2's reading): the creature's droppable items, backpack then worn, and its
 /// money go into the bag when it is opened or the corpse decays (0x006B9620; decay.rs). Nothing for a
 /// creature in no area. The bag is the script world's: drawing it is the host's.
-pub(super) fn spawn_body_bag(world: &mut World, creature: u32, force: bool) {
+pub(super) fn spawn_body_bag(f: &mut Functions<'_>, creature: u32, force: bool) {
+    if f.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+        return;
+    }
+    if super::decay::behaviour(f, creature) == 3 {
+        super::decay::set_decay_delay(f.world, creature, 1000.0);
+    }
+    let world = &mut *f.world;
     let Some(o) = world.get(creature) else { return };
-    if o.kind != ObjectType::Creature || world.get(o.area).is_none() {
+    if world.get(o.area).is_none() {
         return;
     }
     let bag = body_bag(world, creature);
-    if !force && !(world.creature_dead(creature) && (has_loot(world, o) || bag != OBJECT_INVALID)) {
+    if !force
+        && !(world.creature_dead(creature) && (has_loot(world, o) || bag != OBJECT_INVALID) && !super::decay::pooled(o))
+    {
         return;
     }
     let (area, position, facing) = (o.area, o.position, o.facing);

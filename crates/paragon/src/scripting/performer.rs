@@ -97,6 +97,11 @@ pub struct Performer {
     /// played from it, not from the creature's own trees (`load_row`).
     borrowed: Option<String>,
     borrowed_clips: HashMap<i32, (AnimationNodeIndex, f32)>,
+    /// The blend tree its sustained mode puts on it (`ApplyAnimationTree(creature, 2, tree, 0)` 0x006B5B30, slot 2, as
+    /// `Engine_SetModalAbilityGUI` 0x0071DA90 and `SwitchModalAbilityOff` 0x006B9970 ask), and its clips by row, searched after
+    /// the lent tree's and before the weapon set's (the order between them inferred, #169).
+    pub(super) mode_tree: Option<String>,
+    mode_clips: HashMap<i32, (AnimationNodeIndex, f32)>,
     /// Its walk cycle and the rate it plays at (its walking speed over the cycle's).
     pub walk: Option<(AnimationNodeIndex, f32)>,
     pub(super) until: Option<f32>,
@@ -903,6 +908,45 @@ pub(crate) fn hard_stop(
         .remove::<crate::creature::root_motion::RootMotion>();
 }
 
+/// The blend trees the sustained modes asked for (`creature.blend_tree_changes`, `paragon_script::BlendTreeChange`): a mode's
+/// tree is put on its creature in slot 2 (`ApplyAnimationTree(creature, 2, tree, 0)` 0x006B5B30), and taken off with it. The
+/// exe queues a play-animation sub-action (0x88 on, 0x89 off) when the change is queued, which runs after the commands before
+/// it, so a queued change waits here until the creature has no command under way or queued (inferred, #169: the sub-action's
+/// own record is unread); a direct one is applied at once. A creature with no figure has nothing to show and its queue is
+/// dropped.
+pub(super) fn apply_mode_trees(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&ScriptObject, &mut Performer)>) {
+    let mut drawn = std::collections::HashSet::new();
+    for (object, mut performer) in &mut creatures {
+        drawn.insert(object.0);
+        let Some(o) = world.0.get_mut(object.0) else { continue };
+        if o.creature.blend_tree_changes.is_empty() {
+            continue;
+        }
+        let idle = o.current.is_none() && o.commands.is_empty();
+        let mut changes = std::mem::take(&mut o.creature.blend_tree_changes).into_iter();
+        for change in changes.by_ref() {
+            if change.queued && !idle {
+                // Not yet: it and the changes after it wait their turn.
+                o.creature.blend_tree_changes.push(change);
+                break;
+            }
+            let now = change.on.then_some(change.tree.clone());
+            if now.is_some() || performer.mode_tree.as_deref() == Some(change.tree.as_str()) {
+                performer.mode_tree = now;
+                performer.mode_clips.clear();
+            }
+        }
+        o.creature.blend_tree_changes.extend(changes);
+    }
+    for id in world.0.ids() {
+        if !drawn.contains(&id)
+            && let Some(o) = world.0.get_mut(id)
+        {
+            o.creature.blend_tree_changes.clear();
+        }
+    }
+}
+
 /// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
 /// WR_SetObjectActive where apr_base BHasAppearAnim says so) plays its clip at once, as the engine's slot 44 does with an
 /// instant blend (0x006618B0; DAOLib PARTY.md:16). The script world has queued the static Wait that holds the creature for
@@ -1247,6 +1291,8 @@ impl Performer {
             clips: ClipCache::new(clips),
             borrowed: None,
             borrowed_clips: HashMap::default(),
+            mode_tree: None,
+            mode_clips: HashMap::default(),
             walk: None,
             until: None,
             animation: None,
@@ -1311,6 +1357,7 @@ impl Performer {
                 self.clips
                     .iter()
                     .chain(self.borrowed_clips.iter())
+                    .chain(self.mode_clips.iter())
                     .find(|(_, (n, _))| *n == node)
                     .map(|(row, _)| *row)
             });
@@ -1909,6 +1956,15 @@ pub(crate) fn clip_file(
     }
 }
 
+/// Which tree a row's clip comes from: the creature's own (its set's), the effect creator's lent override tree, or its sustained
+/// mode's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tree {
+    Own,
+    Lent,
+    Mode,
+}
+
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
 /// searched first [inferred: the pool's order; the humanoid's own trees have no clip for the monster's grab rows, which
 /// the override tree holds], then the weapon set's tree as HasAnimation asks each tree of the creature's set (0x00694E70;
@@ -1918,13 +1974,20 @@ pub(crate) fn row_file(
     tree: &crate::world::level::ClipTree,
     performer: &Performer,
     row: i32,
-) -> Option<(String, bool)> {
+) -> Option<(String, Tree)> {
     let borrowed = performer
         .borrowed
         .as_deref()
         .and_then(|name| install.anim_clip_in_tree(name, row));
     if let Some(file) = borrowed {
-        return Some((file, true));
+        return Some((file, Tree::Lent));
+    }
+    let mode = performer
+        .mode_tree
+        .as_deref()
+        .and_then(|name| install.anim_clip_in_tree(name, row));
+    if let Some(file) = mode {
+        return Some((file, Tree::Mode));
     }
     let combat_trees = performer.clips.combat_trees();
     clip_file(
@@ -1932,7 +1995,7 @@ pub(crate) fn row_file(
         || tree.style.and_then(|style| install.anim_clip_in_tree(style, row)),
         || install.anim_clip(tree.appearance, tree.gender, row),
     )
-    .map(|file| (file, false))
+    .map(|file| (file, Tree::Own))
 }
 
 pub(super) fn load_row(
@@ -1945,13 +2008,13 @@ pub(super) fn load_row(
     performer: &mut Performer,
     row: i32,
 ) -> Option<(AnimationNodeIndex, f32)> {
-    let Some((file, from_partner)) = row_file(install, tree, performer, row) else {
+    let Some((file, from)) = row_file(install, tree, performer, row) else {
         return performer.clips.get(&row).copied();
     };
-    let have = if from_partner {
-        performer.borrowed_clips.get(&row)
-    } else {
-        performer.clips.get(&row)
+    let have = match from {
+        Tree::Lent => performer.borrowed_clips.get(&row),
+        Tree::Mode => performer.mode_clips.get(&row),
+        Tree::Own => performer.clips.get(&row),
     };
     if let Some(&have) = have {
         return Some(have);
@@ -1965,14 +2028,16 @@ pub(super) fn load_row(
     if clip.additive {
         performer.additive.insert(node);
     }
-    if from_partner {
-        performer.borrowed_clips.insert(row, (node, clip.length));
-    } else {
-        performer.clips.insert_loaded(row, (node, clip.length));
-        performer
-            .cast_events
-            .entry(row)
-            .or_insert_with(|| cast_events(install, &file));
+    match from {
+        Tree::Lent => _ = performer.borrowed_clips.insert(row, (node, clip.length)),
+        Tree::Mode => _ = performer.mode_clips.insert(row, (node, clip.length)),
+        Tree::Own => {
+            performer.clips.insert_loaded(row, (node, clip.length));
+            performer
+                .cast_events
+                .entry(row)
+                .or_insert_with(|| cast_events(install, &file));
+        }
     }
     Some((node, clip.length))
 }
@@ -1999,12 +2064,14 @@ pub(super) fn step_animation(
         .get(object)
         .map_or((0, 1), |o| (o.appearance, o.state.get("gender").copied().unwrap_or(1)));
     let borrowed = body.performer.borrowed.as_deref();
+    let mode = body.performer.mode_tree.as_deref();
     // The clip played may be a Replacement's (core's lookup, for the picture), but the step is timed by the creature's own
     // node (0x00A5F7A0 takes no Replacement): one its trees lack has the length -1 s (`MISSING_NODE_MS`), so the step is
     // untimed and the command ends at its next step, as vanilla's arcane horror's taunt 149 (talent_threaten, which its
     // trees lack) ends in 0.05 s (#213).
     let own = |a: i32| {
         borrowed.is_some_and(|tree| install.anim_clip_in_tree(tree, a).is_some())
+            || mode.is_some_and(|tree| install.anim_clip_in_tree(tree, a).is_some())
             || has_own_node(
                 install,
                 &crate::world::level::ClipTree {

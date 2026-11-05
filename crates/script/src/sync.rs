@@ -62,8 +62,10 @@ pub fn partner(holder: u32, e: &EffectData) -> u32 {
 /// none: its holder's top effect is at least as strong (its priority not below the new one's), or the holder stands
 /// farther from the effect's partner than the ability's `Distance` (hash 0x909085DA) and a metre. A refused effect is
 /// made invalid (0x00424030), raises no APPLY_EFFECT and is not kept, and its creator's effects of its ability by it
-/// are removed (the two filters 0x006517F0 and 0x006517D0 read as the ability and the creator [I]).
-pub fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Option<&'static str> {
+/// are removed (the filters `AbilityIs` and `CreatorIs`, read in 0x007A0E30).
+///
+/// The second answer says which: true when outranked (the creator's effects go), false when too far (the partner's).
+pub fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Option<(&'static str, bool)> {
     if (1..=LAST_NATIVE).contains(&e.kind) || !is_sync(data, e) {
         return None;
     }
@@ -73,7 +75,7 @@ pub fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> O
         .and_then(|o| top_animation_effect(Some(data), o))
         .map(|t| animation_priority(Some(data), t));
     if top.is_some_and(|top| top >= animation_priority(Some(data), e)) {
-        return Some("its holder shows an effect as strong");
+        return Some(("its holder shows an effect as strong", true));
     }
     let distance = data.m2da_float(TABLE_SYNC_ABILITIES, "Distance", e.ability, "")?;
     let (a, b) = (world.get(holder)?, world.get(partner(holder, e))?);
@@ -81,7 +83,7 @@ pub fn refusal(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> O
         .map(|i| (a.position[i] - b.position[i]).powi(2))
         .sum::<f32>()
         .sqrt();
-    (d > distance + DISTANCE_SLACK).then_some("its holder is too far from its partner")
+    (d > distance + DISTANCE_SLACK).then_some(("its holder is too far from its partner", false))
 }
 
 /// Where a creature that begins to show an effect's one-shot clip is put and turned: sub-action 51 starts the clip through

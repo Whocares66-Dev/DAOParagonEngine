@@ -1554,7 +1554,8 @@ pub(super) fn use_abilities(
     paragon_script::sweep_melee_rings(&mut abilities.world.0);
     // The projectiles the scripts fired fly as the others do, swept by the level's ray (0x007E9170).
     let ground = abilities.ground;
-    paragon_script::fly_projectiles(&mut abilities.world.0, &mut |a, b, m| {
+    let data = super::install_data::InstallData::new(abilities.install, abilities.talks);
+    paragon_script::fly_projectiles(&mut abilities.world.0, Some(&data), &mut |a, b, m| {
         ground.and_then(|g| g.arrow_ray(a, b, m))
     });
     let grid = abilities.grid;

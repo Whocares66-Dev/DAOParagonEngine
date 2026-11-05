@@ -33,14 +33,15 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use chargen::new_game;
 use commands::{carry_out, show_active, stance, test_move};
-use death::{die, fade_corpses};
+use death::{death_hooks, die, fade_corpses};
 use install_data::InstallData;
 use paragon_script::GameMode;
 use paragon_script::World;
 use performer::effects::effect_poses;
 use performer::{
-    PlayRow, additive_animations, appear_clips, bound_to_cut, deathblow, evade, fetch_clips, idle_twitch, lod_bands,
-    mark_named_nodes, move_weapons, place_early, places_to_world, play_rows, scene_fades, trace_clips,
+    PlayRow, additive_animations, appear_clips, apply_mode_trees, bound_to_cut, deathblow, evade, fetch_clips,
+    idle_twitch, lod_bands, mark_named_nodes, move_weapons, place_early, places_to_world, play_rows, scene_fades,
+    trace_clips,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -269,6 +270,30 @@ pub fn event_now(
     Ok(log)
 }
 
+/// The player's order to use an ability queued as `QueuePlayerCommand` does (0x0073D060), with QueueCommand's modal check run
+/// at once inside it (0x0073CEF3): a mode of the ability's condition group is switched off, its DEACTIVATE event delivered,
+/// before this returns. What the scripts print is logged.
+pub(crate) fn queue_player_order(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    object: u32,
+    command: paragon_script::CommandData,
+) -> bool {
+    let mut scripts = InstallScripts {
+        install,
+        cache: &mut cache.0,
+    };
+    let data = InstallData::new(install, talks);
+    let (queued, log) =
+        paragon_script::queue_player_command_now(&mut world.0, &mut scripts, Some(&data), object, command);
+    for line in log {
+        info!("script: {line}");
+    }
+    queued
+}
+
 /// The script functions over the world with the install's scripts and data, for one call; what
 /// the scripts print, logged.
 pub(crate) fn with_functions<T>(
@@ -344,6 +369,8 @@ impl Plugin for ScriptPlugin {
                     .chain(),
             )
             .add_systems(Update, mark_named_nodes.before(places_to_world))
+            // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the physics let go.
+            .add_systems(Update, (apply_mode_trees, death_hooks).after(die))
             // The combat trees switch where the combat state changes (`SetCombatState`'s enter calls `SetCombatTrees` 0x006A7F30
             // at once, 0x006ABA40), before this frame's commands begin: a move that begins in the frame the state turns would
             // otherwise start under the exploring trees, with a start clip that sets the speed at once (a hurlock's approach, #375).

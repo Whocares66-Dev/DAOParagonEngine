@@ -1451,12 +1451,16 @@ struct Projectiles;
 impl crate::world::game::Data for Projectiles {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         // Row 5 is ballistic, swept; row 3 straight.
-        matches!((table, column, row), (1006, "Simulation" | "StaticCollisions", 5 | 6)).then_some(1)
+        matches!(
+            (table, column, row),
+            (1006, "Simulation" | "StaticCollisions", 5 | 6) | (1006, "DynamicCollisions", 7)
+        )
+        .then_some(1)
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
         match (table, column, row) {
-            (1006, "InitialSpeed" | "TopSpeed", 3) => Some(10.0),
-            (1006, "Acceleration" | "Mass", 3) => Some(0.0),
+            (1006, "InitialSpeed" | "TopSpeed", 3 | 7) => Some(10.0),
+            (1006, "Acceleration" | "Mass", 3 | 7) => Some(0.0),
             (1006, "Mass", 5) => Some(1.0),
             (1006, "InitialSpeed", 5) => Some(40.0),
             (1006, "InitialSpeed", 6) => Some(10.0),
@@ -1510,10 +1514,10 @@ fn projectiles_fired_land_on_their_event_target() {
     let frames = |w: &mut World, to: f64| {
         while w.now + 0.05 < to {
             w.now += 0.05;
-            crate::effects::projectiles::fly_projectiles(w, &mut |_, _, _| None);
+            crate::effects::projectiles::fly_projectiles(w, Some(&Projectiles), &mut |_, _, _| None);
         }
         w.now = to;
-        crate::effects::projectiles::fly_projectiles(w, &mut |_, _, _| None);
+        crate::effects::projectiles::fly_projectiles(w, Some(&Projectiles), &mut |_, _, _| None);
     };
     assert_eq!(fire(&mut world, 0, me), OBJECT_INVALID);
     // 20 m at 10 m/s: two seconds, after the frame of the launch (0x007E80E0 moves nothing).
@@ -1535,6 +1539,9 @@ fn projectiles_fired_land_on_their_event_target() {
         (&[me][..], &[0, -1, 0][..])
     );
     assert_eq!(impact.locations[0].position, [0.0, 20.0, 0.0]);
+    // Location 1 is the model's Y axis: it flew along +y (0x007E87C0, GetYAxis 0x004CBD30).
+    let flight = impact.locations[1].orientation.unwrap();
+    assert!((flight[1] - 1.0).abs() < 1e-3 && flight[0].abs() < 1e-3);
     assert!(world.get(p).is_none());
     // No event target: nothing sent.
     fire(&mut world, 3, OBJECT_INVALID);
@@ -1836,4 +1843,181 @@ fn the_upkeep_cost_is_the_sum_of_the_held_upkeep_effects() {
     assert_eq!(cost(&world), -30.0);
     Functions::new(&mut world).remove_effect(c, 2);
     assert_eq!(cost(&world), 0.0);
+}
+
+/// A trap's or ballista's bolt (prj_base DynamicCollisions) strikes a creature it passes through though no static shape stops it,
+/// once, and not one beside its path (`CProjectile::SweepCollision` 0x007E8C10, part 2): the impact event names it.
+#[test]
+fn a_trap_bolt_hurts_a_creature_it_passes_through_without_a_static_hit() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let hero = world.hero();
+    world.get_mut(hero).unwrap().area = area;
+    world.get_mut(hero).unwrap().position = [100.0, 100.0, 0.0];
+    let trap = world.add(ObjectType::Placeable, "trap", "t", area, [0.0; 3]);
+    let in_way = world.add(ObjectType::Creature, "w", "w", area, [0.0, 10.0, 0.0]);
+    let aside = world.add(ObjectType::Creature, "s", "s", area, [5.0, 10.0, 0.0]);
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Projectiles);
+    f.fire_projectile(7, [0.0; 3], [0.0, 20.0, 0.0], OBJECT_INVALID, 0, false, trap);
+    while world.now < 3.0 {
+        world.now += 0.05;
+        crate::effects::projectiles::fly_projectiles(&mut world, Some(&Projectiles), &mut |_, _, _| None);
+    }
+    let mut struck = Vec::new();
+    while let Some(q) = world.next_due() {
+        struck.extend(q.event.objects.iter().skip(1).copied());
+    }
+    assert_eq!(struck, [in_way], "{aside} stands beside the path");
+}
+
+/// A sync effect refused for its partner's distance ends the partner's effects of its ability and creator, not the creator's
+/// (`EffectsManager::ApplyEffect` 0x007A0E30 at 0x007A1096, the object of `SyncPartner`): the spider's OVERWHELMING too far
+/// from its prey takes the prey's OVERWHELMED off.
+#[test]
+fn a_sync_effect_refused_for_distance_ends_its_partners_effect_of_the_ability() {
+    let mut world = World::default();
+    let spider = creature(&mut world, "keeper");
+    let hero = creature(&mut world, "keeper");
+    world.get_mut(hero).unwrap().position = [0.0, 2.0, 0.0];
+    apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
+    assert!(world.get(hero).unwrap().effects.iter().any(|e| e.kind == 1042));
+    world.get_mut(hero).unwrap().position = [0.0, 3.2, 0.0];
+    apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
+    assert!(world.get(hero).unwrap().effects.is_empty());
+    assert!(world.get(spider).unwrap().effects.is_empty());
+}
+
+/// A TEMPORARY effect's clip lengthens it unless the clip loops, which the clip node's own flag in the creature's tree says
+/// before the table's `Type` bit (`CCObject::IsAnimationLooping` 0x00695390).
+#[test]
+fn a_temporary_effect_is_lengthened_by_its_clip_unless_the_clips_own_node_loops() {
+    struct Looping;
+    impl crate::world::game::Data for Looping {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, f: &str) -> Option<i32> {
+            OverwhelmRows.m2da_int(table, column, row, f)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn animation_length(&self, a: i32, g: i32, row: i32) -> Option<f32> {
+            OverwhelmRows.animation_length(a, g, row)
+        }
+        fn clip_loops(&self, _: i32, _: i32, _: i32) -> Option<bool> {
+            Some(true)
+        }
+    }
+    let mut world = World::default();
+    let caster = creature(&mut world, "keeper");
+    apply_with_data(
+        &mut world,
+        caster,
+        caster,
+        OVERWHELMING,
+        DURATION_TEMPORARY,
+        2.0,
+        Some(&OverwhelmRows),
+    );
+    let lengthened = world.get(caster).unwrap().effects[0].duration;
+    world.get_mut(caster).unwrap().effects.clear();
+    apply_with_data(
+        &mut world,
+        caster,
+        caster,
+        OVERWHELMING,
+        DURATION_TEMPORARY,
+        2.0,
+        Some(&Looping),
+    );
+    let kept = world.get(caster).unwrap().effects[0].duration;
+    assert!(lengthened > kept && (kept - 2.0).abs() < 1e-5, "{lengthened} {kept}");
+}
+
+/// The manager's screen-shake handler answers 1 for an effect that is not temporary, which marks it invalid though the manager
+/// lists it all the same (0x007A0E30's handler exit, `ApplyCameraShake`; `AddEffect` 0x007A1920).
+#[test]
+fn a_screen_shake_not_temporary_is_listed_invalid() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    apply_with_data(&mut world, c, c, 6, DURATION_PERMANENT, 0.0, None);
+    apply_with_data(&mut world, c, c, 6, DURATION_TEMPORARY, 1.0, None);
+    let held: Vec<bool> = world.get(c).unwrap().effects.iter().map(|e| e.invalid).collect();
+    assert_eq!(held, [true, false]);
+}
+
+/// A SimulateDeath tells the holder's death hook once, while no simulated death is held (0x007A0E30: `HasSimulateDeath` and
+/// `HasTopDeathEffect` both false), so a creature playing dead is not hard-stopped again by a second one.
+#[test]
+fn a_simulated_death_notifies_the_holders_death_hook_once() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    apply_with_data(&mut world, c, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0, None);
+    apply_with_data(&mut world, c, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0, None);
+    assert_eq!(world.death_notices, [c]);
+}
+
+/// A native type's animation priority is its row's (`GetAnimationPriority` 0x00A65380 reads +0x38, which no native handler but the
+/// paralysis's and the death's writes), not a flat 0.
+#[test]
+fn a_native_types_animation_priority_is_its_rows() {
+    struct Row;
+    impl crate::world::game::Data for Row {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 136 && column == "Priority" && row == 9).then_some(7)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+    let native = EffectData {
+        kind: 9,
+        ..EffectData::default()
+    };
+    let scripted = EffectData {
+        kind: 1500,
+        ..EffectData::default()
+    };
+    assert_eq!(crate::effects::animation::animation_priority(Some(&Row), &native), 7);
+    assert_eq!(crate::effects::animation::animation_priority(Some(&Row), &scripted), 0);
+}
+
+/// A hero falling stays selected and controlled until the DEATH event is raised, when the party's Deselect passes control on
+/// (sub-action 51 after its event, 0x007AAC10 -> `CCParty::Deselect` 0x00639DB0), and the corpse's physics body is let go then
+/// (`DestroyPhysicsController`), not before.
+#[test]
+fn a_selected_hero_stays_selected_until_the_death_event_is_raised() {
+    use crate::combat::tests::call;
+    let mut world = World::default();
+    let hero = world.hero();
+    world.party_state.selection.clear();
+    crate::party::join_new_game(&mut world);
+    let friend = world.add(ObjectType::Creature, "friend", "", world.module(), [0.0; 3]);
+    call(
+        &mut world,
+        hero,
+        706,
+        &[Value::Object(friend), Value::Int(crate::party::ACTIVE)],
+    );
+    assert_eq!(crate::party::selection(&world), [hero]);
+    let mut functions = Functions::new(&mut world);
+    functions.apply_death_effect(hero);
+    world.now += 0.5;
+    expire(&mut world);
+    assert!(world.is_dead(hero));
+    assert_eq!(
+        crate::party::selection(&world),
+        [hero],
+        "still selected through the fall"
+    );
+    assert!(world.physics_released.is_empty());
+    world.now += DEATH_DELAY;
+    expire(&mut world);
+    assert_eq!(crate::party::selection(&world), [friend]);
+    assert_eq!(world.physics_released, [hero]);
 }

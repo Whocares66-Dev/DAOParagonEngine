@@ -4612,6 +4612,7 @@ fn actions(
             crate::input::aim::perform_ability(
                 &mut world,
                 &install.0,
+                &mut cache,
                 Some(&talks),
                 &mut targeting,
                 ability,
