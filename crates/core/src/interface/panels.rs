@@ -6,4 +6,6 @@ pub mod chanters;
 pub mod crafting;
 pub mod item_order;
 pub mod journal;
+pub mod party;
+pub mod popup;
 pub mod tutorials;
