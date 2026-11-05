@@ -1720,6 +1720,11 @@ fn bind(
             acted.entity = Some(entity);
             acted.object = Some(object);
             acted.bound_at = Some(*at);
+            // The bind record takes the object's facing as the creature update before it left it (BindObjectToActor 0x007E30B0,
+            // +0x130): a turn the owner began at the conversation's entry is kept to the release.
+            if let Some(o) = world.0.get_mut(object) {
+                o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
+            }
             acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing));
             if let Some(o) = world.0.get_mut(object) {
                 o.active = true;
@@ -1887,7 +1892,7 @@ fn release(
 /// A script's cutscene loaded (LoadCutscene): read and bound, or, where it does not read, ended at
 /// once as a skipped one is (its end script run).
 #[allow(clippy::too_many_arguments)]
-fn load(
+pub(crate) fn load(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,

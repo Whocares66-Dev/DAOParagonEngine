@@ -41,15 +41,15 @@ impl Plugin for WalkPlugin {
                     click_route,
                     draw_route,
                     // The movement controller after the commands have given this frame's moves and turns, before the root
-                    // motion of its clips places the creatures (creature/root_motion.rs). And after the dialogue's own systems,
-                    // the mode's switch (`BeginConversation` 0x006913E0 asks the owner's standing turn there):
-                    // `GameModeController::Update` (0x00641F90) switches the mode, then updates the world's creatures, then the
-                    // mode (a line's cut, whose bind `HardStop`s the creature, 0x007F2460), so the owner's turn runs in the
-                    // creature update between the two.
+                    // motion of its clips places the creatures (creature/root_motion.rs). And before a line's cut starts
+                    // (`follow_dialogue`): `GameModeController::Update` (0x00641F90) switches the mode (`BeginConversation`
+                    // 0x006913E0 asks the owner's standing turn there), updates the world's creatures, then the mode, whose update
+                    // binds the cut's actors and `HardStop`s them (0x007F2460), so the owner's turn runs in the creature update
+                    // between the two.
                     (crate::movement::command_end::apply_command_ends, set_transitions, walk)
                         .chain()
                         .after(crate::scripting::commands::carry_out)
-                        .after(crate::conversation::dialogue::DialogueSystems)
+                        .before(crate::conversation::cutscene::load)
                         .before(crate::creature::root_motion::RootMotionSet),
                     crate::movement::ground::placeable_shapes,
                     keep_current,
