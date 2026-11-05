@@ -659,6 +659,19 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         ("ability" | "talk" | "use" | "interact", Some(t)) => Some(object_of(world, t)?),
         _ => None,
     };
+    // A use as a click gives it carries the action the placeable's state offers (`interact::use_object`: a stair or door
+    // transitions only with its AREA_TRANSITION action, a bare 0 runs placeable_core's use and nothing comes of it); `action`
+    // says another.
+    let use_action = (kind == "use" && param(&params, "action").is_none())
+        .then(|| {
+            let install = world.resource::<crate::world::level::Install>().0.clone();
+            let o = target?;
+            let script = &world.resource::<ScriptWorld>().0;
+            script
+                .get(o)
+                .map(|o| crate::world::interact::placeable_action_of(&install, o, 0))
+        })
+        .flatten();
     let grid = world.get_resource::<crate::movement::walk::Grid>().map(|g| g.0.clone());
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     // The controlled creature's player move is the click's: the party's group move (0x00764020, 0x006389F0), which also
@@ -738,10 +751,10 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             ..CommandData::default()
         },
         // A use of an object as CommandUseObject gives one (the click's order, interact.rs): its walk to the use spot,
-        // then EVENT_TYPE_USE; `action` the placeable action asked (0 by default).
+        // then EVENT_TYPE_USE; `action` the placeable action asked (the one the placeable's state offers by default, as a click's).
         "use" => CommandData {
             kind: paragon_script::USE_OBJECT,
-            ints: vec![num("action").unwrap_or(0.0) as i32],
+            ints: vec![num("action").map_or(use_action.unwrap_or(0), |a| a as i32)],
             objects: vec![target.ok_or_else(|| bad("use wants a target (a tag or #id)"))?],
             ..CommandData::default()
         },

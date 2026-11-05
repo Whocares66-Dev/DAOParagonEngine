@@ -251,6 +251,25 @@ fn apply(
         }
         let (place, facing) = motion.at(t);
         let place = match (motion.by_controller, ground.as_deref(), object, walker) {
+            // A dead creature has no capsule to step: 0x006B1ED0 builds none for one dead (health 0, DecayBehaviour not 2),
+            // and the death turns the controller off at its animation event (CCCreature::DisableControllerCollision
+            // 0x006A0DF0, +0x420 set), after which ApplyRootMotion (0x006A3150) places it by a plain `CCObject::SetPosition` at
+            // the ground z, no collision (DAOLib dev/ANIMATION.md, "+0x420, the controller turned off"; COMBAT.md,
+            // "CREATURE_SPAWN_DEAD and PHYSICS_DISABLED"). So the corpse is not pushed up a table or out of a wall: Niall's
+            // body (cir230ar_tower_level_4, placed dead at (-1.6, -3.4)) lay at z 0.8 to 1.3 and a metre off on the table,
+            // where the game keeps it at its placement. INFERRED (#169): that a corpse killed in a fight is a plain placement
+            // from the start of its die clip (the animation event's time is not read), and that one placed dead takes
+            // UpdateController's no-capsule branch (0x006B6880) as a plain placement too.
+            (true, g, Some(object), walker) if script.0.creature_dead(object.0) => {
+                if let Some(mut walker) = walker {
+                    walker.facing = facing;
+                }
+                let here = transform.translation;
+                let z = g.map_or(here.z, |g| g.walk_height(here.to_array(), [here.x, here.y]));
+                let placed = plain_placement(place, z);
+                positions.insert(object.0, placed.to_array());
+                placed
+            }
             (true, Some(ground), Some(object), Some(mut walker)) => {
                 let stepped = crate::movement::walk::controller_move(
                     ground,
@@ -279,9 +298,23 @@ fn apply(
     }
 }
 
+/// `CCObject::SetPosition` without the controller (0x006A3150's `+0x420` set branch): the root motion's x and y at the ground's z,
+/// whatever z the clip's translation gives (the new z is the ground under the place before the step).
+fn plain_placement(place: Vec3, ground_z: f32) -> Vec3 {
+    place.truncate().extend(ground_z)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A corpse is placed plainly (ApplyRootMotion 0x006A3150, +0x420 set): the clip's x and y, the ground's z, never a z
+    /// the clip or a table under it gives.
+    #[test]
+    fn a_dead_creatures_root_motion_is_a_plain_placement_at_the_ground() {
+        let at = plain_placement(Vec3::new(-1.5, -3.3, 0.83), 0.0);
+        assert_eq!(at, Vec3::new(-1.5, -3.3, 0.0));
+    }
 
     /// The walk's stop to the pause, from the install: 0.813 m over 1.033 s, no turn; played from (10, 0) facing -x
     /// (a quarter turn), halfway it is partway along -x, at the end ~0.81 m out.
