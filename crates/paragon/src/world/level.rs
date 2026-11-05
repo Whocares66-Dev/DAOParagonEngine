@@ -6761,8 +6761,14 @@ pub fn spawn_area(
                 let _phase = daolib_sys::profile::phase("give_template_items");
                 // With the scripts: an equipped item's property effects (a weapon's -1 Dexterity, its armour
                 // penetration) are scripted effects, whose APPLY_EFFECT runs rules_core's handler (the modifier
-                // is that script's ApplyEffectModifyProperty), as on any equip (that the area load's equip runs it
-                // too is INFERRED from vanilla's numbers, #169: the load's equip path is unread). Without a script
+                // is that script's ApplyEffectModifyProperty), as on any equip. The area load's equip is any equip:
+                // the creature's read of its template (`CCCreature::ReadFields` 0x006C06F0, which ends in
+                // `LoadEquipItemList` 0x006BCC30 with bReplaceInventory) makes each `Equip_ItemList` item and calls
+                // `CCCreature::Equip` (0x006BC7F0), whose add to the equipment runs the on-equip
+                // (`CCCreature::OnItemEquipped` 0x006C16E0) for the active set: the item's stats (0x0071B3C0) and its
+                // properties' effects (`CCItem::ApplyProperties` 0x00759A40) while the creature's +0xC58 is 0 (it is 1
+                // only inside a saved game's `CCCreature::Load` 0x006ABE40, so that a restored creature's stats are
+                // not doubled), then EQUIP, delivered at once to the creature's script. Without a script
                 // runner the effect was listed and its modifier never made; the later material scaling
                 // (`scale_equipped_items`: stats off, stats on) then took off what was never put on, and the native
                 // came out at the template's base. Vanilla's native alpha: Dexterity 18 on base 19, armour

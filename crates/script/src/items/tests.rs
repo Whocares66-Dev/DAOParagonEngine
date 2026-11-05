@@ -824,6 +824,45 @@ fn loaded_from_a_template() {
     assert!(held.iter().all(|i| w.get(*i).is_none()));
 }
 
+/// A native's template item it cannot use is not worn but carried (`LoadEquipItemList` 0x006BCC30: `CanEquipItemInSlot`
+/// 0x006AF630 includes `CanUseItem` 0x006AE8B0, a damaged item failing it; a refusal of reason 2 goes to the backpack).
+#[test]
+fn a_natives_template_item_it_cannot_use_is_not_worn() {
+    let mut data = Tables::new();
+    let cracked = ItemTemplate {
+        damaged: true,
+        ..data.items["sword"].clone()
+    };
+    data.items.insert("cracked".into(), cracked);
+    let entry = |resref: &str, slot| TemplateItem {
+        resref: resref.into(),
+        stack: 1,
+        slot,
+        set: -1,
+        droppable: false,
+        stealable: false,
+    };
+    data.creatures.insert(
+        "brute".into(),
+        TemplateItems {
+            equipped: vec![entry("cracked", 0), entry("boots", 6)],
+            backpack: vec![],
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    give_template_items(&mut f, c, "brute.utc");
+    let o = w.get(c).unwrap();
+    assert_eq!(
+        o.equipped.keys().copied().collect::<Vec<_>>(),
+        [6],
+        "only the boots are worn"
+    );
+    assert!(o.inventory.iter().any(|i| w.get(*i).unwrap().resref == "cracked"));
+}
+
 /// A creature made from its template (CreateObject, the remote's spawn) has its appearance, and the
 /// same items a placed one is given: equipped in their slots, the backpack's carried, with the
 /// entry's stack and flags.

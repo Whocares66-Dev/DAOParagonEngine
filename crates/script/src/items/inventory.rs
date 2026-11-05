@@ -274,18 +274,24 @@ impl Functions<'_> {
                 self.remove_and_destroy(item);
             }
         }
+        let check_use = !crate::party::in_pool(self.world, creature);
         for entry in &items.equipped {
             // `LoadEquipItemList` (0x006BCD40): `CanEquipItemInSlot` (0x006AF630) says whether the slot takes the item and the
-            // item is equipped in it (without the creature's use test: Paragon's creature is in the pool, with its stats set,
-            // before its items where the exe's is not, and would refuse the origins' own armour; inferred); for the refusal reasons 0 and 2, the only others it gives, the item goes into the
-            // backpack (`Backpack::AddItem`), merged onto a stack that takes it.
+            // item is equipped in it, then `CCCreature::Equip` (0x006BC7F0), whose add runs the on-equip (stats, the item's
+            // property effects, EQUIP: `equip`). The exe's test includes the creature's use test (`CanUseItem` 0x006AE8B0:
+            // a damaged item, the requirements, the restriction scripts), which a native's items meet as the exe has it:
+            // the requirements bind only a creature of the party's pool (`meets_requirement`, 0x006ACEB0), so the stats
+            // `ReadFields` reads first (0x006C07A3) change no native's answer. A pool member's test is left out, INFERRED
+            // (#169): its stats are set before its items here and would refuse the origins' own armour. For the refusal
+            // reasons 0 and 2, the only others it gives, the item goes into the backpack (`Backpack::AddItem`), merged
+            // onto a stack that takes it; nothing is dropped.
             if let Some(item) = self.make_item(&entry.resref) {
                 if let Some(i) = self.item_mut(item) {
                     i.stack = entry.stack.max(1);
                     i.droppable = entry.droppable;
                     i.stealable = entry.stealable;
                 }
-                if self.can_equip_in_slot(creature, item, entry.slot, false) != EQUIP_OK
+                if self.can_equip_in_slot(creature, item, entry.slot, check_use) != EQUIP_OK
                     || !self.with_flags(NO_WRAPPER_CHECK, |f| f.equip(creature, item, entry.slot, entry.set))
                 {
                     if self.merge_onto_stacks(creature, item) {
