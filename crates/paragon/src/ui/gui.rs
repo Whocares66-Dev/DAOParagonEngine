@@ -1987,15 +1987,16 @@ impl Host for Hook {
             | "ListTacticAbilities"
             | "ListTacticModalAbilities"
             | "ListTacticItems" => {
-                self.tactics.make(&self.install);
+                crate::ui::tactics::make(&mut self.tactics, &self.install);
                 let n: Vec<i64> = args
                     .split_whitespace()
                     .filter_map(|a| a.parse::<f64>().ok().map(|v| v as i64))
                     .collect();
                 let at = |i: usize| n.get(i).copied().unwrap_or(0);
                 let tree = self.tree.lock().unwrap();
+                let ability = |a| crate::ui::tactics::ability_columns(&self.tactics, &self.install, a);
                 let lists = crate::ui::tactics::Lists {
-                    install: &self.install,
+                    ability: &ability,
                     tables: &self.tactics,
                     members: &tree.members,
                     pool: &tree.pool,
@@ -2094,7 +2095,7 @@ impl Host for Hook {
             "SendMessage" => {
                 info!("gui {}: SendMessage {args}", self.movie);
                 // The tactics screen's own messages, taken as they are sent: the movie reads the rows straight after.
-                self.tactics.make(&self.install);
+                crate::ui::tactics::make(&mut self.tactics, &self.install);
                 if crate::ui::tactics::hook_message(
                     &mut self.tree.lock().unwrap(),
                     &self.tactics,

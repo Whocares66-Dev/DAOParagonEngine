@@ -1,0 +1,538 @@
+//! The tactics screen's lists and rows: the paths the movie reads and writes below `GUI.SelectedChar.Tactics`, the lists it is offered
+//! (`ListTactic*`, 0x00714770 to 0x00714FD0 over 0x007AEB50 to 0x007B0A80) and the preset operations on the rows. Moved from the app's
+//! ui/tactics.rs (#392), whose head says what was taken from where; the app reads the tables from the install and keeps the item
+//! names the world's refresh gives.
+
+use crate::views::Member;
+use crate::{OBJECT_INVALID, Tactic, TacticsData};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+/// The data tree's root of the screen's creature's tactics.
+pub const TOKEN: &str = "GUI.SelectedChar.Tactics";
+
+/// ABI_base (table 1): UseType, TargetType, AOE_Type, ShowInTactics, AbilityType, of an ability.
+pub type AbilityColumns = (i32, i32, i32, i32, i32);
+
+/// One row of a tactics table, the columns the builders read (absent read 0).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Row {
+    pub id: i32,
+    pub follower_ai: i32,
+    /// 140 Type, 139 and 141 ValidForTarget.
+    pub mask: i32,
+    pub per_follower: bool,
+    /// 137 ConditionBase, ShowOnSelf.
+    pub base: i32,
+    pub show_on_self: bool,
+    /// 141 UseType and UseItem; 139 FilterAOE.
+    pub use_type: i32,
+    pub use_item: bool,
+    pub filter_aoe: i32,
+}
+
+/// The four tactics tables (137 conditions, 139 base conditions, 140 target types, 141 command types) in row order, and
+/// the abilities' columns as asked; made once, on the movie's first ask.
+#[derive(Default)]
+pub struct Tables {
+    pub made: bool,
+    pub conditions: Vec<Row>,
+    pub bases: Vec<Row>,
+    pub targets: Vec<Row>,
+    pub commands: Vec<Row>,
+    /// ABI_base (table 1): UseType, TargetType, AOE_Type, ShowInTactics, AbilityType, by ability.
+    pub abilities: RefCell<HashMap<i32, AbilityColumns>>,
+}
+
+impl Tables {
+    /// Read the tables once, with `n` giving a cell as a number (0 where none) and `rows` a table's row ids.
+    pub fn make_with(&mut self, n: &dyn Fn(i32, i32, &str) -> i32, rows: &dyn Fn(i32) -> Vec<i32>) {
+        if self.made {
+            return;
+        }
+        self.made = true;
+        self.conditions = rows(137)
+            .into_iter()
+            .map(|id| Row {
+                id,
+                follower_ai: n(137, id, "FollowerAI"),
+                base: n(137, id, "ConditionBase"),
+                per_follower: n(137, id, "GeneratePerFollower") != 0,
+                show_on_self: n(137, id, "ShowOnSelf") == 1,
+                ..Row::default()
+            })
+            .collect();
+        self.bases = rows(139)
+            .into_iter()
+            .map(|id| Row {
+                id,
+                follower_ai: n(139, id, "FollowerAI"),
+                mask: n(139, id, "ValidForTarget"),
+                filter_aoe: n(139, id, "FilterAOE"),
+                ..Row::default()
+            })
+            .collect();
+        self.targets = rows(140)
+            .into_iter()
+            .map(|id| Row {
+                id,
+                follower_ai: n(140, id, "FollowerAI"),
+                mask: n(140, id, "Type"),
+                per_follower: n(140, id, "GeneratePerFollower") != 0,
+                ..Row::default()
+            })
+            .collect();
+        self.commands = rows(141)
+            .into_iter()
+            .map(|id| Row {
+                id,
+                follower_ai: n(141, id, "FollowerAI"),
+                mask: n(141, id, "ValidForTarget"),
+                use_type: n(141, id, "UseType"),
+                use_item: n(141, id, "UseItem") != 0,
+                ..Row::default()
+            })
+            .collect();
+    }
+
+    pub fn target_type(&self, target: i32) -> i32 {
+        self.targets.iter().find(|r| r.id == target).map_or(0, |r| r.mask)
+    }
+
+    /// An ability's abi_base columns, read once with `read` (a column by its name as a number, 0 where none).
+    pub fn ability(&self, a: i32, read: &dyn Fn(&str) -> i32) -> AbilityColumns {
+        *self.abilities.borrow_mut().entry(a).or_insert_with(|| {
+            (
+                read("UseType"),
+                read("TargetType"),
+                read("AOE_Type"),
+                read("ShowInTactics"),
+                read("AbilityType"),
+            )
+        })
+    }
+}
+
+/// The lists the screen is offered, for a creature of the party (the engine's builders, the module's head says which).
+pub struct Lists<'a> {
+    /// An ability's abi_base columns ([`Tables::ability`] over the install).
+    pub ability: &'a dyn Fn(i32) -> AbilityColumns,
+    pub tables: &'a Tables,
+    pub members: &'a [Member],
+    /// The party's pool, with names.
+    pub pool: &'a [(u32, String)],
+    pub hero: u32,
+}
+
+impl Lists<'_> {
+    /// The creatures the per-follower rows are made for: the party's list at +0x244 (counted by 0x0062F9B0), the pool,
+    /// every follower hired (seen in play: the game offers them all, in camp too, where the party is the hero alone).
+    fn party(&self) -> impl Iterator<Item = u32> + '_ {
+        self.pool.iter().map(|(id, _)| *id)
+    }
+
+    fn abilities_of(&self, creature: u32) -> Vec<i32> {
+        // The creature's three ability vectors (0x007199D0 for 1, 2 and 3) in turn, each in the order its abilities were
+        // given (0x007AED50; the script crate's abilities.rs).
+        self.members
+            .iter()
+            .find(|m| m.id == creature)
+            .map_or_else(Vec::new, |m| {
+                m.abilities.talents_spells_skills(|a| Some((self.ability)(a).4))
+            })
+    }
+
+    /// 0x007B0A80: each target type the follower AI may use (140 FollowerAI) that has an action (0x007AFE80 with no base
+    /// condition); a per-follower one once for each member of the party but the hero and the creature, with its id, the
+    /// others with -1. The hero is not offered the Hero target (5).
+    pub fn targets(&self, creature: u32) -> (Vec<i32>, Vec<i32>) {
+        let (mut types, mut ids) = (Vec::new(), Vec::new());
+        for r in &self.tables.targets {
+            if r.follower_ai == 0 {
+                continue;
+            }
+            if !r.per_follower {
+                if (creature != self.hero || r.id != 5) && !self.actions(creature, r.id, 0).is_empty() {
+                    types.push(r.id);
+                    ids.push(-1);
+                }
+            } else {
+                for m in self.party() {
+                    if m != self.hero && m != creature && !self.actions(creature, r.id, 0).is_empty() {
+                        types.push(r.id);
+                        ids.push(m as i32);
+                    }
+                }
+            }
+        }
+        (types, ids)
+    }
+
+    /// 0x007AF570: each base condition (139) the follower AI may use, valid for the target's type (ValidForTarget & 140
+    /// Type) and with at least one condition (0x007AEB50).
+    pub fn base_conditions(&self, target: i32) -> Vec<i32> {
+        let mask = self.tables.target_type(target);
+        if mask == 0 {
+            return Vec::new();
+        }
+        self.tables
+            .bases
+            .iter()
+            .filter(|r| r.follower_ai != 0 && r.mask & mask != 0 && !self.conditions(r.id, target).0.is_empty())
+            .map(|r| r.id)
+            .collect()
+    }
+
+    /// 0x007AEB50: each condition (137) of the base the follower AI may use, on Self only those ShowOnSelf is 1 of; a
+    /// per-follower one once for each member of the party but the hero, with its id, the others with -1.
+    pub fn conditions(&self, base: i32, target: i32) -> (Vec<i32>, Vec<i32>) {
+        let (mut list, mut ids) = (Vec::new(), Vec::new());
+        for r in &self.tables.conditions {
+            if r.follower_ai == 0 || r.base != base || (target == 1 && !r.show_on_self) {
+                continue;
+            }
+            if !r.per_follower {
+                list.push(r.id);
+                ids.push(-1);
+            } else {
+                for m in self.party().filter(|m| *m != self.hero) {
+                    list.push(r.id);
+                    ids.push(m as i32);
+                }
+            }
+        }
+        (list, ids)
+    }
+
+    /// 0x007AFE80: each command type (141) the follower AI may use, valid for the target's type; one that uses something
+    /// only if there is something: UseType 4 an ability (0x007AED50) or with UseItem an item (0x007AF6C0), 2 a mode
+    /// (0x007AEF50); any other UseType but 0 never.
+    pub fn actions(&self, creature: u32, target: i32, base: i32) -> Vec<i32> {
+        let mask = self.tables.target_type(target);
+        if mask == 0 {
+            return Vec::new();
+        }
+        self.tables
+            .commands
+            .iter()
+            .filter(|r| r.follower_ai != 0 && r.mask & mask != 0)
+            .filter(|r| match r.use_type {
+                0 => true,
+                4 if r.use_item => !self.items(target).is_empty(),
+                4 => !self.abilities(creature, target, base).is_empty(),
+                2 => !self.modal_abilities(creature).is_empty(),
+                _ => false,
+            })
+            .map(|r| r.id)
+            .collect()
+    }
+
+    /// 0x007AED50: the creature's abilities whose UseType is 4 and ShowInTactics is set; with a base condition whose
+    /// FilterAOE is set, only those with an AOE_Type. (The exe's target test, 0x007AEEBD, tests the target type's mask,
+    /// 1, 2 or 4, against 7, which every target passes, so an ability's TargetType is not compared: read so in the
+    /// disassembly, and seen in play, 2026-10-23: the game offers Alistair Shield Bash, an enemy's ability, for a Self
+    /// row's Health condition, the same six abilities as here.)
+    pub fn abilities(&self, creature: u32, _target: i32, base: i32) -> Vec<i32> {
+        let filter = base != 0
+            && self
+                .tables
+                .bases
+                .iter()
+                .find(|r| r.id == base)
+                .is_some_and(|r| r.filter_aoe != 0);
+        self.abilities_of(creature)
+            .into_iter()
+            .filter(|&a| {
+                let (use_type, _, aoe, show, _) = (self.ability)(a);
+                use_type == 4 && show != 0 && (!filter || aoe != 0)
+            })
+            .collect()
+    }
+
+    /// 0x007AEF50: the creature's abilities whose UseType is 2 (a mode) and ShowInTactics is set.
+    pub fn modal_abilities(&self, creature: u32) -> Vec<i32> {
+        self.abilities_of(creature)
+            .into_iter()
+            .filter(|&a| {
+                let (use_type, _, _, show, _) = (self.ability)(a);
+                use_type == 2 && show != 0
+            })
+            .collect()
+    }
+
+    /// 0x007AF6C0: the party's items whose ability fits the target's mask and shows in tactics. Not done: none.
+    pub fn items(&self, _target: i32) -> Vec<i32> {
+        Vec::new()
+    }
+
+    /// `ForScript_SetTacticEntry` (0x007B0040), as ValidateAction asks it: the command is among the actions; else Use
+    /// Ability (4) with its ability among the abilities, or Use Item (7) with an item among the items.
+    pub fn valid(&self, creature: u32, t: &Tactic, item: i32) -> bool {
+        let base = self
+            .tables
+            .conditions
+            .iter()
+            .find(|r| r.id == t.condition)
+            .map_or(0, |r| r.base);
+        if self.actions(creature, t.target_type, base).contains(&t.command) {
+            return true;
+        }
+        match t.command {
+            4 => self.abilities(creature, t.target_type, base).contains(&t.param),
+            7 if item != -1 => self.items(t.target_type).contains(&item),
+            _ => false,
+        }
+    }
+}
+
+/// The value of a list token as the movie observes it (`GUI.SelectedChar.Tactics.TacticsList`): its rows in one string,
+/// so a change of any row or of the creature tells the observer (inferred: the engine's list attribute's value was not
+/// read; the movie's observer only rebuilds the list).
+pub fn digest(id: u32, t: &TacticsData) -> String {
+    let mut s = format!("{id}:{}", t.entries.len());
+    for e in &t.entries {
+        s += &format!(
+            ";{}{},{},{},{},{:?},{:?},{},{}",
+            u8::from(e.enabled),
+            e.target_type,
+            e.condition,
+            e.command,
+            e.param,
+            e.target_object,
+            e.condition_object,
+            e.command_item,
+            e.item_tag
+        );
+    }
+    s
+}
+
+/// An object id as a row's TargetID or ConditionID gives it: -1 for none.
+pub fn object(o: Option<u32>) -> String {
+    o.map_or_else(|| "-1".into(), |o| o.to_string())
+}
+
+/// A path below `GUI.SelectedChar.Tactics`, for the creature `id`; `shown` gives a row's `ItemName` (true) or `ItemIcon`.
+pub fn get(id: u32, t: &TacticsData, rest: &[&str], shown: &dyn Fn(&Tactic, bool) -> String) -> Option<String> {
+    Some(match rest {
+        [] => digest(id, t),
+        ["Enabled"] => u8::from(t.enabled).to_string(),
+        ["Dirty"] => u8::from(t.dirty).to_string(),
+        ["PresetType"] => t.preset_type.to_string(),
+        ["PresetIndex"] => t.preset_index.to_string(),
+        ["NumCustomSlots"] => t.custom.len().to_string(),
+        ["PresetIdList"] => t.presets.len().to_string(),
+        ["PresetIdList", n] => t.presets.get(n.parse::<usize>().ok()?)?.to_string(),
+        ["TacticsList"] => digest(id, t),
+        ["TacticsList", n, field] => {
+            let e = t.entries.get(n.parse::<usize>().ok()?)?;
+            match *field {
+                "Enabled" => u8::from(e.enabled).to_string(),
+                "Target" => e.target_type.to_string(),
+                "TargetID" => object(e.target_object),
+                "Condition" => e.condition.to_string(),
+                "ConditionID" => object(e.condition_object),
+                "Command" => e.command.to_string(),
+                "CommandParam" => e.param.to_string(),
+                // The item's object id, -1 for none (the attribute's 0xFFFFFFFF; its text as the movie reads it is [I]).
+                "CommandItem" => object((e.command_item != OBJECT_INVALID).then_some(e.command_item)),
+                "ItemName" | "ItemIcon" => shown(e, *field == "ItemName"),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// How many members a list of the screen has (`GetNumMembers`), none for another path.
+pub fn count(t: Option<&TacticsData>, path: &str) -> Option<usize> {
+    let rest = path.strip_prefix(TOKEN)?.strip_prefix('.')?;
+    match rest {
+        "TacticsList" => Some(t.map_or(0, |t| t.entries.len())),
+        "PresetIdList" => Some(t.map_or(0, |t| t.presets.len())),
+        _ => None,
+    }
+}
+
+/// The movie's `SetValue` of a path below `GUI.SelectedChar.Tactics`: written into the rows at once, as the engine's
+/// SmartData attributes are (no engine code between, PARTY.md). True where the path was one of them.
+pub fn set(t: &mut TacticsData, rest: &[&str], value: &str) -> bool {
+    let int = || value.trim().parse::<f64>().map_or(0, |v| v as i32);
+    let id = || {
+        value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| *v >= 0.0 && *v != f64::from(i32::MAX))
+            .map(|v| v as u32)
+    };
+    match rest {
+        ["Enabled"] => t.enabled = int() != 0,
+        ["TacticsList", n, field] => {
+            let Some(e) = n.parse::<usize>().ok().and_then(|n| t.entries.get_mut(n)) else {
+                return true;
+            };
+            match *field {
+                "Enabled" => e.enabled = int() != 0,
+                "Target" => e.target_type = int(),
+                "TargetID" => e.target_object = id(),
+                "Condition" => e.condition = int(),
+                "ConditionID" => e.condition_object = id(),
+                "Command" => e.command = int(),
+                "CommandParam" => e.param = int(),
+                // An item's object id, or "" for none (Tactics.as PickAction): +0xC8; the refresh follows (RefreshList).
+                "CommandItem" => e.command_item = id().unwrap_or(OBJECT_INVALID),
+                _ => return false,
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// The preset copy (0x007AE160): Command, CommandParam, Condition, ConditionID, Enabled, Target and TargetID, as raw
+/// words with no notification; a row's item (`command_item`, its tag and resref) is left as it was.
+pub fn copy_preset_fields(from: &Tactic, to: &mut Tactic) {
+    to.command = from.command;
+    to.param = from.param;
+    to.condition = from.condition;
+    to.condition_object = from.condition_object;
+    to.enabled = from.enabled;
+    to.target_type = from.target_type;
+    to.target_object = from.target_object;
+}
+
+/// `DirtyPreset` (0x007AD100).
+pub fn mark_dirty(t: &mut TacticsData) {
+    t.dirty = true;
+}
+
+/// `ValidateAction`'s refusal (0x007B0170): the row's Command 0, CommandParam 0 and CommandItem -1 (the item's strings are not
+/// written: the next refresh clears them).
+pub fn refuse_row(e: &mut Tactic) {
+    e.command = 0;
+    e.param = 0;
+    e.command_item = OBJECT_INVALID;
+}
+
+/// `SavePreset <slot>` (0x007AE780): the rows copied into the custom slot, which becomes the preset.
+pub fn save_preset(t: &mut TacticsData, slot: usize) {
+    if slot < t.custom.len() {
+        let rows = &mut t.custom[slot];
+        rows.resize(t.entries.len(), Tactic::default());
+        for (to, from) in rows.iter_mut().zip(&t.entries) {
+            copy_preset_fields(from, to);
+        }
+        t.preset_index = slot as u8;
+        t.preset_type = 1;
+        t.dirty = false;
+    }
+}
+
+/// `LoadPreset <index> <kind>` (0x007AE4B0), kinds 0 and 1: Dirty 0; Off: disabled, no preset, every row reset (0x007ABEC0: enabled,
+/// the rest 0, no item, TargetID and ConditionID kept); custom: enabled, the rows the slot's.
+pub fn load_preset(t: &mut TacticsData, index: i32, kind: i32) {
+    t.dirty = false;
+    if kind == 0 {
+        t.enabled = false;
+        t.preset_index = 0;
+        t.preset_type = 0;
+        t.entries.iter_mut().for_each(Tactic::reset);
+    } else if let Some(rows) = usize::try_from(index).ok().and_then(|i| t.custom.get(i)).cloned() {
+        t.enabled = true;
+        // The slot's rows over the list's, which keeps its length (SetNumTactics resizes both); a row past the
+        // slot's end takes a default row's fields (inferred: the reading doesn't say).
+        for (i, e) in t.entries.iter_mut().enumerate() {
+            copy_preset_fields(rows.get(i).unwrap_or(&Tactic::default()), e);
+        }
+        t.preset_index = index as u8;
+        t.preset_type = 1;
+    }
+}
+
+/// A creature's name by its id (`GetObjectNameByID`, the per-follower targets' and conditions' names): one of the pool's,
+/// else blank (inferred: any object's name in the engine).
+pub fn name_of(pool: &[(u32, String)], id: i64) -> String {
+    pool.iter()
+        .find(|(m, _)| i64::from(*m) == id)
+        .map_or_else(String::new, |(_, name)| name.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data() -> TacticsData {
+        TacticsData {
+            enabled: true,
+            preset_type: 1,
+            entries: vec![
+                Tactic {
+                    enabled: true,
+                    target_type: 3,
+                    condition: 5,
+                    command: 2,
+                    ..Tactic::default()
+                },
+                Tactic::default(),
+            ],
+            presets: vec![2001, 2004],
+            custom: vec![Vec::new(); 3],
+            ..TacticsData::default()
+        }
+    }
+
+    fn read(id: u32, t: &TacticsData, rest: &[&str]) -> Option<String> {
+        get(id, t, rest, &|_, _| String::new())
+    }
+
+    #[test]
+    fn the_movie_reads_and_writes_the_rows() {
+        let mut t = data();
+        assert_eq!(read(7, &t, &["TacticsList", "0", "Target"]).as_deref(), Some("3"));
+        assert_eq!(read(7, &t, &["TacticsList", "0", "TargetID"]).as_deref(), Some("-1"));
+        // A new row is on: PartyTacticEntry's ctor (0x007AD310) writes Enabled 1 last.
+        assert_eq!(read(7, &t, &["TacticsList", "1", "Enabled"]).as_deref(), Some("1"));
+        assert_eq!(read(7, &t, &["PresetIdList", "1"]).as_deref(), Some("2004"));
+        assert_eq!(read(7, &t, &["NumCustomSlots"]).as_deref(), Some("3"));
+        assert_eq!(read(7, &t, &["TacticsList", "2", "Target"]), None);
+        assert_eq!(count(Some(&t), "GUI.SelectedChar.Tactics.TacticsList"), Some(2));
+        assert_eq!(count(Some(&t), "GUI.SelectedChar.Tactics.PresetIdList"), Some(2));
+        assert_eq!(count(None, "GUI.SelectedChar.Tactics.TacticsList"), Some(0));
+        assert_eq!(count(Some(&t), "Party.Members"), None);
+        let before = read(7, &t, &["TacticsList"]);
+        assert!(set(&mut t, &["TacticsList", "1", "Condition"], "12"));
+        assert!(set(&mut t, &["TacticsList", "1", "TargetID"], "-1"));
+        assert!(set(&mut t, &["TacticsList", "1", "ConditionID"], "2147483647"));
+        assert!(set(&mut t, &["TacticsList", "1", "Enabled"], "1"));
+        assert!(set(&mut t, &["Enabled"], "0"));
+        assert!(!set(&mut t, &["Dirty"], "1"));
+        assert_eq!(t.entries[1].condition, 12);
+        assert!(t.entries[1].enabled && !t.enabled);
+        assert_eq!(t.entries[1].condition_object, None);
+        assert_ne!(read(7, &t, &["TacticsList"]), before);
+    }
+
+    #[test]
+    fn presets_save_and_load_and_a_dirty_mark() {
+        let mut d = data();
+        save_preset(&mut d, 2);
+        assert_eq!(d.custom[2], d.entries);
+        assert_eq!((d.preset_type, d.preset_index, d.dirty), (1, 2, false));
+        mark_dirty(&mut d);
+        assert!(d.dirty);
+        load_preset(&mut d, 0, 0);
+        assert!(!d.enabled && !d.dirty && d.preset_type == 0);
+        assert!(d.entries.iter().all(|e| e.enabled && e.command == 0));
+        load_preset(&mut d, 2, 1);
+        assert!(d.enabled);
+        assert_eq!(d.entries[0].command, 2);
+        // A slot past the custom ones changes nothing.
+        let before = d.clone();
+        save_preset(&mut d, 9);
+        assert_eq!(d, before);
+        let mut row = d.entries[0].clone();
+        refuse_row(&mut row);
+        assert_eq!((row.command, row.param, row.command_item), (0, 0, OBJECT_INVALID));
+    }
+}

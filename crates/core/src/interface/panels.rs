@@ -12,4 +12,5 @@ pub mod options;
 pub mod party;
 pub mod popup;
 pub mod saves;
+pub mod tactics;
 pub mod tutorials;
