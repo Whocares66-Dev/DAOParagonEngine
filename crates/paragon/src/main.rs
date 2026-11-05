@@ -24,6 +24,8 @@ mod remote;
 #[cfg(feature = "remote")]
 mod remote_input;
 mod scripting;
+#[cfg(test)]
+mod test_support;
 
 use bevy::camera::Exposure;
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
