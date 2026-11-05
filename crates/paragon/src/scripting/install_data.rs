@@ -507,16 +507,9 @@ mod death_loot_tests {
     #[test]
     fn the_installs_difficulty_and_animation_lengths() {
         use paragon_script::Data as _;
-        let path = std::env::var("PARAGON_GAME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
-            });
-        if !path.join("bin_ship").exists() {
+        let Some(index) = crate::test_support::install() else {
             return;
-        }
-        let cache = std::env::temp_dir().join("paragon-index");
-        let index = daolib_sys::Index::build(&path, None, Some(&cache)).expect("index");
+        };
         let data = InstallData::new(&index, None);
         assert_eq!(data.m2da_float(211, "DefenseBonus", 1, ""), Some(5.0));
         assert_eq!(data.m2da_float(211, "AttackBonus", 1, ""), Some(5.0));
