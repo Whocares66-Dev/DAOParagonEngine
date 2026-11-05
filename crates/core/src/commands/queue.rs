@@ -466,6 +466,12 @@ impl World {
             o.creature.attack.end_command();
         }
         crate::combat::ability::reset_cast_record(self, object);
+        // The loaded shot let go (0x00745D70): the look-at's byte cleared and what was queued destroyed by the host.
+        let destroyed = self
+            .get_mut(object)
+            .map(|o| o.creature.loaded.release())
+            .unwrap_or_default();
+        self.command_ends.push(crate::end_shared::CommandEnd { object, destroyed });
     }
 
     /// A command ended (the exe's shared end, 0x00746900, which every end handler chains to):

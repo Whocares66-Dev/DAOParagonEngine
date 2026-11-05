@@ -546,6 +546,11 @@ pub struct World {
     /// Each moving creature's movement direction in x and y (the controller's +0x80, `creature+0xAB0`, which `SnapToGround`
     /// 0x006B1790 negates for NearestFree's direction); the host keeps it with [`World::moving`].
     pub move_direction: std::collections::HashMap<u32, [f32; 2]>,
+    /// What each command's end asks of the host for a creature (`Commands::EndShared` 0x00746900: the movement stop, the
+    /// root motion's ease flags, the loaded projectiles to destroy); the host drains it.
+    pub command_ends: Vec<crate::end_shared::CommandEnd>,
+    /// Creatures whose root motion is reset (`RootMotion::Reset` 0x00A65CF0 at the safe branch of SETPOSITION, 0x00655671).
+    pub root_motion_resets: Vec<u32>,
     /// Creatures whose CREATURE_SPAWN_DEAD the engine reads next (`Functions::spawn_dead`): one placed
     /// (after its instance is read) and the creatures a conversation or staged scene lets go; the
     /// host runs them before the next dispatch, so before a placed creature's SPAWN.
@@ -677,6 +682,8 @@ impl Default for World {
             band_pass_due: false,
             moving: Default::default(),
             move_direction: Default::default(),
+            command_ends: Vec::new(),
+            root_motion_resets: Vec::new(),
             spawn_dead_pending: Vec::new(),
             registrations: 0,
             pools: Vec::new(),

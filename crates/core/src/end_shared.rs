@@ -1,0 +1,357 @@
+//! The movement and animation half of `Commands::EndShared` (0x00746900) and the rules around it, as plain data (#392; the
+//! specs endshared-movement.md and movement-batch.md of the movement batch, each fact checked twice in the exe).
+//!
+//! - **The controller's states** (`MovementController` +0xF0: 0 idle, 1 walk, 2 run, 3 stopping, 4 turning in place):
+//!   [`request_stop`] (`RequestStop` 0x00A63AC0) and the tail of the controller's update ([`update_tail`], 0x00A644E0): in
+//!   state 3 or 4 the speed is 0 at the next update, with no ramp, and `FollowPath` is not called; state 3 leaves when the
+//!   animation controller's mode is out of start, stop and turn.
+//! - **The root motion's hold** ([`RootHold`], `RootMotion` +0x3C..+0x6A of the animation object at +0x80): `Start`
+//!   (0x00A65BD0) on every successful play of a clip other than the looping one already playing, held only for a clip with
+//!   a gob track; `Reset` (0x00A65CF0) at its callers; EndShared clears the three ease flags and nothing else.
+//! - **The loaded shot** ([`LoadedShots`], the creature's projectile queue at +0x158 and the look-at's byte +0x0E): set at
+//!   the animation event "Projectile Load" (0x006B6F60), cleared at the launch (0x006AFA40) and at the command's end
+//!   (`ReleaseLookAtAndProjectiles` 0x00745D70), which lets go the first half of what is queued.
+//!
+//! The host (the app crate) keeps the components; it asks these for the decision and writes the answer back.
+
+/// `MovementController::RequestStop` (0x00A63AC0): a walk or a run (1, 2) goes to stopping (3), a standing turn (4) to idle (0),
+/// anything else stays. It touches nothing but the state (the path is left; `SelectPrimaryPath` only reselects).
+pub fn request_stop(state: i32) -> i32 {
+    match state {
+        1 | 2 => 3,
+        4 => 0,
+        s => s,
+    }
+}
+
+/// What a command's end does to a creature's movement controller (`EndShared` 0x00746A0C-0x00746A4C): the stop is asked unless
+/// the keys drive it (`+0xF4`, creature +0xB24), the move target (+0xD0, +0xF7, +0xC0..+0xC8, +0xF8) is dropped in the same
+/// branch, and `SelectPrimaryPath` (0x00A632C0) runs always.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EndMovement {
+    /// `RequestStop` and the move target cleared (`!driven`).
+    pub stop: bool,
+    /// `mc.current_path = mc.primary_path`: the next walk is searched on the primary path object.
+    pub select_primary_path: bool,
+}
+
+pub fn end_movement(driven: bool) -> EndMovement {
+    EndMovement {
+        stop: !driven,
+        select_primary_path: true,
+    }
+}
+
+/// What the controller's update (`MovementController::Update` 0x00A644E0) does about its state before the animation
+/// controller runs: in state 3 or 4 it turns toward the stored facing and writes the current speed 0 at once (0x00A64565..67),
+/// and neither `StepPosition` (driven) nor `FollowPath` runs; in states 1 and 2 it steps (the eased speed, [`crate::movement::eased_speed`]).
+pub fn steps_along_path(state: i32) -> bool {
+    !matches!(state, 3 | 4)
+}
+
+/// The current speed the update leaves: 0 in state 3 or 4, else the speed it had.
+pub fn speed_after_update(state: i32, speed: f32) -> f32 {
+    if steps_along_path(state) { speed } else { 0.0 }
+}
+
+/// The animation controller's modes (`MovementAnimController` +0x54): bits 0x1C are start (4), stop (8) and turn (0x10).
+pub const MODE_START_STOP_TURN: u32 = 0x1C;
+
+/// The state after the update's tail (0x00A644E0): state 3 goes to 0 when there is no animation controller, or its motion-busy
+/// gate (+0x74) is clear (addr-lib-agent's second read), or its mode is out of start, stop and turn (`SetState(0)`, the
+/// desired facing set); else it stays in 3. State 4 is left by [`turn_done`].
+pub fn update_tail(state: i32, anim_controller: bool, mode: u32) -> i32 {
+    if state == 3 && (!anim_controller || mode & MODE_START_STOP_TURN == 0) {
+        0
+    } else {
+        state
+    }
+}
+
+/// State 4's tail: the turn is over when the creature's facing is within the angle of the stored one (`AngleBetween` >=
+/// 0.999999 means the turn goes on) and no gob clip is held by the animation controller's base (+0xC0).
+pub fn turn_done(angle_between: f32, holds_gob_clip: bool) -> bool {
+    angle_between < 0.999_999 && !holds_gob_clip
+}
+
+/// The root motion's hold: the clip it places a creature by, the clock and the three ease flags of a placement. Time and
+/// end time are milliseconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RootHold {
+    /// +0x40: the clip held; false when none or when the clip has no gob track.
+    pub clip: bool,
+    /// +0x3C.
+    pub time_ms: i32,
+    /// +0x64.
+    pub end_ms: i32,
+    /// +0x68: ease the position toward the target (set by `SetRootMotionTargetPosition`).
+    pub ease_position: bool,
+    /// +0x69: ease the yaw (set by `SetRootMotionTargetYaw`).
+    pub ease_yaw: bool,
+    /// +0x6A: run the update with no clip held (a melee swing's lunge, `DisableControllerCollision`).
+    pub lunge: bool,
+}
+
+impl RootHold {
+    /// `RootMotion::Start` (0x00A65BD0): the clock to 0 and the clip held if it has a gob track (replacing the one held, or
+    /// clearing it); the target and the flags are not touched.
+    pub fn start(&mut self, has_gob: bool) {
+        self.time_ms = 0;
+        self.clip = has_gob;
+    }
+
+    /// `RootMotion::Reset` (0x00A65CF0): a no-op when no clip is held (so it does not clear the flags then); else the clock,
+    /// the clip, the end time and the three flags cleared.
+    pub fn reset(&mut self) {
+        if self.clip {
+            *self = Self::default();
+        }
+    }
+
+    /// EndShared's `animation +0xE8..+0xEA = 0` (0x00746AE8 region): the flags only; the held clip, the target and the end
+    /// time stay, so a clip's own root motion keeps playing.
+    pub fn end_shared(&mut self) {
+        self.ease_position = false;
+        self.ease_yaw = false;
+        self.lunge = false;
+    }
+
+    /// Whether `RootMotion::Update` produces an output: a clip held, or the lunge flag.
+    pub fn runs(&self) -> bool {
+        self.clip || self.lunge
+    }
+
+    /// What `CCCreature::Play` (0x006AA7E0) does to the hold: `AnimBase::PlayAnimationById` runs `Start` only if the play
+    /// succeeded (a failed play leaves the old clip held), and `PlayCurrentAnimation` (0x00A5F9C0) returns before it when the
+    /// clip is a loop already playing and unchanged.
+    pub fn played(&mut self, succeeded: bool, same_loop_already_playing: bool, has_gob: bool) {
+        if succeeded && !same_loop_already_playing {
+            self.start(has_gob);
+        }
+    }
+}
+
+/// The loaded shot of a shooter: its queue of projectiles made at "Projectile Load" and not yet launched (the object's list at
+/// +0x158) and the look-at's byte +0x0E.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoadedShots {
+    /// Projectile ids, the oldest first.
+    pub queue: Vec<u32>,
+    /// The look-at's loaded-shot set (parts: eyes 0, head 0, body 1) is the one `LookAt::Apply` uses (0x006CA990).
+    pub look_loaded: bool,
+}
+
+impl LoadedShots {
+    /// `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60) once a projectile was made: queued, and the look-at's loaded set
+    /// on.
+    pub fn load(&mut self, projectile: u32) {
+        self.queue.push(projectile);
+        self.look_loaded = true;
+    }
+
+    /// `RaiseProjectileLaunched` (0x006AFA40): the byte cleared first, then `CCObject::RaiseProjectileLaunched` pops the
+    /// oldest and answers it (the host marks it flying and spends the ammunition).
+    pub fn launched(&mut self) -> Option<u32> {
+        self.look_loaded = false;
+        (!self.queue.is_empty()).then(|| self.queue.remove(0))
+    }
+
+    /// `Commands::ReleaseLookAtAndProjectiles` (0x00745D70): the byte cleared, and the queue's first half popped (the loop
+    /// re-reads the shrinking size against a rising count, addr-lib-agent's second read: [`release_count`]); the ids are the
+    /// projectiles `CProjectileManager::RemoveProjectile` (0x00679B90) destroys: no impact, no ammunition, no script event.
+    pub fn release(&mut self) -> Vec<u32> {
+        self.look_loaded = false;
+        let n = release_count(self.queue.len());
+        self.queue.drain(..n).collect()
+    }
+}
+
+/// How many of `size` queued ids the release pops: `if size != 0 { do { pop; i += 1 } while i < size }` with the size read
+/// anew each pass, so ceil(size / 2).
+pub fn release_count(size: usize) -> usize {
+    let (mut i, mut left) = (0, size);
+    if left != 0 {
+        loop {
+            left -= 1;
+            i += 1;
+            if i >= left {
+                break;
+            }
+        }
+    }
+    i
+}
+
+/// What EndShared asks of the host for a creature whose command ended (drained from [`crate::World::command_ends`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandEnd {
+    pub object: u32,
+    /// The projectiles made at Load and not launched, to be destroyed.
+    pub destroyed: Vec<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RequestStop 0x00A63AC0: 1 and 2 to 3, 4 to 0, 0 and 3 alone.
+    #[test]
+    fn request_stop_maps_the_states_as_the_exe_does() {
+        assert_eq!([0, 1, 2, 3, 4].map(request_stop), [0, 3, 3, 3, 0]);
+    }
+
+    /// EndShared 0x00746A0C: stop unless driven; the primary path always.
+    #[test]
+    fn a_command_end_stops_a_walker_unless_the_keys_drive_it() {
+        assert_eq!(
+            end_movement(false),
+            EndMovement {
+                stop: true,
+                select_primary_path: true
+            }
+        );
+        assert_eq!(
+            end_movement(true),
+            EndMovement {
+                stop: false,
+                select_primary_path: true
+            }
+        );
+    }
+
+    /// 0x00A644E0: in state 3 and 4 no step, the speed 0 at once (no 8 m/s ramp); 1 and 2 keep it.
+    #[test]
+    fn states_three_and_four_zero_the_speed_with_no_ramp_and_no_path_step() {
+        for s in [3, 4] {
+            assert!(!steps_along_path(s));
+            assert_eq!(speed_after_update(s, 4.0), 0.0);
+        }
+        for s in [0, 1, 2] {
+            assert_eq!(speed_after_update(s, 4.0), 4.0);
+        }
+        assert_eq!(steps_along_path(2), true);
+    }
+
+    /// State 3 stays while the animation controller is in start, stop or turn mode, and ends at once with no clip (mode 1
+    /// idle), with no controller, or when the mode has left them.
+    #[test]
+    fn state_three_ends_when_the_animation_mode_leaves_start_stop_turn() {
+        assert_eq!(update_tail(3, true, 8), 3);
+        assert_eq!(update_tail(3, true, 4), 3);
+        assert_eq!(update_tail(3, true, 0x10), 3);
+        assert_eq!(update_tail(3, true, 1), 0);
+        assert_eq!(update_tail(3, true, 2), 0);
+        assert_eq!(update_tail(3, false, 8), 0);
+        assert_eq!(update_tail(2, true, 1), 2);
+        assert!(turn_done(0.5, false));
+        assert!(!turn_done(0.5, true));
+        assert!(!turn_done(1.0, false));
+    }
+
+    /// RootMotion::Start/Reset (0x00A65BD0, 0x00A65CF0) and the play that calls Start (0x00A5E670, 0x00A5F9C0).
+    #[test]
+    fn root_motion_start_replaces_the_clip_and_reset_is_a_no_op_without_one() {
+        let mut h = RootHold {
+            ease_position: true,
+            ease_yaw: true,
+            lunge: true,
+            end_ms: 300,
+            ..Default::default()
+        };
+        // Reset with no clip held does not clear the flags.
+        h.reset();
+        assert!(h.ease_position && h.lunge && h.end_ms == 300);
+        // A pose with a gob track holds it; the flags and target survive Start.
+        h.played(true, false, true);
+        assert!(h.clip && h.ease_yaw && h.end_ms == 300);
+        // A pose without one clears the held clip (the replaced clip's root motion is over).
+        h.time_ms = 500;
+        h.played(true, false, false);
+        assert!(!h.clip && h.time_ms == 0);
+        // A failed play leaves the old clip held; the same loop already playing does not restart.
+        h.played(true, false, true);
+        h.time_ms = 700;
+        h.played(false, false, false);
+        assert!(h.clip && h.time_ms == 700);
+        h.played(true, true, false);
+        assert!(h.clip && h.time_ms == 700);
+        // Reset with a clip clears all.
+        h.reset();
+        assert_eq!(h, RootHold::default());
+    }
+
+    /// EndShared clears the three flags and keeps the clip: the knockdown's fall goes on.
+    #[test]
+    fn end_shared_clears_the_ease_flags_and_keeps_the_clip() {
+        let mut h = RootHold {
+            clip: true,
+            time_ms: 400,
+            end_ms: 900,
+            ease_position: true,
+            ease_yaw: true,
+            lunge: true,
+        };
+        h.end_shared();
+        assert_eq!(
+            h,
+            RootHold {
+                clip: true,
+                time_ms: 400,
+                end_ms: 900,
+                ..Default::default()
+            }
+        );
+        assert!(h.runs());
+        // No clip: only the lunge flag runs the update.
+        let mut l = RootHold {
+            lunge: true,
+            ..Default::default()
+        };
+        assert!(l.runs());
+        l.end_shared();
+        assert!(!l.runs());
+    }
+
+    /// 0x00745D70: the release pops the first half rounded up (1 of 1, 1 of 2, 2 of 3, 2 of 4, 3 of 5), 0 of 0.
+    #[test]
+    fn the_release_pops_the_first_half_of_the_queue() {
+        assert_eq!([0, 1, 2, 3, 4, 5].map(release_count), [0, 1, 1, 2, 2, 3]);
+    }
+
+    /// A shot loaded sets the look-at's loaded set; the launch pops the oldest and clears it; a command that ends before the
+    /// launch destroys what it queued.
+    #[test]
+    fn a_shot_loaded_and_not_launched_is_destroyed_at_the_commands_end() {
+        let mut s = LoadedShots::default();
+        s.load(7);
+        assert!(s.look_loaded);
+        assert_eq!(s.launched(), Some(7));
+        assert!(!s.look_loaded && s.queue.is_empty());
+        s.load(8);
+        assert_eq!(s.release(), [8]);
+        assert!(!s.look_loaded && s.queue.is_empty());
+        // Two queued: the oldest is destroyed, the other stays (the exe's quirk).
+        s.load(1);
+        s.load(2);
+        assert_eq!(s.release(), [1]);
+        assert_eq!(s.queue, [2]);
+        assert_eq!(LoadedShots::default().launched(), None);
+    }
+
+    /// A command's end (any kind) asks the host to destroy the shooter's loaded projectile and clears the look-at's byte.
+    #[test]
+    fn a_creatures_command_end_reaches_the_host_with_its_unlaunched_projectiles() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().creature.loaded.load(42);
+        world.end_shared_creature(hero, &crate::commands::CommandData::default());
+        assert_eq!(
+            world.command_ends,
+            [CommandEnd {
+                object: hero,
+                destroyed: vec![42]
+            }]
+        );
+        assert!(!world.get(hero).unwrap().creature.loaded.look_loaded);
+    }
+}

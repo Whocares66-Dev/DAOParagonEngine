@@ -18,6 +18,7 @@ mod combat;
 mod commands;
 pub mod crafting;
 mod creature_update;
+pub mod end_shared;
 mod effects;
 pub mod idle_twitch;
 pub mod in_way;
@@ -155,6 +156,7 @@ pub use world::creature::{
 pub use world::game::{Data, ObjectTemplate};
 pub use world::objects::placeables::placeable_animation_done;
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
+pub use end_shared::{CommandEnd, LoadedShots, RootHold};
 pub use world::placement::{Contact, Controller, Disc, Placed, SafeProbe, segment_clear_of_creatures};
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PlotData, PlotFlagData, SET_PLOT};

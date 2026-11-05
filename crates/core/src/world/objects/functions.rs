@@ -400,7 +400,12 @@ impl Functions<'_> {
                         })
                         .flatten();
                     match found {
-                        Some(Some(spot)) => p = spot,
+                        Some(Some(spot)) => {
+                            p = spot;
+                            // The safe branch resets the root motion (0x00655671, after RemoveSyncEffects and
+                            // SyncAlign::SetRate(0)); the unsafe branch and every other SetPosition do not.
+                            self.world.root_motion_resets.push(o);
+                        }
                         Some(None) => return Ok(()),
                         None => {}
                     }

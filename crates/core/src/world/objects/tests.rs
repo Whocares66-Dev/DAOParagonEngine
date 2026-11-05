@@ -320,6 +320,21 @@ fn set_position_puts_a_creature_on_the_ground() {
     assert_eq!(w.get(p).unwrap().position, [3.0, 3.0, 0.0]);
 }
 
+/// RootMotion::Reset (0x00A65CF0) is asked only by SETPOSITION's safe branch once GetSafeLocation found a place (0x00655671):
+/// a plain move, a safe one that found nothing, and a placeable's do not.
+#[test]
+fn only_a_safe_set_position_that_found_a_place_resets_the_root_motion() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let finds = Terrain { finds: true };
+    set_position(&mut w, &finds, c, [5.0, 5.0, 0.0], false);
+    set_position(&mut w, &Terrain { finds: false }, c, [9.0, 9.0, 0.0], true);
+    assert!(w.root_motion_resets.is_empty());
+    set_position(&mut w, &finds, c, [9.0, 9.0, 0.0], true);
+    assert_eq!(w.root_motion_resets, [c]);
+}
+
 /// Ground at 7 m, a crate 2 m square about (5, 0) that a capsule inside overlaps, and a snap's search (reachable 0,
 /// 10 m) that finds the point just outside it, (6.5, 0).
 struct Crate;
