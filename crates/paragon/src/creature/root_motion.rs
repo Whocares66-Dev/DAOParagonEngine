@@ -287,15 +287,9 @@ mod tests {
     /// (a quarter turn), halfway it is partway along -x, at the end ~0.81 m out.
     #[test]
     fn a_stop_moves_the_creature_along_its_facing() {
-        let game = std::env::var("PARAGON_GAME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
-            });
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let t = totals(&install, "mh_m.mov_wf_p_lfoot.ani").expect("a stop moves");
         assert!((t.travel - 0.813).abs() < 0.02 && t.end_yaw.abs() < 1.0, "{t:?}");
         assert!(totals(&install, "mh_m.mov_wf.ani").is_none());
