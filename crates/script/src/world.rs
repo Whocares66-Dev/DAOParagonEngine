@@ -449,6 +449,9 @@ pub struct World {
     pub survival: crate::combat::perception::Survival,
     /// survival.gda's rows, kept by the first refresh that had the tables (perception.rs).
     pub survival_tables: Option<crate::combat::perception::SurvivalTables>,
+    /// The creatures the party's tracking holds that its leader does not perceive (the set at party +0x418, which
+    /// `0x006B8540` clears and fills, and `0x00631F30` clears without Survival; perception.rs).
+    pub tracked: Vec<u32>,
     /// The effect events being run at once (effects.rs): the applied effect's validity, the
     /// effects being removed, how deep.
     pub(crate) effect_events: crate::effects::Running,
@@ -577,6 +580,7 @@ impl Default for World {
             party_state: Default::default(),
             survival: Default::default(),
             survival_tables: None,
+            tracked: Vec::new(),
             effect_events: Default::default(),
             property_rows: None,
             party_properties: HashMap::new(),

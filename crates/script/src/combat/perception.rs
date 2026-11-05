@@ -230,6 +230,10 @@ pub fn refresh_survival(world: &mut World, data: Option<&dyn crate::world::game:
             });
         }
     }
+    // Without a rank the tracked set is emptied (0x00632097 on: `std::set::clear` of party +0x418).
+    if rank < 1 {
+        world.tracked.clear();
+    }
     let row = rank.max(i32::from(darkspawn));
     let at = world
         .survival_tables
@@ -586,7 +590,7 @@ fn update(
     // (the float at 0x00ADEF18 against the 2D distance, 0x006A8E4C-0x006A8E5E), or stealthed and hostile to the
     // perceiver (`0x006A44D0`: the other's +0x7F0 and `IsObjectHostile`; a stealthed friend never ends it).
     // There is no tracking exception: a creature the party tracks beyond 60 m is dropped here, and the newcomer scan
-    // below, run after this loop in the same call, may put it back silently (0x006B1120, no event).
+    // below, run after this loop in the same call, may hold it again in the party's tracked set (not the perceiver's).
     let lost = |o: u32| match world.get(o) {
         None => true,
         Some(x) => {
@@ -661,10 +665,15 @@ fn update(
     // run out). The party's tracking takes a creature silently past range and sight: 0x006B8825-0x006B8981 (DAOLib
     // dev/COMBAT.md, "What the newcomer scan does with a tracked or in-range candidate"): a candidate neither in range
     // nor tracked is skipped; a hostile one in range that fails the room walk or the ray is skipped unless tracked,
-    // when it goes on with "in range" off; then in range -> `0x006B3240` (APPEAR), tracked only -> `0x006B1120`, a
-    // plain insert with no event. That includes a tracked creature the lost loop dropped past 60 m in this same call.
+    // when it goes on with "in range" off; then in range -> `0x006B3240` (APPEAR), tracked only -> `0x006B1120` on the party's
+    // tracked set (party +0x418: not the leader's perceived list, no event). That includes a tracked creature the lost loop
+    // dropped past 60 m in this same call (the set itself is cleared at the start of each leader pass).
     // They come in the area tree's walk order about the perceiver (0x006B8540 → `CCArea::SpatialQuerySphere` 0x00686F70,
     // no sort between: DAOLib dev/script_commands/effect_access.md).
+    // The leader's pass starts the party's tracked set afresh (0x006B8619: `std::set::clear` of party +0x418).
+    if leader {
+        world.tracked.clear();
+    }
     let mut met = Vec::new();
     if let Some(tree) = trees.get(&area) {
         tree.walk(at, query_range, &mut met);
@@ -711,9 +720,10 @@ fn update(
         }
         if seen {
             appear(world, perceiver, o);
-        } else if let Some(p) = world.get_mut(perceiver).map(|p| &mut p.creature) {
-            p.perceived.push(o);
-            p.announced.insert(o, hostile);
+        } else if !world.tracked.contains(&o) {
+            // Tracked only: 0x006B1120 on party + 0x418 (0x006B8971: ECX = the party block + 4), not on the leader's
+            // own +0xC18, which AddPerceived (0x006B3260) fills. The leader does not perceive it.
+            world.tracked.push(o);
         }
     }
     // Nothing stealthed met: the countdown is zeroed, so the first sighting is at once.
@@ -760,6 +770,11 @@ mod tests {
 
     fn perceives(w: &World, a: u32, b: u32) -> bool {
         w.get(a).unwrap().creature.perceived.contains(&b)
+    }
+
+    /// Whether the party's tracking holds `b` (the set at party +0x418), which is not perceiving it.
+    fn tracked_by_party(w: &World, b: u32) -> bool {
+        w.tracked.contains(&b)
     }
 
     #[test]
@@ -1329,7 +1344,7 @@ mod tests {
         let follower = w.add(ObjectType::Creature, "f", "f", area, [0.0; 3]);
         hero_has(&mut w, 10.0, &[100_054]);
         perceive(&mut w, BLIND);
-        assert!(perceives(&w, hero, foe));
+        assert!(tracked_by_party(&w, foe) && !perceives(&w, hero, foe));
         assert!(!perceives(&w, follower, foe));
         assert!(
             !events(&mut w)
@@ -1348,7 +1363,7 @@ mod tests {
         let follower = w.add(ObjectType::Creature, "f", "f", area, [0.0; 3]);
         hero_has(&mut w, 10.0, &[100_054]);
         perceive(&mut w, SEE);
-        assert!(perceives(&w, hero, foe));
+        assert!(tracked_by_party(&w, foe) && !perceives(&w, hero, foe));
         assert!(!perceives(&w, follower, foe));
         assert!(!events(&mut w).iter().any(|e| e.2 == foe && e.0 == hero));
         w.get_mut(foe).unwrap().position = [29.0, 0.0, 0.0];
@@ -1362,25 +1377,25 @@ mod tests {
         let (mut w, hero, foe) = tracking_world([50.0, 0.0, 0.0], 8.0);
         hero_has(&mut w, 10.0, &[100_051]);
         perceive(&mut w, BLIND);
-        assert!(!perceives(&w, hero, foe)); // beyond 42.6 m
+        assert!(!tracked_by_party(&w, foe)); // beyond 42.6 m
         w.get_mut(foe).unwrap().position = [40.0, 0.0, 0.0];
         perceive(&mut w, BLIND);
-        assert!(perceives(&w, hero, foe));
+        assert!(tracked_by_party(&w, foe));
         assert!(!events(&mut w).iter().any(|e| e.0 == hero));
         // Kept while tracked even between 30 and 42.6 m, as it is let go at 60 only when untracked.
         perceive(&mut w, BLIND);
         assert!(events(&mut w).is_empty());
 
         // Level 9 is too high for rank 1; one not Trackable is never tracked.
-        let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], 9.0);
+        let (mut w, _hero, foe) = tracking_world([40.0, 0.0, 0.0], 9.0);
         hero_has(&mut w, 10.0, &[100_051]);
         perceive(&mut w, BLIND);
-        assert!(!perceives(&w, hero, foe));
-        let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], 8.0);
+        assert!(!tracked_by_party(&w, foe));
+        let (mut w, _hero, foe) = tracking_world([40.0, 0.0, 0.0], 8.0);
         hero_has(&mut w, 10.0, &[100_051]);
         w.get_mut(foe).unwrap().state.insert("can_be_tracked", 0);
         perceive(&mut w, BLIND);
-        assert!(!perceives(&w, hero, foe));
+        assert!(!tracked_by_party(&w, foe));
         // Rank 2 reaches the leader's level, rank 3 two above, rank 4 any.
         for (ability, level, tracked) in [
             (100_052, 10.0, true),
@@ -1388,10 +1403,10 @@ mod tests {
             (100_053, 12.0, true),
             (100_054, 60.0, true),
         ] {
-            let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], level);
+            let (mut w, _hero, foe) = tracking_world([40.0, 0.0, 0.0], level);
             hero_has(&mut w, 10.0, &[ability]);
             perceive(&mut w, BLIND);
-            assert_eq!(perceives(&w, hero, foe), tracked, "{ability} {level}");
+            assert_eq!(tracked_by_party(&w, foe), tracked, "{ability} {level}");
         }
     }
 
@@ -1406,8 +1421,8 @@ mod tests {
         let s = survival(&w);
         assert!(s.darkspawn && s.rank == 0 && (s.range - 42.6).abs() < 0.01);
         perceive(&mut w, BLIND);
-        assert!(perceives(&w, hero, ogre));
-        assert!(!perceives(&w, hero, other));
+        assert!(tracked_by_party(&w, ogre));
+        assert!(!tracked_by_party(&w, other) && !perceives(&w, hero, other));
     }
 
     #[test]
@@ -1467,27 +1482,25 @@ mod tests {
         assert_eq!(survival(&w).rank, 2);
     }
 
+    /// The party's tracking is the leader's knowing where a creature is, not its perceiving it: the creature goes in the
+    /// party's tracked set (0x006B1120 on party +0x418, 0x006B8971), the leader's own list (+0xC18) stays without it,
+    /// no APPEAR is raised, and it is perceived once it is in the leader's own range. Seen in vanilla: a sleeping
+    /// neutral 40 m away, tracked by Survival, is not in the hero's `IsPerceiving`.
     #[test]
-    fn a_tracked_creature_past_60_m_is_dropped_and_put_back_silently_in_the_same_call() {
-        // 0x006A8D60 has no tracking exception (the float at 0x00ADEF18); the newcomer scan (0x006B8540) runs after
-        // the loop and inserts a tracked candidate with no event (0x006B1120). Rank 4's range is 71 m.
+    fn a_creature_the_party_tracks_is_not_perceived_by_the_leader_until_in_its_own_range() {
         let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], 8.0);
         hero_has(&mut w, 10.0, &[100_054]);
-        perceive(&mut w, BLIND);
-        assert!(perceives(&w, hero, foe));
-        events(&mut w);
-        w.get_mut(foe).unwrap().position = [65.0, 0.0, 0.0];
-        perceive(&mut w, BLIND);
-        // Dropped (DISAPPEAR to the hero), put back at once, with no APPEAR.
-        assert_eq!(
-            events(&mut w).into_iter().filter(|e| e.0 == hero).collect::<Vec<_>>(),
-            [(hero, DISAPPEAR, foe, vec![1])]
-        );
-        assert!(perceives(&w, hero, foe));
-        // Past the leader's range (71 m) it is let go and stays so.
+        perceive(&mut w, SEE);
+        assert!(tracked_by_party(&w, foe) && !perceives(&w, hero, foe));
+        assert!(events(&mut w).is_empty());
+        // The set is made afresh each pass: out of the party's range it is let go.
         w.get_mut(foe).unwrap().position = [75.0, 0.0, 0.0];
-        perceive(&mut w, BLIND);
-        assert!(!perceives(&w, hero, foe));
+        perceive(&mut w, SEE);
+        assert!(!tracked_by_party(&w, foe));
+        // In the leader's own range it is perceived, with its APPEAR.
+        w.get_mut(foe).unwrap().position = [20.0, 0.0, 0.0];
+        perceive(&mut w, SEE);
+        assert!(perceives(&w, hero, foe));
     }
 
     #[test]

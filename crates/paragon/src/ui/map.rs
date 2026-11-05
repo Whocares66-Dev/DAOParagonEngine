@@ -861,7 +861,8 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
 
 /// The creatures the maps list, as `CCParty::UpdateHostileIndicators` (0x00633E10) builds them: the active party but
 /// the controlled creature, then each member's perceived creatures that are hostile to that member, once each, then the
-/// controlled creature last (`GUIMap::OnShow` 0x0072F410 appends it as that function does). A creature no member
+/// party's tracked set (party +0x418, Survival's: every entry not yet listed, hostile or not, in the set's id order,
+/// 0x00634076), then the controlled creature last (`GUIMap::OnShow` 0x0072F410 appends it as that function does). A creature no member
 /// perceives is not listed, hostile or not: a sleeper out of sight shows no dot. The `+0xCB4` byte that also lists a
 /// perceived creature (`GetMinimapFlags` 0x006A4270 reads it as flag 4) is INFERRED unset: nothing here sets it.
 fn map_creatures(w: &paragon_script::World, members: &[u32], controlled: u32) -> Vec<u32> {
@@ -872,6 +873,14 @@ fn map_creatures(w: &paragon_script::World, members: &[u32], controlled: u32) ->
             if paragon_script::hostile_to(w, m, c) && !list.contains(&c) {
                 list.push(c);
             }
+        }
+    }
+    // The tracked set is added with no test (a neutral gets no flag of `GetMinimapFlags`, so it is listed and not drawn).
+    let mut tracked = w.tracked.clone();
+    tracked.sort_unstable();
+    for c in tracked {
+        if !list.contains(&c) {
+            list.push(c);
         }
     }
     list.push(controlled);
@@ -927,5 +936,20 @@ mod creature_list_tests {
         assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
         w.get_mut(hero).unwrap().creature.perceived.push(foe);
         assert_eq!(map_creatures(&w, &[hero], hero), [foe, hero]);
+    }
+
+    /// What the party's Survival tracks is listed though no member perceives it, after the perceived hostiles and before
+    /// the controlled creature (0x00634076), once each.
+    #[test]
+    fn a_creature_the_party_tracks_is_listed_without_being_perceived() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let hero = w.hero();
+        let far = w.add(ObjectType::Creature, "f", "f", area, [40.0, 0.0, 0.0]);
+        let near = w.add(ObjectType::Creature, "n", "n", area, [10.0, 0.0, 0.0]);
+        w.get_mut(near).unwrap().state.insert("group", 1);
+        w.get_mut(hero).unwrap().creature.perceived.push(near);
+        w.tracked = vec![far, near];
+        assert_eq!(map_creatures(&w, &[hero], hero), [near, far, hero]);
     }
 }
