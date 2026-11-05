@@ -1727,6 +1727,7 @@ mod item_tests {
             unique: false,
             damaged: false,
             made: false,
+            no_template: false,
             heraldry: 0,
             newly_acquired: false,
             value: 0,

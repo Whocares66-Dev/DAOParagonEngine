@@ -70,6 +70,11 @@ pub fn worn_items(world: &paragon_core::World, creature: u32) -> Vec<LookItem> {
         .filter_map(|(slot, id)| {
             let object = world.get(*id)?;
             let item = object.item.as_ref()?;
+            // An item whose template was not read (an add-in's, enciphered) has no base item or variation to draw: it
+            // leaves its slot to the bare body, and a helmet that is not there hides no head (ItemData::no_template).
+            if item.no_template {
+                return None;
+            }
             Some(LookItem {
                 slot: *slot,
                 template: object.resref.clone(),
@@ -545,6 +550,31 @@ mod tests {
         assert_eq!(
             (worn[1].slot, worn[1].template.as_str(), worn[1].base_item),
             (2, "", 27)
+        );
+    }
+
+    /// An add-in's item whose template was not read (issue #421: the hero's helmet, chest and boots of the promotional
+    /// add-ins) is not drawn: it was drawn as base item 0 in its slot, the helmet hiding the head and the chest a bare body.
+    #[test]
+    fn an_item_without_a_template_is_not_worn() {
+        use paragon_core::{ItemData, ItemTemplate, OBJECT_INVALID, ObjectType, World};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        for (slot, resref, no_template) in [(1, "prm000im_helmdeep", true), (2, "gen_im_sword", false)] {
+            let item = world.add(ObjectType::Item, resref, resref, OBJECT_INVALID, [0.0; 3]);
+            let mut data = ItemData::of(&ItemTemplate {
+                base_item: 27,
+                ..ItemTemplate::default()
+            });
+            data.no_template = no_template;
+            world.get_mut(item).unwrap().item = Some(data);
+            world.get_mut(creature).unwrap().equipped.insert(slot, item);
+        }
+        let worn = worn_items(&world, creature);
+        assert_eq!(
+            worn.iter().map(|i| i.template.as_str()).collect::<Vec<_>>(),
+            ["gen_im_sword"]
         );
     }
 

@@ -61,6 +61,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
     };
     // An item whose template cannot be read (an add-in's, enciphered) is kept all the same, as the save has it: the
     // object, its slot or place in the backpack, its stack and flags; only what the template adds is missing.
+    let no_template = template.is_none();
     let t = template.unwrap_or_else(|| {
         f.log.push(format!("restore: no template for item {}", saved.resref));
         resref = saved.resref.to_ascii_lowercase();
@@ -86,6 +87,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
         [0.0; 3],
     );
     let mut data = ItemData::of(&t);
+    data.no_template = no_template;
     data.stack = saved.stack.max(1);
     data.droppable = saved.droppable;
     data.damaged = saved.damaged;

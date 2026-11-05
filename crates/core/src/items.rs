@@ -192,6 +192,12 @@ pub struct ItemData {
     /// The engine's made ammunition (item +0x5D0, DAOLib dev/COMBAT.md "A shot's projectile"): raises no inventory
     /// events, is never used up by a shot, is destroyed (not packed) where it is taken off, and is never saved.
     pub made: bool,
+    /// The item's template could not be read, so its base item, variation and the rest of what the template gives are
+    /// unknown: an add-in's items without the player's plain copy of the add-in (they are enciphered). The engine has no such
+    /// item (an item is made from its template, and the save's item struct holds neither base item nor variation:
+    /// `CCItem::LoadFromStruct` 0x00758340 reads the struct over an item `CreateFromTemplate` made); this reader keeps it
+    /// in its slot or pack all the same, and a creature's looks leave it out (`creature::character::worn_items`).
+    pub no_template: bool,
     pub heraldry: i32,
     /// The item's NewlyAcquired (+0x620): set when it is added to the party's inventory unless the global flags hold 0x40
     /// (`CCParty` OnItemAdded 0x006313A0, DAOLib dev/ITEMS.md), cleared by the inventory screen
@@ -277,6 +283,7 @@ impl ItemData {
             unique: t.unique,
             damaged: t.damaged,
             made: false,
+            no_template: false,
             heraldry: t.heraldry,
             newly_acquired: false,
             trade: 0,

@@ -897,6 +897,7 @@ fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
         unique: false,
         damaged: false,
         made: false,
+        no_template: false,
         heraldry: 0,
         newly_acquired: false,
         value: 0,
