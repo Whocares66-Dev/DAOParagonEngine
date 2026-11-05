@@ -37,3 +37,13 @@ try { (Get-Process -Id $PID).PriorityClass = $priority } catch { Write-Warning "
 # once; priority doesn't keep the machine usable when the compilers share every physical core with what's in the foreground.
 if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '4' }
 if (-not $env:CMAKE_BUILD_PARALLEL_LEVEL) { $env:CMAKE_BUILD_PARALLEL_LEVEL = '4' }
+
+# Faster builds. Scripted builds (gates, helpers) run without incremental compilation, which sccache cannot cache and which
+# fills the target directory; sccache caches every dependency's compile across all the target directories (one per helper:
+# C:\project\core-target-<name> or build-<name>), so a dependency is compiled once per machine. PARAGON_NO_SCCACHE=1 turns it off.
+if (-not $env:CARGO_INCREMENTAL) { $env:CARGO_INCREMENTAL = '0' }
+if (-not $env:PARAGON_NO_SCCACHE -and -not $env:RUSTC_WRAPPER -and (Get-Command sccache -ErrorAction SilentlyContinue)) {
+    $env:RUSTC_WRAPPER = 'sccache'
+    if (-not $env:SCCACHE_DIR) { $env:SCCACHE_DIR = 'C:\project\sccache' }
+    if (-not $env:SCCACHE_CACHE_SIZE) { $env:SCCACHE_CACHE_SIZE = '60G' }
+}
