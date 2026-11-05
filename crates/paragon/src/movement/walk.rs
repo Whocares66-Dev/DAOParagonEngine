@@ -154,22 +154,7 @@ fn ray_clear(ground: Option<&crate::movement::ground::Ground>, probe: &paragon_c
                 .raycast(from, direction.to_array(), reach)
                 .is_some()
         })
-        || !creatures_clear(probe, [at[0], at[1]]))
-}
-
-/// The existing inferred 2-D disc safety policy (0x0073D780, placement.rs), evaluated by PhysX.
-/// A sphere against this flat capsule gives the same summed radii without a custom segment-distance kernel.
-fn creatures_clear(probe: &paragon_core::SafeProbe, at: [f32; 2]) -> bool {
-    let s = probe.half;
-    let segment = daolib_sys::Geometry::Capsule {
-        a: [at[0] - s, at[1] - s, 0.0],
-        b: [at[0] + s, at[1] + s, 0.0],
-        radius: s + 0.01,
-    };
-    probe
-        .discs
-        .iter()
-        .all(|(centre, radius)| !segment.overlaps_sphere([centre[0], centre[1], 0.0], *radius))
+        || !probe.creatures_clear([at[0], at[1]]))
 }
 
 /// The overlay of walkable cells.
@@ -1022,11 +1007,12 @@ fn walk(
         let controlled = moving || walker.motion != Motion::Idle;
         // What the snap's search reads (0x00A630E0, World::moving): kept without waking what watches the world.
         if let Some(object) = object {
-            let set = &mut script.bypass_change_detection().0.moving;
+            let world = &mut script.bypass_change_detection().0;
             if controlled {
-                set.insert(object.0);
+                world.moving.insert(object.0);
             } else {
-                set.remove(&object.0);
+                world.moving.remove(&object.0);
+                world.move_direction.remove(&object.0);
             }
         }
         let cycle = if run { walker.run } else { walker.walk };
@@ -1200,9 +1186,19 @@ fn walk(
                 next.extend(grid.0.height(row, column))
             }
         };
+        // The controller's move direction (+0x80, creature+0xAB0), which the snap's NearestFree search negates: the step just
+        // taken, kept when the creature did not move.
+        let stepped = (feet - at.translation).truncate();
         at.translation = feet;
         if let Some(o) = object {
             positions.insert(o.0, feet.to_array());
+            if stepped.length_squared() > 1e-10 {
+                script
+                    .bypass_change_detection()
+                    .0
+                    .move_direction
+                    .insert(o.0, stepped.to_array());
+            }
         }
     }
 }
@@ -1323,28 +1319,12 @@ mod physics_tests {
                 feet: [0.0; 3],
             }],
             discs: vec![],
+            contact: Default::default(),
         };
         assert!(!ray_clear(None, &probe, [0.0; 3]));
         assert!(ray_clear(None, &probe, [2.0, 0.0, 0.0]));
         assert!(ray_clear(None, &probe, [0.0, 0.0, 3.0]));
         let point_probe = paragon_core::SafeProbe { half: 0.0, ..probe };
         assert!(!ray_clear(None, &point_probe, [0.0; 3]));
-    }
-
-    #[test]
-    fn physx_safety_discs_keep_the_existing_flat_policy() {
-        let probe = paragon_core::SafeProbe {
-            half: 0.3,
-            others: vec![],
-            discs: vec![([0.5, 0.0], 0.3), ([2.0, 3.0], 0.1)],
-        };
-        assert!(!creatures_clear(&probe, [0.0; 2]));
-        assert!(creatures_clear(&probe, [-2.0, 0.0]));
-        for x in -15..=15 {
-            for y in -15..=15 {
-                let at = [x as f32 * 0.17, y as f32 * 0.17];
-                assert_eq!(creatures_clear(&probe, at), probe.creatures_clear(at), "at {at:?}");
-            }
-        }
     }
 }

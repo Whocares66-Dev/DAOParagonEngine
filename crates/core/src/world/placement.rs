@@ -100,6 +100,72 @@ impl Placed {
     }
 }
 
+/// One creature `IsSegmentClearOfCreatures` (0x0073D780) tests a segment against: its id, its xy and its radius (its movement
+/// parameters' +4, max(0.6 PerSpace, 0.1)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Disc {
+    pub id: u32,
+    pub centre: [f32; 2],
+    pub radius: f32,
+}
+
+/// What the contact test (`CCArea::CreatureContactTest` 0x0073D570) knows of the mover.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Contact {
+    /// `limitToStartRadii`: a creature the segment's start already lies within the radii of is no block, the mover may
+    /// move away from it.
+    pub limit_to_start_radii: bool,
+    /// `testWalkTarget` with the mover's walk target creature (mover+0x94): its xy and radius; a blocker whose centre is
+    /// within the two radii of it is no block, being what the mover walks to.
+    pub walk_target: Option<([f32; 2], f32)>,
+}
+
+/// `CreatureContactTest` (0x0073D570) for a creature the segment met: whether it is no block, with `radius` the sum of the
+/// mover's and the creature's (INFERRED: the argument's value is the radii's sum, as the circle test uses it).
+fn contact_allows(contact: &Contact, start: [f32; 2], creature: &Disc, radius: f32) -> bool {
+    if contact.limit_to_start_radii && (start[0] - creature.centre[0]).hypot(start[1] - creature.centre[1]) <= radius {
+        return true;
+    }
+    if let Some((target, target_radius)) = contact.walk_target {
+        let d = (target[0] - creature.centre[0]).powi(2) + (target[1] - creature.centre[1]).powi(2);
+        if d < (target_radius + creature.radius).powi(2) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `CCArea::IsSegmentClearOfCreatures` (0x0073D780): whether the xy segment `from` to `to`, walked by a mover of
+/// `mover_radius` + 0.01 (0xAE7FF0), meets no creature of `discs` that blocks. A segment of no length is clear. Each disc is
+/// the circle of its radius plus the mover's; the contact test ([`Contact`]) lets a met creature through. Answers the first
+/// blocker's id, as the exe's out argument has it. The list is the caller's candidates after the exe's filters (the mover,
+/// the dead, those not shown or not active: [`Functions::safe_probe`]); the exe's x-sorted +-6 m window is only a cull.
+pub fn segment_clear_of_creatures(
+    from: [f32; 2],
+    to: [f32; 2],
+    mover_radius: f32,
+    discs: &[Disc],
+    contact: &Contact,
+) -> Result<(), u32> {
+    if (from[0] - to[0]).abs() < 1e-6 && (from[1] - to[1]).abs() < 1e-6 {
+        return Ok(());
+    }
+    let mover = mover_radius + 0.01;
+    for d in discs {
+        let reach = d.radius + mover;
+        let distance = segment_distance(
+            [from[0], from[1], 0.0],
+            [to[0], to[1], 0.0],
+            [d.centre[0], d.centre[1], 0.0],
+            [d.centre[0], d.centre[1], 0.0],
+        );
+        if distance <= reach && !contact_allows(contact, from, d, reach) {
+            return Err(d.id);
+        }
+    }
+    Ok(())
+}
+
 /// What a candidate spot's ray needs (see [`Functions::safe_probe`]).
 #[derive(Clone, Debug, Default)]
 pub struct SafeProbe {
@@ -107,20 +173,24 @@ pub struct SafeProbe {
     pub half: f32,
     pub others: Vec<Placed>,
     /// creatureCheck's discs (0x0073D780): other creatures' xy and radius, empty when the check is off.
-    pub discs: Vec<([f32; 2], f32)>,
+    pub discs: Vec<Disc>,
+    /// The contact test's view of the mover; IsLocationSafe passes neither flag (INFERRED: not read at its call).
+    pub contact: Contact,
 }
 
 impl SafeProbe {
-    /// 0x0073D780 for the spot: the segment (x - s, y - s) to (x + s, y + s) in xy against each disc, the mover's radius
-    /// s + 0.01 (0xAE7FF0) and the disc's summed; true when none blocks. The exact distance arithmetic is INFERRED (the
-    /// segment's distance to the centre within the sum of the radii).
+    /// 0x0073D780 for the spot: the segment (x - s, y - s) to (x + s, y + s) in xy against each disc
+    /// ([`segment_clear_of_creatures`], the mover's radius s); true when none blocks.
     pub fn creatures_clear(&self, at: [f32; 2]) -> bool {
         let s = self.half;
-        let a = [at[0] - s, at[1] - s, 0.0];
-        let b = [at[0] + s, at[1] + s, 0.0];
-        self.discs
-            .iter()
-            .all(|(c, r)| segment_distance(a, b, [c[0], c[1], 0.0], [c[0], c[1], 0.0]) > r + s + 0.01)
+        segment_clear_of_creatures(
+            [at[0] - s, at[1] - s],
+            [at[0] + s, at[1] + s],
+            s,
+            &self.discs,
+            &self.contact,
+        )
+        .is_ok()
     }
 }
 
@@ -215,9 +285,10 @@ impl Functions<'_> {
                 })
             })
             .collect();
-        // 0x0073D780: creatures not dead, invisible or inactive, each a disc of its own movement parameters' +4 (max(0.6
-        // PerSpace, 0.1) here) at its xy; the mover's walk target is left out ([mc+0x94], not modelled), and a stealthed
-        // creature is not skipped (INFERRED meaning of the visibility slot, not read).
+        // 0x0073D780: creatures not dead, not shown or stealthed against the party, nor inactive, each a disc of its own movement
+        // parameters' +4 (max(0.6 PerSpace, 0.1)) at its xy (the filters: vtable +0x1D0 IsDead, +0x138 GetEffectsEmit =
+        // shown in its room and (party side or not stealthed), and the +0x70 member's +0x6C IsActive; DAOLib's PATHFINDING.md
+        // and the items-world second reading). The room test (+0x23C) is the host's and is taken as passed (INFERRED).
         let discs = if creature_check {
             self.world
                 .ids()
@@ -227,18 +298,29 @@ impl Functions<'_> {
                     (id != object
                         && o.kind == ObjectType::Creature
                         && o.area == area
-                        && o.active
-                        && !self.world.creature_dead(id))
-                    .then(|| {
-                        let space = crate::combat::attack::per_space_of(self.data, o.appearance);
-                        ([o.position[0], o.position[1]], (0.6 * space).max(0.1))
-                    })
+                        && o.is_active()
+                        && !self.world.creature_dead(id)
+                        && (crate::party::in_party(self.world, id)
+                            || o.state.get("stealth").copied().unwrap_or(0) == 0))
+                        .then(|| {
+                            let space = crate::combat::attack::per_space_of(self.data, o.appearance);
+                            Disc {
+                                id,
+                                centre: [o.position[0], o.position[1]],
+                                radius: (0.6 * space).max(0.1),
+                            }
+                        })
                 })
                 .collect()
         } else {
             Vec::new()
         };
-        SafeProbe { half, others, discs }
+        SafeProbe {
+            half,
+            others,
+            discs,
+            contact: Contact::default(),
+        }
     }
 
     /// Whether the creature's capsule at `feet` overlaps a shape of the level or another creature's controller (its own is
@@ -307,7 +389,11 @@ impl Functions<'_> {
         }
         let [x, y] = self.world.move_direction.get(&object).copied().unwrap_or([0.0; 2]);
         let length = x.hypot(y);
-        Some(if length > 0.0 { [-x / length, -y / length] } else { [0.0; 2] })
+        Some(if length > 0.0 {
+            [-x / length, -y / length]
+        } else {
+            [0.0; 2]
+        })
     }
 
     /// The snap (0x006B1790) for a creature put at `at`: the ground's z there, and where its capsule overlaps something
@@ -332,7 +418,11 @@ impl Functions<'_> {
         if (forced || self.placement_overlaps(object, ground))
             && let Some(Some(spot)) = self.data.and_then(|d| {
                 let toward = self.toward(object);
-                let reach = if toward.is_some() { NEAREST_FREE_REACH } else { SNAP_REACH };
+                let reach = if toward.is_some() {
+                    NEAREST_FREE_REACH
+                } else {
+                    SNAP_REACH
+                };
                 d.snap_location(ground, reach, toward, &self.safe_probe(object, false))
             })
         {
@@ -378,12 +468,97 @@ mod tests {
         let near = SafeProbe {
             half: 0.3,
             others: vec![],
-            discs: vec![([0.5, 0.0], 0.3)],
+            discs: vec![Disc {
+                id: 9,
+                centre: [0.5, 0.0],
+                radius: 0.3,
+            }],
+            contact: Contact::default(),
         };
         // The segment's nearest point is 0.35 from the disc's centre, inside the radii summed (0.3 + 0.3 + 0.01).
         assert!(!near.creatures_clear([0.0, 0.0]));
         assert!(near.creatures_clear([-2.0, 0.0]));
         assert!(SafeProbe::default().creatures_clear([0.0, 0.0]));
+    }
+
+    /// 0x0073D780 and 0x0073D570: a zero-length segment is clear; a creature the segment starts within the radii of is let
+    /// through when the start radii limit applies; so is the creature the mover walks to; the blocker's id is answered.
+    #[test]
+    fn the_contact_test_lets_a_mover_through_what_it_overlaps_or_walks_to() {
+        let disc = |id, x: f32| Disc {
+            id,
+            centre: [x, 0.0],
+            radius: 0.3,
+        };
+        let discs = [disc(1, 0.2), disc(2, 3.0)];
+        let plain = Contact::default();
+        assert_eq!(
+            segment_clear_of_creatures([0.0, 0.0], [0.0, 0.0], 0.3, &discs, &plain),
+            Ok(())
+        );
+        // Along x from 0 to 4 the first creature is met at once, the first in the list is the one answered.
+        assert_eq!(
+            segment_clear_of_creatures([0.0, 0.0], [4.0, 0.0], 0.3, &discs, &plain),
+            Err(1)
+        );
+        // Starting within the first's radii (0.2 <= 0.3 + 0.31) and limited to them: through it, but the second blocks.
+        let limited = Contact {
+            limit_to_start_radii: true,
+            walk_target: None,
+        };
+        assert_eq!(
+            segment_clear_of_creatures([0.0, 0.0], [4.0, 0.0], 0.3, &discs, &limited),
+            Err(2)
+        );
+        // Walking to the second: both let through.
+        let to_second = Contact {
+            limit_to_start_radii: true,
+            walk_target: Some(([3.0, 0.0], 0.3)),
+        };
+        assert_eq!(
+            segment_clear_of_creatures([0.0, 0.0], [4.0, 0.0], 0.3, &discs, &to_second),
+            Ok(())
+        );
+        // A creature off the line by more than the radii sum does not block.
+        let off = [Disc {
+            id: 3,
+            centre: [1.0, 1.0],
+            radius: 0.3,
+        }];
+        assert_eq!(
+            segment_clear_of_creatures([0.0, 0.0], [4.0, 0.0], 0.3, &off, &plain),
+            Ok(())
+        );
+    }
+
+    /// The filters of 0x0073D780's list: the inactive, the dead and a stealthed creature outside the party are left out.
+    #[test]
+    fn creatures_not_active_or_stealthed_are_no_discs() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        let a = world.add(ObjectType::Creature, "a", "a", area, [1.0, 0.0, 0.0]);
+        let b = world.add(ObjectType::Creature, "b", "b", area, [2.0, 0.0, 0.0]);
+        world.get_mut(a).unwrap().active = true;
+        world.get_mut(b).unwrap().active = true;
+        let ids = |w: &mut crate::World| {
+            Functions::new(w)
+                .safe_probe(hero, true)
+                .discs
+                .iter()
+                .map(|d| d.id)
+                .filter(|&i| i == a || i == b)
+                .collect::<Vec<_>>()
+        };
+        let mut both = [a, b];
+        both.sort();
+        let mut met = ids(&mut world);
+        met.sort();
+        assert_eq!(met, both);
+        world.get_mut(b).unwrap().state.insert("stealth", 1);
+        assert_eq!(ids(&mut world), [a]);
+        world.get_mut(a).unwrap().active = false;
+        assert!(ids(&mut world).is_empty());
     }
 
     #[test]
