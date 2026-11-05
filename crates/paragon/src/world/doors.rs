@@ -603,12 +603,9 @@ mod tests {
     /// route naming the door) and the use of the stairs walks to its melee-ring spot, which is free ground.
     #[test]
     fn the_shut_door_bars_the_way_to_the_stairs_and_the_stairs_have_a_spot() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let area = crate::world::area::Area::read(&install, "pre410ar_tower_level_1").expect("area");
         let mut grid = WalkGrid::read(&install.read("ost001d.arl").expect("arl")).expect("grid");
         let mut stairs = None;
@@ -661,12 +658,7 @@ mod tests {
 
     /// An area's walk grid with every placeable stamped as at the area's load (the survey below).
     fn stamped_grid(area_name: &str) -> Option<WalkGrid> {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
-            return None;
-        }
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let install = crate::test_support::install()?;
         let area = crate::world::area::Area::read(&install, area_name).expect("area");
         let mut grid = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
         for (id, p) in area.placeables.iter().enumerate() {
@@ -721,12 +713,9 @@ mod tests {
     /// far side's spot, which the hero reaches.
     #[test]
     fn a_door_that_bars_the_walk_to_its_near_spot_is_used_from_its_far_side() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let area = crate::world::area::Area::read(&install, "pre430ar_tower_level_3").expect("area");
         let grid = stamped_grid("pre430ar_tower_level_3").expect("grid");
         let ground = crate::movement::ground::Ground::read(&install, &area.layout);
@@ -810,9 +799,9 @@ mod tests {
         let Some(grid) = stamped_grid("arl210ar_castle_dungeon") else {
             return;
         };
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
         let layout = crate::world::area::Area::read(&install, "arl210ar_castle_dungeon")
             .expect("area")
             .layout;
@@ -996,13 +985,7 @@ mod tests {
     /// area places them, drawn (`Usable`) and stamped by `placeable_patches` on the bare grid of its layout. Returns the app,
     /// the bare grid and the placeables' ids by tag (the last of a tag); none without the install.
     pub(super) fn area_on_grid(name: &str) -> Option<(App, WalkGrid, HashMap<String, u32>)> {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
-            return None;
-        }
-        let install = Arc::new(
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index"),
-        );
+        let install = crate::test_support::install()?;
         let area = crate::world::area::Area::read(&install, name).expect("area");
         let bare = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
         let mut world = paragon_script::World::default();
@@ -1134,14 +1117,14 @@ mod tests {
 
     /// Issue #96: Ostagar's camp at night, the Tower of Ishal's door (pre100ip_to_tower, a double Tevinter door whose
     /// patches are kind 8 in both states: it never opens) used from the courtyard at (648, 278). Returns the grid, the
-    /// door's place and the spot the ring gives.
+    /// door's place and the spot the ring gives. Built once per process for the two tests that read it.
     fn tower_door_spot() -> Option<(WalkGrid, Vec3, Vec2)> {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
-            return None;
-        }
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        static SPOT: std::sync::OnceLock<Option<(WalkGrid, Vec3, Vec2)>> = std::sync::OnceLock::new();
+        SPOT.get_or_init(build_tower_door_spot).clone()
+    }
+
+    fn build_tower_door_spot() -> Option<(WalkGrid, Vec3, Vec2)> {
+        let install = crate::test_support::install()?;
         let area = crate::world::area::Area::read(&install, "pre100ar_kings_camp_night").expect("area");
         let mut grid = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
         let ground = crate::movement::ground::Ground::read(&install, &area.layout);
@@ -1298,12 +1281,9 @@ mod tests {
     /// a coin bag (139), whose shapes have the Items flag, do not, though each has a `.pwk`.
     #[test]
     fn tripwires_stamp_and_corpses_do_not() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         for appearance in [45, 490, 111, 90] {
             assert!(grid_patches_of(&install, appearance).is_some(), "{appearance}");
         }
@@ -1357,12 +1337,9 @@ mod haven_doorway_tests {
     /// (-9.457, 6.464): the stand seen in play, which ended the use with "stood too long".
     #[test]
     fn the_doorways_box_turned_by_its_facing_leaves_the_way_to_its_spot() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let area = crate::world::area::Area::read(&install, "urn110ar_chantry").expect("area");
         let placed = area
             .placeables
@@ -1434,12 +1411,9 @@ mod open_doorway_tests {
     /// in the doorway.
     #[test]
     fn the_opened_doorways_wall_slides_aside_and_the_hero_walks_through() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         // The wall's node at rest in the model: its own pose under its parents' (none moves it but the Open idle).
         let nodes = daolib_sys::Model::parse(&install.read("plc_bdoor01_0.mmh").expect("mmh"))
             .expect("model")
@@ -1635,13 +1609,11 @@ mod kinematic_idle_tests {
     /// for whether it moves that node over its length. Thirteen do (2026-10-30): the pressure plates and panels'
     /// state-0 idle 1052, the cauldrons' 1067, a lever's 1017 and a barricade's 1032, all looping.
     #[test]
+    #[ignore = "a survey of the install's data, run by hand with --ignored --nocapture"]
     fn looping_idles_move_kinematic_nodes() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let mut kinematic = 0;
         let mut moving = Vec::new();
         for appearance in install.table_rows("placeable_types.gda").expect("placeable_types") {
