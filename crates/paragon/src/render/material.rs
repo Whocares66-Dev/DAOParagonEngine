@@ -183,6 +183,8 @@ pub struct DefaultTextures {
     /// .mat's diffuse, HairAlpha.mat's packed texture and tint noise (as uh_har_h01a_l3 names none), the terrain's
     /// palette, the vistas' lightmap.
     pub missing: Handle<Image>,
+    /// A 1 x 1 x 1 volume of white, `smpGore` where the install's gore_default.dds does not read: no blood anywhere.
+    pub gore: Handle<Image>,
 }
 
 impl DefaultTextures {
@@ -219,6 +221,17 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         ..default()
     });
     let black_cube = images.add(black_cube);
+    let gore = images.add(Image::new_fill(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D3,
+        &[255],
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    ));
     let mut one = |rgba: [u8; 4]| {
         images.add(Image::new_fill(
             Extent3d {
@@ -233,6 +246,7 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         ))
     };
     commands.insert_resource(DefaultTextures {
+        gore,
         black_cube,
         black: one([0, 0, 0, 255]),
         black_zero: one([0, 0, 0, 0]),
@@ -1235,7 +1249,8 @@ pub struct DaoCharacterParams {
     pub age_normal: [Vec4; 3],
     /// x 1 for the Ch2 family (Char2.vsh with a Ch2 pixel shader, Character.mat's L2 and L3 semantics) and for Face2.psh
     /// (Face.mat's LOD2 and LOD3, variant 4): lit by the vertex's normal, no normal map. y 1 where a cloth (variant 9)
-    /// has a heraldry map (bound in the noise slot).
+    /// has a heraldry map (bound in the noise slot). z 1 for Weapon1.psh, whose gore is read at the UV times two without the
+    /// model-space mirroring of the Ch1, Ch2 and Cloth families.
     pub family: Vec4,
     /// The pass state's alpha test (`state::AlphaTest::uniform`): x the function's code, y the reference over 255, z 1
     /// where tested.
@@ -1358,6 +1373,10 @@ pub struct DaoCharacter {
     #[texture(25)]
     #[sampler(26)]
     pub brow_stubble_normal: Handle<Image>,
+    /// smpGore (s8), the 3D map of the blood the creature's gore level reads (`creature/gore.rs`): gore_default.dds as stored.
+    #[texture(27, dimension = "3d")]
+    #[sampler(28)]
+    pub gore: Handle<Image>,
     /// Its pass's render state (`render::state::draw`): the blend, the faces culled, the depth settings, the alpha test
     /// ([`DaoCharacterParams::alpha_test`]).
     pub state: Draw,

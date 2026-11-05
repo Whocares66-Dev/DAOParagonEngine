@@ -200,6 +200,10 @@ pub struct Interface {
     /// The game's difficulty option (`GameOptions.DifficultyLevel`, 0 casual to 3 nightmare), which the host sets from its options;
     /// `GetGameDifficulty` answers it.
     pub game_difficulty: i32,
+    /// The gore option (`GameOptions.ShowGore`, the ClientOptions byte at +0x88, read by `ForScript_GetCreatureGoreLevel`
+    /// 0x0065D5D0's helper 0x00838210): with it off the creature's gore level answers 0.0, to the scripts and to the model's
+    /// threshold alike. The host sets it from its options; on by default, as the game's.
+    pub show_gore: bool,
     /// The graphics detail option (`VideoOptions.GraphicsDetailLevel`, the ClientOptions attribute at +0x4F0 that
     /// `GetGraphicsDetailLevel`, 0x00654CE0, answers; DAOLib dev/script_commands/actionsys.md), which the host sets from its
     /// options. `_EffectDOT` (effect_dot2_h.nss:154) puts a damage over time's crust (fire's 10) in its EFFECT_INTEGER_VFX
@@ -314,6 +318,7 @@ impl Default for Interface {
             load_hint: None,
             camera_zoom: None,
             game_difficulty: 1,
+            show_gore: true,
             graphics_detail_level: 3,
             start_chargen: None,
             popups: Vec::new(),

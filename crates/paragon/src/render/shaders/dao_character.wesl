@@ -58,12 +58,20 @@
 // default_black.dds (4x4, alpha 255), so with no map named the lerp leaves the colour as it is. The remote material's block is not in it. DAMshOpqe2S.sta
 // (Default) and DAMshNorm2S.sta (Blend: source alpha, one less it; alpha the diffuse's times the opacity) cull nothing.
 //
+// Gore (creature/gore.rs has the reading; ch1armtnt.psh.asm lines 237-249 for Ch1, Ch2 and Cloth1 alike, weapon1.psh.asm
+// for Weapon1, face0.psh.asm and face2.psh.asm for the face; fxc /dumpbin listings of the install's shaders.erf, read
+// 2026-11-04): the lit colour, the highlights in it, times (0.56, 0.09, 0) + t (0.44, 0.91, 1) where t is smpGore, a 3D map,
+// at (the UV, mirrored by the vertex's model-space x and y, times two; one third and two thirds of the level) for the body, the
+// UV times two for a weapon, and (the UV, the level) for the face; 1 where the creature has no gore. The level reaches the
+// shader as the instance's MeshTag, the two depths packed (`gore::tag`), where the game sets mml_fGoreThreshold on each mesh.
+//
 // Not yet: the effects'
-// light in [9]/[11] (g_bShaderControlBooleans[0]), gore (smpGore, nothing below its threshold),
+// light in [9]/[11] (g_bShaderControlBooleans[0]),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_functions::get_tag;
 
 const PI: f32 = 3.14159274;
 
@@ -134,6 +142,51 @@ struct DaoCharacter {
 @group(constants::MATERIAL_BIND_GROUP) @binding(24) var brow_stubble_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(25) var brow_stubble_normal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(26) var brow_stubble_normal_sampler: sampler;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(27) var gore_texture: texture_3d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(28) var gore_sampler: sampler;
+
+// The creature's gore on this mesh (`gore::tag`): x the body's depth, y the face's, 0 for none.
+fn gore_depths(in: VertexOutput) -> vec2<f32> {
+    return unpack2x16unorm(get_tag(in.instance_index));
+}
+
+// The model-space x and y of the vertex (`creature/gore.rs`: the second UV set of a figure's mesh), the game's v0.xy.
+fn model_xy(in: VertexOutput) -> vec2<f32> {
+    @if(VERTEX_UVS_B && !VERTEX_UVS_B_COMPRESSED)
+    {
+        return in.uv_b;
+    }
+    @if(!VERTEX_UVS_B || VERTEX_UVS_B_COMPRESSED)
+    {
+        return vec2<f32>(1.0);
+    }
+}
+
+// The factor the lit colour is multiplied by: 1 where the mesh has no gore, else the map's dark made blood.
+fn gore_factor(in: VertexOutput, face: bool, weapon: bool) -> vec3<f32> {
+    let depths = gore_depths(in);
+    let z = select(depths.x, depths.y, face);
+    // The baked stand-ins (variant 2) are no family of the listings'.
+    if (z <= 0.0 || (material.variant.x > 1.5 && material.variant.x < 2.5)) {
+        return vec3<f32>(1.0);
+    }
+    var uv = in.uv;
+    if (face) {
+        // Face0.psh and Face2.psh: the UV as it is.
+    } else if (weapon) {
+        uv = in.uv * 2.0;
+    } else {
+        // `cmp -v7.zyyz`, `lrp`: mirrored in u where the model-space x is not above 0, in v where the y is not.
+        let xy = model_xy(in);
+        let u = select(in.uv.x, 1.0 - in.uv.x, xy.x <= 0.0);
+        let v = select(in.uv.y, 1.0 - in.uv.y, xy.y <= 0.0);
+        uv = vec2<f32>(u, v) * 2.0;
+    }
+    // At level 0 (the map has no mips), which keeps the read out of the uniformity analysis: the tag is per instance.
+    let t = textureSampleLevel(gore_texture, gore_sampler, vec3<f32>(uv, z), 0.0).x;
+    return vec3<f32>(0.56, 0.09, 0.0) + t * vec3<f32>(0.44, 0.91, 1.0);
+}
 
 // n^T M n for one of the probe's matrices, rows at `first`; n = (normal, 1) in the game's space.
 fn irradiance(first: u32, n: vec4<f32>) -> f32 {
@@ -662,6 +715,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (material.variant.w > 0.5) {
         colour += textureSample(emissive_texture, emissive_sampler, in.uv).rgb;
     }
+
+    // Gore (see the head): the lit colour times the blood's factor, before the remote material.
+    colour *= gore_factor(in, face, material.family.z > 0.5);
 
     // The remote material (Ch1.psh's block under g_bShaderControlBooleans[4], lib-agent-2's ghost-remote note from
     // ch1.asm lines 245-262), the rim for an inversion of 0.

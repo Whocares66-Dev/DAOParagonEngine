@@ -512,6 +512,8 @@ struct Cache {
     lavas: HashMap<String, Handle<crate::render::material::DaoLava>>,
     /// A skinned chunk's mesh with its weights as Char2.vsh takes them (`Loader::two_bone`), by the mesh it is made from.
     two_bone: HashMap<AssetId<Mesh>, Handle<Mesh>>,
+    /// A mesh with its second UV set made the model-space x and y of its vertices (`Loader::gore_coordinates`), by the mesh it is made from.
+    gore_coordinates: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     /// Chunks drawn without a skin, their joints taken off (`Loader::unskinned`).
     unskinned: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     images: HashMap<(String, bool, Addressing), Option<Handle<Image>>>,
@@ -1263,6 +1265,28 @@ impl Loader<'_> {
             .is_some_and(|o| matches!(o.vertex_shader.as_str(), "char2.vsh" | "hair2.vsh"))
     }
 
+    /// A figure's mesh with its second UV set made its vertices' model-space x and y, once per mesh: what the Ch1, Ch2 and
+    /// Cloth shaders read the gore map's mirroring by (`v0.xy`, the position stream's own, passed on in TEXCOORD7.yz by Char1.vsh,
+    /// Char2.vsh and Cloth1.vsh: `mov o10.yz, v0.xxyw`), where Bevy's fragment stage has the places in the world only. The
+    /// second set of a figure's mesh is the lightmap's coordinates, which no figure's material reads (`creature/gore.rs`).
+    fn gore_coordinates(&mut self, mesh: &Handle<Mesh>) -> Handle<Mesh> {
+        if let Some(made) = self.cache.gore_coordinates.get(&mesh.id()) {
+            return made.clone();
+        }
+        let Some(mut copy) = self.meshes.get(mesh).cloned() else {
+            return mesh.clone();
+        };
+        let Some(bevy::mesh::VertexAttributeValues::Float32x3(places)) = copy.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            return mesh.clone();
+        };
+        let xy: Vec<[f32; 2]> = places.iter().map(|p| [p[0], p[1]]).collect();
+        copy.insert_attribute(Mesh::ATTRIBUTE_UV_1, xy);
+        let made = self.meshes.add(copy);
+        self.cache.gore_coordinates.insert(mesh.id(), made.clone());
+        made
+    }
+
     /// A skinned mesh as Char2.vsh skins it: each vertex by its first two bones, their weights over their sum (the
     /// last two dropped), once per mesh.
     fn two_bone(&mut self, mesh: &Handle<Mesh>) -> Handle<Mesh> {
@@ -1707,6 +1731,7 @@ impl Loader<'_> {
         }
         let reflection = self.probe_cube(lighting);
         let face = crate::render::material::FaceMaps::none(self.defaults);
+        let gore = self.gore_map();
         self.characters.add(crate::render::material::DaoCharacter {
             params,
             decal,
@@ -1722,6 +1747,7 @@ impl Loader<'_> {
             age_normal: face.age_normal,
             brow_stubble: face.brow_stubble,
             brow_stubble_normal: face.brow_stubble_normal,
+            gore,
             state: object.draw,
             order: self.order(object),
             after_opaque: false,
@@ -1788,6 +1814,7 @@ impl Loader<'_> {
             )
         };
         let face = crate::render::material::FaceMaps::none(defaults);
+        let gore = self.gore_map();
         self.characters.add(crate::render::material::DaoCharacter {
             params,
             decal,
@@ -1803,10 +1830,18 @@ impl Loader<'_> {
             age_normal: face.age_normal,
             brow_stubble: face.brow_stubble,
             brow_stubble_normal: face.brow_stubble_normal,
+            gore,
             state: object.draw,
             order: self.order(object),
             after_opaque: false,
         })
+    }
+
+    /// `smpGore`: gore_default.dds, the volume the blood is read from (`creature/gore.rs`), as stored; the white volume where
+    /// the install has none.
+    fn gore_map(&mut self) -> Handle<Image> {
+        self.image_or_none("gore_default", false, Addressing::Wrap)
+            .unwrap_or_else(|| self.defaults.gore.clone())
     }
 
     /// The reflection cube of a figure's probe, as a cube image once a file; the black cube where
@@ -1881,6 +1916,7 @@ impl Loader<'_> {
         params.variant.z = if object.writes_decal_alpha() { 1.0 } else { 0.0 };
         params.alpha_test = crate::render::state::AlphaTest::uniform(object.draw.alpha_test);
         params.family.x = f32::from(u8::from(crate::render::material::character_ch2(&object.pixel_shader)));
+        params.family.z = f32::from(u8::from(object.pixel_shader == "weapon1.psh"));
         if let Some((direction, colour)) = self.look.sun_char {
             params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
             params.sun_color = colour.extend(1.0);
@@ -2125,6 +2161,7 @@ impl Loader<'_> {
                 .and_then(|t| self.image(&t, false))
                 .unwrap_or_else(|| self.defaults.missing.clone());
         }
+        let gore = self.gore_map();
         let character = self.characters.add(crate::render::material::DaoCharacter {
             params,
             decal,
@@ -2140,6 +2177,7 @@ impl Loader<'_> {
             age_normal: maps.age_normal,
             brow_stubble: maps.brow_stubble,
             brow_stubble_normal: maps.brow_stubble_normal,
+            gore,
             state: object.draw,
             order: self.order(&object),
             after_opaque: false,
@@ -2763,6 +2801,9 @@ pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, Stri
 fn read_image_addressed(install: &Index, file: &str, srgb: bool, addressing: Addressing) -> Result<Image, String> {
     let _phase = daolib_sys::profile::phase("read_image (Bevy dds decode)");
     let bytes = install.read(file).map_err(|e| e.to_string())?;
+    if let Some(volume) = read_volume(&bytes) {
+        return Ok(volume);
+    }
     // A plain 16 bits a pixel (A4R4G4B4: the creatures' tint masks, the hair cards'
     // packed texture; 10,606 of the install's) through core's decoder: Bevy's DDS reading of
     // it gives the channels in another order, which turned the hair's cover (its blue) to
@@ -2793,6 +2834,46 @@ fn read_image_addressed(install: &Index, file: &str, srgb: bool, addressing: Add
         RenderAssetUsages::RENDER_WORLD,
     )
     .map_err(|e| e.to_string())
+}
+
+/// A volume texture (a DDS with the volume cap, `DDSCAPS2_VOLUME`) of one 8-bit channel with no mips, as `gore_default.dds` is
+/// (512 x 512 x 4, L8): the slices one after the other, read as stored. Bevy's DDS reading has no 8-bit luminance; none of the
+/// install's other volumes is read. Linear, repeating (the unnamed sampler of Direct3D 9; INFERRED, #169).
+fn read_volume(bytes: &[u8]) -> Option<Image> {
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    if bytes.get(..4)? != b"DDS " || word(112)? & 0x0020_0000 == 0 {
+        return None;
+    }
+    let (height, width, depth) = (word(12)?, word(16)?, word(24)?);
+    // The pixel format: luminance (0x20000), 8 bits.
+    if word(80)? & 0x0002_0000 == 0 || word(88)? != 8 {
+        return None;
+    }
+    let size = usize::try_from(width * height * depth).ok()?;
+    let data = bytes.get(128..128 + size)?.to_vec();
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let mut image = Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: depth,
+        },
+        TextureDimension::D3,
+        data,
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        address_mode_w: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    Some(image)
 }
 
 fn unsigned_normalised(format: Option<u8>) -> bool {
@@ -4349,6 +4430,16 @@ fn spawn_model_tree(
             }
             _ => Vec::new(),
         };
+        // The families that read the gore map by the model-space places (`creature/gore.rs`): the body's, not the hair's, eyes'
+        // or face's (a face reads it by the UV alone).
+        if let Vanilla::Character(h) = &materials.vanilla
+            && loader
+                .characters
+                .get(h)
+                .is_some_and(|m| !matches!(m.params.variant.x as u8, 3 | 4 | 6 | 7 | 8))
+        {
+            handle = loader.gore_coordinates(&handle);
+        }
         let cut_away = node.mesh.as_ref().is_some_and(|m| m.cut_away);
         let mut entity = commands.entity(entities[i]);
         entity.insert((Mesh3d(handle.clone()), materials));

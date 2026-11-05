@@ -65,6 +65,11 @@ pub fn apply(
     if world.0.interface.game_difficulty != difficulty {
         world.0.interface.game_difficulty = difficulty;
     }
+    // ShowGore (ClientOptions +0x88): off draws no blood and answers GetCreatureGoreLevel 0.0 (creature/gore.rs).
+    let show_gore = t.options.get(&["GameOptions", "ShowGore"]).as_deref() != Some("0");
+    if world.0.interface.show_gore != show_gore {
+        world.0.interface.show_gore = show_gore;
+    }
     let want = Volumes::from_options(&t.options);
     if *volumes != want {
         *volumes = want;

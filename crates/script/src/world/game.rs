@@ -332,13 +332,14 @@ impl Functions<'_> {
                 // appearance's +0x180); 0.0 for anything else. The exe answers 0.0 when the gore option is off:
                 // the option is `ShowGore`, the client options' byte at +0x88 (`[0x00C32938]+0x88` read by
                 // 0x00838210; registered with the id 0x4F7C9 just before `ShowTutorials`, +0x98: [I], strong;
-                // bio_appearance.md). That 0.0 is not made: there are no options yet.
+                // bio_appearance.md): the host's `interface.show_gore`.
                 let o = m.pop_object()?;
+                let shown = self.world.interface.show_gore;
                 let v = self
                     .world
                     .get(o)
                     .filter(|o| o.kind == ObjectType::Creature)
-                    .map_or(0.0, |o| o.gore);
+                    .map_or(0.0, |o| if shown { o.gore } else { 0.0 });
                 m.push(Value::Float(v));
             }
             720 => {

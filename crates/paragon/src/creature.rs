@@ -7,6 +7,7 @@ pub(crate) mod character;
 pub(crate) mod clipset;
 pub(crate) mod face;
 pub(crate) mod figure;
+pub(crate) mod gore;
 pub(crate) mod lean;
 pub(crate) mod lookat;
 pub(crate) mod model_lod;

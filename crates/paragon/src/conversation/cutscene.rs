@@ -158,6 +158,7 @@ impl Plugin for CutscenePlugin {
                     skip,
                     advance,
                     drive_weapons,
+                    drive_gore,
                     hold_replies,
                     settle,
                     show_subtitle,
@@ -400,9 +401,9 @@ struct Acted {
     blend: Vec<(f32, Vec3, Quat)>,
     /// Each shake's noise tables (x, y, z), made by its first update.
     shakes: HashMap<usize, Vec<Vec<f32>>>,
-    /// The gore level its latest SetGore (45) gave it (field 5750), for the creature's gore to take: nothing reads it yet.
-    #[allow(dead_code)]
-    gore: f32,
+    /// The gore level its latest SetGore (45) gave it (field 5750), None until the action has updated: `drive_gore` gives it to the
+    /// creature.
+    gore: Option<f32>,
     /// Its height (GetHeight 0x007CE5E0 of GetAppearanceRecord 0x007CE5A0): its creature's or its own figure's appearance's,
     /// once it is prepared; [`DEFAULT_HEIGHT`] with none.
     height: Option<f32>,
@@ -853,7 +854,7 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
                 acted.position = Some(snapped(p, |at| ground.height(at)));
             }
         }
-        SET_GORE => acted.gore = x.gore,
+        SET_GORE => acted.gore = Some(x.gore),
         LIGHT_RADIUS => acted.light.radius = Some(sample(x, 0, t)),
         LIGHT_INTENSITY => acted.light.intensity = Some(sample(x, 0, t)),
         LIGHT_COLOUR => acted.light.colour = Some(Vec3::new(sample(x, 0, t), sample(x, 1, t), sample(x, 2, t))),
@@ -2030,6 +2031,47 @@ fn follow_dialogue(
         released.extend(participants.release_all(false));
         release_effects(&mut world, &released);
     }
+}
+
+/// SetGore (45; update 0x007CFCA0): the bound creature's gore level, through the appearance's setter (0x00747C40) and
+/// `CCCreature::ApplyGoreLevel` (0x006B73C0) where it has an appearance record, else `SetModelGoreThreshold` (0x006B1BC0) on
+/// its model; the creature's own level is what the model then draws (`creature/gore.rs`). Every live update, so here whenever
+/// the cut's value reaches the actor. Every actor is reset at the cut's end (`Actor::Reset` 0x007D8920 calls each action's slot
+/// 2; the SetGore action's, 0x007CFD00, sets 0.0 through the same two paths): the creature is clean after, whatever it had
+/// before the cut (DAOLib dev/CUTSCENES.md). A creature of the script world only (a figure the cut makes has no level).
+fn drive_gore(
+    cutscenes: Res<Cutscenes>,
+    mut world: ResMut<ScriptWorld>,
+    mut driven: Local<std::collections::HashSet<u32>>,
+) {
+    let mut asked: HashMap<u32, f32> = HashMap::new();
+    if let Some(playing) = cutscenes.playing.as_ref() {
+        for acted in &playing.actors {
+            if let (Some(object), Some(gore)) = (acted.object, acted.gore) {
+                asked.insert(object, gore);
+            }
+        }
+    }
+    for (&object, &gore) in &asked {
+        if let Some(o) = world.0.get_mut(object)
+            && o.kind == paragon_script::ObjectType::Creature
+            && o.gore != gore
+        {
+            o.gore = gore;
+        }
+        driven.insert(object);
+    }
+    driven.retain(|object| {
+        if asked.contains_key(object) {
+            return true;
+        }
+        if let Some(o) = world.0.get_mut(*object)
+            && o.gore != 0.0
+        {
+            o.gore = 0.0;
+        }
+        false
+    });
 }
 
 /// The weapons of the creatures a cut has bound, hung where the cut says. A bound creature's weapons go to their sheathed
