@@ -287,9 +287,9 @@ impl Dialogue {
     /// Whether the line shown offers one reply alone, an empty continue (which the engine takes by
     /// itself once the line's cut has finished, 0x0068DED1).
     pub fn lone_continue(&self, talks: &Talks) -> bool {
-        self.0.as_ref().is_some_and(|p| {
-            p.replies.len() == 1 && line(&p.conversation, p.replies[0]).is_some_and(|r| talks.text(r.text).is_empty())
-        })
+        self.0
+            .as_ref()
+            .is_some_and(|p| paragon_core::staging::lone_reply(p.replies.len(), p.first_reply_empty(talks)))
     }
 
     /// Whether the conversation's line has a voice playing at `now` (the player's lines speaking, +0xE8, which
@@ -395,12 +395,12 @@ impl Dialogue {
     }
 
     /// Whether the line's replies are on offer, so a reply can be chosen: past the line's offer time, not held back by its
-    /// cut, not in the second after a continue taken by itself (the input system's own tests). In the game they are not
-    /// shown before, so there is nothing to choose.
+    /// cut. In the game they are not shown before, so there is nothing to choose. The post-skip lockout does not hold a reply
+    /// back (`QueueReply` 0x0068D020 tests the index alone); only Skip waits it out.
     pub fn offering(&self, held: bool, now: f32) -> bool {
         self.0
             .as_ref()
-            .is_some_and(|p| !p.replies.is_empty() && (p.offered || now >= p.offer_at) && !held && now >= p.deaf_until)
+            .is_some_and(|p| !p.replies.is_empty() && (p.offered || now >= p.offer_at) && !held)
     }
 
     /// How many replies the line offers (a skip is `0` to `DialogueInput`, a reply its number from 1).
@@ -486,8 +486,8 @@ struct Playing {
     /// once with no voice), or the line skipped (lib-agent-2's reading of ShowLine 0x0068E250).
     offer_at: f32,
     offered: bool,
-    /// Choices and skips are not taken until then, a second after a continue taken by itself.
-    deaf_until: f32,
+    /// Skip is ignored for a second after the update takes a lone continue (`+0x258`, `paragon_core::staging::Lockout`).
+    lockout: paragon_core::staging::Lockout,
     /// A line cut's finish asked for the lone empty reply to be taken (`Dialogue::continue_by_cut`).
     continue_now: bool,
     /// Lines passed over in a row (the conversation's +0x90, 0x007F1EF0): a shown line sets it to 0.
@@ -513,6 +513,15 @@ struct Playing {
     camera_offset: Vec3,
 }
 
+impl Playing {
+    /// Whether the first reply offered is the empty "continue" (`Skip` 0x0068DC10 and the update's lone-reply test, 0x0068DDD0).
+    fn first_reply_empty(&self, talks: &Talks) -> bool {
+        self.replies
+            .first()
+            .is_some_and(|&r| line(&self.conversation, r).is_some_and(|r| talks.text(r.text).is_empty()))
+    }
+}
+
 /// The conversation's end action (ConversationEnd, 12003): ConversationFile's EndScript (0x007EF010), EndScriptParameter
 /// (0x007EF290), EndPlotGuid (0x007EEF90), EndPlotFlag (0x007EF190) and EndPlotTest (0x007EF210), the five fields a line's
 /// action has, so run as one (`run_action`). With no 12003 struct: no script, no plot, flag 0, the test true, the
@@ -533,6 +542,54 @@ pub struct StartConversation {
     /// overruled, 0x0068FDE3), the Slideshow scene shown in place of the Conversation one (the mode's enter 0x006913E0:
     /// GUI slot 0x90, 0x00610880 = ShowScene(0x30), against 0x88's ShowScene(4)), and no .dlb loaded.
     pub forced: bool,
+}
+
+/// A step of the dialogue mode's entry the world cannot take itself (`BeginConversation` 0x006913E0, `paragon_core::staging::entry_steps`):
+/// the creature's movement controller and its animation.
+#[derive(Message)]
+struct EntryAct {
+    object: u32,
+    step: paragon_core::staging::EntryStep,
+}
+
+/// The entry's steps done, in the order they came: the controlled creature and the owner idle at once (`MovementController::
+/// HardStop` 0x00A63AF0, [`hard_stop`](crate::scripting::performer::hard_stop); the controlled creature's `SetState(0)` is taken as
+/// the same, INFERRED #169), the owner in its pause with the weight jumping (blend -1.0), then turned on its feet toward the
+/// partner (`SetDesiredFacing` 0x00A638B0: the standing turn, no snap, walk.rs plays it).
+fn entry_acts(
+    mut commands: Commands,
+    mut acts: MessageReader<EntryAct>,
+    mut rows: MessageWriter<crate::scripting::performer::PlayRowNow>,
+    mut creatures: Query<(
+        Entity,
+        &ScriptObject,
+        &mut crate::scripting::performer::Performer,
+        &mut crate::world::level::Walker,
+    )>,
+) {
+    use paragon_core::staging::EntryStep;
+    for act in acts.read() {
+        match act.step {
+            EntryStep::PlayPause => {
+                rows.write(crate::scripting::performer::PlayRowNow {
+                    object: act.object,
+                    row: 1,
+                });
+            }
+            EntryStep::StopControlled | EntryStep::HardStop | EntryStep::Face(_) => {
+                let Some((entity, _, mut performer, mut walker)) = creatures.iter_mut().find(|c| c.1.0 == act.object)
+                else {
+                    continue;
+                };
+                match act.step {
+                    EntryStep::Face(way) => walker.turning = Some(f32::atan2(-way[0], way[1])),
+                    _ => crate::scripting::performer::hard_stop(&mut commands, entity, &mut performer, &mut walker),
+                }
+            }
+            // The world's: done where the conversation starts.
+            EntryStep::ClearCommands => {}
+        }
+    }
 }
 
 #[derive(Component)]
@@ -715,12 +772,13 @@ impl Plugin for DialoguePlugin {
             .init_resource::<RepliesHeld>()
             .init_resource::<OpenAt>()
             .add_message::<StartConversation>()
+            .add_message::<EntryAct>()
             .add_systems(Startup, setup_text)
             .add_systems(PreUpdate, talk_tables_follow_hero)
             .add_systems(
                 Update,
                 (
-                    talk_key, test_talk, asked, start, choose, voice_line, show, bark_on, bark_place,
+                    talk_key, test_talk, asked, start, entry_acts, choose, voice_line, show, bark_on, bark_place,
                 )
                     .chain()
                     .in_set(DialogueSystems),
@@ -1153,6 +1211,7 @@ fn start(
     barks: Query<(Entity, &Bark)>,
     mut open_at: ResMut<OpenAt>,
     mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
+    mut entry: MessageWriter<EntryAct>,
     mut tags: Local<Vec<(String, String)>>,
 ) {
     if tags.is_empty() {
@@ -1250,7 +1309,7 @@ fn start(
                 voiced: None,
                 offer_at: 0.0,
                 offered: false,
-                deaf_until: 0.0,
+                lockout: Default::default(),
                 continue_now: false,
                 passed: 0,
                 voice_until: None,
@@ -1297,6 +1356,28 @@ fn start(
                 run.world.0.frozen.insert(s.owner);
                 run.world.0.frozen.insert(hero);
                 playing.bound = true;
+                // The mode's entry (BeginConversation 0x006913E0): the controlled creature stops, and the owner's commands are
+                // cleared, it plays its pause, stops and turns to the camera partner.
+                let controlled = paragon_core::controlled(&run.world.0);
+                let partner =
+                    paragon_core::staging::partner_is(controlled, s.owner, hero, paragon_core::OBJECT_INVALID);
+                let at = |id: u32| run.world.0.get(id).map(|o| o.position);
+                let steps =
+                    paragon_core::staging::entry_steps(run.world.0.get(controlled).is_some(), at(s.owner), at(partner));
+                for step in steps {
+                    match step {
+                        paragon_core::staging::EntryStep::StopControlled => {
+                            entry.write(EntryAct {
+                                object: controlled,
+                                step,
+                            });
+                        }
+                        paragon_core::staging::EntryStep::ClearCommands => run.world.0.clear_all_commands(s.owner),
+                        _ => {
+                            entry.write(EntryAct { object: s.owner, step });
+                        }
+                    }
+                }
                 dialogue.0 = Some(playing);
                 continue;
             }
@@ -1616,6 +1697,8 @@ fn choose(
         }
     }
     let Some(playing) = dialogue.0.as_mut() else { return };
+    // The post-skip lockout runs down with the frame (0x0068DE0C).
+    playing.lockout.tick(time.delta_secs());
     // A line's cut holding its replies: nothing is chosen until it lets them go (its skip is the cut's, cutscene.rs).
     if held.0 {
         return;
@@ -1635,9 +1718,8 @@ fn choose(
     };
     let now = time.elapsed_secs();
     let given = input.0.take();
-    // For a second after a continue taken by itself, neither choices nor skips are taken.
-    let deaf = now < playing.deaf_until;
-    let skip = !deaf && (skipped || given == Some(0));
+    // For a second after the update took a lone continue, Skip is ignored (0x0068DC3A); a reply chosen is not.
+    let skip = !playing.lockout.locked() && (skipped || given == Some(0));
     // The replies come at the line's timer, or at once when it is skipped (the voice playing on
     // until the next line starts).
     if !playing.offered && (now >= playing.offer_at || skip) {
@@ -1647,23 +1729,26 @@ fn choose(
     // played yet) has ended, or at once when skipped; a line with no reply goes on as its voice
     // ends. A line without voice waits for the player.
     let voice_done = playing.voice_until.is_some_and(|t| now >= t);
-    let lone_continue = playing.replies.len() == 1
-        && line(&playing.conversation, playing.replies[0]).is_some_and(|r| talks.text(r.text).is_empty());
-    let by_itself = lone_continue && (voice_done || (skip && playing.voice_until.is_some()));
+    let first_empty = playing.first_reply_empty(&talks);
+    let lone = paragon_core::staging::lone_reply(playing.replies.len(), first_empty);
+    let by_itself = lone && voice_done;
     // A line cut that has finished, with a lone empty reply (GameModeDialog::Update 0x0068DED1): taken by itself, whatever
-    // the deaf second, which it then starts (+0x258 = 1.0, 0x0068DF4A).
+    // the lockout, which it then starts (+0x258 = 1.0, 0x0068DF4A).
     let by_cut = std::mem::take(&mut playing.continue_now);
     let by_itself = by_itself || by_cut;
-    let chosen = if !playing.offered || deaf {
-        None
-    } else {
+    // Skip takes a first reply that is empty by itself (0x0068DD20), with no lockout of its own.
+    let chosen = if playing.offered {
         response
             .or_else(|| given.filter(|g| *g > 0).map(|g| g - 1))
-            .or_else(|| (lone_continue && skip).then_some(0))
+            .or_else(|| {
+                (skip && paragon_core::staging::skip_takes_reply(playing.replies.len(), first_empty)).then_some(0)
+            })
+    } else {
+        None
     }
     .or_else(|| by_itself.then_some(0));
     if by_itself {
-        playing.deaf_until = now + 1.0;
+        playing.lockout.start();
     }
     let next = if playing.replies.is_empty() {
         if !skip && !voice_done {
@@ -1740,7 +1825,7 @@ fn choose(
 /// conversation ends.
 fn voice_line(
     time: Res<Time>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     voices: Res<Voices>,
     mut dialogue: ResMut<Dialogue>,
     mut speak: MessageWriter<Speak>,
@@ -1781,6 +1866,14 @@ fn voice_line(
         if l.revert_animation {
             *revert = Some(speaker);
         }
+        // EVENT_TYPE_CREATURE_ENTERS_DIALOGUE, once for the line (ShowLine 0x0068E250): the speaker is a creature that exists.
+        let creature = world
+            .0
+            .get(speaker)
+            .is_some_and(|o| o.kind == paragon_core::ObjectType::Creature);
+        if paragon_core::staging::sends_enters_dialogue(false, creature) {
+            crate::conversation::participants::enters_dialogue(&mut world, speaker);
+        }
     }
     let voice =
         line(&playing.conversation, playing.line).and_then(|l| voice_of(&voices, &world, &playing.conversation, l));
@@ -1797,11 +1890,7 @@ fn voice_line(
     // The line's timer (ShowLine 0x0068E250): the voice's length, or 1.0 (0x00C01814) for a NoVOIngame line, less 0.3
     // (0x00C01810), none below 0: 0.7 s for a NoVOIngame line, none for a line with no voice file.
     let no_vo = line(&playing.conversation, playing.line).is_some_and(|l| l.no_vo_in_game);
-    playing.offer_at = if no_vo {
-        now + (1.0 - 0.3)
-    } else {
-        voice.as_ref().map_or(now, |v| now + (v.seconds - 0.3).max(0.0))
-    };
+    playing.offer_at = now + paragon_core::staging::line_timer(voice.as_ref().map(|v| v.seconds), no_vo);
     playing.offered = voice.is_none() && !no_vo;
     match voice.filter(|_| !by_cut) {
         Some(clip) => {
@@ -2373,7 +2462,7 @@ mod tests {
             spoken: false,
             offer_at: 0.0,
             offered: false,
-            deaf_until: 0.0,
+            lockout: Default::default(),
             continue_now: false,
             passed: 0,
             slideshow: false,

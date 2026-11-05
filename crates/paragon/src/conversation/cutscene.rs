@@ -86,8 +86,6 @@ use paragon_core::GameMode;
 const NEAR: f32 = 1e-4;
 /// The frames a second of a file with none (0x007E1910).
 const DEFAULT_FPS: u32 = 30;
-/// A line cut's timer is its run time less this (0x007F0960).
-const LINE_EARLY: f32 = 0.3;
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
 const DEFAULT_FOV: f32 = 40.0;
 /// An actor's height with no appearance (0x00B0F44C), and what the lift counts from.
@@ -1214,12 +1212,7 @@ impl Playing {
     /// A line cut's timer (ShowLine 0x0068E250, at 0x0068E4B4): its run time, or 1.0 (0x00C01814) where it waits on its voice
     /// (PlayUntilVo) and the line is NoVOIngame, less 0.3 (0x00C01810), none below 0.
     fn timer(&self) -> f32 {
-        let run = if self.cut.play_until_vo && self.no_voice {
-            1.0
-        } else {
-            self.cut.run_time
-        };
-        (run - LINE_EARLY).max(0.0)
+        paragon_core::staging::cut_line_timer(self.cut.run_time, self.cut.play_until_vo, self.no_voice)
     }
 
     /// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's NoVOIngame and
@@ -1549,12 +1542,14 @@ fn line_stage(
     if cut.stage.is_empty() || line.stage.is_empty() {
         return (Vec3::ZERO, Quat::IDENTITY);
     }
-    let from_hero = |p: Vec3| p.truncate().distance(hero.truncate());
     let nearest = area.and_then(|a| {
-        a.stages
+        let named: Vec<_> = a
+            .stages
             .iter()
             .filter(|s| s.tag.eq_ignore_ascii_case(&line.stage))
-            .min_by(|a, b| from_hero(a.at).total_cmp(&from_hero(b.at)))
+            .collect();
+        let at: Vec<[f32; 3]> = named.iter().map(|s| s.at.to_array()).collect();
+        paragon_core::staging::nearest_entry_xy(&at, hero.to_array()).map(|i| named[i])
     });
     match nearest {
         Some(s) => {
@@ -2054,7 +2049,9 @@ fn follow_dialogue(
         match cut {
             Ok(cut) => {
                 let place = |id: u32| world.0.get(id).map(|o| Vec3::from_array(o.position));
-                let hero = place(world.0.hero()).unwrap_or(Vec3::ZERO);
+                // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the speaker's place faces it
+                // (SetStageByTag 0x007D2AA0).
+                let hero = place(paragon_core::leader(&world.0)).unwrap_or(Vec3::ZERO);
                 let speaker = place(crate::conversation::dialogue::speaker_of(&world, owner, &line));
                 let stage = line_stage(&cut, &line, shown.0.as_ref(), hero, speaker);
                 let name = if line.cutscene_name.is_empty() {

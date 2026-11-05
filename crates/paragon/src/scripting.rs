@@ -342,6 +342,7 @@ impl Plugin for ScriptPlugin {
             .init_resource::<ScriptTrace>()
             .add_message::<crate::audio::creature_sound::ProjectileSound>()
             .add_message::<PlayRow>()
+            .add_message::<performer::PlayRowNow>()
             .add_systems(
                 Update,
                 (

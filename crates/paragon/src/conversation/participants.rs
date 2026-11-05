@@ -146,8 +146,17 @@ pub struct Released {
 /// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86), its commands cleared, and held from its own update. Whether it was frozen by
 /// this, for the release.
 pub fn bind_effects(world: &mut ScriptWorld, object: u32) -> bool {
+    enters_dialogue(world, object);
+    world.0.clear_all_commands(object);
+    world.0.frozen.insert(object)
+}
+
+/// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86) for a creature, told to the module from the creature, delivered now: at a cut's
+/// bind of it (`BindLookAt` 0x007F2460), and once for a line with no cut whose speaker is a creature (`ShowLine` 0x0068E250,
+/// `AIMaster::DeliverNow(speaker, module, 10, event)`; `paragon_core::staging::sends_enters_dialogue`).
+pub fn enters_dialogue(world: &mut ScriptWorld, object: u32) {
     let module = world.0.module();
-    let mut e = paragon_core::EventData::new(86);
+    let mut e = paragon_core::EventData::new(paragon_core::staging::EVENT_CREATURE_ENTERS_DIALOGUE);
     e.target = module;
     e.creator = object;
     e.objects = vec![object];
@@ -157,8 +166,6 @@ pub fn bind_effects(world: &mut ScriptWorld, object: u32) -> bool {
         event: e,
         script: None,
     });
-    world.0.clear_all_commands(object);
-    world.0.frozen.insert(object)
 }
 
 /// What releasing a creature does (`ReleaseLookAt` 0x007F2800, as far as the world holds it): its own update back where the

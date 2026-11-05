@@ -1003,6 +1003,14 @@ pub struct PlayRow {
     pub row: i32,
 }
 
+/// A row played with the blend code -1.0, the weight jumping to the clip at once (`CCCreature::Play` 0x006AA7E0 with blend -1.0,
+/// DAOLib dev/ANIMATION.md, "The blend"): the pause `BeginConversation` (0x006913E0) gives its owner. Otherwise as [`PlayRow`].
+#[derive(Message, Clone, Copy, Debug)]
+pub struct PlayRowNow {
+    pub object: u32,
+    pub row: i32,
+}
+
 /// Whether a row's clip loops: the tree node's flag decides (`AnimBase::IsAnimationLooping` 0x00A5E940, asked by 0x00695390),
 /// the animation table's Type bit 0 only for a clip no tree has. The two agree on every row of humanoid.anb (lib-agent-2,
 /// the review of #385); monster trees were not compared. Row 1, the pause, loops.
@@ -1024,6 +1032,7 @@ pub(crate) fn row_transition(data: &InstallData, row: i32) -> i32 {
 pub(super) fn play_rows(
     install: Res<crate::world::level::Install>,
     mut asked: MessageReader<PlayRow>,
+    mut asked_now: MessageReader<PlayRowNow>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
     mut creatures: Query<(
@@ -1036,10 +1045,24 @@ pub(super) fn play_rows(
         &crate::world::level::ClipTree,
     )>,
 ) {
-    let asked: Vec<PlayRow> = asked.read().copied().collect();
+    let mut asked: Vec<(PlayRow, bool)> = asked.read().map(|a| (*a, false)).collect();
+    asked.extend(asked_now.read().map(|a| {
+        (
+            PlayRow {
+                object: a.object,
+                row: a.row,
+            },
+            true,
+        )
+    }));
     let data = InstallData::new(&install.0, None);
     for (object, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
-        let Some(row) = asked.iter().rev().find(|a| a.object == object.0).map(|a| a.row) else {
+        let Some((row, instant)) = asked
+            .iter()
+            .rev()
+            .find(|a| a.0.object == object.0)
+            .map(|a| (a.0.row, a.1))
+        else {
             continue;
         };
         let (node, length) = if row == 1 {
@@ -1067,7 +1090,11 @@ pub(super) fn play_rows(
         if transitions.main() == Some(node) {
             continue;
         }
-        let blend = Duration::from_secs_f32(0.2 * length);
+        let blend = if instant {
+            Duration::ZERO
+        } else {
+            Duration::from_secs_f32(0.2 * length)
+        };
         let one_shot = !row_loops(&data, row);
         let playing = transitions.play_row(&mut player, row, node, blend);
         if !one_shot {

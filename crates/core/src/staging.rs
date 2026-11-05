@@ -33,11 +33,7 @@ pub const SHOT_FOV: f32 = 40.0;
 /// A line with no cut: its voice's length (`None` for no voice file: 0, INFERRED), or 1.0 for a NoVOIngame line, less
 /// [`LINE_LEAD`], none below 0. The seconds until its replies are offered (`GameModeDialog::ShowLine` 0x0068E250).
 pub fn line_timer(voice: Option<f32>, no_vo: bool) -> f32 {
-    let length = if no_vo {
-        NO_VOICE_SECONDS
-    } else {
-        voice.unwrap_or(0.0)
-    };
+    let length = if no_vo { NO_VOICE_SECONDS } else { voice.unwrap_or(0.0) };
     (length - LINE_LEAD).max(0.0)
 }
 
@@ -86,7 +82,11 @@ pub fn dialogue_shot(
         }
         None => (
             [0.0; 3],
-            [SHOT_DISTANCE * facing[0], SHOT_DISTANCE * facing[1], SHOT_DISTANCE * facing[2]],
+            [
+                SHOT_DISTANCE * facing[0],
+                SHOT_DISTANCE * facing[1],
+                SHOT_DISTANCE * facing[2],
+            ],
         ),
     };
     let turn = |v: [f32; 3], degrees: f32| {
@@ -96,7 +96,11 @@ pub fn dialogue_shot(
     let swung = turn(v, SHOT_SWING);
     let aim = turn(swung, SHOT_AIM);
     (
-        [at[0] + off[0] + swung[0], at[1] + off[1] + swung[1], at[2] + off[2] + swung[2]],
+        [
+            at[0] + off[0] + swung[0],
+            at[1] + off[1] + swung[1],
+            at[2] + off[2] + swung[2],
+        ],
         [-aim[0], -aim[1], -aim[2] - SHOT_DROP],
     )
 }
@@ -243,7 +247,12 @@ mod tests {
         let aim = 17f32.to_radians();
         assert!(close(look, [-0.9 * aim.cos(), -0.9 * aim.sin(), -0.06]));
         // The eyes' offset is taken off the way to the partner on the flat.
-        let (from, _) = dialogue_shot([1.0, 1.0, 0.0], [0.0, 1.0, 0.0], Some([0.0, 2.0, 1.7]), Some([1.0, 6.0, 0.0]));
+        let (from, _) = dialogue_shot(
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            Some([0.0, 2.0, 1.7]),
+            Some([1.0, 6.0, 0.0]),
+        );
         let (s, c) = turned.sin_cos();
         assert!(close(from, [1.0 - 0.9 * s, 3.0 + 0.9 * c, 1.7]));
         // A placeable's: 90% of the way, unnormalised, from 1 m up (the caller gives it no eyes: the (0, 0, 1) default).
