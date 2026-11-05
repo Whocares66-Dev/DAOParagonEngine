@@ -215,7 +215,7 @@ pub(crate) fn script_stem(name: &str) -> &str {
 
 /// The arguments a script function takes, by its declaration in script.ldf, from whichever
 /// module answers it: None for one not here yet. Checked against script.ldf itself by
-/// `tests/ldf.rs`.
+/// `crates/data/tests/ldf.rs`.
 pub fn arity_of(command: u16) -> Option<u8> {
     arity(command)
         .or_else(|| crate::combat::attack::arity(command))

@@ -3,7 +3,7 @@
 //! whether the address library names that handler (by its address, so a handler shared by several
 //! functions counts for each, and a rename does not lose it), whether DAOLib's reading of the
 //! engine (its `dev/` notes) names the function, and whether the machine has it:
-//! `cargo run -p paragon-script --example coverage > table.tsv`. The siblings are found beside
+//! `cargo run -p paragon-data --example coverage > table.tsv`. The siblings are found beside
 //! this checkout unless DAOLIB_DIR and DAOADDR_DIR say otherwise; DAOLib's files are read at its
 //! origin/master unless DAOLIB_NOTES names another revision. A totals line goes to stderr.
 use daolib_sys::{Index, ldf_functions};

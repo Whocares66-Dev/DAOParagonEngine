@@ -1,5 +1,5 @@
 //! Every shipped compiled script decoded by core and taken by the machine, and which script
-//! functions they call how often: `cargo run -p paragon-script --example census`. Prints the
+//! functions they call how often: `cargo run -p paragon-data --example census`. Prints the
 //! scripts core could not decode whole, the instructions the machine does not take, and the
 //! script functions by calls, the most called first (dev/plan.md, workstream 3's order), marked
 //! where the machine has them, and every call whose argument count is not the machine's.

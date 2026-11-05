@@ -7,7 +7,7 @@ So far parity has been worked from the outside in: a side-by-side shows a gap, t
 ## Where things stand (2026-10-18)
 
 - The exe (GOG 1.05) has 60,371 functions and 44,026 data items in the address library. 1,741 functions are named, about 3%: 600 script command handlers, 150 script backend, 148 GUI, the rest scattered. Since, addr-lib-agent has sorted the whole exe into subsystems (data/subsystems.csv) and named the libraries' boundaries (FaceFX, Scaleform, FMOD, PhysX); dev/COVERAGE.md counts them.
-- The script functions, the first bounded set, measured by `cargo run -p paragon-script --example coverage`: of the 676 declared in script.ldf, 669 have a handler in the exe (DAOLib's dev/script_commands.csv, by address) and every one of those is named in the address library, but DAOLib's notes describe only 186, while Paragon's machine answers all 676. The gap is the reading, not the names. Most of the machine was written from what the scripts expect, not from the handlers: answering is not the same as being faithful. Later the same day lib-agent-2 read every live handler (dev/script_commands/, 651 sections): the count is 665 of 676 read, and paragon-agent-2 has checked paragon-script against every group, an issue per group (#35 to #60).
+- The script functions, the first bounded set, measured by `cargo run -p paragon-data --example coverage`: of the 676 declared in script.ldf, 669 have a handler in the exe (DAOLib's dev/script_commands.csv, by address) and every one of those is named in the address library, but DAOLib's notes describe only 186, while Paragon's machine answers all 676. The gap is the reading, not the names. Most of the machine was written from what the scripts expect, not from the handlers: answering is not the same as being faithful. Later the same day lib-agent-2 read every live handler (dev/script_commands/, 651 sections): the count is 665 of 676 read, and paragon-agent-2 has checked paragon-script against every group, an issue per group (#35 to #60).
 
 ## The unit of work: a subsystem
 
@@ -35,7 +35,7 @@ The script functions come first, because the machine already answers them all: e
 
 ## The coverage table
 
-`dev/COVERAGE.md` holds one row per subsystem of addr-lib-agent's sort (DAOAddressLibrary data/subsystems.csv): its functions, those placed only by the call graph, named, read (cited by address in a DAOLib note), and Paragon's decision for it with where and why (`dev/coverage.csv`, kept by hand). `python tools/coverage.py` writes it; the script functions are counted on their own by `cargo run -p paragon-script --example coverage`. The libraries the game's data depends on (Scaleform, FaceFX, PhysX, SpeedTree and the codecs) have decisions too; the C runtime and its kin are counted apart. A subsystem is done when all four columns are full and its departures are written down.
+`dev/COVERAGE.md` holds one row per subsystem of addr-lib-agent's sort (DAOAddressLibrary data/subsystems.csv): its functions, those placed only by the call graph, named, read (cited by address in a DAOLib note), and Paragon's decision for it with where and why (`dev/coverage.csv`, kept by hand). `python tools/coverage.py` writes it; the script functions are counted on their own by `cargo run -p paragon-data --example coverage`. The libraries the game's data depends on (Scaleform, FaceFX, PhysX, SpeedTree and the codecs) have decisions too; the C runtime and its kin are counted apart. A subsystem is done when all four columns are full and its departures are written down.
 
 ## What it costs, and what is not done
 

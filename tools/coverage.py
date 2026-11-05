@@ -137,7 +137,7 @@ def main():
       f"DAOLib's notes at its {REVISION}, and this repository's dev/coverage.csv (the decisions, kept by hand). "
       "See dev/BASELINE.md. Functions leave out the pieces of exception handling. Leads are placed only through "
       "the call graph, about 9 in 10 right. Read means the function's GOG address is cited in a DAOLib note, or the function is named in a reconciled final of the systematic reading (#351; the Reconciled column counts those, whether or not a note also cites them); ported, cited in Paragon's code. Each function's state is in dev/exe_ledger.csv. "
-      "The script functions are counted on their own by `cargo run -p paragon-script --example coverage`.\n\n")
+      "The script functions are counted on their own by `cargo run -p paragon-data --example coverage`.\n\n")
     w("Decisions: needed (not begun), partial, done, checked (against the game), replaced (by Paragon's or "
       "core's own means, the reason given), not needed (the reason given), deferred, undecided, to sort.\n\n")
 

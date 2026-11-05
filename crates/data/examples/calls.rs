@@ -1,6 +1,6 @@
 //! The script functions a compiled script calls, in its code's order, by number and script.ldf's
 //! name, each with the strings pushed just before it (a plot's or a tag's name): `cargo run -p
-//! paragon-script --example calls -- bhm600pt_harrowing`.
+//! paragon-data --example calls -- bhm600pt_harrowing`.
 use daolib_sys::{Index, Ncs, ldf_functions};
 use paragon_script::{Fields, Op, op_of};
 use std::collections::HashMap;

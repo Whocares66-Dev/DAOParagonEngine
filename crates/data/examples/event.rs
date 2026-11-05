@@ -1,5 +1,5 @@
 //! Runs a creature's script on an event, as Paragon would, and says where it stops:
-//! `cargo run -p paragon-script --example event -- bhm100cr_templar 3` (a template, the event's
+//! `cargo run -p paragon-data --example event -- bhm100cr_templar 3` (a template, the event's
 //! type). The creature is made from its .utc (its EventScript, VarTable and appearance), the
 //! scripts and tables are the install's.
 use daolib_sys::{Creature, CreatureInt, CreatureText, Index, Ncs, TemplateVar};

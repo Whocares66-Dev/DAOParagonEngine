@@ -1,5 +1,5 @@
 //! A compiled script's disassembly (core's), each command call named by script.ldf, optionally only the lines around a
-//! byte offset: `cargo run -p paragon-script --example disasm -- den600pt_bigfight 0x8cde 60`; a path ending in .ncs is
+//! byte offset: `cargo run -p paragon-data --example disasm -- den600pt_bigfight 0x8cde 60`; a path ending in .ncs is
 //! read from disk.
 use daolib_sys::{Index, Ncs, ldf_functions};
 use std::collections::HashMap;

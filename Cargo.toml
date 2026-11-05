@@ -15,6 +15,7 @@ bevy = { version = "=0.20.0", features = ["dds", "free_camera", "mp3", "pbr_spec
 daolib-sys = { path = "crates/daolib-sys" }
 paragon-script = { path = "crates/script" }
 paragon-convert = { path = "crates/convert" }
+paragon-data = { path = "crates/data" }
 paragon-gui = { path = "crates/paragon-gui" }
 
 # Correctness and cost; the checks of taste are left out. tools/check.ps1 fails on any warning.

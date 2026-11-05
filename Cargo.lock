@@ -5213,6 +5213,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paragon-data"
+version = "0.1.0"
+dependencies = [
+ "daolib-sys",
+ "paragon-script",
+]
+
+[[package]]
 name = "paragon-gui"
 version = "0.1.0"
 dependencies = [
@@ -5233,9 +5241,6 @@ dependencies = [
 [[package]]
 name = "paragon-script"
 version = "0.1.0"
-dependencies = [
- "daolib-sys",
-]
 
 [[package]]
 name = "parking"

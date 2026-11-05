@@ -1,0 +1,14 @@
+[package]
+name = "paragon-data"
+description = "What DAOLib reads, for the game's core: the examples that read the install's scripts, and the tests over them"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+daolib-sys.workspace = true
+paragon-script.workspace = true
+
+[lints]
+workspace = true
