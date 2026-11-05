@@ -7,9 +7,12 @@
 //! maths (`GdaTables::ComputeSyncPlacement`, 0x005CA860), the reposition chosen, the clip columns (0x007A4BC0) and the
 //! phase sequence of sub-action 53. The host walks, turns and plays the clips.
 //!
-//! INFERRED (#169), apart from the reading's own: the direction of a placeable's +0x130 vector (taken as its facing, the
-//! model's +y turned by it, as a use takes the front), and the yaw's sign (positive counter-clockwise about +Z, as
-//! `Quaternion::FromYawPitchRoll` 0x004EE200 is taken to turn).
+//! Read in the exe: a placeable's +0x130 is its orientation vector, the Y axis of the rotation its area instance stores
+//! (`CCPlaceable::LoadFromAreaInstance` 0x0074EFE0: field 5, a quaternion at +0x13C, then `Quaternion::GetYAxis` into
+//! `SetOrientation` 0x00694CE0), so a pure yaw of theta about +Z gives (-sin theta, cos theta); and the yaw is counter-clockwise
+//! about +Z (`Quaternion::FromYawPitchRoll` 0x004EE200 builds Rz(yaw) Rx(pitch) Ry(roll), `RotateVector` turns x, y by the usual
+//! cos and sin). The spot's height is the partner's plus Distance times the rotated vector's z, the partner's for a horizontal one.
+//! The host's side is to derive a placeable's direction from the instance quaternion that way.
 
 use super::CommandData;
 use crate::world::game::Data;
@@ -46,7 +49,7 @@ pub fn sync_placement(data: &dyn Data, row: i32) -> Option<SyncPlacement> {
     })
 }
 
-/// A vector turned about +Z by `degrees` (positive counter-clockwise: inferred).
+/// A vector turned about +Z by `degrees` (positive counter-clockwise: `Quaternion::RotateVector` of a yaw, 0x004EE200).
 fn turned(v: [f32; 2], degrees: f32) -> [f32; 2] {
     let (s, c) = degrees.to_radians().sin_cos();
     [v[0] * c - v[1] * s, v[0] * s + v[1] * c]
@@ -54,7 +57,7 @@ fn turned(v: [f32; 2], degrees: f32) -> [f32; 2] {
 
 /// `GdaTables::ComputeSyncPlacement` (0x005CA860): the spot, the partner's position plus Distance times its direction turned
 /// by -AngleTarg, and the facing vector, that direction turned by 180 - AngleATK. `direction` is the partner's +0x130
-/// (a unit vector in the ground plane; inferred, see the module head). The spot keeps the partner's height.
+/// (its orientation vector, a unit vector in the ground plane here). The spot keeps the partner's height.
 pub fn compute_placement(row: &SyncPlacement, position: [f32; 3], direction: [f32; 2]) -> ([f32; 3], [f32; 2]) {
     let to = turned(direction, -row.angle_targ);
     let spot = [

@@ -411,11 +411,28 @@ pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
     }
 }
 
+/// The creature's cached IsHostile (+0x4E8, the attribute named u"IsHostile", 0x00B10298), as `CCCreature::OnGroupChanged`
+/// (0x006B8250, ID 14887) writes it: the party's group's hostility to the creature's own group, by the matrix as it is at that
+/// moment. Nothing else writes it: `SetGroupHostility` (0x0064C060) only has perception refreshed, so a hostility changed
+/// afterwards does not change a creature already grouped. `OnGroupChanged`'s callers are `SetGroupId` (vtable +0x170,
+/// 0x006B8450), `CCParty::Add` and the creature's load (`ReadFields` 0x006C0833, `RestoreState` 0x006A8B06): a host that
+/// gives a creature its group by a load calls this.
+pub fn cache_hostility(world: &mut World, creature: u32) {
+    let hostile = world.hostile(crate::party::PARTY_GROUP, group(world, creature));
+    if let Some(o) = world.get_mut(creature) {
+        o.state.insert(IS_HOSTILE, i32::from(hostile));
+    }
+}
+
+/// The state key of the creature's cached IsHostile.
+pub(crate) const IS_HOSTILE: &str = "is_hostile";
+
 /// A creature's group changed from `old` (SetGroupId, 0x006B8250: reaction.md): it queues each
 /// creature it perceives whose groups' hostility to `old` and to the new group differ, and each
 /// creature in its area that perceives it and to whose group the two differ queues it. By the
 /// groups' matrix alone, overrides not consulted.
 pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
+    cache_hostility(world, creature);
     let Some(me) = world.get(creature) else { return };
     let (area, new) = (me.area, group(world, creature));
     let differs = |g: i32| world.hostile(g, old) != world.hostile(g, new);

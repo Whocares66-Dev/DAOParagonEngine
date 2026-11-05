@@ -162,7 +162,16 @@ fn activating_with_an_animation_queues_a_static_wait() {
 }
 
 fn area_with(world: &mut World) -> u32 {
-    world.add(ObjectType::Area, "area", "area", world.module(), [0.0; 3])
+    let area = world.add(ObjectType::Area, "area", "area", world.module(), [0.0; 3]);
+    controlled_in(world, area);
+    area
+}
+
+/// The party's controlled creature in an area, as CreateObject needs one for its area (0x00669550 makes nothing without).
+fn controlled_in(world: &mut World, area: u32) -> u32 {
+    let hero = world.add(ObjectType::Creature, "hero", "hero", area, [500.0, 500.0, 0.0]);
+    crate::party::select(world, hero, false);
+    hero
 }
 
 /// Ground at 7 m everywhere; a safe search that finds (1, 1) within its reach, or nothing.
@@ -1227,7 +1236,20 @@ fn create_name_tag_and_resources() {
 fn the_shown_plot_actions() {
     let mut p = PlotActions::default();
     assert!(p.enabled);
-    p.load_table(|id| (1..=12).contains(&id).then_some(if id >= 9 { 2 } else { 1 }));
+    // Row 2 has no ActionSet: it is never an action of the bar (0x006FDA30), whichever set is chosen.
+    p.load_table((1..=12).map(|id| {
+        (
+            id,
+            if id == 2 {
+                0
+            } else if id >= 9 {
+                2
+            } else {
+                1
+            },
+        )
+    }));
+    p.set_state(2, 1);
     p.set_state(12, 1);
     p.set_state(10, 2);
     p.set_state(3, 1);
@@ -1243,6 +1265,8 @@ fn the_shown_plot_actions() {
     assert_eq!(p.shown, [11, 12, 9, 0, 0]);
     p.set_set(0);
     assert!(p.shown.is_empty());
+    p.set_set(1);
+    assert_eq!(p.shown, [3, 0, 0, 0, 0], "the action with no set is not listed");
 }
 
 #[test]
@@ -1438,8 +1462,8 @@ impl crate::world::game::Data for Gate {
     }
 }
 
-/// #296: the Alienage's gate, bashed to death by the ogre, goes 3 s after its dead state is set
-/// (0x0074F9D0, slot 52 0x0074D200), and its blocker with it; a living one, or a type kept when dead, stays.
+/// #296: the Alienage's gate, bashed to death by the ogre, goes 3 s after its animation ends (slot 51, 0x0074D200, not at the
+/// state's set, 0x0074F9D0), and its blocker with it; a living one, or a type kept when dead, stays.
 #[test]
 fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     let mut world = World::default();
@@ -1461,8 +1485,68 @@ fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     world.get_mut(kept).unwrap().state.insert("health", 0);
     set(&mut world, gate, 1);
     set(&mut world, kept, 1);
-    assert_eq!(world.get(gate).unwrap().destroy_at, Some(13.0));
+    assert_eq!(world.get(gate).unwrap().destroy_at, None, "not from the state's set");
+    world.now = 12.5;
+    crate::placeable_animation_done(&mut world, Some(&Gate), gate);
+    crate::placeable_animation_done(&mut world, Some(&Gate), kept);
+    assert_eq!(world.get(gate).unwrap().destroy_at, Some(15.5));
     assert_eq!(world.get(kept).unwrap().destroy_at, None, "a type kept when dead");
+    world.get_mut(gate).unwrap().destroy_at = None;
+    world.get_mut(gate).unwrap().state.insert("health", 150);
+    crate::placeable_animation_done(&mut world, Some(&Gate), gate);
+    assert_eq!(world.get(gate).unwrap().destroy_at, None, "alive");
+}
+
+/// A placeable whose template gives no Health has health 0 and so is dead (`InitFields` 0x0074EA90 stores 0 at +0x66C; `IsDead`
+/// is health at or below 0, 0x00695300).
+#[test]
+fn a_placeable_with_no_health_is_at_zero_and_dead() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let bench = world.add(ObjectType::Placeable, "bench", "bench", area, [0.0; 3]);
+    assert_eq!(world.health_of(bench), 0);
+    assert!(world.is_dead(bench));
+}
+
+/// CreateObject needs an area to create in, the controlled creature's (`CREATEOBJECT` 0x00669550): with none it makes nothing
+/// and answers OBJECT_INVALID, the world unchanged.
+#[test]
+fn create_object_without_a_controlled_creature_makes_nothing() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "area", "area", world.module(), [0.0; 3]);
+    let before = world.ids().len();
+    let l = crate::commands::Location {
+        area,
+        position: [0.0; 3],
+        facing: 0.0,
+        orientation: None,
+    };
+    let made = Functions::new(&mut world).create_object(32, "hurlock", l, "", true);
+    assert_eq!(made, crate::vm::value::OBJECT_INVALID);
+    assert_eq!(world.ids().len(), before);
+}
+
+/// IsInTrigger (0x0066DA90) answers from the creature's trigger list (+0xBA8, which crossings keep): in after the entry, out
+/// after the exit; an object that is no creature is in none.
+#[test]
+fn is_in_trigger_reads_the_creatures_region_list() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    let trigger = world.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+    let asked = |world: &mut World, who: u32| {
+        run(
+            world,
+            c,
+            vec![object(trigger), object(who), Op::Action { command: 39, args: 2 }],
+        )
+    };
+    assert_eq!(asked(&mut world, c), [Value::Int(0)]);
+    world.get_mut(c).unwrap().creature.regions.push(trigger);
+    assert_eq!(asked(&mut world, c), [Value::Int(1)]);
+    assert_eq!(asked(&mut world, trigger), [Value::Int(0)]);
+    world.get_mut(c).unwrap().creature.regions.clear();
+    assert_eq!(asked(&mut world, c), [Value::Int(0)]);
 }
 
 #[test]
@@ -1814,16 +1898,18 @@ fn the_conversation_globals_are_the_last_actions() {
     assert_eq!(call(&mut world, c, 443, &[]), [I(7)]);
 }
 
-/// Dialogue mode deactivates the hostiles on entering (0x0068F6B0: creatures, not dead, hostile to the party's group,
-/// active) and activates what it listed on leaving (0x0068F7A0), whether or not it died meanwhile; a party member stays
-/// active.
+/// Dialogue mode deactivates the creatures that were hostile when they were grouped, and activates what it listed on leaving
+/// (`DeactivateHostiles` 0x0068F6B0, `ReactivateHostiles` 0x0068F7A0), whether or not one died meanwhile: the test is the
+/// cached IsHostile `OnGroupChanged` (0x006B8250) wrote, so a hostility set in the matrix after the grouping changes nothing.
+/// A party member stays active, and the list is walked in the order the objects were registered.
 #[test]
-fn dialogue_mode_deactivates_and_reactivates_the_hostiles() {
+fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let creature = |world: &mut World, tag: &str, group: i32| {
         let c = world.add(ObjectType::Creature, tag, tag, area, [0.0; 3]);
         world.get_mut(c).unwrap().state.insert("group", group);
+        crate::combat::perception::cache_hostility(world, c);
         world.set_dead_for_test(c, false);
         c
     };
@@ -1832,6 +1918,9 @@ fn dialogue_mode_deactivates_and_reactivates_the_hostiles() {
     let dead = creature(&mut world, "dead", 1);
     let friend = creature(&mut world, "friend", 2);
     let ally = creature(&mut world, "ally", 1);
+    // Grouped friendly (group 3), then made hostile in the matrix: the exe's cache does not follow.
+    let later = creature(&mut world, "later", 3);
+    world.set_hostile(0, 3, true);
     world.set_dead_for_test(dead, true);
     world.get_mut(ally).unwrap().state.insert("follower_state", 1);
     world.set_game_mode(GameMode::Dialog, true);
@@ -1839,6 +1928,10 @@ fn dialogue_mode_deactivates_and_reactivates_the_hostiles() {
     assert!(!world.get(dying).unwrap().active);
     assert!(world.get(dead).unwrap().active, "a dead one is left alone");
     assert!(world.get(friend).unwrap().active);
+    assert!(
+        world.get(later).unwrap().active,
+        "a hostility set after its grouping is not its cache"
+    );
     assert!(world.get(ally).unwrap().active, "a party member stays active");
     world.set_dead_for_test(dying, true);
     world.set_game_mode(GameMode::Explore, true);
@@ -1848,4 +1941,24 @@ fn dialogue_mode_deactivates_and_reactivates_the_hostiles() {
         "one that died meanwhile is activated all the same"
     );
     assert!(world.get(dead).unwrap().active);
+}
+
+/// The id list dialogue mode walks is `ClientAIMaster`'s, in registration order, and holds only objects shown or still
+/// fading out (`SetVisible` 0x0069A950 registers, `UpdateFade` 0x00695A90 unregisters at nothing).
+#[test]
+fn the_visible_list_keeps_registration_order_and_drops_what_has_faded_out() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
+    let b = world.add(ObjectType::Creature, "b", "b", area, [0.0; 3]);
+    let position = |w: &World, id| w.visible_order().iter().position(|&x| x == id).unwrap();
+    assert!(position(&world, a) < position(&world, b));
+    crate::party::set_visible(&mut world, a, false, 0.0, 0.0);
+    assert!(world.visible_order().contains(&a), "fading out, still listed");
+    crate::party::tick_scene(&mut world, 1.0, 1.0);
+    assert!(!world.visible_order().contains(&a), "faded out, off the list");
+    crate::party::set_visible(&mut world, a, true, 0.0, 0.0);
+    assert!(position(&world, b) < position(&world, a), "re-registered at the end");
+    world.destroy(b);
+    assert!(!world.visible_order().contains(&b));
 }

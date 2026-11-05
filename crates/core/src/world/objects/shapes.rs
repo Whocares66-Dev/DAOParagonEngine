@@ -13,7 +13,7 @@ pub(super) const SHAPE_CONE: i32 = 2;
 /// A creature's StealthRadius (+0x7F4): how near a stealthed creature has to be for `GetClusterCenter` to count it. The
 /// constructor's value (`InitMembers` 0x006B4532, the float at 0x00AE7130), which the creature's load replaces with its
 /// field of that name (`CCCreature::ReadFields` 0x006C0B19 and 0x006C0B36); no other code writes it, and no template of the
-/// install carries the field. INFERRED (#169): that a saved game's value is that one; the save reader does not give it.
+/// install carries the field. The creature's writer has no such field (read), so a loaded game's value is the constructor's.
 const STEALTH_RADIUS: f32 = 3.0;
 
 /// The radius of an ability's area (`GetClusterCenter`, effect_access.md): persistent.gda's (96)

@@ -87,14 +87,14 @@ pub fn get(tree: &Tree, path: &str) -> Option<Option<String>> {
 pub(crate) fn sync(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<crate::world::level::Install>) {
     let pa = &mut world.0.plot_actions;
     if pa.table.is_empty() {
-        pa.load_table(|id| {
-            install
+        let ids = install.0.worksheet_rows(TABLE_PLOTACTIONDEFINES).unwrap_or_default();
+        pa.load_table(ids.into_iter().filter_map(|id| {
+            let set = install
                 .0
                 .worksheet_cell(TABLE_PLOTACTIONDEFINES, id, "ActionSet")
-                .ok()
-                .and_then(|c| c.number())
-                .map(|n| n as i32)
-        });
+                .ok()?;
+            Some((id, set.number()? as i32))
+        }));
     }
     if pa.stale && !pa.table.is_empty() {
         pa.set_set(pa.set);

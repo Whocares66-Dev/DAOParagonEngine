@@ -105,7 +105,7 @@ fn clip_of(
 fn placeable_looks(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut placeables: Query<(
@@ -117,6 +117,8 @@ fn placeable_looks(
     )>,
     mut kinds: Local<HashMap<i32, Option<(String, String)>>>,
 ) {
+    // The placeables whose animation ended this frame: `CCPlaceable::OnAnimEventAnimationDone` (0x0074D200) runs for each.
+    let mut ended: Vec<u32> = Vec::new();
     for (entity, object, rest, shown, player) in &mut placeables {
         let Some(o) = world.0.get(object.0) else { continue };
         let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
@@ -131,6 +133,7 @@ fn placeable_looks(
                 player.stop(transition);
                 player.play(idle).repeat();
                 shown.transition = None;
+                ended.push(object.0);
             }
             continue;
         }
@@ -149,6 +152,7 @@ fn placeable_looks(
                 .map(|clip| graph.add_clip(clips.add(clip), 1.0, graph.root))
         };
         let idle = add(animation_of(&install.0, &controller, state, state), false);
+        let changed = seen && before.is_some_and(|b| b != state);
         // A change seen (not the first look, which shows the state's idle at once): the transition
         // from the state it left.
         let first = !seen || before.is_none();
@@ -161,6 +165,11 @@ fn placeable_looks(
             (_, Some(i)) => _ = player.play(i).repeat(),
             _ => {}
         }
+        // A state with no transition clip has none to end (INFERRED, #169: the exe reaches the done handler through the state's
+        // own animation's end events, which this host does not raise), so the change itself is taken as its end.
+        if changed && transition.is_none() {
+            ended.push(object.0);
+        }
         commands.entity(entity).insert((
             player,
             AnimationGraphHandle(graphs.add(graph)),
@@ -170,6 +179,12 @@ fn placeable_looks(
                 transition: transition.filter(|_| !first),
             },
         ));
+    }
+    if !ended.is_empty() {
+        let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+        for o in ended {
+            paragon_core::placeable_animation_done(&mut world.0, Some(&data), o);
+        }
     }
 }
 

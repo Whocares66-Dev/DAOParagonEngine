@@ -28,14 +28,17 @@ impl Functions<'_> {
         no_perm_death: i32,
     ) -> u32 {
         let name = crate::world::pool::pool_key(template);
-        // The controlled creature's area (0x0069D2E0, then its Area); with no controlled creature (a host without a party, a
-        // test) the location's, INFERRED.
-        let area = self
+        // The controlled creature's area (`CClientExoApp::GetControlledCreatureArea` 0x005D6B30, ID 10549): `CREATEOBJECT`
+        // (0x00669550) with no area makes nothing and answers OBJECT_INVALID (the jump to 0x0066979B with the result still -1);
+        // there is no fallback to the location's area.
+        let Some(area) = self
             .world
             .object(crate::party::controlled(self.world))
             .map(|c| c.area)
             .filter(|&a| self.world.get(a).is_some())
-            .unwrap_or(l.area);
+        else {
+            return OBJECT_INVALID;
+        };
         if kind_of(kind) == Some(ObjectType::Creature) && self.world.pool(area, &name).is_some() {
             let id = self.take_pooled(area, &name, l, script, active);
             if id != OBJECT_INVALID {
@@ -97,6 +100,7 @@ impl Functions<'_> {
                     o.state.extend(t.state);
                     o.abilities.extend(t.abilities);
                     o.appearance = t.appearance;
+
                     if let Some(range) = t.perception_range {
                         o.creature.perception_range = range;
                     }
@@ -107,6 +111,11 @@ impl Functions<'_> {
                 }
                 if !script.is_empty() {
                     o.script = script.to_string();
+                }
+                // The template's GroupId goes through `SetGroupId` (`CCCreature::ReadFields` 0x006C0833), which caches the
+                // creature's IsHostile (`OnGroupChanged` 0x006B8250).
+                if k == ObjectType::Creature {
+                    crate::combat::perception::cache_hostility(self.world, id);
                 }
                 if k == ObjectType::Creature && self.data.is_some() {
                     self.load_items_from_template(id, &name, true);
@@ -140,7 +149,8 @@ impl Functions<'_> {
     /// and `SetActive(bSpawnActive)` (0x006B5D90), whose activation makes the controller (`CreatePhysicsController`
     /// 0x006B1ED0, with the forced snap outside the loading mode: [`Self::snap_placement_forced`] as `make_object` has it), and the
     /// override script (0x00669550). A pooled creature sends no SPAWN (DAOLib dev/LOAD_EVENTS.md). A pool with none available gives
-    /// OBJECT_INVALID: the exe's return register at the loop's end is unread (INFERRED, #169).
+    /// null (`CCArea::CreateObject` 0x00687830: EBP, the result, is set only to the object made or the pooled creature taken and
+    /// moved to EAX at the exit, 0x0068787E, 0x0068792A, 0x00687953), which the script command's result is as OBJECT_INVALID.
     fn take_pooled(&mut self, area: u32, name: &str, l: Location, script: &str, active: bool) -> u32 {
         let Some(id) = self.world.first_available_pooled(area, name) else {
             return OBJECT_INVALID;
@@ -173,7 +183,8 @@ impl Functions<'_> {
     /// the health handler runs, so a corpse is revived by it, `OnHealthChanged` 0x006BC4B0), its team taken out of the area's
     /// team of the current one and put in the original's, and its slot 0xB0 `Play(1, 1.0, -1.0, 1)` (the idle row at once,
     /// which stands a corpse up: the host's, from its health). The original team (+0x3C8) is the team the creature had before
-    /// a script first changed it (INFERRED: a save does not keep it here).
+    /// a script first changed it: `ReadFields` stores the saved TeamId into +0x3C4 and +0x3C8 alike (0x0069B154; DAOLib
+    /// dev/COMBAT.md), so a loaded creature's original team is its team at the load.
     pub(crate) fn reset_pooled_creature(&mut self, id: u32) {
         if self.world.get(id).is_none_or(|o| o.creature.pool.is_none()) || self.world.pool_available(id) {
             return;

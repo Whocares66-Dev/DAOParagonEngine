@@ -22,8 +22,8 @@ pub struct SavedItem {
     pub material: i32,
     pub ability: i32,
     pub value: i32,
-    /// The template's Cost as saved (`BaseCost`); 0 for none.
-    pub base_cost: i32,
+    /// The template's Cost as saved (`BaseCost`, field 0x3FD): none where the save has not the field.
+    pub base_cost: Option<i32>,
     pub locals: Locals,
     pub props: ItemProps,
     /// The runes' templates in their slots, empty for an empty slot (`ItemSubitemsResRefs`, 1019).
@@ -100,10 +100,10 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
         data.ability = saved.ability;
     }
     data.value = saved.value;
-    // The loader reads BaseCost over the template's where the save has it (0x007586B0); a save without it (0 here) is
-    // taken to leave the template's, which is inferred.
-    if saved.base_cost != 0 {
-        data.base_cost = saved.base_cost;
+    // The loader reads BaseCost over the template's only where the save has the field (`CCItem::LoadFromStruct` 0x00758340,
+    // the read at 0x007586B0), even when its value is 0.
+    if let Some(cost) = saved.base_cost {
+        data.base_cost = cost;
     }
     data.props = saved.props.clone();
     // The Position's y is a stacking group only in a container's list; in equipment it is the weapon set.

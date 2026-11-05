@@ -91,6 +91,7 @@ fn hover(
     under: Res<UnderCursor>,
     over: Res<crate::ui::hud::PointerOverGui>,
     world: Res<ScriptWorld>,
+    install: Res<crate::world::level::Install>,
     shown: Query<(&ScriptObject, &Visibility)>,
     mut glow: ResMut<ObjectGlow>,
 ) {
@@ -99,9 +100,9 @@ fn hover(
     let now = match *under {
         UnderCursor::Object(id) if w.interface.game_mode.is_explore_or_combat() && !over.over && drawn(id) => {
             w.get(id).and_then(|o| match o.kind {
-                paragon_core::ObjectType::Creature => {
-                    (!w.creature_dead(id) || paragon_core::lootable_body_bag(w, id).is_some()).then_some(id)
-                }
+                paragon_core::ObjectType::Creature => (!w.creature_dead(id)
+                    || crate::scripting::install_data::lootable_body_bag(w, &install.0, id).is_some())
+                .then_some(id),
                 paragon_core::ObjectType::Placeable => interactive(o).then_some(id),
                 _ => None,
             })
@@ -120,11 +121,11 @@ pub(crate) fn interactive(o: &paragon_core::Object) -> bool {
 /// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, read as above): interactive, and a corpse with a lootable
 /// body bag, else hostile, or the mode not combat, or its combat word set. The floaty layer's name plates ask it too
 /// (floaty.rs, 0x006A52C0).
-pub(crate) fn creature_can_glow(w: &paragon_core::World, id: u32) -> bool {
+pub(crate) fn creature_can_glow(w: &paragon_core::World, install: &daolib_sys::Index, id: u32) -> bool {
     let Some(o) = w.get(id) else { return false };
     interactive(o)
         && if w.creature_dead(id) {
-            paragon_core::lootable_body_bag(w, id).is_some()
+            crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
         } else {
             paragon_core::hostile_to(w, paragon_core::controlled(w), id)
                 // Combat is 0x005D5E70's 1.
@@ -136,6 +137,7 @@ pub(crate) fn creature_can_glow(w: &paragon_core::World, id: u32) -> bool {
 /// `UpdateGlow` (0x006965E0) of an object, as the colour its slot 0x1B8 gives: black for none.
 fn colour_of(
     w: &paragon_core::World,
+    install: &daolib_sys::Index,
     ground: Option<&crate::movement::ground::Ground>,
     rooms: &crate::world::rooms::RoomVisibility,
     glow: &ObjectGlow,
@@ -145,9 +147,9 @@ fn colour_of(
     let Some(o) = w.get(id) else { return Vec3::ZERO };
     let controlled = paragon_core::controlled(w);
     // The mouse-over byte +0x42F: the hovered object, and a hovered corpse's lootable body bag.
-    let hovered = glow
-        .hover
-        .is_some_and(|h| h == id || (w.creature_dead(h) && paragon_core::lootable_body_bag(w, h) == Some(id)));
+    let hovered = glow.hover.is_some_and(|h| {
+        h == id || (w.creature_dead(h) && crate::scripting::install_data::lootable_body_bag(w, install, h) == Some(id))
+    });
     let lit = glow.key || hovered || inside.contains(&id);
     match o.kind {
         paragon_core::ObjectType::Placeable => {
@@ -163,7 +165,7 @@ fn colour_of(
         }
         paragon_core::ObjectType::Creature => {
             let hostile = paragon_core::hostile_to(w, controlled, id);
-            match (creature_can_glow(w, id) && lit, hostile) {
+            match (creature_can_glow(w, install, id) && lit, hostile) {
                 (false, _) => Vec3::ZERO,
                 (true, true) => HOSTILE,
                 (true, false) => CREATURE,
@@ -181,6 +183,7 @@ fn draw(
     drag: Res<crate::input::controls::DragBox>,
     aimed: Res<crate::input::aim::AimArea>,
     world: Res<ScriptWorld>,
+    install: Res<crate::world::level::Install>,
     ground: Option<Res<crate::movement::ground::Ground>>,
     rooms: Res<crate::world::rooms::RoomVisibility>,
     objects: Query<(Entity, &ScriptObject, Option<&Glowing>)>,
@@ -193,7 +196,7 @@ fn draw(
     // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs): both light an object alike.
     let inside: Vec<u32> = drag.inside().iter().chain(&aimed.inside).copied().collect();
     for (entity, object, glowing) in &objects {
-        let colour = colour_of(w, ground.as_deref(), &rooms, &glow, &inside, object.0);
+        let colour = colour_of(w, &install.0, ground.as_deref(), &rooms, &glow, &inside, object.0);
         if colour == Vec3::ZERO && glowing.is_none() {
             continue;
         }

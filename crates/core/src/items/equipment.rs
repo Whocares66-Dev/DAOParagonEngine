@@ -2,9 +2,9 @@
 //! and the hands, and the weapons' ammunition and projectiles.
 
 use super::{
-    EVENT_EQUIP, EVENT_UNEQUIP, ItemData, ItemTemplate, NO_AMMO, NO_EVENTS, NO_WRAPPER_CHECK, SLOT_BITE, SLOT_INVALID,
-    SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set,
-    hands_of, in_slot, resolve_set, stat_of, stats_of,
+    EQUIP_EVENT_FLAG, EVENT_EQUIP, EVENT_UNEQUIP, ItemData, ItemTemplate, NO_AMMO, NO_EVENTS, NO_WRAPPER_CHECK,
+    SLOT_BITE, SLOT_INVALID, SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, TABLE_APPEARANCE, TABLE_AREA_DATA, TS_MATERIAL,
+    WEAPON_SLOTS, active_set, hands_of, in_slot, resolve_set, stat_of, stats_of,
 };
 use crate::combat::attack::RANGED_CAP;
 
@@ -302,8 +302,8 @@ impl Functions<'_> {
         self.unapply_item_properties(creature, item);
     }
 
-    /// EQUIP or UNEQUIP, delivered at once to the creature: object 0 the item, int 0 the slot,
-    /// int 1 the global flag bit (not read: 0). First, as the creature's item-equipped and
+    /// EQUIP or UNEQUIP, delivered at once to the creature (`CCCreature::OnItemEquipped` 0x006C16E0): object 0 the item, int 0
+    /// the slot, int 1 bit 7 of the global inventory flags. First, as the creature's item-equipped and
     /// -unequipped handlers do, its weapon condition and the passives on it (properties.rs).
     pub(crate) fn equip_event(&mut self, kind: i32, creature: u32, item: u32, slot: i32) {
         // The weapon style is worked out again (`0x006B8D40`) by both handlers (`0x006C1808`, `0x006C1A8B`), but
@@ -322,7 +322,7 @@ impl Functions<'_> {
         e.creator = creature;
         e.target = creature;
         e.objects = vec![item];
-        e.ints = vec![slot, 0];
+        e.ints = vec![slot, i32::from(self.world.inventory_flags & EQUIP_EVENT_FLAG != 0)];
         if let Err(error) = self.run_on_object(creature, e) {
             self.log.push(format!("event {kind} of {creature}: {error}"));
         }
@@ -398,7 +398,7 @@ impl Functions<'_> {
     /// read in the exe by lib-agent-2 (2026-10-18, lib-agent-2-wstyle.md): chosen only for a
     /// creature whose apr_base `CombatModelTree` contains "combat_humanoid" (the gate `0x006A25A0`
     /// to `0x0069F030`), else 0; then the chooser `0x007C3500` from the main hand, then the off hand
-    /// (bitm_base `Type`; `WeaponWield` is not read), the record's id mapped by `0x007C3600`:
+    /// (bitm_base `Type`; the chooser has no `WeaponWield` column), the record's id mapped by `0x007C3600`:
     /// - main empty, or its Type not 2 (a bow, a staff, ...): the default record, 0;
     /// - main Type 2 with EquippableSlots 1 (two-handed): TW, 3, the off hand not looked at;
     /// - main Type 2 one-handed: off empty OW, 1; off a shield (3) WS, 1; off Type 2 DW, 2; any
@@ -457,10 +457,10 @@ impl Functions<'_> {
     /// answers non-zero, and either the creature has loot (`0x006A90D0`, whose item test `0x006A4440` is
     /// the item's byte +0x4B0, bDroppable: see `has_loot`) or the bag's inventory (`+0x678`) has items.
     /// The `+0x100` (`CCPlaceable` `0x0074C720`) is column 0 of the bag's state (+0x658) in its state
-    /// controller (+0x654, `0x00A3BAE0`), 0 with no controller, and 0 for a 4 when +0x2C4 is set; that it is the bag
-    /// being interactive is [I], as `lootable_body_bag` takes it (the one test of 0x006AB100).
+    /// controller (+0x654, `0x00A3BAE0`), 0 with no controller, and 0 for a 4 when +0x2C4 is set
+    /// (`placeable_action`).
     fn keeps_style_on_unequip(&self, creature: u32) -> bool {
-        crate::items::loot::lootable_body_bag(self.world, creature).is_some()
+        crate::items::loot::lootable_body_bag(self.world, self.data, creature).is_some()
     }
 
     /// `CCCreature::Equip`: an item into a slot of a weapon set (255 lets the item choose: its
@@ -497,6 +497,24 @@ impl Functions<'_> {
         if in_slot(self.world, creature, slot, set) == Some(item) {
             return true;
         }
+        // Ammunition that is not made (`CCCreature::Equip` 0x006BC7F0, first step): the made ammunition of the set is destroyed
+        // (`DestroyMadeAmmo` 0x006A5CD0), then, only with a main hand item, that item's bitm_base `Ammo` (0xE6203B7E) is
+        // compared with the new ammunition's base item, and a main hand that shoots none, or another, is unequipped, the off hand
+        // with it. With no main hand item nothing is unequipped.
+        if self.base_column(item, "Type") == Some(TYPE_AMMO) && !self.is_made(item) {
+            self.destroy_made_ammo(creature, set);
+            if let Some(main) = in_slot(self.world, creature, SLOT_MAIN, set) {
+                let base = self.item(item).map_or(0, |i| i.base_item);
+                let shoots = self.base_column(main, "Ammo").unwrap_or(0);
+                if shoots == 0 || shoots != base {
+                    for hand in [SLOT_MAIN, SLOT_OFFHAND] {
+                        if let Some(h) = in_slot(self.world, creature, hand, set) {
+                            self.unequip_in(h, false);
+                        }
+                    }
+                }
+            }
+        }
         // `Equipment::CanAdd` (0x007970D0) asks `CanEquipItemInSlot` (0x006AF630, with the creature's use test) of the slot
         // before the item moves, unless the global flags hold 0x100 (the wrappers' bypass); `CCCreature::Equip` 0x006BC7F0
         // does not set it, so the inventory screen and EquipItem refuse an item the creature cannot use.
@@ -531,18 +549,6 @@ impl Functions<'_> {
         {
             self.unequip_in(ammo, false);
         }
-        // Ammunition the main hand does not shoot clears the hands (read in outline, so inferred: #169).
-        if kind == TYPE_AMMO {
-            let base = self.item(item).map_or(0, |i| i.base_item);
-            let shoots = main.and_then(|m| self.base_column(m, "Ammo")).unwrap_or(0);
-            if shoots == 0 || shoots != base {
-                for hand in [SLOT_MAIN, SLOT_OFFHAND] {
-                    if let Some(h) = in_slot(self.world, creature, hand, set) {
-                        self.unequip_in(h, false);
-                    }
-                }
-            }
-        }
         let in_active = set == active || !WEAPON_SLOTS.contains(&slot);
         let Some(o) = self.world.get_mut(creature) else {
             return false;
@@ -562,9 +568,11 @@ impl Functions<'_> {
         }
         if in_active {
             self.add_stats(creature, item);
-            // Outside the weapons' slots the item's effect record is replayed (holder slot 5, 0x007A17D0 at 0x006C1859),
-            // before the stats' recompute and EQUIP (effect_access.md, AddItemVisualEffect). The weapons' replay is
-            // 0x006A0F10, whose trigger was not read [I]; the host draws a wielded weapon's record as it is.
+            // Outside the weapons' slots (main hand, off hand, ranged: `OnItemEquipped` 0x006C16E0's `weapon` test) the item's
+            // effect record is replayed (holder slot 5, 0x007A17D0 at 0x006C1859), before the stats' recompute and EQUIP
+            // (effect_access.md, AddItemVisualEffect). A weapon's replays nothing: its record is the model's, which the host
+            // draws with it, with the stealth and ghost treatments of a hand item (`ApplyHandItemStealth`,
+            // `ApplyGhostVfxToItem`). 0x006A0F10 is `SetEffectsActive`, a cutscene actor's show and hide, not an equip hook.
             if !WEAPON_SLOTS.contains(&slot) {
                 self.replay_item_effects(item);
             }

@@ -63,6 +63,7 @@ pub use combat::melee_ring::{
     refresh_bodies as refresh_melee_bodies, sweep as sweep_melee_rings, within_band,
 };
 pub use combat::modal::{BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now};
+pub use combat::perception::cache_hostility;
 pub use combat::perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use combat::perception::{
     Survival, SurvivalTables, blocks_sight, perceive_with, rebuild_creature_trees, refresh_survival, survival,
@@ -152,6 +153,7 @@ pub use world::creature::{
     DEFAULT_SOUND_SET, SOUND_SET, load_sound_set, restore_immortal, set_immortal, set_sound_set, sound_set, state_key,
 };
 pub use world::game::{Data, ObjectTemplate};
+pub use world::objects::placeables::placeable_animation_done;
 pub use world::objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use world::placement::{Controller, Placed, SafeProbe};
 pub use world::plots::stored as plot_stored;

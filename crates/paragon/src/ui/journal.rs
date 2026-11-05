@@ -259,7 +259,7 @@ pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
 /// entries are new).
 pub fn journal_view(
     tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
+    world: ResMut<ScriptWorld>,
     install: Res<Install>,
     talks: Res<Talks>,
     time: Res<Time<Real>>,
@@ -276,8 +276,6 @@ pub fn journal_view(
     let plots: &[std::sync::Arc<paragon_core::PlotData>] = crate::scripting::plots::all(&install.0);
     let now = unlocked(&world.0, plots, &ids);
     if watch.known.is_none() {
-        // The first look: what is unlocked is read.
-        world.0.journal.codex_read.extend(now.iter().cloned());
         watch.known = Some(now.clone());
     }
     if !up {

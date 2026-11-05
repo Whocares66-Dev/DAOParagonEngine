@@ -272,7 +272,8 @@ pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: 
 /// What the object's slot +0x120 answers, the int under both GetHealth (`ScriptCommand` 233,
 /// 0x0065A1E0) and IsDead (237, 0x0065A3A0 into `CCObject::ForScript_IsDead` 0x00695300): read in
 /// the exe's disassembly. A creature's health current, truncated to an int (0.4 is 0); a
-/// placeable's health (+0x66C, as SetPlaceableHealth keeps it; 0 where none was set, inferred);
+/// placeable's health (+0x66C, as SetPlaceableHealth keeps it; 0 where none was set: `InitFields` 0x0074EA90 stores 0, and
+/// `ReadFields` 0x00750370 reads "Health" as a short defaulting to the current value);
 /// a waypoint's slot answers 1; every other object, and no object, -1. A creature with no stored
 /// current has properties.gda's default (`get`), so it is not dead before anything sets it.
 pub fn health_of(world: &World, object: u32) -> i32 {
@@ -612,7 +613,9 @@ impl Functions<'_> {
 /// loader's on-equip (`0x006C16E0`, run for each active-set item whatever +0xC58: its call to `0x0071B970` at
 /// `0x006C18A8` sits outside the +0xC58 test that guards the item's stats) works the condition out from the hands
 /// and puts the conditional passives on: `restore_item` does that through `weapons_changed` (#303). That +0x1B8 is
-/// still the stats' constructor's 0xFF (`0x0071E940`) when the saved equipment is added is inferred.
+/// still the stats' constructor's 0xFF (`0x0071E940`) when the saved equipment is added is read: a search of the exe for
+/// stores to the stats' +0x1B8 finds only the constructor (0x0071EA8F) and `ReapplyPassivesForCondition` 0x0071B970
+/// (0x0071BA2B), whose callers are `OnItemEquipped` and `OnItemUnequipped`.
 pub fn restore_passives(f: &mut Functions<'_>, creature: u32) {
     let Some(abilities) = f
         .world

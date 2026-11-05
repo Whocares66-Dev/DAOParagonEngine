@@ -18,7 +18,8 @@ use crate::world::ObjectType;
 /// A backpack's most entries by default, stacks counting one each: the base constructor `ListItemLocation`
 /// (0x007CAAE0) sets the attribute at +0x28 to 0x60. That attribute is what `can_add` tests
 /// (`World::max_slots`: the party's for a pool member, which `SetMaxInventorySize` changes); a placeable's
-/// is taken to start the same (inferred: it is the same class).
+/// starts the same: its item location is an `ItemRepository` (0x0080D310) whose constructor runs `ListItemLocation`'s
+/// (0x0080D33E), and `InitFields` 0x0074EA90 makes it.
 pub const BACKPACK_MAX: usize = 96;
 
 /// bitm_base row 17, "Money - Copper": an item of StackSize 1,000,000, which an `Inventory` keeps in its
@@ -157,21 +158,27 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
 
 /// `CCCreature::HasLootableBodyBag` (0x006AB100; DAOLib dev/ITEMS.md, "0x006AB100"): a dead creature's body bag, when it
 /// has one worth a click. The exe asks: the creature dead (its vtable +0x1D0); its bag (+0x790) a placeable
-/// (`GetPlaceableById` 0x005D5B40); the bag's vtable +0x100(0) non-zero (not read: taken here as the bag being
-/// interactive, inferred, #169); and something to take: the creature's money above 0 or an item of its equipment or
-/// backpack for which the predicate 0x006A4440 holds (not read: taken here as the item being droppable, what the bag's
-/// fill moves, `fill_body_bag`; inferred, #169), or the bag's own inventory not empty. The click's use of it is
+/// (`GetPlaceableById` 0x005D5B40); the bag's vtable +0x100(0) non-zero, `CCPlaceable::GetAction` 0x0074C720: the primary
+/// action its current state offers ([`placeable_action`]), not its interactive flag (a bag made not interactive that still holds
+/// items is lootable, and a state with no action never is); and something to take: the creature's money above 0 or an item of
+/// its equipment or backpack for which the predicate 0x006A4440 holds (`CCItem::IsDroppableByte`: item +0x4B0, what the
+/// bag's fill moves, `fill_body_bag`), or the bag's own inventory not empty. A host with no state tables (`data` none) has
+/// no action to offer. The click's use of it is
 /// `GameModeExplore::GetPrimaryActionKind` (0x0070CAD0): kind 8 (use) for such a corpse, and
 /// `GameModeExplore::PerformActionOnTarget` (0x00712830) swaps the corpse for its bag before `Orders::UseObject`
 /// (DAOLib dev/GUI.md, "What the click does by target").
-pub fn lootable_body_bag(world: &crate::world::World, creature: u32) -> Option<u32> {
+pub fn lootable_body_bag(
+    world: &crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    creature: u32,
+) -> Option<u32> {
     let c = world.get(creature).filter(|c| c.kind == ObjectType::Creature)?;
     if !world.creature_dead(creature) {
         return None;
     }
     let bag = crate::combat::body_bag::body_bag(world, creature);
     let b = world.get(bag).filter(|b| b.kind == ObjectType::Placeable)?;
-    if b.state.get("interactive").copied().unwrap_or(0) == 0 {
+    if crate::world::objects::placeables::placeable_action(world, data, bag, 0) == 0 {
         return None;
     }
     (crate::combat::body_bag::has_loot(world, c) || !b.inventory.is_empty()).then_some(bag)
@@ -252,6 +259,10 @@ mod tests {
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             // apr_base row 77's CorpseModel is a coin bag.
             (table == 2 && column == "CorpseModel" && row == 77).then(|| COIN_BAG_MODEL.to_owned())
+        }
+        /// A body bag's controller: state 0 offers Action0 (a use), state 1 none.
+        fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
+            Some([i32::from(state == 0) * 3, 0, 0, 0, 0, 0, 0])
         }
         fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
             let (base, stack, plot, recipe) = match resref {
@@ -750,23 +761,30 @@ mod tests {
         let vial = s.give(corpse, "sword", 1);
         // Alive: no.
         s.world.set_dead_for_test(corpse, false);
-        assert_eq!(lootable_body_bag(&s.world, corpse), None);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
         // Dead with a droppable item: its bag.
         s.world.set_dead_for_test(corpse, true);
-        assert_eq!(lootable_body_bag(&s.world, corpse), Some(bag));
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
         // The item moved into the bag: still the bag.
         s.with(|f| fill_body_bag(f, bag));
         assert!(s.world.backpack(bag).contains(&vial));
-        assert_eq!(lootable_body_bag(&s.world, corpse), Some(bag));
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
         // Emptied (taken by the hero): nothing to take, and the bag not interactive.
         let hero = s.hero;
         s.with(|f| acquire_all_items(f, hero, bag));
-        assert_eq!(lootable_body_bag(&s.world, corpse), None);
-        // A bag not interactive is not offered, whatever it holds.
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
+        // A bag made not interactive that holds items is still offered: the test is its state's primary action
+        // (0x0074C720), not the interactive flag.
         s.give(bag, "sword", 1);
         s.world.get_mut(bag).unwrap().state.insert("interactive", 0);
-        assert_eq!(lootable_body_bag(&s.world, corpse), None);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
+        // A state with no primary action offers nothing, whatever the bag holds.
+        s.world.get_mut(bag).unwrap().state.insert(crate::PLACEABLE_STATE, 1);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
+        // No state tables, no action.
+        s.world.get_mut(bag).unwrap().state.insert(crate::PLACEABLE_STATE, 0);
+        assert_eq!(lootable_body_bag(&s.world, None, corpse), None);
         // Not a creature: none.
-        assert_eq!(lootable_body_bag(&s.world, bag), None);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), bag), None);
     }
 }

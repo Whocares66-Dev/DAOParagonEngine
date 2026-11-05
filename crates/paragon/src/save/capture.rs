@@ -764,7 +764,8 @@ pub fn capture(
             })
             .map(|(guid, words)| SavedPlot { guid, words })
             .collect(),
-        unread_codex: world.journal.unread_codex.clone(),
+        // The plot manager's list is derived at the write from the journal's codex (`capture_any`, which has the install).
+        unread_codex: Vec::new(),
         seen_lines: {
             let mut l: Vec<u32> = world.lines_spoken.iter().copied().collect();
             l.sort_unstable();
@@ -1075,6 +1076,7 @@ pub fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std:
     let mut save = capture(&script.0, base.as_deref(), &tree, &outline, &live)?;
     if let Some(install) = world.get_resource::<crate::world::level::Install>() {
         split_save_abilities(&mut save, &install.0);
+        save.party.unread_codex = crate::scripting::plots::unread_codex(&script.0, &install.0);
     }
     Ok((save, base))
 }

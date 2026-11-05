@@ -245,6 +245,10 @@ impl Tables {
 }
 
 impl Data for Tables {
+    /// Every placeable's state offers a primary action (a body bag's use).
+    fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+        Some([3, 0, 0, 0, 0, 0, 0])
+    }
     fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
         self.ints.get(&(table, column.to_ascii_lowercase(), row)).copied()
     }
@@ -957,6 +961,8 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
     data.creatures.get_mut("mage").unwrap().backpack[0].droppable = true;
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
+    let hero = w.add(ObjectType::Creature, "hero", "hero", area, [500.0, 500.0, 0.0]);
+    crate::party::select(&mut w, hero, false);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     let l = crate::Location {
@@ -1710,8 +1716,6 @@ fn a_corpse_with_loot_in_its_bag_keeps_its_weapon_style_through_an_unequip() {
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
     let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), [0.0; 3]);
-    // A spawned bag is interactive (the one test of 0x006AB100 here, `lootable_body_bag`).
-    w.get_mut(bag).unwrap().state.insert("interactive", 1);
     let sword = made(&mut w, 2);
     w.get_mut(sword).unwrap().item.as_mut().unwrap().droppable = false;
     let mut f = Functions::new(&mut w);
@@ -2013,4 +2017,89 @@ fn an_item_added_to_the_party_is_newly_acquired_until_the_screen_clears_it() {
     f.world.get_mut(b).unwrap().item.as_mut().unwrap().props.stacking_group = 1.0;
     crate::items::clear_newly_acquired(f.world, a);
     assert!(!mark(&f, a) && mark(&f, b));
+}
+
+/// `CCItem::LoadFromStruct` (0x00758340) reads BaseCost (0x3FD) only where the save has the field, and then whatever it holds,
+/// 0 too: a saved zero overrides the template's cost, an absent field leaves it.
+#[test]
+fn a_saved_zero_base_cost_overrides_the_template_and_an_absent_one_does_not() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let mut base = |saved: SavedItem| {
+        let id = restore_item(&mut f, c, &saved, Holding::Pack).unwrap();
+        f.world.get(id).unwrap().item.as_ref().unwrap().base_cost
+    };
+    let plain = SavedItem {
+        resref: "sword".into(),
+        stack: 1,
+        ..SavedItem::default()
+    };
+    let template = base(plain.clone());
+    let zero = base(SavedItem {
+        base_cost: Some(0),
+        ..plain.clone()
+    });
+    let seven = base(SavedItem {
+        base_cost: Some(7),
+        ..plain
+    });
+    assert_eq!((zero, seven), (0, 7));
+    assert_eq!(template, data.item_template("sword").map_or(0, |t| t.cost));
+}
+
+/// `CCCreature::Equip` (0x006BC7F0), the ammunition's first step: with no main hand item nothing is unequipped, so arrows put
+/// on beside a shield leave the shield.
+#[test]
+fn ammunition_equipped_into_an_empty_main_hand_keeps_the_shield() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (shield, arrows) = (made(&mut w, 6), made(&mut w, 27));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
+    assert!(f.equip(c, arrows, SLOT_RANGEDAMMO, -1));
+    assert_eq!(in_slot(f.world, c, SLOT_OFFHAND, 0), Some(shield));
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), Some(arrows));
+}
+
+/// The same step: ammunition the main hand's launcher does not shoot (its bitm_base `Ammo`) takes the hands off, and the
+/// made ammunition the launcher had is destroyed first (0x006A5CD0); the ammunition it does shoot leaves the hand be.
+#[test]
+fn ammunition_the_main_hand_does_not_shoot_clears_the_hands() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (crossbow, arrows, bolts) = (made(&mut w, 20), made(&mut w, 27), made(&mut w, 28));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, crossbow, SLOT_MAIN, -1));
+    let made_bolts = in_slot(f.world, c, SLOT_RANGEDAMMO, 0).expect("bolts made for the crossbow");
+    assert!(f.equip(c, bolts, SLOT_RANGEDAMMO, -1));
+    assert!(
+        f.world.get(made_bolts).is_none(),
+        "the made ammunition is destroyed first"
+    );
+    assert_eq!(
+        in_slot(f.world, c, SLOT_MAIN, 0),
+        Some(crossbow),
+        "bolts are what it shoots"
+    );
+    assert!(f.equip(c, arrows, SLOT_RANGEDAMMO, -1));
+    assert_eq!(in_slot(f.world, c, SLOT_MAIN, 0), None, "arrows are not");
+}
+
+/// An item's effects are the wearer's only in the active weapon set (`OnItemEquipped` 0x006C16E0 sets the item's wearer for
+/// that set alone), so a rune put in one stowed in the other set changes no effects.
+#[test]
+fn only_an_item_of_the_active_set_has_a_wearer() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (active, stowed) = (made(&mut w, 2), made(&mut w, 2));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, active, SLOT_MAIN, 0));
+    assert!(f.equip(c, stowed, SLOT_MAIN, 1));
+    assert_eq!(f.wearer(active), Some(c));
+    assert_eq!(f.wearer(stowed), None);
 }

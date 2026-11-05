@@ -464,9 +464,9 @@ impl Functions<'_> {
         c.script = script;
         c.locals = locals;
         c.strings = strings;
-        // The effect record's effects are copied (`CopyFrom` 0x007589D0, the item visual effects among them); the
-        // exe copies only those whose +0x48 is 0, which is not read: every one is copied here (inferred).
-        c.effects = effects;
+        // The effect record's effects are copied (`CopyFrom` 0x007589D0, the item visual effects among them), only those whose
+        // word at +0x48, the invalid mark a script's effect-invalidating command sets (0x007A1920), is 0.
+        c.effects = effects.into_iter().filter(|e| !e.invalid).collect();
         self.fit_runes(id);
         if !keep && let Some(i) = self.item_mut(item) {
             i.stack -= n;

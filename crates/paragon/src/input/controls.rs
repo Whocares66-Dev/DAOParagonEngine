@@ -693,7 +693,7 @@ fn cursor_pick_traced(
         collision.room_at(at).and_then(|r| scene.rooms.state_of(r)) == Some(crate::world::rooms::NEVER_SEEN)
     };
     pick(&hits, scene.flag_b(), hidden_room, |id| {
-        object_verdict(w, collision, &scene.rooms, controlled, id)
+        object_verdict(w, install, collision, &scene.rooms, controlled, id)
     })
 }
 
@@ -832,6 +832,7 @@ pub fn placeable_in_view(
 
 fn object_verdict(
     w: &paragon_core::World,
+    install: &daolib_sys::Index,
     scene: &crate::movement::ground::Ground,
     rooms: &crate::world::rooms::RoomVisibility,
     controlled: u32,
@@ -845,7 +846,7 @@ fn object_verdict(
             let passed = id == controlled
                 || !interactive
                 || stealth
-                || (w.creature_dead(id) && paragon_core::lootable_body_bag(w, id).is_none());
+                || (w.creature_dead(id) && crate::scripting::install_data::lootable_body_bag(w, install, id).is_none());
             if passed { Verdict::Skip } else { Verdict::Take }
         }
         paragon_core::ObjectType::Placeable => {
@@ -869,12 +870,12 @@ fn act_on(world: &mut ScriptWorld, install: &daolib_sys::Index, target: u32, con
         crate::world::interact::use_object(world, install, target, controlled);
         return;
     }
-    let kind = creature_kind(w, target, has_dialog);
+    let kind = creature_kind(w, install, target, has_dialog);
     if w.creature_dead(target) {
         // A corpse's use goes to its bag in its place (GameModeExplore::PerformActionOnTarget 0x00712830, then
         // Orders::UseObject; DAOLib dev/GUI.md, "What the click does by target"). #238: the Wilds' blood vials are taken
         // this way.
-        if let Some(bag) = paragon_core::lootable_body_bag(w, target) {
+        if let Some(bag) = crate::scripting::install_data::lootable_body_bag(w, install, target) {
             crate::world::interact::use_object(world, install, bag, controlled);
         }
         return;
@@ -915,10 +916,10 @@ pub const KIND_NONE: i32 = -1;
 /// a corpse 8 (use) when it has a lootable body bag (`CCCreature::HasLootableBodyBag` 0x006AB100), else 0; a hostile
 /// one 4 (attack, by its `IsHostile` at +0x4E8, here `hostile_to`); one it talks to 3 ([`talks`]); another member of
 /// the active party in a fight -1; else 0.
-pub fn creature_kind(w: &paragon_core::World, target: u32, has_dialog: bool) -> i32 {
+pub fn creature_kind(w: &paragon_core::World, install: &daolib_sys::Index, target: u32, has_dialog: bool) -> i32 {
     let controlled = paragon_core::controlled(w);
     if w.creature_dead(target) {
-        return if paragon_core::lootable_body_bag(w, target).is_some() {
+        return if crate::scripting::install_data::lootable_body_bag(w, install, target).is_some() {
             KIND_USE
         } else {
             0

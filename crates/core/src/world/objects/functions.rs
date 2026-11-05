@@ -674,10 +674,17 @@ impl Functions<'_> {
                 m.push(Value::Int(seen.into()));
             }
             39 => {
-                // IsInTrigger: triggers' shapes are not read; in none.
-                m.pop_object()?;
-                m.pop_object()?;
-                m.push(Value::Int(0));
+                // IsInTrigger (`ScriptCommand::INTRIGGER` 0x0066DA90): the object, then the trigger; for a creature, whether the
+                // trigger's id is in its +0xBA8 vector, the one list `UpdateTriggerSet` 0x006AE100 keeps (the triggers and areas of
+                // effect its position is in, set by `RefreshTriggerMembership` 0x006B2F70): `creature.regions`, which
+                // `IsInAOE` reads too. Any other object is in none.
+                let o = m.pop_object()?;
+                let trigger = m.pop_object()?;
+                let inside = self
+                    .world
+                    .get(o)
+                    .is_some_and(|c| c.kind == ObjectType::Creature && c.creature.regions.contains(&trigger));
+                m.push(Value::Int(inside.into()));
             }
             334 => {
                 // GetAOEFlags (0x00668A20, the AOE cast's block at 0x00668CA7, aoe.md): the area of effect's +0x4DC;
@@ -973,23 +980,22 @@ impl World {
         }
     }
 
-    /// Dialogue mode entered (BeginConversation 0x006913E0 -> DeactivateHostiles 0x0068F6B0; both branches, forced or not,
-    /// and only with an active conversation, which dialogue mode always has here): the objects of ClientAIMaster's id set
-    /// (app+0xC4; 0x00649BE0 AddObject), in id order, that are creatures, not dead (IsDead 0x006A3660), hostile to the
-    /// party's group (the creature's IsHostile, 0x006B8250: the group matrix alone, no reaction override) and active are
-    /// deactivated (`set_active`, slot 0x140), and each is put on the list (+0x1B8) even where the party exception left it
-    /// active. Inferred (#169): the set is the world's objects (one area is loaded), the party's group is 0, no other
-    /// writer of IsHostile exists, the +0x70 slot 0x6C test is "active", and the list is not emptied at the start
-    /// (0x0068F420's 0x005198D0 call is unsettled; the only clear is `reactivate_hostiles`).
+    /// Dialogue mode entered (BeginConversation 0x006913E0 -> `GameModeDialog::DeactivateHostiles` 0x0068F6B0; both branches,
+    /// forced or not, and only with an active conversation, which dialogue mode always has here). It walks `ClientAIMaster`'s
+    /// id list (app+0xC4: the objects set visible and not yet faded out, in the order each was put on it,
+    /// [`World::visible_order`]) and takes the creatures that are not dead (IsDead 0x006A3660, slot 0x1D0), whose cached
+    /// IsHostile (+0x4E8, [`crate::combat::perception::cache_hostility`]: the party's group's hostility to the creature's
+    /// group when it was last grouped, not the matrix now) is set, and which are active (`CCObject::IsActive` 0x00699FA0, the
+    /// +0x70 interface's slot 0x6C: active and no deactivation pending). Each is deactivated (`set_active`, slot 0x140) and put
+    /// on the list (+0x1B8) even where the party exception left it active. The list is not emptied here
+    /// (`ResetConversationState` 0x0068F420 clears another vector, +0x1A4): only `reactivate_hostiles` does.
     pub(crate) fn deactivate_hostiles(&mut self) {
-        let mut ids = self.ids();
-        ids.sort_unstable();
-        for id in ids {
+        for id in self.visible_order().to_vec() {
             let hostile = self.get(id).is_some_and(|o| {
                 o.kind == ObjectType::Creature
-                    && o.active
                     && !self.creature_dead(id)
-                    && self.hostile(0, o.state.get("group").copied().unwrap_or(0))
+                    && o.state.get(crate::combat::perception::IS_HOSTILE).copied().unwrap_or(0) != 0
+                    && o.is_active()
             });
             if hostile {
                 self.set_active(id, false);

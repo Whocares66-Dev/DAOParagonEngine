@@ -1104,7 +1104,7 @@ fn markers(layer: &mut FloatyLayer, f: &Frame, glow: &ObjectGlow, options: &Choi
                         && o.is_active()
                         && !w.creature_dead(id)
                         && (interactive || party)
-                        && crate::render::glow::creature_can_glow(w, id)
+                        && crate::render::glow::creature_can_glow(w, f.install, id)
                         && in_world
                         && to_camera <= CAMERA_RANGE
                         && near

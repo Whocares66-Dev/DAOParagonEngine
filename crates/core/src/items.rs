@@ -106,6 +106,10 @@ pub(crate) const DELIVER_NOW: u32 = 0x400;
 /// 0x202 (DAOLib dev/ITEMS.md).
 pub(crate) const NO_AMMO: u32 = 0x200;
 
+/// Bit 7 of the global inventory flags, which `CCCreature::OnItemEquipped` (0x006C16E0) hands the EQUIP and UNEQUIP events as
+/// their int 1. Nothing read sets it, so it is 0 unless a host does.
+pub(crate) const EQUIP_EVENT_FLAG: u32 = 0x80;
+
 /// script.ldf's `GET_ITEMS_OPTION_*`.
 const OPTION_BACKPACK: i32 = 0;
 const OPTION_EQUIPPED: i32 = 2;

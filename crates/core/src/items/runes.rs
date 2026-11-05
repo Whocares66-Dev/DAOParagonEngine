@@ -5,8 +5,8 @@
 //! - **The slot count, 0x00753D90** (this = the item): 0 unless the item's local int keyed {0, 13} in its variables (+0x2E0,
 //!   `ForScript_GetLocalInt` 0x00702E90) is not 0; then bitm_base's `RuneCount` (hash 0x017132EC) of its base item (+0x464)
 //!   plus materialrules' (table 159) `RuneCount` at the row its MaterialType (+0x4FC) names in materialtypes' `Material`
-//!   (0x00753C90, hash 0x56BCE3D9), below 1 none and above 4 five. That the variable is var_item's `ITEM_RUNE_ENABLED`
-//!   (the only rune variable of var_item, row 12; the stores' loot code sets it, core_h.nss) is inferred.
+//!   (0x00753C90, hash 0x56BCE3D9), below 1 none and above 4 five. The variable is the engine's well-known id 13,
+//!   `ITEM_RUNE_ENABLED` (registered at 0x004E85D8 to 0x004E8700; DAOLib dev/COMBAT.md), the key {0, 13} the function builds.
 //! - **The sizing, SetItemMaterialType 0x00756540**: after the material, the vector is resized to that count (new slots
 //!   -1); the runes past a smaller count are destroyed first (their slot 0, `(1)`). The template load sets the material so
 //!   (0x007572D0 -> 0x00756540 at 0x00757558); the save's load too (`MaterialType` 16230, CCItem slot 35 0x00758340),
@@ -23,16 +23,23 @@
 //! - The interface sends them as `<item token>.AttachRuneToItem <rune> <slot>` and `.DetachRuneFromItem <slot>`
 //!   (itemupgrade.gfx, `ItemUpgrade.AttachRune`/`DetachRune`): the item's own messages (DAOLib dev/messages.csv).
 //!
-//! Inferred: that the detach's add (0x00762B90 -> 0x00762010) reaches the party Inventory's `Inventory::Add` and so the
-//! party's OnItemAdded (0x006313A0), whose tests are read: with the flags 0x14 it raises INVENTORY_ADDED (to the party
-//! and the controlled creature; only 0x2 stops them) and not the "Items received" alert (0x4 stops it); that an item only in a
-//! backpack or the other weapon set has no effects to take off or put on (0x00759A40 is taken as the worn item's).
+//! The detach's add reaches the party Inventory's `Inventory::Add` (DAOLib dev/ITEMS.md; 0x00759C60 re-read): with a party,
+//! the flags are saved, |= 0x14 (0x4 no "Items received" alert, 0x10 no limit) and `ItemLocation::AddItemTo(rune, party+0x20C)`
+//! runs, the flags restored; only on success the effects come off, the slot is -1, the properties go on again and the cost is
+//! counted again. It raises INVENTORY_ADDED (to the party and the controlled creature; only 0x2 stops them), not the alert.
+//!
+//! The worn test is the item's wearer field, not a slot lookup: both handlers (0x00759B00, 0x00759C60) take
+//! `GetCreatureById(item+0x4A8)` and skip the effects steps when it is none. `OnItemEquipped` (0x006C16E0) sets it for each
+//! item the equipment add puts in the active set alone and `OnItemUnequipped` (0x006C19F0) clears it; `CCItem::ApplyProperties`
+//! (0x00759A40) has no worn test of its own: it walks the item's properties (+0x680), then the runes (+0x4BC) with the same
+//! wearer, and `RemoveCreatedEffects` (0x00757B90) matches creator == the item with duration type 4, each rune after.
+//! An item in a backpack or in the other weapon set has no wearer, so a rune put in it changes no effects.
 
 use super::{BITM_BASE, MATERIAL_RULES, MATERIAL_TYPES, NO_ALERT, NO_CAN_ADD};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 
-/// The item variable the slot count asks first (inferred to be it, above).
+/// The item variable the slot count asks first (the well-known id 13, above).
 pub const RUNE_ENABLED: &str = "ITEM_RUNE_ENABLED";
 
 impl Functions<'_> {

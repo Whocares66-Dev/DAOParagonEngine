@@ -19,8 +19,8 @@ pub struct PlotActions {
     pub new_set: bool,
     /// The shown list: an action's id in each slot, 0 for an empty slot. Empty while the set is 0.
     pub shown: Vec<i32>,
-    /// The engine's actions (ArmyInfo, one per plotactiondefines row) in their order: (id, ActionSet). Loaded from the
-    /// data tables once (the order of the rows is inferred: ascending id, #169).
+    /// The engine's actions (ArmyInfo, one per plotactiondefines row with an ID and an ActionSet) in the table's row order:
+    /// (id, ActionSet). Loaded from the data tables once.
     pub table: Vec<(i32, i32)>,
     /// A saved set whose list is not yet built (the load calls SetPlotActionSet, 0x006FDCF0, needing the table).
     pub stale: bool,
@@ -46,9 +46,11 @@ impl Default for PlotActions {
 pub const PLOT_ACTION_SLOTS: usize = 5;
 
 impl PlotActions {
-    /// The engine's action list from the table of plotactiondefines (ID and ActionSet).
-    pub fn load_table(&mut self, set_of: impl Fn(i32) -> Option<i32>) {
-        self.table = (1..=255).filter_map(|id| set_of(id).map(|s| (id, s))).collect();
+    /// The engine's action list from the rows of plotactiondefines, `(ID, ActionSet)` in the merged table's row order
+    /// (`ArmyControl::LoadArmyInfosFromGda` 0x006FDA30, ID 15874): an `ArmyInfo` only for a row whose ID and ActionSet are
+    /// both non-zero, so an action with no set is never on the bar.
+    pub fn load_table(&mut self, rows: impl IntoIterator<Item = (i32, i32)>) {
+        self.table = rows.into_iter().filter(|&(id, set)| id != 0 && set != 0).collect();
     }
 
     /// SetPlotActionSet (ForScript_SetPlotActionSet 0x006FDB40): the set becomes current; 0 empties the list; else
@@ -102,9 +104,11 @@ impl Functions<'_> {
         if self.world.plot_actions.table.is_empty()
             && let Some(d) = self.data
         {
-            self.world
-                .plot_actions
-                .load_table(|id| d.m2da_int(142, "ActionSet", id, ""));
+            let rows = (0..d.m2da_rows(142, "").unwrap_or(0)).filter_map(|i| {
+                let id = d.m2da_row_id(142, i, "")?;
+                Some((id, d.m2da_int(142, "ActionSet", id, "")?))
+            });
+            self.world.plot_actions.load_table(rows);
         }
     }
 }

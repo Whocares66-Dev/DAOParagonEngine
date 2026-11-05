@@ -39,7 +39,11 @@ pub const SPAWNED: &str = "spawned";
 /// 0xFF (0x006B419A) is its absence. Set from a template's `CharType` (0x006C0A41; of the shipped `.utc` only
 /// aluviandarkstar's has one, 1), and to 1 on the hero `0x0069D910` builds from default_player (0x0069DA05), which the
 /// world's own hero stands for. A save does not keep it (the creature writer 0x006B2470 has no CharType), so a loaded
-/// hero has it from that make [I: which of 0x0069D910's paths the load takes was not read].
+/// hero has it from that make: `CCPlayer::CreateHero` 0x0069D910 calls `SetIsPlayerCharacter(true)` (0x0069E480, `mov
+/// [ecx+0x7D4], al`, the call at 0x0069DA05) before it loads the template or the save's record, on both routes, the game
+/// load (`LoadFromSavegame`, 0x0069DD16) and the party from chargen (`CreateHeroFromChargen`, 0x0069DFB8); the template's own
+/// CharType is read with the current value as its default, so it keeps 1. The other party members keep 0xFF unless their
+/// template has the field.
 pub const CHAR_TYPE: &str = "char_type";
 
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
@@ -140,12 +144,10 @@ pub struct Journal {
     pub groups: Vec<String>,
     /// The resref of the quest `SetActiveQuest` marked.
     pub marked: String,
-    /// Codex entries opened by the player since they were unlocked (`MarkCodexAsRead`): their plots' resrefs.
+    /// Codex entries opened by the player since they were unlocked (`MarkCodexAsRead`): their plots' resrefs. The exe keeps the
+    /// opposite, an Updated byte on each entry (+0xD4) that every codex flag set raises (`UpdateCodexEntry` 0x006F42D0, from
+    /// `SetPlotFlag` 0x0075FE1E) and opening one clears; here an unlocked entry not in this set is Updated.
     pub codex_read: std::collections::HashSet<String>,
-    /// The journal's unread codex entries as a save keeps them (the plot manager's PLMR 0x4089, SavegameJournalUnreadCodexList
-    /// 16521; `PlotManager::WriteToSave` 0x0075CE00): the strings as the save had them, written back as they were (inferred: what
-    /// the strings name, and the unlock that adds one, are not read; the journal screen goes by `codex_read`).
-    pub unread_codex: Vec<String>,
     /// The conversations the journal remembers (the "story so far", Journal+0x13C), the newest first, each its lines as
     /// `[speaker's name strref (0 for the player's), line strref, reply]`. See `begin_conversation` and the two line adders.
     pub conversations: Vec<Vec<[u32; 3]>>,
@@ -155,6 +157,29 @@ pub struct Journal {
 const JOURNAL_CONVERSATIONS: usize = 25;
 
 impl Journal {
+    /// The saved list of unread codex entries (the plot manager's PLMR 0x4089, SavegameJournalUnreadCodexList 16521;
+    /// `PlotManager::WriteToSave` 0x0075CE00): derived at the write, not kept (`Journal::GetUnreadCodexEntryNames` 0x006F1EE0):
+    /// the names of the entries whose Updated byte is set, walking the codex groups in order and each group's entries. Here
+    /// `unlocked` is those entries that have a flag set, in that order, and the Updated ones are those not opened.
+    pub fn unread_codex<'a>(&self, unlocked: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        unlocked
+            .into_iter()
+            .filter(|r| !self.codex_read.contains(*r))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// A load's codex (`PlotManager::Load` 0x0075E300, ID 18132): the entries are rebuilt from the plot flags, each
+    /// unlocked one made with Updated set exactly when its name is in the saved list (`UpdateCodexEntry(.., updated =
+    /// in the list, notify = false)`), so every other unlocked entry is read.
+    pub fn restore_codex<'a>(&mut self, unlocked: impl IntoIterator<Item = &'a str>, saved_unread: &[String]) {
+        self.codex_read = unlocked
+            .into_iter()
+            .filter(|r| !saved_unread.iter().any(|u| u.eq_ignore_ascii_case(r)))
+            .map(str::to_owned)
+            .collect();
+    }
+
     /// A conversation begins (`Journal::BeginConversationRecord` 0x006F4A40, from `GameModeDialog::BeginConversation`
     /// 0x0069156F): a new record at the front, the oldest let go past 25.
     pub fn begin_conversation(&mut self) {
@@ -286,7 +311,10 @@ impl Object {
     pub fn set_loaded_active(&mut self, active: bool) {
         self.active = active;
         if !active {
+            // The list's entry goes with the next frame's fade pass (`tick_scene`), which sees the two differ.
+            let listed = self.scene.listed();
             self.scene = crate::party::Scene::gone();
+            self.scene.set_listed(listed);
         }
     }
 
@@ -412,6 +440,8 @@ pub struct World {
     pub conversation_globals: ConversationGlobals,
     /// The hostiles dialogue mode deactivated (GameModeDialog +0x1B8), to be activated as it is left.
     dialog_deactivated: Vec<u32>,
+    /// `ClientAIMaster`'s id list (app+0xC4): the objects set visible and not yet faded out, in the order each was put on it.
+    visible_order: Vec<u32>,
     /// The objects a script placed or turned (SetPosition, SetLocation, SetFacing,
     /// SetOrientation, SetFacingPosition, SetFacingObject) since the host last took them, so it
     /// moves what shows them to the script's place and facing instead of reading its own back.
@@ -607,6 +637,7 @@ impl Default for World {
             lines_spoken: Default::default(),
             conversation_globals: Default::default(),
             dialog_deactivated: Vec::new(),
+            visible_order: Vec::new(),
             placed: Vec::new(),
             cutscene: None,
             cutscene_replacements: Vec::new(),
@@ -776,11 +807,32 @@ impl World {
                 aoe: (kind == ObjectType::AreaOfEffect).then(Default::default),
             },
         );
+        if kind.is_object() {
+            self.visible_order.push(id);
+        }
         // A creature entering an area is placed (SetLocation 0x00696F90 runs UpdateAILevel).
         if kind == ObjectType::Creature {
             crate::party::update_ai_level(self, id);
         }
         id
+    }
+
+    /// Keeps `ClientAIMaster`'s id list (app+0xC4) as the scene's state asks: an object shown, or hidden and not yet faded out,
+    /// is on it, appended when it first is (`SetVisible` 0x0069A950 -> `AddObject` 0x00649BE0, once: the registered byte),
+    /// and taken off when its fade ends at nothing (`UpdateFade` 0x00695A90 -> `UnregisterObject`).
+    pub(crate) fn track_visible(&mut self, id: u32) {
+        let Some(c) = self.objects.get_mut(&id) else { return };
+        let Some(on) = c.scene.relist() else { return };
+        if on {
+            self.visible_order.push(id);
+        } else {
+            self.visible_order.retain(|&v| v != id);
+        }
+    }
+
+    /// The objects on `ClientAIMaster`'s id list, in the order they were put on it.
+    pub fn visible_order(&self) -> &[u32] {
+        &self.visible_order
     }
 
     /// An object as `CClientExoApp::GetObjectById` (0x005D5BE0) finds it: none for the module, an
@@ -1582,7 +1634,8 @@ impl World {
     /// to Now (0x0064AD56) and the rest, a past time included, to Later. `delayed` is whether the event waits while
     /// the world is held (it went through AddEventDeltaTime) and has no bearing on the order. Paths that queue an
     /// event due now without AddEventDeltaTime (an engine event raised in a handler, a SPAWN) are taken as
-    /// `AddEventNow` (inferred: DAOLib dev/PARTY.md names AddEventNow for the engine's event 104).
+    /// `AddEventNow` (DAOLib dev/PARTY.md names it for the engine's event 104): the same queue and order either way, as
+    /// `AddEventDeltaTime` sends a delay of 0 to `AddEventNow` (0x0064ACE0 -> 0x0064A630).
     fn push_queued(&mut self, to: u32, queued: Queued, delayed: bool) {
         if queued.at == self.now {
             self.insert_now(to, queued, delayed);
@@ -1612,9 +1665,9 @@ impl World {
         self.queue.insert(at, (to, queued, delayed));
     }
 
-    /// An event read back from a save, put behind the queue's equal-time events whatever its time, so that a list
-    /// saved in order (`pending_events`) is restored in the same order (inferred: the engine's load of its events,
-    /// `AIMaster::Load`, is not read).
+    /// An event read back from a save, appended in file order (`AIMaster::Load` 0x0064AAD0 reads the list 0x40F6 element by
+    /// element and `AIEventList::PushBack`s each, with no time comparison): put behind the queue's equal-time events
+    /// whatever its time, which is the same on the empty queue a load starts from.
     pub fn queue_restored(&mut self, to: u32, queued: Queued) {
         let delayed = queued.at > self.now;
         self.insert_now(to, queued, delayed);
@@ -1629,7 +1682,10 @@ impl World {
     /// perceiver's next update drops them by lookup (perception.rs). What the host keeps by object id (the
     /// not-yet-delivered CREATURE_SPAWN_DEAD, path blockers, the additive animations, the walkers' motion) is
     /// dropped here, and the melee rings: released when the attacker's command ends (0x006A3610, 0x007CC060), here
-    /// at once (inferred for a destroyed creature's commands hard-cleared).
+    /// at once (INFERRED, #169: `CCCreature::~CCCreature` 0x006BAFE0 touches no other creature's rings and
+    /// `ForScript_DestroyObject` 0x00696A60 only queues handler 0xB, so the exe may leave a destroyed attacker's claims until
+    /// the target's own ring logic drops them; whether handler 0xB's `ClearAllCommands` ends the command first, and whether
+    /// a claim by a missing id blocks a place (`MarkPerceivedBody` 0x007CC870), are unread).
     pub fn unload(&mut self, ids: &[u32]) {
         let gone: std::collections::HashSet<u32> = ids.iter().copied().collect();
         for id in ids {
@@ -1684,6 +1740,7 @@ impl World {
         }
         let o = self.objects.remove(&id)?;
         self.destroyed.push(id);
+        self.visible_order.retain(|&v| v != id);
         // An area of effect gone leaves no creature listed in it (the engine's creature drops the id at its next
         // crossing, GetObjectById answering none).
         if o.kind == ObjectType::AreaOfEffect {

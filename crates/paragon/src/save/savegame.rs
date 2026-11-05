@@ -226,7 +226,8 @@ fn item_of(i: &SavedItem, now: f64) -> paragon_core::SavedItem {
         material: i.material,
         ability: i.ability,
         value: i.cost,
-        base_cost: i.base_cost,
+        // The shim gives the field as 0 where the save lacks it, so a 0 is taken as absent (no presence flag crosses it).
+        base_cost: (i.base_cost != 0).then_some(i.base_cost),
         subitems: i.subitems.clone(),
         locals: locals_of(&i.vars),
         props: paragon_core::ItemProps {
@@ -521,6 +522,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     if let Some(t) = &c.tactics {
         crate::save::savecommand::restore_tactics(f.world, id, t);
     }
+    // `RestoreState` (0x006A8B06) calls `OnGroupChanged` (0x006B8250), which caches the creature's IsHostile.
+    paragon_core::cache_hostility(f.world, id);
     f.world.truncate_queue(queued);
 }
 
@@ -782,10 +785,10 @@ pub fn world_from_save(
             .filter(filed)
             .map(entry)
             .collect(),
-        // The plot manager's unread codex list (PLMR 0x4089).
-        unread_codex: save.party.unread_codex.clone(),
         ..Default::default()
     };
+    // The plot manager's unread codex list (PLMR 0x4089): the entries it names are Updated, every other unlocked one read.
+    crate::scripting::plots::restore_codex(&mut world, install, &save.party.unread_codex);
     // The journal's PlotGroups (Journal+0xA0) also take each group of the save's GROU list (field 0x408D, name 0x408E;
     // Journal::ReadFromSave 0x006F7290), which covers groups of add-ins not loaded: not read from the save yet (daolib-sys has
     // no such list); `Journal::groups` stays empty and the type-14 plots stand in (paragon-core `journal_flag`).

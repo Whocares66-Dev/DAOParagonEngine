@@ -6746,6 +6746,8 @@ pub fn spawn_area(
                 o.state.insert("weapons_unsheathed", 1);
             }
         }
+        // Its GroupId, read by `CCCreature::ReadFields` (0x006C0833) through `SetGroupId`: its IsHostile is cached then.
+        paragon_core::cache_hostility(&mut world.0, object);
         if let Some(saved) = &placed.saved {
             // Restored from a save: its values as saved over its template's, and no SPAWN, no template items
             // (its equipment and backpack are the save's) and no CREATURE_SPAWN_DEAD.

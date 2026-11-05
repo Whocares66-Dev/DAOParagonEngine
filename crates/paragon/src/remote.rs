@@ -430,8 +430,12 @@ fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         let on = h.get(2).and_then(Value::as_bool).unwrap_or(true);
         world.resource_mut::<ScriptWorld>().0.set_hostile(n(0), n(1), on);
     }
-    if let (Some(g), Some(o)) = (group, world.resource_mut::<ScriptWorld>().0.get_mut(id)) {
-        o.state.insert("group", g as i32);
+    if let Some(g) = group {
+        let script = &mut world.resource_mut::<ScriptWorld>().0;
+        if let Some(o) = script.get_mut(id) {
+            o.state.insert("group", g as i32);
+            paragon_core::cache_hostility(script, id);
+        }
     }
     Ok(json!({ "object": id }))
 }

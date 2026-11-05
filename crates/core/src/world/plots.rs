@@ -21,7 +21,7 @@ use crate::vm::value::Value;
 /// script.ldf's `EVENT_TYPE_SET_PLOT` and `EVENT_TYPE_GET_PLOT`.
 pub const SET_PLOT: i32 = 27;
 pub const GET_PLOT: i32 = 28;
-/// `EVENT_TYPE_PLOT_COMPLETED`, raised by Journal::CompletePlot (0x006F5380) with its resref as string 0.
+/// `EVENT_TYPE_PLOT_COMPLETED`, raised by Journal::CompletePlot (0x006F5380) with the entry's name text as string 0.
 pub const PLOT_COMPLETED: i32 = 98;
 
 /// The first defined flag: one below it is stored, one at or above it the plot script's.
@@ -248,9 +248,9 @@ impl Functions<'_> {
         // `top` (0x0075FEB1 to 0x0075FED8): no parent, or the parent in the journal's PlotGroups (Journal::IsInPlotGroups
         // 0x006EBAC0, a case-insensitive name test). PlotGroups is filled by the plot manager's load (0x0075DB80, from
         // CCParty::EnsurePlotManager 0x0062EBC0) with every plot of entry type 14 (Plots::IsPlotGroupType 0x0075BCA0) through
-        // Journal::AddPlotGroup (0x006F1DF0), and by the save's GROU list (0x006F7290; not read from the save yet). `inferred,
-        // #169`: which plot-struct field gives the group's name string (taken as the plot's resref, as a parent field holds
-        // it), and the load order.
+        // Journal::AddPlotGroup (0x006F1DF0), with the plot struct's field 3, the plot's own resref, as the name, and an
+        // empty group besides; the save's GROU list (0x006F7290) restores only each group's three per-group values, so the
+        // type-14 test below is the whole of `groups` and the list's own stays empty.
         let top = data.parent.is_empty()
             || self
                 .world
@@ -268,8 +268,8 @@ impl Functions<'_> {
             && !ends
         {
             // 5.1: PartyAlerts::AddUberQuestAlert (0x00628FE0, call 0x0075FF59); BL = 1 (0x0075FF5E). The test at 0x0075FEFD
-            // asks PlotList alone, so a completed plot meeting the rest gets a banner too: `inferred (literal code; not
-            // seen in play)`.
+            // asks PlotList alone (`Journal::IsInPlotList`, never the completed list), so a completed plot meeting the rest
+            // gets a banner too.
             self.world.interface.quest_banners.push_back(QuestBanner {
                 resref: resref.clone(),
                 name: name.clone(),
@@ -392,6 +392,17 @@ impl Functions<'_> {
     /// Journal::CompletePlot (0x006F5380): a listed entry is marked completed; it and the entries whose parent names it move
     /// from PlotList to CompletedPlots. A plot not listed is not found and nothing happens.
     fn complete_plot(&mut self, resref: &str) {
+        // The event's string 0 is the entry's name text (`LocString::GetText(entry+0x80)`, the name `AddEntry` was given), made
+        // the resref where it is empty (`SetPlotFlag` fills an empty text with the resref before `AddEntry`).
+        let name = self
+            .world
+            .journal
+            .active
+            .iter()
+            .find(|e| e.resref.eq_ignore_ascii_case(resref))
+            .and_then(|e| e.title)
+            .map(|t| self.text_of(t))
+            .filter(|n| !n.is_empty());
         let journal = &mut self.world.journal;
         let Some(at) = journal
             .active
@@ -418,14 +429,13 @@ impl Functions<'_> {
             e
         }));
         // With fireEvent (SetPlotFlag passes 1, 0x00760101) EVENT_TYPE_PLOT_COMPLETED (98, the type 0x62 stored at +0x20,
-        // 0x006F56FB; lib-agent batch 09, ScriptConstants.h:2713), string 0 the resref, queued through AddEventDeltaTime
-        // (0x006F571C). `inferred, #169`: the module as creator and receiver, and the zero delay (lib-agent's note says "to the
-        // module"; batch 09 names no recipient).
+        // 0x006F56FB; ScriptConstants.h:2713), string 0 the entry's name text, queued through `AddEventDeltaTime(0, 0, module,
+        // module, 10, event)` (0x006F571C): the module as creator and target, no delay, handler 10.
         let module = self.world.module();
         let mut e = EventData::new(PLOT_COMPLETED);
         e.creator = module;
         e.target = module;
-        e.strings = vec![resref.to_owned()];
+        e.strings = vec![name.unwrap_or_else(|| resref.to_owned())];
         let at = self.world.now;
         self.world.queue_delayed_to(
             module,
@@ -658,7 +668,7 @@ mod tests {
         }
 
         /// The banner test (0x0075FEFD) asks PlotList alone: a completed top plot of priority 0 with text, not ending, gets a
-        /// banner and no small alert (`inferred (literal code; not seen in play)`).
+        /// banner and no small alert (read, `SetPlotFlag` 0x0075F7E0).
         #[test]
         fn a_completed_top_plot_of_low_priority_still_gets_the_banner() {
             let mut w = World::default();
@@ -677,6 +687,7 @@ mod tests {
         fn an_ending_flag_of_a_listed_plot_says_completed_for_a_top_quest_only() {
             let mut w = World::default();
             listed(&mut w, "top1");
+            w.journal.active[0].title = Some(5);
             w.journal.active.push(JournalEntry {
                 resref: "sub".into(),
                 parent: "top1".into(),
@@ -693,14 +704,16 @@ mod tests {
             assert_eq!(w.interface.quest_notices, [notice("top1", true)]);
             assert!(w.journal.active.is_empty());
             assert_eq!(w.journal.completed.len(), 2);
-            // CompletePlot raises EVENT_TYPE_PLOT_COMPLETED (98) with the resref, for the sub-quest and for the quest.
+            // CompletePlot raises EVENT_TYPE_PLOT_COMPLETED (98) with the entry's name text (0x006F5380: `LocString::GetText`
+            // of the entry's name, not its resref), for the sub-quest and for the quest.
             let events: Vec<_> = w
                 .queue
                 .iter()
                 .filter(|q| q.1.event.kind == PLOT_COMPLETED)
                 .map(|q| q.1.event.strings.clone())
                 .collect();
-            assert_eq!(events, [["sub"], ["top1"]]);
+            // An entry with no name text gets its resref.
+            assert_eq!(events, [["sub"], ["Quest name"]]);
         }
 
         /// An ending flag of a plot not in PlotList (and with no text to file it by): no alert; CompletePlot finds nothing.
@@ -1184,5 +1197,24 @@ mod tests {
         f.set_plot_flag("assisting", 0, false, 0, false);
         f.set_plot_flag("assisting", 0, true, 0, false);
         assert_eq!(f.world.interface.plot_destinations.len(), 1);
+    }
+
+    /// The saved unread list is derived: an entry opened since the last save is not in the next one, an unlocked one not
+    /// opened is, in the codex's order (`GetUnreadCodexEntryNames` 0x006F1EE0, `PlotManager::WriteToSave` 0x0075CE00); a load
+    /// restores exactly the listed entries as unread (`PlotManager::Load` 0x0075E300).
+    #[test]
+    fn the_codex_unread_list_is_what_is_unlocked_and_not_opened() {
+        let mut journal = crate::world::Journal::default();
+        let unlocked = ["a", "b", "c"];
+        assert_eq!(journal.unread_codex(unlocked), ["a", "b", "c"]);
+        journal.codex_read.insert("b".into());
+        let saved = journal.unread_codex(unlocked);
+        assert_eq!(saved, ["a", "c"]);
+        let mut loaded = crate::world::Journal::default();
+        loaded.restore_codex(unlocked, &saved);
+        assert!(
+            loaded.codex_read.contains("b") && !loaded.codex_read.contains("a") && !loaded.codex_read.contains("c")
+        );
+        assert_eq!(loaded.unread_codex(unlocked), saved);
     }
 }

@@ -227,7 +227,7 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
 pub const ON_SELECT: i32 = 89;
 /// The party's group id (party+0x1E4, what a creature added to the active party takes): GROUP_PC,
 /// 0, from CCParty's constructor (0x0063A3C0), never changed.
-const PARTY_GROUP: i32 = 0;
+pub(crate) const PARTY_GROUP: i32 = 0;
 /// `CSERVERAIMASTER_AI_LEVEL_*` of the chooser: very high for the controlled, normal for a party member.
 const AI_CONTROLLED: i32 = 4;
 const AI_MEMBER: i32 = 3;
@@ -488,6 +488,11 @@ pub struct Scene {
     /// The seconds spent out of the scene in all: an animation's clock does not run there, so what a command waits on the
     /// animation for is put back by this much (see [`Scene::away`]).
     away: f64,
+    /// Whether the object is on `ClientAIMaster`'s list (app+0xC4, +0x431 "registered", 0x0069A991): `SetVisible(true)` puts it there
+    /// (`AddObject` 0x00649BE0, the one caller 0x0069A9A6), and the fade's end at nothing takes it off
+    /// (`CCObject::UpdateFade` 0x00695A90 -> `UnregisterObject`, also `SetVisible`'s immediate hide). Kept by
+    /// [`World::track_visible`], which keeps the list's order.
+    listed: bool,
 }
 
 impl Default for Scene {
@@ -496,6 +501,7 @@ impl Default for Scene {
             shown: true,
             alpha: 1.0,
             away: 0.0,
+            listed: true,
         }
     }
 }
@@ -508,7 +514,22 @@ impl Scene {
             shown: false,
             alpha: 0.0,
             away: 0.0,
+            listed: false,
         }
+    }
+
+    /// Brings [`Scene::listed`] to what the scene asks (shown, or hidden and not yet faded out); whether it changed.
+    pub(crate) fn relist(&mut self) -> Option<bool> {
+        let on = self.shown || self.alpha > 0.0;
+        (std::mem::replace(&mut self.listed, on) != on).then_some(on)
+    }
+
+    pub(crate) fn listed(&self) -> bool {
+        self.listed
+    }
+
+    pub(crate) fn set_listed(&mut self, listed: bool) {
+        self.listed = listed;
     }
 
     /// The seconds this creature has spent out of the scene. An animation does not advance while its model is out of it
@@ -590,6 +611,7 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
     } else {
         scene.alpha = if shown { 1.0 } else { 0.0 };
     }
+    world.track_visible(o);
 }
 
 /// What `CCObject::SetActive` (0x00698CD0) does with the scene, after the flag and the journal's rebuilds: a deactivation is
@@ -654,6 +676,7 @@ pub fn tick_scene(world: &mut World, dt: f32, game_dt: f32) {
         if let Some(c) = world.object_mut(id) {
             step_fade(&mut c.scene, dt, game_dt);
         }
+        world.track_visible(id);
     }
 }
 

@@ -68,6 +68,12 @@ pub fn give_placeable_items(world: &mut World, install: &daolib_sys::Index, plac
     paragon_core::give_placeable_items(&mut functions, placeable, utp);
 }
 
+/// A dead creature's lootable body bag ([`paragon_core::lootable_body_bag`]) with the install's state controllers.
+pub(crate) fn lootable_body_bag(world: &World, install: &daolib_sys::Index, creature: u32) -> Option<u32> {
+    let data = InstallData::new(install, None);
+    paragon_core::lootable_body_bag(world, Some(&data), creature)
+}
+
 /// Whether a placeable's state blocks sight (its state controller's BlockVis): none where it has no
 /// controller. A door's collision follows it (0x0074D350, ground.rs).
 pub(crate) fn placeable_blocks(install: &daolib_sys::Index, appearance: i32, state: i32) -> Option<bool> {
