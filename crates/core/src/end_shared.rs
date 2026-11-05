@@ -229,7 +229,7 @@ mod tests {
         for s in [0, 1, 2] {
             assert_eq!(speed_after_update(s, 4.0), 4.0);
         }
-        assert_eq!(steps_along_path(2), true);
+        assert!(steps_along_path(2));
     }
 
     /// State 3 stays while the animation controller is in start, stop or turn mode, and ends at once with no clip (mode 1
