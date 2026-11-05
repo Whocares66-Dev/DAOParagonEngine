@@ -284,10 +284,12 @@ fn main() -> AppExit {
         let _phase = daolib_sys::profile::phase("Talks::new");
         conversation::dialogue::Talks::new(index.clone())
     };
-    let script_world = match &loaded {
+    let mut script_world = match &loaded {
         Some(l) => save::savegame::world_from_save(&game, &index, &talks, &l.save, 0.0),
         None => scripting::world_of_campaign(&game, &index),
     };
+    // The scripts' `Random` is seeded from entropy once, at launch (0x004E7510); every later world goes on from it.
+    script_world.random = paragon_script::random::Randoms::from_entropy();
     if daolib_sys::profile::enabled() {
         eprintln!(
             "the app begun {:.2} s after the index began",

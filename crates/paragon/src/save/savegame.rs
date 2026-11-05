@@ -1204,7 +1204,9 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     }
     let now = world.resource::<Time>().elapsed_secs_f64();
     let talks = world.resource::<crate::conversation::dialogue::Talks>().clone();
-    let script = world_from_save(&game, &install, &talks, &save, now);
+    let mut script = world_from_save(&game, &install, &talks, &save, now);
+    // The random streams are the process's, not the save's: a load goes on from where they stood.
+    script.random = world.resource::<crate::scripting::ScriptWorld>().0.random;
     world.insert_resource(crate::scripting::ScriptWorld(script));
     // The HUD's selection is not the save's: a load starts with none (hud.rs).
     world.insert_resource(crate::ui::hud::Selected::default());
@@ -1292,9 +1294,11 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
             e.despawn();
         }
     }
-    world.insert_resource(crate::scripting::ScriptWorld(crate::scripting::world_of_campaign(
-        &game, &install,
-    )));
+    let random = world.resource::<crate::scripting::ScriptWorld>().0.random;
+    let mut fresh = crate::scripting::world_of_campaign(&game, &install);
+    // A new game goes on with the process's random streams too.
+    fresh.random = random;
+    world.insert_resource(crate::scripting::ScriptWorld(fresh));
     // The old hero's head goes with it: the morph a loaded save held and the one creation made belong to the hero the
     // teardown lets go, not to the new game's default_player (else creation's paperdoll after New Game wore the old hero's
     // face, #301).

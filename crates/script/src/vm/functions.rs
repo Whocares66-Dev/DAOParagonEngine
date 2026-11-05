@@ -149,12 +149,12 @@ impl<'a> Functions<'a> {
         }
     }
 
-    /// From 0 to 1 (`RandomFloat`).
+    /// From 0 to 1 (`RandomFloat`, its own stream: random.rs).
     pub(crate) fn random_unit(&mut self) -> f32 {
-        (self.random(1 << 24) as f32) / (1u32 << 24) as f32
+        self.world.random.unit()
     }
 
-    /// `Random`'s next number below `below`, from the world's generator (xorshift): kept on the
+    /// `Random`'s next number below `below`, from the world's generator: kept on the
     /// world, not on the functions, so each script run goes on from where the last left it.
     pub(crate) fn random(&mut self, below: i32) -> i32 {
         self.world.random_below(below)

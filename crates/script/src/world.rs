@@ -15,6 +15,7 @@ use std::collections::{HashMap, VecDeque};
 use crate::commands::{CommandData, Location};
 use crate::effects::EffectData;
 use crate::interface::GameMode;
+use crate::random::Randoms;
 use crate::vm::events::{EventData, Queued};
 use crate::vm::value::OBJECT_INVALID;
 
@@ -342,9 +343,9 @@ pub struct World {
     /// are told apart by it, so a command whose sub-actions are done ends at a later step than the one that finished
     /// them (`World::complete`, `Object::finished`).
     pub step: u64,
-    /// The scripts' random numbers' state (`Random`, `RandomFloat`; xorshift), which the host may
-    /// seed; carried from one script run to the next.
-    pub random: u64,
+    /// The scripts' random streams (`Random`, `RandomFloat`; random.rs): process-wide in the exe, so the host hands them
+    /// from each world to the next, seeded once at launch ([`Randoms::from_entropy`]).
+    pub random: Randoms,
     /// The events waiting: the order queued, the object each is delivered to, the event, and whether it is a delayed one
     /// (`World::queue_to`).
     queue: Vec<(u32, Queued, bool)>,
@@ -541,7 +542,7 @@ impl Default for World {
             play_zero: 0.0,
             perceive_clock: 0.0,
             step: 0,
-            random: 0x9E37_79B9_7F4A_7C15,
+            random: Randoms::default(),
             queue: Vec::new(),
             held: false,
             paused: false,
@@ -632,14 +633,9 @@ impl Default for World {
 }
 
 impl World {
-    /// `Random`'s next number below `below`, from the world's generator (xorshift), which goes on from
-    /// one script run to the next.
+    /// `Random`'s next number below `below`, from the world's generator, which goes on from one script run to the next.
     pub fn random_below(&mut self, below: i32) -> i32 {
-        let seed = &mut self.random;
-        *seed ^= *seed << 13;
-        *seed ^= *seed >> 7;
-        *seed ^= *seed << 17;
-        if below <= 0 { 0 } else { (*seed % below as u64) as i32 }
+        self.random.below(below)
     }
 
     /// Adds an object and returns its id. Ids start at 2: the compiler's `OBJECT_SELF` and

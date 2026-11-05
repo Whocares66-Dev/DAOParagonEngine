@@ -23,6 +23,7 @@ pub mod in_way;
 mod interface;
 mod items;
 mod party;
+pub mod random;
 pub use items::clear_newly_acquired;
 pub use items::runes;
 pub mod screens;
