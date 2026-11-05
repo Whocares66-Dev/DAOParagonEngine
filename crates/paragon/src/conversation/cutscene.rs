@@ -243,6 +243,8 @@ pub struct Playing {
     /// The actor bound to the creature tagged the cut's CutsceneHenchmanTag, which a stage camera's
     /// henchman lookup follows (camera_tag).
     henchman: Option<usize>,
+    /// The party's members its `HENCHMAN` actors took, and the objects its tags resolved to ([`bound_object`]).
+    henchmen: Henchmen,
     /// The camera as of t: where, turned how (the game's frame), and its field of view in degrees
     /// as the cut gives it.
     pub(crate) camera: Option<(Vec3, Quat, f32)>,
@@ -1026,6 +1028,7 @@ impl Playing {
             markers,
             froze: Vec::new(),
             henchman: None,
+            henchmen: Henchmen::default(),
             camera: None,
             frame_effects: Vec::new(),
             subtitle: None,
@@ -1569,20 +1572,61 @@ fn line_stage(
 /// conversation's owner for OWNER and the party's leader for PLAYER (the resolver's party +0x1E8, #297), else the active object of that tag in
 /// the hero's area nearest the hero (the conversation's resolver 0x007F2D80, 0x006973B0: lib-agent-2);
 /// none, and the actor is a bare model of its own.
-fn bound_object(world: &ScriptWorld, actor: &CutsceneActor, replacements: &[(String, u32)]) -> Option<u32> {
+///
+/// An actor named `HENCHMAN...` takes the next of the party's members, not the one its number says (`Actor::Bind`
+/// 0x007E3751: the cut player's counter at +0x17C goes up first, and is the `index` `Conversation::ResolveObjectTag` takes
+/// over the tag's digits; a member already bound by an actor of the cut is passed over, the next tried, until the list's end
+/// answers none), and any other tag's object is bound once to a cut ([`Henchmen::bound`], the vector at +0xFC).
+fn bound_object(
+    world: &ScriptWorld,
+    actor: &CutsceneActor,
+    replacements: &[(String, u32)],
+    taken: &mut Henchmen,
+) -> Option<u32> {
     let tag = actor.mapping_tag.as_str();
     if tag.is_empty() {
         return None;
     }
-    if let Some((_, o)) = replacements.iter().find(|(t, _)| t.eq_ignore_ascii_case(tag)) {
-        return Some(*o);
+    if let Some((t, o)) = replacements.iter().find(|(t, _)| t.eq_ignore_ascii_case(tag)) {
+        // OWNER is the resolver's own (0x007F2D80), so a second actor of it is passed over as any tag's; a replacement
+        // `LoadCutscene` was given binds the actor before the resolver is asked.
+        return (t != "OWNER" || !taken.bound.contains(o)).then_some(*o);
     }
-    if tag.eq_ignore_ascii_case("PLAYER") {
-        return Some(paragon_script::leader(&world.0));
-    }
-    if let Some(member) = party_member_of(world, tag, replacements) {
-        return member;
-    }
+    let found = if tag.starts_with("HENCHMAN") {
+        // The do-while of 0x007E37A2: the counter up, the tag resolved, round again for one already bound.
+        loop {
+            taken.counter += 1;
+            match party_member_of(world, tag, replacements, taken.counter) {
+                Some(Some(member)) if taken.bound.contains(&member) => {}
+                Some(member) => break member,
+                None => break nearest_by_tag(world, tag),
+            }
+        }
+    } else if tag.eq_ignore_ascii_case("PLAYER") {
+        Some(paragon_script::leader(&world.0))
+    } else {
+        match party_member_of(world, tag, replacements, 0) {
+            Some(member) => member,
+            None => nearest_by_tag(world, tag),
+        }
+    };
+    // Bound where the object is (`GetObjectById` answers it) and was not bound before; the id is then kept (0x007E3831).
+    let found = found.filter(|id| !taken.bound.contains(id) && world.0.get(*id).is_some());
+    taken.bound.extend(found);
+    found
+}
+
+/// What a cut remembers of the party's members it has put on its stage: the player's counter (+0x17C, 0 at the start) of the
+/// `HENCHMAN` actors bound, and the ids of the objects bound by a resolved tag (the vector at +0xFC).
+#[derive(Default)]
+struct Henchmen {
+    counter: usize,
+    bound: Vec<u32>,
+}
+
+/// The active object of a tag in the hero's area nearest the hero (`CCObject::FindNearestByTag`, which the resolver's last
+/// branch calls from the owner or, with none, the party's leader).
+fn nearest_by_tag(world: &ScriptWorld, tag: &str) -> Option<u32> {
     let hero = world.0.get(world.0.hero())?;
     let (area, from) = (hero.area, Vec3::from_array(hero.position));
     let mut nearest: Option<(f32, u32)> = None;
@@ -1598,14 +1642,23 @@ fn bound_object(world: &ScriptWorld, actor: &CutsceneActor, replacements: &[(Str
     nearest.map(|(_, id)| id)
 }
 
-/// A party member named by a mapping tag (`Conversation::ResolveObjectTag` 0x007F2D80, tags of ten characters or more
-/// that begin `HENCH`, read 2026-11-05): `HENCH:<tag>` the member of the party's list (+0x234) after its first whose tag
-/// it is (the loop starts at 1, the hero's place skipped), none where there is no such member; `HENCHMAN <n>` (the digits
-/// from the tenth character) the member at index n of that list, none where n is past its end or the member is the
-/// conversation's owner (0x007F2F66, which answers -1). Answers `Some(None)` for a tag of this kind that names no one,
-/// `None` for any other tag. INFERRED: that the name at object +0xB8 is the tag, and the owner is the `OWNER` replacement.
-fn party_member_of(world: &ScriptWorld, tag: &str, replacements: &[(String, u32)]) -> Option<Option<u32>> {
-    if tag.chars().count() < 10 || !tag.starts_with("HENCH") {
+/// A party member named by a mapping tag (`Conversation::ResolveObjectTag` 0x007F2D80, tags of ten UTF-16 units or more
+/// that begin `HENCH`, the comparisons exact in case: `std::wstring::compare` under `StartsWith` 0x004C2E50 and `operator==`
+/// 0x004C0DE0): `HENCH:<tag>` the member of the party's list (+0x234) after its first whose tag (the string at the
+/// object's +0xB8, the one its tag is kept in) is the rest (the loop starts at 1, the hero's place skipped), none where there
+/// is no such member; any other `HENCH...` the member at `index` of that list, which is the digits from the tenth
+/// character read by `wcstol` with base 0 (`ScriptBackend::ForScript_StringToInt` 0x004C0950: blanks, a sign, 0x for hex, a
+/// leading 0 for octal, 0 for none) when no `index` is given (0), none where it is past the list's end (a negative one is
+/// a huge unsigned one) or the member is the owner the resolver was given (0x007F2F66, which answers -1; the cut
+/// player's +0x244, the `OWNER` replacement here). Answers `Some(None)` for a tag of this kind that names no one, `None`
+/// for any other tag.
+fn party_member_of(
+    world: &ScriptWorld,
+    tag: &str,
+    replacements: &[(String, u32)],
+    index: usize,
+) -> Option<Option<u32>> {
+    if tag.encode_utf16().count() < 10 || !tag.starts_with("HENCH") {
         return None;
     }
     let party = paragon_script::members_in_order(&world.0);
@@ -1620,11 +1673,37 @@ fn party_member_of(world: &ScriptWorld, tag: &str, replacements: &[(String, u32)
         );
     }
     let owner = replacements.iter().find(|(t, _)| t == "OWNER").map(|(_, o)| *o);
-    let member = tag
-        .get(9..)
-        .and_then(|n| n.trim().parse::<usize>().ok())
-        .and_then(|n| party.get(n).copied());
+    let index = if index == 0 {
+        let digits: String = tag.chars().skip(9).collect();
+        string_to_int(&digits) as u32 as usize
+    } else {
+        index
+    };
+    let member = party.get(index).copied();
     Some(member.filter(|m| Some(*m) != owner))
+}
+
+/// C's `wcstol(s, 0, 0)`, which `ForScript_StringToInt` (0x004C0950) is: leading blanks, a sign, then a number in the base
+/// its prefix says (`0x` hex, `0` octal, else decimal), read as far as it goes, 0 where it does not start, and the type's
+/// end where it overflows.
+fn string_to_int(s: &str) -> i32 {
+    let s = s.trim_start_matches(|c: char| c.is_whitespace());
+    let (negative, s) = match s.chars().next() {
+        Some('-') => (true, &s[1..]),
+        Some('+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let (radix, digits) = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(rest) if rest.starts_with(|c: char| c.is_ascii_hexdigit()) => (16, rest),
+        _ if s.starts_with('0') => (8, s),
+        _ => (10, s),
+    };
+    let mut value: i64 = 0;
+    for digit in digits.chars().map_while(|c| c.to_digit(radix)) {
+        value = (value * i64::from(radix) + i64::from(digit)).min(i64::from(i32::MAX) + 1);
+    }
+    let value = if negative { -value } else { value };
+    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
 /// Binds a cut's actors: a mapped one to the area's creature (made active and shown, the module
@@ -1640,7 +1719,7 @@ fn bind(
 ) {
     for (i, actor) in playing.cut.actors.iter().enumerate() {
         let acted = &mut playing.actors[i];
-        if let Some(object) = bound_object(world, actor, replacements)
+        if let Some(object) = bound_object(world, actor, replacements, &mut playing.henchmen)
             && let Some((entity, _, at)) = creatures.iter().find(|(_, o, _)| o.0 == object)
         {
             acted.entity = Some(entity);
@@ -2804,25 +2883,81 @@ mod tests {
             ..default()
         };
         let owner = [("OWNER".to_owned(), 999)];
-        assert_eq!(bound_object(&world, &actor("HENCHMAN 1"), &owner), Some(first));
-        assert_eq!(bound_object(&world, &actor("HENCHMAN 2"), &owner), Some(second));
+        // The cut's HENCHMAN actors take the party's members in turn, whatever their numbers say, and a tag that names one
+        // is no second's (Actor::Bind 0x007E3751).
+        let mut cut = Henchmen::default();
         assert_eq!(
-            bound_object(&world, &actor("HENCH:gen00fl_wynne"), &owner),
+            bound_object(&world, &actor("HENCHMAN 2"), &owner, &mut cut),
+            Some(first)
+        );
+        assert_eq!(
+            bound_object(&world, &actor("HENCHMAN 9"), &owner, &mut cut),
             Some(second)
         );
         assert_eq!(
-            bound_object(&world, &actor("HENCHMAN 3"), &owner),
+            bound_object(&world, &actor("HENCHMAN 3"), &owner, &mut cut),
             None,
             "past the party's end"
         );
-        // The hero's own place in the list is not a henchman's.
-        assert_ne!(
-            bound_object(&world, &actor("HENCH:gen00fl_alistair"), &owner),
-            Some(hero)
+        let mut cut = Henchmen::default();
+        assert_eq!(
+            bound_object(&world, &actor("HENCH:gen00fl_wynne"), &owner, &mut cut),
+            Some(second)
         );
+        assert_eq!(
+            bound_object(&world, &actor("HENCH:gen00fl_wynne"), &owner, &mut cut),
+            None,
+            "bound already"
+        );
+        assert_eq!(
+            bound_object(&world, &actor("HENCHMAN 1"), &owner, &mut cut),
+            Some(first),
+            "the next of the party for the one the tag named"
+        );
+        // The hero's own place in the list is not a henchman's.
+        let by_tag = bound_object(
+            &world,
+            &actor("HENCH:gen00fl_alistair"),
+            &owner,
+            &mut Henchmen::default(),
+        );
+        assert_ne!(by_tag, Some(hero));
         // A member who owns the conversation is not its own henchman.
         let owned = [("OWNER".to_owned(), first)];
-        assert_eq!(bound_object(&world, &actor("HENCHMAN 1"), &owned), None);
+        assert_eq!(
+            bound_object(&world, &actor("HENCHMAN 1"), &owned, &mut Henchmen::default()),
+            None
+        );
+        // A tag of another case is no party tag.
+        assert_eq!(
+            party_member_of(&world, "henchman 1", &owner, 0),
+            None,
+            "the tests are exact (std::wstring::compare)"
+        );
+    }
+
+    /// The digits of a `HENCHMAN` tag are read as the exe's `wcstol(s, 0, 0)` reads them (0x004C0950), which a script's
+    /// author may have meant otherwise but the game takes so: a leading 0 is octal, 0x hex, and nothing readable is 0.
+    #[test]
+    fn a_henchman_tags_digits_are_read_as_wcstol_reads_them() {
+        assert_eq!(string_to_int("12"), 12);
+        assert_eq!(string_to_int("  7x"), 7);
+        assert_eq!(string_to_int("010"), 8);
+        assert_eq!(string_to_int("0x1F"), 31);
+        assert_eq!(string_to_int("0xg"), 0);
+        assert_eq!(string_to_int("-1"), -1);
+        assert_eq!(string_to_int("+3"), 3);
+        assert_eq!(string_to_int("none"), 0);
+        assert_eq!(string_to_int("99999999999"), i32::MAX);
+        assert_eq!(string_to_int("-99999999999"), i32::MIN);
+        // No number is index 0, the hero's place, and a negative one is past the end.
+        let world = ScriptWorld::default();
+        assert_eq!(
+            party_member_of(&world, "HENCHMAN abc", &[], 0),
+            Some(Some(world.0.hero())),
+            "the party's first is the hero"
+        );
+        assert_eq!(party_member_of(&world, "HENCHMAN -1", &[], 0), Some(None));
     }
 
     /// The teardown (0x007E10A0; DAOLib dev/CUTSCENES.md, 172313c): a line cut's creature whose own place and
