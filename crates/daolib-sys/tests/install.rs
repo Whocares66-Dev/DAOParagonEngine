@@ -11,11 +11,22 @@ fn game() -> Option<PathBuf> {
     path.join("bin_ship").exists().then_some(path)
 }
 
+/// The install's index, built once for the file's tests (#405): they only read it. The add-in tests build their own,
+/// with other copies.
+fn index() -> Option<&'static Index> {
+    static INDEX: std::sync::OnceLock<Option<Index>> = std::sync::OnceLock::new();
+    INDEX
+        .get_or_init(|| {
+            let game = game()?;
+            let cache = std::env::temp_dir().join("paragon-index");
+            Some(Index::build(&game, None, Some(&cache)).expect("index"))
+        })
+        .as_ref()
+}
+
 #[test]
 fn a_room_its_models_meshes_and_materials() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     assert!(index.names().count() > 200_000);
 
     // Denerim's market: one of its outdoor tiles, a room like any other.
@@ -75,15 +86,13 @@ fn a_room_its_models_meshes_and_materials() {
 
 #[test]
 fn a_made_head_written_as_a_morph_file_reads_back_the_same() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
 
     // A preset with a jaw target moved far, written over character creation's base head (DAOLib #237's morph::Write).
     let mut preset = daolib_sys::HeadPreset::parse(&index.read("hm_cps_p01.mop").expect("mop")).expect("preset");
     preset.set_model("UH_JAW_06a_0", 1.0);
     let base = index.read("hm_pcc_b01.mor").expect("base mor");
-    let (made, file) = preset.compose_file(&index, &base, "Head_Morph").expect("written");
+    let (made, file) = preset.compose_file(index, &base, "Head_Morph").expect("written");
     assert!(file.starts_with(b"GFF V4.0PC  MORPV0.1"));
     let read = daolib_sys::Morph::parse(&file).expect("read back");
     assert_eq!(read.parts, made.parts);
@@ -99,9 +108,7 @@ fn a_made_head_written_as_a_morph_file_reads_back_the_same() {
 
 #[test]
 fn a_swords_weapon_trail() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
 
     // A longsword's wtrl node, Cylinder04 (DAOLib #236): its streak's material, 0.925 m long, kept 0.5 s.
     let model = Model::parse(&index.read("w_lsw_ls01a_0.mmh").expect("mmh")).expect("parse mmh");
@@ -139,8 +146,7 @@ fn a_material_objects_pass_and_defaults() {
 
 #[test]
 fn a_levels_layout() {
-    let Some(game) = game() else { return };
-    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let Some(index) = index() else { return };
     let level = daolib_sys::LevelLayout::parse(&index.read("lak303d.arl").expect("arl")).expect("parse arl");
     let bloom = level.effect("da_bloom").expect("bloom");
     assert_eq!(bloom.parameter("GlowIntensity"), Some(0.25));
@@ -157,8 +163,7 @@ fn a_levels_layout() {
 
 #[test]
 fn a_levels_trees() {
-    let Some(game) = game() else { return };
-    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let Some(index) = index() else { return };
     // The Harrowing's Fade (DAOLib dev/TREES.md): 9 trees listed, 343 placed, of the first five; a tile's far copy (_1) places them again.
     let level = daolib_sys::LevelLayout::parse(&index.read("oth000d.arl").expect("arl")).expect("parse arl");
     println!("trees {:?}, tint {:?}", level.trees, level.tree_tint);
@@ -181,8 +186,7 @@ fn a_levels_trees() {
 
 #[test]
 fn an_areas_colour_grade() {
-    let Some(game) = game() else { return };
-    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let Some(index) = index() else { return };
     // The mage origin's tower, AREA_ID 54 (lib-agent, 2026-10-17).
     let grade = index.area_grade(54).expect("row 54");
     println!("{grade:?}");
@@ -192,8 +196,7 @@ fn an_areas_colour_grade() {
 
 #[test]
 fn a_walk_cycle() {
-    let Some(game) = game() else { return };
-    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let Some(index) = index() else { return };
     let clip = daolib_sys::Clip::parse(&index.read("mov.walkf.ani").expect("ani")).expect("parse ani");
     assert!(clip.length > 0.0 && !clip.channels.is_empty());
     let rotations = clip.channels.iter().filter(|c| c.is_rotation).count();
@@ -216,8 +219,7 @@ fn a_walk_cycle() {
 
 #[test]
 fn plots_their_guids_scripts_and_flags() {
-    let Some(game) = game() else { return };
-    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let Some(index) = index() else { return };
     let mut names: Vec<String> = index
         .names()
         .filter(|n| n.to_ascii_lowercase().ends_with(".plo"))
@@ -297,9 +299,7 @@ fn plots_their_guids_scripts_and_flags() {
 /// GetM2DARowIdFromRowIndex, GetM2DAColumns and GetHashedM2DAInt ask them.
 #[test]
 fn a_merged_tables_rows_columns_and_hashed_cells() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
 
     // ai_main_h_2's constants are the hashes of their names.
     assert_eq!(daolib_sys::gda_column_hash("UseChance"), 0x36032F31);
@@ -370,9 +370,7 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
 /// at Duncan's fire its target and its frequency.
 #[test]
 fn an_area_objects_own_strings_and_floats() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     let area = daolib_sys::Area::parse(&index.read("pre100ar_kings_camp.are").expect("are")).expect("parse are");
     let vet = area
         .triggers
@@ -405,8 +403,7 @@ fn an_area_objects_own_strings_and_floats() {
 /// second floor's Metal Door has PickLock 10000 (1 in its .utp); a waypoint has none.
 #[test]
 fn an_area_objects_own_fields() {
-    let Some(game) = game() else { return };
-    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let Some(index) = index() else { return };
     let area = daolib_sys::Area::parse(&index.read("cir210ar_tower_level_2.are").expect("are")).expect("parse are");
     let door = area
         .placeables
@@ -484,9 +481,7 @@ fn an_instance_without_its_fields_keeps_the_templates() {
 
 #[test]
 fn a_conversations_voice_bank() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     // Jowan's in the mage origin: its lines' voice is bhm100_jowan/VO/<strref>_m, line 0's 36667.
     let c = Conversation::parse(&index.read("bhm100_jowan.dlg").expect("conversation")).expect("parse");
     assert_eq!(c.voice_bank, "bhm100_jowan");
@@ -516,9 +511,7 @@ fn a_campaigns_area_lists() {
 
 #[test]
 fn the_wisps_crust_effect() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
 
     // apr_base's Cn_WISPa gives Crust_Effect 3006, "Wisp Crust" (DAOLib's dev/EFFECTS.md).
     let row = index.effect_row(3006).expect("row 3006");
@@ -596,9 +589,7 @@ fn the_wisps_crust_effect() {
 /// through a wall is not clear (DAOLib dev/COLLISION.md).
 #[test]
 fn the_towers_collision() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     let mut scene = daolib_sys::Collision::new();
     let shapes = scene
         .add_level(&index.read("lak303d.opf").expect("opf"))
@@ -626,9 +617,7 @@ fn the_towers_collision() {
 /// of the layout's room list, whose rooms' definitions see rooms by those numbers.
 #[test]
 fn the_towers_rooms_by_the_ray_down() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     let mut scene = daolib_sys::Collision::new();
     scene
         .add_level(&index.read("lak303d.opf").expect("opf"))
@@ -671,9 +660,7 @@ fn the_towers_rooms_by_the_ray_down() {
 #[test]
 #[ignore]
 fn the_towers_floor_against_the_grid() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     let mut scene = daolib_sys::Collision::new();
     let level = std::env::var("PARAGON_LEVEL").unwrap_or_else(|_| "lak303d".into());
     scene
@@ -718,9 +705,7 @@ fn the_towers_floor_against_the_grid() {
 /// mostly misses here: the engine takes 0x24 on an area flag not yet read.
 #[test]
 fn the_wilds_creatures_stand_on_its_binary_physics() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     assert!(
         index.read("ost100d.opf").is_err(),
         "the Wilds' level was expected to have no .opf"
@@ -767,9 +752,7 @@ fn the_wilds_creatures_stand_on_its_binary_physics() {
 
 #[test]
 fn has_says_what_read_finds() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     for name in ["apr_base.gda", "gen00fl_alistair.utc", "mh_m.p.ani", "den000d.arl"] {
         assert!(index.has(name), "{name}");
         assert!(index.read(name).is_ok(), "{name}");
@@ -787,9 +770,7 @@ fn has_says_what_read_finds() {
 /// the ones asked in turn.
 #[test]
 fn kept_tables_and_lists_answer_alike_from_threads() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     let template = index.read("gen00fl_alistair.utc").expect("utc");
     // One parsed file for every thread, so that its kept lists are asked at once.
     let file = daolib_sys::Creature::parse(&template).expect("utc");
@@ -811,10 +792,10 @@ fn kept_tables_and_lists_answer_alike_from_threads() {
             .collect();
         (names, cells)
     };
-    let alone = asked(&index);
+    let alone = asked(index);
     assert!(!alone.0.is_empty() && alone.1.iter().any(|c| c.0.is_some()));
     std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..8).map(|_| scope.spawn(|| asked(&index))).collect();
+        let workers: Vec<_> = (0..8).map(|_| scope.spawn(|| asked(index))).collect();
         for worker in workers {
             assert_eq!(worker.join().expect("thread"), alone);
         }
@@ -826,9 +807,7 @@ fn kept_tables_and_lists_answer_alike_from_threads() {
 /// level places").
 #[test]
 fn the_towers_fire_bowls_give_their_fire() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     let rooms: Vec<String> = index
         .names()
         .filter(|n| n.starts_with("lak304d") && n.ends_with(".rml"))
@@ -854,9 +833,7 @@ fn the_towers_fire_bowls_give_their_fire() {
 /// and a switched-off placeable is not met.
 #[test]
 fn a_capsule_inside_the_scarecrow_overlaps_it() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     let phy = index.read("plc_fadob04_0.phy").expect("the scarecrow's shapes");
     let mut scene = daolib_sys::Collision::new();
     let at = [126.83f32, 72.42, 19.16];
@@ -949,10 +926,8 @@ fn the_list_scripts_tables_parts_of_the_add_ins() {
 
 #[test]
 fn the_talk_tables_in_the_games_order() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
-    let male = Strings::build(&index, false).expect("strings");
+    let Some(index) = index() else { return };
+    let male = Strings::build(index, false).expect("strings");
     assert_eq!(male.lookup(238_912).as_deref(), Some("Magi"));
     let tables = male.tables();
     // A male hero reverses the plain tables: the campaign's ahead of the core's.
@@ -963,7 +938,7 @@ fn the_talk_tables_in_the_games_order() {
     );
     assert!(tables.iter().any(|t| t.0.starts_with("core_")), "{tables:?}");
     // English has no _f tables: a female hero's plain tables are not reversed.
-    let female = Strings::build(&index, true).expect("strings");
+    let female = Strings::build(index, true).expect("strings");
     assert_eq!(female.tables().first().map(|t| t.0.as_str()), Some("core_en-us.tlk"));
 }
 
@@ -990,9 +965,7 @@ fn an_addins_string_is_found_where_the_addins_are_given() {
 /// met by a ray and a capsule, each placement is posed apart, and the model is cooked once for both.
 #[test]
 fn a_mesh_shaped_placeable_is_met_and_cooked_once() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     let phy = index.read("plc_bonepile_01_0.phy").expect("the bone pile's shapes");
     let mut scene = daolib_sys::Collision::new();
     let a = [10.0f32, 20.0, 5.0];
@@ -1049,9 +1022,7 @@ fn a_mesh_shaped_placeable_is_met_and_cooked_once() {
 /// Nonwalkable | placeable bit 4) stops a capsule walked into its side, and a capsule walked beside it goes through.
 #[test]
 fn a_mesh_shaped_placeable_blocks_the_character_controller() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     let phy = index.read("plc_shelf_01_0.phy").expect("the shelf's shapes");
     let mut scene = daolib_sys::Collision::new();
     let at = [0.0f32, 0.0, 0.0];
@@ -1103,8 +1074,7 @@ fn a_mesh_shaped_placeable_blocks_the_character_controller() {
 /// turning nothing; the walk's loop has none.
 #[test]
 fn a_stop_clips_root_motion() {
-    let Some(game) = game() else { return };
-    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let Some(index) = index() else { return };
     let stop = daolib_sys::Gad::parse(&index.read("mh_m.mov_wf_p_lfoot.gad").expect("gad")).expect("parse gad");
     assert!(stop.has_gob_anim());
     assert!((stop.length() - 1.033).abs() < 0.01, "{}", stop.length());
@@ -1121,9 +1091,7 @@ fn a_stop_clips_root_motion() {
 /// `Physics::GetActorSoundMaterial` 0x0081C4F0 for an actor with an owner), not the 0 of a level actor with no record.
 #[test]
 fn a_placeables_shape_gives_its_models_sound_material() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     let mut found = Vec::new();
     for row in 0..3000 {
         let Ok(daolib_sys::Cell::Text(name)) = index.table_cell("placeable_types.gda", row, "ModelName") else {
@@ -1218,9 +1186,7 @@ fn an_unset_parameter_comes_from_any_pass_of_the_definition() {
 
 #[test]
 fn an_effect_meshs_variation_tint() {
-    let Some(game) = game() else { return };
-    let cache = std::env::temp_dir().join("paragon-index");
-    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let Some(index) = index() else { return };
     // The aura's two rings take the effect's tint (MMHUseVariationTint, Object::SetTint 0x00546700); the plain model's
     // meshes do not.
     let flagged = |file: &str| {
