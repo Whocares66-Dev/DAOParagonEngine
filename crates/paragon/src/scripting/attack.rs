@@ -771,6 +771,7 @@ impl Attacking<'_> {
         if !arrived {
             // The approach's walk (approach.rs): a melee approach runs on a long path (flag 1 set), a ranged one only in combat
             // (`Commands::AttackStep` 0x00742FD0).
+            let ground = self.ground;
             let cx = Cx {
                 object,
                 now,
@@ -784,7 +785,6 @@ impl Attacking<'_> {
                 blocked: &mut body.performer.blocked,
                 view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
             };
-            let ground = self.ground;
             let at_step = here.truncate();
             let walk = state.approach.walk(cx, goal, ranged.is_none(), ranged.is_none());
             // PARAGON_SCRIPT_TRACE: each update of the approach's move update (0x007A9130), for a frame-exact comparison with
@@ -802,6 +802,11 @@ impl Attacking<'_> {
                     at_step.y,
                 );
                 self.say(line);
+            }
+            if self.log
+                && let Some(blocked) = state.approach.blocked_seen.take()
+            {
+                self.say(format!("{now:.2} s: object {object} approach blocked: {blocked:?}"));
             }
             match walk {
                 Walk::Ended(status) => self.end(object, status, body),

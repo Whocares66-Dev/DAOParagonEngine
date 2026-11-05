@@ -1232,6 +1232,31 @@ fn walk(
                 next.extend(grid.0.height(row, column))
             }
         };
+        if std::env::var_os("PARAGON_STRIDE_LOG").is_some() && walker.speed > 1.0 {
+            let want = (next - here).length();
+            let got = (feet.truncate() - here).length();
+            if want > 0.005 && got < 0.3 * want {
+                let mut near: Vec<(f32, u32)> = positions
+                    .iter()
+                    .filter(|(id, _)| Some(**id) != object.map(|o| o.0))
+                    .map(|(id, p)| (Vec2::new(p[0], p[1]).distance(here), *id))
+                    .filter(|(d, _)| *d < 1.6)
+                    .collect();
+                near.sort_by(|a, b| a.0.total_cmp(&b.0));
+                eprintln!(
+                    "STRIDE id={:?} at=({:.2},{:.2}) next=({:.2},{:.2}) speed={:.2} want={:.3} got={:.3} near={:?}",
+                    object.map(|o| o.0),
+                    here.x,
+                    here.y,
+                    next.x,
+                    next.y,
+                    walker.speed,
+                    want,
+                    got,
+                    near
+                );
+            }
+        }
         at.translation = feet;
         if let Some(o) = object {
             positions.insert(o.0, feet.to_array());

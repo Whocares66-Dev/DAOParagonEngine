@@ -38,6 +38,8 @@ pub(super) struct Approach {
     pub(super) search: Option<(Vec2, usize)>,
     /// How long the walker has stood (the approach's counter).
     pub(super) stall: paragon_script::Stall,
+    /// The creature-in-the-way reaction's last answer, for the trace.
+    pub(super) blocked_seen: Option<paragon_script::in_way::Blocked>,
 }
 
 /// What the creature offers a step of the walk.
@@ -184,8 +186,11 @@ impl Approach {
         if self.timeout.is_some_and(|t| cx.now - self.started > t) {
             return Walk::Ended(TIMEOUT);
         }
-        // Waiting for a creature in its way (state 4): the move update answers 0 at its head (0x007A9190), no search, no
-        // walk, no standing count; the creature's tick dropped its path.
+        // The approach's walk is the move update `CSSubActionHandler::MoveUpdate` 0x007A9130, which `ApproachMelee` 0x007AA560
+        // calls each run as `MoveUpdate(creature, data, 0.05, 7)` (0x007AA7BA; the other approaches' sub-actions, 15 and 4,
+        // the same), so the creature-in-the-way reaction below is the update's own part, not an addition of the approach's.
+        // Waiting for a creature in its way (state 4, `*this == 4`): the update answers 0 at its head (0x007A9190), no
+        // search, no walk, no standing count; the creature's tick dropped its path (0x006A2A20).
         if matches!(*cx.blocked, paragon_script::in_way::Blocked::Waiting(_)) {
             return Walk::Going(None);
         }
@@ -204,6 +209,14 @@ impl Approach {
             // (it returns before 0x007A93D5) and asks again on the next update. So a door opened meanwhile is not in the way (the
             // use before the command, AI_DeterminePathBlockedAction, ends as EVENT_TYPE_USE is queued, and the door's script
             // opens it at the next update's event pass, before the search's next call; #263).
+            // The update's search block runs with flag 3 (a goal chosen: `SetApproachGoal` 0x007A6CA0, the first run's and a moved
+            // target's) or state 2: it stops the walker and, with `s_reactToBlockersInCombat` (1), files state 3 for 200 ms
+            // (0x007A92A1-0x007A92A7); a re-path (state 2) leaves the standing count (0x007A9250). Only the block's first call,
+            // before `RequestPath`, does (it clears flag 3 after). INFERRED: a search by `walked` alone (flag 4, a partial path
+            // gone) is taken to skip the settling, as it skips the block's flag 3 part, but to start the standing count again.
+            if self.search.is_none() && (moved || self.goal.is_none()) {
+                cx.blocked.searched();
+            }
             let (goal, calls) = self.search.map_or((goal, 1), |(g, c)| (g, c + 1));
             let answer = cx.grid.map_or(PathAnswer::NoPath, |g| {
                 request_path(cx.world, cx.install, g, cx.object, cx.here, goal)
@@ -227,10 +240,11 @@ impl Approach {
                         points: path.len(),
                     });
                     self.goal = Some(goal);
-                    // A fresh search settles the blocked state for 200 ms (0x007A92A1-0x007A92A7; INFERRED for an approach,
-                    // whose goal chooser arms flag 3 as 0x007A6CA0 does: `SetApproachGoal`).
-                    cx.blocked.searched();
-                    self.stall.restart(cx.here.to_array());
+                    // A new path starts the standing count again (0x007A9130's `int 1 = 0`, only where the state is not 2:
+                    // 0x007A9250), so a creature pinned among others, re-pathing, gives up after its standing limit.
+                    if !repath {
+                        self.stall.restart(cx.here.to_array());
+                    }
                     cx.walker.path = path;
                     cx.walker.next = 1;
                 }
@@ -254,16 +268,17 @@ impl Approach {
                 cx.walker.move_target.is_some(),
             );
         }
-        // The creature in the walker's way, after the step along the path (the move update's walk part, 0x007A95DF: out of
-        // combat 0x007A3810 then the reaction 0x007A3A20, in combat 0x007A8FF0 and the reaction): it waits 200 to 399 ms or
-        // searches its way again, where the controller's capsule would hold it against the creature, its legs going on.
+        // The creature in the walker's way, after the step along the path (the move update's walk part, parameter bit 2,
+        // 0x007A93D5: `IsInCombat` then `CreaturesInTheWayInCombat` 0x007A8FF0 (while `s_reactToBlockersInCombat`), else
+        // `HandleCreaturesInTheWay` 0x007A3810 and on 1 `ReactToCreatureInTheWay` 0x007A3A20): it waits 200 to 399 ms or
+        // searches its way again (`in_way::step`, DAOLib dev/PATHFINDING.md "A creature in the walker's way").
         if let Some(next) = cx.walker.path.get(cx.walker.next).copied() {
             let data = crate::scripting::install_data::InstallData::new(cx.install, None);
             let at = [cx.here.x, cx.here.y, cx.z];
             let fight = fighting(cx.world, cx.object);
             let mut f = paragon_script::Functions::new(cx.world);
             f.data = Some(&data);
-            paragon_script::in_way::step(
+            let verdict = paragon_script::in_way::step(
                 &mut f,
                 cx.object,
                 at,
@@ -274,6 +289,9 @@ impl Approach {
                 &|w, o| fighting(w, o),
                 cx.view,
             );
+            if verdict == paragon_script::in_way::Verdict::Blocked {
+                self.blocked_seen = Some(*cx.blocked);
+            }
         }
         // Standing too long fails the approach (0x007A9130): -4 as no path does.
         if self.stall.stood(
@@ -331,5 +349,40 @@ mod tests {
         assert_eq!(approach.band_goal(), Some(Vec2::new(6.0, 0.0)));
         assert_eq!(approach.band.map(|b| b.float2), Some(9.0));
         assert!(approach.regoaled);
+    }
+
+    /// `MoveUpdate` 0x007A9130 answers 0 at its head in state 4 (0x007A9190): the walker that waits for a creature in its way
+    /// neither searches nor walks nor counts its standing, as an approach's run (0x007AA7BA) or a move's. Over the real
+    /// install only for the types the step takes; nothing of it is read before the head answers.
+    #[test]
+    fn an_approach_waiting_for_a_creature_in_its_way_does_nothing() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        let Ok(install) = daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))) else {
+            return;
+        };
+        let mut world = paragon_script::World::default();
+        let mut walker = crate::world::level::Walker::default();
+        let mut blocked = paragon_script::in_way::Blocked::Waiting(300);
+        let mut approach = Approach::new(0.0, None);
+        let here = Vec2::new(1.0, 1.0);
+        for _ in 0..200 {
+            let cx = Cx {
+                object: 1,
+                now: 1.0,
+                ms: 33.0,
+                here,
+                z: 0.0,
+                world: &mut world,
+                install: &install,
+                grid: None,
+                walker: &mut walker,
+                blocked: &mut blocked,
+                view: &|_, _, _| true,
+            };
+            // Standing for 6.6 s in combat with the counter running would have ended it with -4; waiting, it goes on.
+            assert!(matches!(approach.walk(cx, Vec2::new(5.0, 5.0), true, true), Walk::Going(None)));
+        }
+        assert!(!approach.stall.stood(here.to_array(), 0.0, true, 4), "the standing count did not run");
+        assert!(approach.search.is_none() && approach.goal.is_none());
     }
 }
