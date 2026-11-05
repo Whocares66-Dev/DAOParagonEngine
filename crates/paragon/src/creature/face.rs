@@ -359,15 +359,9 @@ mod tests {
     /// jaw goes down (a turn about the jaw bone's own axis, not a swing).
     #[test]
     fn a_line_of_the_mage_origin_moves_the_jaw() {
-        let game = std::env::var("PARAGON_GAME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
-            });
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         assert_eq!(blueprint(&install, "hm_uhm_basa_0").as_deref(), Some("humanmale.fxa"));
         assert!(blueprint(&install, "hm_hed_dcpa_0").is_none());
         let actor = actor(&install, "humanmale.fxa").expect("actor");
