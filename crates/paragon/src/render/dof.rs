@@ -52,12 +52,9 @@ mod tests {
     /// 0x0045ED90); FocusDistance not among them.
     #[test]
     fn the_dialogues_own_depth_of_field() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let values = of_dialogue(&install).expect("a row with a negative FocusDistance");
         let get = |name: &str| values.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
         assert_eq!(get("FocusDistance"), None);
