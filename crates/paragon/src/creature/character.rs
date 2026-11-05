@@ -7,6 +7,7 @@
 //! of the same until core read it. The head's own models are its morph's (the template's
 //! HeadMorph), filtered here by what the helmet leaves.
 
+use paragon_core::animation::character::hero_preset;
 use daolib_sys::{CreatureInt, CreatureText, Index, Look, LookItem, Morph, Resolved};
 
 /// What a character is drawn with.
@@ -153,23 +154,7 @@ pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, Str
 /// the bind's SnapshotAppearance 0x0069F3A0 copied) less those slots, each cut's actor from that same appearance, and it stays when a cut ends;
 /// the release (ReleaseLookAt 0x007F2800, in the conversation's end or a script's cut's) builds it from what it has equipped
 /// (RebuildAppearanceFromEquipment 0x006C1BF0). None for a creature not bound, which wears everything.
-pub const CUT_WORN: &str = "cut_worn";
-
-/// Whether a cut's actor's inventory byte keeps an inventory slot on (Actor::ClearUnmaskedSlots 0x007CD1C0): bit 1 MAIN, 2
-/// OFFHAND and RANGEDAMMO, 4 CHEST, 8 HEAD, 0x10 BOOTS, 0x20 GLOVES (CAppearance::SlotOfInventorySlot 0x007480D0 has the
-/// numbers); any other slot, the cloak's, stays.
-pub fn cut_keeps(inventory: i32, slot: i32) -> bool {
-    let bit = match slot {
-        0 => 0x01,
-        1 | 2 => 0x02,
-        4 => 0x04,
-        5 => 0x08,
-        6 => 0x10,
-        7 => 0x20,
-        _ => return true,
-    };
-    inventory & bit != 0
-}
+pub use paragon_core::animation::character::{CUT_WORN, cut_keeps};
 
 /// What a creature wears of `equipment` as the cut that bound it has it (`CUT_WORN`).
 pub fn worn_in_cut(o: &paragon_core::Object, equipment: &mut Vec<LookItem>) {
@@ -247,19 +232,6 @@ pub fn template_look(install: &Index, utc: &str, equipment: Vec<LookItem>) -> Op
             worn.into_values().collect()
         },
     })
-}
-
-/// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty
-/// for another.
-fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
-    let race = match race {
-        Some(1) => 'd',
-        Some(2) => 'e',
-        Some(3) => 'h',
-        _ => return String::new(),
-    };
-    let gender = if gender == Some(2) { 'f' } else { 'm' };
-    format!("{race}{gender}_cps_p01.mop")
 }
 
 /// m2da_base's numbers of the tint override, material type and heraldry tables.
@@ -537,19 +509,6 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The byte of the conversations' line cuts, 55 (0x37), takes the helmet alone off, and 255 nothing; a bit clear takes
-    /// that slot off, and the cloak is no bit's (0x007CD1C0).
-    #[test]
-    fn a_cuts_inventory_byte_keeps_its_bits_slots_on() {
-        for slot in [0, 1, 2, 4, 6, 7, 8] {
-            assert!(cut_keeps(55, slot), "slot {slot}");
-        }
-        assert!(!cut_keeps(55, 5));
-        assert!((0..10).all(|slot| cut_keeps(255, slot)));
-        assert!(!cut_keeps(0xFD, 1) && !cut_keeps(0xFD, 2) && cut_keeps(0xFD, 0));
-        assert!((0..10).all(|slot| cut_keeps(0, slot) == matches!(slot, 3 | 8 | 9)));
-    }
 
     /// What is worn is the item objects': a save's material over the template's, and ammunition with no template at all.
     #[test]

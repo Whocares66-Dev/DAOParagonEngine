@@ -15,6 +15,9 @@
 
 pub mod approach;
 pub mod cast;
+
+pub mod animation;
+pub mod camera;
 pub mod chanters;
 pub mod chargen;
 mod combat;

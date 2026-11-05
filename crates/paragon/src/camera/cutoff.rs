@@ -39,7 +39,6 @@ use bevy::prelude::*;
 /// length (0x00C0E040).
 const CUTOFF_HEIGHTS: [f32; 3] = [3.0, 4.0, 5.5];
 const CUTOFF_DEFAULT: f32 = 5.5;
-const ROOF_FADE: f32 = 0.2;
 
 /// The value the cutoff was last given (0x004670C0 stores it in the global 0x00BF73FC before its own switch, +0x4C, is
 /// looked at): the roofs' fade whether or not the level's cutoff system is on, 1 in a conversation or a cutscene. The
@@ -102,55 +101,9 @@ impl Cutoff {
     }
 }
 
-/// The game-mode controller's fade (+0xB0) and the controller's state of it (+0x9C), and the value last given the
-/// cut-away meshes.
-#[derive(Resource)]
-pub(super) struct RoofFade {
-    above: bool,
-    value: f32,
-    from: f32,
-    to: f32,
-    length: f32,
-    time: f32,
-    shown: f32,
-}
-
-impl Default for RoofFade {
-    fn default() -> Self {
-        Self {
-            above: false,
-            value: 1.0,
-            from: 1.0,
-            to: 1.0,
-            length: 0.0,
-            time: 0.0,
-            shown: 1.0,
-        }
-    }
-}
-
-impl RoofFade {
-    /// 0x00640250: toward 0 (`above`) or 1 over `length`, at once for none.
-    fn start(&mut self, above: bool, length: f32) {
-        self.from = self.value;
-        self.to = if above { 0.0 } else { 1.0 };
-        self.length = length;
-        self.time = 0.0;
-        if length <= 0.0 {
-            self.value = self.to;
-        }
-    }
-
-    /// 0x005CC4D0: the step, eased by 0x005CBC90.
-    fn step(&mut self, dt: f32) {
-        if self.length > 0.0 && self.time < self.length {
-            self.time = (self.time + dt).min(self.length);
-            let t = self.time / self.length;
-            let s = (std::f32::consts::PI * t - std::f32::consts::FRAC_PI_2).sin();
-            self.value = self.from + (self.to - self.from) * (s + 1.0) * 0.5;
-        }
-    }
-}
+/// The game-mode controller's roof fade, `paragon_core::camera::RoofFade`, as a resource.
+#[derive(Resource, Default, Deref, DerefMut)]
+pub(super) struct RoofFade(paragon_core::camera::RoofFade);
 
 /// The cutoff: the explore controller's test and the game-mode controller's fade, given to the cut-away meshes. The fade
 /// runs on the real clock: `FrameUpdate` 0x005D75BA gives the game-mode controller's `Update` its timer (EclipseGame +0xB4),
@@ -173,22 +126,14 @@ pub(super) fn fade_roofs(
     match game.eye_and_focus() {
         Some((eye, focus)) => {
             // 0x0076F5A0: the fade started as the test's answer changes, at once on a reset.
-            let above = eye.z - focus.z > cutoff.height;
-            if above && (!fade.above || reset) {
-                fade.start(true, if reset { 0.0 } else { ROOF_FADE });
-                fade.above = true;
-            } else if !above && (fade.above || reset) {
-                fade.start(false, if reset { 0.0 } else { ROOF_FADE });
-                fade.above = false;
-            }
-            fade.step(time.delta_secs());
+            fade.follow(eye.z - focus.z > cutoff.height, reset, time.delta_secs());
         }
         // Another camera: the fade let go, the meshes shown again below.
         None => {
-            *fade = RoofFade {
+            *fade = RoofFade(paragon_core::camera::RoofFade {
                 shown: fade.shown,
                 ..default()
-            }
+            })
         }
     }
     let given = if scene.on() { 1.0 } else { fade.value };

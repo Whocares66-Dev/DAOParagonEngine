@@ -1,4 +1,5 @@
-//! The orbit (issue #335): the mouse's drag and the turn keys through the engine's lag, and the cursor held while it lasts.
+//! The orbit (issue #335): the cursor held while the mouse's drag lasts. The drag and the turn keys through the engine's lag are
+//! `paragon_core::camera`'s ([`lag`](paragon_core::camera::lag), `Camera::orbit_frame`); the reading is kept here.
 //!
 //! The mouse's orbit (#335), as `CameraControllerBase::ReadInput` (0x007EDC60) reads it and the base update
 //! (0x007EEB70) hands it on: once the right button's drag has latched (controls.rs), the frame's whole mickeys of x and
@@ -17,33 +18,9 @@
 //! The camera runs on the frame's real time, the game's pause not stopping it: vanilla orbits while paused (Eluvian,
 //! 2026-10-30; inferred that the manager's clock is the frame's, not read).
 
-use super::{GameCamera, MANAGER_STEP, SUBSTEP};
+use super::GameCamera;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-
-pub(super) const PITCH_MIN: f32 = 30.0;
-pub(super) const PITCH_MAX: f32 = 150.0;
-/// The orbit's lag: v += (60 rate - 20 v) h; a mickey's rate is dx x sensitivity x 0.04 x 0.05 / dt, at most 20.
-const ORBIT_GAIN: f32 = 60.0;
-const ORBIT_DAMP: f32 = 20.0;
-pub(super) const MICKEY: f32 = 0.04 * 0.05;
-pub(super) const ORBIT_RATE_MAX: f32 = 20.0;
-/// Home and End: the tilt's rate (0x00AE7128).
-pub(super) const TILT_KEY_RATE: f32 = 0.4;
-
-/// The orbit's lag over the frame (at most the manager's 0.15 s) in substeps of at most 15 ms: v += (60 rate - 20 v)
-/// h, then the angle by v h; the angle's change back.
-pub(super) fn lag(speed: &mut f32, rate: f32, dt: f32) -> f32 {
-    let dt = dt.min(MANAGER_STEP);
-    let steps = (dt / SUBSTEP).ceil().max(1.0);
-    let h = dt / steps;
-    let mut moved = 0.0;
-    for _ in 0..steps as u32 {
-        *speed += (ORBIT_GAIN * rate - ORBIT_DAMP * *speed) * h;
-        moved += *speed * h;
-    }
-    moved
-}
 
 /// The window's cursor hidden and clipped where it is while the orbit lasts, and given back after (PlatformWin32 slots
 /// 13 and 14, 0x00414630 and 0x00414700; winit's Locked is the same 1 x 1 clip at the cursor's place).
@@ -63,32 +40,5 @@ pub(super) fn hold_cursor(
         } else {
             CursorGrabMode::None
         };
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The yaw a drag of `mickeys` turns, spread over `frames` frames of `dt`, then left to settle.
-    fn turned(mickeys: f32, frames: u32, dt: f32) -> f32 {
-        let mut speed = 0.0;
-        let mut angle = 0.0;
-        for k in 0..frames + 200 {
-            let d = if k < frames { mickeys / frames as f32 } else { 0.0 };
-            let rate = (d * MICKEY / dt).clamp(-ORBIT_RATE_MAX, ORBIT_RATE_MAX);
-            angle += lag(&mut speed, rate, dt);
-        }
-        angle
-    }
-
-    #[test]
-    fn a_mickey_turns_the_camera_0_006_radians_at_any_frame_rate() {
-        for dt in [1.0 / 30.0, 1.0 / 60.0, 1.0 / 144.0] {
-            for frames in [1, 7, 30] {
-                let a = turned(60.0, frames, dt);
-                assert!((a - 0.36).abs() < 1e-3, "{a} at dt {dt}, {frames} frames");
-            }
-        }
     }
 }

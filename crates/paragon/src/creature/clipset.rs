@@ -24,6 +24,7 @@ use bevy::animation::{ActiveAnimation, AnimationPlayer, RepeatAnimation, graph::
 use bevy::app::{AnimationSystems, PostUpdate};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::animation::clip_set::{MIN_WEIGHT, override_weight, share_weight};
 
 /// The blend the animation set's Done plays the next clip at: the blend code 3.0, a third of a second
 /// (`OnAnimEventAnimationDone` 0x00696C50).
@@ -60,74 +61,7 @@ impl Next {
     }
 }
 
-/// A node's weight and where it is going: the exe's `WeightTween` (0x008150F0 starts a node's entry at weight 0, kept in the
-/// entry; `SetLinear` 0x00815130 starts from the weight it has and goes to the target at `blend` a second, a straight line
-/// whose time is the distance over the rate; `SetImmediate` 0x00815100; `Update` 0x008151F0). The node's play does not
-/// reset it (`ModelAnimationTree::PlayNode` 0x00813D70 touches the clip's time only), so a node played again starts at the
-/// weight it was left at.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct WeightTween {
-    weight: f32,
-    target: f32,
-    /// Units a second; zero when the weight is where it is going.
-    rate: f32,
-}
-
-impl WeightTween {
-    /// The weight a node has at its entry's making.
-    pub const START: f32 = 0.0;
-
-    pub fn at(weight: f32) -> Self {
-        Self {
-            weight,
-            target: weight,
-            rate: 0.0,
-        }
-    }
-
-    /// `SetImmediate`.
-    pub fn set_immediate(&mut self, value: f32) {
-        *self = Self::at(value);
-    }
-
-    /// `SetLinear`: a target already reached is `SetImmediate`; a zero length (blend code -1.0 in the callers, which choose
-    /// `SetImmediate` over it: `ModelAnimationTree::SetWeight` 0x00813740) is immediate too.
-    pub fn set_linear(&mut self, target: f32, blend: Duration) {
-        if self.weight == target || blend.is_zero() {
-            self.set_immediate(target);
-            return;
-        }
-        self.target = target;
-        self.rate = 1.0 / blend.as_secs_f32();
-    }
-
-    /// `Update`: the weight a frame on.
-    pub fn update(&mut self, dt: f32) -> f32 {
-        if self.rate > 0.0 {
-            let step = self.rate * dt;
-            if (self.target - self.weight).abs() <= step {
-                self.set_immediate(self.target);
-            } else {
-                self.weight += step.copysign(self.target - self.weight);
-            }
-        }
-        self.weight
-    }
-
-    #[cfg(test)]
-    pub fn weight(&self) -> f32 {
-        self.weight
-    }
-
-    /// Whether it is gone to nothing: at 0 and staying there.
-    pub fn is_out(&self) -> bool {
-        self.weight <= 0.0 && self.target <= 0.0
-    }
-}
-
-/// The least weight a clip is given in Bevy's blend, which weighs by a ratio: a first clip fading in from the 0 of its entry
-/// is the whole of the blend, as the exe's is (a lone node's weight divides out of its own total).
-const MIN_WEIGHT: f32 = 1e-5;
+pub use paragon_core::animation::clip_set::WeightTween;
 
 /// A creature's clip set; on the entity of its [`AnimationPlayer`].
 #[derive(Component, Default, Clone, Debug)]
@@ -363,10 +297,7 @@ fn advance_weights(set: &mut ClipSet, player: &mut AnimationPlayer, dt: f32) {
     let main_share = set.shares.iter().find(|(n, _)| *n == main).map(|&(_, s)| s);
     for &(node, share) in set.shares.iter().filter(|(n, _)| *n != main) {
         if let Some(active) = player.animation_mut(node) {
-            active.set_weight(match main_share {
-                Some(ms) => ((share / ms.max(1e-4)).min(1e4) * main_weight).max(MIN_WEIGHT),
-                None => share,
-            });
+            active.set_weight(share_weight(share, main_share, main_weight));
         }
     }
     apply_overrides(set, player);
@@ -388,9 +319,8 @@ fn apply_overrides(set: &mut ClipSet, player: &mut AnimationPlayer) {
         .filter_map(|n| player.animation(n).map(ActiveAnimation::weight))
         .sum();
     for &(node, weight) in &set.overrides {
-        let w = weight.clamp(0.0, 0.9999);
         if let Some(active) = player.animation_mut(node) {
-            active.set_weight(w / (1.0 - w) * total.max(MIN_WEIGHT));
+            active.set_weight(override_weight(weight, total));
         }
     }
 }

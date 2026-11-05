@@ -30,6 +30,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use daolib_sys::{Face, FaceActor, FaceSet, Gff4, Index};
+use paragon_core::animation::face::{fade_done, fade_weight, face_time, line_of};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// MMHFacialAnimationBlueprintName on a head's model.
@@ -76,9 +77,6 @@ pub struct FaceFade {
     /// When the voice was stopped, on the frame clock.
     since: f32,
 }
-
-/// How long a stopped face takes to ease to rest (0x00B2B56C).
-const FADE: f32 = 2.0;
 
 /// A face animation playing on a creature, for the voice of a slot (or none: a cut's).
 #[derive(Component)]
@@ -198,12 +196,6 @@ pub fn named(install: &Index, name: &str, started: f32) -> Option<FacePlay> {
     })
 }
 
-/// The face's name of a voice clip: its sample's, `36667_m` of `bhm100_jowan/36667_m.wav`.
-fn line_of(clip_name: &str) -> &str {
-    let tail = clip_name.rsplit('/').next().unwrap_or(clip_name);
-    tail.split(['.', ' ']).next().unwrap_or(tail)
-}
-
 /// A voice begun starts its speaker's face; a voice stopped stops it (PlayVO and StopVO).
 fn begin(
     mut commands: Commands,
@@ -281,12 +273,12 @@ fn clock(
             .slot
             .and_then(|slot| voices.iter().find(|(s, _)| s.0 == slot))
             .and_then(|(_, sink)| sink.map(|s| s.position().as_secs_f32()));
-        let t = heard.unwrap_or(time.elapsed_secs() - play.started).min(play.end);
+        let t = face_time(heard, time.elapsed_secs(), play.started, play.end);
         play.at = t;
         play.face = rig.actor.evaluate(&play.set, play.anim, t);
     }
     for (entity, fade) in &fades {
-        if time.elapsed_secs() - fade.since >= FADE {
+        if fade_done(time.elapsed_secs(), fade.since) {
             commands.entity(entity).remove::<FaceFade>();
         }
     }
@@ -319,10 +311,7 @@ fn apply(
         // A face playing at full weight, else a stopped one's snapshot at w = 1 - 0.5 d.
         let (face, weight) = match (plays.get(of.0).ok().and_then(|p| p.face.as_ref()), fades.get(of.0)) {
             (Some(face), _) => (face, 1.0),
-            (None, Ok(fade)) => (
-                &fade.face,
-                (1.0 - (time.elapsed_secs() - fade.since) / FADE).clamp(0.0, 1.0),
-            ),
+            (None, Ok(fade)) => (&fade.face, fade_weight(time.elapsed_secs(), fade.since)),
             _ => continue,
         };
         let mut applied = Vec::new();
@@ -347,13 +336,6 @@ fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_voice_names_its_face() {
-        assert_eq!(line_of("bhm100_jowan/36667_m.wav"), "36667_m");
-        assert_eq!(line_of("36658_m (tone)"), "36658_m");
-        assert_eq!(line_of("179932_f.wav"), "179932_f");
-    }
 
     /// The install's own files, where this machine has them: Jowan's line moves the face of the head's actor, and its
     /// jaw goes down (a turn about the jaw bone's own axis, not a swing).
