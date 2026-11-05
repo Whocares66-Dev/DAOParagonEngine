@@ -665,7 +665,9 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "notifications" => tree.front_end == 2 && tree.game_mode != GameMode::Dead && tree.hud == Hud::Up,
         "quickbar" | "portraits" | "minimap" | "navbar" => tree.front_end == 2 && tree.hud != Hud::Down,
         "armycontrol" => tree.game_mode != GameMode::Dead && tree.hud != Hud::Down,
-        // Not in dialogue mode either (the same list); in a cutscene not compared (INFERRED, #169).
+        // Not in dialogue mode either (the same list), nor in a cutscene: the mode switch (OnGameModeChanged 0x0060BC60) sends
+        // any mode but explore, combat, the GUI, creation, loading and the party picker's to slot 0x70, `CloseHud` (0x00606CF0,
+        // vtable 0x00B03574), which closes the seven main-interface scenes, the alerts (0x2C) and the floaty layer (0x2F) among them.
         "floatylayer" => tree.game_mode != GameMode::Dead && tree.hud == Hud::Up,
         _ => true,
     }
@@ -4759,6 +4761,25 @@ mod tests {
         assert_eq!(hud_on_mode(GameMode::Loading, false, false, 3), Hud::Panel);
         assert_eq!(hud_on_mode(GameMode::Loading, false, false, 7), Hud::Down);
         assert_eq!(hud_on_mode(GameMode::Dialog, false, false, 0), Hud::Down);
+    }
+
+    /// A script's cutscene, like a conversation, closes the HUD (OnGameModeChanged 0x0060BC60 → CloseHud 0x00606CF0): no
+    /// approval notice and no floaty text is up in it, and both come back with the explore mode.
+    #[test]
+    fn a_cutscene_closes_the_notices_and_the_floaty_layer() {
+        let hud = |mode| Tree {
+            front_end: 2,
+            game_mode: mode,
+            hud: hud_on_mode(mode, false, false, 0),
+            ..Tree::default()
+        };
+        for mode in [GameMode::Cutscene, GameMode::Dialog] {
+            let t = hud(mode);
+            assert!(!screen_open("notifications", &t), "{mode:?}");
+            assert!(!screen_open("floatylayer", &t), "{mode:?}");
+        }
+        let t = hud(GameMode::Explore);
+        assert!(screen_open("notifications", &t) && screen_open("floatylayer", &t));
     }
 
     #[test]
