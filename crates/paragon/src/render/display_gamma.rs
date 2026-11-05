@@ -106,12 +106,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_default_slider_is_gamma_one() {
+    fn the_slider_runs_from_a_half_to_three_through_gamma_one_at_its_default() {
         assert_eq!(gamma_of_slider(0.5), 1.0);
-    }
-
-    #[test]
-    fn the_slider_runs_from_a_half_to_three() {
         assert_eq!(gamma_of_slider(0.0), 0.5);
         assert_eq!(gamma_of_slider(1.0), 3.0);
         assert!(gamma_of_slider(0.25) < 1.0);
