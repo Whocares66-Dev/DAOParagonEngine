@@ -24,13 +24,13 @@
 use crate::conversation::dialogue::Talks;
 use crate::save::savegame::SaveTree;
 use crate::scripting::ScriptWorld;
-use crate::ui::fog::{Grid, SEEN, compose};
 use crate::ui::gui::SharedTree;
 use crate::ui::tree::{PinView, Screen};
 use crate::world::level::{Install, LevelName};
 use bevy::prelude::*;
 use daolib_sys::Gff4;
 use paragon_core::GameMode;
+use paragon_core::panels::fog::{Grid, SEEN, compose};
 use paragon_gui::atlas::decode_dds;
 use paragon_gui::gfx::Image;
 use std::collections::HashMap;

@@ -12,8 +12,6 @@
 
 use paragon_core::Object;
 
-pub use paragon_core::panels::fog::*;
-
 /// A waypoint's map note set on its object, as the load does (CCWayPoint 0x007C4522: HasMapNote zero leaves the rest unread).
 pub fn set_map_note(o: &mut Object, note: Option<daolib_sys::MapNote>) {
     match note {

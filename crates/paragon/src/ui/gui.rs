@@ -1794,7 +1794,7 @@ impl Host for Hook {
                 let text = self.talks.string(id).unwrap_or_else(|| fallback.to_owned());
                 // The options movie's labels of what Paragon does not act on say so.
                 let text = if self.movie == "optionsmenu" {
-                    crate::ui::options::annotate(id, text)
+                    paragon_core::panels::options::annotate(id, text)
                 } else {
                     text
                 };

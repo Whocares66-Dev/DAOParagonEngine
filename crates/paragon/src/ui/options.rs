@@ -23,8 +23,8 @@
 use bevy::prelude::*;
 use std::path::PathBuf;
 
+pub use paragon_core::panels::options::Options;
 use paragon_core::panels::options::parse;
-pub use paragon_core::panels::options::{Options, annotate};
 
 /// The folders the player's `Dragon Age` documents may be in.
 fn documents() -> Vec<PathBuf> {
