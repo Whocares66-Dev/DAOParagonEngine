@@ -591,11 +591,9 @@ mod tests {
 
     #[test]
     fn alistair() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let parts = assemble(&install, "gen00fl_alistair").expect("assembled");
         println!("{parts:#?}");
         // lib-agent's reading, checked against Alistair's files: the chest hm_arm_medd, the sword
@@ -615,11 +613,9 @@ mod tests {
         assert_eq!(morph_file("dm_camp_bodahn"), "dm_camp_bodahn.mor");
         assert_eq!(morph_file("hf_bhn100_oriana.mor"), "hf_bhn100_oriana.mor");
         assert_eq!(morph_file("HM_X.MOR"), "HM_X.MOR");
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let parts = assemble(&install, "camp_bodahn").expect("assembled");
         assert!(parts.head.as_ref().is_some_and(|m| !m.parts.is_empty()), "{parts:?}");
     }
