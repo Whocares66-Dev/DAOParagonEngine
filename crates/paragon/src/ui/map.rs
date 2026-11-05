@@ -36,7 +36,8 @@ use paragon_gui::gfx::Image;
 use std::collections::HashMap;
 
 pub use paragon_core::panels::map::{
-    AreaMap, DestinationView, MINIMAP_RADIUS, MapObject, MapView, NoteView, WorldMapView, map_creatures, rim,
+    AreaMap, DestinationView, MINIMAP_PERIOD, MINIMAP_RADIUS, MapObject, MapView, NoteView, WorldMapView,
+    camera_orientation, icon_place, map_creatures, rim,
 };
 
 /// A level's map: its layout's rectangle and texture coordinates, its picture's size.
@@ -153,6 +154,88 @@ impl Fog {
     }
 }
 
+/// What the batch builder keeps between frames.
+#[derive(Default)]
+pub struct Batch {
+    /// The area's `North`, by its tag.
+    north: Option<(String, i32)>,
+    /// The time since the batch was built.
+    since: f32,
+    /// The area and map it was built for.
+    last: Option<(String, AreaMap)>,
+    built: Option<Built>,
+    /// Where each creature's icon is drawn (`CCCreature` +0xD10, `UpdateMapIconPosition` 0x006A9480).
+    shown: HashMap<u32, Option<(f32, f32)>>,
+}
+
+/// The batches the movies are given: the full map's and the minimap's, as `UpdateSharedMapCreatures` builds them.
+#[derive(Clone, Default)]
+struct Built {
+    ids: Vec<i32>,
+    positions: Vec<f32>,
+    flags: Vec<i32>,
+    minimap_positions: Vec<f32>,
+    minimap_flags: Vec<i32>,
+}
+
+/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50): element 0 is the camera (the pivot's place on the map, the
+/// way it looks), then each listed creature at its icon's place (`UpdateMapIconPosition` over the time since the last build),
+/// the icon's turn 0 inside the rim (the creature's facing is not sent), its id and `GetMinimapFlags`. The minimap's list
+/// puts those past its rim on it (`ClampToMapRadius` about the pivot, 73 for the minimap and 0 for the full map).
+fn build_batch(
+    w: &paragon_core::World,
+    map: &AreaMap,
+    pivot: (f32, f32),
+    look: f32,
+    dt: f32,
+    scale: f32,
+    shown: &mut HashMap<u32, Option<(f32, f32)>>,
+) -> Built {
+    let area = w.get(w.hero()).map(|h| h.area);
+    let (px, py) = map.to_map(pivot.0, pivot.1);
+    let mut b = Built {
+        ids: vec![0],
+        positions: vec![px, py, look],
+        flags: vec![0],
+        ..Built::default()
+    };
+    b.minimap_positions = b.positions.clone();
+    b.minimap_flags = b.flags.clone();
+    let members = paragon_core::party_members(w);
+    let controlled = paragon_core::controlled(w);
+    for id in map_creatures(w, &members, controlled) {
+        let Some(o) = w.get(id) else { continue };
+        if o.kind != paragon_core::ObjectType::Creature || Some(o.area) != area {
+            continue;
+        }
+        let in_party = members.contains(&id);
+        // +0x4E8 of the creature, its hostility to the controlled creature (as glow.rs and the cursor take it).
+        let hostile = !in_party && paragon_core::hostile_to(w, id, controlled);
+        let at = icon_place(
+            shown.entry(id).or_default(),
+            (o.position[0], o.position[1]),
+            dt,
+            w.paused(),
+        );
+        let (x, y) = map.to_map(at.0, at.1);
+        let base = i32::from(hostile) | (i32::from(in_party) << 1) | (i32::from(id == controlled) << 3);
+        // The full map has no rim (radius 0): everything is inside.
+        let ((fx, fy, fh), _) = rim((x, y), (px, py), scale, 0.0);
+        b.ids.push(id as i32);
+        b.positions.extend([fx, fy, fh]);
+        b.flags.push(base | (1 << 4));
+        // The minimap's own: the rim's rule once it has been told its scale (0x0067A370), else everything inside.
+        let ((mx, my, mh), inside) = if scale > 0.0 {
+            rim((x, y), (px, py), scale, MINIMAP_RADIUS)
+        } else {
+            ((x, y, 0.0), true)
+        };
+        b.minimap_positions.extend([mx, my, mh]);
+        b.minimap_flags.push(base | (i32::from(inside) << 4));
+    }
+    b
+}
+
 /// The map views, made each frame while a map movie is up (and the area's map when the level changes).
 #[allow(clippy::too_many_arguments)]
 pub fn map_view(
@@ -165,6 +248,7 @@ pub fn map_view(
     registered: Res<crate::ui::portrait::Registered>,
     mut cache: Local<Option<(String, Option<AreaMap>)>>,
     mut fog: Local<Fog>,
+    (camera, time, mut batch): (Option<Res<crate::camera::GameCamera>>, Res<Time<Real>>, Local<Batch>),
 ) {
     let (screens_up, map_up, front_end, plot_assist) = {
         let t = tree.0.lock().unwrap();
@@ -287,62 +371,57 @@ pub fn map_view(
     let hero = w.get(w.hero());
     let area = hero.map(|h| h.area);
     let (hx, hy) = hero.map_or((0.0, 0.0), |h| (h.position[0], h.position[1]));
-    // The batch: the camera first (the hero's place and turn), then the creatures of the area that show on the map.
-    let to_pixels = |x: f32, y: f32| -> (f32, f32) {
-        let (sx, sy) = ((map.right - map.left).max(0.0001), (map.top - map.bottom).max(0.0001));
-        (
-            (x - map.left) / sx * map.pixels.0,
-            (1.0 - (y - map.bottom) / sy) * map.pixels.1,
-        )
-    };
-    let turn = |facing: f32| 180.0 - facing;
-    let mut ids = vec![0];
-    let (cx, cy) = to_pixels(hx, hy);
-    let mut positions = vec![cx, cy, hero.map_or(0.0, |h| turn(h.facing))];
-    let mut flags = vec![0];
-    let scale = tree.0.lock().unwrap().minimap_scale;
-    let mut minimap_positions = positions.clone();
-    let mut minimap_flags = flags.clone();
-    let members = paragon_core::party_members(w);
-    let controlled = paragon_core::controlled(w);
-    for id in map_creatures(w, &members, controlled) {
-        let Some(o) = w.get(id) else { continue };
-        if o.kind != paragon_core::ObjectType::Creature || Some(o.area) != area {
-            continue;
-        }
-        let in_party = members.contains(&id);
-        // +0x4E8 of the creature, its hostility to the controlled creature (as glow.rs and the cursor take it).
-        let hostile = !in_party && paragon_core::hostile_to(w, id, controlled);
-        let near = (o.position[0] - hx).hypot(o.position[1] - hy) < 36.0;
-        let (x, y) = to_pixels(o.position[0], o.position[1]);
-        ids.push(id as i32);
-        positions.extend([x, y, turn(o.facing)]);
-        let base = i32::from(hostile) | (i32::from(in_party) << 1) | (i32::from(id == controlled) << 3);
-        // Within the map's radius: the others are drawn as the rim's arrows.
-        // The full map has no rim (radius 0): everything is inside (`ClampToMapRadius` 0x0060BDE0).
-        flags.push(base | (1 << 4));
-        // The minimap's own: the rim's rule once it has been told its scale, else the same.
-        if scale > 0.0 {
-            let ((rx, ry, heading), inside) = rim((o.position[0], o.position[1]), (hx, hy), scale, MINIMAP_RADIUS);
-            let (px, py) = to_pixels(rx, ry);
-            minimap_positions.extend([px, py, if inside { turn(o.facing) } else { heading }]);
-            minimap_flags.push(base | (i32::from(inside) << 4));
-        } else {
-            minimap_positions.extend([x, y, turn(o.facing)]);
-            minimap_flags.push(base | (i32::from(near) << 4));
-        }
+    // The area's `North` (`CCArea::ReadAreaFields` 0x00682A70 reads it from the .are), read once for each area.
+    if batch.north.as_ref().is_none_or(|(t, _)| *t != tag) {
+        let north = install
+            .0
+            .read(&format!("{tag}.are"))
+            .ok()
+            .and_then(|b| daolib_sys::Area::parse(&b).ok())
+            .map_or(0, |a| a.north);
+        batch.north = Some((tag.clone(), north));
     }
+    let north = batch.north.as_ref().map_or(0, |(_, n)| *n);
+    // The pivot and the turn the camera icon is given: the explore camera's focus and the way it looks
+    // (`UpdateSharedMapCreatures` 0x00610D50: `s_cameraPivotPosition` and `s_cameraOrientationY`, set by `UpdateCamera`
+    // 0x0070B6C0). With no explore camera (a level shown alone) the hero's place and no turn.
+    let (pivot, look) = camera
+        .as_deref()
+        .and_then(|c| {
+            c.eye_and_focus()
+                .map(|(_, focus)| ((focus.x, focus.y), camera_orientation(c.yaw())))
+        })
+        .unwrap_or(((hx, hy), 0.0));
+    // The batch is built when the minimap's period has passed (the full map's, every frame), with the time since the last as
+    // the icons' step (0x00610D50: `+0x158`, reset after each build).
+    batch.since += time.delta_secs();
+    if screens_up || batch.since >= MINIMAP_PERIOD || batch.last.as_ref().is_none_or(|(t, m)| *t != tag || *m != map) {
+        let dt = std::mem::take(&mut batch.since);
+        batch.last = Some((tag.clone(), map.clone()));
+        batch.built = Some(build_batch(
+            w,
+            &map,
+            pivot,
+            look,
+            dt,
+            tree.0.lock().unwrap().minimap_scale,
+            &mut batch.shown,
+        ));
+    }
+    let Some(built) = batch.built.clone() else {
+        return;
+    };
     let Fog { grid, names, .. } = &mut *fog;
     let (givers, destinations, notes) = pins(w, area, &install.0, &talks, plot_assist, grid.as_ref(), names);
     let view = MapView {
         map,
-        north: 0,
-        pivot: (hx, hy),
-        ids,
-        positions,
-        flags,
-        minimap_positions,
-        minimap_flags,
+        north,
+        pivot,
+        ids: built.ids,
+        positions: built.positions,
+        flags: built.flags,
+        minimap_positions: built.minimap_positions,
+        minimap_flags: built.minimap_flags,
         givers,
         destinations,
         notes,

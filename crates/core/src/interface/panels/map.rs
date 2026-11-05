@@ -21,10 +21,25 @@ pub struct AreaMap {
 /// The minimap's rim radius (the float 0x00B03724, passed for the Minimap scene by 0x00610D50; the full map passes 0).
 pub const MINIMAP_RADIUS: f32 = 73.0;
 
-/// `DragonAgeGUISystem::ClampToMapRadius` (0x0060BDE0): a creature at `p` against the centre `c`. The distance is multiplied by
-/// the area's scale (+0x574) and, if it is under the radius plus 5, the creature is where it is and inside. Else it is put on the
-/// rim, `c + (p - c) * radius / distance`, with the heading `atan2(dy, dx)` in degrees plus 90 for its arrow, and not inside. A
-/// radius of 0 or less (or NaN) keeps the place, inside, with the heading 0.
+impl AreaMap {
+    /// `GUI::WorldToMapPosition` (0x0060CA10): a place in the controlled creature's area as the movies lay it out, in the map
+    /// picture's pixels: x from the left edge over the width of the rectangle, y from the top edge down (the area's Top, +0x52C,
+    /// is the one taken off, over Bottom - Top, +0x50C), each times the area's map size (+0x578, +0x57C). INFERRED: that size
+    /// is the picture's own pixels (`pixels`, what the movie's `OriginalWidth` is); the writer of those two words is not found.
+    pub fn to_map(&self, x: f32, y: f32) -> (f32, f32) {
+        (
+            (x - self.left) / (self.right - self.left) * self.pixels.0,
+            (y - self.top) / (self.bottom - self.top) * self.pixels.1,
+        )
+    }
+}
+
+/// `DragonAgeGUISystem::ClampToMapRadius` (0x0060BDE0), in the map's pixels as 0x00610D50 calls it: a place `p` against the
+/// centre `c` (the camera's pivot). The distance is multiplied by the area's scale (+0x574, what the minimap told it:
+/// `Area.OnMinimapScaleChanged`) and, if it is under the radius plus 5, the place is where it is, inside, and its heading is 0 (the
+/// icon's own rotation: a creature's facing is not sent). Else it is put on the rim, `c + (p - c) * radius / distance`, with the
+/// heading `atan2(dy, dx)` in degrees (57.295776) plus 90 for its arrow, and not inside. A radius of 0 or less keeps the place,
+/// inside (the full map passes 0).
 pub fn rim(p: (f32, f32), c: (f32, f32), scale: f32, radius: f32) -> ((f32, f32, f32), bool) {
     if radius.is_nan() || radius <= 0.0 {
         return ((p.0, p.1, 0.0), true);
@@ -36,13 +51,59 @@ pub fn rim(p: (f32, f32), c: (f32, f32), scale: f32, radius: f32) -> ((f32, f32,
     }
     (
         (
-            c.0 + dx * radius / distance,
-            c.1 + dy * radius / distance,
-            dy.atan2(dx).to_degrees() + 90.0,
+            dx / distance * radius + c.0,
+            dy / distance * radius + c.1,
+            dy.atan2(dx) * 57.295_776 + 90.0,
         ),
         false,
     )
 }
+
+/// The camera icon's turn, the first three floats' third (`UpdateSharedMapCreatures` 0x00610D50 sends `GameModeExplore::
+/// s_cameraOrientationY`, which `GameModeExplore::UpdateCamera` 0x0070B6C0 sets to `Quaternion::Yaw` 0x004EE310 of the camera's
+/// orientation, in degrees): the way the camera looks, 0 along +y and 90 along -x, from the explore camera's `yaw`, the way
+/// from the pivot to the camera in radians from +x toward +y (read in play: looking along -x gives 90, along +x -90). The movie
+/// turns the cone by its negative.
+pub fn camera_orientation(yaw: f32) -> f32 {
+    let degrees = yaw.to_degrees() + 90.0;
+    // atan2's range.
+    if degrees > 180.0 { degrees - 360.0 } else { degrees }
+}
+
+/// `CCCreature::UpdateMapIconPosition` (0x006A9480): the place a creature's map icon is drawn at (its +0xD10) follows its real
+/// one (+0x120), so a step does not jump. Past 10 m it snaps. Else it moves toward it by `speed * dt / distance` of the way,
+/// at 10 m/s while the game is paused, else `distance / 10 * 5 + 5` m/s. `dt` is the time since the batch was last built
+/// (`DragonAgeGUISystem` +0x158); a negative one gives the real place.
+pub fn icon_place(shown: &mut Option<(f32, f32)>, actual: (f32, f32), dt: f32, paused: bool) -> (f32, f32) {
+    // NaN is as a negative.
+    if dt.is_nan() || dt < 0.0 {
+        return actual;
+    }
+    // A first sight has nowhere to follow from (the word begins zero: far from any real place, so it snaps).
+    let Some(from) = *shown else {
+        *shown = Some(actual);
+        return actual;
+    };
+    let (dx, dy) = (actual.0 - from.0, actual.1 - from.1);
+    let distance = dx.hypot(dy);
+    let now = if distance > 10.0 {
+        actual
+    } else {
+        let speed = if paused { 10.0 } else { distance / 10.0 * 5.0 + 5.0 };
+        let t = if distance > 0.0 {
+            (speed * dt / distance).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        (from.0 + dx * t, from.1 + dy * t)
+    };
+    *shown = Some(now);
+    now
+}
+
+/// The minimap's batch is built at most every 1/15 s (`0.06666667` at 0x00610DB8's test on the accumulated frame time); the
+/// full map's every frame.
+pub const MINIMAP_PERIOD: f32 = 0.066_666_67;
 
 /// What the map movies read of the area.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -176,15 +237,16 @@ mod rim_tests {
 
     #[test]
     fn a_creature_within_the_radius_and_its_margin_is_where_it_is() {
-        // 10 m at 7 px a metre is 70 px, under 73 + 5.
-        let ((x, y, _), inside) = rim((10.0, 0.0), (0.0, 0.0), 7.0, 73.0);
+        // 10 map pixels at 7 screen pixels each is 70, under 73 + 5.
+        let ((x, y, heading), inside) = rim((10.0, 0.0), (0.0, 0.0), 7.0, 73.0);
+        assert_eq!(heading, 0.0);
         assert!(inside);
         assert_eq!((x, y), (10.0, 0.0));
     }
 
     #[test]
     fn one_beyond_goes_onto_the_rim_with_its_arrows_heading() {
-        // 20 m at 7 px a metre is 140 px: put 73 px out along the line (73 / 7 m), heading atan2 + 90.
+        // 20 map pixels at 7 screen pixels each is 140: put 73 screen pixels out along the line (73 / 7 map pixels), heading atan2 + 90.
         let ((x, y, heading), inside) = rim((0.0, 20.0), (0.0, 0.0), 7.0, 73.0);
         assert!(!inside);
         assert!(x.abs() < 1e-4 && (y - 73.0 / 7.0).abs() < 1e-4);
@@ -234,5 +296,78 @@ mod creature_list_tests {
         w.get_mut(hero).unwrap().creature.perceived.push(near);
         w.tracked = vec![far, near];
         assert_eq!(map_creatures(&w, &[hero], hero), [near, far, hero]);
+    }
+}
+
+#[cfg(test)]
+mod framing_tests {
+    use super::*;
+    use std::f32::consts::{FRAC_PI_2, PI};
+
+    fn map() -> AreaMap {
+        AreaMap {
+            left: 100.0,
+            right: 300.0,
+            bottom: 50.0,
+            top: 250.0,
+            width: 1.0,
+            height: 1.0,
+            pixels: (400.0, 400.0),
+            ..Default::default()
+        }
+    }
+
+    /// The picture's top is the world's Top: north (+y) goes up the picture, so a place at Top is at pixel 0.
+    #[test]
+    fn the_map_runs_from_the_left_and_down_from_the_top() {
+        let m = map();
+        assert_eq!(m.to_map(100.0, 250.0), (0.0, 0.0));
+        assert_eq!(m.to_map(300.0, 50.0), (400.0, 400.0));
+        assert_eq!(m.to_map(200.0, 150.0), (200.0, 200.0));
+    }
+
+    /// The camera icon turns by the way the camera looks (read in the running game: looking along -x gives 90, along +x -90,
+    /// along +y 0). The explore camera's yaw is the way from the pivot to the camera, so looking along +y is a yaw of -90 degrees.
+    #[test]
+    fn the_camera_icon_turns_with_the_way_the_camera_looks() {
+        // Camera at -y of the pivot looks along +y.
+        assert!(camera_orientation(-FRAC_PI_2).abs() < 1e-3);
+        // Camera at +x looks along -x.
+        assert!((camera_orientation(0.0) - 90.0).abs() < 1e-3);
+        // Camera at -x looks along +x.
+        assert!((camera_orientation(PI) + 90.0).abs() < 1e-3);
+        // Camera at +y looks along -y: atan2's end.
+        assert!((camera_orientation(FRAC_PI_2).abs() - 180.0).abs() < 1e-3);
+    }
+
+    /// The rim's arrow heading is worked out on the map's pixels, where y runs down the picture: a creature below the pivot on
+    /// the picture (south) points down, 180 degrees, and one to the right 90.
+    #[test]
+    fn the_rims_heading_is_taken_in_the_pictures_pixels() {
+        assert!((rim((0.0, 200.0), (0.0, 0.0), 1.0, 73.0).0.2 - 180.0).abs() < 1e-3);
+        assert!((rim((200.0, 0.0), (0.0, 0.0), 1.0, 73.0).0.2 - 90.0).abs() < 1e-3);
+    }
+
+    /// The icon follows the creature and does not jump: a step of 1 m a tenth of a second at rest moves it a part of the way
+    /// (speed 5 + 0.5 m/s over its distance), and a leap past 10 m is followed at once.
+    #[test]
+    fn an_icon_follows_the_creature_and_snaps_past_ten_metres() {
+        let mut shown = None;
+        // First sight: where it is.
+        assert_eq!(icon_place(&mut shown, (0.0, 0.0), 0.1, false), (0.0, 0.0));
+        let (x, y) = icon_place(&mut shown, (1.0, 0.0), 0.1, false);
+        assert!((x - 0.55).abs() < 1e-4 && y == 0.0);
+        // Paused: 10 m/s.
+        let mut shown = Some((0.0, 0.0));
+        let (x, _) = icon_place(&mut shown, (1.0, 0.0), 0.05, true);
+        assert!((x - 0.5).abs() < 1e-4);
+        // Over 10 m away: snapped. A long wait arrives, not overshoots.
+        let mut shown = Some((0.0, 0.0));
+        assert_eq!(icon_place(&mut shown, (10.5, 0.0), 0.01, false), (10.5, 0.0));
+        let mut shown = Some((0.0, 0.0));
+        assert_eq!(icon_place(&mut shown, (2.0, 0.0), 5.0, false), (2.0, 0.0));
+        // A negative time shows the real place.
+        let mut shown = Some((0.0, 0.0));
+        assert_eq!(icon_place(&mut shown, (3.0, 0.0), -1.0, false), (3.0, 0.0));
     }
 }

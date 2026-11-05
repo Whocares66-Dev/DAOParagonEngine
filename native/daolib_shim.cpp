@@ -3497,6 +3497,11 @@ extern "C"
         return area->area.name;
     }
 
+    int32_t dl_area_north(const dl_area *area)
+    {
+        return area->area.north;
+    }
+
     uint32_t dl_area_count(const dl_area *area, uint32_t kind)
     {
         switch (kind)

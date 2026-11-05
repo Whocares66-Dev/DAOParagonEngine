@@ -553,6 +553,7 @@ extern "C"
     const char *dl_area_script(const dl_area *area); // its ScriptResRefID
     int dl_area_id(const dl_area *area, int32_t *out); // 0 if it has no AREA_ID
     uint32_t dl_area_name(const dl_area *area);        // its Name's string reference, 0xFFFFFFFF if none
+    int32_t dl_area_north(const dl_area *area);        // its North (the map's turn, 0 to 3; CCArea::ReadAreaFields 0x00682A70)
     uint32_t dl_area_count(const dl_area *area, uint32_t kind);
     int dl_area_object_at(const dl_area *area, uint32_t kind, uint32_t at, dl_area_object *out);
     const char *dl_area_object_template(const dl_area *area, uint32_t kind, uint32_t at);

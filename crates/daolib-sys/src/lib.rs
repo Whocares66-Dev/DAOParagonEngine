@@ -978,6 +978,7 @@ pub mod ffi {
         pub fn dl_area_script(area: *const Area) -> *const c_char;
         pub fn dl_area_id(area: *const Area, out: *mut i32) -> i32;
         pub fn dl_area_name(area: *const Area) -> u32;
+        pub fn dl_area_north(area: *const Area) -> i32;
         pub fn dl_area_count(area: *const Area, kind: u32) -> u32;
         pub fn dl_area_object_at(area: *const Area, kind: u32, at: u32, out: *mut dl_area_object) -> i32;
         pub fn dl_area_object_template(area: *const Area, kind: u32, at: u32) -> *const c_char;
@@ -4845,6 +4846,8 @@ pub struct Area {
     pub variables: AreaVars,
     /// Its display name's string reference (the Name field; none where it has none).
     pub name: Option<u32>,
+    /// Its `North` (0 to 3): the quarter turns its map is laid at (`CCArea::ReadAreaFields` 0x00682A70, `Area.North`).
+    pub north: i32,
     pub creatures: Vec<AreaObject>,
     pub placeables: Vec<AreaObject>,
     pub waypoints: Vec<AreaObject>,
@@ -4990,6 +4993,7 @@ impl Area {
             area_id: (unsafe { ffi::dl_area_id(raw, &mut id) } != 0).then_some(id),
             variables,
             name: Some(unsafe { ffi::dl_area_name(raw) }).filter(|n| *n != u32::MAX),
+            north: unsafe { ffi::dl_area_north(raw) },
             creatures: objects(0),
             placeables: objects(1),
             waypoints: objects(2),
