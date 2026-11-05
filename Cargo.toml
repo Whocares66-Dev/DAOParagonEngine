@@ -32,6 +32,8 @@ type_complexity = "allow"
 # Bevy is slow unoptimised; our own code stays debuggable.
 [profile.dev.package."*"]
 opt-level = 3
+# Dependencies carry no debug info (Bevy's fast-build guide trims it): smaller target dir, quicker builds and links; our own crates keep theirs.
+debug = false
 
 [profile.dev]
 opt-level = 1
