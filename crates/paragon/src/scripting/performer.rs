@@ -186,6 +186,10 @@ pub struct Performer {
     /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
     /// began and its length (`additive_animations`).
     flinch: Option<(AnimationNodeIndex, f32, f32)>,
+    /// The graph's layers (creature/anim.rs `Layers`), where it has them, and which of its clips are additive by their own
+    /// flag: such a clip is played with its weight on the additive layer, not as an override.
+    pub layers: Option<crate::creature::anim::Layers>,
+    pub additive: std::collections::HashSet<AnimationNodeIndex>,
     /// The upper body's equip or unequip (anim_combat 108, 109) while the legs move: the same kind of layer.
     pub(super) upper: Option<(AnimationNodeIndex, f32, f32)>,
     /// A Sheathing command waiting out its delay (the draw's 0 to 99 ms, the sheathing's 1 to 3 s).
@@ -533,7 +537,14 @@ pub(super) fn additive_animations(
                 // or 2, whose Done is `FadeOutFinishedAnimation` (0x00694E90): weight 0 at once (blend -1.0, `SetImmediate`)
                 // and the clip stopped, so there is no fall (the clip stopping above).
                 let rise = (t / if slot == 0 { OVERRIDE_RISE } else { UPPER_RISE }).min(1.0);
-                set.set_override(node, OVERRIDE_WEIGHT * rise);
+                if performer.additive.contains(&node) {
+                    // An additive clip (the mabari's `dmg_v1`) goes on at its weight, not in the base's ratio.
+                    if let Some(active) = player.animation_mut(node) {
+                        active.set_weight((OVERRIDE_WEIGHT * rise).max(f32::MIN_POSITIVE));
+                    }
+                } else {
+                    set.set_override(node, OVERRIDE_WEIGHT * rise);
+                }
             }
         }
     }
@@ -1260,6 +1271,8 @@ impl Performer {
             dual_wield: false,
             last_swing: None,
             flinch: None,
+            layers: None,
+            additive: Default::default(),
             upper: None,
             drawing: None,
             deferred: None,
@@ -1320,6 +1333,8 @@ impl Performer {
         self.dual_wield = figure.dual_wield;
         self.offsets = figure.offsets;
         self.wield = figure.wield;
+        self.layers = figure.layers;
+        self.additive = figure.additive;
         self.flinch = None;
         self.upper = None;
     }
@@ -1839,8 +1854,11 @@ pub(super) fn load_row(
     let mut animations = graphs.get_mut(&graph.0)?;
     let mut made = crate::creature::anim::bevy_clip(&clip, &rest.0);
     crate::audio::creature_sound::add_events(install, &file, &mut made);
-    let root = animations.root;
-    let node = animations.add_clip(clip_assets.add(made), 1.0, root);
+    let parent = performer.layers.map_or(animations.root, |l| l.parent(clip.additive));
+    let node = animations.add_clip(clip_assets.add(made), 1.0, parent);
+    if clip.additive {
+        performer.additive.insert(node);
+    }
     if from_partner {
         performer.borrowed_clips.insert(row, (node, clip.length));
     } else {

@@ -18,6 +18,43 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Clip;
 
+/// The two layers of a creature's animation graph: its base clips blended as the exe's normal tree is (`base`, a blend, the
+/// ratio of their weights), and over them the clips whose own flag, AnimationIsAdditive (4011, ModelAnimation +0x2D), puts
+/// them in the additive list (`add`: the sampler 0x00544620 puts each key on as slerp(identity, key, weight) x pose, DAOLib
+/// dev/ANIMATION.md "Additive and override clips"). A clip with the flag holds deltas near the identity, not a pose: played as
+/// a base clip its few keys would replace the bones they name with the identity and turn the body over (the mabari's
+/// hit, `c_dog.dmg_v1`; #414). The flag is the clip's, not its row's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layers {
+    pub add: AnimationNodeIndex,
+    pub base: AnimationNodeIndex,
+}
+
+impl Layers {
+    /// The layers of a new graph, under its root.
+    pub fn new(graph: &mut AnimationGraph) -> Self {
+        let add = graph.add_additive_blend(1.0, graph.root);
+        let base = graph.add_blend(1.0, add);
+        Self { add, base }
+    }
+
+    /// Where a clip of the flag hangs.
+    pub fn parent(&self, additive: bool) -> AnimationNodeIndex {
+        if additive { self.add } else { self.base }
+    }
+
+    /// The layers over a graph whose clips all hang from its root, as `AnimationGraph::from_clips` makes it: each clip moved
+    /// under the layer its flag names.
+    pub fn over(graph: &mut AnimationGraph, clips: impl Iterator<Item = (AnimationNodeIndex, bool)>) -> Self {
+        let layers = Self::new(graph);
+        for (node, additive) in clips {
+            graph.remove_edge(graph.root, node);
+            graph.add_edge(layers.parent(additive), node);
+        }
+        layers
+    }
+}
+
 /// What `CCCreature::AnimationStepLength` (0x006957A0) asks of a creature's animation set, row by row. Lengths are
 /// milliseconds (`AnimBase::GetNodeLengthById` 0x00A5F7A0: 0 for a row with no clip).
 pub struct StepRows<'a> {
@@ -157,6 +194,40 @@ pub fn bevy_clip(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
 mod tests {
     use super::*;
     use daolib_sys::ClipChannel;
+
+    /// A clip flagged additive hangs on the additive layer, the others on the base's, and none from the root (#414).
+    #[test]
+    fn a_flagged_clip_is_on_the_additive_layer() {
+        let mut graph = AnimationGraph::new();
+        let handles = [Handle::<AnimationClip>::default(), Handle::<AnimationClip>::default()];
+        let nodes: Vec<_> = graph.add_clips(handles, 1.0, graph.root).collect();
+        let layers = Layers::over(&mut graph, [(nodes[0], false), (nodes[1], true)].into_iter());
+        let edges: Vec<_> = graph
+            .graph
+            .edge_indices()
+            .filter_map(|e| graph.graph.edge_endpoints(e))
+            .collect();
+        assert!(edges.contains(&(layers.base, nodes[0])) && edges.contains(&(layers.add, nodes[1])));
+        assert!(!edges.contains(&(graph.root, nodes[0])) && !edges.contains(&(graph.root, nodes[1])));
+        assert!(edges.contains(&(graph.root, layers.add)) && edges.contains(&(layers.add, layers.base)));
+    }
+
+    /// The mabari's hit (anim_base 103, `c_dog.dmg_v1`) is flagged additive and its keys are deltas: a spine bone of it is
+    /// within a few degrees of the identity, which a base clip would read as the bone's pose (the dog turned over). (sampler 0x00544620).
+    #[test]
+    fn the_dogs_hit_clip_is_additive_deltas() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let clip = read_clip(&install, "c_dog.dmg_v1.ani").expect("clip");
+        assert!(clip.additive, "c_dog.dmg_v1 is flagged additive");
+        for c in clip.channels.iter().filter(|c| c.is_rotation) {
+            for (_, k) in &c.keys {
+                let angle = 2.0 * k[3].abs().clamp(0.0, 1.0).acos().to_degrees();
+                assert!(angle < 60.0, "{} turns {angle} degrees: a delta, not a pose", c.node);
+            }
+        }
+    }
 
     fn channel(node: &str, what: &str, rotation: bool) -> ClipChannel {
         ClipChannel {

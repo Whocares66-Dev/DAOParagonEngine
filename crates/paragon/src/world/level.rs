@@ -4979,8 +4979,11 @@ impl Drawing<'_, '_, '_, '_> {
         // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::rest_key).
         // Made on the pool (a pure function of the clip, the rest and the clip's events file), under a handle reserved now.
         let shared = self.loader.shared.clone();
+        // The clips that hold deltas by their own flag (AnimationIsAdditive): the additive layer's (creature::anim::Layers).
+        let mut additive_clips: std::collections::HashSet<AssetId<AnimationClip>> = Default::default();
         let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
             let clip = crate::creature::anim::read_clip(install, &name).ok()?;
+            let flagged = clip.additive;
             self.idles
                 .entry((
                     name.to_ascii_lowercase(),
@@ -5004,6 +5007,11 @@ impl Drawing<'_, '_, '_, '_> {
                     Some((handle, length))
                 })
                 .clone()
+                .inspect(|(handle, _)| {
+                    if flagged {
+                        additive_clips.insert(handle.id());
+                    }
+                })
         };
         // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause.
         let appearance = built.appearance.unwrap_or(1);
@@ -5170,7 +5178,9 @@ impl Drawing<'_, '_, '_, '_> {
             }
         }
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
-        let (graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
+        let flags: Vec<bool> = chosen.iter().map(|(h, _)| additive_clips.contains(&h.id())).collect();
+        let (mut graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
+        let layers = crate::creature::anim::Layers::over(&mut graph, nodes.iter().copied().zip(flags.iter().copied()));
         let mut draw =
             crate::creature::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
         let mut player = AnimationPlayer::default();
@@ -5199,6 +5209,12 @@ impl Drawing<'_, '_, '_, '_> {
         let run_speed = speed_of("Game_RunSpeed").filter(|v| *v > 0.0).unwrap_or(walk_speed);
         let run_clip_speed = speed_of("Anim_RunSpeed").filter(|v| *v > 0.0).unwrap_or(run_speed);
         let mut performer = crate::scripting::performer::Performer::new(nodes[0], clips_by_id);
+        performer.layers = Some(layers);
+        performer.additive = nodes
+            .iter()
+            .zip(&flags)
+            .filter_map(|(&node, &flagged)| flagged.then_some(node))
+            .collect();
         performer.events = draw_events;
         performer.swing_events = swing_events;
         performer.cast_events = cast_events;
@@ -6815,6 +6831,21 @@ pub fn spawn_area(
     );
 }
 
+/// A clip hung on its layer of the graph (creature::anim::Layers), its node kept where the clip is additive.
+fn layered(
+    graph: &mut AnimationGraph,
+    layers: crate::creature::anim::Layers,
+    additive: &mut std::collections::HashSet<AnimationNodeIndex>,
+    clip: Handle<AnimationClip>,
+    flagged: bool,
+) -> AnimationNodeIndex {
+    let node = graph.add_clip(clip, 1.0, layers.parent(flagged));
+    if flagged {
+        additive.insert(node);
+    }
+    node
+}
+
 /// The walked creature's (the hero's) player, graph and what its clips are made by: its ClipRest and, as any placed
 /// creature's (`animate_creature`: apr_base's row, 1 when none), its ClipTree. The systems that load a row of its trees
 /// when asked (scripting/performer.rs's `deathblow`, `fetch_clips`, `play_rows`, `appear_clips`, and performer/effects.rs's `effect_poses`) take only creatures
@@ -7015,12 +7046,21 @@ pub fn spawn_character(
         .as_ref()
         .and_then(|f| crate::creature::anim::read_clip(&install.0, f).ok());
     let mut graph = AnimationGraph::new();
+    let layers = crate::creature::anim::Layers::new(&mut graph);
+    // The clips that hold deltas by their own flag (creature::anim::Layers).
+    let mut additive: std::collections::HashSet<AnimationNodeIndex> = Default::default();
     let mut animated = false;
     match walk {
         Ok(clip) => {
             let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &walk_file, &mut bevy_clip);
-            state.walk = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
+            state.walk = Some(layered(
+                &mut graph,
+                layers,
+                &mut additive,
+                clips.add(bevy_clip),
+                clip.additive,
+            ));
             animated = true;
             info!(
                 "walk cycle {walk_file}: {} s, {} channels",
@@ -7035,7 +7075,13 @@ pub fn spawn_character(
         if let Some(f) = &pause_file {
             crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
         }
-        state.pause = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
+        state.pause = Some(layered(
+            &mut graph,
+            layers,
+            &mut additive,
+            clips.add(bevy_clip),
+            clip.additive,
+        ));
         animated = true;
     }
     // Its swings, casts and death from its trees, as any creature's, for the commands it is given
@@ -7072,7 +7118,13 @@ pub fn spawn_character(
             {
                 let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
                 crate::audio::creature_sound::add_events(&install.0, off, &mut bevy_clip);
-                explore_clips.push((id, (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length)));
+                explore_clips.push((
+                    id,
+                    (
+                        layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
+                        clip.length,
+                    ),
+                ));
             }
             if crate::scripting::attack::SWINGS.contains(&id)
                 && let Some(file) = &file
@@ -7092,7 +7144,13 @@ pub fn spawn_character(
                 if let Some(f) = &file {
                     crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
                 }
-                own_clips.insert(id, (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length));
+                own_clips.insert(
+                    id,
+                    (
+                        layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
+                        clip.length,
+                    ),
+                );
             }
         }
     }
@@ -7107,7 +7165,10 @@ pub fn spawn_character(
             crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             own_clips.insert(
                 row,
-                (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
+                (
+                    layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
+                    clip.length,
+                ),
             );
             draw_events.insert(row, crate::scripting::performer::weapon_events(&install.0, &file));
         }
@@ -7126,7 +7187,10 @@ pub fn spawn_character(
             crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             own_clips.insert(
                 row,
-                (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
+                (
+                    layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
+                    clip.length,
+                ),
             );
             draw_events.insert(row, crate::scripting::performer::weapon_events(&install.0, &file));
         }
@@ -7146,7 +7210,10 @@ pub fn spawn_character(
             }
             own_clips.insert(
                 row,
-                (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
+                (
+                    layered(&mut graph, layers, &mut additive, clips.add(bevy_clip), clip.additive),
+                    clip.length,
+                ),
             );
             if let Some(file) = install.0.anim_clip(built.appearance.unwrap_or(1), built.gender, row) {
                 offsets.insert(row, crate::scripting::performer::start_offset(&install.0, &file));
@@ -7163,7 +7230,13 @@ pub fn spawn_character(
         let clip = crate::creature::anim::read_clip(&install.0, &file).ok()?;
         let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
         crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
-        Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root))
+        Some(layered(
+            &mut graph,
+            layers,
+            &mut additive,
+            clips.add(bevy_clip),
+            clip.additive,
+        ))
     };
     let combat_pause = combat_node(1);
     let combat_run = combat_node(70);
@@ -7177,7 +7250,13 @@ pub fn spawn_character(
         if let Some(f) = &run_file {
             crate::audio::creature_sound::add_events(&install.0, f, &mut bevy_clip);
         }
-        state.run = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
+        state.run = Some(layered(
+            &mut graph,
+            layers,
+            &mut additive,
+            clips.add(bevy_clip),
+            clip.additive,
+        ));
     }
     // The run's lean clips (anim_base 66 runleanl, 65 runleanr), where its trees have both.
     let mut lean_node = |row: i32| -> Option<AnimationNodeIndex> {
@@ -7186,7 +7265,13 @@ pub fn spawn_character(
             .and_then(|a| install.0.anim_clip(a, built.gender, row))?;
         let clip = crate::creature::anim::read_clip(&install.0, &file).ok()?;
         let bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
-        Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root))
+        Some(layered(
+            &mut graph,
+            layers,
+            &mut additive,
+            clips.add(bevy_clip),
+            clip.additive,
+        ))
     };
     state.run_lean = lean_node(66).zip(lean_node(65));
     // The combat movement tree's strafe leaves (apr_base's CombatMoveTree, by node name) and its strafe speeds.
@@ -7209,7 +7294,13 @@ pub fn spawn_character(
             let clip = crate::creature::anim::read_clip(&install.0, &file).ok()?;
             let mut bevy_clip = crate::creature::anim::bevy_clip(&clip, &built.rest);
             crate::audio::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
-            Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root))
+            Some(layered(
+                &mut graph,
+                layers,
+                &mut additive,
+                clips.add(bevy_clip),
+                clip.additive,
+            ))
         };
         let nodes = ["walkf", "walkfl", "walkfr", "walkb", "walkbl", "walkbr"].map(leaf);
         match (nodes, number("Game_CbtStrFSpeed")) {
@@ -7258,6 +7349,8 @@ pub fn spawn_character(
     // exploring's and combat's (scripting/commands.rs's `stance` swaps them).
     if let Some(pause) = state.pause {
         let mut performer = crate::scripting::performer::Performer::new(pause, own_clips.into_iter().collect());
+        performer.layers = Some(layers);
+        performer.additive = additive;
         for (row, clip) in explore_clips {
             performer.clips.insert_order(row, false, clip);
         }
