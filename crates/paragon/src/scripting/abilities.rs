@@ -17,11 +17,8 @@
 //! dev/ANIMATION.md:1132, dev/COMBAT.md:161 and dev/ABILITIES.md:91). An aimed ability (abi_base Flags
 //! & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw (`CastPhase::Aimed`).
 
-use super::approach::{Approach, Cx, Ranged, Walk, ranged_goal};
-use super::attack::{
-    AIM, AIM_LOOP, FIRE, IMPACT_AT, NO_SPACE, WITHDRAW, aim_wait_failure, approach_timeout, melee_place,
-    ring_walls_refresh, shot_sight,
-};
+use super::approach::{Approach, Cx, Ranged, Walk, ranged_goal, walk};
+use super::attack::{aim_wait_failure, approach_timeout, melee_place, ring_walls_refresh, shot_sight};
 use super::install_data::InstallData;
 use super::move_update::reach_asked;
 use super::performer::effects::ability_impacts_of;
@@ -32,6 +29,11 @@ use super::performer::{
 use super::{ScriptCache, ScriptObject, ScriptTrace, ScriptWorld, creature_clock, with_functions};
 use crate::creature::clipset::{ClipSet, Next, PAUSE_ROW};
 use bevy::prelude::*;
+use paragon_core::cast::{
+    CAST_SECONDS, CONJURE_CLIP_SECONDS, Impacts, PROJECTILE_HEIGHT, animation_step_length_ms, cast_command_seconds,
+    cast_end_row, cast_impacts, conjure_loop_from, plan_aimed,
+};
+use paragon_core::swing::{AIM, AIM_LOOP, FIRE, NO_SPACE, WITHDRAW};
 use paragon_core::{ATTACK, CommandData, SUCCESSFUL, USE_ABILITY, World};
 use std::time::Duration;
 
@@ -53,19 +55,7 @@ pub fn cast_events(install: &daolib_sys::Index, file: &str) -> [Option<f32>; 3] 
     let first = |id: u32| events.iter().find(|e| e.id == id).map(|e| e.time as f32);
     [first(7), first(9), first(10)]
 }
-/// A clip's length when the creature has none loaded for it (the hero's are not loaded): the
-/// cast 246's 1,707 ms seen in play (dev/TURN_BASED.md); a conjure clip's taken as a second (not
-/// read).
-const CAST_SECONDS: f32 = 1.707;
-const CONJURE_CLIP_SECONDS: f32 = 1.0;
-/// A node's length, in ms, where the creature's trees have none for a named animation row: 0x00A5F7A0 falls to
-/// 0x00A5EE50, which asks the model (`GraphicsStructures::Object` slot 27, 0x00547210) by the row's AnimName with an
-/// empty root tree's name, so each of its trees is asked (`ModelAnimationTree` 0x00813E60, which starts at -1.0 and
-/// keeps it on a missing name); -1.0 s, times 1000 (0x00A5EEA0) (DAOLib 26f1d38, dev/ANIMATION.md "Its length";
-/// inferred: that the Object's +0x180 holds those ModelAnimationTrees). The arcane horror's Cast Area (247,
-/// `c_rah.a_end` 2.267 s) runs on into Cast Area end (291), which its trees lack: 2267 - 1000 = 1267, so its casts last
-/// 1014 ms, as vanilla's 1.05 to 1.15 s with the step's lag (#213).
-pub(super) const MISSING_NODE_MS: i32 = -1000;
+pub(super) use paragon_core::cast::MISSING_NODE_MS;
 
 /// Whether one of the creature's own trees (its weapon set's tree, then apr_base's columns, a female's `_fem` tree first
 /// as core's `FemaleTree`) has a node for the row by its own AnimName, with no Replacement taken: the exe's test before a
@@ -111,37 +101,11 @@ pub(super) fn has_own_node(install: &daolib_sys::Index, tree: &crate::world::lev
     trees.ask("", |t| install.anim_clip_in_tree(t, row)).is_some()
 }
 
-/// `CCCreature::AnimationStepLength` (0x006957A0), in integer ms: a looping row's own node length (`node`); else the
-/// node lengths along `TransitionTo` (`next`) up to the first looping row (`looping`; `pause` is one), five at most,
-/// the loop not counted. Not modelled: the branch before the sum, where 0x00A5E500 answers for the row (a sync pair: an
-/// entry of the animation set's +0x68 list, by id) with property 0x1F or 0x20 (0x00A38780) and the length of another
-/// animation is added (0x006A9140, 0x006BF8A0, which look up a partner creature; unread). Inferred that no cast or
-/// taunt takes it: the arcane horror's 246, 247 and 292 fit vanilla's times without it, as its 149 (0.05 s) does.
-fn animation_step_length_ms(
-    row: i32,
-    node: &dyn Fn(i32) -> i32,
-    looping: &dyn Fn(i32) -> bool,
-    next: &dyn Fn(i32) -> i32,
-) -> i32 {
-    if looping(row) {
-        return node(row);
-    }
-    let (mut sum, mut at) = (0, row);
-    for _ in 0..5 {
-        sum += node(at);
-        at = next(at);
-        if looping(at) {
-            break;
-        }
-    }
-    sum
-}
 /// The projectile drawn: its radius in metres and the height above the feet it flies at (neither
 /// read).
 const PROJECTILE_RADIUS: f32 = 0.12;
 /// m2da_base's Projectiles, prj_base.
 const PROJECTILES: i32 = 1006;
-pub(super) const PROJECTILE_HEIGHT: f32 = 1.4;
 
 /// A creature's use-ability command under way.
 #[derive(Component, Clone, Copy)]
@@ -204,41 +168,6 @@ pub fn conjuring_of(casts: &Query<(&ScriptObject, &Casting)>, o: u32) -> Option<
     casts.iter().find(|(s, _)| s.0 == o).and_then(|(_, c)| c.conjuring())
 }
 
-/// The impacts a cast raises, on the creature clock, in time order, and how many are raised: one for a clip with one
-/// event (or a stand-in's), each event 7 of a clip of the creature's own that has several (#304: Assault's four). Held
-/// in place, so the use stays `Copy`; no cast clip read has more than six (Werewolf A's Overwhelm), and any past the
-/// eighth would be dropped.
-#[derive(Clone, Copy)]
-struct Impacts {
-    at: [f32; 8],
-    len: u8,
-    raised: u8,
-}
-
-impl Impacts {
-    fn at(times: impl IntoIterator<Item = f32>) -> Self {
-        let mut impacts = Self {
-            at: [0.0; 8],
-            len: 0,
-            raised: 0,
-        };
-        for t in times.into_iter().take(8) {
-            impacts.at[usize::from(impacts.len)] = t;
-            impacts.len += 1;
-        }
-        impacts
-    }
-
-    /// How many fall due by `now` that are not raised yet, taken as raised.
-    fn due(&mut self, now: f32) -> usize {
-        let before = self.raised;
-        while self.raised < self.len && self.at[usize::from(self.raised)] <= now {
-            self.raised += 1;
-        }
-        usize::from(self.raised - before)
-    }
-}
-
 impl CastPhase {
     /// The phase with its animation's event times `lost` seconds later (the aim's wait and the phases' ends are sub-actions').
     fn postponed(self, lost: f32) -> Self {
@@ -252,9 +181,7 @@ impl CastPhase {
                 until,
                 then,
             } => {
-                for at in &mut impacts.at[..usize::from(impacts.len)] {
-                    *at += lost;
-                }
+                impacts.postpone(lost);
                 Self::Cast {
                     impacts,
                     until,
@@ -925,8 +852,8 @@ impl Abilities<'_> {
             // ability's approach that gives up for want of a sight is an arrival too"), as an attack's is.
             // Floats 0 and 1 are the reach and 0: the band is about the goal, the target's place made safe (0x007A6CA0).
             let run = Ranged {
-                here: here.truncate(),
-                target: there.truncate(),
+                here: here.truncate().to_array(),
+                target: there.truncate().to_array(),
                 most: reach,
                 least: 0.0,
                 sight: sees,
@@ -945,8 +872,12 @@ impl Abilities<'_> {
                     reach,
                     0.0,
                 )
+                .to_array()
             });
-            (arrived, state.approach.band_goal().unwrap_or(there.truncate()))
+            (
+                arrived,
+                state.approach.band_goal().map_or(there.truncate(), Vec2::from_array),
+            )
         } else {
             (true, there.truncate())
         };
@@ -974,7 +905,7 @@ impl Abilities<'_> {
                 blocked: body.performer.as_deref_mut().map_or(&mut unblocked, |p| &mut p.blocked),
                 view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
             };
-            match state.approach.walk(cx, goal, state.melee, true) {
+            match walk(&mut state.approach, cx, goal, state.melee, true) {
                 Walk::Ended(status) => {
                     self.end(object, &state, status, body);
                     return (None, None);
@@ -1076,10 +1007,9 @@ impl Abilities<'_> {
             if let Some((node, _)) = start {
                 body.play(node, false);
             }
-            let loop_from = match (start, looped, state.loop_anim) {
-                (Some((_, length)), Some(_), Some(row)) if length < seconds => Some((now + length, row)),
-                _ => None,
-            };
+            let loop_from = state.loop_anim.and_then(|row| {
+                conjure_loop_from(now, seconds, start.map(|c| c.1), looped.is_some()).map(|at| (at, row))
+            });
             self.say(format!(
                 "{now:.2} s: object {object} conjures ability {ability} for {seconds:.2} s"
             ));
@@ -1203,27 +1133,19 @@ impl Abilities<'_> {
         // The cast clip and what follows it (cast-end 290 and 291 after the direct and the area cast:
         // the clip's TransitionTo), the command lasting four fifths of the two; the impact at the
         // clip's event: the projectile's launch (10), else its making (9), else the area's (7).
-        let end_row = match state.row.cast_anim {
-            246 => 290,
-            247 => 291,
-            _ => 0,
-        };
+        let end_row = cast_end_row(state.row.cast_anim);
         let end = (end_row > 0).then(|| body.clip(end_row)).flatten();
         let events = own
             .as_ref()
             .map_or_else(|| body.cast_events(state.row.cast_anim), |own| own.events);
-        let at = if state.flight.is_some() {
-            events[2].or(events[1])
-        } else {
-            events[1].or(events[0])
-        };
         // A clip of the creature's own trees with no projectile raises each of its event 7s (#304: Assault's four).
-        let impacts = match own.as_ref() {
-            Some(own) if state.flight.is_none() && events[1].is_none() && !own.impacts.is_empty() => {
-                Impacts::at(own.impacts.iter().map(|t| now + t))
-            }
-            _ => Impacts::at([now + at.unwrap_or(seconds * IMPACT_AT)]),
-        };
+        let impacts = cast_impacts(
+            own.as_ref().map(|own| own.impacts.as_slice()),
+            state.flight.is_some(),
+            events,
+            now,
+            seconds,
+        );
         // A loaded cast clip: the command lasts sub-action 37's time, four fifths of the cast's step length over the
         // creature's own trees, a missing node counting -1 s (`cast_command_seconds`); the arcane horror's Cast Area has
         // no Cast Area end, so its area casts end at 1.01 s, not at its 2.27 s clip's end (#213; DAOLib 26f1d38). A time
@@ -1347,7 +1269,7 @@ impl Abilities<'_> {
         let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
         let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
         let step = animation_step_length_ms(row, &node, &looping, &next);
-        Some((step - step * 20 / 100) as f32 / 1000.0)
+        Some(cast_command_seconds(step))
     }
 
     /// An aimed ability's shot (`CastPhase::Aimed`), its steps as a ranged attack's (`Attacking::shoot`): Aim at its own
@@ -1370,15 +1292,22 @@ impl Abilities<'_> {
             .unwrap_or(0.0)
             .max(0.0);
         let fire = body.clip(FIRE);
-        let fire_at = now + aim_length + wait;
         let fire_length = fire.map_or(0.0, |(_, length)| length);
         let withdraw = body.clip(WITHDRAW).filter(|_| fire.is_some());
-        let launched = body
+        let fire_launch = body
             .performer
             .as_ref()
             .and_then(|p| p.cast_events.get(&FIRE))
-            .and_then(|e| e[2])
-            .unwrap_or(fire_length * IMPACT_AT);
+            .and_then(|e| e[2]);
+        let plan = plan_aimed(
+            now,
+            aim_length,
+            wait,
+            fire.map(|(_, length)| length),
+            withdraw.map(|(_, length)| length),
+            body.clip(AIM_LOOP).is_some(),
+            fire_launch,
+        );
         body.play(aim, false);
         self.say(format!(
             "{now:.2} s: object {object} aims ability {}: aim {aim_length:.2} s, wait {wait:.2} s, fire {:.2} s",
@@ -1386,13 +1315,13 @@ impl Abilities<'_> {
             fire_length + withdraw.map_or(0.0, |(_, length)| length)
         ));
         state.phase = CastPhase::Aimed {
-            wait: (now + aim_length, fire_at),
-            loop_at: (wait > 0.0 && body.clip(AIM_LOOP).is_some()).then_some(now + aim_length),
-            fire_at: fire.map(|_| fire_at),
-            withdraw_at: withdraw.map(|_| fire_at + fire_length),
-            impact_at: fire_at + launched,
+            wait: plan.wait,
+            loop_at: plan.loop_at,
+            fire_at: plan.fire_at,
+            withdraw_at: plan.withdraw_at,
+            impact_at: plan.impact_at,
             impacted: false,
-            until: fire_at + fire_length + withdraw.map_or(0.0, |(_, length)| length),
+            until: plan.until,
         };
         self.carry_out(object, state, body)
     }
@@ -1475,10 +1404,12 @@ impl Abilities<'_> {
 /// dead or not (the body stays and its model hook is read), else the point kept (`point` for a ground target, `seen` the
 /// target's last place for an object one). A killed target is not the origin, which is a ground target's unset point.
 fn destination(world: &World, target: u32, point: Vec3, seen: Vec3) -> Vec3 {
-    if target == paragon_core::OBJECT_INVALID {
-        return point;
-    }
-    world.get(target).map_or(seen, |o| Vec3::from_array(o.position))
+    Vec3::from_array(paragon_core::cast::destination(
+        world,
+        target,
+        point.to_array(),
+        seen.to_array(),
+    ))
 }
 
 /// Each creature's use-ability command carried out (S5: abilities), and each projectile flown.
@@ -1751,39 +1682,7 @@ pub(super) fn use_abilities(
 
 #[cfg(test)]
 mod step_length_tests {
-    use super::{MISSING_NODE_MS, animation_step_length_ms, has_own_node};
-
-    /// AnimationStepLength (0x006957A0) over the arcane horror's casts, its nodes' lengths from its files: Cast Direct
-    /// (246, 1300 ms) runs on into Cast Direct end (290, 767 ms), Cast Area (247, 2267 ms) into Cast Area end (291), which it
-    /// lacks (-1000 ms), both to the pause (1, a loop). Four fifths of each are sub-action 37's 1654 ms and 1014 ms, as
-    /// vanilla's horror's Spirit Blasts last 1.69 to 1.79 s and its area casts 1.05 to 1.15 s (#213).
-    #[test]
-    fn a_missing_node_counts_minus_a_second() {
-        let node = |r: i32| match r {
-            246 => 1300,
-            290 => 767,
-            247 => 2267,
-            291 => MISSING_NODE_MS,
-            1 => 1267,
-            _ => 0,
-        };
-        let looping = |r: i32| r == 1;
-        let next = |r: i32| match r {
-            246 => 290,
-            247 => 291,
-            290 | 291 => 1,
-            _ => 0,
-        };
-        let cut = |l: i32| l - l * 20 / 100;
-        assert_eq!(animation_step_length_ms(246, &node, &looping, &next), 2067);
-        assert_eq!(cut(2067), 1654);
-        assert_eq!(animation_step_length_ms(247, &node, &looping, &next), 1267);
-        assert_eq!(cut(1267), 1014);
-        // A loop answers its own length; a chain stops after five nodes.
-        assert_eq!(animation_step_length_ms(1, &node, &looping, &next), 1267);
-        let endless = |r: i32| r + 1;
-        assert_eq!(animation_step_length_ms(10, &|_| 100, &|_| false, &endless), 500);
-    }
+    use super::has_own_node;
 
     /// The arcane horror's own nodes (apr_base row 12, `c_arcanea_*.anb`): Cast Area 247 and Cast Direct end 290, but not
     /// Cast Area end 291 nor Talent: Threaten 149 (its taunt), which core's lookup would give the pause for.
@@ -2020,18 +1919,6 @@ mod cast_end_tests {
         );
     }
 
-    /// The impacts fall due in their order, each once, however many frames pass between.
-    #[test]
-    fn a_casts_impacts_fall_due_once_each() {
-        let mut impacts = Impacts::at([0.6, 1.23, 1.8, 2.43]);
-        assert_eq!(impacts.due(0.5), 0);
-        assert_eq!(impacts.due(0.6), 1);
-        assert_eq!(impacts.due(0.7), 0);
-        assert_eq!(impacts.due(2.0), 2);
-        assert_eq!(impacts.due(9.0), 1);
-        assert_eq!(impacts.due(10.0), 0);
-    }
-
     #[test]
     fn a_use_nothing_clears_ends_in_success_at_its_next_step() {
         let Some(install) = install() else { return };
@@ -2059,23 +1946,6 @@ mod cast_end_tests {
 #[cfg(test)]
 mod destination_tests {
     use super::*;
-    use paragon_core::ObjectType;
-
-    /// A spell whose target dies, or is destroyed, before it is launched flies to where the target lies or stood, never
-    /// to the origin (`CProjectile::GetDestination` 0x007E7120: the object's place while it exists, else the stored point).
-    #[test]
-    fn a_projectile_whose_target_is_killed_does_not_fly_to_the_origin() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
-        let target = w.add(ObjectType::Creature, "t", "", area, [40.0, 25.0, 0.0]);
-        let seen = Vec3::new(40.0, 25.0, 0.0);
-        // Killed: the body is still an object, so it is where it lies (the destination does not look at its health).
-        let lies = Vec3::new(41.0, 25.0, 0.0);
-        w.get_mut(target).unwrap().position = lies.to_array();
-        assert_eq!(destination(&w, target, Vec3::ZERO, seen), lies);
-        w.destroy(target);
-        assert_eq!(destination(&w, target, Vec3::ZERO, seen), seen);
-    }
 
     /// A cast clip's impact waits for the creature's return from out of the scene (its animation did not run), and the
     /// cast's end does not (`CCObject::DispatchAnimationEvents` 0x0069A600; DAOLib dev/COMBAT.md).

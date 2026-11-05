@@ -13,7 +13,10 @@
 //! The instructions come from core's decoder through the shim; [`Script::assemble`] lays out
 //! instructions by hand, for tests.
 
+pub mod approach;
+pub mod cast;
 pub mod chanters;
+pub mod chargen;
 mod combat;
 mod commands;
 pub mod crafting;
@@ -33,6 +36,7 @@ pub mod screens;
 pub mod staging;
 pub mod store;
 pub mod strafe;
+pub mod swing;
 pub mod sync;
 mod tables;
 pub mod traps;

@@ -5,46 +5,13 @@
 use super::{ScriptCache, ScriptWorld, event_now};
 use bevy::prelude::*;
 
-/// A character made as the character creation screen makes one (DAOLib dev/CHARGEN.md, lib-agent-2's
-/// reading of GUICharGen): each choice an event run at once on the module, the module its creator
-/// and the hero object 0, in the screen's order: start, gender, race, class, background, voice,
-/// attributes, abilities, name, end. sys_chargen (through sp_module and module_core) applies each
-/// to the hero; its end sends the module MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the
-/// origin's area (World.area_transition) once the dispatcher delivers it.
-pub struct Chargen {
-    pub gender: i32,
-    /// RACE_*: 1 dwarf, 2 elf, 3 human.
-    pub race: i32,
-    /// CLASS_*: 1 warrior, 2 wizard, 3 rogue.
-    pub class: i32,
-    /// BACKGROUND_*: 1 Dalish, 2 commoner, 3 city, 4 magi, 5 noble.
-    pub background: i32,
-    /// A playersoundsets resource; empty for none chosen.
-    pub sound_set: String,
-    /// Points spent per attribute (PROPERTY_*: 1 Str, 2 Dex, 3 Will, 4 Mag, 5 Int, 6 Con).
-    pub attributes: Vec<(i32, i32)>,
-    /// Abilities taken (talents, spells, skills).
-    pub abilities: Vec<i32>,
-    pub name: String,
-    /// The movie's exit point, as its CharGenEnd gives it; none where no movie ended creation.
-    pub exit: Option<i32>,
-}
+#[allow(unused_imports)] // the interface (feature `ruffle`) names the choices through this path
+pub use paragon_core::chargen::{
+    CHARGEN_BACKGROUND, CHARGEN_CLASS, CHARGEN_GENDER, CHARGEN_RACE, CHARGEN_START, CHOICES, Chargen,
+};
 
-impl Chargen {
-    /// `CharGenEnd`'s int 1, the movie's exit point (DAOLib dev/CHARGEN.md, "CharGenEnd's int 1"): 1 BASIC, the Quick Play,
-    /// where sys_chargen levels the character automatically (`AL_DoAutoLevelUp` spends the points left by its tables); 2
-    /// ADVANCED, every page, where the player has spent them and nothing is levelled for him. A character with nothing
-    /// spent by its maker is a Quick Play's.
-    pub fn exit_point(&self) -> i32 {
-        if let Some(exit) = self.exit {
-            exit
-        } else if self.attributes.is_empty() && self.abilities.is_empty() {
-            1
-        } else {
-            2
-        }
-    }
-}
+// A character made as the character creation screen makes one is `paragon_core::chargen::Chargen`: what the choices are
+// and the events they make; these run them on the script world.
 
 pub fn make_character(
     world: &mut ScriptWorld,
@@ -54,38 +21,12 @@ pub fn make_character(
     c: &Chargen,
 ) -> Result<Vec<String>, String> {
     let mut log = Vec::new();
-    for kind in [
-        CHARGEN_START,
-        CHARGEN_GENDER,
-        CHARGEN_RACE,
-        CHARGEN_CLASS,
-        CHARGEN_BACKGROUND,
-    ] {
-        let (ints, strings) = chargen_choice(c, kind);
+    for kind in CHOICES {
+        let (ints, strings) = c.choice(kind);
         log.extend(chargen_event(world, install, cache, talks, kind, ints, strings)?);
     }
     log.extend(finish_character(world, install, cache, talks, c)?);
     Ok(log)
-}
-
-/// The creation screen's events, by the script event's number (EVENT_TYPE_CHARGEN_*).
-pub const CHARGEN_START: i32 = 44;
-pub const CHARGEN_RACE: i32 = 46;
-pub const CHARGEN_CLASS: i32 = 47;
-pub const CHARGEN_GENDER: i32 = 54;
-pub const CHARGEN_BACKGROUND: i32 = 55;
-
-/// What a choice's event carries (its ints and strings) for a character's choices.
-pub fn chargen_choice(c: &Chargen, kind: i32) -> (Vec<i32>, Vec<String>) {
-    let ints = match kind {
-        CHARGEN_START => vec![0],
-        CHARGEN_GENDER => vec![c.gender],
-        CHARGEN_RACE => vec![c.race, 1],
-        CHARGEN_CLASS => vec![c.class, 1],
-        CHARGEN_BACKGROUND => vec![c.background, 1],
-        _ => vec![],
-    };
-    (ints, vec![])
 }
 
 /// One of the creation screen's events run at once on the module: the engine raises each as the screen's message arrives,
@@ -137,7 +78,7 @@ pub fn finish_character(
 ) -> Result<Vec<String>, String> {
     let module = world.0.module();
     let hero = world.0.hero();
-    let event = |kind: i32, ints: Vec<i32>, strings: Vec<String>| {
+    let steps = c.finishing().into_iter().map(|(kind, ints, strings)| {
         let mut e = paragon_core::EventData::new(kind);
         e.creator = module;
         e.target = module;
@@ -145,20 +86,7 @@ pub fn finish_character(
         e.ints = ints;
         e.strings = strings;
         e
-    };
-    let mut steps = Vec::new();
-    if !c.sound_set.is_empty() {
-        steps.push(event(48, vec![], vec![c.sound_set.clone()]));
-    }
-    steps.extend(c.attributes.iter().map(|(a, p)| event(50, vec![*a, *p], vec![])));
-    // int 1 is 0 for a skill, talent or spell (sys_chargen spends properties 35 / 36), 1 only for a specialization.
-    steps.extend(c.abilities.iter().map(|a| event(51, vec![*a, 0], vec![])));
-    let name = if c.name.is_empty() {
-        "Hero".to_owned()
-    } else {
-        c.name.clone()
-    };
-    steps.push(event(49, vec![], vec![name]));
+    });
     let mut log = Vec::new();
     for step in steps {
         let kind = step.kind;
@@ -534,16 +462,6 @@ mod chargen_tests {
             assert_eq!(h.party, [world.0.hero()], "{}", at("party"));
             assert_eq!(h.appearance, o.appearance, "{}", at("appearance"));
         }
-    }
-
-    /// The Quick Play (nothing spent by the maker) ends the screen with exit point 1, where sys_chargen spends the points
-    /// left by its tables; the pages' (every point spent by the player) with 2, where it spends none: a character made with
-    /// his points spent must not have them spent again.
-    #[test]
-    fn creation_ends_with_the_movies_exit_point() {
-        assert_eq!(chargen(3, 1, 2, 4, &[], &[]).exit_point(), 1);
-        assert_eq!(chargen(3, 1, 2, 4, &[(4, 5)], &[]).exit_point(), 2);
-        assert_eq!(chargen(3, 1, 2, 4, &[], &[100011]).exit_point(), 2);
     }
 
     fn chargen(

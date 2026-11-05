@@ -11,8 +11,7 @@
 //! engine's pick by the results, 0x0069F530, is not read); and the impact comes at a fixed
 //! fraction of the swing where the clip's file cannot be read (the engine's is the clip's animation event 1).
 
-use super::abilities::PROJECTILE_HEIGHT;
-use super::approach::{Approach, Cx, Ranged, Walk, ranged_goal};
+use super::approach::{Cx, Ranged, Walk, ranged_goal, walk};
 use super::install_data::InstallData;
 use super::move_update::reach_asked;
 use super::performer::{BLEND, MOVE_BLEND, Performer, TRANSITION_BLEND};
@@ -20,18 +19,19 @@ use super::{ScriptCache, ScriptTrace, ScriptWorld, with_functions};
 use crate::creature::clipset::ClipSet;
 use crate::movement::transition::{TURN_ANGLE, turn_between};
 use bevy::prelude::*;
-use paragon_core::{CommandData, SUCCESSFUL, USE_ABILITY, World};
+use paragon_core::cast::PROJECTILE_HEIGHT;
+use paragon_core::swing::{
+    AIM, AIM_LOOP, ARROW_LAUNCH_HEIGHT, FIRE, Impact, NO_SPACE, SWING_SECONDS, Shot, ShotClips, ShotEvents, ShotPlan,
+    SwingState, WITHDRAW, arrow_aim_of, plan_shot, swing_impacts,
+};
+use paragon_core::{SUCCESSFUL, USE_ABILITY, World};
 use std::time::Duration;
 
-/// anim_combat's Attack v1 and Miss v1: the swings an attack plays, for a hit and a miss.
-pub(super) const ATTACK_SWING: i32 = 107;
-/// The swings a creature is given clips for (level.rs).
-pub const SWINGS: [i32; 10] = [107, 106, 138, 139, 140, 102, 105, 182, 191, 192];
-
-/// The swings' rows and the weapon hands they are for (nosynccombatanims, table 104: WeaponWield 1
-/// the main hand's, 2 the off hand's, as a dual wielder's "|Left" clips): the hits, then the misses.
-pub(super) const HIT_ROWS: [(i32, u8); 6] = [(107, 1), (106, 1), (138, 1), (139, 2), (140, 2), (102, 2)];
-pub(super) const MISS_ROWS: [(i32, u8); 4] = [(105, 1), (182, 1), (191, 2), (192, 2)];
+// The rules and the state are paragon-core's (`approach`, `swing`); these names stay for the app's other files.
+pub(crate) use paragon_core::approach::fighting;
+pub(super) use paragon_core::approach::{TIMEOUT, approach_timeout};
+pub(super) use paragon_core::swing::{ATTACK_SWING, AttackState, HIT_ROWS, MISS_ROWS};
+pub use paragon_core::swing::{SWINGS, SwingEvents};
 
 /// A swing clip's events: when the blow lands (1 AttackImpact) and when its target reacts (2
 /// AttackImpactReaction), seconds into the clip. Every `mh_c.*_atk_v*` clip has event 1, the two-handers' too
@@ -45,81 +45,17 @@ pub fn swing_events(install: &daolib_sys::Index, file: &str) -> SwingEvents {
         .ok()
         .and_then(|b| daolib_sys::clip_events(&b).ok())
         .unwrap_or_default();
-    SwingEvents::of(&events)
+    SwingEvents::of(events.iter().map(|e| (e.id, e.time, e.text.as_str())))
 }
 
-/// A swing clip's events as the swing uses them: every AttackImpact (event 1) with the hand it is for, in time order, and
-/// the first AttackImpactReaction (event 2).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SwingEvents {
-    /// Seconds into the clip and the hand (0 main, 1 off) of each event 1. A clip may carry several: the rage demon's
-    /// atk_v3 has a "|Left" one at 0.53 s and a plain one at 1.17 s.
-    pub impacts: Vec<(f32, usize)>,
-    pub react: Option<f32>,
-}
-
-impl SwingEvents {
-    pub fn of(events: &[daolib_sys::ClipEvent]) -> SwingEvents {
-        let mut impacts: Vec<(f32, usize)> = events
-            .iter()
-            .filter(|e| e.id == 1)
-            .map(|e| (e.time as f32, paragon_core::impact_hand(&e.text)))
-            .collect();
-        impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let react = events.iter().find(|e| e.id == 2).map(|e| e.time as f32);
-        SwingEvents { impacts, react }
-    }
-}
-/// A swing's length when neither the scripts (SetAttackDuration) nor a clip gives one.
-const SWING_SECONDS: f32 = 1.5;
-/// Stand-in, for a clip with no readable event 1: the impact at this fraction of the swing.
-pub(super) const IMPACT_AT: f32 = 0.5;
-/// How far the target may move from where the approach was walking before a new path is found.
-const REPATH: f32 = 0.5;
-/// A melee approach is found again when its place has moved: by any amount while the place is within
-/// this far of the walker, else by more than `PLACE_FAR_MOVE` (the exe's `0x007A50F0`, floats
-/// `0x00C0F6BC` and `0x00C0F6C0`; DAOLib dev/TURN_BASED.md, "An approach"). The 0.05 m of "any amount" is
-/// ours, against the floating point's noise.
-const PLACE_NEAR: f32 = 4.0;
-const PLACE_FAR_MOVE: f32 = 1.5;
-const PLACE_NOISE: f32 = 0.05;
-/// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
-pub(super) const NO_SPACE: i32 = -5;
 // A melee approach's arrival is `paragon_core::on_place` (the move update's WithinBand of the place, 0x007A9130);
 // InMeleeReach is only its early way out (0x007AA749 on the first run, 0x007AA8CF before each re-path): a wolf's
 // place (its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by design, and the swing's
 // InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
 
-/// Whether the approach's standing limit is the one second (`Stall::stood`'s `quick`): the combat data's first dword, the
-/// combat state (`CCCreature::SetCombatState` 0x006AE0A0 stores it there), and the byte at +0xCFC both set, else doubled
-/// (`0x007A9130`, `0x007A9812`-`0x007A9830`). The byte (`CCCreature::UpdateByte0xCFC` `0x006A42E0`, read whole) is
-/// cleared; then, the creature's model object (`0x006958D0`: the `+0x70` holder's slot `0x60`, its `[+0x18]+4`) being
-/// non-null (else it stays clear and nothing more is asked), it is set when that object's flag word has bit 0x20 (slot
-/// `0xA4`, `0x0054F850` on GraphicsStructures::Object's +8 vtable: Object+0x260), or the `CAppearance` (`+0x7B0`) has
-/// apr_base row 14 (`+0x58`: Wisp), or the visual effect whose id is at `+0xA08` (the selection ring `0x006A5F90` places,
-/// `vfx_base` 30002 and up, from `0x006AAC50`) has that bit. The byte also lets the creature skip the update throttle
-/// (`0x006A5200`). That bit 0x20 is the model drawn (as an emitter's `UpdateOnlyWhenVisible` reads it, DAOLib
-/// dev/EFFECTS.md) is inferred; every creature here is taken as drawn, so the byte is set and the combat state decides.
-pub(crate) fn fighting(world: &paragon_core::World, object: u32) -> bool {
-    world
-        .get(object)
-        .and_then(|o| o.state.get("combat_state"))
-        .is_some_and(|s| *s != 0)
-}
-
-/// Whether the path to `goal` is to be found again for a goal now at `now`.
+/// Whether the path to `goal` is to be found again for a goal now at `now` (`paragon_core::approach::goal_moved`).
 pub(super) fn goal_moved(goal: Option<Vec2>, here: Vec2, now: Vec2, melee: bool) -> bool {
-    let Some(goal) = goal else {
-        return true;
-    };
-    let moved = goal.distance(now);
-    if !melee {
-        moved > REPATH
-    } else if here.distance(now) < PLACE_NEAR {
-        moved > PLACE_NOISE
-    } else {
-        moved > PLACE_FAR_MOVE
-    }
+    paragon_core::approach::goal_moved(goal.map(|g| g.to_array()), here.to_array(), now.to_array(), melee)
 }
 
 /// Whether a point may be a place on a melee ring for an attacker of PersonalSpace `space` (the exe's fit test,
@@ -166,153 +102,6 @@ pub(super) fn melee_place(
     })
     .map(Vec2::from_array)
 }
-/// An approach's timeout (`COMMAND_FAILED_TIMEOUT`, -10), only where the command carries one in its float 5 (DAOLib
-/// dev/TURN_BASED.md, "What ends an approach otherwise": `WR_AddCommand` gives the AI's commands 10 s, 5 s or 1 s and
-/// followers' none; counted from the approach's first run, the creature's +0xCEC). With none, nothing but the standing
-/// counter (-4) and the ring (-5) end it. Seen in play: the AI's attacks and abilities ending -10 after 1.00 s.
-pub(super) fn approach_timeout(command: &CommandData) -> Option<f32> {
-    command.floats.get(5).copied().filter(|t| *t > 0.0)
-}
-pub(super) const TIMEOUT: i32 = -10;
-
-/// A creature's attack command under way.
-pub(super) struct AttackState {
-    /// The command's id, to see it has not been cleared under the attack.
-    pub(super) command: u64,
-    pub(super) target: u32,
-    /// The walk into reach (approach.rs; the AIMaster time slice, DAOLib dev/TURN_BASED.md:209).
-    pub(super) approach: Approach,
-    /// The approach is over and the turn to face (sub-action 39) has begun: the arrival is not asked again, as the exe's
-    /// sub-actions are separate (0x007A6150 queues them in a row).
-    pub(super) turning: bool,
-    pub(super) swing: Option<SwingState>,
-}
-
-/// anim_base's `Aim` and `Fire`, the steps 37 of a ranged shot (`0x007A4DD0`, DAOLib src/dao/Animation.cpp).
-pub(super) const AIM: i32 = 249;
-pub(super) const FIRE: i32 = 243;
-/// anim_base's `Withdraw`, Fire's `TransitionTo` (Fire 243 -> 248 -> 1, the pause, which loops): the Fire step runs on into it
-/// (`AnimationStepLength`, 0x006957A0: the clip plus what it runs on into, up to the first loop; DAOLib dev/ANIMATION.md and
-/// src/dao/Animation.cpp). Bow: Fire 0.433 s + Withdraw 0.333 s = the 766 ms seen in play.
-pub(super) const WITHDRAW: i32 = 248;
-/// anim_base's `Aim Loop`, Aim's TransitionTo (a loop): what a shot holds through SetAimLoopDuration's wait. Seen in play
-/// (Eluvian's animation.played, a bandit archer at 8 m): Aim 249 at 1.044 for 1.50 s, Aim Loop 242 for 0.30 s, Fire 243 for
-/// 0.43 s, Withdraw 248 for 0.33 s, Pause; the arrow's attack_impact about 0.1 s after Fire begins.
-pub(super) const AIM_LOOP: i32 = 242;
-
-/// The swing played: the scripts' results, when it lands and when it ends.
-pub(super) struct SwingState {
-    pub(super) swing: paragon_core::Swing,
-    /// A melee swing (the evade's gate: not a shot).
-    pub(super) melee: bool,
-    /// The clip's AttackImpactReaction (event 2): when the target reacts to a miss, and whether it has.
-    react_at: Option<f32>,
-    reacted: bool,
-    /// The blows of the swing, each at its clip event (a shot's one arrow: every hand).
-    impacts: Vec<Impact>,
-    until: f32,
-    /// The clips that follow the first, in order: when each begins, its animation row (found in the figure's clips when it
-    /// plays), whether it loops and its fade in (a shot's Aim Loop, Fire and Withdraw).
-    steps: Vec<(f32, i32, bool, Duration)>,
-    /// A shot's aim wait, sub-action 6, from when until when; none for a swing.
-    aim_wait: Option<(f32, f32)>,
-    /// A shot's projectile, for its sounds: none for a swing or a weapon without one.
-    shot: Option<Shot>,
-    /// The creature's seconds out of the scene (`paragon_core::scene_away`) the events have been put back for.
-    away: f64,
-}
-
-impl SwingState {
-    /// Puts the clip's events back by the seconds the creature has been out of the scene since last asked: its animation
-    /// was not running, so its steps, its reaction, the projectile's load and launch and the blows that fall to it fall that
-    /// much later. An arrow already away is the projectile's own, and the command's end, its sub-action's wait, is not the
-    /// animation's.
-    fn wait_for_scene(&mut self, away: f64) {
-        let lost = (away - self.away) as f32;
-        self.away = away;
-        if lost <= 0.0 {
-            return;
-        }
-        for step in &mut self.steps {
-            step.0 += lost;
-        }
-        if let Some(at) = self.react_at.as_mut() {
-            *at += lost;
-        }
-        let arrow_away = self.shot.as_ref().is_some_and(|s| s.launched);
-        if let Some(shot) = self.shot.as_mut().filter(|s| !s.launched) {
-            shot.launch_at += lost;
-            if let Some(load) = shot.load_at.as_mut() {
-                *load += lost;
-            }
-        }
-        if !arrow_away {
-            for impact in self.impacts.iter_mut().filter(|i| !i.done) {
-                impact.at += lost;
-            }
-        }
-    }
-}
-
-/// One AttackImpact of a swing: when it falls, the hand whose record it raises (none: every hand's, a shot's), and whether it has.
-struct Impact {
-    at: f32,
-    hand: Option<usize>,
-    done: bool,
-}
-
-/// A ranged attack's projectile, heard (creature_sound's `ProjectileSound`): its prj_base row, when it leaves (Fire's
-/// ProjectileFire event), how long it flies, and whether it has left.
-struct Shot {
-    row: i32,
-    launch_at: f32,
-    /// The arrow's key among the shooter's (arrows.rs): its first launch time, which a wait for the scene moves on.
-    key: u32,
-    seconds: f32,
-    launched: bool,
-    /// The row's flight, and the distance the arrow must fly before its static test runs (`arrow_sweep_skip`).
-    flight: Option<paragon_core::Flight>,
-    skip: f32,
-    /// The arrow in flight once launched, the time of its last step, whether it has reached its aim, and where it was
-    /// stopped by a wall or an object (the host draws it stuck there: `ProjectilePhase::Arrived`).
-    arrow: Option<paragon_core::Flying>,
-    last: f32,
-    arrived: bool,
-    stuck: Option<paragon_core::ArrowStop>,
-    /// A miss's fixed destination (`paragon_core::miss_destination`, 0x007E76D0): the arrow flies straight at it, not at the
-    /// target, and its impact comes where a wall stops it (DAOLib dev/COMBAT.md:177).
-    miss: Option<[f32; 3]>,
-    /// When the arrow is made and held at the shooter's Prop01 (the shot's ProjectileLoad, 0x007E6F70), and whether it is:
-    /// drawn from then (arrows.rs).
-    load_at: Option<f32>,
-    held: bool,
-}
-
-impl Shot {
-    /// The arrow's own key among the shooter's (arrows.rs): its launch time.
-    fn key(&self) -> u32 {
-        self.key
-    }
-}
-
-/// Stand-in where the shooter has no Prop01 node posed (`CreatureData::prop01` is the arrow's launch, 0x007E80E0): its
-/// height measured from vanilla's sweep watch (DAOLib #229, hurlock archers: the first rays at z 0.92 to 0.95).
-const ARROW_LAUNCH_HEIGHT: f32 = 0.95;
-/// Stand-in where the target has no CrustHook1 posed (`crust_nodes`, the aim's hook, 0x007E6F00): measured the same way
-/// (rays ending at z 1.35 to 1.40 over a human hero's feet).
-const ARROW_AIM_HEIGHT: f32 = 1.4;
-
-/// The aim point of an arrow at a target: its CrustHook1 as the host last posed it (the hook the projectile sets as its aim,
-/// 0x007E6F4A), else its feet plus the stand-in height. None where the target is gone.
-fn arrow_aim_of(world: &World, target: u32) -> Option<[f32; 3]> {
-    world.get(target).map(|o| {
-        o.creature.crust_nodes.iter().find(|(id, _)| *id == 1).map_or(
-            [o.position[0], o.position[1], o.position[2] + ARROW_AIM_HEIGHT],
-            |(_, at)| *at,
-        )
-    })
-}
-
 /// Whether a ranged use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach
 /// (sub-action 15) and a projectile ability's (the same sub-action, its flag 7): a creature target by the eye-to-eye
 /// ray of the attack's own ends (mask 0x24, creatures not blocking); a placeable by the placeable branch's ray (mask 4, `Ground::placeable_clear`),
@@ -339,21 +128,8 @@ pub(super) fn shot_sight(
     })
 }
 
-/// The aim's widest angle between the shooter's facing and its target, in degrees (0x00B2117C).
-const AIM_CONE: f32 = 67.5;
-
-/// Whether what lies `to` from a creature of this facing is past the aim's cone (`CSSubActionHandler::AimWait` 0x007A2410: the
-/// direction is three-dimensional, the facing flat). The walker's facing, in radians: `atan2(-x, y)`.
-fn past_aim_cone(facing: f32, to: Vec3) -> bool {
-    let facing = Vec3::new(-facing.sin(), facing.cos(), 0.0);
-    facing.angle_between(to.normalize_or_zero()).to_degrees() > AIM_CONE
-}
-
-/// One run of the aim's wait, sub-action 6 (`CSSubActionHandler::AimWait` 0x007A2410; DAOLib dev/ABILITIES.md, "The aim"):
-/// the status it fails with, none while it goes on. A dead target -7; no line of sight or past the cone -1. A target
-/// that has gone does not fail: the aim goes on at `point`, the sub-action's vector 0, none where the host keeps none
-/// (an attack's: nothing is then tested, inferred).
-/// Inferred: the sight of a point (0x0067C700) is unread, so a point has only the cone.
+/// One run of the aim's wait, sub-action 6 (`paragon_core::swing::aim_wait_failure`), its line of sight the level's ray
+/// ([`shot_sight`]). A point's, none where the host keeps none (an attack's: nothing is then tested, inferred).
 pub(super) fn aim_wait_failure(
     ground: Option<&crate::movement::ground::Ground>,
     world: &World,
@@ -363,20 +139,9 @@ pub(super) fn aim_wait_failure(
     point: Option<Vec3>,
     facing: f32,
 ) -> Option<i32> {
-    let here = Vec3::from_array(world.get(shooter)?.position);
-    let there = match world.get(target) {
-        Some(t) => {
-            if world.creature_dead(target) {
-                return Some(paragon_core::TARGET_DESTROYED);
-            }
-            if !shot_sight(ground, world, shooter, target, ends) {
-                return Some(paragon_core::FAILED);
-            }
-            Vec3::from_array(t.position)
-        }
-        None => point?,
-    };
-    past_aim_cone(facing, there - here).then_some(paragon_core::FAILED)
+    paragon_core::swing::aim_wait_failure(world, shooter, target, point.map(|p| p.to_array()), facing, || {
+        shot_sight(ground, world, shooter, target, ends)
+    })
 }
 
 /// What an attack needs of the frame besides the attacker's own components.
@@ -523,12 +288,12 @@ impl Attacking<'_> {
                 if !shot.held
                     && let Some(o) = self.world.0.get_mut(object)
                 {
-                    o.creature.loaded.load(shot.key());
+                    o.creature.loaded.load(shot.key);
                 }
                 shot.held = true;
                 self.arrows.push(crate::render::arrows::ArrowSeen {
                     shooter: object,
-                    key: shot.key(),
+                    key: shot.key,
                     row: shot.row,
                     phase: crate::render::arrows::ArrowPhase::Held,
                 });
@@ -651,7 +416,7 @@ impl Attacking<'_> {
                 };
                 self.arrows.push(crate::render::arrows::ArrowSeen {
                     shooter: object,
-                    key: shot.key(),
+                    key: shot.key,
                     row: shot.row,
                     phase,
                 });
@@ -767,8 +532,8 @@ impl Attacking<'_> {
             // Floats 0 and 1 are the range and both spaces (float 2 = their difference); the band is about the goal, the
             // target's place with `spaces` toward the walker (0x007A6CA0), so a straight approach stops `range` from the target.
             let run = Ranged {
-                here: here.truncate(),
-                target: there.truncate(),
+                here: here.truncate().to_array(),
+                target: there.truncate().to_array(),
                 most: range,
                 least: spaces,
                 sight,
@@ -787,8 +552,12 @@ impl Attacking<'_> {
                     range,
                     spaces,
                 )
+                .to_array()
             });
-            (arrived, state.approach.band_goal().unwrap_or(there.truncate()))
+            (
+                arrived,
+                state.approach.band_goal().map_or(there.truncate(), Vec2::from_array),
+            )
         } else {
             let Some(place) = melee_place(
                 self.world,
@@ -829,7 +598,7 @@ impl Attacking<'_> {
                 view: &|w, a, b| ground.is_none_or(|g| g.views(w, a, b)),
             };
             let at_step = here.truncate();
-            let walk = state.approach.walk(cx, goal, ranged.is_none(), ranged.is_none());
+            let walk = walk(&mut state.approach, cx, goal, ranged.is_none(), ranged.is_none());
             // PARAGON_SCRIPT_TRACE: each update of the approach's move update (0x007A9130), for a frame-exact comparison with
             // the game's (#375): the frame's ms, the search's calls so far (RequestPath 0x0073EA80 answering 4), the path the
             // walker holds after the step, and the speed and place the update began with.
@@ -992,22 +761,7 @@ impl Attacking<'_> {
         // The blow lands at the clip's AttackImpact event, over the speed (the two-handed swings' too: event 1 at
         // 1.07 to 1.27 s); a clip whose events cannot be read at a fraction of the swing.
         let events = body.performer.swing_events.get(&row);
-        let impacts: Vec<Impact> = match events.filter(|e| !e.impacts.is_empty()) {
-            Some(e) => e
-                .impacts
-                .iter()
-                .map(|&(t, hand)| Impact {
-                    at: now + t / speed,
-                    hand: Some(hand),
-                    done: false,
-                })
-                .collect(),
-            None => vec![Impact {
-                at: now + seconds * IMPACT_AT,
-                hand: Some(0),
-                done: false,
-            }],
-        };
+        let impacts = swing_impacts(events, now, speed, seconds);
         let react = events.and_then(|e| e.react).map(|t| t / speed);
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
         self.say(format!(
@@ -1040,43 +794,36 @@ impl Attacking<'_> {
     fn shoot(&mut self, object: u32, target: u32, swing: paragon_core::Swing, body: &mut Body<'_>) {
         let now = self.now;
         let clips = &body.performer.clips;
-        let (aim, fire) = (clips.get(&AIM).copied(), clips.get(&FIRE).copied());
-        let aim_seconds = match (swing.duration.filter(|d| *d > 0.0), aim) {
-            (Some(d), _) => d,
-            (None, Some((_, length))) => length,
-            (None, None) => 0.0,
-        };
-        let aim_speed = match (swing.duration.filter(|d| *d > 0.0), aim) {
-            (Some(d), Some((_, length))) => (length / d).max(0.1),
-            _ => 1.0,
-        };
-        let wait = swing.aim_loop.unwrap_or(0.0).max(0.0);
-        let fire_at = now + aim_seconds + wait;
-        // The Fire step is the clip and its Withdraw (StepLength); the shot ends with it. The projectile leaves at Fire's own
-        // ProjectileFire event.
-        let fire_clip = fire.map_or(0.0, |(_, length)| length);
-        let withdraw = if fire.is_some() {
-            clips.get(&WITHDRAW).map_or(0.0, |(_, length)| *length)
-        } else {
-            0.0
-        };
-        let fire_seconds = fire_clip + withdraw;
-        let launched = body
-            .performer
-            .cast_events
-            .get(&FIRE)
-            .and_then(|e| e[2])
-            .unwrap_or(fire_clip * IMPACT_AT);
-        // The arrow is made at the shot's ProjectileLoad event (9), Aim's (played at its speed) or else Fire's, and held
-        // at Prop01 until ProjectileFire (0x007E6F70; DAOLib dev/COMBAT.md, "An arrow's flight").
-        let load_at = match (
-            body.performer.cast_events.get(&AIM).and_then(|e| e[1]),
-            body.performer.cast_events.get(&FIRE).and_then(|e| e[1]),
-        ) {
-            (Some(t), _) if aim.is_some() => Some(now + t / aim_speed),
-            (_, Some(t)) => Some(fire_at + t),
-            _ => None,
-        };
+        let aim = clips.get(&AIM).copied();
+        let length = |row: i32| clips.get(&row).map(|c| c.1);
+        let event = |row: i32, i: usize| body.performer.cast_events.get(&row).and_then(|e| e[i]);
+        let ShotPlan {
+            aim_seconds,
+            aim_speed,
+            wait,
+            fire_at,
+            fire_seconds,
+            launched,
+            load_at,
+            steps,
+        } = plan_shot(
+            now,
+            swing.duration,
+            swing.aim_loop,
+            &ShotClips {
+                aim: length(AIM),
+                aim_loop: clips.contains_key(&AIM_LOOP),
+                fire: length(FIRE),
+                withdraw: length(WITHDRAW),
+            },
+            &ShotEvents {
+                aim_load: event(AIM, 1),
+                fire_load: event(FIRE, 1),
+                fire_launch: event(FIRE, 2),
+            },
+            BLEND,
+            TRANSITION_BLEND,
+        );
         // The projectile's flight (prj_base's, the weapon's projectile) from the launch to the blow.
         let (flight, row, arrow_flight, arrow_skip) =
             with_functions(self.world, self.install, self.cache, self.talks, |f| {
@@ -1087,18 +834,6 @@ impl Attacking<'_> {
                     paragon_core::arrow_sweep_skip(paragon_core::per_space(f, object)),
                 )
             });
-        // What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each a
-        // clip's TransitionTo (the animation set's, at 3.0), Fire the step's own play.
-        let mut steps = Vec::new();
-        if wait > 0.0 && aim.is_some() && clips.contains_key(&AIM_LOOP) {
-            steps.push((now + aim_seconds, AIM_LOOP, true, TRANSITION_BLEND));
-        }
-        if let Some((_, length)) = fire {
-            steps.push((fire_at, FIRE, false, BLEND));
-            if clips.contains_key(&WITHDRAW) {
-                steps.push((fire_at + length, WITHDRAW, false, TRANSITION_BLEND));
-            }
-        }
         let pause = body.performer.pause;
         match aim {
             Some((node, _)) => _ = body.transitions.play(body.player, node, BLEND).set_speed(aim_speed),
@@ -1191,142 +926,4 @@ const PAUSE_ROW: i32 = 1;
 /// CCCreature::Update's validation of the combat data's +4 (0x006BE7FF to 0x007C3490), once a frame.
 pub(super) fn validate_attack_targets(mut world: ResMut<ScriptWorld>) {
     world.0.validate_attack_targets();
-}
-
-#[cfg(test)]
-mod aim_tests {
-    use super::*;
-
-    #[test]
-    fn the_aim_cone_is_67_and_a_half_degrees_from_the_facing() {
-        // Facing +y, as a walker's atan2(-x, y) of 0 is.
-        let at = |degrees: f32| {
-            let r = degrees.to_radians();
-            Vec3::new(r.sin(), r.cos(), 0.0)
-        };
-        assert!(!past_aim_cone(0.0, at(0.0)));
-        assert!(!past_aim_cone(0.0, at(67.0)));
-        assert!(!past_aim_cone(0.0, at(-67.0)));
-        assert!(past_aim_cone(0.0, at(68.0)));
-        assert!(past_aim_cone(0.0, at(-68.0)));
-        // Three-dimensional: straight ahead and far up is past it.
-        assert!(past_aim_cone(0.0, Vec3::new(0.0, 1.0, 3.0)));
-        // A facing of 90 degrees, atan2(-x, y) of (-1, 0).
-        assert!(!past_aim_cone(std::f32::consts::FRAC_PI_2, Vec3::NEG_X));
-        assert!(past_aim_cone(std::f32::consts::FRAC_PI_2, Vec3::X));
-    }
-
-    #[test]
-    fn the_wait_fails_on_a_dead_target_and_past_the_cone_and_a_gone_one_falls_to_the_point() {
-        let mut world = World::default();
-        let area = world.add(paragon_core::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
-        let shooter = world.add(paragon_core::ObjectType::Creature, "s", "", area, [0.0; 3]);
-        let target = world.add(paragon_core::ObjectType::Creature, "t", "", area, [0.0, 5.0, 0.0]);
-        // Dead is current health (property 7, kind 3) at or below 0: there is no flag.
-        let health = (7, 3);
-        world.get_mut(target).unwrap().properties.insert(health, 10.0);
-        let failure =
-            |w: &World, target, point, facing| aim_wait_failure(None, w, shooter, target, None, point, facing);
-        assert_eq!(failure(&world, target, None, 0.0), None);
-        assert_eq!(
-            failure(&world, target, None, std::f32::consts::PI),
-            Some(paragon_core::FAILED)
-        );
-        // No such object: the point, or with none nothing to test.
-        let gone = paragon_core::OBJECT_INVALID;
-        assert_eq!(failure(&world, gone, None, std::f32::consts::PI), None);
-        assert_eq!(failure(&world, gone, Some(Vec3::Y), 0.0), None);
-        assert_eq!(
-            failure(&world, gone, Some(Vec3::NEG_Y), 0.0),
-            Some(paragon_core::FAILED)
-        );
-        world.get_mut(target).unwrap().properties.insert(health, 0.0);
-        assert_eq!(failure(&world, target, None, 0.0), Some(paragon_core::TARGET_DESTROYED));
-    }
-}
-
-#[cfg(test)]
-mod swing_event_tests {
-    use super::*;
-
-    fn event(time: f64, id: u32, text: &str) -> daolib_sys::ClipEvent {
-        daolib_sys::ClipEvent {
-            time,
-            id,
-            target: 1,
-            text: text.into(),
-        }
-    }
-
-    #[test]
-    fn a_left_impact_belongs_to_the_off_hand() {
-        let v1 = SwingEvents::of(&[event(0.83, 19, " "), event(0.97, 1, "|Left")]);
-        assert_eq!(v1.impacts, [(0.97, 1)]);
-        let v3 = SwingEvents::of(&[event(0.53, 1, "|Left"), event(1.07, 19, ""), event(1.17, 1, "")]);
-        assert_eq!(v3.impacts, [(0.53, 1), (1.17, 0)]);
-        let v6 = SwingEvents::of(&[event(0.87, 7, ""), event(0.9, 19, "|Left")]);
-        assert!(v6.impacts.is_empty());
-    }
-
-    #[test]
-    fn impacts_come_in_time_order_and_react_is_the_first_event_2() {
-        let e = SwingEvents::of(&[
-            event(1.2, 1, ""),
-            event(0.8, 2, ""),
-            event(0.87, 2, ""),
-            event(0.5, 1, "|Left"),
-        ]);
-        assert_eq!(e.impacts, [(0.5, 1), (1.2, 0)]);
-        assert_eq!(e.react, Some(0.8));
-    }
-
-    /// A creature with only a main-hand record strikes at a plain impact and not at a "|Left" one.
-    #[test]
-    fn a_hand_with_no_record_strikes_nothing() {
-        let swing = paragon_core::Swing {
-            hands: [
-                paragon_core::Hand {
-                    result: 1,
-                    target: 2,
-                    effect: 106,
-                },
-                paragon_core::Hand::default(),
-            ],
-            duration: None,
-            aim_loop: None,
-            left: false,
-        };
-        assert_eq!(swing.of_hand(0).hands[0].result, 1);
-        assert_eq!(swing.of_hand(1).hands[0].result, 0);
-        assert_eq!(swing.of_hand(1).hands[1].result, 0);
-    }
-
-    /// A swing's clip does not run while its creature is out of the scene, so its events (the blow, the arrow's launch)
-    /// come later by the time spent out, while the command's own end does not move (`CCObject::DispatchAnimationEvents`
-    /// 0x0069A600 raises only what the scene's animations gave; DAOLib dev/COMBAT.md, "The impact comes from the animation").
-    #[test]
-    fn a_swings_events_wait_for_the_creatures_return_and_its_end_does_not() {
-        let mut s = SwingState {
-            swing: paragon_core::Swing::default(),
-            melee: true,
-            react_at: Some(0.5),
-            reacted: false,
-            impacts: vec![Impact {
-                at: 1.0,
-                hand: Some(0),
-                done: false,
-            }],
-            until: 2.0,
-            steps: vec![(1.5, 7, false, Duration::ZERO)],
-            aim_wait: None,
-            shot: None,
-            away: 3.0,
-        };
-        s.wait_for_scene(4.5);
-        assert_eq!((s.impacts[0].at, s.react_at, s.steps[0].0), (2.5, Some(2.0), 3.0));
-        assert_eq!(s.until, 2.0);
-        // Asked again with no more time out, nothing moves.
-        s.wait_for_scene(4.5);
-        assert_eq!(s.impacts[0].at, 2.5);
-    }
 }

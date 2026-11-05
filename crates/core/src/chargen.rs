@@ -1,0 +1,134 @@
+//! A character made as the character creation screen makes one (DAOLib dev/CHARGEN.md, lib-agent-2's reading of GUICharGen): each
+//! choice an event run at once on the module, the module its creator and the hero object 0, in the screen's order: start,
+//! gender, race, class, background, voice, attributes, abilities, name, end. sys_chargen (through sp_module and module_core)
+//! applies each to the hero; its end sends the module MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the origin's
+//! area (World.area_transition) once the dispatcher delivers it. This is what the choices are and the events they make; the
+//! app (`paragon`, scripting/chargen.rs) runs them on the script world.
+
+/// A character made as the character creation screen makes one (DAOLib dev/CHARGEN.md, lib-agent-2's
+/// reading of GUICharGen): each choice an event run at once on the module, the module its creator
+/// and the hero object 0, in the screen's order: start, gender, race, class, background, voice,
+/// attributes, abilities, name, end. sys_chargen (through sp_module and module_core) applies each
+/// to the hero; its end sends the module MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the
+/// origin's area (World.area_transition) once the dispatcher delivers it.
+pub struct Chargen {
+    pub gender: i32,
+    /// RACE_*: 1 dwarf, 2 elf, 3 human.
+    pub race: i32,
+    /// CLASS_*: 1 warrior, 2 wizard, 3 rogue.
+    pub class: i32,
+    /// BACKGROUND_*: 1 Dalish, 2 commoner, 3 city, 4 magi, 5 noble.
+    pub background: i32,
+    /// A playersoundsets resource; empty for none chosen.
+    pub sound_set: String,
+    /// Points spent per attribute (PROPERTY_*: 1 Str, 2 Dex, 3 Will, 4 Mag, 5 Int, 6 Con).
+    pub attributes: Vec<(i32, i32)>,
+    /// Abilities taken (talents, spells, skills).
+    pub abilities: Vec<i32>,
+    pub name: String,
+    /// The movie's exit point, as its CharGenEnd gives it; none where no movie ended creation.
+    pub exit: Option<i32>,
+}
+
+/// The creation screen's events, by the script event's number (EVENT_TYPE_CHARGEN_*).
+pub const CHARGEN_START: i32 = 44;
+pub const CHARGEN_RACE: i32 = 46;
+pub const CHARGEN_CLASS: i32 = 47;
+pub const CHARGEN_VOICE: i32 = 48;
+pub const CHARGEN_NAME: i32 = 49;
+pub const CHARGEN_GENDER: i32 = 54;
+pub const CHARGEN_BACKGROUND: i32 = 55;
+
+/// The screen's first events, in its order: the choices of gender, race, class and background.
+pub const CHOICES: [i32; 5] = [
+    CHARGEN_START,
+    CHARGEN_GENDER,
+    CHARGEN_RACE,
+    CHARGEN_CLASS,
+    CHARGEN_BACKGROUND,
+];
+
+impl Chargen {
+    /// `CharGenEnd`'s int 1, the movie's exit point (DAOLib dev/CHARGEN.md, "CharGenEnd's int 1"): 1 BASIC, the Quick Play,
+    /// where sys_chargen levels the character automatically (`AL_DoAutoLevelUp` spends the points left by its tables); 2
+    /// ADVANCED, every page, where the player has spent them and nothing is levelled for him. A character with nothing
+    /// spent by its maker is a Quick Play's.
+    pub fn exit_point(&self) -> i32 {
+        if let Some(exit) = self.exit {
+            exit
+        } else if self.attributes.is_empty() && self.abilities.is_empty() {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// What a choice's event carries (its ints and strings) for a character's choices.
+    pub fn choice(&self, kind: i32) -> (Vec<i32>, Vec<String>) {
+        let ints = match kind {
+            CHARGEN_START => vec![0],
+            CHARGEN_GENDER => vec![self.gender],
+            CHARGEN_RACE => vec![self.race, 1],
+            CHARGEN_CLASS => vec![self.class, 1],
+            CHARGEN_BACKGROUND => vec![self.background, 1],
+            _ => vec![],
+        };
+        (ints, vec![])
+    }
+
+    /// The rest of a character's making, after its choices of gender, race, class and background: the voice, the
+    /// attributes, the abilities and the name, each as (event number, ints, strings).
+    pub fn finishing(&self) -> Vec<(i32, Vec<i32>, Vec<String>)> {
+        let mut steps = Vec::new();
+        if !self.sound_set.is_empty() {
+            steps.push((CHARGEN_VOICE, vec![], vec![self.sound_set.clone()]));
+        }
+        steps.extend(
+            self.attributes
+                .iter()
+                .map(|(a, p)| (crate::CHARGEN_ASSIGN_ATTRIBUTES, vec![*a, *p], vec![])),
+        );
+        // int 1 is 0 for a skill, talent or spell (sys_chargen spends properties 35 / 36), 1 only for a specialization.
+        steps.extend(
+            self.abilities
+                .iter()
+                .map(|a| (crate::CHARGEN_ASSIGN_ABILITIES, vec![*a, 0], vec![])),
+        );
+        let name = if self.name.is_empty() {
+            "Hero".to_owned()
+        } else {
+            self.name.clone()
+        };
+        steps.push((CHARGEN_NAME, vec![], vec![name]));
+        steps
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chargen(attributes: &[(i32, i32)], abilities: &[i32]) -> Chargen {
+        Chargen {
+            gender: 1,
+            race: 3,
+            class: 2,
+            background: 4,
+            sound_set: String::new(),
+            attributes: attributes.to_vec(),
+            abilities: abilities.to_vec(),
+            name: "Tester".into(),
+            exit: None,
+        }
+    }
+
+    /// The Quick Play (nothing spent by the maker) ends the screen with exit point 1, where sys_chargen spends the points
+    /// left by its tables; the pages' (every point spent by the player) with 2, where it spends none: a character made with
+    /// his points spent must not have them spent again.
+    #[test]
+    fn creation_ends_with_the_movies_exit_point() {
+        assert_eq!(chargen(&[], &[]).exit_point(), 1);
+        assert_eq!(chargen(&[(4, 5)], &[]).exit_point(), 2);
+        assert_eq!(chargen(&[], &[100011]).exit_point(), 2);
+    }
+}
