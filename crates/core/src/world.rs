@@ -13,6 +13,7 @@ pub(crate) mod placement;
 pub(crate) mod plots;
 pub(crate) mod pool;
 pub(crate) mod properties;
+pub mod rooms;
 pub mod transition;
 
 use std::collections::{HashMap, VecDeque};

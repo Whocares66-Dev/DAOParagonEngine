@@ -1,0 +1,312 @@
+//! A level's rooms' rules as plain data (issue #392), moved out of the app's world/rooms.rs: which rooms are in view of the party
+//! through the doors between them, a room's darkness fade, and which placeable is a door between two rooms. The app keeps the
+//! room entities, the visibility resource and the materials; the install's reads (a state's BlockVis) come in as closures.
+
+use crate::world::Object;
+
+/// The script object state keys of a placeable's RoomIDs (-1 for none).
+pub const ROOM_1: &str = "room_id_1";
+pub const ROOM_2: &str = "room_id_2";
+
+pub const NEVER_SEEN: u8 = 0;
+pub const IN_VIEW: u8 = 1;
+pub const SEEN_BEFORE: u8 = 2;
+
+/// A room's darkness once seen before (0xB58750) and the time it takes to fade (0xAFFFAC).
+pub const DARK_SEEN_BEFORE: f32 = 0.7;
+pub const FADE_SECONDS: f32 = 0.7;
+
+/// A room's darkness fade, `Math::SineFade` (CRoom +0x328): from +0, to +4, `Advance` (0x005CC4D0) adds the time to
+/// the elapsed (+0x14) up to the length (+8) and sets the level (+0xC) to `SineEase` (0x005CBC90) of t = elapsed over
+/// length: from + (to - from) * (sin(pi t - pi/2) + 1) * 0.5, that is (1 - cos(pi t)) / 2 along the way.
+#[derive(Clone, Copy)]
+pub struct SineFade {
+    pub from: f32,
+    pub to: f32,
+    pub elapsed: f32,
+    /// The level now (+0xC).
+    pub level: f32,
+}
+
+impl SineFade {
+    /// A fade that has arrived at `level`.
+    pub fn settled(level: f32) -> Self {
+        Self {
+            from: level,
+            to: level,
+            elapsed: FADE_SECONDS,
+            level,
+        }
+    }
+
+    /// The level at `t` of the way (0x005CBC90; the constants pi, pi/2, 1.0, 0.5 at 0x00AF14C8, 0x00AFFE90,
+    /// 0x00ADE218, 0x00AE70F8).
+    pub fn ease(from: f32, to: f32, t: f32) -> f32 {
+        let s = (t * std::f32::consts::PI - std::f32::consts::FRAC_PI_2).sin();
+        (s + 1.0) * 0.5 * (to - from) + from
+    }
+
+    /// A new target: the fade starts again from the level it has reached (INFERRED: the setter is unread).
+    pub fn retarget(&mut self, to: f32) {
+        if self.to != to {
+            *self = Self {
+                from: self.level,
+                to,
+                elapsed: 0.0,
+                level: self.level,
+            };
+        }
+    }
+
+    /// Advance by `dt` seconds (0x005CC4D0): nothing once the elapsed has reached the length.
+    pub fn advance(&mut self, dt: f32) {
+        if self.elapsed < FADE_SECONDS {
+            self.elapsed = (self.elapsed + dt).min(FADE_SECONDS);
+            self.level = Self::ease(self.from, self.to, self.elapsed / FADE_SECONDS);
+        }
+    }
+}
+
+/// A room's darkness it fades toward by its state: black never seen, [`DARK_SEEN_BEFORE`] seen before, none in view.
+pub fn dark_target(state: Option<u8>) -> f32 {
+    match state {
+        Some(NEVER_SEEN) => 1.0,
+        Some(SEEN_BEFORE) => DARK_SEEN_BEFORE,
+        _ => 0.0,
+    }
+}
+
+/// The level's room graph: for each room, the rooms it sees and the rooms it connects to (none for a room the level does not have).
+pub trait RoomGraph {
+    fn sees(&self, room: i32) -> Option<&[i32]>;
+    fn connects(&self, room: i32) -> Option<&[i32]>;
+
+    /// CRoom slot 21 (0x005D22E0): the room itself or one in its `sees`.
+    fn can_see(&self, origin: i32, id: i32) -> bool {
+        origin == id || self.sees(origin).is_some_and(|s| s.contains(&id))
+    }
+}
+
+/// The test of two rooms (0x00687EC0): `blocked(a, b)` says every door registered between them blocks sight.
+pub fn room_test(graph: &dyn RoomGraph, blocked: &dyn Fn(i32, i32) -> bool, origin: i32, target: i32) -> bool {
+    if graph.sees(target).is_some()
+        && graph.connects(target).is_none_or(<[i32]>::is_empty)
+        && graph.can_see(origin, target)
+    {
+        return true;
+    }
+    let mut visited = Vec::new();
+    walk(graph, blocked, &mut visited, origin, origin, target)
+}
+
+/// The walk (0x00686A70): depth first over `connects`, every room passed through one the origin sees.
+fn walk(
+    graph: &dyn RoomGraph,
+    blocked: &dyn Fn(i32, i32) -> bool,
+    visited: &mut Vec<i32>,
+    room: i32,
+    origin: i32,
+    target: i32,
+) -> bool {
+    visited.push(room);
+    if room != origin && !graph.can_see(origin, room) {
+        return false;
+    }
+    for &next in graph.connects(room).into_iter().flatten() {
+        if visited.contains(&next) || blocked(room, next) {
+            continue;
+        }
+        if next == target {
+            return true;
+        }
+        if graph.sees(next).is_some() && walk(graph, blocked, visited, next, origin, target) {
+            return true;
+        }
+    }
+    false
+}
+
+/// RoomsSeen's first half (0x006886F0): the rooms in view of the party's rooms, in the order they are met.
+pub fn rooms_in_view(graph: &dyn RoomGraph, blocked: &dyn Fn(i32, i32) -> bool, party: &[i32]) -> Vec<i32> {
+    let mut view: Vec<i32> = Vec::new();
+    for &p in party {
+        let Some(sees) = graph.sees(p) else { continue };
+        if !view.contains(&p) {
+            view.push(p);
+        }
+        for &n in sees {
+            if room_test(graph, blocked, p, n) && !view.contains(&n) {
+                view.push(n);
+            }
+        }
+    }
+    view
+}
+
+/// A door of the area: the pair of rooms it stands between, and whether it blocks sight now.
+pub struct Door {
+    pub pair: (i32, i32),
+    pub blocks: bool,
+}
+
+/// The door a placeable is, if registered (0x0068C190): two different RoomIDs, neither -1, one of whose states has
+/// BlockVis (DAOLib dev/COMBAT.md); it blocks while active and its state has BlockVis (0x0074BCC0). `blocks_in(appearance, state)`
+/// is that state's BlockVis (the app keeps each (appearance, state)'s from the install).
+pub fn door_of(o: &Object, mut blocks_in: impl FnMut(i32, i32) -> Option<bool>) -> Option<Door> {
+    let (Some(&a), Some(&b)) = (o.state.get(ROOM_1), o.state.get(ROOM_2)) else {
+        return None;
+    };
+    if a < 0 || b < 0 || a == b || o.appearance <= 0 {
+        return None;
+    }
+    let state = o.state.get(crate::PLACEABLE_STATE).copied().unwrap_or(0);
+    let registered = (0..8).any(|s| blocks_in(o.appearance, s) == Some(true));
+    registered.then(|| Door {
+        pair: (a.min(b), a.max(b)),
+        blocks: o.active && blocks_in(o.appearance, state) == Some(true),
+    })
+}
+
+/// Whether the doors registered between rooms `a` and `b` all block (0x00686A70's step: taken when no door is
+/// registered for the pair, or when any registered door does not block).
+pub fn pair_blocked(doors: &[Door], a: i32, b: i32) -> bool {
+    let pair = (a.min(b), a.max(b));
+    let mut between = doors.iter().filter(|d| d.pair == pair).peekable();
+    between.peek().is_some() && between.all(|d| d.blocks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::ObjectType;
+    use std::collections::HashMap;
+
+    struct Graph {
+        sees: HashMap<i32, Vec<i32>>,
+        connects: HashMap<i32, Vec<i32>>,
+    }
+
+    impl RoomGraph for Graph {
+        fn sees(&self, room: i32) -> Option<&[i32]> {
+            self.sees.get(&room).map(Vec::as_slice)
+        }
+        fn connects(&self, room: i32) -> Option<&[i32]> {
+            self.connects.get(&room).map(Vec::as_slice)
+        }
+    }
+
+    fn graph(sees: &[(i32, &[i32])], connects: &[(i32, &[i32])]) -> Graph {
+        Graph {
+            sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
+            connects: connects.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
+        }
+    }
+
+    #[test]
+    fn the_sine_fade_eases_from_one_end_to_the_other() {
+        assert_eq!(SineFade::ease(1.0, 0.0, 0.0), 1.0);
+        assert!((SineFade::ease(1.0, 0.0, 0.5) - 0.5).abs() < 1e-6);
+        assert!(SineFade::ease(1.0, 0.0, 1.0).abs() < 1e-6);
+        // Slower at the ends than a straight line.
+        assert!(SineFade::ease(0.0, 1.0, 0.1) < 0.1);
+    }
+
+    #[test]
+    fn a_fade_retargeted_starts_again_from_its_level_and_ends_on_the_target() {
+        let mut fade = SineFade::settled(1.0);
+        fade.retarget(0.0);
+        fade.advance(FADE_SECONDS / 2.0);
+        assert!((fade.level - 0.5).abs() < 1e-6);
+        fade.advance(FADE_SECONDS);
+        assert_eq!(fade.level, 0.0);
+        let level = fade.level;
+        fade.advance(1.0);
+        assert_eq!(fade.level, level);
+    }
+
+    #[test]
+    fn a_room_fades_toward_black_unseen_dim_seen_before_and_clear_in_view() {
+        assert_eq!(dark_target(Some(NEVER_SEEN)), 1.0);
+        assert_eq!(dark_target(Some(SEEN_BEFORE)), DARK_SEEN_BEFORE);
+        assert_eq!(dark_target(Some(IN_VIEW)), 0.0);
+        assert_eq!(dark_target(None), 0.0);
+    }
+
+    #[test]
+    fn a_neighbour_without_connections_is_seen_through_any_door() {
+        let g = graph(&[(1, &[2]), (2, &[])], &[]);
+        assert_eq!(rooms_in_view(&g, &|_, _| true, &[1]), vec![1, 2]);
+    }
+
+    #[test]
+    fn a_walk_over_connections_stops_at_a_door_that_blocks() {
+        // 1 sees 2 and 3; 2 connects to 3 and 1: 3 is behind 2.
+        let g = graph(
+            &[(1, &[2, 3]), (2, &[1, 3]), (3, &[1, 2])],
+            &[(1, &[2]), (2, &[1, 3]), (3, &[2])],
+        );
+        let shut = |a: i32, b: i32| (a.min(b), a.max(b)) == (2, 3);
+        assert_eq!(rooms_in_view(&g, &shut, &[1]), vec![1, 2]);
+        assert_eq!(rooms_in_view(&g, &|_, _| false, &[1]), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn a_room_passed_through_must_be_seen_by_the_origin() {
+        // 3 is reached only through 2, which 1 does not see.
+        let g = graph(&[(1, &[3]), (2, &[]), (3, &[])], &[(1, &[2]), (2, &[3]), (3, &[2])]);
+        assert_eq!(rooms_in_view(&g, &|_, _| false, &[1]), vec![1]);
+    }
+
+    /// The perception's room walk (#213): a hostile in a room behind a closed registered door is not reached; the same
+    /// door open, or a second door of the pair open, lets the walk through (0x00686A70's step).
+    #[test]
+    fn a_closed_registered_door_stops_the_hostiles_room_walk() {
+        // The tower basement's 1291 and 1278: each sees the other, connected through a door of the pair (1278, 1291).
+        let g = graph(&[(1291, &[1278]), (1278, &[1291])], &[(1291, &[1278]), (1278, &[1291])]);
+        let closed = [Door {
+            pair: (1278, 1291),
+            blocks: true,
+        }];
+        assert!(!room_test(&g, &|a, b| pair_blocked(&closed, a, b), 1291, 1278));
+        let open = [Door {
+            pair: (1278, 1291),
+            blocks: false,
+        }];
+        assert!(room_test(&g, &|a, b| pair_blocked(&open, a, b), 1291, 1278));
+        let one_open = [
+            Door {
+                pair: (1278, 1291),
+                blocks: true,
+            },
+            Door {
+                pair: (1278, 1291),
+                blocks: false,
+            },
+        ];
+        assert!(room_test(&g, &|a, b| pair_blocked(&one_open, a, b), 1291, 1278));
+        // No door registered for the pair: the step is taken.
+        assert!(room_test(&g, &|a, b| pair_blocked(&[], a, b), 1291, 1278));
+    }
+
+    #[test]
+    fn a_placeable_between_two_rooms_is_a_door_when_one_of_its_states_blocks_sight() {
+        let mut world = crate::World::default();
+        let id = world.add(ObjectType::Placeable, "d", "d", 0, [0.0; 3]);
+        let o = world.get_mut(id).unwrap();
+        o.appearance = 90;
+        o.state.insert(ROOM_1, 7);
+        o.state.insert(ROOM_2, 3);
+        // State 2 blocks (a shut door's); the door stands in state 0.
+        let blocks = |_: i32, s: i32| Some(s == 2);
+        let door = door_of(world.get(id).unwrap(), blocks).unwrap();
+        assert_eq!((door.pair, door.blocks), ((3, 7), false));
+        world.get_mut(id).unwrap().state.insert(crate::PLACEABLE_STATE, 2);
+        assert!(door_of(world.get(id).unwrap(), blocks).unwrap().blocks);
+        world.get_mut(id).unwrap().active = false;
+        assert!(!door_of(world.get(id).unwrap(), blocks).unwrap().blocks);
+        // No state blocks: not a door; a room of -1: not a door.
+        assert!(door_of(world.get(id).unwrap(), |_, _| Some(false)).is_none());
+        world.get_mut(id).unwrap().state.insert(ROOM_2, -1);
+        assert!(door_of(world.get(id).unwrap(), blocks).is_none());
+    }
+}

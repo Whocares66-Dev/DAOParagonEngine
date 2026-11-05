@@ -41,68 +41,10 @@ use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use std::sync::Mutex;
 
-/// The script object state keys of a placeable's RoomIDs (-1 for none).
-pub const ROOM_1: &str = "room_id_1";
-pub const ROOM_2: &str = "room_id_2";
-
-pub const NEVER_SEEN: u8 = 0;
-pub const IN_VIEW: u8 = 1;
-pub const SEEN_BEFORE: u8 = 2;
-
-/// A room's darkness once seen before (0xB58750) and the time it takes to fade (0xAFFFAC).
-const DARK_SEEN_BEFORE: f32 = 0.7;
-const FADE_SECONDS: f32 = 0.7;
-
-/// A room's darkness fade, `Math::SineFade` (CRoom +0x328): from +0, to +4, `Advance` (0x005CC4D0) adds the time to
-/// the elapsed (+0x14) up to the length (+8) and sets the level (+0xC) to `SineEase` (0x005CBC90) of t = elapsed over
-/// length: from + (to - from) * (sin(pi t - pi/2) + 1) * 0.5, that is (1 - cos(pi t)) / 2 along the way.
-#[derive(Clone, Copy)]
-struct SineFade {
-    from: f32,
-    to: f32,
-    elapsed: f32,
-    /// The level now (+0xC).
-    level: f32,
-}
-
-impl SineFade {
-    /// A fade that has arrived at `level`.
-    fn settled(level: f32) -> Self {
-        Self {
-            from: level,
-            to: level,
-            elapsed: FADE_SECONDS,
-            level,
-        }
-    }
-
-    /// The level at `t` of the way (0x005CBC90; the constants pi, pi/2, 1.0, 0.5 at 0x00AF14C8, 0x00AFFE90,
-    /// 0x00ADE218, 0x00AE70F8).
-    fn ease(from: f32, to: f32, t: f32) -> f32 {
-        let s = (t * std::f32::consts::PI - std::f32::consts::FRAC_PI_2).sin();
-        (s + 1.0) * 0.5 * (to - from) + from
-    }
-
-    /// A new target: the fade starts again from the level it has reached (INFERRED: the setter is unread).
-    fn retarget(&mut self, to: f32) {
-        if self.to != to {
-            *self = Self {
-                from: self.level,
-                to,
-                elapsed: 0.0,
-                level: self.level,
-            };
-        }
-    }
-
-    /// Advance by `dt` seconds (0x005CC4D0): nothing once the elapsed has reached the length.
-    fn advance(&mut self, dt: f32) {
-        if self.elapsed < FADE_SECONDS {
-            self.elapsed = (self.elapsed + dt).min(FADE_SECONDS);
-            self.level = Self::ease(self.from, self.to, self.elapsed / FADE_SECONDS);
-        }
-    }
-}
+// The room rules (the script object state keys of a placeable's RoomIDs, the states, the darkness fade, the walk of the room
+// graph, the doors) are paragon-core's `room_rules`.
+pub use paragon_core::room_rules::{IN_VIEW, NEVER_SEEN, ROOM_1, ROOM_2, SEEN_BEFORE};
+use paragon_core::room_rules::{SineFade, dark_target};
 
 /// The entity of a room (its `.rml`), by its number.
 #[derive(Component, Clone, Copy)]
@@ -160,69 +102,24 @@ pub struct Graph<'a> {
     pub connects: &'a HashMap<i32, Vec<i32>>,
 }
 
-impl Graph<'_> {
-    /// CRoom slot 21 (0x005D22E0): the room itself or one in its `sees`.
-    fn can_see(&self, origin: i32, id: i32) -> bool {
-        origin == id || self.sees.get(&origin).is_some_and(|s| s.contains(&id))
+impl paragon_core::room_rules::RoomGraph for Graph<'_> {
+    fn sees(&self, room: i32) -> Option<&[i32]> {
+        self.sees.get(&room).map(Vec::as_slice)
+    }
+
+    fn connects(&self, room: i32) -> Option<&[i32]> {
+        self.connects.get(&room).map(Vec::as_slice)
     }
 }
 
-/// The test of two rooms (0x00687EC0): `blocked(a, b)` says every door registered between them blocks sight.
+/// The test of two rooms (0x00687EC0): see `paragon_core::room_rules::room_test`.
 pub fn room_test(graph: &Graph, blocked: &dyn Fn(i32, i32) -> bool, origin: i32, target: i32) -> bool {
-    if graph.sees.contains_key(&target)
-        && graph.connects.get(&target).is_none_or(Vec::is_empty)
-        && graph.can_see(origin, target)
-    {
-        return true;
-    }
-    let mut visited = Vec::new();
-    walk(graph, blocked, &mut visited, origin, origin, target)
+    paragon_core::room_rules::room_test(graph, blocked, origin, target)
 }
 
-/// The walk (0x00686A70): depth first over `connects`, every room passed through one the origin sees.
-fn walk(
-    graph: &Graph,
-    blocked: &dyn Fn(i32, i32) -> bool,
-    visited: &mut Vec<i32>,
-    room: i32,
-    origin: i32,
-    target: i32,
-) -> bool {
-    visited.push(room);
-    if room != origin && !graph.can_see(origin, room) {
-        return false;
-    }
-    for &next in graph.connects.get(&room).into_iter().flatten() {
-        if visited.contains(&next) || blocked(room, next) {
-            continue;
-        }
-        if next == target {
-            return true;
-        }
-        if graph.sees.contains_key(&next) && walk(graph, blocked, visited, next, origin, target) {
-            return true;
-        }
-    }
-    false
-}
-
-/// RoomsSeen's first half (0x006886F0): the rooms in view of the party's rooms, in the order they are met.
+/// RoomsSeen's first half (0x006886F0): see `paragon_core::room_rules::rooms_in_view`.
 pub fn rooms_in_view(graph: &Graph, blocked: &dyn Fn(i32, i32) -> bool, party: &[i32]) -> Vec<i32> {
-    let mut view: Vec<i32> = Vec::new();
-    for &p in party {
-        if !graph.sees.contains_key(&p) {
-            continue;
-        }
-        if !view.contains(&p) {
-            view.push(p);
-        }
-        for &n in &graph.sees[&p] {
-            if room_test(graph, blocked, p, n) && !view.contains(&n) {
-                view.push(n);
-            }
-        }
-    }
-    view
+    paragon_core::room_rules::rooms_in_view(graph, blocked, party)
 }
 
 /// What is known of the area's rooms.
@@ -265,44 +162,23 @@ impl RoomVisibility {
     }
 
     fn target(&self, room: i32) -> f32 {
-        match self.state.get(&room) {
-            Some(&NEVER_SEEN) => 1.0,
-            Some(&SEEN_BEFORE) => DARK_SEEN_BEFORE,
-            _ => 0.0,
-        }
+        dark_target(self.state.get(&room).copied())
     }
 }
 
-/// A door of the area: the pair of rooms it stands between, and whether it blocks sight now.
-pub(crate) struct Door {
-    pub(crate) pair: (i32, i32),
-    pub(crate) blocks: bool,
-}
+pub(crate) use paragon_core::room_rules::{Door, pair_blocked};
 
-/// The door a placeable is, if registered (0x0068C190): two different RoomIDs, neither -1, one of whose states has
-/// BlockVis (DAOLib dev/COMBAT.md); it blocks while active and its state has BlockVis (0x0074BCC0). `kinds` keeps each
+/// The door a placeable is, if registered (0x0068C190; `paragon_core::room_rules::door_of`). `kinds` keeps each
 /// (appearance, state)'s BlockVis.
 pub(crate) fn door_of(
     o: &paragon_core::Object,
     install: &daolib_sys::Index,
     kinds: &mut HashMap<(i32, i32), Option<bool>>,
 ) -> Option<Door> {
-    let (Some(&a), Some(&b)) = (o.state.get(ROOM_1), o.state.get(ROOM_2)) else {
-        return None;
-    };
-    if a < 0 || b < 0 || a == b || o.appearance <= 0 {
-        return None;
-    }
-    let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
-    let mut blocks_in = |state: i32| {
+    paragon_core::room_rules::door_of(o, |appearance, state| {
         *kinds
-            .entry((o.appearance, state))
-            .or_insert_with(|| crate::scripting::install_data::placeable_blocks(install, o.appearance, state))
-    };
-    let registered = (0..8).any(|s| blocks_in(s) == Some(true));
-    registered.then(|| Door {
-        pair: (a.min(b), a.max(b)),
-        blocks: o.active && blocks_in(state) == Some(true),
+            .entry((appearance, state))
+            .or_insert_with(|| crate::scripting::install_data::placeable_blocks(install, appearance, state))
     })
 }
 
@@ -318,14 +194,6 @@ fn doors_of(
         .filter_map(|object| script.0.get(object.0))
         .filter_map(|o| door_of(o, &install.0, kinds))
         .collect()
-}
-
-/// Whether the doors registered between rooms `a` and `b` all block (0x00686A70's step: taken when no door is
-/// registered for the pair, or when any registered door does not block).
-pub(crate) fn pair_blocked(doors: &[Door], a: i32, b: i32) -> bool {
-    let pair = (a.min(b), a.max(b));
-    let mut between = doors.iter().filter(|d| d.pair == pair).peekable();
-    between.peek().is_some() && between.all(|d| d.blocks)
 }
 
 /// SuspendForCutscene's rooms (0x0067C980): each in view with no darkness, nothing hidden, +0x608 set.
@@ -660,15 +528,6 @@ fn standard_copy(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_sine_fade_eases_from_one_end_to_the_other() {
-        assert_eq!(SineFade::ease(1.0, 0.0, 0.0), 1.0);
-        assert!((SineFade::ease(1.0, 0.0, 0.5) - 0.5).abs() < 1e-6);
-        assert!(SineFade::ease(1.0, 0.0, 1.0).abs() < 1e-6);
-        // Slower at the ends than a straight line.
-        assert!(SineFade::ease(0.0, 1.0, 0.1) < 0.1);
-    }
-
-    #[test]
     fn a_cut_shows_every_room_at_once_and_leaves_the_seen_list_for_the_resume() {
         let mut vis = super::RoomVisibility::default();
         vis.sees.insert(1, vec![]);
@@ -687,86 +546,5 @@ mod tests {
         assert!(vis.hidden.is_empty());
         assert_eq!(vis.seen_list, vec![1]);
         assert!(vis.dirty);
-    }
-
-    use super::*;
-
-    fn graph(sees: &[(i32, &[i32])], connects: &[(i32, &[i32])]) -> (HashMap<i32, Vec<i32>>, HashMap<i32, Vec<i32>>) {
-        (
-            sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
-            connects.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
-        )
-    }
-
-    #[test]
-    fn a_neighbour_without_connections_is_seen_through_any_door() {
-        let (sees, connects) = graph(&[(1, &[2]), (2, &[])], &[]);
-        let g = Graph {
-            sees: &sees,
-            connects: &connects,
-        };
-        assert_eq!(rooms_in_view(&g, &|_, _| true, &[1]), vec![1, 2]);
-    }
-
-    #[test]
-    fn a_walk_over_connections_stops_at_a_door_that_blocks() {
-        // 1 sees 2 and 3; 2 connects to 3 and 1: 3 is behind 2.
-        let (sees, connects) = graph(
-            &[(1, &[2, 3]), (2, &[1, 3]), (3, &[1, 2])],
-            &[(1, &[2]), (2, &[1, 3]), (3, &[2])],
-        );
-        let g = Graph {
-            sees: &sees,
-            connects: &connects,
-        };
-        let shut = |a: i32, b: i32| (a.min(b), a.max(b)) == (2, 3);
-        assert_eq!(rooms_in_view(&g, &shut, &[1]), vec![1, 2]);
-        assert_eq!(rooms_in_view(&g, &|_, _| false, &[1]), vec![1, 2, 3]);
-    }
-
-    #[test]
-    fn a_room_passed_through_must_be_seen_by_the_origin() {
-        // 3 is reached only through 2, which 1 does not see.
-        let (sees, connects) = graph(&[(1, &[3]), (2, &[]), (3, &[])], &[(1, &[2]), (2, &[3]), (3, &[2])]);
-        let g = Graph {
-            sees: &sees,
-            connects: &connects,
-        };
-        assert_eq!(rooms_in_view(&g, &|_, _| false, &[1]), vec![1]);
-    }
-
-    /// The perception's room walk (#213): a hostile in a room behind a closed registered door is not reached; the same
-    /// door open, or a second door of the pair open, lets the walk through (0x00686A70's step).
-    #[test]
-    fn a_closed_registered_door_stops_the_hostiles_room_walk() {
-        // The tower basement's 1291 and 1278: each sees the other, connected through a door of the pair (1278, 1291).
-        let (sees, connects) = graph(&[(1291, &[1278]), (1278, &[1291])], &[(1291, &[1278]), (1278, &[1291])]);
-        let g = Graph {
-            sees: &sees,
-            connects: &connects,
-        };
-        let closed = [Door {
-            pair: (1278, 1291),
-            blocks: true,
-        }];
-        assert!(!room_test(&g, &|a, b| pair_blocked(&closed, a, b), 1291, 1278));
-        let open = [Door {
-            pair: (1278, 1291),
-            blocks: false,
-        }];
-        assert!(room_test(&g, &|a, b| pair_blocked(&open, a, b), 1291, 1278));
-        let one_open = [
-            Door {
-                pair: (1278, 1291),
-                blocks: true,
-            },
-            Door {
-                pair: (1278, 1291),
-                blocks: false,
-            },
-        ];
-        assert!(room_test(&g, &|a, b| pair_blocked(&one_open, a, b), 1291, 1278));
-        // No door registered for the pair: the step is taken.
-        assert!(room_test(&g, &|a, b| pair_blocked(&[], a, b), 1291, 1278));
     }
 }

@@ -185,5 +185,6 @@ pub use world::properties::{
     restore_dead, restore_party_property, restore_passives, restore_property, restore_regeneration, saved_modifier,
     update_can_level_up,
 };
+pub use world::rooms as room_rules;
 pub use world::transition;
 pub use world::{CHAR_TYPE, ConversationGlobals, DAY_MS, Journal, JournalEntry, Locals, Object, ObjectType, World};
