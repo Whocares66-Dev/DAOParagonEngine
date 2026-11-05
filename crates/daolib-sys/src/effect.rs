@@ -251,12 +251,15 @@ pub struct Effect {
     pub presimulate_time: f32,
     /// The remote material it lays on what it is a crust of, where the model has one.
     pub remote_material: Option<RemoteMaterial>,
+    /// The texture its remote material lays (`MMHRemoteMaterialDecalName`): White.dds in most models, rock_body in
+    /// Rock Armor's fxa_crt_pet_c; empty where the model names none.
+    pub remote_decal: String,
     /// In the model's node order, each before its children.
     pub items: Vec<EffectItem>,
 }
 
-/// An effect model's remote material (MMHRemoteMaterialTint, FresnelFalloff, InvertFresnel, Alpha; the decal is
-/// White.dds in every one of the game's models that has one).
+/// An effect model's remote material (MMHRemoteMaterialTint, FresnelFalloff, InvertFresnel, Alpha; its decal is
+/// [`Effect::remote_decal`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RemoteMaterial {
     pub tint: [f32; 4],
@@ -285,7 +288,9 @@ impl Effect {
                     alpha,
                 })
         };
+        let remote_decal = text(unsafe { ffi::dl_effect_remote_decal(raw) });
         let effect = Self {
+            remote_decal,
             presimulate_time: unsafe { ffi::dl_effect_presimulate_time(raw) },
             remote_material,
             items,

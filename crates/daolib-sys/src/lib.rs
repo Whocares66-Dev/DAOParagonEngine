@@ -1433,6 +1433,7 @@ pub mod ffi {
             invert: *mut i32,
             alpha: *mut f32,
         ) -> i32;
+        pub fn dl_effect_remote_decal(effect: *const Effect) -> *const c_char;
         pub fn dl_effect_item_count(effect: *const Effect) -> u32;
         pub fn dl_effect_item_at(effect: *const Effect, item: u32, out: *mut dl_effect_item) -> i32;
         pub fn dl_effect_item_name(effect: *const Effect, item: u32) -> *const c_char;

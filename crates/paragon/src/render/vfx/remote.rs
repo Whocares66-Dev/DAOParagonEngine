@@ -30,6 +30,10 @@ pub(crate) fn remote_materials(
     faded: Query<&crate::render::material_fade::CameraFaded>,
     marked: Query<Entity, With<RemoteOn>>,
     mut materials: ResMut<Assets<crate::render::material::DaoCharacter>>,
+    install: Res<crate::world::level::Install>,
+    defaults: Res<crate::render::material::DefaultTextures>,
+    mut images: ResMut<Assets<Image>>,
+    mut decals: Local<HashMap<String, Handle<Image>>>,
 ) {
     // The holder's effects in its list's order (ids rise as they are applied).
     let mut list: Vec<Candidate> = effects
@@ -67,22 +71,41 @@ pub(crate) fn remote_materials(
             top_effect(&list, c.owner, 0, &mut laid);
         }
     }
-    let mut wanted: HashMap<Entity, [Vec4; 2]> = HashMap::new();
+    let mut wanted: HashMap<Entity, ([Vec4; 2], Handle<Image>)> = HashMap::new();
     for (&owner, &effect) in laid.iter() {
         let Some(r) = effects.get(effect).ok().and_then(|(_, e)| e.remote) else {
             continue;
         };
+        // The decal its model names, as stored (the shader works in the game's gamma space), read once.
+        let file = decal_file(
+            effects
+                .get(effect)
+                .map_or("", |(_, e)| e.asset.effect.remote_decal.as_str()),
+        );
+        let decal = decals
+            .entry(file.clone())
+            .or_insert_with(|| match crate::world::level::read_image(&install.0, &file, false) {
+                Ok(image) => images.add(image),
+                Err(e) => {
+                    warn!("remote material decal {file}: {e}");
+                    defaults.white.clone()
+                }
+            })
+            .clone();
         // The effect's own colour (RM.owner + 0x2D4) is taken as white, its default.
         wanted.insert(
             owner,
-            [
-                Vec4::new(r.tint[0], r.tint[1], r.tint[2], 1.0),
-                Vec4::new(r.alpha, r.falloff, if r.invert { 1.0 } else { 0.0 }, 1.0),
-            ],
+            (
+                [
+                    Vec4::new(r.tint[0], r.tint[1], r.tint[2], 1.0),
+                    Vec4::new(r.alpha, r.falloff, if r.invert { 1.0 } else { 0.0 }, 1.0),
+                ],
+                decal,
+            ),
         );
     }
-    let none = [Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)];
-    let mut set = |owner: Entity, rmp: [Vec4; 2]| {
+    let none = ([Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)], defaults.white.clone());
+    let mut set = |owner: Entity, (rmp, decal): &([Vec4; 2], Handle<Image>)| {
         for e in std::iter::once(owner).chain(children.iter_descendants(owner)) {
             let bound = handles.get(e).ok().map(|h| &h.0);
             let path = paths.get(e).ok().and_then(|p| match &p.vanilla {
@@ -91,23 +114,40 @@ pub(crate) fn remote_materials(
             });
             let before = faded.get(e).ok().and_then(|f| f.original_character());
             for handle in bound.into_iter().chain(path).chain(before) {
-                if materials.get(handle).is_some_and(|m| m.params.rmp != rmp)
+                if materials
+                    .get(handle)
+                    .is_some_and(|m| m.params.rmp != *rmp || m.remote_decal != *decal)
                     && let Some(mut m) = materials.get_mut(handle)
                 {
-                    m.params.rmp = rmp;
+                    m.params.rmp = *rmp;
+                    m.remote_decal = decal.clone();
                 }
             }
         }
     };
-    for (&owner, &rmp) in &wanted {
-        set(owner, rmp);
+    for (&owner, laying) in &wanted {
+        set(owner, laying);
         commands.entity(owner).try_insert(RemoteOn);
     }
     for owner in &marked {
         if !wanted.contains_key(&owner) {
-            set(owner, none);
+            set(owner, &none);
             commands.entity(owner).try_remove::<RemoteOn>();
         }
+    }
+}
+
+/// The file of a remote material's decal: the model's `MMHRemoteMaterialDecalName`, which `ApplyRemoteMaterial`
+/// (0x00546350) sets as the figure's materials' `mml_tRMPDecal` (`SetTextureParameter`): White.dds for most models,
+/// rock_body for Rock Armor's fxa_crt_pet_c, whose figure Paragon drew white for a decal taken as white. A model that
+/// names none gives an empty name, taken as default_missing.dds. INFERRED (#169): that an empty name is looked up like
+/// any other; no model of the install is known to have the Tint field and no name.
+pub(crate) fn decal_file(name: &str) -> String {
+    let name = name.trim().to_ascii_lowercase();
+    match name.as_str() {
+        "" => "default_missing.dds".to_owned(),
+        n if n.ends_with(".dds") => name,
+        _ => format!("{name}.dds"),
     }
 }
 
@@ -148,6 +188,14 @@ fn top_effect(list: &[Candidate], owner: Entity, baseline: i32, laid: &mut HashM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A remote material lays the decal its model names, not white: Rock Armor's is rock_body.
+    #[test]
+    fn a_remote_material_lays_its_models_decal() {
+        assert_eq!(decal_file("White.dds"), "white.dds");
+        assert_eq!(decal_file("rock_body"), "rock_body.dds");
+        assert_eq!(decal_file(""), "default_missing.dds");
+    }
 
     /// The top effect: strictly above the baseline, the first of equals; a winner with no material lays nothing.
     #[test]

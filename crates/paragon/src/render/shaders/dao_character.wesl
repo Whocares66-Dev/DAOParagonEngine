@@ -145,6 +145,8 @@ struct DaoCharacter {
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(27) var gore_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(28) var gore_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(29) var remote_decal_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(30) var remote_decal_sampler: sampler;
 
 // The creature's gore on this mesh (`gore::tag`): x the body's depth, y the face's, 0 for none.
 fn gore_depths(in: VertexOutput) -> vec2<f32> {
@@ -368,7 +370,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     let highlight_of = tm[3].rgb * green + tm[5].rgb * noise + tm[7].rgb * (1.0 - green);
     var colour = (diffuse + ambient) * diffuse_of + packed.a * (first * material.hair.x + second * highlight_of);
     colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
-    colour = remote(colour, n, v);
+    colour = remote(colour, n, v, in.uv);
     if (material.fog.y > 0.0) {
         let d2 = dot(to_eye, to_eye);
         let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
@@ -379,17 +381,20 @@ fn hair(in: VertexOutput) -> vec4<f32> {
 }
 
 // The remote material's lerp (Ch1.psh's block under g_bShaderControlBooleans[4]; Eye0.psh's and Eyelash0.psh's are
-// the same, by the vertex normal): the lit colour toward the decal times the tint by a fresnel weight. The decal is
-// White.dds in every model that has one, so (1, 1, 1, 1).
-fn remote(colour: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+// the same, by the vertex normal): the lit colour toward the decal times the tint by a fresnel weight times the decal's
+// alpha (ch1armtnt.psh listing, shaders.erf, lines 253-263: `texld r3, v1, s11`, `mul r3.xyz, r3, c21`,
+// `mul r0.y, r3.w, c22.x`). The decal is the model's (`mml_tRMPDecal`): White.dds in most, rock_body in Rock Armor's
+// fxa_crt_pet_c.
+fn remote(colour: vec3<f32>, n: vec3<f32>, v: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     if (material.rmp[1].x <= 0.0) {
         return colour;
     }
     let falloff = material.rmp[1].y;
     let invert = material.rmp[1].z;
     let x = saturate(abs(dot(n, v) / falloff) - invert);
-    let w = abs((1.0 - invert) - x) * material.rmp[1].x * material.rmp[0].w;
-    return mix(colour, material.rmp[0].rgb, w);
+    let decal = textureSample(remote_decal_texture, remote_decal_sampler, uv);
+    let w = abs((1.0 - invert) - x) * decal.a * material.rmp[1].x * material.rmp[0].w;
+    return mix(colour, decal.rgb * material.rmp[0].rgb, w);
 }
 
 // The probe's irradiance (Eye0.vsh's COLOR, as Char1.vsh's but with no rim raise) on the vertex's normal, in the
@@ -445,7 +450,7 @@ fn eye(in: VertexOutput) -> vec4<f32> {
     let sclera = pow(max(dot(n, v), 0.0), e.z) * (1.0 - decal.a) * e.w;
     let shine = pow(max(dot(cornea, v), 0.0), e.x) * decal.a * e.y;
     let colour = colour_of * (diffuse + probe_ambient(geometric)) + (sclera + shine) * fade;
-    return vec4<f32>(remote(colour, geometric, v), material.misc.x);
+    return vec4<f32>(remote(colour, geometric, v, in.uv), material.misc.x);
 }
 
 // The pass state's alpha test (the render state's, after the shader's own texkill): the alpha as 8 bits against the
@@ -488,7 +493,7 @@ fn eyelash(in: VertexOutput) -> vec4<f32> {
     }
     let geometric = normalize(in.world_normal);
     let v = normalize(view.world_position - in.world_position.xyz);
-    return vec4<f32>(remote(decal.rgb * probe_ambient(geometric), geometric, v), alpha);
+    return vec4<f32>(remote(decal.rgb * probe_ambient(geometric), geometric, v, in.uv), alpha);
 }
 
 // HairAlpha.mat's LOD2 and LOD3 semantics (variant 8): Hair2.vsh with Hair2.psh (hair2.vsh.asm, hair2.psh.asm, read
@@ -522,7 +527,7 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
     let colour_of = tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green);
     var colour = colour_of * (lit + probe_ambient(n));
     colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
-    colour = remote(colour, n, v);
+    colour = remote(colour, n, v, in.uv);
     if (material.fog.y > 0.0) {
         let d2 = dot(to_eye, to_eye);
         let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
@@ -721,7 +726,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The remote material (Ch1.psh's block under g_bShaderControlBooleans[4], lib-agent-2's ghost-remote note from
     // ch1.asm lines 245-262), the rim for an inversion of 0.
-    colour = remote(colour, n, v);
+    colour = remote(colour, n, v, in.uv);
 
     colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
     if (material.fog.y > 0.0) {

@@ -2077,6 +2077,9 @@ extern "C"
     // 0 where the model has none.
     int dl_effect_remote_material(const dl_effect *effect, float tint[4], float *falloff, int32_t *invert,
                                   float *alpha);
+    // The remote material's decal (MMHRemoteMaterialDecalName), "" where it names none: White.dds for most models,
+    // rock_body for fxa_crt_pet_c (Rock Armor's).
+    const char *dl_effect_remote_decal(const dl_effect *effect);
     uint32_t dl_effect_item_count(const dl_effect *effect);
     // Items come in the model's node order, each before its children.
     int dl_effect_item_at(const dl_effect *effect, uint32_t item, dl_effect_item *out);

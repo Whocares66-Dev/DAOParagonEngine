@@ -850,6 +850,7 @@ struct dl_effect
 {
     core::effect::Effect effect;
     std::vector<std::string> names, kinds;
+    std::string remoteDecal; // the remote material's decal name (MMHRemoteMaterialDecalName); empty for none
     std::vector<std::vector<std::string>> exports; // each item's exports' names
     // Each emitter's texts (dl_effect_emitter_text), by item; empty for an item that is none.
     std::vector<std::array<std::string, 6>> texts;
@@ -6558,6 +6559,8 @@ extern "C"
             }
             auto out = std::make_unique<dl_effect>();
             out->effect = std::move(*effect);
+            if (out->effect.remoteMaterial)
+                out->remoteDecal = Utf8(out->effect.remoteMaterial->decal);
             for (const auto &item : out->effect.items)
             {
                 out->names.push_back(Utf8(item.node.name));
@@ -6602,6 +6605,11 @@ extern "C"
         *invert = remote->invertFresnel ? 1 : 0;
         *alpha = remote->alpha;
         return 1;
+    }
+
+    const char *dl_effect_remote_decal(const dl_effect *effect)
+    {
+        return effect->remoteDecal.c_str();
     }
 
     uint32_t dl_effect_item_count(const dl_effect *effect)

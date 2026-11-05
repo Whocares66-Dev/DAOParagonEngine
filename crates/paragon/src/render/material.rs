@@ -1377,6 +1377,12 @@ pub struct DaoCharacter {
     #[texture(27, dimension = "3d")]
     #[sampler(28)]
     pub gore: Handle<Image>,
+    /// smpRemoteMaterialDecal (s11): the texture an effect's remote material lays on the figure (`mml_tRMPDecal`, laid by
+    /// `vfx/remote.rs`): the model's decal as stored, which the lerp's colour is the tint times and its weight the alpha of.
+    /// White where none is laid.
+    #[texture(29)]
+    #[sampler(30)]
+    pub remote_decal: Handle<Image>,
     /// Its pass's render state (`render::state::draw`): the blend, the faces culled, the depth settings, the alpha test
     /// ([`DaoCharacterParams::alpha_test`]).
     pub state: Draw,
