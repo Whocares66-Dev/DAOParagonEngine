@@ -703,50 +703,55 @@ pub fn refresh_bodies(f: &mut Functions<'_>, walls: &RingWalls<'_>) {
 /// How long an approach may stand before it fails, in ms (`0x00C0F6C8`), doubled unless the creature's
 /// combat data and its byte +0xCFC are both set (`quick`).
 const STALL_MS: f32 = 1000.0;
-/// An update at least this long does not add to the count (300 ms), and a walker that moved this
-/// far (2 cm) starts it again.
+/// An update at least this long does not add to the count (300 ms).
 const STALL_UPDATE_MS: f32 = 300.0;
-const STALL_MOVED: f32 = 0.02;
+/// An update whose own step is this far squared (0.0004, 2 cm) or more starts the count again (`0x007A9130`).
+const STALL_STEP_SQUARED: f32 = 0.0004;
 
-/// The approach's standing counter (the sub-action's integer 1; `0x007A9130`, DAOLib
-/// dev/TURN_BASED.md): an update shorter than 300 ms in which the walker moved under 2 cm adds the
-/// creature's own milliseconds; past 1,000 ms the command fails (-4). The limit is 1,000 ms times 1 when the combat
-/// data's first dword (`[creature+0xC60]`, the combat state `CCCreature::SetCombatState` 0x006AE0A0 stores, DAOLib
-/// dev/ANIMATION.md) and the byte +0xCFC (`CCCreature::UpdateByte0xCFC` `0x006A42E0`) are both non-zero, else times 2
-/// (`0x007A9812`-`0x007A9830`): `quick` says both are set (the host's `fighting`), so a creature in combat gives up sooner.
-/// An update that moved 2 cm, and every new path, starts it again. Host adaptation: the 2 cm is
-/// measured from where the walker last moved that far, not from the last frame, so a slow walker
-/// on fast frames is not taken for standing.
+/// The approach's standing counter (the sub-action's integer 1 and flag 8; `0x007A9130`, DAOLib
+/// dev/TURN_BASED.md). Each update compares the place the controller gave it with the place the update before gave
+/// (vector 2, set after every walk part, 0x007A9530): a step of 2 cm or more (`DistanceSquaredXY` 0.0004) arms the count
+/// (flag 8) and zeroes it; a shorter one, with the count armed and the creature's AI level (`[+0x2B0]`) above 1, adds the
+/// creature's own milliseconds if the update was under 300 ms, and past 1,000 ms times 1 (the combat data's first dword,
+/// `[creature+0xC60]`, and the byte +0xCFC, `CCCreature::UpdateByte0xCFC` 0x006A42E0, both non-zero: `quick`, the host's
+/// `fighting`) or times 2 (0x007A9812-0x007A9830) it fails the command with -4. There is no memory of where the walker last
+/// moved: each update's own step is the test, so a walker pinned in place with a jitter under 2 cm a step stands, and one
+/// that creeps over 2 cm a step does not. A search made with the goal chosen (flag 3), not a re-path (state 2), zeroes the
+/// count and arms it (`restart`, 0x007A9250); a search by the path's end alone (flag 4, or no path yet) does neither.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stall {
     ms: f32,
-    from: Option<[f32; 2]>,
+    armed: bool,
+    previous: Option<[f32; 2]>,
 }
 
 impl Stall {
-    /// A new path was found: the count starts again.
-    pub fn restart(&mut self, here: [f32; 2]) {
+    /// The update's search block ran with its goal chosen and not as a re-path: the count starts again, armed
+    /// (`int 1 = 0` and `flag 8 = 1`, 0x007A9250).
+    pub fn restart(&mut self) {
         self.ms = 0.0;
-        self.from = Some(here);
+        self.armed = true;
     }
 
-    /// One update of `ms` milliseconds with the walker at `here`: whether it has stood too long.
+    /// One walk part of `ms` milliseconds with the controller's place `here`: whether it has stood too long.
     pub fn stood(&mut self, here: [f32; 2], ms: f32, quick: bool, ai_level: i32) -> bool {
-        // The counter is skipped at AI levels 0 and 1 (0x007A97DA, DAOLib dev/PARTY.md:525): such an approach
-        // never fails for standing.
-        if ai_level <= 1 {
+        // No place to compare with (the first update): a step, as vector 2 holds nothing near.
+        let step = self
+            .previous
+            .map_or(f32::INFINITY, |p| (here[0] - p[0]).powi(2) + (here[1] - p[1]).powi(2));
+        self.previous = Some(here);
+        if step >= STALL_STEP_SQUARED {
+            self.armed = true;
+            self.ms = 0.0;
             return false;
         }
-        let moved = self
-            .from
-            .is_none_or(|p| (here[0] - p[0]).hypot(here[1] - p[1]) >= STALL_MOVED);
-        if moved {
-            self.ms = 0.0;
-            self.from = Some(here);
-        } else if ms < STALL_UPDATE_MS {
+        // The counter is skipped at AI levels 0 and 1 (0x007A97DA, DAOLib dev/PARTY.md:525): such an approach
+        // never fails for standing.
+        if self.armed && ai_level > 1 && ms < STALL_UPDATE_MS {
             self.ms += ms;
+            return self.ms > STALL_MS * if quick { 1.0 } else { 2.0 };
         }
-        self.ms > STALL_MS * if quick { 1.0 } else { 2.0 }
+        false
     }
 }
 
@@ -1096,9 +1101,8 @@ mod tests {
         assert!(ring.body.iter().all(|b| *b == OBJECT_INVALID));
     }
 
-    /// The standing rule (0x007A9130): 1,000 ms of updates under 300 ms in which the walker moved under 2 cm when the
-    /// combat state and the byte +0xCFC are both set, twice that otherwise (0x007A9812-0x007A9830); a move of 2 cm or a
-    /// new path starts it again.
+    /// The standing rule (0x007A9130): 1,000 ms of updates under 300 ms in which the update's own step was under 2 cm when the
+    /// combat state and the byte +0xCFC are both set, twice that otherwise (0x007A9812-0x007A9830).
     #[test]
     fn standing_fails_past_a_second() {
         let limit = |quick: bool| {
@@ -1113,19 +1117,67 @@ mod tests {
         };
         let (quick, slow) = (limit(true), limit(false));
         assert_eq!(slow, 2.0 * quick);
+    }
+
+    /// The test is each update's own step (vector 2 is the place of the update before, 0x007A9530), not the distance from where
+    /// the walker last moved 2 cm: a walker pinned and jittering by 2 cm or more a step is not standing, and one that creeps
+    /// 1 cm a step is, however far it has gone in all.
+    #[test]
+    fn the_standing_test_is_each_updates_own_step() {
         let mut s = Stall::default();
-        // Moving 2 cm starts it again; so does a new path.
-        assert!(!s.stood([0.03, 0.0], 100.0, true, 3));
-        for _ in 0..9 {
-            assert!(!s.stood([0.03, 0.0], 100.0, true, 3));
+        // Jitter of 3 cm each way: every update's step is over 2 cm, so the count never runs.
+        for i in 0..100 {
+            let x = if i % 2 == 0 { 0.0 } else { 0.03 };
+            assert!(!s.stood([x, 0.0], 100.0, true, 3));
         }
-        s.restart([0.03, 0.0]);
+        // Creeping 1 cm a step goes 1 m in a hundred updates and still stands: 1,000 ms in.
+        let mut s = Stall::default();
+        assert!(!s.stood([0.0, 0.0], 100.0, true, 3));
+        let mut failed_at = None;
+        for i in 1..=100 {
+            if s.stood([0.01 * i as f32, 0.0], 100.0, true, 3) {
+                failed_at = Some(i);
+                break;
+            }
+        }
+        assert_eq!(failed_at, Some(11));
+    }
+
+    /// A step of 2 cm zeroes the count; an update of 300 ms or more adds nothing; a restart zeroes it.
+    #[test]
+    fn a_step_or_a_restart_zeroes_the_count() {
+        let mut s = Stall::default();
+        assert!(!s.stood([0.0, 0.0], 100.0, true, 3));
+        for _ in 0..9 {
+            assert!(!s.stood([0.0, 0.0], 100.0, true, 3));
+        }
+        assert!(!s.stood([0.03, 0.0], 100.0, true, 3));
         for _ in 0..10 {
             assert!(!s.stood([0.03, 0.0], 100.0, true, 3));
         }
-        // An update of 300 ms or more adds nothing.
+        s.restart();
+        for _ in 0..10 {
+            assert!(!s.stood([0.03, 0.0], 100.0, true, 3));
+        }
         assert!(!s.stood([0.03, 0.0], 400.0, true, 3));
         assert!(s.stood([0.03, 0.0], 100.0, true, 3));
+    }
+
+    /// The count counts only once armed (flag 8, set by a step of 2 cm or by a search with the goal chosen): a walker whose first
+    /// update is the place the vector held does not stand its way to a failure before then.
+    #[test]
+    fn the_count_is_armed_by_a_step_or_a_search() {
+        let mut s = Stall::default();
+        s.previous = Some([0.0, 0.0]);
+        for _ in 0..50 {
+            assert!(!s.stood([0.0, 0.0], 100.0, true, 3));
+        }
+        s.restart();
+        let mut failed = false;
+        for _ in 0..11 {
+            failed |= s.stood([0.0, 0.0], 100.0, true, 3);
+        }
+        assert!(failed);
     }
 
     /// 0x007A97DA: at AI levels 0 and 1 the counter is skipped, so such an approach never fails for standing.

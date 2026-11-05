@@ -335,7 +335,7 @@ pub(super) fn step_search(
                     walker.path = points;
                     walker.next = 1;
                     // A new path starts the standing count again (0x007A9130).
-                    performer.stall.restart(here.truncate().to_array());
+                    performer.stall.restart();
                 }
                 return;
             }
@@ -352,7 +352,7 @@ pub(super) fn step_search(
             // #34: kept for a retarget in place, as asked: the command's place is what a retarget is compared with.
             performer.goal = location.then_some(asked);
             // A new path starts the standing count again (0x007A9130).
-            performer.stall.restart(here.truncate().to_array());
+            performer.stall.restart();
             performer.begin_move(walker, body.player, body.transitions);
         }
         Then::Use { target, .. } => {
@@ -432,7 +432,7 @@ pub(super) fn step_search(
                 walker.running = runs(flag, fighting, &points);
                 walker.path = points;
                 walker.next = 1;
-                performer.stall.restart(here.truncate().to_array());
+                performer.stall.restart();
             }
         }
         Then::Repath => {

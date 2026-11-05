@@ -1321,7 +1321,12 @@ pub(crate) fn controller_move(
 /// 0x0069A950, which also adds the object to its area's physics) is taken as the object being active, and the count's
 /// drop to 0 (0x006A0DF0, from an animation event, 0x006C0BF0) as death's; the count's other changes (sub-actions 37 and
 /// 51, the CCCreature vfunctions 29 and 30, SetObjectProperty and 0x0069EBB0's other callers; DAOLib dev/PATHFINDING.md,
-/// "The controller's descriptor and its move") are not modelled. The creatures farther than
+/// "The controller's descriptor and its move") are not modelled; nor are the two sub-actions that take the count down while
+/// they play (`AdjustControllerInteractionCount` 0x006A0E30, read from `PlayAnimation` 0x007A4390 at 0x007A462F/0x007A467E when
+/// its flag 5 is set, and from `ExecuteEffect` 0x007AAC10 at 0x007AAFEB, 0x007AB2B7 and 0x007AB7AE for an effect's animation
+/// with its flag set: the creature then blocks no other controller until the animation ends). The rule itself, that each
+/// controller whose flag is not EXCLUDE is an obstacle of every other's sweep and no other test (no group, no team), is
+/// `Controller::move` 0x10005FC0's in nxcharacter.dll (DAOLib dev/PATHFINDING.md), read. The creatures farther than
 /// [`OBSTACLE_REACH`] from the step's target are left out: the sweep cannot reach them.
 fn obstacles(
     f: &paragon_script::Functions,

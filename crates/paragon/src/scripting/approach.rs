@@ -198,7 +198,10 @@ impl Approach {
         // A goal chosen again this update (a ranged approach's) is searched whatever it moved by; so is one whose wait for a
         // creature in its way has run out (state 2: the move update's search block is forced like flag 3's, 0x007A9190).
         let repath = *cx.blocked == paragon_script::in_way::Blocked::Repath;
-        let moved = std::mem::take(&mut self.regoaled) || repath || goal_moved(self.goal, cx.here, goal, melee);
+        // Flag 3: the goal was chosen this update (SetApproachGoal 0x007A6CA0: the first run's, a ranged approach's and a moved
+        // target's); the update's search block runs with it or with state 2 (0x007A9190, 0x007A9240).
+        let chosen = std::mem::take(&mut self.regoaled) || goal_moved(self.goal, cx.here, goal, melee);
+        let moved = chosen || repath;
         self.begun = true;
         let mut started = None;
         if self.search.is_some() || walked || moved {
@@ -212,10 +215,17 @@ impl Approach {
             // The update's search block runs with flag 3 (a goal chosen: `SetApproachGoal` 0x007A6CA0, the first run's and a moved
             // target's) or state 2: it stops the walker and, with `s_reactToBlockersInCombat` (1), files state 3 for 200 ms
             // (0x007A92A1-0x007A92A7); a re-path (state 2) leaves the standing count (0x007A9250). Only the block's first call,
-            // before `RequestPath`, does (it clears flag 3 after). INFERRED: a search by `walked` alone (flag 4, a partial path
-            // gone) is taken to skip the settling, as it skips the block's flag 3 part, but to start the standing count again.
-            if self.search.is_none() && (moved || self.goal.is_none()) {
+            // before `RequestPath`, does (it clears flag 3 after). A search by `walked` alone (flag 0 clear, or flag 4 set by a
+            // partial answer) goes to the same label with the block's condition false (0x007A9240, `if (bVar9)`): it only cancels
+            // the old path (`MovementPath::Cancel`), so it files no settling and leaves the standing count, read in 0x007A9130.
+            let first = self.search.is_none() && self.goal.is_none();
+            if self.search.is_none() && (moved || first) {
                 cx.blocked.searched();
+                // The count starts again, armed, when the block runs with its goal chosen and not as a re-path
+                // (`if (*this != 2) { int 1 = 0; flag 8 = 1 }`, 0x007A9250).
+                if (chosen || first) && !repath {
+                    self.stall.restart();
+                }
             }
             let (goal, calls) = self.search.map_or((goal, 1), |(g, c)| (g, c + 1));
             let answer = cx.grid.map_or(PathAnswer::NoPath, |g| {
@@ -240,11 +250,6 @@ impl Approach {
                         points: path.len(),
                     });
                     self.goal = Some(goal);
-                    // A new path starts the standing count again (0x007A9130's `int 1 = 0`, only where the state is not 2:
-                    // 0x007A9250), so a creature pinned among others, re-pathing, gives up after its standing limit.
-                    if !repath {
-                        self.stall.restart(cx.here.to_array());
-                    }
                     cx.walker.path = path;
                     cx.walker.next = 1;
                 }
