@@ -1201,3 +1201,13 @@ fn an_effect_meshs_variation_tint() {
     assert_eq!(flagged("fxa_aura_c.mmh"), 2);
     assert_eq!(flagged("fxa_met_shrd_p.mmh"), 1);
 }
+
+/// A creature's walk loops by its clip node's flag, and an appearance can be taken by the creature made with it
+/// (`IsLooping` 0x00813CA0, `SETAPPEARANCETYPE` 0x00674C80).
+#[test]
+fn a_run_loops_and_an_appearance_takes_itself() {
+    let Some(index) = index() else { return };
+    let flags = index.anim_clip_flags(1, 1, 70).expect("trees").expect("a run clip");
+    assert_eq!(flags & 1, 0, "the run plays on");
+    assert_eq!(index.model_takes_appearance(1, 1), Some(true));
+}

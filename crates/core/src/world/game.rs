@@ -50,10 +50,12 @@ pub trait Data {
     fn decay_behaviour(&self, _appearance: i32) -> Option<i32> {
         None
     }
-    /// Whether a creature's loaded model, built for the appearance row `current`, can take the row `new` (`SETAPPEARANCETYPE`
-    /// 0x00674C80: the model's kind bits `+0x10` against `GetModelKind` of the new row); none where the host cannot say,
-    /// taken as yes.
-    fn model_takes_appearance(&self, _current: i32, _new: i32) -> Option<bool> {
+    /// Whether a creature's loaded model, built for the appearance row `first` (its first: the kind byte `+0x10` only the
+    /// constructors write, so a later row does not change it), can take the row `new` (`SETAPPEARANCETYPE` 0x00674C80: the
+    /// model's kind bits against `GetModelKind` of the new row; core's `character::CanTakeAppearance`); none where the host
+    /// cannot say, or where the first row has no kind (such a creature has no animation base, `AnimBase::Create` 0x00A61770
+    /// of kind 0, and the command tests none), taken as yes.
+    fn model_takes_appearance(&self, _first: i32, _new: i32) -> Option<bool> {
         None
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
@@ -63,8 +65,9 @@ pub trait Data {
         None
     }
     /// Whether the clip an animation row plays in a creature's own tree loops by the clip node's own flag
-    /// (`AnimBase::IsAnimationLooping` 0x...: the tree's virtual 0x78 over the node `FindTreeNameForClip` finds); none where the
-    /// host has no trees, or the clip is not in the creature's (the table's `Type` bit 0 then decides).
+    /// (`AnimBase::IsAnimationLooping` 0x00A5E940 to `ModelAnimationTree::IsLooping` 0x00813CA0: `~flags & 1` of the node
+    /// `FindTreeNameForClip` finds); none where the host has no trees, or the clip is not in the creature's (the table's
+    /// `Type` bit 0 then decides).
     fn clip_loops(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<bool> {
         None
     }

@@ -692,6 +692,14 @@ extern "C"
                             size_t capacity);
     int dl_anim_clip(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
                      size_t capacity);
+    // The flags of the node (.anb 4027; 1 plays once) that an animation's clip is in a creature's trees, as dl_anim_clip
+    // finds it (ModelAnimationTree::IsLooping 0x00813CA0 answers ~flags & 1): -1 for a clip with no node, -2 where there
+    // are no trees or tables (no model).
+    int dl_anim_clip_loops(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation);
+    // 1 where a creature first made as apr_base row `first` can take row `target`'s appearance (SETAPPEARANCETYPE
+    // 0x00674C80: core's character::CanTakeAppearance over KindMask of the first row's ModelType), 0 where not, -1 where
+    // either row or the table is missing or the first row has no kind (no animation base, so no test).
+    int dl_model_takes_appearance(const dl_index *index, int32_t first, int32_t target);
     // A full-face helmet's eyes for an eyes model (core's FullFaceEyes).
     int dl_full_face_eyes(const char *eyes, char *out, size_t capacity);
 

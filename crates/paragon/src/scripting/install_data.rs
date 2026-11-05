@@ -172,6 +172,21 @@ impl paragon_core::Data for InstallData<'_> {
             .map(|clip| clip.length)
     }
 
+    /// Whether the clip plays on a loop: the clip node's flag in the creature's trees, `~flags & 1`
+    /// (`AnimBase::IsAnimationLooping` 0x00A5E940 to `ModelAnimationTree::IsLooping` 0x00813CA0). A clip the trees have no node
+    /// for answers false, as the exe's tree does; with no trees at all (no model loaded) the answer is none, so the caller
+    /// takes the Animations table's `Type` bit 0 (`GdaTables::AnimTypeHasFlag` 0x005CA610).
+    fn clip_loops(&self, appearance: i32, gender: i32, row: i32) -> Option<bool> {
+        let node = self.install.anim_clip_flags(appearance, gender, row)?;
+        Some(node.is_some_and(|flags| flags & 1 == 0))
+    }
+
+    /// Whether a creature first made as this apr_base row can take the other's appearance (`SETAPPEARANCETYPE` 0x00674C80:
+    /// the kind mask of the first row's ModelType, `character::CanTakeAppearance`).
+    fn model_takes_appearance(&self, first: i32, new: i32) -> Option<bool> {
+        self.install.model_takes_appearance(first, new)
+    }
+
     /// Whether the module has an area of this tag (command 745's check, 0x00600A40). The engine's area map is keyed by the
     /// area's tag; here a `<tag>.are` resource stands for it, the tag taken as the resref (inferred, #169).
     fn area_known(&self, tag: &str) -> Option<bool> {

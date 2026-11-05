@@ -545,6 +545,87 @@ mod tests {
         );
     }
 
+    /// The kinds a creature's animation base is made with, by the row it was made for (apr_base's ModelType: a humanoid's
+    /// P is 15, a bear's S is 1); the kind a row asks, as core's `ModelKind` gives it.
+    struct Kinds;
+
+    const HUMANOID: i32 = 3;
+    const OTHER_HUMANOID: i32 = 4;
+
+    impl crate::world::game::Data for Kinds {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn model_takes_appearance(&self, first: i32, new: i32) -> Option<bool> {
+            // A first row of no kind (0) has no animation base, so no test (AnimBase::Create 0x00A61770).
+            let mask = |row| match row {
+                0 => 0,
+                BEAR => 1,
+                _ => 15,
+            };
+            let kind = |row| if row == BEAR { 1 } else { 8 };
+            (mask(first) != 0).then(|| kind(new) & mask(first) != 0)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_humanoid_that_became_a_bear_keeps_the_kinds_of_its_first_model_and_returns() {
+        // The kind mask is the first appearance's (+0x10, written by the constructors alone), so a hero that took a bear's
+        // row can take a humanoid's again, by SetAppearanceType(-1) or by a row (0x00674C80, DAOLib dev/CHARACTERS.md).
+        let (mut world, _, c) = scene(&[]);
+        assert_eq!(world.get(c).unwrap().appearance, HUMANOID);
+        let set = |world: &mut World, row| {
+            let mut f = Functions::new(world);
+            f.data = Some(&Kinds);
+            let script = Arc::new(Script::assemble(
+                "set",
+                vec![
+                    Op::Const(Value::Int(0)),
+                    Op::Const(Value::Int(row)),
+                    Op::Const(Value::Object(0)),
+                    Op::Action { command: 178, args: 3 },
+                    Op::Retn,
+                ],
+            ));
+            crate::vm::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
+        };
+        set(&mut world, BEAR);
+        assert_eq!(world.get(c).unwrap().appearance, BEAR);
+        set(&mut world, OTHER_HUMANOID);
+        assert_eq!(world.get(c).unwrap().appearance, OTHER_HUMANOID);
+        set(&mut world, BEAR);
+        set(&mut world, -1);
+        assert_eq!(world.get(c).unwrap().appearance, HUMANOID);
+    }
+
+    #[test]
+    fn a_creature_made_with_no_kind_has_no_base_and_takes_any_row() {
+        // Character creation's hero is made with the template's row 0, a kind of none: no animation base is made for it
+        // (AnimBase::Create 0x00A61770), so SETAPPEARANCETYPE (0x00674C80) tests nothing and the script's row is taken.
+        let (mut world, _, c) = scene(&[]);
+        world.get_mut(c).unwrap().appearance = 0;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Kinds);
+        let script = Arc::new(Script::assemble(
+            "set",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(BEAR)),
+                Op::Const(Value::Object(0)),
+                Op::Action { command: 178, args: 3 },
+                Op::Retn,
+            ],
+        ));
+        crate::vm::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
+        assert_eq!(world.get(c).unwrap().appearance, BEAR);
+    }
+
     #[test]
     fn a_row_the_loaded_model_cannot_take_leaves_the_creature_as_it_is() {
         // SETAPPEARANCETYPE 0x00674C80 applies the copy only where the model's kind bits overlap the new row's.

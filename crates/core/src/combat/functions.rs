@@ -668,6 +668,14 @@ impl Functions<'_> {
                     return Ok(());
                 }
                 let row = id & 0xFFFF;
+                // The animation base is made once, at the creature's load (`CCCreature::ReadFields` 0x006C0780: `CreateAnimBase`
+                // 0x00694DB0 with `GetModelKind` of the appearance it has read, `AnimBase::Create` 0x00A61770, which makes none
+                // for a kind of 0), and no later call makes another for a creature: the kind mask it gives (+0x10) is that of
+                // the first row, whatever the creature becomes after, and a creature whose first row has no kind has no base
+                // and no test (0x00674CF6: the base's virtual 0x60 answers none).
+                if let Some(c) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
+                    c.creature.first_appearance.get_or_insert(c.appearance);
+                }
                 // The row the model would take: a loaded model whose kind bits do not overlap the new row's is left as it is
                 // (0x00674C80: SetAppearance only where `(model +0x10) & GetModelKind(copy)` is nonzero).
                 let target = if id == -1 {
@@ -677,9 +685,10 @@ impl Functions<'_> {
                 };
                 if let (Some(c), Some(target)) = (self.world.get(o).filter(|o| o.kind == ObjectType::Creature), target)
                     && target != c.appearance
+                    && let Some(first) = c.creature.first_appearance
                     && !self
                         .data
-                        .and_then(|d| d.model_takes_appearance(c.appearance, target))
+                        .and_then(|d| d.model_takes_appearance(first, target))
                         .unwrap_or(true)
                 {
                     return Ok(());

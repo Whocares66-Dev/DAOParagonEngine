@@ -931,6 +931,8 @@ pub mod ffi {
             out: *mut c_char,
             capacity: usize,
         ) -> i32;
+        pub fn dl_anim_clip_loops(index: *const Index, appearance: i32, gender: i32, animation: i32) -> i32;
+        pub fn dl_model_takes_appearance(index: *const Index, first: i32, target: i32) -> i32;
         pub fn dl_character_model(character: *const Character) -> *const c_char;
         pub fn dl_character_prefix(character: *const Character) -> *const c_char;
         pub fn dl_character_head_morph(character: *const Character) -> *const c_char;
@@ -3234,6 +3236,28 @@ impl Index {
         let mut buffer = [0 as c_char; 256];
         (unsafe { ffi::dl_anim_clip(self.0, appearance, gender, animation, buffer.as_mut_ptr(), buffer.len()) } != 0)
             .then(|| text(buffer.as_ptr()))
+    }
+
+    /// The flags of the node an animation's clip is in a creature's trees (the .anb's 4027: 1 plays once, as
+    /// `ModelAnimationTree::IsLooping` 0x00813CA0 reads it), found as `anim_clip` finds it: `None`
+    /// where there are no trees (no model), `Some(None)` for a clip with no node.
+    pub fn anim_clip_flags(&self, appearance: i32, gender: i32, animation: i32) -> Option<Option<u32>> {
+        let _phase = profile::phase("core anim_clip_flags");
+        match unsafe { ffi::dl_anim_clip_loops(self.0, appearance, gender, animation) } {
+            -2 => None,
+            flags if flags < 0 => Some(None),
+            flags => Some(Some(flags as u32)),
+        }
+    }
+
+    /// Whether a creature first made as apr_base row `first` can take the appearance of row `target` (core's
+    /// `character::CanTakeAppearance` over `KindMask` of the first row's ModelType, as `SETAPPEARANCETYPE` 0x00674C80 tests
+    /// it); `None` where either row is missing.
+    pub fn model_takes_appearance(&self, first: i32, target: i32) -> Option<bool> {
+        match unsafe { ffi::dl_model_takes_appearance(self.0, first, target) } {
+            -1 => None,
+            taken => Some(taken != 0),
+        }
     }
 
     /// A cell of a merged table by its m2da_base ID, merged as the game merges it.

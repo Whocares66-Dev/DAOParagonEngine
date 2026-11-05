@@ -145,6 +145,11 @@ pub struct CreatureData {
     pub party_ai_off: bool,
     /// Its appearance before `SetAppearanceType` changed it.
     pub original_appearance: Option<i32>,
+    /// The appearance row its animation base was built for: the row it had when `SetAppearanceType` first met it, kept
+    /// through every later change (the base is made once, and its kind byte +0x10 only by the constructors, so a hero keeps
+    /// the kinds of a humanoid after it becomes a bear; DAOLib dev/CHARACTERS.md "A creature's kind mask"). It is not
+    /// `original_appearance`, which `bSetAsOriginal` moves.
+    pub first_appearance: Option<i32>,
     /// Its heartbeat's interval in seconds, while it beats (`InitHeartbeat`, +0xC98); the update raises
     /// EVENT_TYPE_HEARTBEAT2 ([`crate::creature_update::raise_update_events`]).
     pub heartbeat: Option<f32>,

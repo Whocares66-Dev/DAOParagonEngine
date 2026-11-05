@@ -803,6 +803,55 @@ fn an_effect_with_an_animation_priority_queues_execute_effect_and_clears_the_use
     );
 }
 
+/// The knockdown's rows with the clip node's own flag given: `loops` as the tree answers it, none for no model.
+struct NodeFlag(Option<bool>);
+
+impl crate::world::game::Data for NodeFlag {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        KnockdownRows.m2da_int(table, column, row, "")
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
+        KnockdownRows.animation_length(appearance, gender, row)
+    }
+    fn clip_loops(&self, _: i32, _: i32, _: i32) -> Option<bool> {
+        self.0
+    }
+}
+
+#[test]
+fn a_clip_that_plays_once_lengthens_a_temporary_effect_and_a_looping_one_does_not() {
+    // AnimBase::IsAnimationLooping 0x00A5E940 answers by the clip node's own flag (flag 1: plays once; a clip the tree has
+    // no node for loops not), and only with no tree does the Animations table's Type bit 0 decide (the knockdown's Type
+    // is 4096, no loop). The apply lengthens a TEMPORARY effect by its clip unless the clip loops (0x007A1244).
+    let ends_after = |loops: Option<bool>| {
+        let mut world = World::default();
+        let keeper = creature(&mut world, "keeper");
+        apply_with_data(
+            &mut world,
+            keeper,
+            keeper,
+            1014,
+            DURATION_TEMPORARY,
+            0.5,
+            Some(&NodeFlag(loops)),
+        );
+        world.get(keeper).unwrap().effects[0].ends.map(|t| t - world.now)
+    };
+    let length = 1.367;
+    // A one-shot: 0.5 s and the clip.
+    assert!(ends_after(Some(false)).is_some_and(|t| (t - (0.5 + length)).abs() < 1e-5));
+    // A looping clip: the script's duration alone, whatever the table says.
+    assert!(ends_after(Some(true)).is_some_and(|t| (t - 0.5).abs() < 1e-5));
+    // No model: the table's bit 0 (clear for the knockdown) says it plays once.
+    assert!(ends_after(None).is_some_and(|t| t > 0.5 + 1e-3));
+}
+
 /// effects.gda's EFFECT_TYPE_CONECASTING (1030: Priority 2, Animation 258 `ua_dcast_loop`, anim_base Type 4097: a loop;
 /// read in the GOG install through Eluvian's GetM2DAInt, 2026-10-30).
 struct ConeRows;

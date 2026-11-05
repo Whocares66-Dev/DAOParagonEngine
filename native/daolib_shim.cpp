@@ -6453,6 +6453,34 @@ extern "C"
         });
     }
 
+    // The trees of an appearance's row as a creature plays from them, in the order they are looked in, the combat
+    // trees first where `combat`.
+    extern "C++" static std::vector<const core::anb::Tree *> AnimTreesOf(const dl_index *index,
+                                                                         const core::m2da::Merged *appearances,
+                                                                         int32_t appearance, int32_t gender,
+                                                                         bool combat)
+    {
+        std::vector<const core::anb::Tree *> trees;
+        static const char *const kExploring[] = {"OverrideTree", "AmbientOverride", "ModelTree", "MovementTree",
+                                                 "OverlayTree", "CombatModelTree", "CombatMoveTree"};
+        static const char *const kFighting[] = {"OverrideTree", "CombatModelTree", "CombatMoveTree", "ModelTree",
+                                                "MovementTree", "OverlayTree", "AmbientOverride"};
+        for (const auto *column : combat ? kFighting : kExploring)
+        {
+            const auto name = MergedText(appearances, appearance, column);
+            if (name.empty())
+                continue;
+            const core::anb::Tree *tree = nullptr;
+            if (gender == 2)
+                tree = TreeNamed(index, Utf8(core::anb::FemaleTree(std::wstring(name.begin(), name.end()))));
+            if (tree == nullptr)
+                tree = TreeNamed(index, name);
+            if (tree != nullptr)
+                trees.push_back(tree);
+        }
+        return trees;
+    }
+
     // An animation's clip as a creature's trees give it, the combat trees first where `combat`.
     static int AnimClipOf(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, bool combat,
                           char *out, size_t capacity)
@@ -6465,24 +6493,7 @@ extern "C"
                 Fail("no apr_base or animation tables");
                 return 0;
             }
-            std::vector<const core::anb::Tree *> trees;
-            static const char *const kExploring[] = {"OverrideTree", "AmbientOverride", "ModelTree", "MovementTree",
-                                                     "OverlayTree", "CombatModelTree", "CombatMoveTree"};
-            static const char *const kFighting[] = {"OverrideTree", "CombatModelTree", "CombatMoveTree", "ModelTree",
-                                                    "MovementTree", "OverlayTree", "AmbientOverride"};
-            for (const auto *column : combat ? kFighting : kExploring)
-            {
-                const auto name = MergedText(appearances, appearance, column);
-                if (name.empty())
-                    continue;
-                const core::anb::Tree *tree = nullptr;
-                if (gender == 2)
-                    tree = TreeNamed(index, Utf8(core::anb::FemaleTree(std::wstring(name.begin(), name.end()))));
-                if (tree == nullptr)
-                    tree = TreeNamed(index, name);
-                if (tree != nullptr)
-                    trees.push_back(tree);
-            }
+            const auto trees = AnimTreesOf(index, appearances, appearance, gender, combat);
             const auto clip = core::anb::ClipOf(*animations, animation, trees);
             if (!clip || clip->node == nullptr || clip->node->file.empty())
                 return 0;
@@ -6504,6 +6515,41 @@ extern "C"
                             size_t capacity)
     {
         return AnimClipOf(index, appearance, gender, animation, true, out, capacity);
+    }
+
+    int dl_anim_clip_loops(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation)
+    {
+        return Guard([&]() -> int {
+            const auto *appearances = MergedOf(index, 2);
+            const auto *animations = MergedOf(index, 0);
+            if (appearances == nullptr || animations == nullptr)
+                return -2;
+            const auto trees = AnimTreesOf(index, appearances, appearance, gender, false);
+            if (trees.empty())
+                return -2;
+            const auto clip = core::anb::ClipOf(*animations, animation, trees);
+            return clip && clip->node != nullptr ? static_cast<int>(clip->node->flags) : -1;
+        });
+    }
+
+    int dl_model_takes_appearance(const dl_index *index, int32_t first, int32_t target)
+    {
+        return Guard([&]() -> int {
+            const auto *appearances = MergedOf(index, 2);
+            if (appearances == nullptr || core::m2da::Taken(*appearances, first) == nullptr ||
+                core::m2da::Taken(*appearances, target) == nullptr)
+                return -1;
+            const auto type = [&](int32_t row) {
+                const auto text = MergedText(appearances, row, "ModelType");
+                return std::wstring(text.begin(), text.end());
+            };
+            // A first row of no kind (an empty or unknown ModelType) gets no animation base (AnimBase::Create 0x00A61770 of
+            // kind 0 is null), and SETAPPEARANCETYPE tests only a creature that has one.
+            const auto mask = core::character::KindMask(type(first));
+            if (mask == 0)
+                return -1;
+            return core::character::CanTakeAppearance(mask, type(target)) ? 1 : 0;
+        });
     }
 
     // -- Visual effects (core's effect::RowOf and EffectOf) and a clip's events (clip::EventsOf)
