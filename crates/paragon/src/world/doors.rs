@@ -485,8 +485,15 @@ pub fn use_spot(
 /// frame_capture, 2026-10-24). Drawn as the cut-away meshes are (`FadeAssets`).
 const OPEN_DOOR_ALPHA: f32 = 0.6;
 
+/// A placeable's model alpha: its scene's fade (`CCObject::UpdateFade` 0x00695A90, the object's own alpha) times an open
+/// door's. One writer for both, as the model has one opacity (`ApplyFade` 0x00695060 takes the object's alpha and the
+/// door's slot 0x5C call the model's multiplier).
+fn placeable_alpha(scene: f32, door_open: bool) -> f32 {
+    scene * if door_open { OPEN_DOOR_ALPHA } else { 1.0 }
+}
+
 #[allow(clippy::type_complexity)]
-pub(crate) fn fade_doors(
+pub(crate) fn fade_placeables(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
     scene: crate::camera::Scene,
@@ -503,13 +510,14 @@ pub(crate) fn fade_doors(
         let door = *doors
             .entry(o.appearance)
             .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
-        if !door {
-            continue;
-        }
         let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
-        let blocks =
-            o.active && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
-        let alpha = if blocks || on { 1.0 } else { OPEN_DOOR_ALPHA };
+        let blocks = door
+            && o.active
+            && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
+        let alpha = placeable_alpha(
+            paragon_script::scene_alpha(&scene.world.0, object.0),
+            door && !blocks && !on,
+        );
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {
             continue;
         }

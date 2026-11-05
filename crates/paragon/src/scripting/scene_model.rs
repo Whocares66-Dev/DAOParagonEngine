@@ -1,35 +1,51 @@
-//! A creature's model as the scene has it (paragon_script's `Scene`, the band pass's show and hide, LodManager 0x006184E0):
-//! its clip does not run while it is out of the scene (`CCObject::SetVisible` 0x0069A950 takes the model out, and the
-//! animations of the scene's objects are the ones advanced), its model fades over the half second before it goes
+//! An object's model as the scene has it (paragon_script's `Scene`, the band pass's show and hide, LodManager 0x006184E0),
+//! a creature's and a placeable's alike: its clips do not run while it is out of the scene (`CCObject::SetVisible`
+//! 0x0069A950 takes the model out, and the animations of the scene's objects are the ones advanced, so the events of its
+//! clips, a placeable's sound among them, are not raised), its model fades over the half second before it goes
 //! (`CCObject::UpdateFade` 0x00695A90 gives `ApplyFade` 0x00695060 the alpha, which the model takes as its opacity,
 //! `AnimBase::ApplyModelOpacity` 0x00A61280: mml_fOpacityMultiplier on the character materials, blended, as a corpse's
-//! fade is drawn), and it is not drawn at nothing (`show_active`, commands.rs, reads `in_scene`). Nothing here decides
-//! whether it is in the scene: that is the script world's, read each frame.
+//! fade is drawn; a placeable's, which also has a door's open alpha, is `world/doors.rs`'s `fade_placeables`), and it is not
+//! drawn at nothing (`show_active`, commands.rs, reads `in_scene`). Nothing here decides whether it is in the scene: that is
+//! the script world's, read each frame.
 
 use super::{ScriptObject, ScriptWorld};
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
+use crate::world::doors::PlaceableRest;
 use bevy::animation::AnimationPlayer;
 use bevy::animation::graph::AnimationNodeIndex;
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 
-/// On a creature whose model the scene has faded: the alpha last written to its parts, which are given back their own
+/// On an object whose model the scene has faded: the alpha last written to its parts, which are given back their own
 /// materials when it is 1 again.
 #[derive(Component)]
 pub(crate) struct SceneFaded(f32);
 
-/// On a creature out of the scene: where each of its clips stood when it left (or began, out of it), which they are held
-/// at.
+/// On an object out of the scene: the clips of it that were running when it left (or began, out of it) and are paused,
+/// where each stood.
 #[derive(Component, Default)]
-pub(crate) struct SceneHeld(HashMap<AnimationNodeIndex, f32>);
+pub(crate) struct SceneHeld(HashSet<AnimationNodeIndex>);
 
-/// Holds a player's clips where `held` has them, noting any it has not: a clip does not advance out of the scene.
-fn hold(player: &mut AnimationPlayer, held: &mut HashMap<AnimationNodeIndex, f32>) {
-    held.retain(|node, _| player.is_playing_animation(*node));
+/// Pauses a player's running clips, noting each: a clip does not advance out of the scene, and a paused one raises no
+/// event (Bevy's `animate_targets` skips a paused animation's events), where seeking it back each frame would raise again
+/// those between the held time and the frame's step.
+fn hold(player: &mut AnimationPlayer, held: &mut HashSet<AnimationNodeIndex>) {
+    held.retain(|node| player.is_playing_animation(*node));
     for (node, active) in player.playing_animations_mut() {
-        let at = *held.entry(*node).or_insert_with(|| active.seek_time());
-        active.seek_to(at);
+        if !active.is_paused() {
+            active.pause();
+            held.insert(*node);
+        }
+    }
+}
+
+/// Lets go the clips `hold` paused: they run on from where they stood.
+fn release(player: &mut AnimationPlayer, held: &HashSet<AnimationNodeIndex>) {
+    for node in held {
+        if let Some(active) = player.animation_mut(*node) {
+            active.resume();
+        }
     }
 }
 
@@ -43,12 +59,13 @@ pub(super) fn scene_model(
         Option<&mut AnimationPlayer>,
         Option<&mut SceneHeld>,
         Option<&SceneFaded>,
+        Has<PlaceableRest>,
     )>,
     children: Query<&Children>,
     mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
     mut assets: FadeAssets,
 ) {
-    for (entity, object, player, held, faded) in &mut creatures {
+    for (entity, object, player, held, faded, placeable) in &mut creatures {
         let (o, in_scene) = (object.0, paragon_script::in_scene(&world.0, object.0));
         match (in_scene, held) {
             (false, Some(mut held)) => {
@@ -59,10 +76,17 @@ pub(super) fn scene_model(
             (false, None) => {
                 commands.entity(entity).try_insert(SceneHeld::default());
             }
-            (true, Some(_)) => {
+            (true, Some(held)) => {
+                if let Some(mut player) = player {
+                    release(&mut player, &held.0);
+                }
                 commands.entity(entity).try_remove::<SceneHeld>();
             }
             (true, None) => {}
+        }
+        // A placeable's materials are `fade_placeables`', which has a door's open alpha in the same write.
+        if placeable {
+            continue;
         }
         // A corpse's own fade (death.rs's `fade_corpses`) has its materials, as the camera's near fade lets it.
         if world.0.get(o).is_none_or(|c| c.creature.decay.fade.is_some()) {
@@ -97,26 +121,26 @@ pub(super) fn scene_model(
 mod tests {
     use super::*;
 
-    /// A clip does not advance while its creature is out of the scene: it is held where it was when the creature left,
-    /// whatever the frames do to it, and (the creature back) runs on from there (`CCObject::DispatchAnimationEvents`
-    /// 0x0069A600 and the scene manager's group: only the scene's objects' animations are advanced).
+    /// A clip does not advance, and raises no event, while its object is out of the scene (`CCObject::DispatchAnimationEvents`
+    /// 0x0069A600 and the scene manager's group: only the scene's objects' animations are advanced; a placeable's door sound
+    /// is such an event, `CCPlaceable::OnAnimationEvent` 0x0074C360), including one begun out of it; the object back, they run
+    /// on from where they stood.
     #[test]
-    fn a_clip_is_held_where_it_was_while_its_creature_is_out_of_the_scene() {
+    fn a_clip_stands_still_while_its_object_is_out_of_the_scene_and_runs_on_when_it_is_back() {
         let node = AnimationNodeIndex::new(1);
         let mut player = AnimationPlayer::default();
         player.play(node).seek_to(0.5);
-        let mut held = HashMap::new();
+        let mut held = HashSet::new();
         hold(&mut player, &mut held);
-        // The frame's advance moves it on; the next hold puts it back.
-        player.animation_mut(node).unwrap().seek_to(0.9);
-        hold(&mut player, &mut held);
-        assert_eq!(player.animation(node).unwrap().seek_time(), 0.5);
-        // A clip begun out of the scene is held where it began.
+        assert!(player.animation(node).unwrap().is_paused());
+        // A clip begun out of the scene is held too.
         let other = AnimationNodeIndex::new(2);
         player.play(other);
         hold(&mut player, &mut held);
-        player.animation_mut(other).unwrap().seek_to(0.3);
-        hold(&mut player, &mut held);
-        assert_eq!(player.animation(other).unwrap().seek_time(), 0.0);
+        assert!(player.animation(other).unwrap().is_paused());
+        // Back in the scene both run on, from where they stood.
+        release(&mut player, &held);
+        assert!(!player.animation(node).unwrap().is_paused() && !player.animation(other).unwrap().is_paused());
+        assert_eq!(player.animation(node).unwrap().seek_time(), 0.5);
     }
 }

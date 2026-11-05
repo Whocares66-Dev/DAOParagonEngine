@@ -367,7 +367,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     let queued = f.world.queue_len();
     let now = f.world.now;
     if let Some(o) = f.world.get_mut(id) {
-        o.active = c.active;
+        o.set_loaded_active(c.active);
         o.position = c.position;
         o.facing = facing_of(c.orientation);
         for (key, value) in [
@@ -551,7 +551,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     let queued = f.world.queue_len();
     let now = f.world.now;
     if let Some(o) = f.world.get_mut(id) {
-        o.active = p.active;
+        o.set_loaded_active(p.active);
         o.position = p.position;
         o.facing = facing_of(p.orientation);
         o.state.insert(paragon_script::PLACEABLE_STATE, p.state.max(0));

@@ -955,6 +955,10 @@ impl World {
                 x.current = None;
             }
         }
+        if !kept {
+            // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.
+            crate::party::active_changed(self, o, active);
+        }
         if !active && !kept {
             self.dying.retain(|d| d.creature != o);
         }

@@ -689,8 +689,12 @@ fn finish(world: &mut ScriptWorld, playing: &mut Playing) {
 /// That the end action's script runs before the controller's take (`World::leave_dialogue`) is inferred (#169):
 /// MarkFinished (0x0068D810) comes before the delete, but where the take falls between them is not read.
 fn close(run: &mut Runner<'_>, playing: &mut Playing) {
+    // Its participants are no longer the scene's own from the destructor's first store (+0x94, 0x007F0F50), the end action
+    // included (`World::object_in_dialog_or_cutscene`).
+    run.world.0.conversation_ending = true;
     run_action(run, &playing.end, playing.ambient);
     finish(run.world, playing);
+    run.world.0.conversation_ending = false;
 }
 
 /// The owner and the hero let go (the participants' release 0x007F0790): no longer frozen, and their CREATURE_SPAWN_DEAD

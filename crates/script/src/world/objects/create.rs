@@ -47,7 +47,7 @@ impl Functions<'_> {
                 }
                 let o = self.world.get_mut(id).expect("just added");
                 o.facing = l.facing;
-                o.active = active;
+                o.set_loaded_active(active);
                 if let Some(t) = read {
                     o.script = t.script;
                     o.locals = t.locals;

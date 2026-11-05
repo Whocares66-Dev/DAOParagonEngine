@@ -1457,21 +1457,32 @@ pub(crate) const MOVE_BLEND: Duration = Duration::from_millis(250);
 /// to the party, 0x00637560, or made a non-party follower, ForScript_AddNonPartyFollower 0x006342E0; 1 when removed,
 /// 0x006377E0, or its appearance set, CCCreature::SetAppearance; the active party taken for the class 0 here, a
 /// non-party follower not yet [I]), within
-/// band 2's outer edge is band 0 whatever its distance (0x00618A90). Not modelled: the x0.5 for an object whose slot
-/// 0x24 gives +0x638 = 1 [I for its meaning]; the bands' cost cap.
+/// band 2's outer edge is band 0 whatever its distance (0x00618A90). A placeable is in the pass too (it is scene-controlled, `CCObject::SetSceneControlled` 0x00698E50, as its
+/// model loads, `CCPlaceable::LoadModel` 0x00752600, and an inactive object leaves the list, `CCObject::SetActive`
+/// 0x00698CD0): its distance is the same 3-D one to its model, a door's x0.5 (the placeable's BaseType +0x638 is 1,
+/// 0x00617240), and the pass only shows or hides it (`paragon_script::shown_at`); the band an object is put in is used for a
+/// creature alone here. Not modelled: the bands' cost cap.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn lod_bands(
     time: Res<Time>,
+    real: Res<Time<Real>>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::world::level::Install>,
     game_camera: Option<Res<crate::camera::GameCamera>>,
     cut: Option<Res<crate::conversation::cutscene::Cutscenes>>,
+    dialogue: Option<Res<crate::conversation::dialogue::Dialogue>>,
     cameras: Query<&Transform, With<crate::render::render_path::PathCamera>>,
     figures: Query<(&ScriptObject, Option<&crate::world::level::ClipTree>, &Transform)>,
     mut since: Local<f32>,
     mut sizes: Local<HashMap<(i32, i32), f32>>,
+    mut doors: Local<HashMap<i32, bool>>,
     mut cut_seen: Local<Option<String>>,
 ) {
     *since += time.delta_secs();
+    // An activation, a party join or a mode's entry asks for the pass at once (the exe's timer set to -1).
+    if std::mem::take(&mut world.0.band_pass_due) {
+        *since = paragon_script::BAND_PERIOD;
+    }
     // A cut's start runs the pass at once from its own LOD origin, as it binds (0x007D3A10 at 0x007E3EE4, then
     // LodManager::Update with 1000 s), so its first frame isn't drawn at the bands the explore camera left.
     let cut_now = cut.as_ref().and_then(|c| c.playing.as_ref()).map(|p| p.name.as_str());
@@ -1503,53 +1514,87 @@ pub(super) fn lod_bands(
         .map(|(o, tree, at)| (o.0, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
         .collect();
     let party = paragon_script::party_members(&world.0);
-    // The objects bound to the dialogue or cutscene running, which the pass leaves as they are (`IsObjectInDialogOrCutscene`
-    // 0x005D5600: a conversation's participants, held in `frozen`, and the cutscene player's bound objects).
-    let mut bound = world.0.frozen.clone();
-    if let Some(playing) = cut.as_ref().and_then(|c| c.playing.as_ref()) {
-        bound.extend(playing.bound_objects());
-    }
-    world.0.scene_bound = bound;
+    // The objects `IsObjectInDialogOrCutscene` (0x005D5600) answers for, which the pass leaves as they are: in dialogue mode
+    // a conversation's participants, held in `frozen`, while one is open, else the player's bound objects; in a cutscene the
+    // player's bound objects (`GameModeDialog::IsParticipant` 0x0068CC30, `GameModeCutscene::HasActor`).
+    let cut_bound = || {
+        cut.as_ref()
+            .and_then(|c| c.playing.as_ref())
+            .map(|p| p.bound_objects())
+            .unwrap_or_default()
+    };
+    world.0.scene_bound = match world.0.interface.game_mode {
+        GameMode::Dialog if dialogue.as_ref().is_some_and(|d| d.is_playing()) => world.0.frozen.clone(),
+        GameMode::Dialog | GameMode::Cutscene => cut_bound().into_iter().collect(),
+        _ => Default::default(),
+    };
+    let (dt, game_dt) = (real.delta_secs(), time.delta_secs());
     for id in world.0.ids() {
-        let Some(o) = world
-            .0
-            .get(id)
-            .filter(|o| o.kind == paragon_script::ObjectType::Creature)
-        else {
+        let Some(o) = world.0.get(id).filter(|o| {
+            matches!(
+                o.kind,
+                paragon_script::ObjectType::Creature | paragon_script::ObjectType::Placeable
+            )
+        }) else {
             continue;
         };
+        let creature = o.kind == paragon_script::ObjectType::Creature;
+        // A placeable with no model drawn is not in the list (it is scene-controlled as its model loads), nor is an
+        // inactive object (`CCObject::SetActive` takes it out).
+        if !creature && !shown.contains_key(&id) {
+            continue;
+        }
         let mut distance = match shown.get(&id) {
             Some((look, model)) if Some(o.area) == area => {
                 let d = eye.distance(*model);
-                let size = (*look).map_or(0.0, |(appearance, gender)| {
-                    *sizes
-                        .entry((appearance, gender))
-                        .or_insert_with(|| crate::world::level::appearance_size(&install.0, appearance, gender))
-                });
-                d * size_factor(size)
+                if creature {
+                    let size = (*look).map_or(0.0, |(appearance, gender)| {
+                        *sizes
+                            .entry((appearance, gender))
+                            .or_insert_with(|| crate::world::level::appearance_size(&install.0, appearance, gender))
+                    });
+                    d * size_factor(size)
+                } else {
+                    d
+                }
             }
             _ => 1000.0,
         };
-        if world.0.creature_dead(id) && !paragon_script::party_pool(&world.0).contains(&id) && id != world.0.hero() {
-            distance *= 1.2;
-        }
-        let band = if explore && party.contains(&id) && distance <= 29.5 {
-            0
+        if !creature {
+            // A door's distance is halved (`LodManager::BandDistance` 0x006170F0 at 0x00617240).
+            let door = *doors
+                .entry(o.appearance)
+                .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
+            if door {
+                distance *= 0.5;
+            }
         } else {
-            paragon_script::band_of(distance, paragon_script::band(&world.0, id), cutscene)
-        };
-        paragon_script::set_band(&mut world.0, id, Some(band));
-        // The same put (LodManager::PutInBand 0x006184E0) shows the creature or hides it by the band's distance: a hidden one
-        // fades out of the scene and raises no animation event (`paragon_script::set_shown`).
-        let shown = paragon_script::shown_at(&world.0, id, distance);
-        paragon_script::set_shown(&mut world.0, id, shown);
+            if world.0.creature_dead(id) && !paragon_script::party_pool(&world.0).contains(&id) && id != world.0.hero()
+            {
+                distance *= 1.2;
+            }
+            let band = if explore && party.contains(&id) && distance <= 29.5 {
+                0
+            } else {
+                paragon_script::band_of(distance, paragon_script::band(&world.0, id), cutscene)
+            };
+            paragon_script::set_band(&mut world.0, id, Some(band));
+        }
+        // The same put (LodManager::PutInBand 0x006184E0) shows the object or hides it by the band's distance, unless it is
+        // bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): a hidden one fades out of the scene and
+        // raises no animation event (`paragon_script::set_visible`).
+        if world.0.get(id).is_some_and(|o| o.active) && !world.0.object_in_dialog_or_cutscene(id) {
+            let shown = paragon_script::shown_at(&world.0, id, distance);
+            paragon_script::set_visible(&mut world.0, id, shown, dt, game_dt);
+        }
     }
 }
 
-/// The fades of the scene's creatures each frame (`CCObject::UpdateFade` 0x00695A90, from the client AI master's update): a
-/// creature the band pass hid leaves the scene when its half second is over.
-pub(super) fn scene_fades(time: Res<Time>, mut world: ResMut<ScriptWorld>) {
-    paragon_script::tick_scene(&mut world.0, time.delta_secs());
+/// The fades of the scene's objects each frame (`CCObject::UpdateFade` 0x00695A90, from the client AI master's update, paused
+/// or not): an object the band pass hid leaves the scene when its half second is over. The render clock's, not the
+/// game's (`paragon_script::tick_scene`).
+pub(super) fn scene_fades(time: Res<Time>, real: Res<Time<Real>>, mut world: ResMut<ScriptWorld>) {
+    paragon_script::tick_scene(&mut world.0, real.delta_secs(), time.delta_secs());
 }
 
 /// The band distance's factor for a creature's size over a man's (0x006170F0: [0x00C33B10] = 1.8848, DAOLib dev/

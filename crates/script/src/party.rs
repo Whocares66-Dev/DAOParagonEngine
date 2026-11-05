@@ -474,10 +474,11 @@ pub fn band(world: &World, o: u32) -> Option<i32> {
     world.get(o).and_then(|c| c.state.get(AI_BAND).copied())
 }
 
-/// Where a creature stands in the scene (CCObject +0x1A8 / +0x188 / +0x189, +0x18C..0x194, the fade's alpha): a creature in
-/// it has its model animated, and so raises its animation events; one out of it raises none (DAOLib dev/COMBAT.md, "The
-/// impact comes from the animation": `CCObject::DispatchAnimationEvents` 0x0069A600 reads the events the animation
-/// manager was given by the animations of the scene's objects).
+/// Where an object stands in the scene (CCObject +0x1A8 / +0x188 / +0x189, +0x18C..0x194, the fade's alpha; a creature's and a
+/// placeable's alike): one in it has its model animated, and so raises its animation events; one out of it raises none
+/// (DAOLib dev/COMBAT.md, "The impact comes from the animation": `CCObject::DispatchAnimationEvents` 0x0069A600 reads the
+/// events the animation manager was given by the animations of the scene's objects; a placeable's are its sound's,
+/// `CCPlaceable::OnAnimationEvent` 0x0074C360 and the base's).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scene {
     /// What the pass last asked: shown, or hidden (`CCObject::SetVisible` 0x0069A950's +0x1A8 and the fade's target).
@@ -500,6 +501,16 @@ impl Default for Scene {
 }
 
 impl Scene {
+    /// An object out of the scene from the start: one loaded inactive (`SetActive(0)` at load is `SetVisible(0)` in the
+    /// loading mode, which is at once).
+    pub fn gone() -> Self {
+        Self {
+            shown: false,
+            alpha: 0.0,
+            away: 0.0,
+        }
+    }
+
     /// The seconds this creature has spent out of the scene. An animation does not advance while its model is out of it
     /// (its task is not in the scene manager's group), so the events of a clip begun before the creature left come that much
     /// later, when it is back: the arrow of a shot half played is let go late, not lost (DAOLib dev/COMBAT.md; the clip that
@@ -527,11 +538,22 @@ pub fn creature_show_distance(detail: i32) -> f32 {
 /// (the double at 0x00B03BF8, 60.0, read in `LodManager::PutInBand` 0x006184E0 at 0x0061862D).
 const FIGHT_SHOW_DISTANCE: f32 = 60.0;
 
-/// Whether `LodManager::PutInBand` (0x006184E0) has a creature shown at this distance, the band's own (the size factor and
-/// a dead creature's 1.2 in it, 0x006170F0; the entry's +4): shown nearer than the show distance of the graphics detail;
-/// else shown, if still under 60 m, while its attack target (the combat data's +4, `GetAttackTarget`) is in the active
-/// party (`CCParty::IsInParty` 0x00631830), so a fight with the party is kept animated.
+/// How far from the camera any object but a creature is shown: `g_objectShowDistance` (0x00BFD444), 60 m, read by
+/// `LodManager::PutInBand` (0x006184E0, at 0x00618697) and by nothing else; nothing writes it. The band's distance is a
+/// door's halved (`LodManager::BandDistance` 0x006170F0, at 0x00617240: the placeable's BaseType +0x638 is 1), so a door is
+/// shown to 120 m.
+const OBJECT_SHOW_DISTANCE: f32 = 60.0;
+
+/// Whether `LodManager::PutInBand` (0x006184E0) has an object shown at this distance, the band's own (a creature's size
+/// factor and a dead creature's 1.2 in it, a door's 0.5, 0x006170F0; the entry's +4). A creature: shown nearer than the
+/// show distance of the graphics detail; else shown, if still under 60 m, while its attack target (the combat data's +4,
+/// `GetAttackTarget`) is in the active party (`CCParty::IsInParty` 0x00631830), so a fight with the party is kept
+/// animated. Any other object (the branch where object slot 0x10, the creature cast, is null): shown nearer than
+/// [`OBJECT_SHOW_DISTANCE`] and no exception, a used, animated or scripted placeable no more than another.
 pub fn shown_at(world: &World, o: u32, distance: f32) -> bool {
+    if world.get(o).is_some_and(|c| c.kind != ObjectType::Creature) {
+        return distance < OBJECT_SHOW_DISTANCE;
+    }
     if distance < creature_show_distance(world.interface.graphics_detail_level) {
         return true;
     }
@@ -542,73 +564,114 @@ pub fn shown_at(world: &World, o: u32, distance: f32) -> bool {
             .is_some_and(|target| members(world).contains(&target))
 }
 
-/// What the pass does with its answer: `CCCreature::SetVisible` (object slot 79, 0x006AA890 -> `CCObject::SetVisible`
-/// 0x0069A950). Nothing is done for a creature already as asked, nor, in a dialogue or a cutscene, for one bound to it
-/// (`IsObjectInDialogOrCutscene` 0x005D5600: `GameModeDialog::IsParticipant` or `GameModeCutscene::HasActor`, the host's
-/// `World::scene_bound`). In explore and combat a change fades over half a second ([`tick_scene`]); in any other mode it
-/// is at once.
-pub fn set_shown(world: &mut World, o: u32, shown: bool) {
+/// `SetVisible` (object slot 79, 0x0069A950's `CCObject::SetVisible`, or `CCCreature::SetVisible` 0x006AA890 over it; the
+/// slot `LodManager::PutInBand` 0x006184E0 and `CCObject::SetActive` 0x00698CD0 both call, 0x13C). Nothing is done for an
+/// object already as asked. In explore and combat a change fades over half a second (`UpdateFade` runs once at the call,
+/// 0x0069AA5C, with the frame's `dt`, then each frame: [`tick_scene`]); in any other mode it is at once. `dt` is the
+/// frame's real seconds, `game_dt` its game seconds (a caller outside the frame's systems, a script's `SetActive`, has none
+/// to give: the frame's own tick makes the step).
+///
+/// The test of a dialogue's or a cutscene's objects is not here: it is the pass's own, before it calls
+/// (`World::object_in_dialog_or_cutscene`).
+pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32) {
     use crate::interface::GameMode;
-    let mode = world.interface.game_mode;
-    let bound = matches!(mode, GameMode::Dialog | GameMode::Cutscene) && world.scene_bound.contains(&o);
-    if !is_creature(world, o) || bound {
+    if world.object(o).is_none() {
         return;
     }
-    let fades = matches!(mode, GameMode::Explore | GameMode::Combat);
+    let fades = matches!(world.interface.game_mode, GameMode::Explore | GameMode::Combat);
     let Some(c) = world.get_mut(o) else { return };
-    let scene = &mut c.creature.scene;
+    let scene = &mut c.scene;
     if scene.shown == shown {
         return;
     }
     scene.shown = shown;
-    if !fades {
+    if fades {
+        step_fade(scene, dt, game_dt);
+    } else {
         scene.alpha = if shown { 1.0 } else { 0.0 };
     }
+}
+
+/// What `CCObject::SetActive` (0x00698CD0) does with the scene, after the flag and the journal's rebuilds: a deactivation is
+/// `SetVisible(0)`, so the object fades out as the pass's hides do; an activation is `SetVisible(1)` only for an object
+/// that is not scene-controlled, or is bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): any other
+/// scene-controlled object is left to the band pass, which the activation asks for at once (the timer
+/// `_g_lodManager_bandPassTimer`, 0x00C33B44, set to -1: [`World::band_pass_due`]) and which also puts the object back on
+/// its list (a deactivation takes it off). A creature or a placeable is scene-controlled (as its model loads,
+/// `SetSceneControlled` 0x00698E50).
+pub fn active_changed(world: &mut World, o: u32, active: bool) {
+    let controlled = world
+        .get(o)
+        .is_some_and(|c| matches!(c.kind, ObjectType::Creature | ObjectType::Placeable));
+    if !active {
+        set_visible(world, o, false, 0.0, 0.0);
+    } else {
+        if !controlled || world.object_in_dialog_or_cutscene(o) {
+            set_visible(world, o, true, 0.0, 0.0);
+        }
+        if controlled {
+            world.band_pass_due = true;
+        }
+    }
+}
+
+/// Whether an object's model is drawn: active (or hidden by a deactivation and still fading out) and in the scene.
+pub fn drawn(world: &World, o: u32) -> bool {
+    world
+        .get(o)
+        .is_some_and(|c| (c.active || !c.scene.shown) && (c.scene.shown || c.scene.alpha > 0.0))
 }
 
 /// The half-second of a fade (`CCObject::UpdateFade` 0x00695A90: the frame's milliseconds over 500 each update).
 const FADE_SECONDS: f32 = 0.5;
 
-/// A frame of the fades, `dt` seconds: a creature hidden fades out and, at nothing, its model leaves the scene (the
-/// object's slot 67, 0x006958D0's neighbour 0x00696F50, after unregistering it from the client AI master); one shown
-/// again is in the scene at once and fades in. The seconds out of the scene are counted for [`Scene::away`].
-pub fn tick_scene(world: &mut World, dt: f32) {
-    if world.paused() {
+/// One `UpdateFade` (0x00695A90) of a scene: the alpha moves by the frame's whole milliseconds over 500 (the render timer's
+/// `GetDeltaMilliseconds` 0x004CB240: `EclipseGame` +0xB8, a plain `ITimer` on the wall clock, updated once a frame by
+/// `UpdateRenderTimer` 0x00402690), toward 1 shown and toward 0 hidden. The part of the frame past the fade's end is
+/// spent out of the scene, and `game_dt` of it is counted for [`Scene::away`].
+fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32) {
+    let dt = (dt * 1000.0).trunc() / 1000.0;
+    if dt <= 0.0 {
         return;
     }
+    if scene.shown {
+        scene.alpha = (scene.alpha + dt / FADE_SECONDS).min(1.0);
+    } else {
+        let fading = scene.alpha * FADE_SECONDS;
+        scene.alpha = (scene.alpha - dt / FADE_SECONDS).max(0.0);
+        scene.away += f64::from(game_dt * (dt - fading).max(0.0) / dt);
+    }
+}
+
+/// A frame of the fades: an object hidden fades out and, at nothing, its model leaves the scene (the object's slot 67,
+/// 0x006958D0's neighbour 0x00696F50, after unregistering it from the client AI master); one shown again is in the scene at
+/// once and fades in. The clock is the render timer's, `dt` real seconds: `ClientAIMaster::Update` (0x0064A2D0) runs each
+/// object's `UpdateFade` every frame, and its paused branch (`UpdateObjectsPaused` 0x0064A100, taken when the exo app's
+/// paused byte +0x100 is set) runs it just the same, so neither a pause nor the game's speed holds or hastens a fade.
+/// `game_dt` is the frame's game seconds, which the time away is counted in (a pause spends none out of the scene).
+pub fn tick_scene(world: &mut World, dt: f32, game_dt: f32) {
     for id in world.ids() {
-        let Some(c) = world.get_mut(id).filter(|o| o.kind == ObjectType::Creature) else {
-            continue;
-        };
-        let scene = &mut c.creature.scene;
-        if scene.shown {
-            scene.alpha = (scene.alpha + dt / FADE_SECONDS).min(1.0);
-        } else {
-            // The part of the frame past the fade's end is spent out of the scene.
-            let fading = scene.alpha * FADE_SECONDS;
-            scene.alpha = (scene.alpha - dt / FADE_SECONDS).max(0.0);
-            scene.away += f64::from((dt - fading).max(0.0));
+        if let Some(c) = world.object_mut(id) {
+            step_fade(&mut c.scene, dt, game_dt);
         }
     }
 }
 
-/// Whether a creature's model is in the scene, so animated: shown, or hidden and not yet faded out. An object out of it
+/// Whether an object's model is in the scene, so animated: shown, or hidden and not yet faded out. An object out of it
 /// raises no animation event.
 pub fn in_scene(world: &World, o: u32) -> bool {
-    world
-        .get(o)
-        .is_none_or(|c| c.creature.scene.shown || c.creature.scene.alpha > 0.0)
+    world.get(o).is_none_or(|c| c.scene.shown || c.scene.alpha > 0.0)
 }
 
-/// A creature's fade alpha, what its model is drawn at (`CCObject::UpdateFade` 0x00695A90): 1 in the scene and shown, 0
-/// out of it.
+/// An object's fade alpha, what its model is drawn at (`CCObject::UpdateFade` 0x00695A90): 1 in the scene and shown, 0 out
+/// of it.
 pub fn scene_alpha(world: &World, o: u32) -> f32 {
-    world.get(o).map_or(1.0, |c| c.creature.scene.alpha)
+    world.get(o).map_or(1.0, |c| c.scene.alpha)
 }
 
-/// The seconds a creature has spent out of the scene (see [`Scene::away`]); 0 for none.
+/// The seconds an object has spent out of the scene (see [`Scene::away`]); 0 for none.
 pub fn away(world: &World, o: u32) -> f64 {
-    world.get(o).map_or(0.0, |c| c.creature.scene.away())
+    world.get(o).map_or(0.0, |c| c.scene.away())
 }
 
 /// The selection made one creature (CCParty::SetSelection 0x006368F0): false where it already is
@@ -978,9 +1041,7 @@ impl Functions<'_> {
                 renew_follower_entry(self.world, o);
             }
             if matches!(state, ACTIVE | LOCKED_ACTIVE) {
-                if let Some(c) = self.world.get_mut(o) {
-                    c.active = true;
-                }
+                self.world.set_active(o, true);
                 if !was_member {
                     self.join_party_group(o);
                 }
@@ -1005,6 +1066,10 @@ impl Functions<'_> {
         note_pooled(self.world, o);
         if was_member != in_party(self.world, o) {
             note_joined(self.world, o);
+            // `CCParty::Add` (0x00637560) asks the band pass at once (0x00637786).
+            if !was_member {
+                self.world.band_pass_due = true;
+            }
         }
         // The party's tracking is worked out again by the add to the active party (0x006377AD, in 0x00637560) and by
         // the removal (0x00637990, in 0x006377E0): the two of 0x00631F30's six callers that are here (perception.rs).
@@ -1272,9 +1337,9 @@ impl Functions<'_> {
                 let added = creature && !in_pool && !list.contains(&o);
                 if added {
                     list.push(o);
-                    if let Some(c) = self.world.get_mut(o) {
-                        c.active = true;
-                    }
+                    self.world.set_active(o, true);
+                    // `ScriptBackend::ForScript_AddNonPartyFollower` (0x006342E0) asks the band pass at once (0x00634378).
+                    self.world.band_pass_due = true;
                 }
                 m.push(Value::Int(added.into()));
             }
@@ -1585,27 +1650,97 @@ mod tests {
         w.interface.graphics_detail_level = 0;
         assert!(!shown_at(&w, c, 40.0));
         // Hidden, it is still in the scene while it fades, and out after the half second; the time out is counted.
-        set_shown(&mut w, c, false);
-        tick_scene(&mut w, 0.3);
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        tick_scene(&mut w, 0.3, 0.3);
         assert!(in_scene(&w, c));
-        tick_scene(&mut w, 0.3);
+        tick_scene(&mut w, 0.3, 0.3);
         assert!(!in_scene(&w, c));
-        tick_scene(&mut w, 1.0);
+        tick_scene(&mut w, 1.0, 1.0);
         assert!((away(&w, c) - 1.1).abs() < 1e-4, "{}", away(&w, c));
         // Shown again it is back in the scene at once.
-        set_shown(&mut w, c, true);
+        set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(in_scene(&w, c));
         // Under 60 m and fighting a party member, it is shown at any detail; with no target, not.
         w.get_mut(c).unwrap().creature.attack_target = Some(hero);
         assert!(shown_at(&w, c, 59.0) && !shown_at(&w, c, 61.0));
         w.get_mut(c).unwrap().creature.attack_target = None;
         assert!(!shown_at(&w, c, 59.0));
-        // One bound to the conversation running is left as it was.
+        // One bound to the conversation running is the pass's to leave as it was; not while its conversation is being
+        // deleted (`Conversation::HasParticipant` answers false then).
         w.scene_bound.insert(c);
         w.interface.game_mode = crate::interface::GameMode::Dialog;
-        set_shown(&mut w, c, false);
-        tick_scene(&mut w, 1.0);
-        assert!(in_scene(&w, c));
+        assert!(w.object_in_dialog_or_cutscene(c));
+        w.conversation_ending = true;
+        assert!(!w.object_in_dialog_or_cutscene(c));
+    }
+
+    /// A deactivated object leaves the scene through the same fade as the pass's hides, and is drawn until it has; one
+    /// loaded inactive was never drawn; an activation hands the object back to the band pass, which it asks for at once
+    /// (`CCObject::SetActive` 0x00698CD0: `SetVisible(0)`, and for a scene-controlled object not bound to a conversation no
+    /// `SetVisible(1)` but the pass's timer set to -1).
+    #[test]
+    fn a_deactivated_object_fades_out_and_an_activation_asks_the_band_pass() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        assert!(drawn(&w, p));
+        w.set_active(p, false);
+        tick_scene(&mut w, 0.3, 0.3);
+        assert!(drawn(&w, p), "still fading out");
+        tick_scene(&mut w, 0.3, 0.3);
+        assert!(!drawn(&w, p));
+        assert!(!w.band_pass_due);
+        w.set_active(p, true);
+        assert!(w.band_pass_due, "the pass is asked for");
+        assert!(!drawn(&w, p), "an activation does not show it: the pass does");
+        // Loaded inactive, it is never drawn, and activated it waits for the pass the same way.
+        let q = w.add(ObjectType::Placeable, "q", "", here, [0.0; 3]);
+        w.get_mut(q).unwrap().set_loaded_active(false);
+        assert!(!drawn(&w, q));
+    }
+
+    /// A placeable is shown by one distance whatever the graphics detail, 60 m, with no exception for what the party is
+    /// fighting, and one beyond it fades out of the scene as a creature does (`LodManager::PutInBand` 0x006184E0 with
+    /// `g_objectShowDistance` 0x00BFD444, then the same `CCObject::SetVisible` 0x0069A950).
+    #[test]
+    fn a_placeable_beyond_sixty_metres_fades_out_of_the_scene() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        assert!(in_scene(&w, p));
+        for detail in 0..=3 {
+            w.interface.graphics_detail_level = detail;
+            assert!(shown_at(&w, p, 59.0) && !shown_at(&w, p, 61.0), "detail {detail}");
+        }
+        let shown = shown_at(&w, p, 61.0);
+        set_visible(&mut w, p, shown, 0.016, 0.016);
+        assert!(in_scene(&w, p) && scene_alpha(&w, p) < 1.0, "it fades, not vanishes");
+        tick_scene(&mut w, 0.6, 0.6);
+        assert!(!in_scene(&w, p));
+        // Back inside 60 m it is in the scene again at once.
+        let shown = shown_at(&w, p, 10.0);
+        set_visible(&mut w, p, shown, 0.016, 0.016);
+        assert!(in_scene(&w, p));
+    }
+
+    /// A fade runs on the render clock and is not held by a pause (`ClientAIMaster::Update` 0x0064A2D0 and its paused branch
+    /// 0x0064A100 both run `UpdateFade`, whose dt is the wall-clock timer's), while the time spent out of the scene, which the
+    /// events' postponement is counted in, is game time and a pause spends none.
+    #[test]
+    fn a_fade_goes_on_in_a_pause_and_a_pause_spends_no_game_time_away() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
+        w.set_paused(true);
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        tick_scene(&mut w, 0.3, 0.0);
+        tick_scene(&mut w, 0.3, 0.0);
+        assert!(!in_scene(&w, c), "the fade ended in a pause");
+        tick_scene(&mut w, 1.0, 0.0);
+        assert_eq!(away(&w, c), 0.0);
     }
 
     /// A save's approval records are the creatures with approval enabled and their approval, and a load makes them again.

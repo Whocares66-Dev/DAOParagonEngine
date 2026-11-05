@@ -226,6 +226,9 @@ pub struct Object {
     pub command_result: i32,
     /// Its row of apr_base (a creature's appearance), 0 for none.
     pub appearance: i32,
+    /// Whether its model is in the scene, and the fade between (the band pass's show and hide, `party::set_shown`): a
+    /// creature's and a placeable's alike (`CCObject::SetVisible` 0x0069A950 is the one body, 0x00695A90 the fade).
+    pub scene: crate::party::Scene,
     /// Its state by name (group, team, combat state, rank, ...: creature.rs), the template's
     /// where the host gives it.
     pub state: HashMap<&'static str, i32>,
@@ -277,6 +280,15 @@ pub struct Object {
 }
 
 impl Object {
+    /// Its activity as a load gives it: one loaded inactive is out of the scene at once (`SetActive(0)` at load is
+    /// `SetVisible(0)` in the loading mode, which does not fade).
+    pub fn set_loaded_active(&mut self, active: bool) {
+        self.active = active;
+        if !active {
+            self.scene = crate::party::Scene::gone();
+        }
+    }
+
     /// Whether a destroy event destroys it (+0x2BC): as `SetDestroyable` or the host (the
     /// template's IsDestroyable) set it, else TRUE, `CCObject`'s constructor's (0x00699AFD); never
     /// the module, an area or the party, which are not `CCObject`s.
@@ -474,9 +486,19 @@ pub struct World {
     /// regeneration. The host fills it as a conversation starts and empties it as it ends.
     pub frozen: std::collections::HashSet<u32>,
     /// The objects bound to the dialogue or cutscene running: what `CClientExoApp::IsObjectInDialogOrCutscene` (0x005D5600)
-    /// answers true for, a conversation's participants in a dialogue (`GameModeDialog::IsParticipant`) and a cutscene's
-    /// bound objects in a cutscene (`GameModeCutscene::HasActor`, `CutscenePlayer::IsObjectBound`). The host fills it.
+    /// answers true for: a conversation's participants in a dialogue while one is open (`GameModeDialog::IsParticipant`),
+    /// the dialogue's own cutscene player's bound objects when none is, and a cutscene's bound objects in a cutscene
+    /// (`GameModeCutscene::HasActor`, `CutscenePlayer::IsObjectBound`). The host fills it; read through
+    /// [`World::object_in_dialog_or_cutscene`].
     pub scene_bound: std::collections::HashSet<u32>,
+    /// The conversation being deleted (`Conversation` +0x94, set by `~Conversation` 0x007F0F50 as it begins, so while its end
+    /// action runs and the participants are released; `HasParticipant` 0x007F0930 answers false then). The host sets it
+    /// around the end.
+    pub conversation_ending: bool,
+    /// The LodManager's pass runs at the next update, not at the end of its third of a second: the exe sets its timer
+    /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
+    /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
+    pub band_pass_due: bool,
     /// Creatures whose movement controller has a state (walking, running, stopping or turning in place: +0xF0 not 0, the
     /// test 0x00A630E0 reads); the host keeps it as its walkers move (walk.rs). The snap's search is NearestFree for them.
     /// Kept here because the walker is a Bevy component that `Functions` cannot reach, and the creature's current command
@@ -600,6 +622,8 @@ impl Default for World {
             decay: crate::combat::decay::Decays::default(),
             frozen: Default::default(),
             scene_bound: Default::default(),
+            conversation_ending: false,
+            band_pass_due: false,
             moving: Default::default(),
             spawn_dead_pending: Vec::new(),
             registrations: 0,
@@ -709,6 +733,7 @@ impl World {
                 previous: None,
                 command_result: 0,
                 appearance: 0,
+                scene: Default::default(),
                 state: HashMap::new(),
                 roam: None,
                 roam_radius: 0.0,
@@ -1324,6 +1349,8 @@ impl World {
         if old == mode && !force {
             return;
         }
+        // `GameMode::Enter` (0x00694AE0) asks the band pass at once (0x00694B99).
+        self.band_pass_due = true;
         // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
         // place (DAOLib dev/script_commands/game_modes.md).
         self.interface.previous_game_mode = old;
@@ -1424,6 +1451,22 @@ impl World {
     /// threat and decay all stand. A paused game updates none either.
     pub fn update_held(&self, id: u32) -> bool {
         self.held || self.paused || self.frozen.contains(&id)
+    }
+
+    /// `CClientExoApp::IsObjectInDialogOrCutscene` (0x005D5600), which the band pass and `SetVisible` ask before they show or
+    /// hide an object: in dialogue mode `GameModeDialog::IsParticipant` (0x0068CC30), in a cutscene
+    /// `GameModeCutscene::HasActor` (`CutscenePlayer::IsObjectBound`), in any other mode false. `scene_bound` holds the
+    /// objects the mode answers for. `IsParticipant` answers false while the mode is being left (the mode's byte +0x308, set
+    /// as `Leave` 0x006910D0 begins and cleared as it ends: here the switch replaces the mode first, so the window is
+    /// closed by the mode itself); while a conversation is open its answer is the conversation's
+    /// (`Conversation::HasParticipant` 0x007F0930: false while the conversation is being deleted, +0x94,
+    /// `conversation_ending`), and only with none open the dialogue's own cutscene player's.
+    pub fn object_in_dialog_or_cutscene(&self, o: u32) -> bool {
+        match self.interface.game_mode {
+            GameMode::Dialog if self.conversation_ending => false,
+            GameMode::Dialog | GameMode::Cutscene => self.scene_bound.contains(&o),
+            _ => false,
+        }
     }
 
     /// Whether the game is paused.

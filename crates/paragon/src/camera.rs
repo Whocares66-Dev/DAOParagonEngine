@@ -302,7 +302,7 @@ impl Plugin for CameraFadePlugin {
                 (
                     near_fade::fade_near,
                     cutoff::fade_roofs,
-                    crate::world::doors::fade_doors,
+                    crate::world::doors::fade_placeables,
                 )
                     .in_set(CameraFadeSystems)
                     .after(TransformSystems::Propagate),
