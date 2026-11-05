@@ -440,24 +440,22 @@ pub fn map_view(
     let mut minimap_flags = flags.clone();
     let members = paragon_script::party_members(w);
     let controlled = paragon_script::controlled(w);
-    for id in w.ids() {
+    for id in map_creatures(w, &members, controlled) {
         let Some(o) = w.get(id) else { continue };
-        if o.kind != paragon_script::ObjectType::Creature || Some(o.area) != area || !o.is_active() {
+        if o.kind != paragon_script::ObjectType::Creature || Some(o.area) != area {
             continue;
         }
         let in_party = members.contains(&id);
-        let hostile = !in_party && paragon_script::hostile_to(w, id, w.hero());
-        // The ones the map shows: the party, and what is hostile and near (the minimap's radius, 36 m by default).
+        // +0x4E8 of the creature, its hostility to the controlled creature (as glow.rs and the cursor take it).
+        let hostile = !in_party && paragon_script::hostile_to(w, id, controlled);
         let near = (o.position[0] - hx).hypot(o.position[1] - hy) < 36.0;
-        if !in_party && !(hostile && near) {
-            continue;
-        }
         let (x, y) = to_pixels(o.position[0], o.position[1]);
         ids.push(id as i32);
         positions.extend([x, y, turn(o.facing)]);
         let base = i32::from(hostile) | (i32::from(in_party) << 1) | (i32::from(id == controlled) << 3);
         // Within the map's radius: the others are drawn as the rim's arrows.
-        flags.push(base | (i32::from(near) << 4));
+        // The full map has no rim (radius 0): everything is inside (`ClampToMapRadius` 0x0060BDE0).
+        flags.push(base | (1 << 4));
         // The minimap's own: the rim's rule once it has been told its scale, else the same.
         if scale > 0.0 {
             let ((rx, ry, heading), inside) = rim((o.position[0], o.position[1]), (hx, hy), scale, MINIMAP_RADIUS);
@@ -861,6 +859,25 @@ pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Loc
     }
 }
 
+/// The creatures the maps list, as `CCParty::UpdateHostileIndicators` (0x00633E10) builds them: the active party but
+/// the controlled creature, then each member's perceived creatures that are hostile to that member, once each, then the
+/// controlled creature last (`GUIMap::OnShow` 0x0072F410 appends it as that function does). A creature no member
+/// perceives is not listed, hostile or not: a sleeper out of sight shows no dot. The `+0xCB4` byte that also lists a
+/// perceived creature (`GetMinimapFlags` 0x006A4270 reads it as flag 4) is INFERRED unset: nothing here sets it.
+fn map_creatures(w: &paragon_script::World, members: &[u32], controlled: u32) -> Vec<u32> {
+    let mut list: Vec<u32> = members.iter().copied().filter(|&m| m != controlled).collect();
+    for &m in members {
+        let Some(p) = w.get(m) else { continue };
+        for &c in &p.creature.perceived {
+            if paragon_script::hostile_to(w, m, c) && !list.contains(&c) {
+                list.push(c);
+            }
+        }
+    }
+    list.push(controlled);
+    list
+}
+
 #[cfg(test)]
 mod rim_tests {
     use super::*;
@@ -889,5 +906,26 @@ mod rim_tests {
     fn no_radius_keeps_everything_inside() {
         assert!(rim((900.0, 0.0), (0.0, 0.0), 7.0, 0.0).1);
         assert!(rim((900.0, 0.0), (0.0, 0.0), 7.0, f32::NAN).1);
+    }
+}
+
+#[cfg(test)]
+mod creature_list_tests {
+    use super::*;
+    use paragon_script::{ObjectType, World};
+
+    /// The maps list what the party perceives, not what is merely hostile and near: a hostile no member has perceived
+    /// (asleep out of sight) shows no dot, the same one once perceived does, and the controlled creature is last
+    /// (`CCParty::UpdateHostileIndicators` 0x00633E10).
+    #[test]
+    fn a_hostile_is_listed_only_once_a_member_perceives_it() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let hero = w.hero();
+        let foe = w.add(ObjectType::Creature, "f", "f", area, [10.0, 0.0, 0.0]);
+        w.get_mut(foe).unwrap().state.insert("group", 1);
+        assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
+        w.get_mut(hero).unwrap().creature.perceived.push(foe);
+        assert_eq!(map_creatures(&w, &[hero], hero), [foe, hero]);
     }
 }
