@@ -6,9 +6,11 @@
 //! the fixed close-up of its speaker for a line with no cut ([`dialogue_shot`], recomputed every frame) and the line's cut's
 //! own camera; and the only body turn of a conversation is the owner's, at its start ([`entry_steps`]).
 //!
-//! INFERRED (#169), not confirmed by the second reader: the close-up's figures, 15 degrees, a field of view of 40 degrees
-//! over the aspect, 0.06 m and 2 degrees ([`SHOT_SWING`], [`SHOT_FOV`], [`SHOT_DROP`], [`SHOT_AIM`]); and the pause row played at
-//! the start. To be measured against the running game.
+//! Measured against the running game (2026-11-05, Redcliffe, Ladder/Slot_11, a no-cut line of Murdock's through
+//! `BeginConversation`, 1280x720): the close-up's figures, 15 degrees, a field of view of 40 degrees over the aspect, 0.06 m,
+//! 2 degrees and the 0.9 m ([`SHOT_SWING`], [`SHOT_FOV`], [`SHOT_DROP`], [`SHOT_AIM`], [`SHOT_DISTANCE`]) put the camera within
+//! 0.4 mm of the rig's pose, its direction to four places, its field of view 22.5 exactly (the test
+//! `a_line_is_shot_as_the_running_game_shot_it`). Still INFERRED (#169): the pause row played at the start.
 
 /// A line's timer is its voice's (or cut's) length less this (`s_replyLeadSeconds`, 0x00C01810), none below 0
 /// (`ShowLine` 0x0068E250's common tail).
@@ -21,13 +23,13 @@ pub const SKIP_LOCKOUT: f32 = 1.0;
 
 /// The close-up's distance from the speaker's eyes, metres (`PlaceDialogueCamera` 0x0068D4B0; the factor 0.9).
 pub const SHOT_DISTANCE: f32 = 0.9;
-/// The close-up is swung this far about z from the line to the partner, degrees (INFERRED).
+/// The close-up is swung this far about z from the line to the partner, degrees (measured).
 pub const SHOT_SWING: f32 = 15.0;
-/// The camera looks back at the eyes turned this much, degrees (INFERRED).
+/// The camera looks back at the eyes turned this much, degrees (measured).
 pub const SHOT_AIM: f32 = 2.0;
-/// The camera looks this far below the eyes, metres (INFERRED).
+/// The camera looks this far below the eyes, metres (measured).
 pub const SHOT_DROP: f32 = 0.06;
-/// The close-up's vertical field of view over the aspect, degrees (INFERRED).
+/// The close-up's vertical field of view over the aspect, degrees (measured: 22.5 at 16:9).
 pub const SHOT_FOV: f32 = 40.0;
 
 /// A line with no cut: its voice's length (`None` for no voice file: 0, INFERRED), or 1.0 for a NoVOIngame line, less
@@ -201,6 +203,24 @@ pub fn entry_steps(controlled: bool, owner: Option<[f32; 3]>, partner: Option<[f
     steps
 }
 
+/// How far one creature update turns a creature that has `angle` degrees to go (`MovementController::TurnTowardMovement`
+/// 0x00A63B20, every update of a standing turn, state 4): at most `dt` seconds' worth of 180 degrees per (0.4 - 0.28 |angle| / 180)
+/// seconds (doubles 0x00AE7128, 0x00B596E8), never past the angle; the sign of `angle` is kept.
+pub fn turn_step(angle: f32, dt: f32) -> f32 {
+    let most = dt * 180.0 / (0.4 - 0.28 * angle.abs() / 180.0);
+    angle.clamp(-most, most)
+}
+
+/// The degrees the owner of a conversation still has to turn when its line's cut binds it, after the creature updates (`dt`
+/// seconds each) that ran between `BeginConversation` (0x006913E0: `SetDesiredFacing` 0x00A638B0, state 4) and the bind, which
+/// `HardStop`s its controller (`BindLookAt` 0x007F2460 -> `MovementController::HardStop` 0x00A63AF0 -> `SetState(0)`) and
+/// so ends the turn where it stands. `GameModeController::Update` (0x00641F90) switches the mode, updates the world's creatures
+/// and only then the mode, whose update binds the cut's actors (`CutscenePlayer::Update` 0x007E3D30, state 1), so at least
+/// one creature update comes first. A line with no cut binds no one: the turn goes on to its end.
+pub fn turn_left_at_bind(angle: f32, updates: &[f32]) -> f32 {
+    updates.iter().fold(angle, |left, &dt| left - turn_step(left, dt))
+}
+
 /// The area's stage entry a line's cut stands on: of those with the line's name, the nearest to the party leader in xy, the z
 /// term zeroed (`CCArea::FindNearestNamedEntry` 0x0067CDD0, `fldz; fmul` at 0x0067CEB6). The leader is the party's +0x1E8
 /// (`SetStageByTag` 0x007D2AA0), not the hero. The first of equals.
@@ -353,5 +373,43 @@ mod tests {
         // Entry 1 is 5 m away on the flat (50 m up, which does not count); entry 2 is 6.
         assert_eq!(nearest_entry_xy(&entries, [0.0; 3]), Some(1));
         assert_eq!(nearest_entry_xy(&[], [0.0; 3]), None);
+    }
+
+    /// 0x00A63B20 and 0x007F2460: in the running game (Redcliffe, Ladder/Slot_11) Alistair's 43 degree turn was left at 3.4 degrees
+    /// done when his line's cut bound him (one creature update of 6.3 ms: 3.40), and Murdock's 19.7 degrees was done (an update
+    /// of 41 ms or more); a bind ends the turn, a line with no cut lets it finish.
+    #[test]
+    fn the_owners_turn_is_cut_short_by_a_binding_cut() {
+        let done = |angle: f32, updates: &[f32]| angle - turn_left_at_bind(angle, updates);
+        assert!((done(43.0, &[0.0063]) - 3.4).abs() < 0.05);
+        assert!(turn_left_at_bind(19.66, &[0.045]).abs() < 1e-4);
+        // Sign kept, never past the angle.
+        assert!((turn_step(-43.0, 0.0063) + 3.4).abs() < 0.05);
+        assert_eq!(turn_step(-1.0, 1.0), -1.0);
+        // No update between the entry and the bind, no turn.
+        assert_eq!(turn_left_at_bind(43.0, &[]), 43.0);
+        // Many short updates finish it (a line with no cut binds no one).
+        assert!(turn_left_at_bind(43.0, &[0.016; 20]).abs() < 1e-4);
+    }
+
+    /// The rig's pose in the running game for a no-cut line (Murdock speaking, the hero 1.45 m off, Redcliffe, 16:9): Murdock's
+    /// feet (271.3933, 300.8003, 1.1725) facing 67.158 degrees, his eyes 0.091 m forward and 1.7381 m up, the hero at
+    /// (270.0582, 300.2379); the rig at (270.5984, 300.2127, 2.9106) looking along (0.7661, 0.6393, -0.0665), a field of view
+    /// of 22.5. Read from the rig (`CClientExoApp::GetCamera` 0x005D5000, +0x70, +0x90, +0xA0) through Eluvian.
+    #[test]
+    fn a_line_is_shot_as_the_running_game_shot_it() {
+        let facing = [-(67.158_f32.to_radians().sin()), -(67.158_f32.to_radians().cos()), 0.0];
+        let eyes = [facing[0] * 0.091, facing[1] * 0.091, 1.7381];
+        let (from, look) = dialogue_shot(
+            [271.3933, 300.8003, 1.1725],
+            facing,
+            Some(eyes),
+            Some([270.0582, 300.2379, 1.2033]),
+        );
+        assert!((0..3).all(|i| (from[i] - [270.5984, 300.2127, 2.9106][i]).abs() < 2e-3), "{from:?}");
+        let length = (look[0] * look[0] + look[1] * look[1] + look[2] * look[2]).sqrt();
+        let aim = [look[0] / length, look[1] / length, look[2] / length];
+        assert!((0..3).all(|i| (aim[i] - [0.7661, 0.6393, -0.0665][i]).abs() < 1e-3), "{aim:?}");
+        assert!((SHOT_FOV / (16.0 / 9.0) - 22.5).abs() < 1e-4);
     }
 }

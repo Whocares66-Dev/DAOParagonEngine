@@ -153,9 +153,7 @@ pub fn fast_turn(facing: f32, target: f32, dt: f32) -> f32 {
     if angle.abs() <= EPSILON {
         return facing;
     }
-    let degrees = angle.abs().to_degrees();
-    let most = (dt * 180.0 / (0.4 - 0.28 * degrees / 180.0)).to_radians();
-    facing + angle.clamp(-most, most)
+    facing + paragon_core::staging::turn_step(angle.to_degrees(), dt).to_radians()
 }
 
 /// The angle from one facing to another, radians, -pi to pi (positive to the left).
