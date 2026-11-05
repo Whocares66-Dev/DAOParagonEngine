@@ -109,7 +109,7 @@ fn unix_of(time: std::time::SystemTime) -> u64 {
 
 /// The own saves, newest first.
 pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
-    let dates = crate::ui::datetime::Dates::of(install, talks);
+    let dates = crate::ui::datetime::dates(install, talks);
     let Ok(dir) = std::fs::read_dir(crate::save::capture::saves_dir()) else {
         return Vec::new();
     };
@@ -138,7 +138,7 @@ pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
             kind,
             area: meta.area,
             time_played: dates.elapsed(i64::from(meta.seconds)),
-            last_played: dates.date_and_time(meta.saved_at),
+            last_played: crate::ui::datetime::date_and_time(&dates, meta.saved_at),
             story: String::new(),
             class_id: meta.class_id,
             level: meta.level,
@@ -162,7 +162,7 @@ pub fn own_saves(install: &daolib_sys::Index, talks: &Talks) -> Vec<SaveEntry> {
 /// folders the proxy lists (0x006D1160 → 0x006D0A50 for kinds 0 to 3); a profile's have a kind of 10 more than the engine's,
 /// an own save the engine's, and a load name with `own:` before it.
 fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec<SaveEntry> {
-    let dates = crate::ui::datetime::Dates::of(install, talks);
+    let dates = crate::ui::datetime::dates(install, talks);
     let mut out = Vec::new();
     let own_root = daolib_sys::save::own_characters_dir();
     let roots = daolib_sys::save::characters_dirs()
@@ -212,7 +212,7 @@ fn original_saves(install: &daolib_sys::Index, hero: &str, talks: &Talks) -> Vec
                 kind,
                 area: meta.area,
                 time_played: dates.elapsed(i64::from(meta.seconds_played)),
-                last_played: dates.date_and_time(modified),
+                last_played: crate::ui::datetime::date_and_time(&dates, modified),
                 story: String::new(),
                 class_id: meta.class,
                 level: meta.level,
@@ -388,7 +388,7 @@ pub fn refresh(
                 name: "New Save".into(),
                 slot: -1,
                 class_id,
-                time_played: crate::ui::datetime::Dates::of(install, talks).elapsed(world.0.play_time() as i64),
+                time_played: crate::ui::datetime::dates(install, talks).elapsed(world.0.play_time() as i64),
                 hero: hero.clone(),
                 own: true,
                 ..Default::default()
