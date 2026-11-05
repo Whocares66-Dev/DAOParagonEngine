@@ -200,7 +200,7 @@ impl Tables {
         ] {
             t.items.insert(resref.into(), item(base, material, resref));
         }
-        // A robe with +2 Willpower and a fire brand; a duplicate property and one with no power are dropped.
+        // A robe with +2 Willpower and a fire brand; a duplicate property is dropped and one with power 0 kept (the template load, `CCItem::ReadFields` 0x007572D0, drops only -1s and an id the item has).
         t.items.insert(
             "wise_robe".into(),
             ItemTemplate {
@@ -824,10 +824,11 @@ fn loaded_from_a_template() {
     assert!(held.iter().all(|i| w.get(*i).is_none()));
 }
 
-/// A native's template item it cannot use is not worn but carried (`LoadEquipItemList` 0x006BCC30: `CanEquipItemInSlot`
-/// 0x006AF630 includes `CanUseItem` 0x006AE8B0, a damaged item failing it; a refusal of reason 2 goes to the backpack).
+/// A creature's template item it cannot use is not worn but carried, a pool member's (the hero's, whose stats are set
+/// before its items) as a native's (`LoadEquipItemList` 0x006BCC30: `CanEquipItemInSlot` 0x006AF630 includes
+/// `CanUseItem` 0x006AE8B0, a damaged item failing it; a refusal of reason 2 goes to the backpack).
 #[test]
-fn a_natives_template_item_it_cannot_use_is_not_worn() {
+fn a_template_item_its_creature_cannot_use_is_not_worn() {
     let mut data = Tables::new();
     let cracked = ItemTemplate {
         damaged: true,
@@ -849,18 +850,101 @@ fn a_natives_template_item_it_cannot_use_is_not_worn() {
             backpack: vec![],
         },
     );
+    for pool_member in [false, true] {
+        let mut w = World::default();
+        let c = if pool_member { w.hero() } else { creature(&mut w) };
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        give_template_items(&mut f, c, "brute.utc");
+        let o = w.get(c).unwrap();
+        assert_eq!(
+            o.equipped.keys().copied().collect::<Vec<_>>(),
+            [6],
+            "only the boots are worn (pool member: {pool_member})"
+        );
+        assert!(w.backpack(c).iter().any(|i| w.get(*i).unwrap().resref == "cracked"));
+    }
+}
+
+/// A pool member's template armour that asks more than its stats give is carried, not worn, unless the item carries the
+/// ignore-requirements property, which the template load keeps at power 0 (the origins' armour has it; `CCItem::ReadFields`
+/// 0x007572D0 keeps every entry not -1, the use test 0x006AE8B0 skipping the requirements for it, `IgnoresRequirements`).
+#[test]
+fn a_pool_members_template_armour_asking_too_much_is_worn_only_if_it_ignores_requirements() {
+    let mut data = Tables::new();
+    // Base item 90: chest armour asking 14 of property 1.
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 90), 16);
+    data.ints.insert((BITM_BASE, "type".into(), 90), 4);
+    data.ints.insert((BITM_BASE, "stacksize".into(), 90), 1);
+    data.ints.insert((BITM_BASE, "reqprop1".into(), 90), 1);
+    data.floats.insert((BITM_BASE, "reqprop1val".into(), 90), 14.0);
+    let plate = ItemTemplate {
+        base_item: 90,
+        ..data.items["robe"].clone()
+    };
+    data.items.insert("plate".into(), plate.clone());
+    data.items.insert(
+        "plate_free".into(),
+        ItemTemplate {
+            properties: vec![(crate::items::can_use::IGNORE_REQUIREMENTS, 0)],
+            ..plate
+        },
+    );
+    let entry = |resref: &str| TemplateItem {
+        resref: resref.into(),
+        stack: 1,
+        slot: 4,
+        set: -1,
+        droppable: false,
+        stealable: false,
+    };
+    for (resref, worn) in [("plate", false), ("plate_free", true)] {
+        data.creatures.insert(
+            "knight".into(),
+            TemplateItems {
+                equipped: vec![entry(resref)],
+                backpack: vec![],
+            },
+        );
+        let mut w = World::default();
+        let hero = w.hero();
+        w.get_mut(hero)
+            .unwrap()
+            .properties
+            .insert((1, crate::world::properties::BASE), 11.0);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        give_template_items(&mut f, hero, "knight.utc");
+        assert_eq!(w.get(hero).unwrap().equipped.contains_key(&4), worn, "{resref}");
+        assert_eq!(w.backpack(hero).len(), usize::from(!worn), "{resref}");
+    }
+}
+
+/// A saved game's load puts a member's worn items back as they were, with no use test (the Equipment loader 0x00797F70
+/// adds through the location, not `LoadEquipItemList`'s `CanEquipItemInSlot`) and, `CCCreature::Load` 0x006ABE40 having
+/// +0xC58 set, none of their stats added again over the totals the save holds (`OnItemEquipped` 0x006C16E0).
+#[test]
+fn a_saved_games_worn_item_is_restored_unchecked_and_adds_nothing() {
+    let data = Tables::new();
     let mut w = World::default();
-    let c = creature(&mut w);
+    let hero = w.hero();
+    let before = (0..16)
+        .map(|p| crate::combat::property(w.get(hero).unwrap(), p, crate::world::properties::TOTAL))
+        .collect::<Vec<_>>();
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    give_template_items(&mut f, c, "brute.utc");
-    let o = w.get(c).unwrap();
-    assert_eq!(
-        o.equipped.keys().copied().collect::<Vec<_>>(),
-        [6],
-        "only the boots are worn"
-    );
-    assert!(o.inventory.iter().any(|i| w.get(*i).unwrap().resref == "cracked"));
+    let saved = SavedItem {
+        resref: "boots".into(),
+        stack: 1,
+        damaged: true,
+        ..Default::default()
+    };
+    let id = restore_item(&mut f, hero, &saved, Holding::Slot { slot: 6, set: 0 }).expect("restored");
+    assert_eq!(w.get(hero).unwrap().equipped.get(&6), Some(&id), "worn though unusable");
+    let after = (0..16)
+        .map(|p| crate::combat::property(w.get(hero).unwrap(), p, crate::world::properties::TOTAL))
+        .collect::<Vec<_>>();
+    assert_eq!(before, after);
 }
 
 /// A creature made from its template (CreateObject, the remote's spawn) has its appearance, and the
@@ -1314,13 +1398,12 @@ fn an_items_properties_come_from_its_template_and_are_applied_while_it_is_worn()
         &[s("wise_robe.uti"), O(c), I(1), s(""), I(0), I(1)],
     );
     let [O(robe)] = robe[..] else { panic!("{robe:?}") };
-    // Kept as the template lists them: the second 1002 and the power-less 1003 are dropped.
+    // Kept as the template lists them: only the second 1002 is dropped; the power-0 1003 stays, as the origins' armour's 10000 does.
     assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1002), I(0)]), [I(2)]);
-    assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1003), I(0)]), [I(0)]);
     let Value::Array(_, ids) = call(&mut w, &data, c, 316, &[O(robe), I(0)]).remove(0) else {
         panic!()
     };
-    assert_eq!(ids, [I(1002), I(4001)]);
+    assert_eq!(ids, [I(1002), I(4001), I(1003)]);
     // In the backpack: nothing on the wearer.
     assert!(willpower_effects(&w, c).is_empty());
     // Worn: the passive row's effect (an EQUIPPED modify property: 2 power of 1 per power on property 3), not
@@ -1336,8 +1419,8 @@ fn an_items_properties_come_from_its_template_and_are_applied_while_it_is_worn()
         .props
         .property_effects
         .clone();
-    assert_eq!(kept.len(), 2);
-    assert!(kept[0] > 0 && kept[1] == -1);
+    assert_eq!(kept.len(), 3);
+    assert!(kept[0] > 0 && kept[1] == -1 && kept[2] == -1);
     assert_eq!(w.get(c).unwrap().effects[0].id, kept[0]);
     // Taken off: the effect off, the property still the item's.
     assert_eq!(call(&mut w, &data, c, 393, &[O(c), O(robe)]), [I(1)]);

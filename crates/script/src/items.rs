@@ -243,10 +243,13 @@ pub struct ItemProps {
 
 impl ItemData {
     pub fn of(t: &ItemTemplate) -> Self {
-        // The template's list goes through the same appender as AddItemProperty (0x00756800, called inside the template
-        // load 0x007572D0 at 0x007577A8 and 0x007577D3; ITEMS.md), which refuses an id the item has; ids and powers not above 0 are dropped as that command drops them.
+        // The template's list goes through the same appender as AddItemProperty (`CCItem::AddProperty` 0x00756800, called by
+        // the template load `CCItem::ReadFields` 0x007572D0 at 0x007577A8 and 0x007577D3; ITEMS.md), which refuses an id the
+        // item has. The load adds every entry whose id and power are not -1 (0x007577A0): a power of 0 stays, as the origins'
+        // armour's ignore-requirements property (10000, power 0) has it. The command's own filter (an id and a power above 0)
+        // is not the load's.
         let mut properties: Vec<(i32, i32)> = Vec::new();
-        for p in t.properties.iter().filter(|p| p.0 > 0 && p.1 > 0) {
+        for p in t.properties.iter().filter(|p| p.0 != -1 && p.1 != -1) {
             if !properties.iter().any(|q| q.0 == p.0) {
                 properties.push(*p);
             }
