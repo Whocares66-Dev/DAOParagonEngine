@@ -163,10 +163,10 @@ pub struct Performer {
     pub(super) stance_known: bool,
     /// The combat state as `stance` last saw it, for the engine's enter and leave (0x006ABA40, 0x006ABBF0).
     pub(super) combat_seen: bool,
-    /// Its idle twitch: when the next is due (0 before the first is set), when the one playing
-    /// hands back to the pause, and the generator that picks it (`idle_twitch`).
-    twitch_next: f32,
-    twitching: Option<f32>,
+    /// Its idle twitch: the countdown (`CCCreature` +0x7E0, milliseconds; none before the load's roll) (`idle_twitch`).
+    twitch_ms: Option<i32>,
+    /// The creature clock at the last pass, to take the elapsed time from.
+    twitch_clock: f32,
     /// The pause is the main clip and its random speed has been drawn (`idle_twitch`).
     pause_speed_set: bool,
     rng: u32,
@@ -1060,29 +1060,44 @@ pub(super) fn play_rows(
 /// picks among at random, not the trees.
 pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
 
-/// The engine's idle twitch (lib-agent-2, animidle 1.2: CCCreature's idle update, 0x006AB6E0): a
-/// creature out of combat with its weapons sheathed, standing in its pause with no command, plays
-/// one of the twitches, row 640 + rand() % 5, when a countdown ends (a party member's 12 s, a hostile's 6 s, a
-/// friendly's 10 s, each and up to half again), and the pause comes back over the last 0.4 s of the clip. Not yet: the
-/// GUI game mode's 5 s (row 15), and the load's own initial offset (0x006C2118).
+/// The engine's idle twitch (lib-agent-2, animidle 1.2: `CCCreature::UpdateIdleTwitch`, 0x006AB6E0): a creature out of
+/// combat, in its pause (base animation row 1) with no current command, plays one of the twitches when its countdown has
+/// run out.
 ///
-/// The same countdown's end first brings the weapons back to the creature's WeaponsDrawn, the area instance's (0x006A8580(0,
-/// 0), read 2026-10-23 in Ghidra): drawn otherwise, a Sheathing is queued at the back, a draw (int 0 = 1) where WeaponsDrawn says so,
-/// else the toggle (2), with no delay, and no twitch is played; so a sheathe lost after a fight (the queue cleared, a click)
-/// comes once the creature stands idle. Only a sheathed creature twitches (0x007C34C0).
+/// The tests are the exe's, in its order (0x006AB708 to 0x006AB793): not in the combat state (0x006A2580), the pause
+/// the base animation (0x006956B0 == 1), no current command (0x0073C600), and below AI level 2 a party member within 50 m
+/// on the ground (0x006AB749: 0x00630120, squared 2500); the countdown (`paragon_script::idle_twitch`,
+/// `ResetTwitchCountdown` 0x006A59D0) then runs down by the frame's time, so what it keeps while the creature is busy is
+/// not lost. The creature's own update (`CCCreature::Update`) must run: active, not held, in an AI level list. Paragon
+/// keeps a mover and a dead creature apart from "the pause is the base animation" as `moving` and `creature_dead`, as its
+/// locomotion and death are not the clip set's main clip.
+///
+/// The countdown is rolled at the creature's load (`OnCreated` 0x006C2118, its initial offset), at every command's end
+/// (`EndShared`, `World::twitch_resets`) and when it runs out, whatever else happens then (0x006AB8DC). When it runs out
+/// and the creature has no active ability with a blend tree (0x0071A530), the weapons are first brought to the area's
+/// WeaponsDrawn (0x006A8580(0, 0), read 2026-10-23: a Sheathing queued at the back, a draw (int 0 = 1) where WeaponsDrawn
+/// says so, else the toggle (2), with no delay, and no twitch follows); a creature with a weapon drawn (0x007C34C0) stays;
+/// else the commands `paragon_script::idle_twitch::queued_commands` gives are queued at the back, a PlayAnimation 111
+/// while the combat trees are on and the twitch itself, which then runs as any PlayAnimation does. `rand()` is the C
+/// runtime's (`Randoms::crt_rand`), a stream of its own.
 pub(super) fn idle_twitch(
     mut world: ResMut<ScriptWorld>,
-    mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer, &mut ClipSet)>,
+    install: Res<crate::world::level::Install>,
+    mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer, &ClipSet)>,
 ) {
+    use paragon_script::Data;
+    use paragon_script::idle_twitch::{
+        ABILITIES_TABLE, base_ms, countdown_ms, has_blend_tree_ability, load_offset_ms, queued_commands,
+    };
     let now = creature_clock(&world);
     let party = paragon_script::members_in_order(&world.0);
+    let mode = world.0.interface.game_mode;
     let controlled = paragon_script::controlled(&world.0);
-    for (object, mut performer, mut player, mut transitions) in &mut creatures {
-        // A command's end restarts the wait (the shared end's `ResetTwitchCountdown(0)`, 0x00746A90; `World::
-        // end_shared_creature`).
-        if world.0.commands_ended.contains(&object.0) {
-            performer.twitch_next = 0.0;
-        }
+    let ended = std::mem::take(&mut world.0.twitch_resets);
+    let data = InstallData::new(&install.0, None);
+    for (object, mut performer, mut player, transitions) in &mut creatures {
+        let elapsed_ms = ((now - performer.twitch_clock).max(0.0) * 1000.0) as i32;
+        performer.twitch_clock = now;
         // The pause played as row 1 runs at its speed + (rand % 90) / 100 - 0.45 (0x0069B478), drawn when it becomes the
         // main clip.
         let pause_main = transitions.main() == Some(performer.pause);
@@ -1094,64 +1109,47 @@ pub(super) fn idle_twitch(
         }
         performer.pause_speed_set = pause_main;
         let Some(o) = world.0.get(object.0) else { continue };
-        let standing = !world.0.creature_dead(object.0)
+        let hostile = paragon_script::hostile_to(&world.0, object.0, controlled);
+        let base = base_ms(mode, party.contains(&object.0), hostile);
+        let runs = o.active && paragon_script::ai_updated(&world.0, object.0) && !world.0.update_held(object.0);
+        let idle = pause_main
+            && !performer.moving
+            && !world.0.creature_dead(object.0)
             && o.current.is_none()
             && o.commands.is_empty()
-            && !world.0.update_held(object.0)
-            && !performer.moving
-            && performer.until.is_none()
-            && performer.attack.is_none()
-            && performer.animation.is_none()
             // Out of combat by the combat state (0x006A2580), not by the stance: a drawn creature keeps the combat trees.
-            && o.state.get("combat_state").copied().unwrap_or(0) != 1
-            && performer.start_at.is_none()
-            && performer.searching.is_none();
+            && o.state.get("combat_state").copied().unwrap_or(0) != 1;
+        let near = paragon_script::ai_level(&world.0, object.0) >= 2
+            || party
+                .iter()
+                .filter_map(|&m| world.0.get(m))
+                .any(|m| (o.position[0] - m.position[0]).powi(2) + (o.position[1] - m.position[1]).powi(2) < 2500.0);
         let drawn = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
         let template_drawn = o.state.get("weapons_drawn").copied().unwrap_or(0) != 0;
-        if !standing {
-            performer.twitching = None;
-            performer.twitch_next = 0.0;
+        let blend_tree = has_blend_tree_ability(&o.creature.modal, |a| {
+            data.m2da_string(ABILITIES_TABLE, "BlendTree", a, "")
+        });
+        // Set at the creature's load (OnCreated: the load's offset) and at a command's end (initial 0).
+        if performer.twitch_ms.is_none() {
+            let offset = load_offset_ms(hostile, world.0.random.crt_rand());
+            performer.twitch_ms = Some(countdown_ms(base, world.0.random.crt_rand(), offset));
+        }
+        if ended.contains(&object.0) {
+            performer.twitch_ms = Some(countdown_ms(base, world.0.random.crt_rand(), 0));
+        }
+        if !(runs && idle && near) {
             continue;
         }
-        // A one-shot is handing on (the clip set's Done, 0x00696C50).
-        if transitions.handing_on() {
+        let left = performer.twitch_ms.unwrap_or(0) - elapsed_ms;
+        performer.twitch_ms = Some(left);
+        if left > 0 {
             continue;
         }
-        if let Some(back) = performer.twitching {
-            if now >= back {
-                performer.twitching = None;
-                let pause = performer.pause;
-                transitions.play(&mut player, pause, BLEND).repeat();
-            }
+        // Every path out of the expired countdown reloads it (0x006AB8DC).
+        performer.twitch_ms = Some(countdown_ms(base, world.0.random.crt_rand(), 0));
+        if blend_tree {
             continue;
         }
-        // Only in its pause: the idle update returns early unless its current base animation is row 1
-        // (0x006956B0 == 1, animidle 1.2). A loop a PlayAnimation left going (COMMAND_LOOPING: Lily's
-        // prayer, 652) is not the pause, and stays.
-        if transitions.main() != Some(performer.pause) {
-            performer.twitch_next = 0.0;
-            continue;
-        }
-        if performer.twitch_next == 0.0 {
-            // `ResetTwitchCountdown` (0x006A59D0, DAOLib dev/ANIMATION.md): globals.gda's row 12 (IDLE_TIME_PARTY_MEMBERS_MS,
-            // 12000) for a party member, else row 13 (IDLE_TIME_HOSTILES_MS, 6000) for one hostile to the controlled
-            // creature (0x006A2B80), else row 14 (IDLE_TIME_FRIENDLIES_MS, 10000); v + rand() % (v / 2).
-            let base = if party.contains(&object.0) {
-                12.0
-            } else if paragon_script::hostile_to(&world.0, object.0, controlled) {
-                6.0
-            } else {
-                10.0
-            };
-            let more = base * 0.5;
-            let r = (performer.random() % 1000) as f32 / 1000.0;
-            performer.twitch_next = now + base + more * r;
-            continue;
-        }
-        if now < performer.twitch_next {
-            continue;
-        }
-        performer.twitch_next = 0.0;
         if drawn != template_drawn {
             world.0.add_command(
                 object.0,
@@ -1166,10 +1164,9 @@ pub(super) fn idle_twitch(
         if drawn {
             continue;
         }
-        let row = TWITCHES[(performer.random() % 5) as usize];
-        if let Some(&(node, seconds)) = performer.clips.get(&row) {
-            transitions.play(&mut player, node, BLEND);
-            performer.twitching = Some(now + (seconds - BLEND.as_secs_f32()).max(0.1));
+        let pick = world.0.random.crt_rand();
+        for command in queued_commands(performer.clips.combat_trees(), mode, pick) {
+            world.0.add_command(object.0, command);
         }
     }
 }
@@ -1276,9 +1273,9 @@ impl Performer {
             stance_wanted: false,
             stance_known: false,
             combat_seen: false,
-            twitch_next: 0.0,
+            twitch_ms: None,
+            twitch_clock: 0.0,
             pause_speed_set: false,
-            twitching: None,
             rng: 0x9E37_79B9,
             events: HashMap::default(),
             swing_events: HashMap::default(),

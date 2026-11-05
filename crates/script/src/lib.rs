@@ -19,6 +19,7 @@ mod commands;
 pub mod crafting;
 mod creature_update;
 mod effects;
+pub mod idle_twitch;
 pub mod in_way;
 mod interface;
 mod items;

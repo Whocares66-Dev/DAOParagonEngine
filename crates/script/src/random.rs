@@ -25,6 +25,10 @@ pub struct Randoms {
     float: u32,
     /// `Random`'s generator: the four words.
     words: [u32; 4],
+    /// The C runtime's `rand` (0x008E6A8E: the thread's `_holdrand`, 1 until seeded), a state of its own that neither
+    /// `RandomFloat`'s inlined copy of the same generator (0x00C349AC) nor `Random` shares. The exe seeds it from the
+    /// clock (`srand(time)`) at start-up (`CClientExoApp::Initialize`) and again as trees are built.
+    crt: u32,
 }
 
 impl Default for Randoms {
@@ -32,6 +36,7 @@ impl Default for Randoms {
         Self {
             float: FLOAT_LAUNCH,
             words: WORDS_LAUNCH,
+            crt: 1,
         }
     }
 }
@@ -52,7 +57,18 @@ impl Randoms {
             }
         }
         randoms.next_word();
+        let clock = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_secs() as u32);
+        randoms.crt = clock;
         randoms
+    }
+
+    /// The C runtime's `rand()`: `_holdrand * 0x343FD + 0x269EC3`, bits 16 to 30 (0 to 32767); what the idle twitch's
+    /// countdown and pick draw (`ResetTwitchCountdown` 0x006A59D0, `PickPauseTwitchAnimation` 0x006A01E0).
+    pub fn crt_rand(&mut self) -> u32 {
+        self.crt = self.crt.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
+        (self.crt >> 16) & 0x7FFF
     }
 
     /// `Random`'s next 32-bit value (`RandomGenerator::Next`, 0x004E7050): the four components' XOR.
@@ -104,6 +120,17 @@ mod tests {
         let mut fresh = Randoms::default();
         assert_eq!((fresh.unit(), fresh.next_word()), first);
         assert_ne!(Randoms::default().unit(), carried_next);
+    }
+
+    /// The C runtime's `rand` is its own stream, the classic LCG from seed 1: its first draws are the textbook ones, and
+    /// moving it leaves `RandomFloat` and `Random` where they were.
+    #[test]
+    fn the_crt_rand_is_a_stream_of_its_own() {
+        let mut r = Randoms::default();
+        assert_eq!(r.crt_rand(), 41);
+        assert_eq!(r.crt_rand(), 18467);
+        let mut untouched = Randoms::default();
+        assert_eq!((r.unit(), r.next_word()), (untouched.unit(), untouched.next_word()));
     }
 
     /// `Random(n)` stays within 0 to n-1 and covers it, whatever the seed (a launch seeds from entropy).

@@ -668,6 +668,29 @@ fn wr_add(w: &mut World, o: u32, c: &Value, behaviour: i32) {
     call_with(w, o, 533, &[O(o), c.clone(), I(0), I(0), I(behaviour)]);
 }
 
+/// An idle twitch gives way to whatever the creature is next given, as the player's click: its PlayAnimation is
+/// interruptible (flag 7, `UpdateIdleTwitch` 0x006AB6E0), where a script's own PlayAnimation is not.
+#[test]
+fn an_idle_twitch_gives_way_to_a_soft_clear_and_a_scripts_animation_does_not() {
+    use crate::idle_twitch::queued_commands;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let twitch = queued_commands(false, crate::GameMode::Explore, 1).remove(0);
+    w.add_command(c, twitch);
+    w.start_next(c);
+    let wait = call_with(&mut w, c, 578, &[F(1.0)]).remove(0);
+    wr_add(&mut w, c, &wait, 1);
+    assert_eq!(completions(&mut w), [(PLAY_ANIMATION, CLEARED)]);
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let script = call_with(&mut w, c, 569, &[I(650), I(-1), I(1), I(1)]).remove(0);
+    wr_add(&mut w, c, &script, 0);
+    w.start_next(c);
+    let again = call_with(&mut w, c, 578, &[F(1.0)]).remove(0);
+    wr_add(&mut w, c, &again, 1);
+    assert!(completions(&mut w).is_empty());
+}
+
 #[test]
 fn the_add_behaviour_soft_hard_and_overridden() {
     let mut w = World::default();

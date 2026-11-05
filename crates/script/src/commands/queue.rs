@@ -2,8 +2,8 @@
 
 use super::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EQUIP_ITEM, EXECUTE_EFFECT, FLAG_DEACTIVATE, FLAG_PLAYER, FLY,
-    MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAYER_COMMAND_ADDED, SHEATHING,
-    SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, UNEQUIP_ITEM, USE_ABILITY, WAIT,
+    MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PLAYER_COMMAND_ADDED,
+    SHEATHING, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, UNEQUIP_ITEM, USE_ABILITY, WAIT,
 };
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
@@ -49,7 +49,12 @@ pub(super) const ADD_HARD_CLEAR: i32 = 2;
 /// swing is not interruptible, its approach is, DAOLib dev/TURN_BASED.md, which the world does not tell apart).
 fn interruptible(c: &CommandData) -> bool {
     matches!(c.kind, WAIT | MOVE_TO_LOCATION | MOVE_TO_OBJECT | MOVE_TO_POINTS)
+        // The idle twitch's PlayAnimation sets flag 7, which makes the sub-action's byte +4 0 (UpdateIdleTwitch 0x006AB6E0).
+        || (c.kind == PLAY_ANIMATION && c.flag(PLAY_INTERRUPTIBLE_FLAG))
 }
+
+/// A PlayAnimation's flag 7: the sub-action's byte +4 is (flag 7 == 0), so a command with it set gives way to a soft clear.
+pub const PLAY_INTERRUPTIBLE_FLAG: usize = 7;
 
 /// A queue index as the exe reads it: its low 16 bits, unsigned (`movzx ... word`, commands.md:
 /// RemoveCommandByIndex, GetCommandByIndex), so -1 is 65535 and 65536 is 0.
@@ -493,6 +498,7 @@ impl World {
         }
         // EndShared (0x00746900) then resumes the creature's look-at (CCCreature::ResumeLookAt, 0x006A0040).
         self.commands_ended.push(object);
+        self.twitch_resets.push(object);
         let mut event = EventData::new(COMMAND_COMPLETE);
         event.creator = object;
         event.target = object;

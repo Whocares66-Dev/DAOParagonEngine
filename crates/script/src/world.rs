@@ -538,6 +538,9 @@ pub struct World {
     /// The ends whose COMMAND_COMPLETE the exe runs at once, inside the end, before the creature's records are reset
     /// (`World::end_command`): each waits here for the event's delivery (`World::finish_end`).
     pub(crate) held_ends: Vec<(u32, crate::commands::CommandData)>,
+    /// The same ends, for the idle countdown's restart (`EndShared` 0x00746900 -> `ResetTwitchCountdown` 0x006A59D0); the
+    /// idle twitch drains it.
+    pub twitch_resets: Vec<u32>,
     /// What scripts and effects asked of a creature's look-at since the host last looked (object, enabled): SetLookAtEnabled
     /// (805, 0x0066BE50; enabled resumes, disabled puts it to neutral and off: inferred, #169) and a paralysis
     /// (`SetAnimationPaused` 0x0069F590 disables it, 0x006C9E60); drained by the look-at.
@@ -636,6 +639,7 @@ impl Default for World {
             deactivated_at_end: HashMap::new(),
             commands_ended: Vec::new(),
             held_ends: Vec::new(),
+            twitch_resets: Vec::new(),
             look_at_asked: Vec::new(),
             queued_abilities: Vec::new(),
             instant_visuals: Vec::new(),
