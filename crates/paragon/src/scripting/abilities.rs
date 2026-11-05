@@ -1716,12 +1716,9 @@ mod step_length_tests {
     /// Cast Area end 291 nor Talent: Threaten 149 (its taunt), which core's lookup would give the pause for.
     #[test]
     fn the_arcane_horrors_own_nodes() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let horror = crate::world::level::ClipTree {
             appearance: 12,
             gender: 1,
@@ -1742,15 +1739,8 @@ mod cast_end_tests {
     use super::*;
     use paragon_script::{CLEARED, COMMAND_COMPLETE, EXECUTE_EFFECT, ObjectType};
 
-    fn install() -> Option<daolib_sys::Index> {
-        let game = std::env::var("PARAGON_GAME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
-            });
-        game.join("bin_ship").exists().then(|| {
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index")
-        })
+    fn install() -> Option<std::sync::Arc<daolib_sys::Index>> {
+        crate::test_support::install()
     }
 
     /// A caster with Overwhelm (90129, CastAnim 0) under way at a target, its use at the cast.
