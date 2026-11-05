@@ -1481,6 +1481,11 @@ fn refresh_tree(
             };
             slot.unusable = usable.is_err();
             slot.error = usable.err().flatten().unwrap_or(0);
+            // The instance's Status, which Engine_SetModalAbilityGUI sets (the slot's ActiveHighlight).
+            slot.status = w
+                .get(selected_id)
+                .filter(|_| slot.ability != 0)
+                .map_or(0, |o| o.creature.ability_status(slot.ability));
             slot
         })
         .collect();

@@ -195,6 +195,9 @@ pub struct Slot {
     /// greyed").
     pub unusable: bool,
     pub error: i32,
+    /// The ability instance's Status (`SetAbilityGuiAttribute` 0x00719A40): 1 for a sustained ability switched on, which
+    /// the slot's ActiveHighlight shows.
+    pub status: i32,
     /// The item an item slot is used from (`SourceItem`, the AbilityInstance's +0xB8; -1 where none) and its template
     /// (`RefTemplate`, item +0x1CC), as 0x0062D760 fills them (DAOLib dev/GUI.md gui4a).
     pub source: Option<ItemView>,
@@ -1868,7 +1871,8 @@ impl Tree {
             ["AbilityTemplate", "Cost"] => column("Cost"),
             ["AbilityTemplate", "CostUpkeep"] => column("CostUpkeep"),
             ["AbilityTemplate", "Cooldown"] => column("Cooldown"),
-            ["IsWarning"] | ["PendingActivation"] | ["Status"] => Some("0".into()),
+            ["IsWarning"] | ["PendingActivation"] => Some("0".into()),
+            ["Status"] => Some(s.status.to_string()),
             ["Error"] => Some(s.error.to_string()),
             ["IsError"] => Some(u8::from(s.unusable).to_string()),
             ["CooldownPercentage"] => Some(number(s.cooling)),
@@ -2037,6 +2041,7 @@ mod tests {
             slots: vec![Slot {
                 ability: 11106,
                 icon: "ab_fire".into(),
+                status: 1,
                 ..Slot::default()
             }],
             ..Tree::default()
@@ -2186,6 +2191,12 @@ mod tests {
         assert_eq!(
             t.get("GUI.SelectedChar.Stats.QuickSlots.0.ItemIcon").as_deref(),
             Some("ab_fire")
+        );
+        // The slot's ability instance's Status (SetAbilityGuiAttribute 0x00719A40): 1 for a mode on, as the movie's
+        // ActiveHighlight reads it (AbilityIcon.as:144-155).
+        assert_eq!(
+            t.get("GUI.SelectedChar.Stats.QuickSlots.0.Status").as_deref(),
+            Some("1")
         );
     }
 

@@ -63,15 +63,27 @@ pub struct BlendTreeChange {
     pub queued: bool,
 }
 
-/// What the interface is told of a modal ability (`CCCreatureStats::SetAbilityGuiAttribute` 0x0071D690: the creature's
-/// ability instance's vtable slot +0x54, attribute 1): 1 a mode switched on, 0 off.
-///
-/// Paragon's HUD has no hook for it yet: the quickbar's per-ability active state is the movie's own and nothing sets it,
-/// so the host does not drain the list. It would go to the HUD's quickbar slots of the ability (ui/hud.rs).
+/// What the interface is told of a modal ability (`CCCreatureStats::SetAbilityGuiAttribute` 0x00719A40(ability, value):
+/// `CreatureAbilities::FindInstance(ability, 0)` and the instance's Status attribute (+0x68, vtable slot +0x54 is its Set)):
+/// 1 a mode switched on, 0 off. The quickbar's slot reads it as `...QuickSlots.<n>.Status`, 1 showing the slot's
+/// ActiveHighlight (DAOLib dev/GUI.md gui4a; AbilityIcon.as:131, 144-155). The record is the Status itself and is kept, not
+/// drained; the HUD reads it through [`CreatureData::ability_status`](crate::combat::CreatureData).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AbilityGuiAttribute {
     pub ability: i32,
     pub value: i32,
+}
+
+impl crate::combat::CreatureData {
+    /// An ability's Status as its AbilityInstance holds it: what `SetAbilityGuiAttribute` last put there
+    /// (`Engine_SetModalAbilityGUI` 0x0071DA90), else 1 for a mode in the stats' list, which the creature's model load
+    /// puts there for each of them (`CCCreature::OnModelLoaded` 0x006C0560, a loaded save's modes), else 0.
+    pub fn ability_status(&self, ability: i32) -> i32 {
+        self.ability_gui
+            .iter()
+            .find(|g| g.ability == ability)
+            .map_or_else(|| i32::from(self.modal.contains(&ability)), |g| g.value)
+    }
 }
 
 impl Functions<'_> {
@@ -113,7 +125,7 @@ impl Functions<'_> {
     /// there. Only a real change of the list asks for its blend tree (an on already on, an off already off, ask nothing),
     /// and only when the ability has one and [`Self::held_items_allow_tree`] says the hands allow it, off as on: sub-action
     /// 0x88 (on, third parameter `quiet == 0`, which the command passes as 0) or 0x89 (off). Then the interface is told of
-    /// the ability (`SetAbilityGuiAttribute` 0x0071D690 with 1 on, 0 off, INT_MIN for no change), recorded in
+    /// the ability (`SetAbilityGuiAttribute` 0x00719A40 with 1 on, 0 off, INT_MIN for no change), recorded in
     /// [`CreatureData::ability_gui`](crate::combat::CreatureData). `SwitchModalAbilityOff` ([`Self::switch_modal_off`]) is
     /// another path with no hand test.
     pub(crate) fn set_modal_ability(&mut self, creature: u32, ability: i32, on: bool) {
@@ -636,7 +648,7 @@ mod tests {
 
     #[test]
     fn the_interface_is_told_of_a_mode_only_when_its_state_changes() {
-        // 0x0071DA90's last call, SetAbilityGuiAttribute 0x0071D690: 1 on, 0 off, nothing for a call that changed nothing.
+        // 0x0071DA90's last call, SetAbilityGuiAttribute 0x00719A40: 1 on, 0 off, nothing for a call that changed nothing.
         let (mut world, _, c) = scene(&[]);
         let gui = |w: &World| w.get(c).unwrap().creature.ability_gui.clone();
         let mut f = Functions::new(&mut world);
@@ -664,6 +676,23 @@ mod tests {
                 value: 0
             }]
         );
+    }
+
+    #[test]
+    fn a_modes_status_is_what_the_interface_was_last_told_else_its_listing() {
+        let (mut world, _, c) = scene(&[]);
+        assert_eq!(world.get(c).unwrap().creature.ability_status(OTHER), 0);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, OTHER, true);
+        assert_eq!(world.get(c).unwrap().creature.ability_status(OTHER), 1);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, OTHER, false);
+        assert_eq!(world.get(c).unwrap().creature.ability_status(OTHER), 0);
+        // A mode listed by a save's load, never told: the model load's 1 (0x006C0560).
+        world.get_mut(c).unwrap().creature.modal.push(BEAR);
+        assert_eq!(world.get(c).unwrap().creature.ability_status(BEAR), 1);
     }
 
     /// The kinds a creature's animation base is made with, by the row it was made for (apr_base's ModelType: a humanoid's
