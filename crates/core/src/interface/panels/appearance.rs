@@ -1,0 +1,481 @@
+//! The character creation's appearance page: the groups and sliders the movie reads (`GUICharGen.AppearanceSliders`), the race and gender
+//! index, and the morph sliders' weights (0x007FDD00, 0x007FEBB0, 0x007FE9E0, 0x00808510, 0x00805F20). Moved from the app's ui/appearance.rs (#392),
+//! which reads the morph config and composes the head.
+
+/// The groups, in the engine's order, by their talk-table names: Preset, Skin, Hair, Eyes, Nose, Mouth, Jaw / Cheeks,
+/// Neck / Ears, Portrait, Voice (AppearanceSoundSetScene's PRESET_GROUP 0 and SOUNDSET_GROUP 9).
+pub const GROUPS: [u32; 10] = [
+    374691, 374692, 374704, 374712, 374721, 374731, 374736, 374746, 374750, 374758,
+];
+
+/// One slider as the movie reads it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slider {
+    /// The engine's slider id (0x28 the head preset, 0x29 the hair, ...; DAOLib dev/CHARGEN.md's tables).
+    pub id: u8,
+    pub name: String,
+    pub group: u8,
+    /// Its value as the movie reads it.
+    pub value: f32,
+    /// Its value as the editor keeps it (+0x1F8 + 4 * id): a morph slider's target weight, else the value.
+    pub stored: f32,
+    pub min: f32,
+    pub max: f32,
+    pub integral: bool,
+}
+
+/// What the page reads: the groups' names and the sliders for the hero's race and gender.
+#[derive(Clone, Debug, Default)]
+pub struct AppearanceView {
+    pub groups: Vec<String>,
+    pub sliders: Vec<Slider>,
+    /// The head has a beard: the Mouth and Jaw / Cheeks groups are off (seen in the game: their `.Enabled` 0 with a beard,
+    /// 1 again with none).
+    pub beard: bool,
+}
+
+/// A path below `GUICharGen`.
+pub fn get(view: &AppearanceView, rest: &[&str]) -> Option<String> {
+    match rest {
+        ["AppearanceSliderGroups", n, field] => {
+            let at = n.parse::<usize>().ok()?;
+            let name = view.groups.get(at)?;
+            match *field {
+                "Name" => Some(name.clone()),
+                "Enabled" => Some(u8::from(!(view.beard && BEARD_GROUPS.contains(&at))).to_string()),
+                _ => None,
+            }
+        }
+        ["AppearanceSliders", n, field] => {
+            let s = view.sliders.get(n.parse::<usize>().ok()?)?;
+            match *field {
+                "Name" => Some(s.name.clone()),
+                "Group" => Some(s.group.to_string()),
+                "Value" => Some(s.value.to_string()),
+                "Min" => Some(s.min.to_string()),
+                "Max" => Some(s.max.to_string()),
+                "Integral" => Some(u8::from(s.integral).to_string()),
+                "Enabled" => Some("1".into()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The lists' sizes (`GetNumMembers`), none for another path.
+pub fn count(view: &AppearanceView, path: &str) -> Option<usize> {
+    match path {
+        "GUICharGen.AppearanceSliderGroups" => Some(view.groups.len()),
+        "GUICharGen.AppearanceSliders" => Some(view.sliders.len()),
+        _ => None,
+    }
+}
+
+/// The groups' names, by the talk table.
+pub fn groups(name: &dyn Fn(u32) -> String) -> Vec<String> {
+    GROUPS.iter().map(|id| name(*id)).collect()
+}
+
+/// The config's race and gender index (core's RaceGender) of a race (1 dwarf, 2 elf, 3 human) and a gender (1 male, 2
+/// female).
+pub fn race_gender(race: i32, gender: i32) -> u8 {
+    let female = u8::from(gender == 2);
+    match race {
+        1 => 2 + female,
+        2 => 4 + female,
+        _ => female,
+    }
+}
+
+/// Each morph slider's targets, as 0x00808510 weighs them: the models its negative half moves and its positive half's (the
+/// eyes' sliders move the face's, the eyes' and the lashes' meshes alike).
+pub const PAIRS: [(u8, &[&str], &[&str]); 29] = [
+    (0, &["UH_MTH_05a_0"], &["UH_MTH_14a_0"]),
+    (1, &["UH_MTH_08a_0"], &["UH_MTH_07a_0"]),
+    (2, &["UH_MTH_11a_0"], &["UH_MTH_17a_0"]),
+    (3, &["UH_MTH_12a_0"], &["UH_MTH_13a_0"]),
+    (
+        4,
+        &["UHM_EYE_03a_0", "UEM_EYE_03a_0", "ULM_EYE_03a_0"],
+        &["UHM_EYE_08a_0", "UEM_EYE_08a_0", "ULM_EYE_08a_0"],
+    ),
+    (
+        5,
+        &["UHM_EYE_19a_0", "UEM_EYE_19a_0", "ULM_EYE_19a_0"],
+        &["UHM_EYE_20a_0", "UEM_EYE_20a_0", "ULM_EYE_20a_0"],
+    ),
+    (
+        6,
+        &["UHM_EYE_09a_0", "UEM_EYE_09a_0", "ULM_EYE_09a_0"],
+        &["UHM_EYE_06a_0", "UEM_EYE_06a_0", "ULM_EYE_06a_0"],
+    ),
+    (0xB, &["UH_CHK_01a_0"], &["UH_CHK_06a_0"]),
+    (0xC, &["UH_CHK_02a_0"], &["UH_CHK_03a_0"]),
+    (0xD, &[], &["UH_CHK_07a_0"]),
+    (0xE, &["UH_CHK_13a_0"], &["UH_CHK_08a_0"]),
+    (0xF, &[], &["UH_CHK_04a_0"]),
+    (0x10, &["UH_BRW_02a_0"], &["UH_BRW_01a_0"]),
+    (0x11, &["UH_BRW_05a_0"], &["UH_BRW_04a_0"]),
+    (0x12, &["UH_JAW_02a_0"], &["UH_JAW_06a_0"]),
+    (0x13, &["UH_JAW_03a_0"], &["UH_JAW_04a_0"]),
+    (0x14, &["UH_JAW_05a_0"], &["UH_JAW_07a_0"]),
+    (0x15, &["UH_JAW_09a_0"], &["UH_JAW_10a_0"]),
+    (0x16, &["UH_NOS_07a_0"], &["UH_NOS_08a_0"]),
+    (0x17, &["UH_NOS_09a_0"], &["UH_NOS_10a_0"]),
+    (0x18, &["UH_NOS_11a_0"], &["UH_NOS_18a_0"]),
+    (0x19, &["UH_NOS_36a_0"], &["UH_NOS_35a_0"]),
+    (0x1A, &["UH_NOS_13a_0"], &["UH_NOS_15a_0"]),
+    (0x1B, &["UH_NOS_33a_0"], &["UH_NOS_34a_0"]),
+    (0x1C, &["UH_NOS_38a_0"], &["UH_NOS_37a_0"]),
+    (0x1D, &["UH_NOS_02a_0"], &["UH_NOS_01a_0"]),
+    (0x1F, &["UH_EAR_01a_0"], &["UH_EAR_06a_0"]),
+    (0x20, &["UH_EAR_05a_0"], &["UH_EAR_03a_0"]),
+    (0x21, &["UH_NEC_02a_0"], &["UH_NEC_03a_0"]),
+];
+
+/// The eye shapes by race and gender (0x007FE330, four each): the face's and the lashes' target of each, and its weight.
+pub const EYE_SHAPES: [[(&str, &str, f32); 4]; 6] = [
+    [
+        ("UHM_CHM_09a_0", "ULM_CHM_09a_0", 1.0),
+        ("UHM_CHM_10a_0", "ULM_CHM_10a_0", 1.0),
+        ("UHM_CHM_11a_0", "ULM_CHM_11a_0", 1.0),
+        ("UHM_CHM_12a_0", "ULM_CHM_12a_0", 0.8),
+    ],
+    [
+        ("UHM_CHF_07a_0", "ULM_CHF_07a_0", 0.7),
+        ("UHM_CHF_08a_0", "ULM_CHF_08a_0", 1.0),
+        ("UHM_CHF_09a_0", "ULM_CHF_09a_0", 0.7),
+        ("UHM_CHF_10a_0", "ULM_CHF_10a_0", 0.8),
+    ],
+    [
+        ("UHM_CDM_02a_0", "ULM_CDM_02a_0", 0.6),
+        ("UHM_CDM_03a_0", "ULM_CDM_03a_0", 0.8),
+        ("UHM_CDM_04a_0", "ULM_CDM_04a_0", 0.8),
+        ("UHM_CDM_05a_0", "ULM_CDM_05a_0", 0.6),
+    ],
+    [
+        ("UHM_CDF_02a_0", "ULM_CDF_02a_0", 0.6),
+        ("UHM_CDF_03a_0", "ULM_CDF_03a_0", 0.7),
+        ("UHM_CDF_04a_0", "ULM_CDF_04a_0", 0.6),
+        ("UHM_CDF_05a_0", "ULM_CDF_05a_0", 0.7),
+    ],
+    [
+        ("UHM_CEM_03a_0", "ULM_CEM_03a_0", 0.7),
+        ("UHM_CEM_04a_0", "ULM_CEM_04a_0", 0.7),
+        ("UHM_CEM_05a_0", "ULM_CEM_05a_0", 0.8),
+        ("UHM_CEM_06a_0", "ULM_CEM_06a_0", 0.7),
+    ],
+    [
+        ("UHM_CEF_02a_0", "ULM_CEF_02a_0", 0.7),
+        ("UHM_CEF_03a_0", "ULM_CEF_03a_0", 0.8),
+        ("UHM_CEF_04a_0", "ULM_CEF_04a_0", 0.8),
+        ("UHM_CEF_05a_0", "ULM_CEF_05a_0", 0.6),
+    ],
+];
+
+/// The nose shapes by race and gender (0x007FE650; as many as 0x007FE610 counts: 6, 4, 6, 6, 5, 6): the face's target of
+/// each and its weight. The dwarf woman's list names UH_CDF_01a_0 twice, as the exe does.
+pub const NOSE_SHAPES: [&[(&str, f32)]; 6] = [
+    &[
+        ("UH_CHM_04a_0", 0.8),
+        ("UH_CHM_02a_0", 0.8),
+        ("UH_CHM_01a_0", 0.8),
+        ("UH_CHM_03a_0", 0.8),
+        ("UH_CHM_05a_0", 1.0),
+        ("UH_CHM_06a_0", 1.0),
+    ],
+    &[
+        ("UH_CHF_02a_0", 0.9),
+        ("UH_CHF_04a_0", 0.7),
+        ("UH_CHF_01a_0", 0.8),
+        ("UH_CHF_03a_0", 0.7),
+    ],
+    &[
+        ("UH_CDM_04a_0", 0.6),
+        ("UH_CDM_03a_0", 0.8),
+        ("UH_CDM_08a_0", 0.6),
+        ("UH_CDM_09a_0", 0.7),
+        ("UH_CDM_01a_0", 1.0),
+        ("UH_CDM_02a_0", 0.7),
+    ],
+    &[
+        ("UH_CDF_06a_0", 0.1),
+        ("UH_CDF_03a_0", 0.6),
+        ("UH_CDF_05a_0", 0.5),
+        ("UH_CDF_01a_0", 0.7),
+        ("UH_CDF_01a_0", 0.5),
+        ("UH_CDF_04a_0", 0.6),
+    ],
+    &[
+        ("UH_CEM_04a_0", 0.7),
+        ("UH_CEM_03a_0", 0.8),
+        ("UH_CEM_05a_0", 0.8),
+        ("UH_CEM_02a_0", 0.8),
+        ("UH_CEM_01a_0", 0.6),
+    ],
+    &[
+        ("UH_CEF_03a_0", 0.6),
+        ("UH_CEF_02a_0", 0.7),
+        ("UH_CEF_06a_0", 0.7),
+        ("UH_CEF_01a_0", 0.8),
+        ("UH_CEF_04a_0", 0.8),
+        ("UH_CEF_05a_0", 0.8),
+    ],
+];
+
+/// The groups a beard turns off: Mouth and Jaw / Cheeks.
+pub const BEARD_GROUPS: [usize; 2] = [5, 6];
+
+/// The sliders a beard sets to 0 (0x00809980's setters with a beard: the mouth's, the cheeks', the chin's and the jaw's).
+pub const BEARD_ZEROED: [u8; 13] = [0, 1, 2, 3, 0xB, 0xC, 0xD, 0xE, 0xF, 0x12, 0x13, 0x14, 0x15];
+
+/// The targets a beard takes out of the head (0x00809980, with the beard's part set): the jaw and chin shapes.
+pub const BEARDLESS: [&str; 18] = [
+    "UH_SHP_01a_0",
+    "UH_SHP_02a_0",
+    "UH_CHM_07a_0",
+    "UH_CHM_08a_0",
+    "UH_CHM_09a_0",
+    "UHM_CHM_08a_0",
+    "UEM_CHM_08a_0",
+    "ULM_CHM_08a_0",
+    "UH_CHM_10a_0",
+    "UH_CHM_11a_0",
+    "UHM_CEF_01a_0",
+    "UEM_CEF_01a_0",
+    "ULM_CEF_01a_0",
+    "UH_CDM_05a_0",
+    "UH_CDM_07a_0",
+    "UH_CHF_05a_0",
+    "UH_JAW_01a_0",
+    "UH_JAW_11a_0",
+];
+
+/// A morph slider's two scales for a race and gender (0x007FDD00): the weight of its negative half's end and of its
+/// positive half's, 1 and 1 where the exe has none. The elf man's (4) falls through to the elf woman's for an id it does not
+/// list, as the exe's switch does.
+pub fn scales(rg: u8, id: u8) -> (f32, f32) {
+    let man = |id: u8| match id {
+        0 | 0x12 | 0x1C => Some((0.8, 0.8)),
+        2 | 4 | 0x14 | 0x17 | 0x1A => Some((0.8, 1.0)),
+        6 => Some((0.5, 0.3)),
+        0xB | 0x1B => Some((0.4, 1.0)),
+        0xC => Some((0.5, 0.4)),
+        0xE => Some((1.0, 0.5)),
+        0xF | 0x21 => Some((1.0, 0.4)),
+        0x11 | 0x19 => Some((1.0, 0.8)),
+        0x13 | 0x16 | 0x1F => Some((1.0, 0.6)),
+        0x15 => Some((0.6, 0.4)),
+        0x18 => Some((0.5, 0.6)),
+        0x1D => Some((0.6, 0.6)),
+        0x20 => Some((0.2, 1.0)),
+        _ => None,
+    };
+    let woman = |id: u8| match id {
+        0 | 2 | 0x13 | 0x15 | 0x16 | 0x19 => Some((0.6, 0.6)),
+        4 | 0x1F => Some((0.6, 1.0)),
+        6 => Some((0.5, 0.3)),
+        0xC => Some((0.5, 0.4)),
+        0xD => Some((1.0, 0.7)),
+        0xE => Some((1.0, 0.5)),
+        0x10 => Some((0.8, 0.8)),
+        0x11 | 0x12 => Some((0.8, 0.6)),
+        0x14 | 0x1C => Some((0.6, 0.8)),
+        0x17 | 0x1A => Some((0.2, 0.8)),
+        0x18 => Some((0.5, 0.6)),
+        0x1B => Some((0.3, 0.8)),
+        0x1D => Some((0.3, 1.0)),
+        0x20 => Some((0.2, 1.0)),
+        0x21 => Some((0.6, 0.4)),
+        _ => None,
+    };
+    let dwarf = |id: u8| match id {
+        0 => Some((0.8, 0.6)),
+        6 => Some((0.3, 0.3)),
+        0xC | 0x21 => Some((1.0, 0.4)),
+        0xE => Some((0.1, 0.5)),
+        0x15 => Some((1.0, 0.5)),
+        0x18 => Some((0.6, 0.8)),
+        _ => None,
+    };
+    let dwarf_woman = |id: u8| match id {
+        0 | 0x15 => Some((0.8, 0.6)),
+        2 => Some((0.8, 1.0)),
+        6 => Some((0.6, 0.3)),
+        0xC | 0xE => Some((1.0, 0.5)),
+        0x11 => Some((1.0, 0.6)),
+        0x12 => Some((0.6, 0.8)),
+        0x16 | 0x19 | 0x1C | 0x21 => Some((0.6, 1.0)),
+        0x17 => Some((0.3, 0.6)),
+        0x18 => Some((0.5, 0.6)),
+        0x1A | 0x1B | 0x1D => Some((0.3, 1.0)),
+        _ => None,
+    };
+    let elf = |id: u8| match id {
+        0 | 4 | 0x12 => Some((0.8, 0.8)),
+        2 => Some((0.7, 0.6)),
+        6 => Some((0.5, 0.3)),
+        0xB | 0x20 => Some((0.4, 1.0)),
+        0xC => Some((0.5, 0.4)),
+        0xE => Some((1.0, 0.5)),
+        0x10 => Some((1.0, 0.8)),
+        0x11 | 0x13 | 0x1F => Some((1.0, 0.6)),
+        0x14 | 0x16 => Some((0.6, 1.0)),
+        0x15 => Some((0.6, 0.8)),
+        0x18 => Some((0.5, 0.6)),
+        0x19 | 0x1C => Some((0.6, 0.6)),
+        0x1A | 0x1B => Some((0.5, 0.8)),
+        0x1D => Some((0.4, 0.6)),
+        0x21 => Some((0.8, 0.2)),
+        _ => None,
+    };
+    let elf_woman = |id: u8| match id {
+        0 | 4 | 0x12 | 0x15 => Some((0.6, 0.6)),
+        2 => Some((0.5, 1.0)),
+        6 => Some((0.5, 0.3)),
+        0xB | 0x20 => Some((0.4, 1.0)),
+        0xC | 0x18 => Some((0.5, 0.4)),
+        0xE => Some((1.0, 0.5)),
+        0x10 => Some((0.6, 1.0)),
+        0x11 => Some((1.0, 0.6)),
+        0x13 => Some((0.8, 0.5)),
+        0x14 => Some((0.6, 0.8)),
+        0x16 => Some((0.6, 0.3)),
+        0x17 => Some((0.2, 0.5)),
+        0x19 => Some((0.6, 0.4)),
+        0x1A => Some((0.2, 1.0)),
+        0x1B => Some((0.3, 0.6)),
+        0x1C => Some((0.4, 0.8)),
+        0x1D => Some((0.3, 0.5)),
+        0x21 => Some((0.4, 0.3)),
+        _ => None,
+    };
+    match rg {
+        0 => man(id),
+        1 => woman(id),
+        2 => dwarf(id),
+        3 => dwarf_woman(id),
+        4 => elf(id).or_else(|| elf_woman(id)),
+        5 => elf_woman(id),
+        _ => None,
+    }
+    .unwrap_or((1.0, 1.0))
+}
+
+/// Whether a morph slider runs inverted (Cheek Shallow / Full, 0xD) and whether it is signed (all but Ear Size, 0x20): the
+/// flags each setter gives 0x007FEBB0 and each getter 0x007FE9E0.
+pub fn flags(id: u8) -> (bool, bool) {
+    (id == 0xD, id != 0x20)
+}
+
+/// Whether a slider is one of the morph weights (0 to 0x21 but the eye colour, the eye shadow, the eye shape and the nose
+/// shape).
+pub fn is_weight(id: u8) -> bool {
+    id <= 0x21 && !matches!(id, 7 | 8 | 9 | 0xA | 0x1E)
+}
+
+/// A morph slider's value as the movie gives it made the weight the editor keeps (0x007FEBB0).
+pub fn weight(rg: u8, id: u8, v: f32) -> f32 {
+    let (lo, hi) = scales(rg, id);
+    let (invert, signed) = flags(id);
+    if signed {
+        let s = if v < 0.0 { lo } else { hi };
+        if invert { s - s * v } else { s * v }
+    } else if invert {
+        hi - (lo + hi) * (v + 1.0) * 0.5
+    } else {
+        (v + 1.0) * 0.5 * (lo + hi) - lo
+    }
+}
+
+/// A morph slider's kept weight as the movie is shown it (0x007FE9E0), -1 to 1.
+pub fn shown(rg: u8, id: u8, w: f32) -> f32 {
+    if !is_weight(id) {
+        return w;
+    }
+    let (lo, hi) = scales(rg, id);
+    let (invert, signed) = flags(id);
+    if !signed {
+        if lo + hi < 0.001 {
+            return if invert { 1.0 } else { 0.0 };
+        }
+        let f = 2.0 * (w + lo) / (lo + hi);
+        return (if invert { 1.0 - f } else { f - 1.0 }).clamp(-1.0, 1.0);
+    }
+    if w < -0.001 {
+        let w = if invert { lo - w } else { w };
+        (w / lo).max(-1.0)
+    } else if w <= 0.001 {
+        if invert { 1.0 } else { 0.0 }
+    } else {
+        let w = if invert { hi - w } else { w };
+        (w / hi).min(1.0)
+    }
+}
+
+/// The morph sliders' and the eye and nose shapes' values as 0x00805F20 reads them back from a preset's targets: a pair's
+/// positive target's weight less its negative one's (the face's target for the eyes' sliders), a shape the first of the race
+/// and gender's whose target weighs more than 0.001, counted from 1 (0 for none).
+pub fn read_back(rg: u8, models: &[(String, f32)]) -> Vec<(u8, f32)> {
+    let weight_of = |name: &str| {
+        models
+            .iter()
+            .find(|(m, _)| m.eq_ignore_ascii_case(name))
+            .map_or(0.0, |(_, w)| *w)
+    };
+    let mut out: Vec<(u8, f32)> = PAIRS
+        .iter()
+        .map(|(id, negative, positive)| {
+            let side = |names: &[&str]| names.first().map_or(0.0, |n| weight_of(n));
+            (*id, side(positive) - side(negative))
+        })
+        .collect();
+    let rg = usize::from(rg.min(5));
+    let eye = EYE_SHAPES[rg]
+        .iter()
+        .position(|(face, _, _)| weight_of(face) > 0.001)
+        .map_or(0.0, |i| (i + 1) as f32);
+    let nose = NOSE_SHAPES[rg]
+        .iter()
+        .position(|(face, _)| weight_of(face) > 0.001)
+        .map_or(0.0, |i| (i + 1) as f32);
+    out.push((0xA, eye));
+    out.push((0x1E, nose));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A morph slider's value made a weight and shown again is the value (0x007FEBB0 and 0x007FE9E0), for the signed, the
+    /// inverted and the unsigned ones; a preset's pair reads back as its positive target less its negative.
+    #[test]
+    fn weights_and_values() {
+        for rg in 0..6u8 {
+            for id in [0u8, 6, 0xD, 0xF, 0x17, 0x20, 0x21] {
+                for v in [-1.0f32, -0.4, 0.0, 0.3, 1.0] {
+                    // Cheek Shallow / Full and Cheek Width run 0 to 1 in the movie.
+                    if matches!(id, 0xD | 0xF) && v < 0.0 {
+                        continue;
+                    }
+                    let back = shown(rg, id, weight(rg, id, v));
+                    assert!((back - v).abs() < 1e-4, "rg {rg} id {id:#x}: {v} came back {back}");
+                }
+            }
+        }
+        // The human man's Mouth Height scales 0.8 either way.
+        assert!((weight(0, 0, -0.5) + 0.4).abs() < 1e-6);
+        let models = vec![
+            ("UH_MTH_14a_0".to_owned(), 0.3),
+            ("UH_MTH_05a_0".to_owned(), 0.1),
+            ("UHM_CHM_10a_0".to_owned(), 1.0),
+        ];
+        let read = read_back(0, &models);
+        let of = |id: u8| read.iter().find(|(i, _)| *i == id).map(|(_, w)| *w);
+        assert!((of(0).unwrap() - 0.2).abs() < 1e-6);
+        assert_eq!(of(0xA), Some(2.0));
+        assert_eq!(of(0x1E), Some(0.0));
+    }
+}
