@@ -24,7 +24,7 @@ use paragon_script::interact::{self, Interaction, Reposition, Step};
 use paragon_script::{CommandData, LOOPING, ObjectType, SUCCESSFUL};
 
 /// The script world object's state key for the controller's interaction count (`creature+0x778`): absent is 1.
-pub const INTERACTION_COUNT: &str = "interaction_count";
+pub use paragon_script::movement::INTERACTION_COUNT;
 
 /// The animation tables' number (anim_base): a row's `Type` bit 0 says it loops.
 const TABLE_ANIMATIONS: i32 = 0;

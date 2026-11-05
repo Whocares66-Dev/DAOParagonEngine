@@ -11,6 +11,7 @@ use super::performer::runs;
 use super::route::{PathAnswer, mover_of, request_path};
 use super::{ScriptCache, ScriptWorld, with_functions};
 use bevy::prelude::*;
+use paragon_script::movement::search_block;
 
 /// An approach under way.
 #[derive(Clone, Copy, Default)]
@@ -309,69 +310,9 @@ impl Approach {
     }
 }
 
-/// What the move update's search block (`if (bVar9)`, 0x007A9250) does on an update that searches: `first_call` is the block's
-/// first call (a search under way asks again with flag 4 and flag 3 cleared, so it only cancels the path), `chosen` flag 3
-/// (the goal chosen this update), `repath` state 2. With either of the last two the block stops the walker and files the
-/// 200 ms settling (0x007A92A1), and restarts the standing count (`int 1 = 0; flag 8 = 1`) unless the state is 2 (0x007A9250);
-/// a search made by the path's end alone (flag 0 clear or flag 4) does neither.
-#[derive(Debug, PartialEq, Eq)]
-struct SearchBlock {
-    settles: bool,
-    restarts: bool,
-}
-
-fn search_block(first_call: bool, chosen: bool, repath: bool) -> SearchBlock {
-    let runs = first_call && (chosen || repath);
-    SearchBlock {
-        settles: runs,
-        restarts: runs && !repath,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// MoveUpdate 0x007A9130: the search block's settling and count restart (see [`search_block`]).
-    #[test]
-    fn a_search_by_the_path_end_alone_neither_settles_nor_restarts_the_count() {
-        // Flag 3: both. State 2: the settling, the count kept. The path's end alone, or a search under way: neither.
-        assert_eq!(
-            search_block(true, true, false),
-            SearchBlock {
-                settles: true,
-                restarts: true
-            }
-        );
-        assert_eq!(
-            search_block(true, false, true),
-            SearchBlock {
-                settles: true,
-                restarts: false
-            }
-        );
-        assert_eq!(
-            search_block(true, true, true),
-            SearchBlock {
-                settles: true,
-                restarts: false
-            }
-        );
-        assert_eq!(
-            search_block(true, false, false),
-            SearchBlock {
-                settles: false,
-                restarts: false
-            }
-        );
-        assert_eq!(
-            search_block(false, true, false),
-            SearchBlock {
-                settles: false,
-                restarts: false
-            }
-        );
-    }
 
     fn run(here: f32, target: f32, sight: bool) -> Ranged {
         Ranged {

@@ -21,6 +21,7 @@
 
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
+use paragon_script::movement::{lerp_yaw, plain_placement};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A clip's root motion as the controller needs it before the clip plays.
@@ -146,24 +147,15 @@ struct Lerp {
     time_ms: i32,
 }
 
-/// One update's lerp of a place toward its target (`RootMotion::Update` 0x00A65ED0): while the time is before the end, the
-/// share of what is left that this step's `ms` is of the time left, at most 1.
+/// One update's lerp of a place toward its target (`RootMotion::Update` 0x00A65ED0), the rule in paragon_script::movement.
 pub fn lerp_toward(from: Vec3, target: Vec3, ms: i32, time_ms: i32, end_ms: i32) -> Vec3 {
-    if time_ms >= end_ms {
-        return from;
-    }
-    let share = (ms as f32 / (end_ms - time_ms) as f32).min(1.0);
-    from + (target - from) * share
-}
-
-/// The same for the yaw (radians): the shortest turn to the target (`Quaternion::Yaw` of target x conjugate) by the share.
-fn lerp_yaw(from: f32, target: f32, ms: i32, time_ms: i32, end_ms: i32) -> f32 {
-    if time_ms >= end_ms {
-        return from;
-    }
-    let share = (ms as f32 / (end_ms - time_ms) as f32).min(1.0);
-    let delta = (target - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
-    if delta.abs() < 1e-6 { from } else { from + delta * share }
+    Vec3::from(paragon_script::movement::lerp_toward(
+        from.to_array(),
+        target.to_array(),
+        ms,
+        time_ms,
+        end_ms,
+    ))
 }
 
 /// The root motion's frame in `Update`: the movement controller runs before it (its stop or turn begun or cut, its
@@ -277,7 +269,7 @@ fn apply(
                     continue;
                 }
                 let z = g.map_or(here.z, |g| g.walk_height(here.to_array(), [here.x, here.y]));
-                let placed = plain_placement(place, z);
+                let placed = Vec3::from(plain_placement(place.to_array(), z));
                 positions.insert(object.0, placed.to_array());
                 placed
             }
@@ -309,23 +301,9 @@ fn apply(
     }
 }
 
-/// `CCObject::SetPosition` without the controller (0x006A3150's `+0x420` set branch): the root motion's x and y at the ground's z,
-/// whatever z the clip's translation gives (the new z is the ground under the place before the step).
-fn plain_placement(place: Vec3, ground_z: f32) -> Vec3 {
-    place.truncate().extend(ground_z)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A corpse is placed plainly (ApplyRootMotion 0x006A3150, +0x420 set): the clip's x and y, the ground's z, never a z
-    /// the clip or a table under it gives.
-    #[test]
-    fn a_dead_creatures_root_motion_is_a_plain_placement_at_the_ground() {
-        let at = plain_placement(Vec3::new(-1.5, -3.3, 0.83), 0.0);
-        assert_eq!(at, Vec3::new(-1.5, -3.3, 0.0));
-    }
 
     /// The walk's stop to the pause, from the install: 0.813 m over 1.033 s, no turn; played from (10, 0) facing -x
     /// (a quarter turn), halfway it is partway along -x, at the end ~0.81 m out.
@@ -351,29 +329,5 @@ mod tests {
         assert!(half.x < 10.0 && half.x > end.x, "{half} {end}");
         assert!((end.x - (10.0 - 0.813)).abs() < 0.05 && end.y.abs() < 0.05, "{end}");
         assert!((facing - std::f32::consts::FRAC_PI_2).abs() < 0.02);
-    }
-
-    #[test]
-    fn the_lerp_closes_on_its_target_by_the_end_time() {
-        let (from, target) = (Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0));
-        // A step of 17 ms with 341 ms left covers a twentieth of the way; the last step, all that is left.
-        let p = lerp_toward(from, target, 17, 17, 341);
-        assert!((p.x - 3.0 * 17.0 / 324.0).abs() < 1e-5, "{p}");
-        assert_eq!(lerp_toward(from, target, 400, 17, 341), target);
-        // Past the end it holds.
-        assert_eq!(lerp_toward(Vec3::X, target, 17, 341, 341), Vec3::X);
-        // Frames of 17 ms reach the target at the end.
-        let (mut at, mut ms) = (from, 0);
-        while ms < 341 {
-            ms += 17;
-            at = lerp_toward(at, target, 17, ms, 341);
-        }
-        assert!((at - target).length() < 1e-4, "{at}");
-    }
-
-    #[test]
-    fn the_yaw_takes_the_shortest_way() {
-        let y = lerp_yaw(3.0, -3.0, 50, 50, 100);
-        assert!((y - (std::f32::consts::TAU - 3.0)).abs() < 1e-4, "{y}");
     }
 }

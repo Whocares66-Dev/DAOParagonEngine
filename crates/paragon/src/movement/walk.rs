@@ -15,6 +15,7 @@ use crate::world::level::{ClipTree, Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use paragon_script::movement::{eased_speed, move_rate};
 use std::sync::{Arc, RwLock};
 
 pub struct WalkPlugin;
@@ -455,35 +456,6 @@ fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
         route.path.iter().map(|p| bevy_space(*p + lift)),
         Color::srgb(1.0, 0.6, 0.1),
     );
-}
-
-/// How fast a mover's speed eases toward the speed it wants, metres a second a second (0x00A635D0:
-/// the frame's milliseconds times 0.001 times 8, up or down).
-const ACCELERATION: f32 = 8.0;
-
-/// A mover's speed after a frame of `dt` seconds (`UpdateSpeed` 0x00A635D0): toward the speed it wants by at most
-/// [`ACCELERATION`] x `dt`, never past it. The set-off of a run with no start clip (a fight, or a row with no node) is this
-/// alone: 0 to a human's run speed in about 0.44 s; a start clip's, which the rule below skips, is its root motion's.
-fn eased_speed(speed: f32, pace: f32, dt: f32) -> f32 {
-    let change = ACCELERATION * dt;
-    speed + (pace - speed).clamp(-change, change)
-}
-
-/// The rate every leaf of the movement tree plays at for a speed (animmove, 0xA6AA70): below the walk
-/// speed over what the walk cycle covers, between the walk and run speeds a line from walk speed over
-/// walk cover to run speed over run cover, above the run speed over what the run covers. Each pair
-/// is a speed and the speed its cycle was authored at.
-fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
-    let ((game_walk, anim_walk), (game_run, anim_run)) = (walk, run);
-    let (kw, kr) = (game_walk / anim_walk.max(0.01), game_run / anim_run.max(0.01));
-    let span = game_run - game_walk;
-    if span.abs() <= 1e-6 || speed > game_run - 1e-6 {
-        speed / anim_run.max(0.01)
-    } else if speed < game_walk - 1e-6 {
-        speed / anim_walk.max(0.01)
-    } else {
-        kw + (kr - kw) * (speed - game_walk) / span
-    }
 }
 
 /// A transition row's clip for a creature (its node in its graph, its `.gad` and the root motion's totals): none in
@@ -1239,32 +1211,21 @@ fn walk(
     }
 }
 
-/// `MovementController::StepPosition` (0x00A63D50): the frame's target along the desired direction by `StepLength` (0x00A63100,
-/// the speed times the frame's seconds), times the corner factor (1: see the call).
+/// `MovementController::StepPosition` (0x00A63D50), the rule in paragon_script::movement.
 pub(crate) fn step_position(here: Vec2, direction: Vec2, speed: f32, dt: f32) -> Vec2 {
-    here + direction * (speed * dt)
+    Vec2::from(paragon_script::movement::step_position(
+        here.to_array(),
+        direction.to_array(),
+        speed,
+        dt,
+    ))
 }
 
-/// The path follower's frame (#291; `MovementController::AdvanceAlongPath` 0x00A63F40, from `FollowPath` 0x00A64350, which
-/// `MoveUpdate` 0x007A9130 calls with the creature's position before `SetPosition` moves it there by its controller): from
-/// `here`, with `way` to the next waypoint and `step` the frame's distance, the frame's target and whether the waypoint is
-/// passed. A waypoint no farther than the step is the target and is passed at once (`AdvanceWaypoint` 0x00A63E10),
-/// whatever the controller then does with the step; otherwise the target is the step along the way. So a waypoint the
-/// controller holds a few centimetres short of (a wall's skin at a corner) is left behind and the next frame aims at the
-/// one after, along which the controller slides on.
-/// Not ported: the stop distance on the last waypoint (path +0x90) and the facing aimed past a waypoint within 0.5 m.
+/// The path follower's frame (`AdvanceAlongPath` 0x00A63F40), the rule in paragon_script::movement.
 pub(crate) fn follow(here: Vec2, way: Vec2, step: f32) -> (Vec2, bool) {
-    if way.length() <= step {
-        (here + way, true)
-    } else {
-        (here + way.normalize_or_zero() * step, false)
-    }
+    let (to, passed) = paragon_script::movement::follow(here.to_array(), way.to_array(), step);
+    (Vec2::from(to), passed)
 }
-
-/// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
-/// straight down): the most a frame's slide adds (20 m/s for a frame of a tenth of a second), two of the widest capsules
-/// (a bronto's 0.9 m) and the skin, with room to spare.
-const OBSTACLE_REACH: f32 = 6.0;
 
 /// A creature's step to `next` by its controller (0x006B6880, from the creature update 0x006BBA30; the move of
 /// PATHFINDING.md, "How a walking creature gets its z"): walls, placeables and the other creatures stop it or turn it
@@ -1285,7 +1246,7 @@ pub(crate) fn controller_move(
     let mut f = paragon_script::Functions::new(&mut script.0);
     f.data = data;
     let capsule = f.controller_of(object);
-    let others = obstacles(&f, object, positions, next);
+    let others = paragon_script::movement::obstacles(&f, object, positions, next.to_array());
     // A step that found no ground left the capsule apart from the creature: it starts from there.
     let start = walker
         .capsule
@@ -1313,52 +1274,6 @@ pub(crate) fn controller_move(
     }
 }
 
-/// The other creatures' controllers a walker's moves meet (PhysX's `Controller::move` takes every other controller its
-/// filter keeps; the game's keeps those whose interaction flag is not EXCLUDE, DAOLib dev/PATHFINDING.md, "The
-/// controller's descriptor and its move"): the creatures of its area, at their places this frame, with
-/// their capsules. A creature's flag is INCLUDE while its `+0x778` count is above 0 and its `+0x1AC` byte is set
-/// (0x0069EB60; the count starts at 1, 0x006BA3A4), else EXCLUDE. INFERRED: `+0x1AC` (CCObject's vfunction 80,
-/// 0x0069A950, which also adds the object to its area's physics) is taken as the object being active, and the count's
-/// drop to 0 (0x006A0DF0, from an animation event, 0x006C0BF0) as death's; the count's other changes (sub-actions 37 and
-/// 51, the CCCreature vfunctions 29 and 30, SetObjectProperty and 0x0069EBB0's other callers; DAOLib dev/PATHFINDING.md,
-/// "The controller's descriptor and its move") are not modelled; nor are the two sub-actions that take the count down while
-/// they play (`AdjustControllerInteractionCount` 0x006A0E30, read from `PlayAnimation` 0x007A4390 at 0x007A462F/0x007A467E when
-/// its flag 5 is set, and from `ExecuteEffect` 0x007AAC10 at 0x007AAFEB, 0x007AB2B7 and 0x007AB7AE for an effect's animation
-/// with its flag set: the creature then blocks no other controller until the animation ends). The rule itself, that each
-/// controller whose flag is not EXCLUDE is an obstacle of every other's sweep and no other test (no group, no team), is
-/// `Controller::move` 0x10005FC0's in nxcharacter.dll (DAOLib dev/PATHFINDING.md), read. The creatures farther than
-/// [`OBSTACLE_REACH`] from the step's target are left out: the sweep cannot reach them.
-fn obstacles(
-    f: &paragon_script::Functions,
-    object: u32,
-    positions: &std::collections::HashMap<u32, [f32; 3]>,
-    toward: Vec2,
-) -> Vec<([f32; 3], paragon_script::Controller)> {
-    let Some(area) = f.world.get(object).map(|o| o.area) else {
-        return Vec::new();
-    };
-    f.world
-        .ids()
-        .into_iter()
-        .filter(|&id| id != object)
-        .filter_map(|id| {
-            let o = f.world.get(id)?;
-            if o.kind != paragon_script::ObjectType::Creature
-                || o.area != area
-                || !o.active
-                || f.world.creature_dead(id)
-                // An interaction's sub-action 53 sets the controller count to 0 (SetControllerInteractionCount 0x0069EBB0):
-                // EXCLUDE, so no sweep meets it (scripting/interact.rs).
-                || o.state.get(crate::scripting::interact::INTERACTION_COUNT) == Some(&0)
-            {
-                return None;
-            }
-            let feet = positions.get(&id).copied().unwrap_or(o.position);
-            ((feet[0] - toward.x).hypot(feet[1] - toward.y) <= OBSTACLE_REACH).then(|| (feet, f.controller_of(id)))
-        })
-        .collect()
-}
-
 /// A route found at the start (PARAGON_ROUTE) is the creature's to walk, where there is one.
 fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker, With<crate::world::level::Player>>) {
     if route.path.len() < 2 {
@@ -1370,64 +1285,14 @@ fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker, With<crate
     }
 }
 
-/// `MovementController::CornerFactor` (0x00A63450, from `FollowPath` 0x00A64350; the name misleads: it reads the ground's
-/// slope): the share of a step a run out of combat takes, `d = -dot(ground normal, facing) * 0.65` (0.65, double 0x00B596D8),
-/// none cut where `d` is not above 0 (level ground, or downhill), else `max(0, 1 - d)`. The normal is the creature's cached
-/// ground (`RefreshGroundCache` 0x006954C0, +0x1B0, which the controller's input holds at +0x20), the facing its forward vector
-/// (+0x130, the input's +0x10): running straight up a slope of 30 degrees takes 0.675 of the step.
+/// `MovementController::CornerFactor` (0x00A63450), the rule in paragon_script::movement.
 pub(crate) fn slope_factor(normal: Vec3, facing: Vec3) -> f32 {
-    let d = -normal.dot(facing.normalize_or_zero()) * 0.65;
-    if d > 0.0 { (1.0 - d).max(0.0) } else { 1.0 }
+    paragon_script::movement::slope_factor(normal.to_array(), facing.to_array())
 }
 
 #[cfg(test)]
 mod physics_tests {
     use super::*;
-
-    /// A run's step is cut climbing a slope only: level ground and downhill take all of it, straight up 30 degrees 0.675, and
-    /// across the slope all of it.
-    #[test]
-    fn a_run_is_cut_climbing_a_slope() {
-        let level = Vec3::Z;
-        assert_eq!(slope_factor(level, Vec3::Y), 1.0);
-        let slope = Vec3::new(0.0, -0.5, 0.866_025_4).normalize();
-        assert!((slope_factor(slope, Vec3::Y) - (1.0 - 0.65 * 0.5)).abs() < 1e-5);
-        assert_eq!(slope_factor(slope, Vec3::NEG_Y), 1.0);
-        assert_eq!(slope_factor(slope, Vec3::X), 1.0);
-    }
-
-    /// A drive steps along its desired direction by the speed times the frame, with no waypoint to reach or stop at (a one-metre
-    /// path's step was cut at the metre and ended at a cell not walkable).
-    #[test]
-    fn a_drive_steps_along_its_direction_with_no_end() {
-        let mut at = Vec2::new(3.0, 4.0);
-        for _ in 0..1000 {
-            at = step_position(at, Vec2::X, 3.5, 0.01);
-        }
-        assert!((at - Vec2::new(38.0, 4.0)).length() < 1e-2, "{at}");
-    }
-
-    /// The speed eases at 8 m/s a second (`UpdateSpeed`): from rest to a 3.5 m/s run in 0.44 s, covering 0.77 m, not 3.5 m/s
-    /// at once; and it never passes the speed wanted, up or down.
-    #[test]
-    fn the_set_off_eases_at_eight_metres_a_second_squared() {
-        let dt = 1.0 / 100.0;
-        let (mut speed, mut covered) = (0.0_f32, 0.0_f32);
-        for frame in 1..=20 {
-            speed = eased_speed(speed, 3.5, dt);
-            covered += speed * dt;
-            if frame == 10 {
-                assert!((speed - 0.8).abs() < 1e-5, "{speed}");
-            }
-        }
-        assert!((speed - 1.6).abs() < 1e-5 && covered < 0.2, "{speed} {covered}");
-        for _ in 0..100 {
-            speed = eased_speed(speed, 3.5, dt);
-        }
-        assert_eq!(speed, 3.5);
-        assert_eq!(eased_speed(0.2, 0.0, 1.0), 0.0);
-        assert!((eased_speed(3.5, 0.0, dt) - 3.42).abs() < 1e-5);
-    }
 
     /// A move that ends with its cycle the main clip hands to the pause; a pause already, a command's clip or no clip do not.
     #[test]

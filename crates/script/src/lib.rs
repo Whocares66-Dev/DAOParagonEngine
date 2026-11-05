@@ -23,6 +23,7 @@ pub mod idle_twitch;
 pub mod in_way;
 mod interface;
 mod items;
+pub mod movement;
 mod party;
 pub mod random;
 pub use items::clear_newly_acquired;
