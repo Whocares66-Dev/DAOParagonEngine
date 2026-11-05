@@ -1350,6 +1350,7 @@ pub(crate) fn carry_out(
                 let probe = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                     f.safe_probe(object.0, true)
                 });
+                info!("jump of {} to {target:?} (kind {})", object.0, command.kind);
                 let target = match grid.as_ref() {
                     Some(g) => {
                         // Reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178, pushed
@@ -1358,8 +1359,12 @@ pub(crate) fn carry_out(
                         let reachable = command.kind == JUMP_TO_LOCATION && command.flag(0);
                         match crate::movement::walk::safe_spot(&g.0, target.to_array(), reach, reachable, None, &probe)
                         {
-                            Some(spot) => Vec3::from_array(spot),
+                            Some(spot) => {
+                                info!("jump of {} safe spot {spot:?}", object.0);
+                                Vec3::from_array(spot)
+                            }
                             None => {
+                                info!("jump of {} to {target:?} found no safe spot (reachable {reachable})", object.0);
                                 world.0.complete(object.0, FAILED);
                                 continue;
                             }
@@ -1373,6 +1378,7 @@ pub(crate) fn carry_out(
                     f.snap_placement(object.0, target.to_array())
                 });
                 let target = Vec3::from_array(target);
+                info!("jump of {} lands at {target:?} from {:?}", object.0, at.translation);
                 at.translation = target;
                 // SetPositionBase stores the place at once: the next creature's jump this frame (a party sent to one
                 // waypoint) reads it among the creatures' discs.
