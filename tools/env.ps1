@@ -47,3 +47,11 @@ if (-not $env:PARAGON_NO_SCCACHE -and -not $env:RUSTC_WRAPPER -and (Get-Command 
     if (-not $env:SCCACHE_DIR) { $env:SCCACHE_DIR = 'C:\project\sccache' }
     if (-not $env:SCCACHE_CACHE_SIZE) { $env:SCCACHE_CACHE_SIZE = '60G' }
 }
+# sccache hashes every CARGO_* variable rustc inherits, so a CARGO_TARGET_DIR (each helper has its own) makes every crate a
+# miss in another helper's directory: with sccache on, the directory goes to cargo as --target-dir instead, and
+# build.ps1 and check.ps1 pass $TargetDirArgs after the subcommand.
+$TargetDirArgs = @()
+if ($env:RUSTC_WRAPPER -eq 'sccache' -and $env:CARGO_TARGET_DIR) {
+    $TargetDirArgs = @('--target-dir', $env:CARGO_TARGET_DIR)
+    Remove-Item Env:CARGO_TARGET_DIR
+}

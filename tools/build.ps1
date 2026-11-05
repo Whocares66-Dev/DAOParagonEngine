@@ -15,7 +15,9 @@ $ErrorActionPreference = 'Stop'
 
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
-    & cargo @CargoArgs
+    # --target-dir after the subcommand (env.ps1 says why); cargo fmt has no target.
+    if ($TargetDirArgs.Count -and $CargoArgs[0] -ne 'fmt') { & cargo $CargoArgs[0] @TargetDirArgs @($CargoArgs | Select-Object -Skip 1) }
+    else { & cargo @CargoArgs }
     exit $LASTEXITCODE
 }
 finally {
