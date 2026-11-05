@@ -1350,7 +1350,7 @@ fn refresh_tree(
             weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
             abilities: o.abilities.clone(),
             tactics: paragon_core::tactics_of(w, id),
-            effects: effect_icons(&o.effects, |kind| {
+            effects: effect_icons(&o.effects, w.now, |kind| {
                 use paragon_core::Data;
                 data.m2da_int(136, "BConsiderHostile", kind, "").unwrap_or(0) != 0
             }),

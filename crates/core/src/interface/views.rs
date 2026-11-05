@@ -60,12 +60,16 @@ pub struct Member {
 }
 
 /// One of a creature's effect icons (`EffectDisplayEntry`, filled by `SyncFromEffect` 0x006A4360): `AbilityID` and
-/// `IsConsideredHostile`, which the effect bar reads (the movie's own `GetValue`s). Its remaining-time fields (the entry's
-/// fraction and milliseconds left) are not given: no path read for them in the movies' scripts here.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `IsConsideredHostile`, which the effect bar reads (the movie's own `GetValue`s), and the entry's `RemainingPercent` and
+/// `RemainingTime`: `(duration - elapsed) / duration` (0 for a duration of 0, a permanent effect, and so for a sustained
+/// ability's icon) and the milliseconds left (`SyncFromEffect` 0x006A4360, which `GameModeExplore::Update` 0x00712F90 runs
+/// on the controlled creature every frame through `CCCreature::UpdateAbilityEffectStatus` 0x006BCF50).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EffectIcon {
     pub ability: i32,
     pub hostile: bool,
+    pub remaining_percent: f32,
+    pub remaining_ms: i32,
 }
 
 /// What `CCCreature::RefreshEffectList` (0x006B9470) lists for a creature: the effects `EffectsHolder::GetAbilityEffects`
@@ -74,7 +78,7 @@ pub struct EffectIcon {
 /// (visual), 6 or 10; and `EffectsHolder::CollectEffects` (0x00A64D80) adds a duration type of 5 (innate) or 6 (death) and
 /// an invalid effect. An icon's hostility is the effects table's `BConsiderHostile` at the effect's type
 /// (`CGameEffect::ConsidersHostile` 0x00A653B0, table 0x88).
-pub fn effect_icons(effects: &[EffectData], hostile_type: impl Fn(i32) -> bool) -> Vec<EffectIcon> {
+pub fn effect_icons(effects: &[EffectData], now: f64, hostile_type: impl Fn(i32) -> bool) -> Vec<EffectIcon> {
     let mut icons: Vec<EffectIcon> = Vec::new();
     for e in effects {
         let shown = e.ability != 0
@@ -83,9 +87,22 @@ pub fn effect_icons(effects: &[EffectData], hostile_type: impl Fn(i32) -> bool) 
             && !e.invalid
             && icons.iter().all(|i| i.ability != e.ability);
         if shown {
+            // A temporary effect's time left on the world's clock (its elapsed time is the duration less this).
+            let left = e.ends.map_or(0.0, |end| (end - now).max(0.0));
+            let duration = f64::from(e.duration);
             icons.push(EffectIcon {
                 ability: e.ability,
                 hostile: hostile_type(e.kind),
+                remaining_percent: if e.ends.is_none() || duration <= 0.0 {
+                    0.0
+                } else {
+                    (left / duration) as f32
+                },
+                remaining_ms: if e.ends.is_none() {
+                    0
+                } else {
+                    (left * 1000.0).round() as i32
+                },
             });
         }
     }
@@ -536,19 +553,45 @@ mod tests {
             invalid,
             effect(12, 2, 1058),
         ];
-        let icons = effect_icons(&list, |kind| kind == 1058);
+        let icons = effect_icons(&list, 0.0, |kind| kind == 1058);
         assert_eq!(
             icons,
             vec![
                 EffectIcon {
                     ability: 200253,
-                    hostile: false
+                    hostile: false,
+                    ..Default::default()
                 },
                 EffectIcon {
                     ability: 12,
-                    hostile: true
+                    hostile: true,
+                    ..Default::default()
                 }
             ]
         );
+    }
+
+    /// A sustained ability's effect is permanent: its icon says 0 and 0, and the movie's blink never starts. A timed one
+    /// says the fraction and the milliseconds left (SyncFromEffect 0x006A4360).
+    #[test]
+    fn an_icon_says_what_is_left_of_its_effect() {
+        let permanent = EffectData {
+            ability: 704,
+            duration_type: 2,
+            ..Default::default()
+        };
+        let timed = EffectData {
+            ability: 100,
+            duration_type: 2,
+            duration: 20.0,
+            ends: Some(110.0),
+            ..Default::default()
+        };
+        let icons = effect_icons(&[permanent, timed.clone()], 105.0, |_| false);
+        assert_eq!((icons[0].remaining_percent, icons[0].remaining_ms), (0.0, 0));
+        assert_eq!((icons[1].remaining_percent, icons[1].remaining_ms), (0.25, 5000));
+        // Past its end it reads nothing left, never negative.
+        let icons = effect_icons(&[timed], 130.0, |_| false);
+        assert_eq!((icons[0].remaining_percent, icons[0].remaining_ms), (0.0, 0));
     }
 }

@@ -1301,11 +1301,23 @@ impl Tree {
             ["Tactics", rest @ ..] => crate::ui::tactics::get(m.id, m.tactics.as_ref()?, rest),
             ["Portrait"] => m.portrait.clone(),
             ["PortraitProperties", "PortraitTint"] => Some(m.portrait_tint.to_string()),
+            // The list's own notice, as a container's is (the movie observes it and then pulls the members): its string form,
+            // which changes when an icon comes or goes (INFERRED: that the engine's list notifies on a change of its
+            // membership, as `Conversation.Responses` does; the movie reads `GetNumMembers` and the members after it).
+            ["EffectList"] => Some(
+                m.effects
+                    .iter()
+                    .map(|i| format!("{}:{}", i.ability, i.hostile))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
             ["EffectList", n, field] => {
                 let icon = m.effects.get(n.parse::<usize>().ok()?)?;
                 match *field {
                     "AbilityID" => Some(icon.ability.to_string()),
                     "IsConsideredHostile" => Some(u8::from(icon.hostile).to_string()),
+                    "RemainingPercent" => Some(number(icon.remaining_percent)),
+                    "RemainingTime" => Some(icon.remaining_ms.to_string()),
                     _ => None,
                 }
             }
@@ -1659,6 +1671,35 @@ mod tests {
         assert_eq!(
             t.get("GUI.SelectedChar.Stats.QuickSlots.0.Status").as_deref(),
             Some("1")
+        );
+    }
+
+    /// The effect bar's icons (EffectBar.as UpdateEffectList): the list's notice changes when an icon comes, so the movie
+    /// pulls the count and each icon's ability, hostility and what is left of it.
+    #[test]
+    fn the_effect_list_notices_a_mode_and_gives_its_icon() {
+        use paragon_core::views::EffectIcon;
+        let mut t = tree();
+        assert_eq!(t.get("GUI.SelectedChar.EffectList").as_deref(), Some(""));
+        assert_eq!(t.count("GUI.SelectedChar.EffectList"), 0);
+        t.members[0].effects.push(EffectIcon {
+            ability: 704,
+            ..EffectIcon::default()
+        });
+        assert_ne!(t.get("GUI.SelectedChar.EffectList").as_deref(), Some(""));
+        assert_eq!(t.count("GUI.SelectedChar.EffectList"), 1);
+        assert_eq!(t.get("GUI.SelectedChar.EffectList.0.AbilityID").as_deref(), Some("704"));
+        assert_eq!(
+            t.get("GUI.SelectedChar.EffectList.0.IsConsideredHostile").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            t.get("GUI.SelectedChar.EffectList.0.RemainingPercent").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            t.get("GUI.SelectedChar.EffectList.0.RemainingTime").as_deref(),
+            Some("0")
         );
     }
 
