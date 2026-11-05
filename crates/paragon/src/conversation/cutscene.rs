@@ -2919,13 +2919,9 @@ mod tests {
 
     #[test]
     fn a_stage_camera_is_lifted_by_the_ground_under_its_looking_at_places_for_types_1_and_3_only() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(ground) = crate::test_support::shared_ground("ost000a") else {
             return;
-        }
-        let install =
-            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let ground = crate::movement::ground::Ground::read(&install, "ost000a").expect("scene");
+        };
         // Two places on Ostagar's ramp, at z 0 in a stage put at (648, 278): the ground isn't at 0.
         let place = |tag: &str, x: f32| daolib_sys::StagePlace {
             tag: tag.into(),
