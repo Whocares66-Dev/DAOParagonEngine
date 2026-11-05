@@ -42,8 +42,11 @@ fn ground_distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// The area's creature tree (KDCreatureBranch / KDCreatureNode), which the newcomers come out of in its walk's order, not
 /// by distance nor by id: whoever the walk meets first is announced first, and a creature's first combat round is run on
 /// its first hostile APPEAR (#304: vanilla's hurlocks go for Shale, met first, though the hero is nearer and more hated).
+#[derive(Debug)]
 enum KdTree {
-    Leaf(u32, [f32; 3]),
+    /// A creature's id, its place and whether the walk may take it: the flags the rebuild kept (dead, bit 0, and active,
+    /// bit 2; the leaf is taken with bit 0 clear and bit 2 set, 0x00685B50), as they were then, not as they are now.
+    Leaf(u32, [f32; 3], bool),
     Branch {
         axis: usize,
         split: f32,
@@ -63,10 +66,10 @@ impl KdTree {
     /// vector (+0x680), the order objects joined it; ties are taken by id here, as ids follow that order (inferred: after
     /// a load objects join in the loader's order, not by id; over 32 the introsort's order of ties is not kept anyway).
     /// DAOLib dev/script_commands/effect_access.md, "The area's creature tree" (fa36c8d).
-    fn build(mut items: Vec<(u32, [f32; 3])>, axis: usize) -> Option<KdTree> {
+    fn build(mut items: Vec<(u32, [f32; 3], bool)>, axis: usize) -> Option<KdTree> {
         match items.len() {
             0 => None,
-            1 => Some(KdTree::Leaf(items[0].0, items[0].1)),
+            1 => Some(KdTree::Leaf(items[0].0, items[0].1, items[0].2)),
             _ => {
                 items.sort_by(|a, b| a.1[axis].total_cmp(&b.1[axis]).then(a.0.cmp(&b.0)));
                 let (first, last) = (items[0].1[axis], items[items.len() - 1].1[axis]);
@@ -90,8 +93,8 @@ impl KdTree {
     /// `update`'s `view`.
     fn walk(&self, centre: [f32; 3], radius: f32, out: &mut Vec<u32>) {
         match self {
-            KdTree::Leaf(id, at) => {
-                if distance_squared(*at, centre) <= radius * radius {
+            KdTree::Leaf(id, at, live) => {
+                if *live && distance_squared(*at, centre) <= radius * radius {
                     out.push(*id);
                 }
             }
@@ -112,20 +115,44 @@ impl KdTree {
     }
 }
 
+/// The areas' creature trees as the frame's rebuild left them (`CCArea::RebuildCreatureTree` 0x00686C10, area +0x584),
+/// which the area's sphere query (0x00686F70) walks: a snapshot, so a creature that moved, died or woke since is met as it
+/// was, and one made since is not met until the next rebuild.
+#[derive(Debug, Default)]
+pub struct CreatureTrees(std::collections::HashMap<u32, KdTree>);
+
+/// The rebuild, from scratch, once a frame: `World_Update` (0x0064B010, at 0x0064B05F) before the creatures' updates, not
+/// while paused, in whatever game mode (its caller's gate is the controlled creature's area, 0x005D6B30, where every area's is
+/// built here: a creature elsewhere is the host's to keep out of its area). The members are the creatures in a room
+/// (`view` of itself, +0x41C): items and projectiles in the area's member vector are no creature (`GetCreatureById`), and
+/// the dead and inactive are built in, as they shape its splits; each leaf keeps whether it is alive and active as of now.
+/// [`perceive_with`] does it at its head, and the host does it itself where it does not perceive (a conversation).
+pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool) {
+    let mut members: std::collections::HashMap<u32, Vec<(u32, [f32; 3], bool)>> = std::collections::HashMap::new();
+    for id in world.ids() {
+        if let Some(o) = world.get(id).filter(|o| o.kind == ObjectType::Creature)
+            && view(world, id, id)
+        {
+            members
+                .entry(o.area)
+                .or_default()
+                .push((id, o.position, o.active && !world.creature_dead(id)));
+        }
+    }
+    world.creature_trees = CreatureTrees(
+        members
+            .into_iter()
+            .filter_map(|(area, items)| Some((area, KdTree::build(items, 0)?)))
+            .collect(),
+    );
+}
+
 /// The creatures of an area's tree a sphere query about `centre` meets, in the walk's order (`CCArea::SpatialQuerySphere`
-/// 0x00686F70), for the commands that ask the area directly (`GetClusterCenter` 0x00671980). The tree is built here from
-/// the creatures as they stand, where the exe's is the snapshot World_Update takes once a frame (and only of those in a
-/// room: not read here, inferred); the dead and inactive are in it, for the caller's flags to filter.
+/// 0x00686F70: the leaves alive and active when the tree was rebuilt), for the commands that ask the area directly
+/// (`GetClusterCenter` 0x00671980). None where the area has no tree (0x00686F70 walks only a set root).
 pub(crate) fn creatures_near(world: &World, area: u32, centre: [f32; 3], radius: f32) -> Vec<u32> {
-    let members: Vec<(u32, [f32; 3])> = world
-        .ids()
-        .into_iter()
-        .filter_map(|id| world.get(id).map(|o| (id, o)))
-        .filter(|(_, o)| o.kind == ObjectType::Creature && o.area == area)
-        .map(|(id, o)| (id, o.position))
-        .collect();
     let mut met = Vec::new();
-    if let Some(tree) = KdTree::build(members, 0) {
+    if let Some(tree) = world.creature_trees.0.get(&area) {
         tree.walk(centre, radius, &mut met);
     }
     met
@@ -488,6 +515,8 @@ pub fn perceive_with(
     // The milliseconds since the last update (the countdowns count in explore and combat only; a gap is one frame at most).
     let frame_ms = ((world.now - world.perceive_clock).clamp(0.0, 1.0) * 1000.0) as f32;
     world.perceive_clock = world.now;
+    // The creature trees, before the creatures' updates and in every mode (World_Update's).
+    rebuild_creature_trees(world, view);
     // Perception runs in explore and combat alone (read: not in conversation, cutscenes, menus or loading).
     if !world.interface.game_mode.is_explore_or_combat() {
         return;
@@ -505,27 +534,12 @@ pub fn perceive_with(
         })
         .collect();
     candidates.sort_unstable();
-    // Each area's creature tree, built once before the creatures' updates as World_Update (0x0064B010) builds it (once a
-    // call, not while paused, for the controlled creature's area alone, 0x005D6B30; here every area's, which differs only
-    // for perceivers elsewhere); of every creature of the area in a room (the member vector +0x680 holds items and
-    // projectiles too, `GetCreatureById` keeps the creatures), the dead and inactive too (inferred: the leaves' flags,
-    // dead, party and active, a snapshot of the rebuild, filter the walk, not the build), as they shape its splits; the
-    // walk's leaves are then the candidates.
-    let mut members: std::collections::HashMap<u32, Vec<(u32, [f32; 3])>> = std::collections::HashMap::new();
-    for id in world.ids() {
-        if let Some(o) = world.get(id).filter(|o| o.kind == ObjectType::Creature)
-            && view(world, id, id)
-        {
-            members.entry(o.area).or_default().push((id, o.position));
-        }
-    }
-    let trees: std::collections::HashMap<u32, KdTree> = members
-        .into_iter()
-        .filter_map(|(area, items)| Some((area, KdTree::build(items, 0)?)))
-        .collect();
+    // The walk's leaves (the trees just rebuilt) are then the candidates.
+    let trees = std::mem::take(&mut world.creature_trees);
     for &id in &candidates {
-        update(world, id, &candidates, &trees, (frame_ms, &tracking), view, sight);
+        update(world, id, &candidates, &trees.0, (frame_ms, &tracking), view, sight);
     }
+    world.creature_trees = trees;
 }
 
 /// Whether a door (a placeable) blocks sight now (0x0074BCC0, lib-agent-2's reading): active, and
@@ -1154,7 +1168,11 @@ mod tests {
     #[test]
     fn newcomers_are_met_in_the_area_trees_walk_order() {
         let tree = KdTree::build(
-            vec![(1, [0.0, 0.0, 0.0]), (2, [10.0, 0.0, 0.0]), (3, [4.0, 0.0, 0.0])],
+            vec![
+                (1, [0.0, 0.0, 0.0], true),
+                (2, [10.0, 0.0, 0.0], true),
+                (3, [4.0, 0.0, 0.0], true),
+            ],
             0,
         )
         .unwrap();

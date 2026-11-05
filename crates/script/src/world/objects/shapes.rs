@@ -10,6 +10,12 @@ use crate::world::ObjectType;
 pub(super) const SHAPE_SPHERE: i32 = 1;
 pub(super) const SHAPE_CONE: i32 = 2;
 
+/// A creature's StealthRadius (+0x7F4): how near a stealthed creature has to be for `GetClusterCenter` to count it. The
+/// constructor's value (`InitMembers` 0x006B4532, the float at 0x00AE7130), which the creature's load replaces with its
+/// field of that name (`CCCreature::ReadFields` 0x006C0B19 and 0x006C0B36); no other code writes it, and no template of the
+/// install carries the field. INFERRED (#169): that a saved game's value is that one; the save reader does not give it.
+const STEALTH_RADIUS: f32 = 3.0;
+
 /// The radius of an ability's area (`GetClusterCenter`, effect_access.md): persistent.gda's (96)
 /// Radius at its AOE_Idx where that is not 0, else its AOE_Param1; doubled for an AOE_Type of 1.
 /// 0 with no tables at hand.
@@ -157,8 +163,9 @@ impl Functions<'_> {
     /// `GetClusterCenter` (0x00671980, DAOLib dev/script_commands/effect_access.md): the middle of the best cluster of
     /// the creator's enemies an ability's area would take. The candidates are what the area's creature tree meets in a
     /// sphere about the creator of its perception range (the float at +0x68 of the stats attribute, +0x7C4: the
-    /// creature's `PrimaryRange`, DAOLib dev/COMBAT.md), in the walk's order (`creatures_near`), the living and active
-    /// ones; a stealthed one the exe keeps only within a distance it reads at +0x7F4, not read: left out [I]. Each
+    /// creature's `PrimaryRange`, DAOLib dev/COMBAT.md), in the walk's order (`creatures_near`, the tree the frame's
+    /// rebuild left: the creatures in a room, alive and active then); a stealthed one is kept only within its
+    /// [`STEALTH_RADIUS`] of the creator (0x00671C30). Each
     /// living hostile candidate seeds a cluster of the living candidates in order, each joining when within the radius
     /// of the seed and of the members already in, as the exe tests it: a member is held to the new one by the distance
     /// worked out when it was a seed itself (a member that was no seed, an ally, or one after this seed is not held to
@@ -185,26 +192,35 @@ impl Functions<'_> {
         };
         let radius = ability_radius(self.data, ability);
         let dist = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
-        // (id, position, hostile to the creator), the living and active.
-        let found: Vec<(u32, [f32; 3], bool)> = crate::combat::perception::creatures_near(self.world, area, at, range)
-            .into_iter()
-            .filter_map(|id| self.world.get(id).map(|o| (id, o)))
-            .filter(|&(id, o)| {
-                o.active && !self.world.creature_dead(id) && o.state.get("stealth").copied().unwrap_or(0) == 0
-            })
-            .map(|(id, o)| (id, o.position, crate::combat::hostile_to(self.world, creator, id)))
-            .collect();
+        // (id, position, hostile to the creator, dead now): what the tree's walk meets, those alive and active when it was
+        // rebuilt (the query's flags), a stealthed one (+0x7F0) only within its StealthRadius of the creator (+0x7F4).
+        // One killed since the rebuild is in the list, and held out of the clusters below as the exe holds it (slot 0x1D0).
+        let found: Vec<(u32, [f32; 3], bool, bool)> =
+            crate::combat::perception::creatures_near(self.world, area, at, range)
+                .into_iter()
+                .filter_map(|id| self.world.get(id).map(|o| (id, o)))
+                .filter(|&(_, o)| {
+                    o.state.get("stealth").copied().unwrap_or(0) == 0 || dist(at, o.position) <= STEALTH_RADIUS
+                })
+                .map(|(id, o)| {
+                    let hostile = crate::combat::hostile_to(self.world, creator, id);
+                    (id, o.position, hostile, self.world.creature_dead(id))
+                })
+                .collect();
         let n = found.len();
         // Each seed's distances to the candidates after it, kept as the exe keeps them (zero where never worked out).
         let mut seen = vec![vec![0.0f32; n]; n];
         let mut best: Option<(usize, i32, Vec<usize>)> = None;
         for (seed, s) in found.iter().enumerate() {
-            if !s.2 {
+            if !s.2 || s.3 {
                 continue;
             }
             let mut members: Vec<usize> = Vec::new();
             let mut allies = 0;
             for (j, c) in found.iter().enumerate() {
+                if j != seed && c.3 {
+                    continue;
+                }
                 let d = if j == seed { 0.0 } else { dist(s.1, c.1) };
                 seen[seed][j] = d;
                 if d > radius {

@@ -589,6 +589,12 @@ pub(crate) fn run_scripts(
             }
             None => paragon_script::perceive(&mut world.0, &|_, _, _| true),
         }
+    } else {
+        // World_Update's rebuild of the creature trees is not the perception's: it runs in every mode (0x0064B05F).
+        match &ground {
+            Some(ground) => paragon_script::rebuild_creature_trees(&mut world.0, &|w, a, b| ground.views(w, a, b)),
+            None => paragon_script::rebuild_creature_trees(&mut world.0, &|_, _, _| true),
+        }
     }
     for line in done.log {
         info!("script: {line}");

@@ -5,6 +5,7 @@ use super::plot_actions::PlotActions;
 use super::shapes::in_shape;
 use super::shapes::{SHAPE_CONE, SHAPE_SPHERE};
 use super::*;
+use crate::combat::perception::rebuild_creature_trees;
 use crate::commands::Location;
 use crate::effects::EFFECT;
 use crate::interface::GameMode;
@@ -1343,6 +1344,7 @@ fn the_cluster_of_enemies_an_area_takes() {
     // Far off and out of the perception range: no cluster of its own counts.
     add([50.0, 0.0, 0.0], 1);
     let cluster = |world: &mut World, size: i32, fail: i32| {
+        rebuild_creature_trees(world, &|_, _, _| true);
         let mut f = Functions::new(world);
         f.data = Some(&Areas);
         f.cluster_center(me, 10, size, fail)
@@ -1356,6 +1358,7 @@ fn the_cluster_of_enemies_an_area_takes() {
     assert_eq!(cluster(&mut world, 2, 100).area, OBJECT_INVALID);
     // A placeable asks for none.
     let p = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+    rebuild_creature_trees(&mut world, &|_, _, _| true);
     let mut f = Functions::new(&mut world);
     f.data = Some(&Areas);
     assert_eq!(f.cluster_center(p, 10, 1, 0).area, OBJECT_INVALID);
@@ -1372,6 +1375,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", 1);
     }
+    rebuild_creature_trees(&mut world, &|_, _, _| true);
     let mut f = Functions::new(&mut world);
     f.data = Some(&Areas);
     let l = f.cluster_center(me, 10, 2, 0);
@@ -1383,6 +1387,61 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     );
     // Four wanted: the lone one is no cluster and the three are too few.
     assert_eq!(f.cluster_center(me, 10, 4, 0).area, OBJECT_INVALID);
+}
+
+/// The candidates are the area's creature tree as the frame's rebuild left it (`GetClusterCenter` 0x00671980 asks
+/// `CCArea::SpatialQuerySphere` 0x00686F70): a creature in no room is not in it, one made since the rebuild is not
+/// met until the next, and a stealthed enemy counts only within its StealthRadius of the creator.
+#[test]
+fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    let enemy = |world: &mut World, at: [f32; 3]| {
+        let o = world.add(ObjectType::Creature, "c", "c", area, at);
+        world.get_mut(o).unwrap().state.insert("group", 1);
+        o
+    };
+    let cluster = |world: &mut World| {
+        let mut f = Functions::new(world);
+        f.data = Some(&Areas);
+        f.cluster_center(me, 10, 2, 0).area != OBJECT_INVALID
+    };
+    let a = enemy(&mut world, [10.0, 0.0, 0.0]);
+    let b = enemy(&mut world, [10.5, 0.5, 0.0]);
+    // Before any rebuild there is no tree to ask; after one the pair is a cluster.
+    assert!(!cluster(&mut world));
+    rebuild_creature_trees(&mut world, &|_, _, _| true);
+    assert!(cluster(&mut world));
+    // One made since is not in the tree, so a third enemy (made dead too) changes nothing; one killed since is met as it
+    // was but joins no cluster.
+    let c = enemy(&mut world, [11.0, 0.0, 0.0]);
+    world.set_dead_for_test(c, true);
+    assert!(cluster(&mut world));
+    world.set_dead_for_test(a, true);
+    assert!(!cluster(&mut world), "with a dead the pair is one");
+    // A creature in no room (the host's view of itself false) is built into no tree.
+    world.set_dead_for_test(a, false);
+    rebuild_creature_trees(&mut world, &|_, id, _| id != b);
+    assert!(!cluster(&mut world), "b is in no room");
+    // A stealthed enemy counts only within its StealthRadius of the creator.
+    let stealthy = |at: [f32; 3]| {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+        for at in [at, [at[0] + 0.5, at[1], at[2]]] {
+            let o = world.add(ObjectType::Creature, "c", "c", area, at);
+            let state = &mut world.get_mut(o).unwrap().state;
+            state.insert("group", 1);
+            state.insert("stealth", 1);
+        }
+        rebuild_creature_trees(&mut world, &|_, _, _| true);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Areas);
+        f.cluster_center(me, 10, 2, 0).area != OBJECT_INVALID
+    };
+    assert!(stealthy([2.0, 0.0, 0.0]), "a pair within the radius is seen");
+    assert!(!stealthy([8.0, 0.0, 0.0]), "beyond the radius they are not");
 }
 
 #[test]

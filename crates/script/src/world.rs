@@ -339,6 +339,9 @@ pub struct World {
     pub play_zero: f64,
     /// What `now` was at the last perception update, for the stealth countdowns' milliseconds (perception.rs).
     pub perceive_clock: f64,
+    /// The areas' creature trees as the frame's rebuild left them (perception.rs's `rebuild_creature_trees`), which the
+    /// area's sphere query walks.
+    pub(crate) creature_trees: crate::combat::perception::CreatureTrees,
     /// The frame's number, moved on by `tick`: the objects' steps (`CCObject::StepCommands` 0x0073D320, once an update)
     /// are told apart by it, so a command whose sub-actions are done ends at a later step than the one that finished
     /// them (`World::complete`, `Object::finished`).
@@ -541,6 +544,7 @@ impl Default for World {
             timer_offset_ms: NEW_GAME_TIMER_MS,
             play_zero: 0.0,
             perceive_clock: 0.0,
+            creature_trees: Default::default(),
             step: 0,
             random: Randoms::default(),
             queue: Vec::new(),

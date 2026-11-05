@@ -62,7 +62,9 @@ pub use combat::melee_ring::{
 };
 pub use combat::modal::{TYPE_SHAPECHANGE, order_modal_off};
 pub use combat::perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
-pub use combat::perception::{Survival, SurvivalTables, blocks_sight, perceive_with, refresh_survival, survival};
+pub use combat::perception::{
+    Survival, SurvivalTables, blocks_sight, perceive_with, rebuild_creature_trees, refresh_survival, survival,
+};
 pub use combat::tactics::{TACTIC_USE_ITEM, Tactic, TacticsData, refresh_tactic_items, restore_tactics, tactics_of};
 pub use combat::threat::decay_threat;
 pub use combat::{
