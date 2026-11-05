@@ -1077,11 +1077,9 @@ mod tests {
     /// `bhm700ip_sidedoor`'s, COLLISION.md section 2) is one.
     #[test]
     fn the_tower_gates_are_not_doors() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         assert!(!is_door(&install, 220), "the closed gate");
         assert!(!is_door(&install, 219), "the open gate");
         assert!(is_door(&install, 94), "a side door");
@@ -1092,11 +1090,9 @@ mod tests {
     /// it is still met by the cursor and no longer by sight's or the walkers' masks; inactive, by nothing.
     #[test]
     fn the_cursor_meets_a_shape_with_nothing_drawn() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let (phy, mmh) = model_shapes(&install, "plc_invisowide_01_0").expect("the exit's shapes");
         let g = scene(&[]);
         let prop = g
@@ -1165,11 +1161,9 @@ mod tests {
     /// running game's cursor meets it, not one side of it as the `.phy` alone puts it.
     #[test]
     fn a_door_leaf_is_taken_in_its_nodes_frame() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let (phy, mmh) = model_shapes(&install, "plc_doorlgdwf_03_0").expect("the door's shapes");
         let meets = |mmh: &[u8], x: f32| {
             let g = scene(&[]);
@@ -1190,11 +1184,9 @@ mod tests {
     /// where the capsule along the file's own y lay on its side at z -0.70 to 0.23, reaching 0.83 m to either side.
     #[test]
     fn a_capsule_stands_along_the_files_z() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let (phy, mmh) = model_shapes(&install, "plc_fade_pedestal_0").expect("the pedestal's shapes");
         let shapes = daolib_sys::physics_shapes(&phy);
         let [capsule] = shapes.as_slice() else {
@@ -1295,12 +1287,10 @@ mod tests {
     /// wall, which the controller does not walk through).
     #[test]
     fn a_walker_climbs_ostagars_ramp_in_long_steps() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let ground = Ground::read(&install, "ost000a").expect("scene");
+        };
+        let ground = crate::test_support::shared_ground("ost000a").expect("scene");
         let (start, end) = ([648.0f32, 278.0], [667.0f32, 238.2]);
         let mut at = [start[0], start[1], ground.height([start[0], start[1], 9.1])];
         let steps = 25;
@@ -1339,12 +1329,9 @@ mod tests {
     /// was 2.6 cm off on average along this walk.
     #[test]
     fn a_hero_climbs_the_tower_stair_as_the_game_has_it() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(ground) = crate::test_support::shared_ground("lak303d") else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let ground = Ground::read(&install, "lak303d").expect("scene");
+        };
         let track: [[f32; 3]; 15] = [
             [4.017, 3.053, 0.528],
             [4.237, 3.350, 0.319],
@@ -1385,12 +1372,9 @@ mod tests {
     /// from the foot of the stair stops inside it, its capsule clear of every shape there (#72).
     #[test]
     fn the_tower_walls_stop_a_walker() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(ground) = crate::test_support::shared_ground("lak303d") else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let ground = Ground::read(&install, "lak303d").expect("scene");
+        };
         let capsule = paragon_script::Controller::new(1.6, 0.35);
         let start = [4.017, 3.053, 0.528];
         for (dx, dy) in [(30.0, 0.0), (-30.0, 0.0), (0.0, 30.0), (0.0, -30.0)] {
@@ -1409,12 +1393,9 @@ mod tests {
     /// The wall pulls the actual camera in; PhysX 5 matches within three centimetres.
     #[test]
     fn the_tower_stair_camera_matches_vanillas_rendered_eye() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(ground) = crate::test_support::shared_ground("lak303d") else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let ground = Ground::read(&install, "lak303d").expect("scene");
+        };
         let from = [4.017, 3.053, 2.069175];
         let to = [6.836078, 3.053, 3.095235];
         let hit = ground
@@ -1431,12 +1412,10 @@ mod tests {
     /// the tower's walls; a short line across the floor there meets nothing.
     #[test]
     fn the_physics_walk_line_is_stopped_by_walls() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let ground = Ground::read(&install, "lak303d").expect("scene");
+        };
+        let ground = crate::test_support::shared_ground("lak303d").expect("scene");
         let grid = crate::movement::walkgrid::WalkGrid::read(&install.read("lak303d.arl").expect("arl")).expect("grid");
         let start = Vec3::new(4.017, 3.053, 0.528);
         for (dx, dy) in [(30.0, 0.0), (-30.0, 0.0), (0.0, 30.0), (0.0, -30.0)] {
@@ -1514,11 +1493,9 @@ mod tests {
     #[test]
     #[ignore]
     fn controller_move_after_a_reset_and_after_a_node_pose() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let area = crate::world::area::Area::read(&install, "den200ar_market").expect("area");
         let ground = Ground::read(&install, &area.layout).expect("ground");
         let mut props = Vec::new();
