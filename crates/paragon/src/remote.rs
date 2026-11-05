@@ -596,13 +596,16 @@ fn script_facing(engine: f32) -> f32 {
 fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let near = float3(param(&params, "near"));
     let radius = param(&params, "radius").and_then(Value::as_f64).map(|r| r as f32);
-    let mut placed = world.query::<(&ScriptObject, Option<&Dialog>)>();
-    let listed: Vec<(u32, Option<String>)> = placed.iter(world).map(|(o, d)| (o.0, d.map(|d| d.0.clone()))).collect();
+    let mut placed = world.query::<(&ScriptObject, Option<&Dialog>, Option<&crate::world::level::Walker>)>();
+    let listed: Vec<(u32, Option<String>, Option<f32>)> = placed
+        .iter(world)
+        .map(|(o, d, w)| (o.0, d.map(|d| d.0.clone()), w.map(|w| w.speed)))
+        .collect();
     let script = &world.resource::<ScriptWorld>().0;
     let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let rooms = world.resource::<crate::world::rooms::RoomVisibility>();
     let mut out = Vec::new();
-    for (id, dialog) in listed {
+    for (id, dialog, speed) in listed {
         let Some(o) = script.get(id) else { continue };
         // Its room and that room's seen state (0 never, 1 in view, 2 seen before) and darkness, as Eluvian's creatures
         // tool gives them (rooms.rs); `shown` is false for one the room visibility culls.
@@ -628,6 +631,8 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             "dark": room.map(|r| rooms.dark_of(r)),
             "shown": !rooms.hidden.contains(&id),
             "conversation": dialog,
+            // The walker's speed, which the walk cycle is rated from (the controller's, `MovementAnimController` [+0x134]).
+            "speed": speed,
         }));
     }
     Ok(json!({ "creatures": out }))
