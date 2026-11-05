@@ -513,6 +513,9 @@ pub struct World {
     /// The objects a command ended on since the host last looked (the shared end, 0x00746900, which resumes the look-at:
     /// `CCCreature::ResumeLookAt` 0x006A0040, DAOLib dev/ANIMATION.md); the look-at's side drains it.
     pub commands_ended: Vec<u32>,
+    /// The ends whose COMMAND_COMPLETE the exe runs at once, inside the end, before the creature's records are reset
+    /// (`World::end_command`): each waits here for the event's delivery (`World::finish_end`).
+    pub(crate) held_ends: Vec<(u32, crate::commands::CommandData)>,
     /// What scripts and effects asked of a creature's look-at since the host last looked (object, enabled): SetLookAtEnabled
     /// (805, 0x0066BE50; enabled resumes, disabled puts it to neutral and off: inferred, #169) and a paralysis
     /// (`SetAnimationPaused` 0x0069F590 disables it, 0x006C9E60); drained by the look-at.
@@ -608,6 +611,7 @@ impl Default for World {
             inventory_flags: 0,
             deactivated_at_end: HashMap::new(),
             commands_ended: Vec::new(),
+            held_ends: Vec::new(),
             look_at_asked: Vec::new(),
             queued_abilities: Vec::new(),
             instant_visuals: Vec::new(),

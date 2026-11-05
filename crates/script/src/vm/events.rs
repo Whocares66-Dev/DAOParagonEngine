@@ -198,6 +198,9 @@ pub fn end_finished_commands(
             && let Some(complete) = world.take_last_queued(id, crate::commands::COMMAND_COMPLETE)
         {
             deliver(world, scripts, data, &mut done, id, complete);
+        } else {
+            // No handler to wait for (a host without scripts, a test).
+            world.finish_ends(id);
         }
     }
     done
@@ -277,6 +280,26 @@ fn queue_controlled_exit(world: &mut World) -> bool {
 
 /// One event delivered to `target` for `dispatch`: through its gate to its script, then to its listeners.
 fn deliver(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: Option<&dyn crate::world::game::Data>,
+    done: &mut Dispatched,
+    target: u32,
+    queued: Queued,
+) {
+    // A command's end that waits for its event: the creature's records are reset after the handler has run (or the event
+    // was dropped), as the exe's end does once SendCommandComplete returns.
+    let ended = (queued.event.kind == crate::commands::COMMAND_COMPLETE)
+        .then(|| queued.event.ints.first().copied())
+        .flatten();
+    deliver_event(world, scripts, data, done, target, queued);
+    if let Some(kind) = ended {
+        world.finish_end(target, kind);
+    }
+}
+
+/// [`deliver`] without the end's tail.
+fn deliver_event(
     world: &mut World,
     scripts: &mut dyn Scripts,
     data: Option<&dyn crate::world::game::Data>,

@@ -94,6 +94,52 @@ fn a_finished_command_ends_at_the_next_step() {
     assert_eq!(w.start_next(c).map(|c| c.floats.clone()), Some(vec![2.0]));
 }
 
+/// A command's end clears a creature's cast record and its hands' attack records whatever the command was and however it
+/// ended, so a late impact frame or the next command starts from none (`Commands::EndShared` 0x00746900 at 0x00746A97-
+/// 0x00746ABF, reached by every end handler).
+#[test]
+fn a_commands_end_resets_the_cast_and_attack_records() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+    for cleared in [false, true] {
+        add(&mut w, c, &wait);
+        assert!(w.start_next(c).is_some());
+        let o = w.get_mut(c).unwrap();
+        o.creature.cast.ability = 9;
+        o.creature.attack.hands[0].result = 1;
+        o.creature.attack.aim_loop = Some(1.0);
+        if cleared {
+            w.clear_all_commands(c);
+        } else {
+            w.complete(c, SUCCESSFUL);
+            w.advance_step();
+            crate::vm::events::end_finished_commands(&mut w, None, None);
+        }
+        let o = w.get(c).unwrap();
+        assert_eq!(o.creature.cast, crate::combat::CastRecord::RESET);
+        assert_eq!(o.creature.attack.hands, [crate::combat::attack::Hand::RESET; 2]);
+        assert_eq!(o.creature.attack.aim_loop, None);
+    }
+}
+
+/// A failure's COMMAND_COMPLETE runs at once in the exe, before the records are reset (0x0073D436, then 0x00746A0C on): the
+/// handler still sees them, and they are gone before the next command writes its own.
+#[test]
+fn a_failure_end_resets_after_its_event_is_delivered() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    add(&mut w, c, &wait);
+    assert!(w.start_next(c).is_some());
+    w.get_mut(c).unwrap().creature.cast.ability = 9;
+    w.complete(c, -3);
+    assert_eq!(w.get(c).unwrap().creature.cast.ability, 9);
+    assert!(w.start_next(c).is_some());
+    assert_eq!(w.get(c).unwrap().creature.cast, crate::combat::CastRecord::RESET);
+}
+
 /// COMMAND_COMPLETE names the owner as object 0 and the command's own object 0 as object 1, -1 for a command without
 /// objects (`Commands::SendCommandComplete` 0x00743DD0). Object 1 is the last target `rules_core` hands the AI after
 /// an attack, from which the controlled creature's partial AI attacks again (#294).

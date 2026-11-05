@@ -343,16 +343,11 @@ pub(in crate::scripting) fn effect_poses(
                 if shown.is_some_and(|p| p.0 == EFFECT_PARALYZE) {
                     player.resume_all();
                 }
-                // The cast record (#262). A pose begun from none is ExecuteEffect's start: the command 32 is queued at
-                // the front clearing the queue, and the command under way, or the last one, ended through
-                // `Commands::EndShared` 0x00746900, which resets the record (`CastRecord::Reset` 0x00695420: no
-                // ability, the counter 1) [I: that nothing writes the record between that end and the 32's first tick].
-                // A pose that replaces another is the same 32 going on, the counter kept. Then sub-action 51 fills it
-                // from the effect shown (`CCCreature::FillCastRecordFromEffect` 0x006A3B90 at 0x007AB171; not for the
-                // native paralysis, whose branch shows no clip).
-                if shown.is_none() {
-                    paragon_script::reset_cast_record(&mut world.0, object.0);
-                }
+                // The cast record (#262). Every command's end resets it (`Commands::EndShared` 0x00746900, `World::
+                // end_shared_creature`), the command under way's that the 32 clears among them, so a pose begun from none
+                // finds it reset; a pose that replaces another is the same 32 going on, the counter kept. Then sub-action
+                // 51 fills it from the effect shown (`CCCreature::FillCastRecordFromEffect` 0x006A3B90 at 0x007AB171; not
+                // for the native paralysis, whose branch shows no clip).
                 if kind != EFFECT_PARALYZE {
                     paragon_script::effect_shown(&mut world.0, object.0, ability, partner);
                 }

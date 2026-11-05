@@ -1062,9 +1062,9 @@ pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
 
 /// The engine's idle twitch (lib-agent-2, animidle 1.2: CCCreature's idle update, 0x006AB6E0): a
 /// creature out of combat with its weapons sheathed, standing in its pause with no command, plays
-/// one of the twitches, row 640 + rand() % 5, when a countdown ends (a party member's 12 s and up to
-/// 6 s more, others' 10 s and up to half again), and the pause comes back over the last 0.4 s of the
-/// clip. Not yet: a hostile's 6 s.
+/// one of the twitches, row 640 + rand() % 5, when a countdown ends (a party member's 12 s, a hostile's 6 s, a
+/// friendly's 10 s, each and up to half again), and the pause comes back over the last 0.4 s of the clip. Not yet: the
+/// GUI game mode's 5 s (row 15), and the load's own initial offset (0x006C2118).
 ///
 /// The same countdown's end first brings the weapons back to the creature's WeaponsDrawn, the area instance's (0x006A8580(0,
 /// 0), read 2026-10-23 in Ghidra): drawn otherwise, a Sheathing is queued at the back, a draw (int 0 = 1) where WeaponsDrawn says so,
@@ -1076,7 +1076,13 @@ pub(super) fn idle_twitch(
 ) {
     let now = creature_clock(&world);
     let party = paragon_script::members_in_order(&world.0);
+    let controlled = paragon_script::controlled(&world.0);
     for (object, mut performer, mut player, mut transitions) in &mut creatures {
+        // A command's end restarts the wait (the shared end's `ResetTwitchCountdown(0)`, 0x00746A90; `World::
+        // end_shared_creature`).
+        if world.0.commands_ended.contains(&object.0) {
+            performer.twitch_next = 0.0;
+        }
         // The pause played as row 1 runs at its speed + (rand % 90) / 100 - 0.45 (0x0069B478), drawn when it becomes the
         // main clip.
         let pause_main = transitions.main() == Some(performer.pause);
@@ -1127,8 +1133,17 @@ pub(super) fn idle_twitch(
             continue;
         }
         if performer.twitch_next == 0.0 {
-            let base = if party.contains(&object.0) { 12.0 } else { 10.0 };
-            let more = if party.contains(&object.0) { 6.0 } else { base * 0.5 };
+            // `ResetTwitchCountdown` (0x006A59D0, DAOLib dev/ANIMATION.md): globals.gda's row 12 (IDLE_TIME_PARTY_MEMBERS_MS,
+            // 12000) for a party member, else row 13 (IDLE_TIME_HOSTILES_MS, 6000) for one hostile to the controlled
+            // creature (0x006A2B80), else row 14 (IDLE_TIME_FRIENDLIES_MS, 10000); v + rand() % (v / 2).
+            let base = if party.contains(&object.0) {
+                12.0
+            } else if paragon_script::hostile_to(&world.0, object.0, controlled) {
+                6.0
+            } else {
+                10.0
+            };
+            let more = base * 0.5;
             let r = (performer.random() % 1000) as f32 / 1000.0;
             performer.twitch_next = now + base + more * r;
             continue;

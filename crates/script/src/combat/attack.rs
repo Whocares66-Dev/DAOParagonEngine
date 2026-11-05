@@ -397,6 +397,17 @@ pub struct Hand {
     pub effect: i32,
 }
 
+impl Hand {
+    /// A hand's record as every command's end leaves it (`Commands::EndShared` 0x00746900, 0x00746A97-0x00746AB5): result 0,
+    /// target and effect -1, so a later impact frame raises nothing (DAOLib dev/TURN_BASED.md, "A soft ClearAllCommands
+    /// mid-swing").
+    pub const RESET: Hand = Hand {
+        result: 0,
+        target: OBJECT_INVALID,
+        effect: -1,
+    };
+}
+
 impl Default for Hand {
     fn default() -> Self {
         Self {
@@ -429,6 +440,17 @@ pub struct Swing {
     /// The swing's animation name has "|Left" in it (`0x0069E690` tests the name at swing+0x1C): the blow is the off
     /// hand's, and its on-hit weapon is the off hand's item ([`crate::items::item_props::landed_blow`]).
     pub left: bool,
+}
+
+impl AttackRecord {
+    /// The record a command's end leaves (`Commands::EndShared` 0x00746900): both hands reset and the combat data's two
+    /// times (+0x60 the aim loop's, +0x64 the attack's: `SetAimLoopDuration`, `SetAttackDuration`, 0x00659D30) zeroed
+    /// (0x00746A74-0x00746A85). The kept damage effects stay: the impacts take them by id.
+    pub fn end_command(&mut self) {
+        self.hands = [Hand::RESET; 2];
+        self.duration = None;
+        self.aim_loop = None;
+    }
 }
 
 impl Swing {

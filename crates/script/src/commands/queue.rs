@@ -8,7 +8,7 @@ use super::{
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
-use crate::world::World;
+use crate::world::{ObjectType, World};
 
 /// commands.gda's number among the m2da tables.
 pub(super) const TABLE_COMMANDS: i32 = 94;
@@ -67,6 +67,8 @@ impl World {
     /// ends with COMMAND_SUCCESSFUL at the next step (DAOLib dev/script_commands/commands.md, "A start
     /// handler that adds no sub-actions"), and None is answered.
     pub fn start_next(&mut self, object: u32) -> Option<&CommandData> {
+        // An end whose event was not delivered yet lets go its records before the next command writes its own.
+        self.finish_ends(object);
         if self.finished(object) {
             return None;
         }
@@ -387,6 +389,14 @@ impl World {
         let pending =
             matches!(done.kind, MOVE_TO_LOCATION | MOVE_TO_POINTS) && self.get(object).is_some_and(|o| o.deactivating);
         self.command_completed(object, done, status);
+        // An immediate end (the step's head, a failure: 0x0073D377, 0x0073D436) has its COMMAND_COMPLETE run at once inside
+        // `SendCommandComplete` (0x00743DD0, +0x4C = 1), before the creature's records are reset (0x00746A0C onward): the
+        // reset waits for the event's delivery ([`World::finish_end`]). A clear's event is queued, run after the reset.
+        if immediate {
+            self.held_ends.push((object, done.clone()));
+        } else {
+            self.end_shared_creature(object, done);
+        }
         if !pending {
             return;
         }
@@ -405,6 +415,54 @@ impl World {
         }
     }
 
+    /// The end of `object`'s command of `kind` has had its COMMAND_COMPLETE delivered (the first held, as they ended): the
+    /// shared end's creature part follows ([`World::end_shared_creature`]).
+    pub(crate) fn finish_end(&mut self, object: u32, kind: i32) {
+        if let Some(at) = self.held_ends.iter().position(|(o, c)| *o == object && c.kind == kind) {
+            let (_, done) = self.held_ends.remove(at);
+            self.end_shared_creature(object, &done);
+        }
+    }
+
+    /// Every end of `object` still held, finished ([`World::finish_end`]).
+    pub(crate) fn finish_ends(&mut self, object: u32) {
+        while let Some(at) = self.held_ends.iter().position(|(o, _)| *o == object) {
+            let (_, done) = self.held_ends.remove(at);
+            self.end_shared_creature(object, &done);
+        }
+    }
+
+    /// What the shared end does to a creature once COMMAND_COMPLETE is sent (`Commands::EndShared` 0x00746900,
+    /// 0x00746A0C-0x00746AE8), at every command's end, whatever its kind and however it ended (DAOLib dev/TURN_BASED.md,
+    /// "A soft ClearAllCommands mid-swing"; spells_combat.md, "Reset at every command's end"):
+    /// - the creature's place on the ring of the command's object 0 let go (`CCCreature::ReleaseMeleeRingClaim` 0x006A3610,
+    ///   `MeleeRings::ReleaseClaim`), for the id the command's data gives at 0x00A5A2B0(0);
+    /// - both hands' attack records put back, and the combat data's two times zeroed ([`AttackRecord::end_command`]);
+    /// - the cast record's reset (`CastRecord::Reset` 0x00695420, at 0x00746AB8).
+    ///
+    /// The rest of it is the host's, each as the surrounding code models it: the look-at resumed
+    /// ([`World::commands_ended`], `ResumeLookAt` 0x006A0040), the idle countdown restarted (`ResetTwitchCountdown`
+    /// 0x006A59D0, 0), the movement controller stopped unless the keys drive it (`MovementController::RequestStop`
+    /// 0x00A63AC0, and its walker data zeroed, 0x00746A0C-0x00746A47), the primary path selected again (0x00A632C0), the
+    /// projectiles made and not yet fired let go (the queue at +0x158, 0x00745D70), the animation controller's three
+    /// placement flags (+0xE8 to +0xEA) cleared. The look-at's byte +0x0E, which 0x00745D70 clears, is set by the animation event
+    /// "Projectile Load" (`CCCreature::OnAnimEventProjectileLoad`, at 0x006B72EE, after it queues the made projectile and
+    /// turns the part flags at +0x0B..+0x0D to 0, 0, 1) and cleared by the launch (`RaiseProjectileLaunched`, 0x006AFA6F): it
+    /// picks which of the look-at's two sets of part flags `LookAt::Apply` (0x006CA150) uses, the loaded one with parts 0
+    /// and 1 off and part 2 on; Paragon's look-at has no such set, so the clear has no counterpart yet.
+    pub(crate) fn end_shared_creature(&mut self, object: u32, done: &CommandData) {
+        if self.get(object).is_none_or(|o| o.kind != ObjectType::Creature) {
+            return;
+        }
+        if let Some(&target) = done.objects.first() {
+            self.melee.release(object, Some(target));
+        }
+        if let Some(o) = self.get_mut(object) {
+            o.creature.attack.end_command();
+        }
+        crate::combat::ability::reset_cast_record(self, object);
+    }
+
     /// A command ended (the exe's shared end, 0x00746900, which every end handler chains to):
     /// kept as the object's previous command (`GetPreviousCommand`), whether it completed, failed
     /// or was cleared (commands.md); then COMMAND_COMPLETE (`Commands::SendCommandComplete`
@@ -418,8 +476,7 @@ impl World {
         // ClearCurrentCommand 0x0073C730): UseAbility's (0x00746BA0, store 0x00746D32) clears a party member's target out
         // of combat; ExecuteEffect's (`Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900)
         // resets the cast record (`CastRecord::Reset` 0x00695420, at 0x00746AB8). EndShared resets it at every command's
-        // end for a creature (DAOLib spells_combat.md, "Reset at every command's end"); inferred: here only a 32's, as
-        // before, the other commands' resets not yet weighed against what reads the record after a use's end.
+        // end for a creature, whatever the command ([`World::end_shared_creature`]).
         if done.kind == USE_ABILITY {
             self.ability_target_ended(object);
             // UseAbilityEnd (0x00746BA0) does nothing of the effects' and the item's part for a command that ended in success (its
@@ -430,9 +487,6 @@ impl World {
                 let item = self.get(object).map_or(OBJECT_INVALID, |o| o.creature.cast.item);
                 crate::items::can_use::release_for_use(self, object, item);
             }
-        }
-        if done.kind == EXECUTE_EFFECT {
-            crate::combat::ability::reset_cast_record(self, object);
         }
         if let Some(o) = self.get_mut(object) {
             o.previous = Some(done.clone());
