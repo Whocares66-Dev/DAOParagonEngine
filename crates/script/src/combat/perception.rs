@@ -112,6 +112,25 @@ impl KdTree {
     }
 }
 
+/// The creatures of an area's tree a sphere query about `centre` meets, in the walk's order (`CCArea::SpatialQuerySphere`
+/// 0x00686F70), for the commands that ask the area directly (`GetClusterCenter` 0x00671980). The tree is built here from
+/// the creatures as they stand, where the exe's is the snapshot World_Update takes once a frame (and only of those in a
+/// room: not read here, inferred); the dead and inactive are in it, for the caller's flags to filter.
+pub(crate) fn creatures_near(world: &World, area: u32, centre: [f32; 3], radius: f32) -> Vec<u32> {
+    let members: Vec<(u32, [f32; 3])> = world
+        .ids()
+        .into_iter()
+        .filter_map(|id| world.get(id).map(|o| (id, o)))
+        .filter(|(_, o)| o.kind == ObjectType::Creature && o.area == area)
+        .map(|(id, o)| (id, o.position))
+        .collect();
+    let mut met = Vec::new();
+    if let Some(tree) = KdTree::build(members, 0) {
+        tree.walk(centre, radius, &mut met);
+    }
+    met
+}
+
 fn stealthed(world: &World, id: u32) -> bool {
     world
         .get(id)

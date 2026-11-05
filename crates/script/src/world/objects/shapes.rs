@@ -154,21 +154,19 @@ impl Functions<'_> {
         ids.into_iter().map(Value::Object).collect()
     }
 
-    /// `GetClusterCenter` (0x00671980, DAOLib dev/script_commands/effect_access.md): the middle of
-    /// the best cluster of the creator's enemies an ability's area would take. The candidates are
-    /// the creatures of the creator's area whose 3D squared distance (0x0045B080) from it is within the radius
-    /// squared, the radius the float at +0x68 of the SmartData attribute on creature+0x7C4 (read; that it is the
-    /// perception range is [I]; the entry flags, bit 2 set and bit 0 clear, are not read). The exe takes them in the
-    /// area tree's walk order (0x00685B50: the child on the centre's side of a split first, then the other where the
-    /// split is within the radius), not sorted by distance; Paragon has no such area tree, so they are in the order of
-    /// their distance from it, [I] for the tree order (the order decides which seed and which later one wins ties).
-    /// A stealthed one the exe keeps only within a distance it reads at +0x7F4, not read: left out. Each
-    /// living hostile candidate seeds a cluster; every living candidate in order joins when within
-    /// the radius of the seed and of each member already in. Score is enemies less allies; one
-    /// with at least `size` enemies and a score at least the best so far (ties to the later) is
-    /// then refused when `Random(100) < allies * ally_fail`. The location is the mean of the best
-    /// cluster's enemies' positions, facing 0, in the creator's area; the default (area none) where
-    /// there is none, or, as the exe has it, when the best was seeded by the first candidate.
+    /// `GetClusterCenter` (0x00671980, DAOLib dev/script_commands/effect_access.md): the middle of the best cluster of
+    /// the creator's enemies an ability's area would take. The candidates are what the area's creature tree meets in a
+    /// sphere about the creator of its perception range (the float at +0x68 of the stats attribute, +0x7C4: the
+    /// creature's `PrimaryRange`, DAOLib dev/COMBAT.md), in the walk's order (`creatures_near`), the living and active
+    /// ones; a stealthed one the exe keeps only within a distance it reads at +0x7F4, not read: left out [I]. Each
+    /// living hostile candidate seeds a cluster of the living candidates in order, each joining when within the radius
+    /// of the seed and of the members already in, as the exe tests it: a member is held to the new one by the distance
+    /// worked out when it was a seed itself (a member that was no seed, an ally, or one after this seed is not held to
+    /// it, the seed's own distance standing in for the latter). The score is enemies less allies; a cluster with at
+    /// least `size` enemies and a score of at least the best so far (the first best -1; ties to the later) is then
+    /// refused when `Random(100) < allies * ally_fail`. The location is the mean of the best cluster's enemies,
+    /// orientation 0, in the creator's area; the default (area none) where there is none, or when the best was seeded by
+    /// the first candidate (`cmp [best],0; jle` 0x00672043).
     pub(super) fn cluster_center(&mut self, creator: u32, ability: i32, size: i32, ally_fail: i32) -> Location {
         let none = Location {
             area: OBJECT_INVALID,
@@ -186,42 +184,46 @@ impl Functions<'_> {
             _ => crate::combat::perception::DEFAULT_RANGE,
         };
         let radius = ability_radius(self.data, ability);
-        let d2 = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>();
-        let mut found: Vec<(f32, u32, [f32; 3], bool, bool)> = self
-            .world
-            .ids()
+        let dist = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt();
+        // (id, position, hostile to the creator), the living and active.
+        let found: Vec<(u32, [f32; 3], bool)> = crate::combat::perception::creatures_near(self.world, area, at, range)
             .into_iter()
             .filter_map(|id| self.world.get(id).map(|o| (id, o)))
-            .filter(|(_, o)| o.kind == ObjectType::Creature && o.active && o.area == area)
-            .filter(|(_, o)| o.state.get("stealth").copied().unwrap_or(0) == 0)
-            .map(|(id, o)| {
-                (
-                    d2(at, o.position),
-                    id,
-                    o.position,
-                    !self.world.creature_dead(id),
-                    crate::combat::hostile_to(self.world, creator, id),
-                )
+            .filter(|&(id, o)| {
+                o.active && !self.world.creature_dead(id) && o.state.get("stealth").copied().unwrap_or(0) == 0
             })
-            .filter(|c| c.0 <= range * range)
+            .map(|(id, o)| (id, o.position, crate::combat::hostile_to(self.world, creator, id)))
             .collect();
-        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let r2 = radius * radius;
+        let n = found.len();
+        // Each seed's distances to the candidates after it, kept as the exe keeps them (zero where never worked out).
+        let mut seen = vec![vec![0.0f32; n]; n];
         let mut best: Option<(usize, i32, Vec<usize>)> = None;
         for (seed, s) in found.iter().enumerate() {
-            if !(s.3 && s.4) {
+            if !s.2 {
                 continue;
             }
             let mut members: Vec<usize> = Vec::new();
+            let mut allies = 0;
             for (j, c) in found.iter().enumerate() {
-                if c.3 && d2(s.2, c.2) <= r2 && members.iter().all(|&k| d2(found[k].2, c.2) <= r2) {
-                    members.push(j);
+                let d = if j == seed { 0.0 } else { dist(s.1, c.1) };
+                seen[seed][j] = d;
+                if d > radius {
+                    continue;
                 }
+                if d > 0.0
+                    && members.iter().any(|&m| {
+                        let held = if seed < m { dist(s.1, found[m].1) } else { seen[m][j] };
+                        held > radius
+                    })
+                {
+                    continue;
+                }
+                members.push(j);
+                allies += i32::from(!c.2);
             }
-            let enemies = members.iter().filter(|&&k| found[k].4).count() as i32;
-            let allies = members.len() as i32 - enemies;
+            let enemies = members.len() as i32 - allies;
             let score = enemies - allies;
-            if enemies >= size && best.as_ref().is_none_or(|b| score >= b.1) {
+            if enemies >= size && score >= best.as_ref().map_or(-1, |b| b.1) {
                 if self.random(100) < allies.saturating_mul(ally_fail) {
                     continue;
                 }
@@ -230,7 +232,7 @@ impl Functions<'_> {
         }
         match best {
             Some((seed, _, members)) if seed > 0 => {
-                let enemies: Vec<[f32; 3]> = members.iter().filter(|&&k| found[k].4).map(|&k| found[k].2).collect();
+                let enemies: Vec<[f32; 3]> = members.iter().filter(|&&k| found[k].2).map(|&k| found[k].1).collect();
                 let n = enemies.len().max(1) as f32;
                 let sum = enemies
                     .iter()

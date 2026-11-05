@@ -1361,6 +1361,30 @@ fn the_cluster_of_enemies_an_area_takes() {
     assert_eq!(f.cluster_center(p, 10, 1, 0).area, OBJECT_INVALID);
 }
 
+/// The cluster centre is where the most enemies stand within the ability's radius, however far or near it is, and
+/// the creator's own spot (the first the area's tree meets) is never the answer (`GetClusterCenter` 0x00671980).
+#[test]
+fn the_cluster_centre_is_where_the_most_enemies_stand() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+    let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    for at in [[5.0, 0.0, 0.0], [5.0, 20.0, 0.0], [5.0, 21.0, 0.0], [6.0, 20.5, 0.0]] {
+        let o = world.add(ObjectType::Creature, "c", "c", area, at);
+        world.get_mut(o).unwrap().state.insert("group", 1);
+    }
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Areas);
+    let l = f.cluster_center(me, 10, 2, 0);
+    assert_eq!(l.area, area);
+    assert!(
+        l.position[1] > 19.0,
+        "the three together, not the lone one near: {:?}",
+        l.position
+    );
+    // Four wanted: the lone one is no cluster and the three are too few.
+    assert_eq!(f.cluster_center(me, 10, 4, 0).area, OBJECT_INVALID);
+}
+
 #[test]
 fn a_visual_effects_location_and_the_traps() {
     let mut world = World::default();
