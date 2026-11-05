@@ -1579,6 +1579,9 @@ fn bound_object(world: &ScriptWorld, actor: &CutsceneActor, replacements: &[(Str
     if tag.eq_ignore_ascii_case("PLAYER") {
         return Some(paragon_script::leader(&world.0));
     }
+    if let Some(member) = party_member_of(world, tag, replacements) {
+        return member;
+    }
     let hero = world.0.get(world.0.hero())?;
     let (area, from) = (hero.area, Vec3::from_array(hero.position));
     let mut nearest: Option<(f32, u32)> = None;
@@ -1592,6 +1595,35 @@ fn bound_object(world: &ScriptWorld, actor: &CutsceneActor, replacements: &[(Str
         }
     }
     nearest.map(|(_, id)| id)
+}
+
+/// A party member named by a mapping tag (`Conversation::ResolveObjectTag` 0x007F2D80, tags of ten characters or more
+/// that begin `HENCH`, read 2026-11-05): `HENCH:<tag>` the member of the party's list (+0x234) after its first whose tag
+/// it is (the loop starts at 1, the hero's place skipped), none where there is no such member; `HENCHMAN <n>` (the digits
+/// from the tenth character) the member at index n of that list, none where n is past its end or the member is the
+/// conversation's owner (0x007F2F66, which answers -1). Answers `Some(None)` for a tag of this kind that names no one,
+/// `None` for any other tag. INFERRED: that the name at object +0xB8 is the tag, and the owner is the `OWNER` replacement.
+fn party_member_of(world: &ScriptWorld, tag: &str, replacements: &[(String, u32)]) -> Option<Option<u32>> {
+    if tag.chars().count() < 10 || !tag.starts_with("HENCH") {
+        return None;
+    }
+    let party = paragon_script::members_in_order(&world.0);
+    if tag[5..].starts_with(':') {
+        let name = &tag[6..];
+        return Some(
+            party
+                .iter()
+                .skip(1)
+                .copied()
+                .find(|&m| world.0.get(m).is_some_and(|o| o.tag == name)),
+        );
+    }
+    let owner = replacements.iter().find(|(t, _)| t == "OWNER").map(|(_, o)| *o);
+    let member = tag
+        .get(9..)
+        .and_then(|n| n.trim().parse::<usize>().ok())
+        .and_then(|n| party.get(n).copied());
+    Some(member.filter(|m| Some(*m) != owner))
 }
 
 /// Binds a cut's actors: a mapped one to the area's creature (made active and shown, the module
@@ -2702,6 +2734,54 @@ fn drive_frame_effects(
 mod tests {
     use super::*;
     use daolib_sys::{CurveVertex, CutsceneCurve};
+
+    /// A conversation's cut puts the party's followers on its stage: the actors `HENCHMAN <n>` and `HENCH:<tag>` bind the
+    /// party's members (`Conversation::ResolveObjectTag` 0x007F2D80), none of them the conversation's owner, so the party
+    /// stands with the hero for the talk and not behind a door the hero was set past (#406).
+    #[test]
+    fn a_cut_binds_the_party_members_its_henchman_actors_name() {
+        let mut world = ScriptWorld::default();
+        let area = world.0.add(
+            paragon_script::ObjectType::Area,
+            "area",
+            "area",
+            world.0.module(),
+            [0.0; 3],
+        );
+        let hero = world.0.hero();
+        let mut follower = |tag: &str| {
+            let o = world
+                .0
+                .add(paragon_script::ObjectType::Creature, tag, tag, area, [0.0; 3]);
+            paragon_script::set_follower_state(&mut world.0, o, 1);
+            o
+        };
+        let (first, second) = (follower("gen00fl_alistair"), follower("gen00fl_wynne"));
+        let actor = |tag: &str| CutsceneActor {
+            mapping_tag: tag.into(),
+            ..default()
+        };
+        let owner = [("OWNER".to_owned(), 999)];
+        assert_eq!(bound_object(&world, &actor("HENCHMAN 1"), &owner), Some(first));
+        assert_eq!(bound_object(&world, &actor("HENCHMAN 2"), &owner), Some(second));
+        assert_eq!(
+            bound_object(&world, &actor("HENCH:gen00fl_wynne"), &owner),
+            Some(second)
+        );
+        assert_eq!(
+            bound_object(&world, &actor("HENCHMAN 3"), &owner),
+            None,
+            "past the party's end"
+        );
+        // The hero's own place in the list is not a henchman's.
+        assert_ne!(
+            bound_object(&world, &actor("HENCH:gen00fl_alistair"), &owner),
+            Some(hero)
+        );
+        // A member who owns the conversation is not its own henchman.
+        let owned = [("OWNER".to_owned(), first)];
+        assert_eq!(bound_object(&world, &actor("HENCHMAN 1"), &owned), None);
+    }
 
     /// The teardown (0x007E10A0; DAOLib dev/CUTSCENES.md, 172313c): a line cut's creature whose own place and
     /// facing still equal those at binding goes to its FinalPos on the stage; one a script moved during the cut
