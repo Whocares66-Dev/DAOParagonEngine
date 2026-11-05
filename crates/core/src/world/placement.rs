@@ -377,7 +377,13 @@ impl Functions<'_> {
             return false;
         }
         // The script local the gate reads is local int 11, taken as CREATURE_SPAWN_DEAD (INFERRED, #169).
-        if o.locals.ints.get(crate::effects::death::SPAWN_DEAD).copied().unwrap_or(0) != 0 {
+        if o.locals
+            .ints
+            .get(crate::effects::death::SPAWN_DEAD)
+            .copied()
+            .unwrap_or(0)
+            != 0
+        {
             return false;
         }
         !self.world.creature_dead(object) || crate::combat::decay::behaviour(self, object) == 2
