@@ -20,7 +20,7 @@ use super::install_data::InstallData;
 use super::performer::{BLEND, Performer};
 use super::{FAILED, ScriptTrace, ScriptWorld};
 use bevy::prelude::*;
-use paragon_core::interact::{self, Interaction, Reposition, Step};
+use paragon_core::interact::{self, Interaction, Step};
 use paragon_core::{CommandData, LOOPING, ObjectType, SUCCESSFUL};
 
 /// The script world object's state key for the controller's interaction count (`creature+0x778`): absent is 1.
@@ -29,25 +29,9 @@ pub use paragon_core::movement::INTERACTION_COUNT;
 /// The animation tables' number (anim_base): a row's `Type` bit 0 says it loops.
 const TABLE_ANIMATIONS: i32 = 0;
 
+use paragon_core::interact::{Stage, Turn};
 /// COMMAND_FAILED_TARGET_DESTROYED and COMMAND_FAILED_INVALID_DATA.
-const TARGET_DESTROYED: i32 = -7;
-const INVALID_DATA: i32 = -3;
-
-/// Where the creature is turned once it has walked.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Turn {
-    /// To a facing (sub-action 42), radians in the walker's frame.
-    Facing(f32),
-    /// To the partner (sub-action 39).
-    Partner,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Stage {
-    Walking,
-    Turning,
-    Playing,
-}
+use paragon_core::{INVALID_DATA, TARGET_DESTROYED};
 
 /// An interact command under way on a creature.
 pub(super) struct Interacting {
@@ -65,17 +49,6 @@ pub(super) struct Interacting {
 /// The walk a start asks for: its goal, and the range of the partner it stops within (sub-actions 14 and 15, 0.1 m).
 pub(super) struct Walk {
     pub(super) goal: Vec3,
-}
-
-/// A facing vector (the game's x and y) as the walker's angle: its model looks along +y at 0, as a use takes a front.
-fn angle_of(direction: Vec2) -> f32 {
-    (-direction.x).atan2(direction.y)
-}
-
-/// A placeable's direction in the ground plane (its +0x130; INFERRED: its facing as a use takes it).
-fn direction_of(facing_degrees: f32) -> [f32; 2] {
-    let f = facing_degrees.to_radians();
-    [-f.sin(), f.cos()]
 }
 
 /// The clips an interact command may play on its creature (for `fetch_clips`).
@@ -109,29 +82,13 @@ pub(super) fn begin(
     let row = (p.kind == ObjectType::Placeable)
         .then(|| interact::sync_placement(&data, id))
         .flatten()
-        .map(|r| (r, p.position, direction_of(p.facing)));
+        .map(|r| (r, p.position, interact::direction_of(p.facing)));
     let per_space = paragon_core::per_space_of(Some(&data), me.appearance);
     let choice = interact::reposition(command.flag(interact::FLAG_SKIP), row, me.position, per_space);
-    let (stage, turn, walk) = match choice {
-        Reposition::Nothing => (Stage::Playing, None, None),
-        Reposition::Spot { spot, facing } => (
-            Stage::Walking,
-            Some(Turn::Facing(angle_of(Vec2::from_array(facing)))),
-            Some(Walk {
-                goal: Vec3::from_array(spot),
-            }),
-        ),
-        Reposition::Approach => {
-            let there = Vec2::new(p.position[0], p.position[1]);
-            (
-                Stage::Walking,
-                Some(Turn::Partner),
-                Some(Walk {
-                    goal: there.extend(p.position[2]),
-                }),
-            )
-        }
-    };
+    let (stage, turn, goal) = interact::plan_start(choice, p.position);
+    let walk = goal.map(|goal| Walk {
+        goal: Vec3::from_array(goal),
+    });
     let st = Interacting {
         command: command.id,
         partner,
@@ -176,17 +133,11 @@ pub(super) fn after_walk(
                     walker.path.last()
                 );
             }
-            let angle = match st.turn {
-                None => None,
-                Some(Turn::Facing(a)) => Some(a),
-                Some(Turn::Partner) => {
-                    let Some(p) = world.0.get(st.partner).map(|p| Vec2::new(p.position[0], p.position[1])) else {
-                        // Sub-action 39: the object gone, -1.
-                        world.0.complete(object, FAILED);
-                        return;
-                    };
-                    Some(angle_of(p - here.truncate()))
-                }
+            let partner = world.0.get(st.partner).map(|p| [p.position[0], p.position[1]]);
+            let Some(angle) = interact::turn_angle(st.turn, partner, [here.x, here.y]) else {
+                // Sub-action 39: the object gone, -1.
+                world.0.complete(object, FAILED);
+                return;
             };
             match angle {
                 Some(a) => {

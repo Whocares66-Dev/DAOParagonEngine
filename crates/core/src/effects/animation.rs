@@ -8,7 +8,7 @@ use crate::world::{ObjectType, World};
 
 /// EFFECT_TYPE_PARALYZE, a native type: its handler (0x007A05B0) sets the effect's priority (+0x38) to 998 and its flags
 /// (+0x3C) to 0xFF (DAOLib dev/ANIMATION.md, "Paralysis plays no clip").
-pub(super) const TYPE_PARALYZE: i32 = 8;
+pub(crate) const TYPE_PARALYZE: i32 = 8;
 const PARALYZE_PRIORITY: i32 = 998;
 /// `CGameEffect::GetAnimationPriority` (0x00A65380) for duration type 6.
 const DEATH_PRIORITY: i32 = 999;
@@ -182,5 +182,362 @@ impl Functions<'_> {
         }
         e.ends = Some(self.world.now + f64::from(e.duration));
         true
+    }
+}
+
+/// The native paralysis (EFFECT_TYPE_PARALYZE 8): priority 998 from its handler (`0x007A05B0`), no clip, the animation paused.
+pub const EFFECT_PARALYZE: i32 = TYPE_PARALYZE;
+/// EFFECT_TYPE_KNOCKDOWN (effects.gda 1014, Animation 148).
+pub const EFFECT_KNOCKDOWN: i32 = 1014;
+/// The effect types that are deaths (EFFECT_TYPE_DEATH, FEIGN_DEATH, SIMULATE_DEATH): `die` shows those.
+pub const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
+
+/// What a creature's top-priority effect shows (`creature+0x158`, then `0x00A65380`'s priority): its type and animation row, from the
+/// creature's effects with an animation (the effect's own, else effects.gda's) and a priority above 0; the native paralysis shows no row.
+/// With them the effect's ability (+0x44) and its object 1 (the partner), which `CCCreature::FillCastRecordFromEffect`
+/// 0x006A3B90 writes into the cast record.
+/// Its type, animation, ability, partner and creator.
+pub fn top_effect(
+    world: &World,
+    object: u32,
+    data: &dyn crate::world::game::Data,
+) -> Option<(i32, i32, i32, u32, u32)> {
+    let o = world.get(object)?;
+    o.effects
+        .iter()
+        .filter(|e| !e.invalid && !DEATH_EFFECTS.contains(&e.kind))
+        .filter_map(|e| {
+            let partner = e.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
+            // The same rank the queuing compares by (`CGameEffect::GetAnimationPriority` 0x00A65380).
+            let priority = animation_priority(Some(data), e);
+            if priority <= 0 {
+                return None;
+            }
+            let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
+            Some((priority, e.kind, animation, e.ability, partner, e.creator))
+        })
+        .max_by_key(|(priority, ..)| *priority)
+        .map(|(_, kind, animation, ability, partner, creator)| (kind, animation, ability, partner, creator))
+}
+
+/// The row a pose goes on to when its effect is gone (the effect's animation `row` as shown): its TransitionTo, once more past a
+/// loop, the pause where there is none.
+pub fn pose_end_row(data: &dyn crate::world::game::Data, row: i32) -> i32 {
+    use crate::performing::{PAUSE_ROW, row_transition, row_type_loops};
+    let mut end = row_transition(data, row);
+    if end != 0 && row_type_loops(data, end) {
+        end = row_transition(data, end);
+    }
+    if end == 0 {
+        end = PAUSE_ROW;
+    }
+    end
+}
+
+/// Whether sub-action 51 still has an effect to show (0x004621C0's top, compared at 0x007AACB7): any valid effect with an
+/// animation priority above 0, the deaths too, which `die` draws rather than the pose (a feign death holds its 32).
+pub fn shows_an_effect(world: &World, object: u32, data: &dyn crate::world::game::Data) -> bool {
+    world
+        .get(object)
+        .is_some_and(|o| top_animation_effect(Some(data), o).is_some())
+}
+
+/// The sub-action 51 of a creature's ExecuteEffect as a save keeps it (`SubAction::Write` 0x00743C70), made of the effect
+/// it shows: the handler takes a new effect when its type differs from int 0 and then writes int 5 the effect's ability
+/// and object 3 its creator (0x007AAC10; DAOLib dev/ANIMATION.md, "Each tick"). Read in a vanilla save of the dead
+/// skeletons of the elven ruins (effect 1045, its creator the creature): ints [type, 0, 0, 0, 0, ability], objects [none,
+/// none, partner, creator], four flags clear, core and interruptible bytes 0, no time. INFERRED: the flags that other
+/// effects set (a vanilla save has [0, 1, 0, 1] for another), the partner (a sync effect's) always none. None for a
+/// creature with no effect to show.
+pub fn execute_effect_subaction(
+    world: &World,
+    object: u32,
+    data: &dyn crate::world::game::Data,
+) -> Option<crate::commands::Subaction> {
+    let shown = top_animation_effect(Some(data), world.get(object)?)?;
+    // A save's none (the engine's invalid id), not the script world's.
+    let none = u32::MAX;
+    Some(crate::commands::Subaction {
+        kind: crate::commands::SUBACTION_EXECUTE_EFFECT,
+        ints: vec![shown.kind, 0, 0, 0, 0, shown.ability],
+        flags: vec![false; 4],
+        objects: vec![none, none, none, shown.creator],
+        ..crate::commands::Subaction::default()
+    })
+}
+
+/// Whether the creature's command under way is ExecuteEffect (32), its sub-action 51 still on the list (a finished 32
+/// waits for its next step's end: `World::under_way`).
+pub fn executing_effect(world: &World, object: u32) -> bool {
+    world.under_way(object).is_some_and(|c| c.kind == EXECUTE_EFFECT)
+}
+
+/// A creature's update and step for its 32: `CCCreature::Update` (0x006BE6FF-0x006BE720) queues one for a standing top
+/// effect where it has none (`paragon_core::update_execute_effect`; not for a creature whose update is held, a
+/// conversation's or a cut's, nor an inactive one, whose update is taken not to run [I]); then a 32 first in a queue with
+/// nothing under way is begun, as `CCObject::StepCommands` (0x0073D320) begins the next command, where `carry_out` has not
+/// (a creature it passed by this frame). Whether it began one.
+pub fn start_execute_effect(world: &mut World, object: u32, data: &dyn crate::world::game::Data) -> bool {
+    let updated = world.get(object).is_some_and(|o| o.active) && !world.update_held(object);
+    if updated {
+        update_execute_effect(world, Some(data), object);
+    }
+    let next = world
+        .get(object)
+        .filter(|o| o.current.is_none())
+        .and_then(|o| o.commands.front())
+        .is_some_and(|c| c.kind == EXECUTE_EFFECT);
+    if next {
+        world.start_next(object);
+    }
+    next
+}
+
+/// The 32 under way has its sub-action 51 done (it answers 1): the command ends in success at the creature's next step
+/// (`World::complete`; `Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900: its COMMAND_COMPLETE
+/// and the cast record's reset, 0x00695420, in the world's end).
+/// Whether it was under way.
+pub fn end_execute_effect(world: &mut World, object: u32) -> bool {
+    if !executing_effect(world, object) {
+        return false;
+    }
+    world.complete(object, crate::commands::SUCCESSFUL);
+    true
+}
+
+/// The clip a pose plays, for its ability impacts: its animation events 7 (`ANIMATION_EVENT_ABILITY_IMPACT`), each its
+/// seconds into the clip and its string, in time order; its length and whether it loops; when it began, on the creature
+/// clock; and how far into it the impacts have been raised (seconds since it began, below 0 before the first tick).
+#[derive(Default)]
+pub struct PoseClip {
+    pub impacts: Vec<(f32, String)>,
+    pub length: f32,
+    pub repeat: bool,
+    pub started: f32,
+    pub raised: f32,
+}
+
+impl PoseClip {
+    pub fn new(impacts: Vec<(f32, String)>, length: f32, repeat: bool, now: f32) -> Self {
+        Self {
+            impacts,
+            length,
+            repeat,
+            started: now,
+            raised: -1.0,
+        }
+    }
+
+    /// The impacts the clip has passed since the last call, up to `now`: each event once, and once a cycle for a loop;
+    /// a one-shot's past its end are not replayed.
+    pub fn passed(&mut self, now: f32) -> Vec<String> {
+        let to = now - self.started;
+        let from = self.raised;
+        if to <= from {
+            return Vec::new();
+        }
+        self.raised = to;
+        let mut out = Vec::new();
+        if self.repeat && self.length > 0.05 {
+            let first = (from.max(0.0) / self.length).floor() as i64;
+            let last = (to / self.length).floor() as i64;
+            for cycle in first..=last {
+                let base = cycle as f32 * self.length;
+                for (at, text) in &self.impacts {
+                    let t = base + at;
+                    if t > from && t <= to {
+                        out.push(text.clone());
+                    }
+                }
+            }
+        } else {
+            for (at, text) in &self.impacts {
+                if *at > from && *at <= to {
+                    out.push(text.clone());
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::{CommandData, EXECUTE_EFFECT};
+    use crate::effects::{DURATION_TEMPORARY, EffectData};
+
+    /// effects.gda's stun (1027: Priority 1, its loop 271) and feign death (1041: Priority 997).
+    struct Rows;
+
+    impl crate::world::game::Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (136, "Priority", 1027) => Some(1),
+                (136, "Priority", 1041) => Some(997),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    fn effect(id: i32, kind: i32, animation: i32) -> EffectData {
+        EffectData {
+            id,
+            kind,
+            animation,
+            duration_type: DURATION_TEMPORARY,
+            ..EffectData::default()
+        }
+    }
+
+    /// A save keeps a 32's sub-action 51 made of the effect it shows (type, ability, creator), and none for a creature with
+    /// nothing to show.
+    #[test]
+    fn a_32_is_saved_with_its_sub_action_51() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        assert!(execute_effect_subaction(&world, c, &Rows).is_none());
+        let mut shown = effect(1, 1041, 250);
+        shown.ability = 13002;
+        shown.creator = c;
+        world.get_mut(c).unwrap().effects.push(shown);
+        let sub = execute_effect_subaction(&world, c, &Rows).expect("a feign death shows");
+        assert_eq!(sub.kind, 51);
+        assert_eq!(sub.ints, [1041, 0, 0, 0, 0, 13002]);
+        assert_eq!(sub.flags, [false; 4]);
+        assert_eq!(sub.objects[3], c);
+    }
+
+    /// #240: a 32 is begun once. The update queues it for a standing effect (0x006BE6FF) and it is begun; while it is under
+    /// way (`executing_effect`, on which `carry_out` now passes the creature by) nothing begins it again, frame after
+    /// frame, for a feign death (whose pose `die` draws) as for any effect. A dead creature keeps its death's 32 current
+    /// too (DAOLib dev/COMBAT.md, "The death command": sub-action 51 never finishes for a death).
+    #[test]
+    fn a_32_under_way_is_begun_once() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        world.get_mut(c).unwrap().effects.push(effect(1, 1041, 250));
+        assert!(start_execute_effect(&mut world, c, &Rows));
+        for _ in 0..5 {
+            assert!(executing_effect(&world, c));
+            assert!(!start_execute_effect(&mut world, c, &Rows));
+        }
+        assert_eq!(world.get(c).unwrap().commands.len(), 0);
+    }
+
+    /// Sub-action 51 (0x007AAC10) holds its 32 while the creature has an effect to show, and answers 1 once none is left:
+    /// the 32 then ends in success (StepCommands 0x0073D320), its COMMAND_COMPLETE (int 0 32, int 1 1) queued and the cast
+    /// record reset (Commands::EndShared 0x00746900). A feign death holds it too, though `die` draws it.
+    #[test]
+    fn execute_effect_ends_when_no_effect_is_left_to_show() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        world.add_command(
+            c,
+            CommandData {
+                kind: EXECUTE_EFFECT,
+                is_static: true,
+                ..CommandData::default()
+            },
+        );
+        world.get_mut(c).unwrap().effects.push(effect(1, 1027, 271));
+        start_execute_effect(&mut world, c, &Rows);
+        assert!(executing_effect(&world, c));
+        assert!(shows_an_effect(&world, c, &Rows));
+        // Ended under its standing effect, the 32 comes back on the next update (CCCreature::Update 0x006BE6FF).
+        world.complete(c, crate::commands::CLEARED);
+        start_execute_effect(&mut world, c, &Rows);
+        assert!(executing_effect(&world, c));
+        while world.next_due_to().is_some() {}
+        world.get_mut(c).unwrap().effects.clear();
+        world.get_mut(c).unwrap().effects.push(effect(2, 1041, 250));
+        assert!(shows_an_effect(&world, c, &Rows), "a feign death holds the 32");
+        world.get_mut(c).unwrap().effects.clear();
+        assert!(!shows_an_effect(&world, c, &Rows));
+        end_execute_effect(&mut world, c);
+        // Sub-action 51 done: the 32 is current, finished, until the next step's head ends it.
+        assert!(world.finished(c) && !executing_effect(&world, c));
+        assert!(world.next_due_to().is_none());
+        world.advance_step();
+        let o = world.get(c).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(EXECUTE_EFFECT));
+        let (_, q) = world.next_due_to().unwrap();
+        assert_eq!(q.event.kind, crate::commands::COMMAND_COMPLETE);
+        assert_eq!(q.event.ints[..2], [EXECUTE_EFFECT, crate::commands::SUCCESSFUL]);
+        // Only a 32 under way is ended.
+        world.add_command(
+            c,
+            CommandData {
+                kind: crate::commands::WAIT,
+                ..CommandData::default()
+            },
+        );
+        start_execute_effect(&mut world, c, &Rows);
+        assert!(
+            world.get(c).unwrap().current.is_none(),
+            "a Wait first is not the 32's to begin"
+        );
+        world.start_next(c);
+        end_execute_effect(&mut world, c);
+        assert_eq!(
+            world.get(c).unwrap().current.as_ref().map(|p| p.kind),
+            Some(crate::commands::WAIT)
+        );
+    }
+
+    /// A pose's clip raises each of its impact events once as its time passes them, frame by frame, and a loop once a
+    /// cycle: Werewolf A's Overwhelm enter (3.567 s, six events 7) and its loop (1.1 s, two), as the game's files have
+    /// them (#262).
+    fn clip(impacts: &[(f32, &str)], length: f32, repeat: bool) -> PoseClip {
+        PoseClip {
+            impacts: impacts.iter().map(|&(t, s)| (t, s.to_owned())).collect(),
+            length,
+            repeat,
+            started: 10.0,
+            raised: -1.0,
+        }
+    }
+
+    #[test]
+    fn a_pose_clip_raises_each_impact_as_it_passes() {
+        let enter = [
+            (0.0, ""),
+            (0.6, ""),
+            (1.43, "|PlayHit"),
+            (1.9, "|PlayHit"),
+            (2.53, ""),
+            (3.13, ""),
+        ];
+        let mut c = clip(&enter, 3.567, false);
+        // The first tick, at its start, gives the one at 0 s.
+        assert_eq!(c.passed(10.0), [""]);
+        let mut count = 1;
+        let mut t = 10.0;
+        while t < 15.0 {
+            t += 1.0 / 60.0;
+            count += c.passed(t).len();
+        }
+        assert_eq!(count, 6, "a one-shot's events once, none after its end");
+        let mut l = clip(&[(0.27, "|PlayHit"), (0.77, "|PlayHit")], 1.1, true);
+        let mut count = 0;
+        let mut t = 10.0;
+        while t < 10.0 + 3.3 - 1e-3 {
+            count += l.passed(t).len();
+            t += 1.0 / 30.0;
+        }
+        assert_eq!(count, 6, "three cycles of the loop, two each");
+        // A long frame passes several at once.
+        let mut l = clip(&[(0.27, ""), (0.77, "")], 1.1, true);
+        assert_eq!(l.passed(10.0 + 2.2).len(), 4);
     }
 }

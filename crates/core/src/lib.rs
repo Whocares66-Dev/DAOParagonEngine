@@ -29,6 +29,7 @@ mod interface;
 mod items;
 pub mod movement;
 mod party;
+pub mod performing;
 pub mod random;
 pub use items::clear_newly_acquired;
 pub use items::runes;
@@ -92,6 +93,11 @@ pub use commands::{
     mirror_facing,
 };
 pub use creature_update::{HEARTBEAT2, ROAM_DIST_EXCEEDED, raise_update_events};
+pub use creature_update::{ambient_clock_due, ambient_continue};
+pub use effects::animation::{
+    DEATH_EFFECTS, EFFECT_KNOCKDOWN, EFFECT_PARALYZE, PoseClip, end_execute_effect, execute_effect_subaction,
+    executing_effect, pose_end_row, shows_an_effect, start_execute_effect, top_effect,
+};
 pub use effects::animation::{animation_priority, top_animation_effect, update_execute_effect};
 pub use effects::death::plays_dead;
 pub use effects::death::{SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, finish_death, play_death};

@@ -3,7 +3,7 @@
 use super::{CommandData, INVALID_DATA, LOOPING, SUCCESSFUL};
 
 /// The animation tables' number among the m2da tables (anim_base and the anim_ files).
-pub(super) const TABLE_ANIMATIONS: i32 = 0;
+pub(crate) const TABLE_ANIMATIONS: i32 = 0;
 
 /// The blend of a play call (`CCCreature::Play`, 0x006AA7E0, its third argument; DAOLib dev/ANIMATION.md, "The play call"):
 /// a rate in weight a second, so a fade from 0 to 1 lasts 1 / rate, or one of the codes the call resolves first.

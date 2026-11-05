@@ -118,6 +118,46 @@ pub fn raise_update_events(world: &mut World, ms: f32) {
     }
 }
 
+/// script events_h's `EVENT_TYPE_AMBIENT_CONTINUE`, and sys_ambient_h's state bits.
+const AMBIENT_CONTINUE: i32 = 1026;
+const AMBIENT_ENABLED: i32 = 0x01;
+const AMBIENT_RUNNING: i32 = 0x40;
+
+/// The engine's `EVENT_TYPE_AMBIENT_CONTINUE`'s clock, as lib-agent-2 read it (CCCreature::Update, the event at 0x006BE68E): each
+/// creature not a follower adds the frame's milliseconds to its own clock (CCCreature +0xC84) and, past 3000, starts it again and
+/// checks ([`ambient_continue`]). Whether the clock is past.
+pub fn ambient_clock_due(clock_ms: &mut f32, frame_ms: f32) -> bool {
+    *clock_ms += frame_ms;
+    if *clock_ms <= 3000.0 {
+        return false;
+    }
+    *clock_ms = 0.0;
+    true
+}
+
+/// The check the clock sends (CCCreature::Update, the event at 0x006BE68E): the creature's AMBIENT_SYSTEM_STATE has ENABLED (0x01)
+/// and not RUNNING (0x40), and a party member is within 50 m in x and y (0x00630120, the first in the party's order), `party` its
+/// place. Then its script runs with the event, creator and target itself, object 0 that member (`hero`: delivered at once in the
+/// engine; queued for now, which this frame's dispatch delivers).
+pub fn ambient_continue(world: &mut World, object: u32, hero: u32, party: [f32; 3]) {
+    let Some(o) = world.get(object) else { return };
+    let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
+    let near = (o.position[0] - party[0]).powi(2) + (o.position[1] - party[1]).powi(2) < 2500.0;
+    if state & AMBIENT_ENABLED == 0 || state & AMBIENT_RUNNING != 0 || !near {
+        return;
+    }
+    let mut event = EventData::new(AMBIENT_CONTINUE);
+    event.target = object;
+    event.creator = object;
+    event.objects = vec![hero];
+    let at = world.now;
+    world.queue(Queued {
+        at,
+        event,
+        script: None,
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

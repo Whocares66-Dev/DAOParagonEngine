@@ -3,11 +3,6 @@
 use super::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 
-/// script events_h's `EVENT_TYPE_AMBIENT_CONTINUE`, and sys_ambient_h's state bits.
-const AMBIENT_CONTINUE: i32 = 1026;
-const AMBIENT_ENABLED: i32 = 0x01;
-const AMBIENT_RUNNING: i32 = 0x40;
-
 /// Each creature's accumulator for the engine's `EVENT_TYPE_AMBIENT_CONTINUE` check, in
 /// milliseconds (CCCreature +0xC84).
 #[derive(Component, Default)]
@@ -20,6 +15,7 @@ pub struct AmbientClock(f32);
 /// in the party's order). Then its script runs with the event, creator and target itself, object
 /// 0 that member (delivered at once in the engine; queued for now, which this frame's dispatch
 /// delivers). The party is the hero, who stands where the camera is until the player is placed.
+/// The clock and the check are `paragon_core::ambient_clock_due` and `paragon_core::ambient_continue`.
 pub(super) fn ambient_continue(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
@@ -47,26 +43,8 @@ pub(super) fn ambient_continue(
     }
     let dt = time.delta_secs() * 1000.0;
     for (object, mut clock) in &mut creatures {
-        clock.0 += dt;
-        if clock.0 <= 3000.0 {
-            continue;
+        if paragon_core::ambient_clock_due(&mut clock.0, dt) {
+            paragon_core::ambient_continue(&mut world.0, object.0, hero, party);
         }
-        clock.0 = 0.0;
-        let Some(o) = world.0.get(object.0) else { continue };
-        let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
-        let near = (o.position[0] - party[0]).powi(2) + (o.position[1] - party[1]).powi(2) < 2500.0;
-        if state & AMBIENT_ENABLED == 0 || state & AMBIENT_RUNNING != 0 || !near {
-            continue;
-        }
-        let mut event = paragon_core::EventData::new(AMBIENT_CONTINUE);
-        event.target = object.0;
-        event.creator = object.0;
-        event.objects = vec![hero];
-        let at = world.0.now;
-        world.0.queue(paragon_core::Queued {
-            at,
-            event,
-            script: None,
-        });
     }
 }

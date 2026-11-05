@@ -94,7 +94,7 @@ pub(super) fn scene_model(
         }
         let alpha = paragon_core::scene_alpha(&world.0, o);
         let last = faded.map(|f| f.0);
-        if alpha >= 1.0 && last.is_none() || last == Some(alpha) {
+        if !paragon_core::performing::scene_fade_needs_write(alpha, last) {
             continue;
         }
         for part in children.iter_descendants(entity) {

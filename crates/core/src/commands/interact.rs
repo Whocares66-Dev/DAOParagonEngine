@@ -239,6 +239,54 @@ pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
     )
 }
 
+/// A facing vector (the game's x and y) as the walker's angle: its model looks along +y at 0, as a use takes a front.
+pub fn angle_of(direction: [f32; 2]) -> f32 {
+    (-direction[0]).atan2(direction[1])
+}
+
+/// A placeable's direction in the ground plane (its +0x130; INFERRED: its facing as a use takes it).
+pub fn direction_of(facing_degrees: f32) -> [f32; 2] {
+    let f = facing_degrees.to_radians();
+    [-f.sin(), f.cos()]
+}
+
+/// Where the creature is turned once it has walked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Turn {
+    /// To a facing (sub-action 42), radians in the walker's frame.
+    Facing(f32),
+    /// To the partner (sub-action 39).
+    Partner,
+}
+
+/// Where an interact command is: walking to its spot, turning, or playing its animation (sub-action 53).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stage {
+    Walking,
+    Turning,
+    Playing,
+}
+
+/// The start (0x00743690) as the reposition chooses it: the stage the command begins in, the turn that follows the walk, and the
+/// walk's goal (sub-actions 14 and 15, within 0.1 m); `partner` is the partner's position, which an approach goes to.
+pub fn plan_start(choice: Reposition, partner: [f32; 3]) -> (Stage, Option<Turn>, Option<[f32; 3]>) {
+    match choice {
+        Reposition::Nothing => (Stage::Playing, None, None),
+        Reposition::Spot { spot, facing } => (Stage::Walking, Some(Turn::Facing(angle_of(facing))), Some(spot)),
+        Reposition::Approach => (Stage::Walking, Some(Turn::Partner), Some(partner)),
+    }
+}
+
+/// The angle the walk's end turns the creature to (`here` its place): none for no turn; for the partner, the way to its position
+/// (`partner`), or the outer none where the object is gone (sub-action 39: the object gone, -1).
+pub fn turn_angle(turn: Option<Turn>, partner: Option<[f32; 2]>, here: [f32; 2]) -> Option<Option<f32>> {
+    match turn {
+        None => Some(None),
+        Some(Turn::Facing(a)) => Some(Some(a)),
+        Some(Turn::Partner) => partner.map(|p| Some(angle_of([p[0] - here[0], p[1] - here[1]]))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

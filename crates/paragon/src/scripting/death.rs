@@ -92,10 +92,8 @@ pub(crate) fn fade_part(
     }
 }
 
-/// anim_base's Die and Dead (the loop it ends in).
-pub const DEATHS: [i32; 2] = [DIE, DEAD];
-const DIE: i32 = 250;
-const DEAD: i32 = 3;
+pub use paragon_core::performing::DEATHS;
+use paragon_core::performing::{DEAD, DIE};
 
 /// A creature whose death is being played or played out. The death's clip hands to the loop it goes on to by the clip set's
 /// Done rule (`ClipSet::then`, 0x00696C50).
@@ -206,17 +204,7 @@ pub(super) fn die(
                 // The death's time: AnimationStepLength of the row (0x006957A0, the sub-action's timer at 0x007AB1D4), its
                 // chain of lengths to the first loop. The clip events 0x1F and 0x20 (a sync death's) are not read here
                 // (inferred, #169): no killer's rows added.
-                let mut lengths = std::collections::HashMap::new();
-                let mut at = shown;
-                for _ in 0..6 {
-                    if let Some((_, seconds)) = clip_of(at) {
-                        lengths.insert(at, (seconds * 1000.0) as i32);
-                    }
-                    at = row_transition(&data, at);
-                    if at <= 0 {
-                        break;
-                    }
-                }
+                let lengths = paragon_core::performing::death_chain_lengths(&data, shown, |r| clip_of(r).map(|c| c.1));
                 let step_seconds = animation_step_length(
                     &StepRows {
                         length_ms: &|r| lengths.get(&r).copied().unwrap_or(0),
@@ -240,10 +228,7 @@ pub(super) fn die(
                     let ended_in_loop = transitions.follow(
                         shown,
                         pause,
-                        |r| match row_transition(&data, r) {
-                            0 => DEAD,
-                            n => n,
-                        },
+                        |r| paragon_core::performing::death_transition(&data, r),
                         |r| row_loops(&data, r),
                         |r| clip_of(r).map(|c| c.0),
                     );

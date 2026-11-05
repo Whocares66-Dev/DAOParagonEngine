@@ -6,8 +6,10 @@
 //! 0x006C2118, with [`load_offset_ms`]), at every command's end (`EndShared` 0x00746900, initial 0) and when it has run out
 //! (`CCCreature::UpdateIdleTwitch` 0x006AB6E0 at 0x006AB8E0, initial 0, on every path out of the expired countdown).
 
-use crate::commands::{CommandData, PLAY_ANIMATION};
+use crate::commands::{CommandData, PLAY_ANIMATION, SHEATHING};
 use crate::interface::GameMode;
+use crate::world::World;
+use crate::world::game::Data;
 
 /// `IDLE_TIME_PARTY_MEMBERS_MS`, `IDLE_TIME_HOSTILES_MS`, `IDLE_TIME_FRIENDLIES_MS` and `IDLE_TIME_GUI_MS`, globals.gda
 /// rows 12 to 15 (12000, 6000, 10000, 5000 in the shipped table).
@@ -98,6 +100,119 @@ pub fn queued_commands(combat_trees: bool, mode: GameMode, pick: u32) -> Vec<Com
         });
     }
     queued
+}
+
+/// What the host knows of one creature's frame for [`update`]: the milliseconds since its last pass, whether its pause is its
+/// main clip (the base animation row 1), whether it is moving (a mover, kept apart from "the pause is the base animation" as its
+/// locomotion is not the clip set's main clip), whether its combat trees are on, and whether a command of it ended since the last
+/// pass (`World::twitch_resets`).
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub elapsed_ms: i32,
+    pub pause_main: bool,
+    pub moving: bool,
+    pub combat_trees: bool,
+    pub command_ended: bool,
+}
+
+/// The party and the controlled creature, and the game mode, which every creature's pass reads.
+#[derive(Clone, Copy, Debug)]
+pub struct Party<'a> {
+    pub members: &'a [u32],
+    pub controlled: u32,
+    pub mode: GameMode,
+}
+
+/// The engine's idle twitch (lib-agent-2, animidle 1.2: `CCCreature::UpdateIdleTwitch`, 0x006AB6E0): a creature out of
+/// combat, in its pause (base animation row 1) with no current command, plays one of the twitches when its countdown has
+/// run out.
+///
+/// The tests are the exe's, in its order (0x006AB708 to 0x006AB793): not in the combat state (0x006A2580), the pause
+/// the base animation (0x006956B0 == 1), no current command (0x0073C600), and below AI level 2 a party member within 50 m
+/// on the ground (0x006AB749: 0x00630120, squared 2500); the countdown ([`countdown_ms`],
+/// `ResetTwitchCountdown` 0x006A59D0) then runs down by the frame's time, so what it keeps while the creature is busy is
+/// not lost. The creature's own update (`CCCreature::Update`) must run: active, not held, in an AI level list. Paragon
+/// keeps a mover and a dead creature apart from "the pause is the base animation" as `moving` and `creature_dead`, as its
+/// locomotion and death are not the clip set's main clip.
+///
+/// The countdown is rolled at the creature's load (`OnCreated` 0x006C2118, its initial offset), at every command's end
+/// (`EndShared`, `World::twitch_resets`) and when it runs out, whatever else happens then (0x006AB8DC). When it runs out
+/// and the creature has no active ability with a blend tree (0x0071A530), the weapons are first brought to the area's
+/// WeaponsDrawn (0x006A8580(0, 0), read 2026-10-23: a Sheathing queued at the back, a draw (int 0 = 1) where WeaponsDrawn
+/// says so, else the toggle (2), with no delay, and no twitch follows); a creature with a weapon drawn (0x007C34C0) stays;
+/// else the commands [`queued_commands`] gives are queued at the back, a PlayAnimation 111
+/// while the combat trees are on and the twitch itself, which then runs as any PlayAnimation does. `rand()` is the C
+/// runtime's (`Randoms::crt_rand`), a stream of its own. `countdown` is the creature's (`CCCreature` +0x7E0, milliseconds; none
+/// before the load's roll).
+pub fn update(
+    world: &mut World,
+    object: u32,
+    party: &Party<'_>,
+    frame: &Frame,
+    countdown: &mut Option<i32>,
+    data: &dyn Data,
+) {
+    let Some(o) = world.get(object) else { return };
+    let hostile = crate::combat::hostile_to(world, object, party.controlled);
+    let base = base_ms(party.mode, party.members.contains(&object), hostile);
+    let runs = o.active && crate::party::updated(world, object) && !world.update_held(object);
+    let idle = frame.pause_main
+        && !frame.moving
+        && !world.creature_dead(object)
+        && o.current.is_none()
+        && o.commands.is_empty()
+        // Out of combat by the combat state (0x006A2580), not by the stance: a drawn creature keeps the combat trees.
+        && o.state.get("combat_state").copied().unwrap_or(0) != 1;
+    let near = crate::party::ai_level(world, object) >= 2
+        || party
+            .members
+            .iter()
+            .filter_map(|&m| world.get(m))
+            .any(|m| (o.position[0] - m.position[0]).powi(2) + (o.position[1] - m.position[1]).powi(2) < 2500.0);
+    let drawn = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
+    let template_drawn = o.state.get("weapons_drawn").copied().unwrap_or(0) != 0;
+    let blend_tree = has_blend_tree_ability(&o.creature.modal, |a| {
+        data.m2da_string(ABILITIES_TABLE, "BlendTree", a, "")
+    });
+    // Set at the creature's load (OnCreated: the load's offset) and at a command's end (initial 0).
+    if countdown.is_none() {
+        let offset = load_offset_ms(hostile, world.random.crt_rand());
+        *countdown = Some(countdown_ms(base, world.random.crt_rand(), offset));
+    }
+    if frame.command_ended {
+        *countdown = Some(countdown_ms(base, world.random.crt_rand(), 0));
+    }
+    if !(runs && idle && near) {
+        return;
+    }
+    let left = countdown.unwrap_or(0) - frame.elapsed_ms;
+    *countdown = Some(left);
+    if left > 0 {
+        return;
+    }
+    // Every path out of the expired countdown reloads it (0x006AB8DC).
+    *countdown = Some(countdown_ms(base, world.random.crt_rand(), 0));
+    if blend_tree {
+        return;
+    }
+    if drawn != template_drawn {
+        world.add_command(
+            object,
+            CommandData {
+                kind: SHEATHING,
+                ints: vec![if template_drawn { 1 } else { 2 }, 0],
+                ..CommandData::default()
+            },
+        );
+        return;
+    }
+    if drawn {
+        return;
+    }
+    let pick = world.random.crt_rand();
+    for command in queued_commands(frame.combat_trees, party.mode, pick) {
+        world.add_command(object, command);
+    }
 }
 
 #[cfg(test)]

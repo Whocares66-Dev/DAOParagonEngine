@@ -15,76 +15,16 @@ use bevy::prelude::*;
 use effects::{Pose, executing_effect};
 use paragon_core::GameMode;
 use paragon_core::{
-    ATTACK, AnimationStep, CommandData, LOOPING, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION,
-    PlayingAnimation, SHEATHING, START_CONVERSATION, SUCCESSFUL, USE_ABILITY, USE_OBJECT, World,
+    AnimationStep, CommandData, LOOPING, PLAY_ANIMATION, PlayingAnimation, SUCCESSFUL, USE_ABILITY, World,
 };
 use std::time::Duration;
 
-/// A creature's clips by animation row, as its animation set finds them: the set's trees are in an order, which
-/// `CCCreature::SetCombatTrees` (0x006A7F30) changes (the weapon style's tree first with the trees on, the creature's own first
-/// off: `AnimBase::MoveTreeToPosition`), and with it the clip a row names. The order is the one piece of state, held here as
-/// the set holds it; the exe's other half of the call is the movement controller's combat-speed flag (`SetCombatSpeed`, the
+/// A creature's clips by animation row, as its animation set finds them (`paragon_core::performing::ClipCache`, which holds the
+/// trees' order, `CCCreature::SetCombatTrees` 0x006A7F30): each row's clip is its graph node and seconds. The exe's other half
+/// of the call is the movement controller's combat-speed flag (`SetCombatSpeed`, the
 /// controller's +0xF9, `Performer::in_combat`). A row loaded for one order is not the other's; a row the figure was built
 /// with (its idle, walk, draw and swings, chosen by their trees when it was made) is the same in both.
-#[derive(Clone, Default)]
-pub struct ClipCache {
-    rows: HashMap<(i32, bool), (AnimationNodeIndex, f32)>,
-    combat_trees: bool,
-}
-
-impl ClipCache {
-    fn new(rows: HashMap<i32, (AnimationNodeIndex, f32)>) -> Self {
-        let mut cache = Self::default();
-        for (row, clip) in rows {
-            cache.insert(row, clip);
-        }
-        cache
-    }
-
-    /// Whether the combat trees are on (the order `SetCombatTrees` last made).
-    pub fn combat_trees(&self) -> bool {
-        self.combat_trees
-    }
-
-    /// `SetCombatTrees(on)`: the trees' order.
-    pub fn set_combat_trees(&mut self, on: bool) {
-        self.combat_trees = on;
-    }
-
-    /// A row's clip in the trees' order now.
-    pub fn get(&self, row: &i32) -> Option<&(AnimationNodeIndex, f32)> {
-        self.rows.get(&(*row, self.combat_trees))
-    }
-
-    pub fn contains_key(&self, row: &i32) -> bool {
-        self.get(row).is_some()
-    }
-
-    /// A row the figure was built with: the same in either order.
-    pub fn insert(&mut self, row: i32, clip: (AnimationNodeIndex, f32)) {
-        self.rows.insert((row, false), clip);
-        self.rows.insert((row, true), clip);
-    }
-
-    /// A row of the figure's build for one order: the clip its trees give a row both of them have.
-    pub fn insert_order(&mut self, row: i32, combat_trees: bool, clip: (AnimationNodeIndex, f32)) {
-        self.rows.insert((row, combat_trees), clip);
-    }
-
-    /// A row found for the order now (`load_row`).
-    fn insert_loaded(&mut self, row: i32, clip: (AnimationNodeIndex, f32)) {
-        self.rows.insert((row, self.combat_trees), clip);
-    }
-
-    /// The rows of the order now.
-    pub fn iter(&self) -> impl Iterator<Item = (&i32, &(AnimationNodeIndex, f32))> {
-        let order = self.combat_trees;
-        self.rows
-            .iter()
-            .filter(move |((_, o), _)| *o == order)
-            .map(|((row, _), clip)| (row, clip))
-    }
-}
+pub type ClipCache = paragon_core::performing::ClipCache<AnimationNodeIndex>;
 
 /// A creature's animations for its commands: its pause, and each animation it has a clip for
 /// by its row of the animation tables (graph node, seconds); and when what it is doing ends.
@@ -187,7 +127,7 @@ pub struct Performer {
     /// Its cast clips' events by row (`cast_events`: 7, 9, 10).
     pub cast_events: HashMap<i32, [Option<f32>; 3]>,
     pub dual_wield: bool,
-    last_swing: Option<(bool, u8, usize)>,
+    swing_pick: paragon_core::performing::SwingPick,
     /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
     /// began and its length (`additive_animations`).
     flinch: Option<(AnimationNodeIndex, f32, f32)>,
@@ -223,8 +163,7 @@ pub struct Performer {
 /// Whether the animation table's row has DisableLookAt set (`GdaTables::GetAnimDisableLookAt` 0x005CA660, read by
 /// `CCCreature::ResumeLookAt` 0x006A0040): draw and sheathe, the damage and death rows and most reactions.
 pub(crate) fn disables_look_at(install: &daolib_sys::Index, row: i32) -> bool {
-    use paragon_core::Data;
-    InstallData::new(install, None).m2da_int(TABLE_ANIMATIONS, "DisableLookAt", row, "") == Some(1)
+    paragon_core::performing::disables_look_at(&InstallData::new(install, None), row)
 }
 
 /// A deathblow under way, on the attacker (CommandDeathBlow, its start 0x00745E10 and sub-action 37: lib-agent-2).
@@ -237,13 +176,7 @@ pub(super) struct Blow {
     followed: bool,
 }
 
-/// The movement tree's transition clips (movement.anb's Transition node; lib-agent-2, animmove and
-/// anim2-move): the stops of a run, `runpausefl` (anim_base 74) and `runpausefr` (75), which play in
-/// place as the creature comes to rest, on the foot that is down; the starts of a run, `pauserunf` (84,
-/// 0.2 s) and the turned ones, 91 and 87 (right 90, 180) and 92 and 88 (left); and the standing turns,
-/// `turnr90` (59) and `turnl90` (61); and `shuffle` (97), the stop a start clip names before its run's foot. The
-/// movement controller plays them (movement/walk.rs, movement/transition.rs).
-pub const TRANSITIONS: [i32; 10] = [74, 75, 84, 87, 88, 91, 92, 59, 61, 97];
+pub use paragon_core::performing::TRANSITIONS;
 
 /// Where a start clip leaves the cycle it hands to: its MvmtSetOffset event (26), the string a number
 /// of frames at 30 a second, in seconds; 0 for none.
@@ -261,9 +194,7 @@ pub fn start_offset(install: &daolib_sys::Index, file: &str) -> f32 {
         .map_or(0.0, |frames| frames / 30.0)
 }
 
-/// The draw and the sheathing of anim_combat: 100 enter, 101 exit, and 177, 178 their quick ones, which
-/// the commands use while the combat state is set (lib-agent-2, sheathe.md, sub-action 48).
-pub const DRAWS: [i32; 4] = [100, 101, 177, 178];
+pub use paragon_core::performing::DRAWS;
 
 /// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
 /// in seconds and id, by time.
@@ -300,7 +231,7 @@ pub(super) fn sheathing(
     now: f32,
     waited: bool,
 ) {
-    let wait = command.ints.get(1).copied().unwrap_or(0).max(0) as f32 / 1000.0;
+    let wait = paragon_core::performing::sheathing_wait(command);
     if !waited && wait > 0.0 {
         performer.deferred = Some(command.clone());
         performer.until = Some(now + wait);
@@ -312,11 +243,7 @@ pub(super) fn sheathing(
             o.state.get("combat_state").copied().unwrap_or(0) == 1,
         )
     });
-    let drawn = match command.ints.first().copied().unwrap_or(0) {
-        0 => false,
-        1 => true,
-        _ => !was,
-    };
+    let drawn = paragon_core::performing::sheathing_drawn(command, was);
     if drawn == was {
         world.complete(object, SUCCESSFUL);
         return;
@@ -343,12 +270,7 @@ pub(super) fn play_stance(
     if let Some(o) = world.get_mut(object) {
         o.state.insert("weapons_unsheathed", i32::from(drawn));
     }
-    let row = match (drawn, fighting) {
-        (true, true) => 177,
-        (true, false) => 100,
-        (false, true) => 178,
-        (false, false) => 101,
-    };
+    let row = paragon_core::performing::stance_row(drawn, fighting);
     // CCCreature::Play (0x006AA7E0) calls 0x006A7F30 for rows 100 and 110 (1) and 101 and 111 (0); a row the creature
     // lacks goes to 0x006A7F30(drawn) at once (sub-action 48, 0x007A26E0). Combat's 177 and 178 change no stance.
     if matches!(row, 100 | 101) || !performer.clips.contains_key(&row) {
@@ -362,13 +284,7 @@ pub(super) fn play_stance(
     // The step's own sub-action 37 has its flag 3 set (0x007A26E0, `CDataArrays::SetFlag(3, 1)` on the row's and the unarmed row's):
     // its duration is `L - L * 20 / 100` in integer milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), the clip's last fifth left
     // to the animation's own end. Vanilla's quick draw (1.133 s clip) ends its command 0.93 s in, Eluvian 2026-11-04.
-    Some(stance_step(seconds))
-}
-
-/// The length of sub-action 48's clip step: `L - L * 20 / 100` in integer milliseconds.
-fn stance_step(seconds: f32) -> f32 {
-    let ms = (seconds * 1000.0).round() as i32;
-    (ms - ms * 20 / 100) as f32 / 1000.0
+    Some(paragon_core::performing::stance_step(seconds))
 }
 
 /// A draw or sheathe over the legs (`0x007A4F90` with its overlay set; `CCCreature::SetCombatState`'s enter and leave on
@@ -387,11 +303,11 @@ pub(super) fn overlay_stance(
     };
     let was = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
     o.state.insert("weapons_unsheathed", i32::from(drawn));
-    let row = if drawn { 108 } else { 109 };
+    let row = paragon_core::performing::overlay_row(drawn);
     // The draw (108) only while the sheathe (109) is at weight 0 and the other way about (lib-agent-2, layer2; rows 100 and 101 are
     // not played here).
-    let opposite = if drawn { 109 } else { 108 };
-    let blocked = performer.upper.is_some() && performer.drawing.is_some_and(|d| d.1 == opposite);
+    let blocked =
+        paragon_core::performing::overlay_blocked(performer.upper.is_some(), performer.drawing.map(|d| d.1), drawn);
     if was != drawn
         && !blocked
         && let Some((node, seconds)) = performer.clips.get(&row).copied()
@@ -426,16 +342,14 @@ pub(super) fn move_weapons(
         let length = performer.clips.get(&row).map_or(0.0, |c| c.1);
         let seen = now - began;
         let events = performer.events.get(&row).cloned().unwrap_or_default();
-        while let Some(&(at, id)) = events.get(fired) {
-            if at > seen {
-                break;
-            }
-            fired += 1;
+        let due = paragon_core::performing::events_due(&events, fired, seen);
+        fired += due.len();
+        for &(_, id) in due {
             for w in weapons.iter().flat_map(|w| &w.0) {
-                if w.right != matches!(id, 3 | 5) {
+                if w.right != paragon_core::performing::event_right_hand(id) {
                     continue;
                 }
-                let (node, place) = if id <= 4 {
+                let (node, place) = if paragon_core::performing::event_draws(id) {
                     w.drawn.unwrap_or(w.sheathed)
                 } else {
                     w.sheathed
@@ -453,42 +367,14 @@ pub(super) fn move_weapons(
                     o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0,
                 )
             });
-            if state != 1 && !unsheathed {
+            if paragon_core::performing::sheathe_overlay_ends_stance(state, unsheathed) {
                 performer.stance_wanted = false;
             }
         }
     }
 }
 
-/// The overlay animations the scripts ask for with PlayAdditiveAnimation: anim_base 103, the hit's
-/// flinch of body and face (humanoid_overlay.anb's `bdmg`, mh_o.rct_odmg_v1, 1.3 s).
-pub const OVERLAYS: [i32; 3] = [103, EVADE_V1, EVADE_V2];
-
-/// anim_combat 108 `equip` and 109 `unequip`: the draw and the sheathe of a creature on the move, the upper body's
-/// override clips of its weapon style's overlay tree (lib-agent-2, ANIMATION.md "Drawing", 0x00696B50(row, 0, 3.0)).
-pub const UPPER: [i32; 2] = [108, 109];
-
-/// The overlay tree of a weapon style's tree (`ow.anb` has `owoverlay.anb`, `staff.anb` `staffoverlay.anb`).
-pub fn overlay_tree(style: &str) -> String {
-    format!("{}overlay.anb", style.strip_suffix(".anb").unwrap_or(style))
-}
-
-/// anim_combat's Evade v1 and v2 (rows 181 and 176): the target's block or dodge on a miss. The clip is the weapon style's
-/// (`rct_ow_block`, `rct_sw_block`, `rct_tw_block_v2`, `rct_dw_block`, else `rct_ev_v1`; lib-agent-2, anim2hit 3).
-pub const EVADE_V1: i32 = 181;
-pub const EVADE_V2: i32 = 176;
-/// The angle within which a target must face its attacker to evade (0x006AAE20: 30 degrees).
-const EVADE_FACING: f32 = 30.0;
-
-/// An override layer (the hit's flinch, row 103) rises linearly from 0 to weight 1 over 0.20 s (blend rate 5.0, `0x00659300` to
-/// `0x00696B50`; lib-agent-2, layer2) and then holds the clip's pose on the bones it keys. No fade-out was found in the exe (the sampler
-/// `0x00549E30` gives W >= 1 the override alone): the layer is let go when the clip ends, where Done's
-/// `FadeOutFinishedAnimation` (0x00694E90, State 1 and 2 rows) takes its weight to 0 at once and stops the clip.
-const OVERRIDE_WEIGHT: f32 = 1.0;
-const OVERRIDE_RISE: f32 = 0.20;
-/// The equip overlay's (rows 108, 109) rise: they are played at a 3.0 blend, 1/3 s (inferred, #169: the flinch's 5.0 is the
-/// only rise read).
-const UPPER_RISE: f32 = 1.0 / 3.0;
+pub use paragon_core::performing::{EVADE_V1, EVADE_V2, OVERLAYS, UPPER, overlay_tree};
 
 /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`,
 /// lib-agent-2 anim2-hits: the hit reaction, row 103, an override clip that keys only the body and
@@ -531,8 +417,10 @@ pub(super) fn additive_animations(
                     // The override row's end is `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0): for the unequip row
                     // 109, out of combat with the weapons not drawn, the combat trees go (SetCombatTrees(0)).
                     if let Some(o) = world.0.get(object.0)
-                        && o.state.get("weapons_unsheathed").copied().unwrap_or(0) == 0
-                        && o.state.get("combat_state").copied().unwrap_or(0) == 0
+                        && paragon_core::performing::override_end_ends_stance(
+                            o.state.get("combat_state").copied().unwrap_or(0),
+                            o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0,
+                        )
                     {
                         performer.stance_wanted = false;
                     }
@@ -541,14 +429,14 @@ pub(super) fn additive_animations(
                 // The weight rises over the blend it was played at, and holds to the clip's end: an override row is State 1
                 // or 2, whose Done is `FadeOutFinishedAnimation` (0x00694E90): weight 0 at once (blend -1.0, `SetImmediate`)
                 // and the clip stopped, so there is no fall (the clip stopping above).
-                let rise = (t / if slot == 0 { OVERRIDE_RISE } else { UPPER_RISE }).min(1.0);
+                let weight = paragon_core::performing::layer_weight(t, slot != 0);
                 if performer.additive.contains(&node) {
                     // An additive clip (the mabari's `dmg_v1`) goes on at its weight, not in the base's ratio.
                     if let Some(active) = player.animation_mut(node) {
-                        active.set_weight((OVERRIDE_WEIGHT * rise).max(f32::MIN_POSITIVE));
+                        active.set_weight(weight.max(f32::MIN_POSITIVE));
                     }
                 } else {
-                    set.set_override(node, OVERRIDE_WEIGHT * rise);
+                    set.set_override(node, weight);
                 }
             }
         }
@@ -587,39 +475,24 @@ pub(super) fn evade(
                 continue;
             }
             let Some(o) = world.0.get(target) else { continue };
-            let allowed = if o.current.is_none() {
-                attacker_queue == 0
-            } else if o.current.as_ref().is_some_and(|c| c.kind == ATTACK) {
-                performer.attack.as_ref().is_some_and(|a| {
-                    a.target == attacker
-                        && a.swing
-                            .as_ref()
-                            .is_some_and(|s| s.melee && s.swing.hands.iter().all(|h| matches!(h.result, 0 | 3)))
-                })
-            } else {
-                false
-            };
+            let swinging = performer.attack.as_ref().is_some_and(|a| {
+                a.target == attacker
+                    && a.swing
+                        .as_ref()
+                        .is_some_and(|s| s.melee && s.swing.hands.iter().all(|h| matches!(h.result, 0 | 3)))
+            });
+            let allowed =
+                paragon_core::performing::evade_allowed(o.current.as_ref().map(|c| c.kind), attacker_queue, swinging);
             // The clip must be the tree's own: a creature without an evade node (wolf, ogre) resolves row 181 to its pause.
             let has_clip = performer.clips.get(&EVADE_V1).is_some_and(|c| c.0 != performer.pause);
             if !allowed || !has_clip {
                 continue;
             }
-            let here = Vec2::new(o.position[0], o.position[1]);
-            let to = from - here;
-            let facing = Vec2::new(-walker.facing.sin(), walker.facing.cos());
-            if to.length_squared() < 1e-6 || facing.angle_to(to).abs().to_degrees() > EVADE_FACING {
+            if !paragon_core::performing::evade_faces([o.position[0], o.position[1]], from.to_array(), walker.facing) {
                 continue;
             }
-            let row = if performer.random() & 1 == 0 {
-                EVADE_V2
-            } else {
-                EVADE_V1
-            };
-            let row = if performer.clips.contains_key(&row) {
-                row
-            } else {
-                EVADE_V1
-            };
+            let random = performer.random();
+            let row = paragon_core::performing::evade_row(random, |r| performer.clips.contains_key(&r));
             // QueueNewCommand's own path: add behaviour 2 clears hard, through the scripts' ClearAllCommands.
             paragon_core::queue_command_front(
                 &mut world.0,
@@ -636,10 +509,7 @@ pub(super) fn evade(
     }
 }
 
-/// The deathblow's rows: table 102 `syncdeathanimations`, whose rows give the attacker's clip (CastAnim) and the target's (React).
-const TABLE_SYNC_DEATH: i32 = 102;
-/// The attacker's animation where no row of table 102 fits (anim_base 107, Attack v1).
-const DEATHBLOW_DEFAULT_CAST: i32 = 107;
+use paragon_core::performing::{DEATHBLOW_DEFAULT_CAST, TABLE_SYNC_DEATH};
 
 /// CommandDeathBlow (type 38, on the attacker alone: the scripts queue it at the front after SetAttackResult 4, combat_h.nss:957),
 /// its start handler 0x00745E10 (DAOLib dev/ANIMATION.md, "The deathblow", and the Deathblow entry above it; lib-agent-2,
@@ -919,32 +789,15 @@ pub(super) fn apply_mode_trees(mut world: ResMut<ScriptWorld>, mut creatures: Qu
     for (object, mut performer) in &mut creatures {
         drawn.insert(object.0);
         let Some(o) = world.0.get_mut(object.0) else { continue };
-        if o.creature.blend_tree_changes.is_empty() {
-            continue;
-        }
-        let idle = o.current.is_none() && o.commands.is_empty();
-        let mut changes = std::mem::take(&mut o.creature.blend_tree_changes).into_iter();
-        for change in changes.by_ref() {
-            if change.queued && !idle {
-                // Not yet: it and the changes after it wait their turn.
-                o.creature.blend_tree_changes.push(change);
-                break;
-            }
-            let now = change.on.then_some(change.tree.clone());
-            if now.is_some() || performer.mode_tree.as_deref() == Some(change.tree.as_str()) {
+        for (tree, on) in paragon_core::performing::due_blend_tree_changes(o) {
+            let now = on.then_some(tree.clone());
+            if now.is_some() || performer.mode_tree.as_deref() == Some(tree.as_str()) {
                 performer.mode_tree = now;
                 performer.mode_clips.clear();
             }
         }
-        o.creature.blend_tree_changes.extend(changes);
     }
-    for id in world.0.ids() {
-        if !drawn.contains(&id)
-            && let Some(o) = world.0.get_mut(id)
-        {
-            o.creature.blend_tree_changes.clear();
-        }
-    }
+    paragon_core::performing::drop_undrawn_blend_trees(&mut world.0, &drawn);
 }
 
 /// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
@@ -1011,19 +864,7 @@ pub struct PlayRowNow {
     pub row: i32,
 }
 
-/// Whether a row's clip loops: the tree node's flag decides (`AnimBase::IsAnimationLooping` 0x00A5E940, asked by 0x00695390),
-/// the animation table's Type bit 0 only for a clip no tree has. The two agree on every row of humanoid.anb (lib-agent-2,
-/// the review of #385); monster trees were not compared. Row 1, the pause, loops.
-pub(crate) fn row_loops(data: &InstallData, row: i32) -> bool {
-    use paragon_core::Data;
-    row == 1 || data.m2da_int(TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1 != 0
-}
-
-/// A row's TransitionTo (the next clip, AnimBase +0x140 when the creature's trees have the row, 0x00A5FCC0); 0 for none.
-pub(crate) fn row_transition(data: &InstallData, row: i32) -> i32 {
-    use paragon_core::Data;
-    data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0)
-}
+pub(crate) use paragon_core::performing::{row_loops, row_transition};
 
 /// The rows asked by `PlayRow` played, and a one-shot of them, done, handed to its TransitionTo as the animation set's Done
 /// does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture back to the pause, an enter clip on to its loop (800 to 802).
@@ -1127,9 +968,7 @@ pub(super) fn play_rows(
     }
 }
 
-/// The pause's twitches, anim_base rows 640 to 644 (pausetwitch_v1 to v5): one-shot clips the engine
-/// picks among at random, not the trees.
-pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
+pub use paragon_core::performing::TWITCHES;
 
 /// The engine's idle twitch (lib-agent-2, animidle 1.2: `CCCreature::UpdateIdleTwitch`, 0x006AB6E0): a creature out of
 /// combat, in its pause (base animation row 1) with no current command, plays one of the twitches when its countdown has
@@ -1156,14 +995,13 @@ pub(super) fn idle_twitch(
     install: Res<crate::world::level::Install>,
     mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer, &ClipSet)>,
 ) {
-    use paragon_core::Data;
-    use paragon_core::idle_twitch::{
-        ABILITIES_TABLE, base_ms, countdown_ms, has_blend_tree_ability, load_offset_ms, queued_commands,
-    };
     let now = creature_clock(&world);
-    let party = paragon_core::members_in_order(&world.0);
-    let mode = world.0.interface.game_mode;
-    let controlled = paragon_core::controlled(&world.0);
+    let members = paragon_core::members_in_order(&world.0);
+    let party = paragon_core::idle_twitch::Party {
+        members: &members,
+        controlled: paragon_core::controlled(&world.0),
+        mode: world.0.interface.game_mode,
+    };
     let ended = std::mem::take(&mut world.0.twitch_resets);
     let data = InstallData::new(&install.0, None);
     for (object, mut performer, mut player, transitions) in &mut creatures {
@@ -1179,66 +1017,14 @@ pub(super) fn idle_twitch(
             }
         }
         performer.pause_speed_set = pause_main;
-        let Some(o) = world.0.get(object.0) else { continue };
-        let hostile = paragon_core::hostile_to(&world.0, object.0, controlled);
-        let base = base_ms(mode, party.contains(&object.0), hostile);
-        let runs = o.active && paragon_core::ai_updated(&world.0, object.0) && !world.0.update_held(object.0);
-        let idle = pause_main
-            && !performer.moving
-            && !world.0.creature_dead(object.0)
-            && o.current.is_none()
-            && o.commands.is_empty()
-            // Out of combat by the combat state (0x006A2580), not by the stance: a drawn creature keeps the combat trees.
-            && o.state.get("combat_state").copied().unwrap_or(0) != 1;
-        let near = paragon_core::ai_level(&world.0, object.0) >= 2
-            || party
-                .iter()
-                .filter_map(|&m| world.0.get(m))
-                .any(|m| (o.position[0] - m.position[0]).powi(2) + (o.position[1] - m.position[1]).powi(2) < 2500.0);
-        let drawn = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
-        let template_drawn = o.state.get("weapons_drawn").copied().unwrap_or(0) != 0;
-        let blend_tree = has_blend_tree_ability(&o.creature.modal, |a| {
-            data.m2da_string(ABILITIES_TABLE, "BlendTree", a, "")
-        });
-        // Set at the creature's load (OnCreated: the load's offset) and at a command's end (initial 0).
-        if performer.twitch_ms.is_none() {
-            let offset = load_offset_ms(hostile, world.0.random.crt_rand());
-            performer.twitch_ms = Some(countdown_ms(base, world.0.random.crt_rand(), offset));
-        }
-        if ended.contains(&object.0) {
-            performer.twitch_ms = Some(countdown_ms(base, world.0.random.crt_rand(), 0));
-        }
-        if !(runs && idle && near) {
-            continue;
-        }
-        let left = performer.twitch_ms.unwrap_or(0) - elapsed_ms;
-        performer.twitch_ms = Some(left);
-        if left > 0 {
-            continue;
-        }
-        // Every path out of the expired countdown reloads it (0x006AB8DC).
-        performer.twitch_ms = Some(countdown_ms(base, world.0.random.crt_rand(), 0));
-        if blend_tree {
-            continue;
-        }
-        if drawn != template_drawn {
-            world.0.add_command(
-                object.0,
-                CommandData {
-                    kind: SHEATHING,
-                    ints: vec![if template_drawn { 1 } else { 2 }, 0],
-                    ..CommandData::default()
-                },
-            );
-            continue;
-        }
-        if drawn {
-            continue;
-        }
-        let pick = world.0.random.crt_rand();
-        for command in queued_commands(performer.clips.combat_trees(), mode, pick) {
-            world.0.add_command(object.0, command);
-        }
+        let frame = paragon_core::idle_twitch::Frame {
+            elapsed_ms,
+            pause_main,
+            moving: performer.moving,
+            combat_trees: performer.clips.combat_trees(),
+            command_ended: ended.contains(&object.0),
+        };
+        paragon_core::idle_twitch::update(&mut world.0, object.0, &party, &frame, &mut performer.twitch_ms, &data);
     }
 }
 
@@ -1255,61 +1041,7 @@ pub struct Stance {
     pub run_clip_speed: f32,
 }
 
-/// #34, #277: flag 1 (run) of the sub-action a command walks by, as each command's start sets it (read 2026-10-25):
-/// - a move to a location (sub-action 14 on a copy of the command's data), to an object (0x00746F00, sub-action 4 or 15
-///   on a copy) and to several places (sub-action 52 on a copy, 0x007457C0): the command's flag 1, the script's bRun
-///   (CommandMoveToLocation's int 0 holds it too, Paragon's own), the follow's always 1 (DAOLib dev/PARTY.md:344);
-/// - an attack (`Commands::AttackStep` 0x00742FD0): 1 for the melee approach (sub-action 4); the ranged one (15) sets
-///   none, which the attack's approach gives itself, so this is the melee's;
-/// - an ability (0x00743F50): 1 for each approach, 4, 14 and 15;
-/// - a use (`Commands::UseObjectStart` 0x00745920, sub-action 4) and a conversation (0x007452A0, sub-action 15 or 14): 1;
-/// - an interaction's reposition (0x00743690, sub-action 15 or 14) sets none, and nothing else walks.
-pub(super) fn run_flag(command: &CommandData) -> bool {
-    match command.kind {
-        MOVE_TO_LOCATION => command.flag(paragon_core::FLAG_RUN) || command.ints.first().is_some_and(|r| *r != 0),
-        MOVE_TO_OBJECT | MOVE_TO_POINTS => command.flag(paragon_core::FLAG_RUN),
-        ATTACK | USE_ABILITY | USE_OBJECT | START_CONVERSATION => true,
-        _ => false,
-    }
-}
-
-/// #277: whether a walk runs, as the move update decides it when it starts the walk on a new path
-/// (`CSSubActionHandler::MoveUpdate` 0x007A9130, at 0x007A9370..0x007A93D0): `SetMoving(run)` (0x00A639C0: movement
-/// state 2, run, else 1, walk) with run = (the sub-action's flag 1, or the creature's combat state, the first dword of
-/// its combat data +0xC60, non-zero) and its byte +0xB25 clear and the path long ([`long_way`] with 2.0). In combat the
-/// speed is the combat one whichever (`Mover::GetSpeed` 0x00A63120 takes Game_CbtSpeed for states 1 and 2 once the
-/// combat trees are on, 0x00A631D0 from 0x006A7F30), which the stance's walk and run both are here.
-/// Byte +0xB25 is the controller's +0xF5, written only by its constructor, so it never blocks a run (DAOLib dc0d73b).
-pub(super) fn runs(flag: bool, fighting: bool, path: &[Vec3]) -> bool {
-    (flag || fighting) && long_way(path, 2.0)
-}
-
-/// The walk-or-run length test, 0x00A62E00(limit) (the creature's MovementPath at [creature+0xA40], ID 33580; DAOLib PATHFINDING.md), on a path whose first point is where
-/// the walk starts (INFERRED: the engine's path holds its start as Paragon's does, `walker.next` being 1): 5 points or
-/// more is long; under 2 is not; else the start (MovementPath +0x60, `SetStart` 0x00A62990) more
-/// than `limit` from the goal (+0x30, `SetGoal` 0x00A629C0) on the ground, or the squares of the legs' ground lengths
-/// summed past limit squared (sic: the squares summed, 0x00A62EA8..0x00A62F16), each leg added and tested in turn.
-fn long_way(path: &[Vec3], limit: f32) -> bool {
-    let n = path.len();
-    if n >= 5 {
-        return true;
-    }
-    if n < 2 {
-        return false;
-    }
-    let limit = limit * limit;
-    if path[0].truncate().distance_squared(path[n - 1].truncate()) > limit {
-        return true;
-    }
-    let mut sum = 0.0;
-    for leg in path.windows(2) {
-        sum += leg[0].truncate().distance_squared(leg[1].truncate());
-        if sum > limit {
-            return true;
-        }
-    }
-    false
-}
+pub(super) use paragon_core::performing::{run_flag, runs};
 
 impl Performer {
     pub fn new(pause: AnimationNodeIndex, clips: HashMap<i32, (AnimationNodeIndex, f32)>) -> Self {
@@ -1354,7 +1086,7 @@ impl Performer {
             swing_events: HashMap::default(),
             cast_events: HashMap::default(),
             dual_wield: false,
-            last_swing: None,
+            swing_pick: Default::default(),
             flinch: None,
             layers: None,
             additive: Default::default(),
@@ -1427,10 +1159,7 @@ impl Performer {
 
     /// The next of a small generator (xorshift), for the picks the engine makes with rand().
     pub(super) fn random(&mut self) -> u32 {
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 17;
-        self.rng ^= self.rng << 5;
-        self.rng
+        paragon_core::performing::xorshift(&mut self.rng)
     }
 
     /// The row of a swing's clip (the engine's picker, 0x00A3AFE0, lib-agent-2 anim2-hits): of the
@@ -1444,22 +1173,13 @@ impl Performer {
             .filter(|(_, wield)| wield & mask != 0)
             .map(|(row, _)| *row)
             .collect();
-        let n = pool.len();
-        if n <= 1 {
+        if pool.len() <= 1 {
             return pool.first().copied().unwrap_or(ATTACK_SWING);
         }
-        let index = match self.last_swing {
-            Some((m, k, last)) if m == missed && k == mask => {
-                if n == 2 {
-                    (last + 1) % 2
-                } else {
-                    (last + 1 + self.random() as usize % (n - 2)) % n
-                }
-            }
-            _ => self.random() as usize % n,
-        };
-        self.last_swing = Some((missed, mask, index));
-        pool[index]
+        let rng = &mut self.rng;
+        pool[self
+            .swing_pick
+            .pick(pool.len(), missed, mask, || paragon_core::performing::xorshift(rng))]
     }
 
     /// A move's cycle, where the creature is already moving (a move retargeted, a path found again): from a standstill
@@ -1615,48 +1335,27 @@ pub(super) fn lod_bands(
         if !creature && !shown.contains_key(&id) {
             continue;
         }
-        let mut distance = match shown.get(&id) {
+        let distance = match shown.get(&id) {
             Some((look, model)) if Some(o.area) == area => {
-                let d = eye.distance(*model);
-                if creature {
-                    let size = (*look).map_or(0.0, |(appearance, gender)| {
+                let size = creature.then(|| {
+                    (*look).map_or(0.0, |(appearance, gender)| {
                         *sizes
                             .entry((appearance, gender))
                             .or_insert_with(|| crate::world::level::appearance_size(&install.0, appearance, gender))
-                    });
-                    d * size_factor(size)
-                } else {
-                    d
-                }
+                    })
+                });
+                paragon_core::performing::band_distance(eye.to_array(), model.to_array(), size)
             }
             _ => 1000.0,
         };
-        if !creature {
-            // A door's distance is halved (`LodManager::BandDistance` 0x006170F0 at 0x00617240).
-            let door = *doors
+        let door = !creature
+            && *doors
                 .entry(o.appearance)
                 .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
-            if door {
-                distance *= 0.5;
-            }
-        } else {
-            if world.0.creature_dead(id) && !paragon_core::party_pool(&world.0).contains(&id) && id != world.0.hero() {
-                distance *= 1.2;
-            }
-            let band = if explore && party.contains(&id) && distance <= 29.5 {
-                0
-            } else {
-                paragon_core::band_of(distance, paragon_core::band(&world.0, id), cutscene)
-            };
-            paragon_core::set_band(&mut world.0, id, Some(band));
-        }
         // The same put (LodManager::PutInBand 0x006184E0) shows the object or hides it by the band's distance, unless it is
         // bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): a hidden one fades out of the scene and
         // raises no animation event (`paragon_core::set_visible`).
-        if world.0.get(id).is_some_and(|o| o.active) && !world.0.object_in_dialog_or_cutscene(id) {
-            let shown = paragon_core::shown_at(&world.0, id, distance);
-            paragon_core::set_visible(&mut world.0, id, shown, dt, game_dt);
-        }
+        paragon_core::performing::put_in_band(&mut world.0, id, distance, &party, door, explore, cutscene, dt, game_dt);
     }
 }
 
@@ -1665,22 +1364,6 @@ pub(super) fn lod_bands(
 /// game's (`paragon_core::tick_scene`).
 pub(super) fn scene_fades(time: Res<Time>, real: Res<Time<Real>>, mut world: ResMut<ScriptWorld>) {
     paragon_core::tick_scene(&mut world.0, real.delta_secs(), time.delta_secs());
-}
-
-/// The band distance's factor for a creature's size over a man's (0x006170F0: [0x00C33B10] = 1.8848, DAOLib dev/
-/// PARTY.md): x1.5 under 0.7, x0.5 over 2, none for no size.
-fn size_factor(size: f32) -> f32 {
-    if size <= 1e-6 {
-        return 1.0;
-    }
-    let ratio = size / 1.8848;
-    if ratio < 0.7 {
-        1.5
-    } else if ratio > 2.0 {
-        0.5
-    } else {
-        1.0
-    }
 }
 
 /// PARAGON_ANIM_TRACE: each creature's main clip as it changes, by its anim_base row, in the log ("anim <t> s: object <id>
@@ -1895,7 +1578,6 @@ pub(super) fn fetch_clips(
         &crate::world::level::ClipTree,
     )>,
 ) {
-    use paragon_core::Data;
     for (object, mut performer, graph, rest, tree) in &mut creatures {
         if performer.animation.is_some() {
             continue;
@@ -1932,13 +1614,7 @@ pub(super) fn fetch_clips(
         // A PlayAnimation's row; an ability's conjure and cast rows (its CastAnim, the talents' `sw_tal_*` among them,
         // which the creature's load does not preload: #304's hurlocks stood still through Shield Bash and Assault).
         let first = command.ints.first().copied().unwrap_or(0);
-        let starts = if command.kind == PLAY_ANIMATION {
-            vec![first]
-        } else {
-            paragon_core::AbilityRow::read(&data, first)
-                .map(|r| vec![r.conjure_anim, r.cast_anim])
-                .unwrap_or_default()
-        };
+        let starts = paragon_core::performing::start_rows(&data, command.kind == PLAY_ANIMATION, first);
         for mut row in starts {
             // The chain of rows, a loop's exit and a one-shot's next, as far as the exe's sub-action goes (two).
             for _ in 0..3 {
@@ -1955,7 +1631,7 @@ pub(super) fn fetch_clips(
                     &mut performer,
                     row,
                 );
-                row = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0);
+                row = row_transition(&data, row);
             }
         }
     }
@@ -1963,33 +1639,9 @@ pub(super) fn fetch_clips(
 
 /// A creature's clip for an animation row, made from its appearance's trees (core's anb::ClipOf) and added to its graph and its
 /// `Performer` if it is not there; its node and seconds, or none for a creature with no clip for the row.
-#[allow(clippy::too_many_arguments)]
-/// The file a row's clip is read from: the animation set asks its trees in their order, and `SetCombatTrees` (0x006A7F30) is
-/// the order: with the combat trees on the weapon style's tree is moved to the front (`MoveTreeToPosition` to 0) and the
-/// creature's own go after it, off it is the other way (the model tree to 0), so a row both have is the weapon style's in
-/// combat and the creature's own out of it, and a row only one has is found either way. A dual wielder dies in the
-/// humanoid's `sw_die_v1` (2.1 s) out of combat and in `dw_die_v1` (2.7 s) in it, as the game's death comes 2.108 s and
-/// 2.717 s after its effect begins.
-pub(crate) fn clip_file(
-    combat_trees: bool,
-    style: impl FnOnce() -> Option<String>,
-    own: impl FnOnce() -> Option<String>,
-) -> Option<String> {
-    if combat_trees {
-        style().or_else(own)
-    } else {
-        own().or_else(style)
-    }
-}
+pub(crate) use paragon_core::performing::clip_file;
 
-/// Which tree a row's clip comes from: the creature's own (its set's), the effect creator's lent override tree, or its sustained
-/// mode's.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Tree {
-    Own,
-    Lent,
-    Mode,
-}
+use paragon_core::performing::Tree;
 
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
 /// searched first [inferred: the pool's order; the humanoid's own trees have no clip for the monster's grab rows, which
@@ -2024,6 +1676,7 @@ pub(crate) fn row_file(
     .map(|file| (file, Tree::Own))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn load_row(
     install: &daolib_sys::Index,
     graphs: &mut Assets<AnimationGraph>,
@@ -2132,10 +1785,8 @@ pub(super) fn step_animation(
                 let looping = row_loops(&data, row);
                 // `CCCreature::Play` (0x006AA7E0) asks 0x006A7F30 for the combat trees with the enter rows 100 and 110 (on) and
                 // the exit rows 101 and 111 (off), when the creature has the clip.
-                match row {
-                    100 | 110 => body.performer.stance_wanted = true,
-                    101 | 111 => body.performer.stance_wanted = false,
-                    _ => {}
+                if let Some(on) = paragon_core::performing::combat_trees_asked_by(row) {
+                    body.performer.stance_wanted = on;
                 }
                 let active = body.transitions.play_row(body.player, row, node, fade(blend, play));
                 if looping {
@@ -2197,52 +1848,9 @@ pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<S
     file.filter(|f| own || Some(f.as_str()) != pause)
 }
 
-/// #277: which walks run (`run_flag`, `runs`, `long_way`: the move update 0x007A9130 and 0x00A62E00).
 #[cfg(test)]
 mod run_tests {
     use super::*;
-
-    /// A row both the weapon style's tree and the creature's own have is the style's clip with the combat trees on and the
-    /// creature's own off; a row only one has is found either way (the trees are reordered, not dropped).
-    #[test]
-    fn the_combat_trees_order_the_trees_a_row_is_asked_of() {
-        let style = || Some("mh_c.dw_die_v1.ani".to_owned());
-        let own = || Some("mh_c.sw_die_v1.ani".to_owned());
-        assert_eq!(clip_file(true, style, own).as_deref(), Some("mh_c.dw_die_v1.ani"));
-        assert_eq!(clip_file(false, style, own).as_deref(), Some("mh_c.sw_die_v1.ani"));
-        assert_eq!(clip_file(true, || None, own).as_deref(), Some("mh_c.sw_die_v1.ani"));
-        assert_eq!(clip_file(false, style, || None).as_deref(), Some("mh_c.dw_die_v1.ani"));
-    }
-
-    /// The cache answers for the order it is in: a row loaded for one order is not the other's, a built-in row is both's.
-    #[test]
-    fn a_row_loaded_for_one_order_is_not_the_others() {
-        let n = AnimationNodeIndex::new;
-        let mut cache = ClipCache::new(HashMap::from_iter([(1, (n(1), 2.0))]));
-        assert_eq!(cache.get(&1), Some(&(n(1), 2.0)));
-        cache.insert_loaded(250, (n(5), 2.1));
-        assert_eq!(cache.get(&250), Some(&(n(5), 2.1)));
-        cache.set_combat_trees(true);
-        assert_eq!(cache.get(&250), None);
-        assert_eq!(cache.get(&1), Some(&(n(1), 2.0)));
-        cache.insert_loaded(250, (n(6), 2.7));
-        cache.set_combat_trees(false);
-        assert_eq!(cache.get(&250), Some(&(n(5), 2.1)));
-        assert!(cache.iter().any(|(row, _)| *row == 250) && cache.iter().count() == 2);
-    }
-
-    fn command(kind: i32, run: bool) -> CommandData {
-        let mut c = CommandData {
-            kind,
-            ..CommandData::default()
-        };
-        c.set_flag(paragon_core::FLAG_RUN, run);
-        c
-    }
-
-    fn line(points: &[(f32, f32)]) -> Vec<Vec3> {
-        points.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect()
-    }
 
     /// The current animation (AnimBase +0x13C, which the look-at's resume reads) is the last row played: a node that is no
     /// row's (a movement cycle) leaves it.
@@ -2258,50 +1866,6 @@ mod run_tests {
         assert_eq!(performer.current_row(Some(pause)), Some(1));
         assert_eq!(performer.current_row(Some(hit)), Some(103));
         assert_eq!(performer.current_row(Some(walk)), Some(103));
-    }
-
-    #[test]
-    fn each_command_carries_its_flag() {
-        // The approaches each start sets flag 1 on: the melee attack, the abilities, the use, the conversation.
-        for kind in [ATTACK, USE_ABILITY, USE_OBJECT, START_CONVERSATION] {
-            assert!(run_flag(&command(kind, false)), "{kind}");
-        }
-        // The moves carry the script's bRun.
-        for kind in [MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS] {
-            assert!(run_flag(&command(kind, true)), "{kind}");
-            assert!(!run_flag(&command(kind, false)), "{kind}");
-        }
-        // The interaction's reposition sets none.
-        assert!(!run_flag(&command(paragon_core::INTERACT, false)));
-    }
-
-    #[test]
-    fn a_long_way_is_five_points_or_more_than_two_metres() {
-        assert!(!long_way(&line(&[(0.0, 0.0)]), 2.0));
-        // Two points: the start more than 2 m from the goal.
-        assert!(long_way(&line(&[(0.0, 0.0), (2.1, 0.0)]), 2.0));
-        assert!(!long_way(&line(&[(0.0, 0.0), (1.9, 0.0)]), 2.0));
-        // Height does not count.
-        assert!(!long_way(&[Vec3::ZERO, Vec3::new(1.9, 0.0, 5.0)], 2.0));
-        // Five points, however short.
-        assert!(long_way(
-            &line(&[(0.0, 0.0), (0.1, 0.0), (0.2, 0.0), (0.3, 0.0), (0.4, 0.0)]),
-            2.0
-        ));
-        // The goal near the start, the legs' squares summed past 4: 1.5^2 * 2 = 4.5.
-        assert!(long_way(&line(&[(0.0, 0.0), (1.5, 0.0), (0.0, 0.1)]), 2.0));
-        // Their lengths summed are 2.4 m, past 2, but their squares 1.44 + 1.44 = 2.88, under 4: not long (sic).
-        assert!(!long_way(&line(&[(0.0, 0.0), (1.2, 0.0), (0.0, 0.0)]), 2.0));
-    }
-
-    #[test]
-    fn a_walk_runs_on_its_flag_or_in_combat_when_long() {
-        let far = line(&[(0.0, 0.0), (10.0, 0.0)]);
-        let near = line(&[(0.0, 0.0), (1.0, 0.0)]);
-        assert!(runs(true, false, &far));
-        assert!(runs(false, true, &far));
-        assert!(!runs(false, false, &far));
-        assert!(!runs(true, true, &near));
     }
 }
 
@@ -2456,18 +2020,5 @@ mod figure_tests {
         app.update();
         assert!(dangling(app.world_mut()).is_empty());
         assert!(app.world().get::<Weapons>(drawn.figure).is_none());
-    }
-}
-
-#[cfg(test)]
-mod stance_tests {
-    use super::stance_step;
-
-    /// Vanilla's quick draw (anim_combat 177, a 1.1333 s clip) ended its command 0.93 s after its start (Eluvian, Lyna, the
-    /// basement), its exit (101, the same clip length) 0.92 s: the clip's length less a fifth (0x007A26E0 sets flag 3).
-    #[test]
-    fn a_draws_step_is_its_clip_less_a_fifth() {
-        assert!((stance_step(1.13333) - 0.907).abs() < 1e-4);
-        assert!((stance_step(1.0) - 0.8).abs() < 1e-6);
     }
 }
