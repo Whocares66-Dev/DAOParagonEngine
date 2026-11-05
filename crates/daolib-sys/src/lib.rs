@@ -414,6 +414,7 @@ pub mod ffi {
         pub fn dl_mesh_chunk_vertex_count(mesh: *const Mesh, chunk: u32) -> u32;
         pub fn dl_mesh_chunk_index_count(mesh: *const Mesh, chunk: u32) -> u32;
         pub fn dl_mesh_chunk_floats(mesh: *const Mesh, chunk: u32, usage: u8, usage_index: u8, out: *mut f32) -> i32;
+        pub fn dl_mesh_chunk_bounds(mesh: *const Mesh, chunk: u32, out: *mut f32) -> i32;
         pub fn dl_mesh_chunk_format(mesh: *const Mesh, chunk: u32, usage: u8, usage_index: u8) -> i32;
         pub fn dl_mesh_chunk_blend_indices(mesh: *const Mesh, chunk: u32, out: *mut i16) -> i32;
         pub fn dl_mesh_chunk_indices(mesh: *const Mesh, chunk: u32, out: *mut u32) -> i32;
@@ -1769,6 +1770,13 @@ impl Mesh {
         let mut out = vec![[0f32; 4]; self.vertex_count(chunk) as usize];
         let ok = unsafe { ffi::dl_mesh_chunk_floats(self.0, chunk, usage as u8, usage_index, out.as_mut_ptr().cast()) };
         (ok != 0).then_some(out)
+    }
+
+    /// The chunk's box as the file keeps it (the least corner, the most), none where the chunk has none.
+    pub fn bounds(&self, chunk: u32) -> Option<([f32; 3], [f32; 3])> {
+        let mut out = [0f32; 6];
+        let ok = unsafe { ffi::dl_mesh_chunk_bounds(self.0, chunk, out.as_mut_ptr()) };
+        (ok != 0).then(|| ([out[0], out[1], out[2]], [out[3], out[4], out[5]]))
     }
 
     /// An element's D3DDECLTYPE, or None if the chunk has none.

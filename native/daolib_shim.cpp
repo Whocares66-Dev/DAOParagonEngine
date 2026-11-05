@@ -1329,6 +1329,19 @@ extern "C"
         });
     }
 
+    int dl_mesh_chunk_bounds(const dl_mesh *mesh, uint32_t chunk, float *out)
+    {
+        if (chunk >= mesh->mesh.chunks.size() || !mesh->mesh.chunks[chunk].bounds)
+            return 0;
+        const auto &bounds = *mesh->mesh.chunks[chunk].bounds;
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            out[i] = bounds.boxMin[i];
+            out[3 + i] = bounds.boxMax[i];
+        }
+        return 1;
+    }
+
     int dl_mesh_chunk_format(const dl_mesh *mesh, uint32_t chunk, uint8_t usage, uint8_t usageIndex)
     {
         if (chunk >= mesh->mesh.chunks.size())

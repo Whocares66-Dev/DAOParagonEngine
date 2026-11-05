@@ -279,10 +279,9 @@ impl paragon_script::Data for InstallData<'_> {
         self.cell(table, column, row, file)?.number().map(|n| n as f32)
     }
 
-    /// `CProjectile::LoadModel` (0x007E7390) keeps the model's bounding box's length (+0x46C) and width (+0x470). The
-    /// length is taken as the mesh nodes' vertices' extent along the model's Y, the axis a projectile flies along.
-    /// INFERRED (#169): the corner order of the box (`Object::GetWorldBoundingBoxCorners`, 0x00543010) was not traced; the
-    /// arrow's measured stop depth fits Y (0.91 m) and not X or Z (0.04 m); node transforms are not applied.
+    /// `CProjectile::LoadModel` (0x007E7390) keeps the model's bounding box's length (+0x46C) and width (+0x470), for a
+    /// projectile a script fires as for an arrow: both are `CProjectile`s of a prj_base row, and `UpdateFlying`
+    /// (0x007E9170) stops either by `ComputeStuckPosition` (0x007E6A80). See [`model_length`] for the box.
     fn projectile_length(&self, projectile: i32) -> Option<f32> {
         let name = self
             .cell(1006, "ModelName", projectile, "")?
@@ -295,21 +294,10 @@ impl paragon_script::Data for InstallData<'_> {
             file.push_str(".msh");
         }
         let mesh = daolib_sys::Mesh::parse(&self.install.read(&file).ok()?).ok()?;
-        let ys: Vec<f32> = model
-            .nodes()
-            .iter()
-            .filter_map(|n| n.mesh.as_ref())
-            .filter_map(|m| {
-                let chunk = (0..mesh.chunk_count()).find(|&c| mesh.chunk_name(c).eq_ignore_ascii_case(&m.chunk))?;
-                mesh.floats(chunk, daolib_sys::Usage::Position, 0)
-            })
-            .flatten()
-            .map(|p| p[1])
-            .collect();
-        let (low, high) = ys
-            .iter()
-            .fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(*y), hi.max(*y)));
-        (low <= high).then_some(high - low)
+        Some(model_length(&model.nodes(), |chunk| {
+            let c = (0..mesh.chunk_count()).find(|&c| mesh.chunk_name(c).eq_ignore_ascii_case(chunk))?;
+            mesh.bounds(c)
+        }))
     }
 
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
@@ -477,6 +465,45 @@ impl paragon_script::Data for InstallData<'_> {
 /// its TemplateResRef (no creature or placeable template of the install has an InventoryRes); its slot its GFF3 struct
 /// ID, its set its SetNumber, its StackSize, Droppable and Stealable (a placeable's entry has the schema's TemplateResRef
 /// and StackSize only, and none of the install's has the others: crates/daolib-sys/tests/templates.rs).
+/// A projectile model's length, what `CProjectile::LoadModel` (0x007E7390) keeps at +0x46C: the distance between two
+/// corners of the model's bounding box that differ along Y (`Object::GetWorldBoundingBoxCorners`, 0x00543010, the object's
+/// slot 0xB0: corner 0 the box's most, corner 1 its x most, y least, z most), so the box's extent along Y, the axis a
+/// projectile flies along, at the object's scale of 1. The box is `Object::ComputeBoundsFromMeshNodes` (0x00549140, cached
+/// by `Object::GetBounds` 0x00549B80): the union over the mesh nodes of each chunk's stored box (`MeshChunk::GetBounds`
+/// 0x0057E640, the file's, not the vertices') moved by the node's place (the translation of its composed transform,
+/// the object's own taken off; not its rotation or scale), and of a model with no mesh node that has a box, zero (the
+/// out-parameters' initial 0). `bounds_of` gives a chunk's box by its name. INFERRED (#169): that the cache is filled when
+/// `LoadModel` reads it (the arrow's measured stop depth, 0.68 to 0.46 m, says it is) and the object's orientation at
+/// that moment is the identity (a projectile is placed before it turns).
+fn model_length(nodes: &[daolib_sys::Node], bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>) -> f32 {
+    let mut places: Vec<Mat4> = Vec::with_capacity(nodes.len());
+    let mut extent: Option<(f32, f32)> = None;
+    for node in nodes {
+        let local = Mat4::from_scale_rotation_translation(
+            Vec3::splat(node.scale),
+            Quat::from_xyzw(node.rotation[0], node.rotation[1], node.rotation[2], node.rotation[3]).normalize(),
+            Vec3::from_array(node.translation),
+        );
+        let place = node
+            .parent
+            .and_then(|p| places.get(p).copied())
+            .unwrap_or(Mat4::IDENTITY)
+            * local;
+        places.push(place);
+        let Some((low, high)) = node
+            .mesh
+            .as_ref()
+            .and_then(|m| bounds_of(&m.chunk))
+            .map(|(low, high)| (low[1], high[1]))
+        else {
+            continue;
+        };
+        let at = place.w_axis.y;
+        extent = Some(extent.map_or((low + at, high + at), |(lo, hi)| (lo.min(low + at), hi.max(high + at))));
+    }
+    extent.map_or(0.0, |(low, high)| high - low)
+}
+
 fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_script::TemplateItem> {
     entries
         .into_iter()
@@ -492,6 +519,57 @@ fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_script
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod model_length_tests {
+    use super::model_length;
+
+    fn node(parent: Option<usize>, at: [f32; 3], chunk: Option<&str>) -> daolib_sys::Node {
+        daolib_sys::Node {
+            name: String::new(),
+            kind: String::new(),
+            parent,
+            translation: at,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+            bone: None,
+            mesh: chunk.map(|c| daolib_sys::MeshRef {
+                chunk: c.to_owned(),
+                material: String::new(),
+                part: String::new(),
+                bones_used: Vec::new(),
+                cut_away: false,
+                use_variation_tint: false,
+            }),
+            trail: None,
+        }
+    }
+
+    /// An arrow embeds by a part of what `LoadModel` keeps as its length (`ComputeStuckPosition` 0x007E6A80), the box of
+    /// its chunks along the way it flies (Y): the chunk's stored box, wherever its vertices lie in it, and a mesh node
+    /// moved off its parent's origin moves its box. A node that draws nothing adds nothing; a model with no box is 0.
+    #[test]
+    fn a_projectiles_length_is_its_boxs_extent_along_y() {
+        let shaft = ([-0.02, -0.5, -0.02], [0.02, 0.4, 0.02]);
+        let head = ([-0.05, -0.1, -0.05], [0.05, 0.1, 0.05]);
+        let boxes = |c: &str| match c {
+            "shaft" => Some(shaft),
+            "head" => Some(head),
+            _ => None,
+        };
+        let one = [node(None, [0.0; 3], Some("shaft"))];
+        assert!((model_length(&one, boxes) - 0.9).abs() < 1e-6);
+        // A head 0.6 along from the shaft's node reaches past the shaft's end: the union, from -0.5 to 0.7.
+        let two = [
+            node(None, [0.0; 3], Some("shaft")),
+            node(Some(0), [0.0, 0.6, 0.0], Some("head")),
+            node(Some(0), [0.0, 9.0, 0.0], None),
+        ];
+        assert!((model_length(&two, boxes) - 1.2).abs() < 1e-6);
+        assert_eq!(model_length(&[node(None, [0.0; 3], Some("unknown"))], boxes), 0.0);
+        assert_eq!(model_length(&[], boxes), 0.0);
+    }
 }
 
 #[cfg(test)]
@@ -526,6 +604,20 @@ mod death_loot_tests {
         let impact =
             crate::scripting::abilities::cast_events(&index, &file)[0].expect("the rage clip's cast impact event");
         assert!((impact - 1.25).abs() < 0.1, "{impact}");
+    }
+
+    /// The arrow's embedding in vanilla was measured at 0.6845 m (roll 0) to 0.4584 m (roll 99): 0.75 and 0.5 of a model
+    /// length of 0.9126 m, the box of its chunks along Y (`LoadModel` 0x007E7390). The value is the point.
+    #[test]
+    fn the_arrows_length_is_what_vanilla_embeds_it_by() {
+        use paragon_script::Data as _;
+        let Some(index) = crate::test_support::install() else {
+            return;
+        };
+        let arrow = InstallData::new(&index, None)
+            .projectile_length(1)
+            .expect("prj_base row 1's model");
+        assert!((arrow - 0.9126).abs() < 1e-3, "{arrow}");
     }
 
     #[test]

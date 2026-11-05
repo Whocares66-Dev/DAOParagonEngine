@@ -155,6 +155,9 @@ extern "C"
     // fills for the components the file lacks. usage is D3DDECLUSAGE (0 position, 3 normal,
     // 5 texcoord, 6 tangent, 7 binormal, 1 blend weight, 10 colour). 0 if the chunk has none.
     int dl_mesh_chunk_floats(const dl_mesh *mesh, uint32_t chunk, uint8_t usage, uint8_t usage_index, float *out);
+    // The chunk's box as the file keeps it (core's model::Bounds, the file's ChunkBounds, which MeshChunk::SetBounds
+    // 0x0057E590 keeps): the least corner, then the most (six floats). 0 if the chunk has none.
+    int dl_mesh_chunk_bounds(const dl_mesh *mesh, uint32_t chunk, float *out);
     // An element's D3DDECLTYPE (2 float3, 4 D3DCOLOR, 8 UBYTE4N, 14 DEC3N, 16 FLOAT16_4, ...), or -1
     // if the chunk has none: unsigned normalised formats come out of dl_mesh_chunk_floats in [0, 1].
     int dl_mesh_chunk_format(const dl_mesh *mesh, uint32_t chunk, uint8_t usage, uint8_t usage_index);
