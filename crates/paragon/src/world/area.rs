@@ -500,11 +500,9 @@ mod tests {
 
     #[test]
     fn the_towers_first_level() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let area = Area::read(&install, "bhm100ar_tower_level_1").expect("area");
         assert_eq!(area.layout.to_ascii_lowercase(), "lak303d");
         assert!(area.creatures.iter().any(|c| c.template == "bhm400cr_irving"));
@@ -520,11 +518,9 @@ mod tests {
     /// sp_module_ppicker_closed and world_maps_h read; the tower's AREA_ID is among its variables too.
     #[test]
     fn an_areas_own_variables_are_read() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let camp = Area::read(&install, "cam104ar_camp_arch1").expect("area");
         let int = |name: &str| camp.variables.ints.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
         assert_eq!(int("AREA_PARTY_CAMP"), Some(1));
@@ -537,11 +533,9 @@ mod tests {
     /// is a spell), and an instance's team is its own (the plot summons the wolves by team).
     #[test]
     fn the_fades_creatures() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let wisp = template_script(&install, "bhm600cr_wispwraith.utc").expect("wisp");
         assert_eq!(wisp.abilities, [150012, 11131]);
         let area = Area::read(&install, "bhm600ar_fade_harrowing").expect("area");
@@ -566,11 +560,9 @@ mod tests {
     /// flags (issue #142: the door was unlockable by nothing).
     #[test]
     fn a_locked_doors_key_is_its_templates() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let door = template_script(&install, "bhm200ip_to_spider_cave.utp").expect("door");
         assert_eq!(door.strings, [("key_tag", "bhm200ip_laboratory_key".to_owned())]);
         let state = |k: &str| door.state.iter().find(|s| s.0 == k).map(|s| s.1);
@@ -611,11 +603,9 @@ mod tests {
     /// (13 in hers) (#275).
     #[test]
     fn the_areas_own_fields_over_the_templates() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        if !game.join("bin_ship").exists() {
+        let Some(install) = crate::test_support::install() else {
             return;
-        }
-        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        };
         let area = Area::read(&install, "cir210ar_tower_level_2").expect("area");
         let door = area
             .placeables
