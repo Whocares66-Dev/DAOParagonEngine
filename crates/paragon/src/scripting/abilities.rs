@@ -176,9 +176,22 @@ pub struct Casting {
     /// The walk into range, the same as an attack's (approach.rs); its timeout is the command's float 5 ([`approach_timeout`]).
     approach: Approach,
     phase: CastPhase,
+    /// The creature's seconds out of the scene (`paragon_script::scene_away`) the phase's animation times have been put back for.
+    away: f64,
 }
 
 impl Casting {
+    /// Puts the cast clip's events back by the seconds the creature has been out of the scene since last asked: its
+    /// animation did not run (see `paragon_script::Scene::away`). The command's own end is a sub-action's wait, not the
+    /// animation's, and stays.
+    fn wait_for_scene(&mut self, away: f64) {
+        let lost = (away - self.away) as f32;
+        self.away = away;
+        if lost > 0.0 {
+            self.phase = self.phase.postponed(lost);
+        }
+    }
+
     /// The ability this use is conjuring, none before or past its conjure: what `CanUseAbility`'s last test asks
     /// (395779, "Ability is being cast"; DAOLib dev/ABILITIES.md, "Why an ability is greyed").
     pub fn conjuring(&self) -> Option<i32> {
@@ -223,6 +236,50 @@ impl Impacts {
             self.raised += 1;
         }
         usize::from(self.raised - before)
+    }
+}
+
+impl CastPhase {
+    /// The phase with its animation's event times `lost` seconds later (the aim's wait and the phases' ends are sub-actions').
+    fn postponed(self, lost: f32) -> Self {
+        match self {
+            Self::Conjure { until, loop_from } => Self::Conjure {
+                until,
+                loop_from: loop_from.map(|(at, row)| (at + lost, row)),
+            },
+            Self::Cast {
+                mut impacts,
+                until,
+                then,
+            } => {
+                for at in &mut impacts.at[..usize::from(impacts.len)] {
+                    *at += lost;
+                }
+                Self::Cast {
+                    impacts,
+                    until,
+                    then: then.map(|(at, row, length, begun)| (at + lost, row, length, begun)),
+                }
+            }
+            Self::Aimed {
+                wait,
+                loop_at,
+                fire_at,
+                withdraw_at,
+                impact_at,
+                impacted,
+                until,
+            } => Self::Aimed {
+                wait,
+                loop_at: loop_at.map(|t| t + lost),
+                fire_at: fire_at.map(|t| t + lost),
+                withdraw_at: withdraw_at.map(|t| t + lost),
+                impact_at: impact_at + lost,
+                impacted,
+                until,
+            },
+            other => other,
+        }
     }
 }
 
@@ -572,6 +629,7 @@ impl Abilities<'_> {
             turning: false,
             approach: Approach::new(now, approach_timeout(command)),
             phase: CastPhase::Approach,
+            away: paragon_script::scene_away(&self.world.0, object),
         })
     }
 
@@ -705,6 +763,10 @@ impl Abilities<'_> {
             self.say(format!("{now:.2} s: object {object}'s ability {} {how}", state.ability));
             return (None, None);
         }
+        // The clip's events (a cast's impact, its projectile's load and launch, the clips that follow it) are the animation's,
+        // which does not run while the creature is out of the scene; a CastAnim 0 use's impact is not one (sub-action 8 queues
+        // it itself, 0x007A7440) and is scheduled in the step that raises it.
+        state.wait_for_scene(paragon_script::scene_away(&self.world.0, object));
         match state.phase {
             CastPhase::Approach => self.approach(object, state, body),
             // Its sub-actions done, still current: it waits for its next step's head (0x0073D320) to end it.
@@ -792,13 +854,8 @@ impl Abilities<'_> {
             } => {
                 let mut launched = None;
                 let mut then = then;
-                // The cast clip's impact is an event of its animation: a creature out of the scene (60 m from the camera) plays
-                // none (DAOLib dev/COMBAT.md, "The impact comes from the animation"), so the cast ends without it.
-                let due = impacts.due(now);
-                if paragon_script::in_scene(&self.world.0, object) {
-                    for _ in 0..due {
-                        launched = self.impact(object, &state, body).or(launched);
-                    }
+                for _ in 0..impacts.due(now) {
+                    launched = self.impact(object, &state, body).or(launched);
                 }
                 state.phase = CastPhase::Cast { impacts, until, then };
                 // The cast clip done, the clip that follows it plays: the animation set's Done (0x00696C50), asked of the
@@ -1799,6 +1856,7 @@ mod cast_end_tests {
             walked_off: false,
             turning: false,
             approach: Approach::default(),
+            away: 0.0,
             // CastAnim 0: no clip, so the impact and the end of the sub-actions come at once (0x007A7440).
             phase: CastPhase::Cast {
                 impacts: Impacts::at([0.0]),
@@ -2028,5 +2086,22 @@ mod destination_tests {
         assert_eq!(destination(&w, target, Vec3::ZERO, seen), lies);
         w.destroy(target);
         assert_eq!(destination(&w, target, Vec3::ZERO, seen), seen);
+    }
+
+    /// A cast clip's impact waits for the creature's return from out of the scene (its animation did not run), and the
+    /// cast's end does not (`CCObject::DispatchAnimationEvents` 0x0069A600; DAOLib dev/COMBAT.md).
+    #[test]
+    fn a_casts_impacts_wait_for_the_creatures_return_and_its_end_does_not() {
+        let phase = CastPhase::Cast {
+            impacts: Impacts::at([1.0, 2.0]),
+            until: 3.0,
+            then: None,
+        };
+        let CastPhase::Cast { mut impacts, until, .. } = phase.postponed(0.5) else {
+            unreachable!()
+        };
+        assert_eq!(impacts.due(1.4), 0);
+        assert_eq!(impacts.due(2.6), 2);
+        assert_eq!(until, 3.0);
     }
 }

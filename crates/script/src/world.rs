@@ -473,6 +473,10 @@ pub struct World {
     /// them in GM_DIALOG, 0x006BE500, lib-agent-2's reading): no commands, no effect ageing, no
     /// regeneration. The host fills it as a conversation starts and empties it as it ends.
     pub frozen: std::collections::HashSet<u32>,
+    /// The objects bound to the dialogue or cutscene running: what `CClientExoApp::IsObjectInDialogOrCutscene` (0x005D5600)
+    /// answers true for, a conversation's participants in a dialogue (`GameModeDialog::IsParticipant`) and a cutscene's
+    /// bound objects in a cutscene (`GameModeCutscene::HasActor`, `CutscenePlayer::IsObjectBound`). The host fills it.
+    pub scene_bound: std::collections::HashSet<u32>,
     /// Creatures whose movement controller has a state (walking, running, stopping or turning in place: +0xF0 not 0, the
     /// test 0x00A630E0 reads); the host keeps it as its walkers move (walk.rs). The snap's search is NearestFree for them.
     /// Kept here because the walker is a Bevy component that `Functions` cannot reach, and the creature's current command
@@ -592,6 +596,7 @@ impl Default for World {
             dying: Vec::new(),
             decay: crate::combat::decay::Decays::default(),
             frozen: Default::default(),
+            scene_bound: Default::default(),
             moving: Default::default(),
             spawn_dead_pending: Vec::new(),
             registrations: 0,
@@ -1415,6 +1420,11 @@ impl World {
     /// threat and decay all stand. A paused game updates none either.
     pub fn update_held(&self, id: u32) -> bool {
         self.held || self.paused || self.frozen.contains(&id)
+    }
+
+    /// Whether the game is paused.
+    pub fn paused(&self) -> bool {
+        self.paused
     }
 
     /// The game is paused or not (the host's clock; `CClientExoApp::SetPaused` 0x005D6740): a paused world updates no

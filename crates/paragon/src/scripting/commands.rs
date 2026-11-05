@@ -186,7 +186,13 @@ pub(crate) fn show_active(
     for (object, mut visibility, cut_hidden, shot_hidden) in &mut objects {
         let active = world.0.get(object.0).map(|o| o.active);
         // An object in a room the party has never seen is not drawn (rooms.rs); its scripts and AI run on.
-        let wanted = if active.unwrap_or(false) && !rooms.hidden.contains(&object.0) && !cut_hidden && !shot_hidden {
+        // Nor is one out of the scene (the band pass's show distance, once its fade is over: `paragon_script::in_scene`).
+        let wanted = if active.unwrap_or(false)
+            && !rooms.hidden.contains(&object.0)
+            && !cut_hidden
+            && !shot_hidden
+            && paragon_script::in_scene(&world.0, object.0)
+        {
             Visibility::Inherited
         } else {
             Visibility::Hidden

@@ -1488,6 +1488,13 @@ pub(super) fn lod_bands(
         .map(|(o, tree, at)| (o.0, (tree.map(|t| (t.appearance, t.gender)), at.translation)))
         .collect();
     let party = paragon_script::party_members(&world.0);
+    // The objects bound to the dialogue or cutscene running, which the pass leaves as they are (`IsObjectInDialogOrCutscene`
+    // 0x005D5600: a conversation's participants, held in `frozen`, and the cutscene player's bound objects).
+    let mut bound = world.0.frozen.clone();
+    if let Some(playing) = cut.as_ref().and_then(|c| c.playing.as_ref()) {
+        bound.extend(playing.bound_objects());
+    }
+    world.0.scene_bound = bound;
     for id in world.0.ids() {
         let Some(o) = world
             .0
@@ -1517,9 +1524,17 @@ pub(super) fn lod_bands(
             paragon_script::band_of(distance, paragon_script::band(&world.0, id), cutscene)
         };
         paragon_script::set_band(&mut world.0, id, Some(band));
-        // The same pass shows the creature or hides it by its distance (0x006184E0): out of the scene it raises no animation event.
-        paragon_script::set_in_scene(&mut world.0, id, paragon_script::shown_at(distance));
+        // The same put (LodManager::PutInBand 0x006184E0) shows the creature or hides it by the band's distance: a hidden one
+        // fades out of the scene and raises no animation event (`paragon_script::set_shown`).
+        let shown = paragon_script::shown_at(&world.0, id, distance);
+        paragon_script::set_shown(&mut world.0, id, shown);
     }
+}
+
+/// The fades of the scene's creatures each frame (`CCObject::UpdateFade` 0x00695A90, from the client AI master's update): a
+/// creature the band pass hid leaves the scene when its half second is over.
+pub(super) fn scene_fades(time: Res<Time>, mut world: ResMut<ScriptWorld>) {
+    paragon_script::tick_scene(&mut world.0, time.delta_secs());
 }
 
 /// The band distance's factor for a creature's size over a man's (0x006170F0: [0x00C33B10] = 1.8848, DAOLib dev/

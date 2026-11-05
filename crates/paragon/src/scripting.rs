@@ -21,6 +21,7 @@ pub(crate) mod move_update;
 pub(crate) mod performer;
 pub(crate) mod plots;
 pub(crate) mod route;
+pub(crate) mod scene_model;
 // The remote control's paragon/use_item and paragon/levelup call these (the interface will too).
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 pub mod spending;
@@ -39,7 +40,7 @@ use paragon_script::World;
 use performer::effects::effect_poses;
 use performer::{
     PlayRow, additive_animations, appear_clips, bound_to_cut, deathblow, evade, fetch_clips, idle_twitch, lod_bands,
-    mark_named_nodes, move_weapons, places_to_world, play_rows, trace_clips,
+    mark_named_nodes, move_weapons, places_to_world, play_rows, scene_fades, trace_clips,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -360,6 +361,8 @@ impl Plugin for ScriptPlugin {
                     tutorial_pause,
                     load_step_pause,
                     lod_bands,
+                    scene_fades,
+                    scene_model::scene_model,
                     #[cfg(feature = "gui")]
                     tutorial_option,
                 ),

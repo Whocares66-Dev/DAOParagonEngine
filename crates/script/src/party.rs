@@ -474,42 +474,141 @@ pub fn band(world: &World, o: u32) -> Option<i32> {
     world.get(o).and_then(|c| c.state.get(AI_BAND).copied())
 }
 
-/// The state key of a creature taken out of the scene by distance (see [`set_in_scene`]); absent for in the scene.
-const OUT_OF_SCENE: &str = "out_of_scene";
-
-/// How far from the camera a creature is shown (`g_creatureShowDistance`, 0x00BFD440 on GOG; DAOLib dev/COMBAT.md, "The
-/// impact comes from the animation"): 60 m in the image, which the game writes again from the graphics detail whenever it
-/// applies it (0x00458EB0: 30, 35, 50 or 60 m by the level; INFERRED: only the top level is ported, the setting is not
-/// read, nor the follower under 60 m that `LodManager`'s pass 0x006184E0 keeps shown at the lower ones).
-pub const CREATURE_SHOW_DISTANCE: f32 = 60.0;
-
-/// Whether the band pass (`LodManager` 0x006184E0, the same pass that gives the bands) shows a creature at this distance:
-/// nearer than the show distance. INFERRED: that the test reads the band's distance (the size factor and a dead
-/// creature's 1.2 included) and not the raw one.
-pub fn shown_at(distance: f32) -> bool {
-    distance < CREATURE_SHOW_DISTANCE
+/// Where a creature stands in the scene (CCObject +0x1A8 / +0x188 / +0x189, +0x18C..0x194, the fade's alpha): a creature in
+/// it has its model animated, and so raises its animation events; one out of it raises none (DAOLib dev/COMBAT.md, "The
+/// impact comes from the animation": `CCObject::DispatchAnimationEvents` 0x0069A600 reads the events the animation
+/// manager was given by the animations of the scene's objects).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scene {
+    /// What the pass last asked: shown, or hidden (`CCObject::SetVisible` 0x0069A950's +0x1A8 and the fade's target).
+    shown: bool,
+    /// The fade's alpha, 1 shown and 0 gone (`CCObject::UpdateFade` 0x00695A90).
+    alpha: f32,
+    /// The seconds spent out of the scene in all: an animation's clock does not run there, so what a command waits on the
+    /// animation for is put back by this much (see [`Scene::away`]).
+    away: f64,
 }
 
-/// The band pass shows or hides a creature (object slot 79, 0x006AA890 for a creature; a hidden one fades and its model
-/// leaves the scene, 0x00695A90). INFERRED: the half-second fade is not modelled, a hidden creature is out at once.
-/// Nothing is changed for one in a conversation or a cutscene (`IsObjectInDialogOrCutscene`), as the pass leaves it.
-pub fn set_in_scene(world: &mut World, o: u32, shown: bool) {
-    if !is_creature(world, o) || world.update_held(o) {
-        return;
-    }
-    if let Some(c) = world.get_mut(o) {
-        if shown {
-            c.state.remove(OUT_OF_SCENE);
-        } else {
-            c.state.insert(OUT_OF_SCENE, 1);
+impl Default for Scene {
+    fn default() -> Self {
+        Self {
+            shown: true,
+            alpha: 1.0,
+            away: 0.0,
         }
     }
 }
 
-/// Whether a creature's model is in the scene, so animated: an object out of it raises no animation event (DAOLib
-/// dev/COMBAT.md, "The impact comes from the animation"), so none of its blows lands.
+impl Scene {
+    /// The seconds this creature has spent out of the scene. An animation does not advance while its model is out of it
+    /// (its task is not in the scene manager's group), so the events of a clip begun before the creature left come that much
+    /// later, when it is back: the arrow of a shot half played is let go late, not lost (DAOLib dev/COMBAT.md; the clip that
+    /// follows a command's end replaces the old one, so a command that ends out of the scene never sees them).
+    pub fn away(&self) -> f64 {
+        self.away
+    }
+}
+
+/// How far from the camera a creature is shown, by the graphics detail (`SetGraphicsDetailLevel` 0x00458EB0 writes
+/// `g_creatureShowDistance`, 0x00BFD440, each time it applies the level: 0 gives 30 m, 1 gives 35, 3 gives 60 and any other
+/// 50; the level is VideoOptions.GraphicsDetailLevel, clamped to 0..3 at start-up). `g_lowEndHardwareMode` (0x00C1EB51) makes
+/// the level 0 there; it is set once at renderer start-up from the graphics device's capability (`StartRenderer` 0x00529D44
+/// through `SetLowEndHardwareMode` 0x004591C0), which Paragon's device has, so it is false.
+pub fn creature_show_distance(detail: i32) -> f32 {
+    match detail {
+        0 => 30.0,
+        1 => 35.0,
+        3 => 60.0,
+        _ => 50.0,
+    }
+}
+
+/// The distance under which a creature past its show distance is still shown when it is fighting a party member
+/// (the double at 0x00B03BF8, 60.0, read in `LodManager::PutInBand` 0x006184E0 at 0x0061862D).
+const FIGHT_SHOW_DISTANCE: f32 = 60.0;
+
+/// Whether `LodManager::PutInBand` (0x006184E0) has a creature shown at this distance, the band's own (the size factor and
+/// a dead creature's 1.2 in it, 0x006170F0; the entry's +4): shown nearer than the show distance of the graphics detail;
+/// else shown, if still under 60 m, while its attack target (the combat data's +4, `GetAttackTarget`) is in the active
+/// party (`CCParty::IsInParty` 0x00631830), so a fight with the party is kept animated.
+pub fn shown_at(world: &World, o: u32, distance: f32) -> bool {
+    if distance < creature_show_distance(world.interface.graphics_detail_level) {
+        return true;
+    }
+    distance < FIGHT_SHOW_DISTANCE
+        && world
+            .get(o)
+            .and_then(|c| c.creature.attack_target)
+            .is_some_and(|target| members(world).contains(&target))
+}
+
+/// What the pass does with its answer: `CCCreature::SetVisible` (object slot 79, 0x006AA890 -> `CCObject::SetVisible`
+/// 0x0069A950). Nothing is done for a creature already as asked, nor, in a dialogue or a cutscene, for one bound to it
+/// (`IsObjectInDialogOrCutscene` 0x005D5600: `GameModeDialog::IsParticipant` or `GameModeCutscene::HasActor`, the host's
+/// `World::scene_bound`). In explore and combat a change fades over half a second ([`tick_scene`]); in any other mode it
+/// is at once.
+pub fn set_shown(world: &mut World, o: u32, shown: bool) {
+    use crate::interface::GameMode;
+    let mode = world.interface.game_mode;
+    let bound = matches!(mode, GameMode::Dialog | GameMode::Cutscene) && world.scene_bound.contains(&o);
+    if !is_creature(world, o) || bound {
+        return;
+    }
+    let fades = matches!(mode, GameMode::Explore | GameMode::Combat);
+    let Some(c) = world.get_mut(o) else { return };
+    let scene = &mut c.creature.scene;
+    if scene.shown == shown {
+        return;
+    }
+    scene.shown = shown;
+    if !fades {
+        scene.alpha = if shown { 1.0 } else { 0.0 };
+    }
+}
+
+/// The half-second of a fade (`CCObject::UpdateFade` 0x00695A90: the frame's milliseconds over 500 each update).
+const FADE_SECONDS: f32 = 0.5;
+
+/// A frame of the fades, `dt` seconds: a creature hidden fades out and, at nothing, its model leaves the scene (the
+/// object's slot 67, 0x006958D0's neighbour 0x00696F50, after unregistering it from the client AI master); one shown
+/// again is in the scene at once and fades in. The seconds out of the scene are counted for [`Scene::away`].
+pub fn tick_scene(world: &mut World, dt: f32) {
+    if world.paused() {
+        return;
+    }
+    for id in world.ids() {
+        let Some(c) = world.get_mut(id).filter(|o| o.kind == ObjectType::Creature) else {
+            continue;
+        };
+        let scene = &mut c.creature.scene;
+        if scene.shown {
+            scene.alpha = (scene.alpha + dt / FADE_SECONDS).min(1.0);
+        } else {
+            // The part of the frame past the fade's end is spent out of the scene.
+            let fading = scene.alpha * FADE_SECONDS;
+            scene.alpha = (scene.alpha - dt / FADE_SECONDS).max(0.0);
+            scene.away += f64::from((dt - fading).max(0.0));
+        }
+    }
+}
+
+/// Whether a creature's model is in the scene, so animated: shown, or hidden and not yet faded out. An object out of it
+/// raises no animation event.
 pub fn in_scene(world: &World, o: u32) -> bool {
-    world.get(o).is_none_or(|c| !c.state.contains_key(OUT_OF_SCENE))
+    world
+        .get(o)
+        .is_none_or(|c| c.creature.scene.shown || c.creature.scene.alpha > 0.0)
+}
+
+/// A creature's fade alpha, what its model is drawn at (`CCObject::UpdateFade` 0x00695A90): 1 in the scene and shown, 0
+/// out of it.
+pub fn scene_alpha(world: &World, o: u32) -> f32 {
+    world.get(o).map_or(1.0, |c| c.creature.scene.alpha)
+}
+
+/// The seconds a creature has spent out of the scene (see [`Scene::away`]); 0 for none.
+pub fn away(world: &World, o: u32) -> f64 {
+    world.get(o).map_or(0.0, |c| c.creature.scene.away())
 }
 
 /// The selection made one creature (CCParty::SetSelection 0x006368F0): false where it already is
@@ -1470,21 +1569,42 @@ mod tests {
         assert_eq!(band_of(29.2, Some(0), false), 2);
     }
 
-    /// A creature far from the camera is out of the scene, where it plays no animation and so lands no blow (the band pass
-    /// 0x006184E0; DAOLib dev/COMBAT.md, "The impact comes from the animation"); one in a conversation is left as it was.
+    /// A creature far from the camera is out of the scene (so it plays no animation and raises no event) once its half-second
+    /// fade is over, nearer or fighting a party member under 60 m it stays in, and the show distance follows the graphics detail
+    /// (`LodManager::PutInBand` 0x006184E0, `SetGraphicsDetailLevel` 0x00458EB0).
     #[test]
-    fn a_creature_far_from_the_camera_is_out_of_the_scene_unless_held_in_a_conversation() {
+    fn a_creature_far_from_the_camera_fades_out_of_the_scene_unless_fighting_the_party() {
         let mut w = World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
         assert!(in_scene(&w, c));
-        set_in_scene(&mut w, c, shown_at(1000.0));
-        assert!(!in_scene(&w, c));
-        set_in_scene(&mut w, c, shown_at(5.0));
+        // The detail picks the distance: 40 m is shown at the top level and not at the lowest.
+        w.interface.graphics_detail_level = 3;
+        assert!(shown_at(&w, c, 40.0));
+        w.interface.graphics_detail_level = 0;
+        assert!(!shown_at(&w, c, 40.0));
+        // Hidden, it is still in the scene while it fades, and out after the half second; the time out is counted.
+        set_shown(&mut w, c, false);
+        tick_scene(&mut w, 0.3);
         assert!(in_scene(&w, c));
-        w.frozen.insert(c);
-        set_in_scene(&mut w, c, shown_at(1000.0));
+        tick_scene(&mut w, 0.3);
+        assert!(!in_scene(&w, c));
+        tick_scene(&mut w, 1.0);
+        assert!((away(&w, c) - 1.1).abs() < 1e-4, "{}", away(&w, c));
+        // Shown again it is back in the scene at once.
+        set_shown(&mut w, c, true);
+        assert!(in_scene(&w, c));
+        // Under 60 m and fighting a party member, it is shown at any detail; with no target, not.
+        w.get_mut(c).unwrap().creature.attack_target = Some(hero);
+        assert!(shown_at(&w, c, 59.0) && !shown_at(&w, c, 61.0));
+        w.get_mut(c).unwrap().creature.attack_target = None;
+        assert!(!shown_at(&w, c, 59.0));
+        // One bound to the conversation running is left as it was.
+        w.scene_bound.insert(c);
+        w.interface.game_mode = crate::interface::GameMode::Dialog;
+        set_shown(&mut w, c, false);
+        tick_scene(&mut w, 1.0);
         assert!(in_scene(&w, c));
     }
 

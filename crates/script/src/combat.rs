@@ -92,6 +92,8 @@ pub struct CreatureData {
     /// clears it at an attack's end: it stays through it, so an enemy between two swings still has its target (the AI's
     /// "being attacked by a melee attack" condition reads it).
     pub attack_target: Option<u32>,
+    /// Whether its model is in the scene, and the fade between (the band pass's show and hide, `party::set_shown`).
+    pub scene: crate::party::Scene,
     /// Its threat table: each enemy, its stored threat (the entry's +4, the scripts') and its proximity term (+8, the
     /// engine's, `decay_threat`), the most hated (stored plus proximity) first (the AI's
     /// `GetThreatEnemy(oCreature, 0)`: "0 is the most hated"). The one home of both; readers add them.

@@ -218,6 +218,40 @@ pub(super) struct SwingState {
     aim_wait: Option<(f32, f32)>,
     /// A shot's projectile, for its sounds: none for a swing or a weapon without one.
     shot: Option<Shot>,
+    /// The creature's seconds out of the scene (`paragon_script::scene_away`) the events have been put back for.
+    away: f64,
+}
+
+impl SwingState {
+    /// Puts the clip's events back by the seconds the creature has been out of the scene since last asked: its animation
+    /// was not running, so its steps, its reaction, the projectile's load and launch and the blows that fall to it fall that
+    /// much later. An arrow already away is the projectile's own, and the command's end, its sub-action's wait, is not the
+    /// animation's.
+    fn wait_for_scene(&mut self, away: f64) {
+        let lost = (away - self.away) as f32;
+        self.away = away;
+        if lost <= 0.0 {
+            return;
+        }
+        for step in &mut self.steps {
+            step.0 += lost;
+        }
+        if let Some(at) = self.react_at.as_mut() {
+            *at += lost;
+        }
+        let arrow_away = self.shot.as_ref().is_some_and(|s| s.launched);
+        if let Some(shot) = self.shot.as_mut().filter(|s| !s.launched) {
+            shot.launch_at += lost;
+            if let Some(load) = shot.load_at.as_mut() {
+                *load += lost;
+            }
+        }
+        if !arrow_away {
+            for impact in self.impacts.iter_mut().filter(|i| !i.done) {
+                impact.at += lost;
+            }
+        }
+    }
 }
 
 /// One AttackImpact of a swing: when it falls, the hand whose record it raises (none: every hand's, a shot's), and whether it has.
@@ -232,6 +266,8 @@ struct Impact {
 struct Shot {
     row: i32,
     launch_at: f32,
+    /// The arrow's key among the shooter's (arrows.rs): its first launch time, which a wait for the scene moves on.
+    key: u32,
     seconds: f32,
     launched: bool,
     /// The row's flight, and the distance the arrow must fly before its static test runs (`arrow_sweep_skip`).
@@ -255,7 +291,7 @@ struct Shot {
 impl Shot {
     /// The arrow's own key among the shooter's (arrows.rs): its launch time.
     fn key(&self) -> u32 {
-        self.launch_at.to_bits()
+        self.key
     }
 }
 
@@ -453,6 +489,9 @@ impl Attacking<'_> {
         }
         // The swing: its impact (stand-in: at a fixed fraction of it), then its end.
         if let Some(s) = state.swing.as_mut() {
+            // The clip's events are the animation's: it does not advance while the creature is out of the scene (the band
+            // pass's show distance), so they wait for its return, while the command's own time goes on.
+            s.wait_for_scene(paragon_script::scene_away(&self.world.0, object));
             while let Some(&(at, row, repeat, blend)) = s.steps.first()
                 && now >= at
             {
@@ -491,7 +530,6 @@ impl Attacking<'_> {
             if let Some(shot) = s.shot.as_mut()
                 && !shot.launched
                 && now >= shot.launch_at
-                && paragon_script::in_scene(&self.world.0, object)
             {
                 shot.launched = true;
                 shot.last = now;
@@ -649,11 +687,6 @@ impl Attacking<'_> {
                     continue;
                 }
                 s.impacts[i].done = true;
-                // The impact is an event of the swing's animation (DAOLib dev/COMBAT.md): a creature the band pass has taken out
-                // of the scene (60 m from the camera) plays none, so the blow does not land; the command goes on to its end.
-                if !paragon_script::in_scene(&self.world.0, object) {
-                    continue;
-                }
                 // An impact raises the blow of its own hand; a hand with no record raises none (the demon's "|Left" clips).
                 let blow = s.impacts[i]
                     .hand
@@ -981,6 +1014,7 @@ impl Attacking<'_> {
                 steps: Vec::new(),
                 aim_wait: None,
                 shot: None,
+                away: paragon_script::scene_away(&self.world.0, object),
             });
         }
     }
@@ -1077,10 +1111,12 @@ impl Attacking<'_> {
                 }],
                 until: (fire_at + fire_seconds).max(fire_at + launched + flight),
                 steps,
+                away: paragon_script::scene_away(&self.world.0, object),
                 aim_wait: Some((now + aim_seconds, fire_at)),
                 shot: row.map(|row| Shot {
                     row,
                     launch_at: fire_at + launched,
+                    key: (fire_at + launched).to_bits(),
                     seconds: flight,
                     launched: false,
                     flight: arrow_flight,
@@ -1253,5 +1289,34 @@ mod swing_event_tests {
         assert_eq!(swing.of_hand(0).hands[0].result, 1);
         assert_eq!(swing.of_hand(1).hands[0].result, 0);
         assert_eq!(swing.of_hand(1).hands[1].result, 0);
+    }
+
+    /// A swing's clip does not run while its creature is out of the scene, so its events (the blow, the arrow's launch)
+    /// come later by the time spent out, while the command's own end does not move (`CCObject::DispatchAnimationEvents`
+    /// 0x0069A600 raises only what the scene's animations gave; DAOLib dev/COMBAT.md, "The impact comes from the animation").
+    #[test]
+    fn a_swings_events_wait_for_the_creatures_return_and_its_end_does_not() {
+        let mut s = SwingState {
+            swing: paragon_script::Swing::default(),
+            melee: true,
+            react_at: Some(0.5),
+            reacted: false,
+            impacts: vec![Impact {
+                at: 1.0,
+                hand: Some(0),
+                done: false,
+            }],
+            until: 2.0,
+            steps: vec![(1.5, 7, false, Duration::ZERO)],
+            aim_wait: None,
+            shot: None,
+            away: 3.0,
+        };
+        s.wait_for_scene(4.5);
+        assert_eq!((s.impacts[0].at, s.react_at, s.steps[0].0), (2.5, Some(2.0), 3.0));
+        assert_eq!(s.until, 2.0);
+        // Asked again with no more time out, nothing moves.
+        s.wait_for_scene(4.5);
+        assert_eq!(s.impacts[0].at, 2.5);
     }
 }
