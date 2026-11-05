@@ -9,10 +9,8 @@
 
 use super::orbit::hold_cursor;
 use super::tactical::ground_under;
-use super::{CameraPose, CameraReset, CameraTarget, GameCamera, axis, bone_under, flat_forward, flat_right, orbit_direction};
-use paragon_core::camera::{
-    CLOSE_RADIUS, FAR_RADIUS, FOV_CLOSE, FOV_TACTICAL, MICKEY, ORBIT_RATE_MAX, PAN_SPEED, TACTICAL_HEIGHT, TILT_KEY_RATE,
-    View, Watched, ZOOM_KEY_RATE, ZoomInput, edge_pan, tactical_step,
+use super::{
+    CameraPose, CameraReset, CameraTarget, GameCamera, axis, bone_under, flat_forward, flat_right, orbit_direction,
 };
 use crate::coords::to_bevy;
 use crate::input::{KeyMessage, NumberedInput};
@@ -21,6 +19,10 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
+use paragon_core::camera::{
+    CLOSE_RADIUS, FAR_RADIUS, FOV_CLOSE, FOV_TACTICAL, MICKEY, ORBIT_RATE_MAX, PAN_SPEED, TACTICAL_HEIGHT,
+    TILT_KEY_RATE, View, Watched, ZOOM_KEY_RATE, ZoomInput, edge_pan, tactical_step,
+};
 
 /// The player's turning, tilting, zooming and panning; F between it and the free camera. The numbered inputs, through
 /// the gate (input.rs): `MoveCameraLeft`/`Right` (26, 27), `ControlCamera<Up|Down|Left|Right>` (19 to 22, the
@@ -144,7 +146,7 @@ pub(super) fn controls(
         game.grab = None;
         return;
     }
-    let (forward, right) = (Vec2::from(flat_forward(game.yaw)), Vec2::from(flat_right(game.yaw)));
+    let (forward, right) = (flat_forward(game.yaw), flat_right(game.yaw));
     let mut way = Vec2::new(
         axis(
             &inputs,
@@ -165,7 +167,11 @@ pub(super) fn controls(
         && !middle
         && let (Some(at), Ok(window)) = (at, windows.single())
     {
-        way = edge_pan((at * window.scale_factor()).into(), window.physical_size().as_vec2().into()).into();
+        way = edge_pan(
+            (at * window.scale_factor()).into(),
+            window.physical_size().as_vec2().into(),
+        )
+        .into();
     }
     if look {
         game.grab = None;
@@ -183,8 +189,11 @@ pub(super) fn controls(
         game.grab = None;
         return;
     }
-    let (Some(at), Some((camera, eye)), Some(focus)) = (at, cameras.iter().find(|(c, _)| c.is_active), game.focus.map(Vec3::from))
-    else {
+    let (Some(at), Some((camera, eye)), Some(focus)) = (
+        at,
+        cameras.iter().find(|(c, _)| c.is_active),
+        game.focus.map(Vec3::from),
+    ) else {
         return;
     };
     let pan = game.pan;
@@ -351,7 +360,7 @@ pub(crate) fn place(
     game.target_was = Some([live.x, live.y]);
     let focus = Vec3::from(focus);
     let pivot = focus + Vec3::Z * height;
-    let raw = pivot + radius * Vec3::from(orbit_direction(game.yaw, pitch));
+    let raw = pivot + radius * orbit_direction(game.yaw, pitch);
     let eye = Vec3::from(game.pull_in(
         ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
         raw.into(),

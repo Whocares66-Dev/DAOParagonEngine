@@ -163,7 +163,10 @@ mod tests {
         };
         assert_eq!(limits_of(&p, false), ((16.0, 4.0), 0));
         assert_eq!(limits_of(&p, true), ((60.0, 60.0), 1));
-        assert_eq!((rate(true, true), rate(true, false), rate(false, true)), (0.2, 0.8, 1.0));
+        assert_eq!(
+            (rate(true, true), rate(true, false), rate(false, true)),
+            (0.2, 0.8, 1.0)
+        );
     }
 
     /// The target of precision 0 is the one normal at the creature, clamped to the limits; a missed ray is level.
@@ -173,6 +176,9 @@ mod tests {
         let (pitch, _) = target(steep, Params::default(), [0.0; 3], 0.0, (16.0, 4.0), 0);
         assert_eq!(pitch, 16.0);
         let missed = |_: [f32; 3]| None;
-        assert_eq!(target(missed, Params::default(), [0.0; 3], 0.0, (16.0, 4.0), 1), (0.0, 0.0));
+        assert_eq!(
+            target(missed, Params::default(), [0.0; 3], 0.0, (16.0, 4.0), 1),
+            (0.0, 0.0)
+        );
     }
 }

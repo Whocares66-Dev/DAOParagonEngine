@@ -12,13 +12,14 @@
 //! carry the Placeables flag, not Creatures). Drawn as the corpse's fade is (scripting/death.rs's `fade_part`):
 //! mml_fOpacityMultiplier on the character materials, blended.
 
-use super::{MANAGER_STEP, Scene};
+use super::Scene;
 use crate::creature::body_shapes::{BodyShapes, body_shapes};
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::camera::MANAGER_STEP;
 use std::sync::Arc;
 
 /// The near fade's sphere about the camera, its alpha and its speed a second (its mask is the bodies', body_shapes.rs).

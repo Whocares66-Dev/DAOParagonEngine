@@ -281,7 +281,11 @@ mod tests {
             parts.turn(target, 1.0, 1.0 / 60.0);
         }
         assert!((parts.head.yaw - HEAD.yaw.to_radians()).abs() < 1e-3);
-        assert!((parts.eyes.yaw - 15f32.to_radians()).abs() < 2e-3, "{}", parts.eyes.yaw.to_degrees());
+        assert!(
+            (parts.eyes.yaw - 15f32.to_radians()).abs() < 2e-3,
+            "{}",
+            parts.eyes.yaw.to_degrees()
+        );
         // No target: both come home.
         for _ in 0..600 {
             parts.turn((0.0, 0.0), 1.0, 1.0 / 60.0);
@@ -299,7 +303,11 @@ mod tests {
         let (yaw, _) = angles(eye, 0.0, [-3.0, 0.0, EYE_HEIGHT]);
         assert!((yaw - FRAC_PI_2).abs() < 1e-5);
         // Slot 1 behind, slot 3 in front and near: slot 3.
-        let found = aim(eye, 0.0, [(Some([0.0, -2.0, 0.0]), f32::INFINITY), (Some([0.0, 3.0, 0.0]), 5.0)]);
+        let found = aim(
+            eye,
+            0.0,
+            [(Some([0.0, -2.0, 0.0]), f32::INFINITY), (Some([0.0, 3.0, 0.0]), 5.0)],
+        );
         assert!(found.is_some_and(|(yaw, _)| yaw.abs() < 1e-5));
         // Slot 3 beyond 5 m: none.
         assert!(aim(eye, 0.0, [(None, f32::INFINITY), (Some([0.0, 6.0, 0.0]), 5.0)]).is_none());

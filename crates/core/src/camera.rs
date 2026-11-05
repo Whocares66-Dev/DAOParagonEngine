@@ -90,7 +90,11 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn length(a: [f32; 3]) -> f32 {
     dot(a, a).sqrt()
@@ -729,8 +733,16 @@ impl View {
             let (forward, right) = (flat_forward(self.yaw), flat_right(self.yaw));
             let quarter = margins(SELECTED_MARGIN);
             let margin = [
-                if dot2(moved, right).abs() > 0.0 { quarter[0] } else { 0.0 },
-                if dot2(moved, forward).abs() > 0.0 { quarter[1] } else { 0.0 },
+                if dot2(moved, right).abs() > 0.0 {
+                    quarter[0]
+                } else {
+                    0.0
+                },
+                if dot2(moved, forward).abs() > 0.0 {
+                    quarter[1]
+                } else {
+                    0.0
+                },
             ];
             if watched
                 .members
@@ -864,6 +876,14 @@ impl Default for RoofFade {
 }
 
 impl RoofFade {
+    /// The fade let go (another camera shows), keeping the value last given the meshes.
+    pub fn released(shown: f32) -> Self {
+        Self {
+            shown,
+            ..Self::default()
+        }
+    }
+
     /// 0x00640250: toward 0 (`above`) or 1 over `length`, at once for none.
     pub fn start(&mut self, above: bool, length: f32) {
         self.from = self.value;

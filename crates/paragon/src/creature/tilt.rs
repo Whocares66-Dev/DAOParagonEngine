@@ -107,7 +107,10 @@ fn tilt(
         } else {
             (0.0, 0.0)
         };
-        let rate = rate(walker.is_some_and(|w| w.speed > 0.01), walker.is_some_and(|w| w.running));
+        let rate = rate(
+            walker.is_some_and(|w| w.speed > 0.01),
+            walker.is_some_and(|w| w.running),
+        );
         let (w_pitch, w_roll) = (weight(wanted_pitch - body.pitch), weight(wanted_roll - body.roll));
         let (pitch, roll) = (
             step(body.pitch, wanted_pitch, w_pitch, rate, dt),

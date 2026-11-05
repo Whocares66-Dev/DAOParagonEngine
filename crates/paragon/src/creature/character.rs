@@ -7,8 +7,8 @@
 //! of the same until core read it. The head's own models are its morph's (the template's
 //! HeadMorph), filtered here by what the helmet leaves.
 
-use paragon_core::animation::character::hero_preset;
 use daolib_sys::{CreatureInt, CreatureText, Index, Look, LookItem, Morph, Resolved};
+use paragon_core::animation::character::hero_preset;
 
 /// What a character is drawn with.
 #[derive(Debug, Default)]

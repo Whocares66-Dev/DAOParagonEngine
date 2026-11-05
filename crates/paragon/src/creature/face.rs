@@ -30,7 +30,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use daolib_sys::{Face, FaceActor, FaceSet, Gff4, Index};
-use paragon_core::animation::face::{fade_done, fade_weight, face_time, line_of};
+use paragon_core::animation::face::{face_time, fade_done, fade_weight, line_of};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// MMHFacialAnimationBlueprintName on a head's model.

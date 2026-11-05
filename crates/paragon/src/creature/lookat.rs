@@ -495,8 +495,14 @@ mod core_quat_tests {
             let v = Vec3::new(lcg(&mut seed), lcg(&mut seed), lcg(&mut seed));
             let turned = core(a).rotate(v.to_array());
             assert!(Vec3::from_array(turned).distance(a * v) < 1e-5);
-            let (x, y) = (v.normalize(), Vec3::new(lcg(&mut seed), lcg(&mut seed), lcg(&mut seed)).normalize());
-            assert!(near(Core::from_rotation_arc(x.to_array(), y.to_array()), Quat::from_rotation_arc(x, y)));
+            let (x, y) = (
+                v.normalize(),
+                Vec3::new(lcg(&mut seed), lcg(&mut seed), lcg(&mut seed)).normalize(),
+            );
+            assert!(near(
+                Core::from_rotation_arc(x.to_array(), y.to_array()),
+                Quat::from_rotation_arc(x, y)
+            ));
             let s = lcg(&mut seed).abs();
             let slerped = core(a).slerp(core(b), s);
             assert!(near(slerped, a.slerp(b, s)), "slerp");
@@ -504,7 +510,10 @@ mod core_quat_tests {
             let (cy, cp, cr) = core(a).to_euler_zxy();
             assert!((cy - yaw).abs() < 1e-4 && (cp - pitch).abs() < 1e-4 && (cr - roll).abs() < 1e-4);
             let (y, p) = (lcg(&mut seed) * 1.5, lcg(&mut seed) * 1.5);
-            assert!(near(Core::from_yaw_pitch(y, p), Quat::from_euler(EulerRot::ZXY, y, p, 0.0)));
+            assert!(near(
+                Core::from_yaw_pitch(y, p),
+                Quat::from_euler(EulerRot::ZXY, y, p, 0.0)
+            ));
         }
     }
 }

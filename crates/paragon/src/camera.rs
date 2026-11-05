@@ -26,7 +26,6 @@ use crate::input::NumberedInput;
 use bevy::prelude::*;
 pub use rig::{CameraPose, CameraRig};
 
-pub(crate) use paragon_core::camera::{flat_forward, flat_right, orbit_direction};
 use paragon_core::camera::{Camera as CameraState, RESET_PITCH};
 
 /// The explore camera's state: one source of truth for the game's camera, the rules and numbers in `paragon_core::camera`
@@ -95,6 +94,22 @@ impl GameCamera {
     pub fn grabbing(&self) -> bool {
         self.grab.is_some()
     }
+}
+
+/// The camera's flat forward: from the pivot away from the camera, the horizontal direction it looks along (the rule is
+/// core's).
+pub(crate) fn flat_forward(yaw: f32) -> Vec2 {
+    paragon_core::camera::flat_forward(yaw).into()
+}
+
+/// The camera's flat right, the horizontal direction to its right.
+pub(crate) fn flat_right(yaw: f32) -> Vec2 {
+    paragon_core::camera::flat_right(yaw).into()
+}
+
+/// The direction from the pivot to the camera on the orbit, the game's axes.
+pub(crate) fn orbit_direction(yaw: f32, pitch: f32) -> Vec3 {
+    paragon_core::camera::orbit_direction(yaw, pitch).into()
 }
 
 /// What the player's controlled creature did to the camera's target, sent by the follow (`mark_controlled`) and the double

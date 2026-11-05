@@ -129,12 +129,7 @@ pub(super) fn fade_roofs(
             fade.follow(eye.z - focus.z > cutoff.height, reset, time.delta_secs());
         }
         // Another camera: the fade let go, the meshes shown again below.
-        None => {
-            *fade = RoofFade(paragon_core::camera::RoofFade {
-                shown: fade.shown,
-                ..default()
-            })
-        }
+        None => *fade = RoofFade(paragon_core::camera::RoofFade::released(fade.shown)),
     }
     let given = if scene.on() { 1.0 } else { fade.value };
     if scene_cutoff.0 != given {
