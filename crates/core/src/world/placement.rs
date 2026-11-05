@@ -40,8 +40,10 @@ const HEIGHT_CAP: f32 = 1.7;
 /// The floors of an active party member's height and personal space (0x00B0F280, 0x00B0F284).
 const PARTY_HEIGHT: f32 = 1.426;
 const PARTY_SPACE: f32 = 0.35;
-/// How far the snap's search goes (0x00B0F298).
+/// How far the snap's GetSafeLocation goes for a standing creature (0x00B0F298, 10.0).
 pub const SNAP_REACH: f32 = 10.0;
+/// How far the snap's NearestFree goes for a moving creature (`SnapToGround` 0x006B1790 pushes 0x3F800000 at 0x006B1896).
+pub const NEAREST_FREE_REACH: f32 = 1.0;
 
 /// A creature's controller capsule: its radius, the cylinder's height and the centre's height over the feet.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -203,7 +205,7 @@ impl Functions<'_> {
                         .world
                         .get(id)
                         .is_some_and(|o| o.kind == ObjectType::Creature && o.area == area)
-                    && !self.world.creature_dead(id)
+                    && self.has_controller(id)
             })
             .filter_map(|id| {
                 let feet = self.world.get(id)?.position;
@@ -257,7 +259,7 @@ impl Functions<'_> {
                     .world
                     .get(id)
                     .is_some_and(|o| o.kind == ObjectType::Creature && o.area == area)
-                && !self.world.creature_dead(id)
+                && self.has_controller(id)
                 && {
                     let a = Placed { controller: me, feet };
                     let b = Placed {
@@ -282,20 +284,30 @@ impl Functions<'_> {
         landed
     }
 
-    /// Where a moving creature's search looks: NearestFree's direction along the way it goes, from where it was to where it
-    /// is put, else its facing (INFERRED: the argument at 0x006B18A9 is not read; follow.rs takes the way to the goal).
-    /// None for a creature that is not moving (0x00A630E0: a movement state, and not held by a scene): GetSafeLocation.
-    fn toward(&self, object: u32, was: [f32; 3], to: [f32; 3]) -> Option<[f32; 2]> {
+    /// Whether the creature has a physics controller, which is all the IsLocationSafe ray and the overlap test can hit
+    /// (`CCCreature::CreatePhysicsController` 0x006B1ED0, DAOLib-independent reading in the movement batch, section 3): it
+    /// exists for a creature that is active (`vtable[0x6C]`, +0x2C5 set and +0x421 clear: [`Object::is_active`]) and not a
+    /// corpse (`dead && DecayBehaviour != 2`, the same test `DEATH` destroys it by: `World::physics_released`). Not read:
+    /// the script local int and `creature+0xC90` that also keep one from being made (INFERRED, #169).
+    pub fn has_controller(&self, object: u32) -> bool {
+        let Some(o) = self.world.get(object) else { return false };
+        if o.kind != ObjectType::Creature || !o.is_active() {
+            return false;
+        }
+        !self.world.creature_dead(object) || crate::combat::decay::behaviour(self, object) == 2
+    }
+
+    /// NearestFree's direction for the snap of a moving creature (0x006B1790 at 0x006B1896): minus the normalised movement
+    /// direction (`Vector3::Normalized(creature+0xAB0)` negated, the controller's move direction, [`World::move_direction`]),
+    /// with no fallback: a zero vector stays zero and NearestFree then probes only the spot and its lateral row. None for a
+    /// creature that is not moving (0x00A630E0: a movement state, and not held by a scene): GetSafeLocation.
+    fn toward(&self, object: u32) -> Option<[f32; 2]> {
         if !self.world.moving.contains(&object) || self.world.frozen.contains(&object) {
             return None;
         }
-        let way = [to[0] - was[0], to[1] - was[1]];
-        if way[0].hypot(way[1]) > 1e-4 {
-            return Some(way);
-        }
-        self.world
-            .get(object)
-            .map(|o| crate::world::objects::shapes::direction(o.facing))
+        let [x, y] = self.world.move_direction.get(&object).copied().unwrap_or([0.0; 2]);
+        let length = x.hypot(y);
+        Some(if length > 0.0 { [-x / length, -y / length] } else { [0.0; 2] })
     }
 
     /// The snap (0x006B1790) for a creature put at `at`: the ground's z there, and where its capsule overlaps something
@@ -313,19 +325,15 @@ impl Functions<'_> {
 
     /// 0x006B1790 with its `forced` flag: unforced the search runs only on an overlap (ControllerOverlaps 0x006B1600).
     fn snap_to_ground(&self, object: u32, at: [f32; 3], forced: bool) -> [f32; 3] {
-        let was = self.world.get(object).map_or(at, |o| o.position);
         let mut ground = at;
         if let Some(z) = self.data.and_then(|d| d.ground_height(at)) {
             ground[2] = z;
         }
         if (forced || self.placement_overlaps(object, ground))
             && let Some(Some(spot)) = self.data.and_then(|d| {
-                d.snap_location(
-                    ground,
-                    SNAP_REACH,
-                    self.toward(object, was, ground),
-                    &self.safe_probe(object, false),
-                )
+                let toward = self.toward(object);
+                let reach = if toward.is_some() { NEAREST_FREE_REACH } else { SNAP_REACH };
+                d.snap_location(ground, reach, toward, &self.safe_probe(object, false))
             })
         {
             return spot;
@@ -386,6 +394,45 @@ mod tests {
         // One stood on the other's head: the segments are apart by more than the radii.
         assert!(!c.overlaps([0.0; 3], &c, [0.0, 0.0, 3.0]));
         assert!(c.overlaps([0.0; 3], &c, [0.0, 0.0, 0.5]));
+    }
+
+    /// 0x006B1790 for a moving creature: minus the normalised movement direction, no facing fallback (a zero stays zero),
+    /// and none for a standing creature or one held by a scene.
+    #[test]
+    fn nearest_frees_direction_is_minus_the_movement_direction_with_no_fallback() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().facing = 33.0;
+        assert_eq!(Functions::new(&mut world).toward(hero), None);
+        world.moving.insert(hero);
+        // Moving with no direction known: zero, not the facing.
+        assert_eq!(Functions::new(&mut world).toward(hero), Some([0.0, 0.0]));
+        world.move_direction.insert(hero, [0.0, 4.0]);
+        assert_eq!(Functions::new(&mut world).toward(hero), Some([0.0, -1.0]));
+        world.frozen.insert(hero);
+        assert_eq!(Functions::new(&mut world).toward(hero), None);
+        assert_eq!(NEAREST_FREE_REACH, 1.0);
+    }
+
+    /// Only a creature with a controller is hit by the ray or the overlap test (`CreatePhysicsController` 0x006B1ED0): an
+    /// inactive one, or a corpse whose controller DEATH destroyed, has none.
+    #[test]
+    fn only_a_creature_with_a_controller_blocks() {
+        let mut world = crate::World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        let other = world.add(ObjectType::Creature, "other", "other", area, [0.0; 3]);
+        world.get_mut(other).unwrap().active = true;
+        assert!(Functions::new(&mut world).has_controller(other));
+        assert_eq!(Functions::new(&mut world).safe_probe(hero, false).others.len(), 1);
+        world.get_mut(other).unwrap().active = false;
+        assert!(!Functions::new(&mut world).has_controller(other));
+        assert!(Functions::new(&mut world).safe_probe(hero, false).others.is_empty());
+        assert!(!Functions::new(&mut world).placement_overlaps(hero, [0.0; 3]));
+        // Pending deactivation also answers inactive (+0x421).
+        world.get_mut(other).unwrap().active = true;
+        world.get_mut(other).unwrap().deactivating = true;
+        assert!(!Functions::new(&mut world).has_controller(other));
     }
 
     /// A host's physics answer must be used even when false; no host retains the standalone reference behavior.

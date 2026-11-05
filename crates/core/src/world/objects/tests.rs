@@ -348,7 +348,10 @@ impl crate::world::game::Data for Crate {
         _: &crate::SafeProbe,
     ) -> Option<Option<[f32; 3]>> {
         // A walker's search is NearestFree, along the way it goes; a creature standing, GetSafeLocation.
-        if toward.is_some() {
+        // The moving search goes backwards (minus the movement direction, +x here: it came from -x) up to one metre.
+        if let Some(dir) = toward {
+            assert_eq!(reach, crate::world::placement::NEAREST_FREE_REACH);
+            assert_eq!(dir, [-1.0, 0.0]);
             return Some(Some([8.5, 0.0, 7.0]));
         }
         assert_eq!(reach, crate::world::placement::SNAP_REACH);
@@ -393,6 +396,7 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
     // A moving creature's search is NearestFree (0x00A630E0), a standing one's GetSafeLocation, and one held by a scene
     // (frozen) counts as standing.
     w.moving.insert(c);
+    w.move_direction.insert(c, [3.0, 0.0]);
     run(&mut w, [5.0, 0.0, 0.0]);
     assert_eq!(w.get(c).unwrap().position, [8.5, 0.0, 7.0]);
     w.frozen.insert(c);

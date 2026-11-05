@@ -543,6 +543,9 @@ pub struct World {
     /// is not its state (follows, approaches, flee and jumps drive the walker too); written with `bypass_change_detection`,
     /// as `frozen` is kept by the host.
     pub moving: std::collections::HashSet<u32>,
+    /// Each moving creature's movement direction in x and y (the controller's +0x80, `creature+0xAB0`, which `SnapToGround`
+    /// 0x006B1790 negates for NearestFree's direction); the host keeps it with [`World::moving`].
+    pub move_direction: std::collections::HashMap<u32, [f32; 2]>,
     /// Creatures whose CREATURE_SPAWN_DEAD the engine reads next (`Functions::spawn_dead`): one placed
     /// (after its instance is read) and the creatures a conversation or staged scene lets go; the
     /// host runs them before the next dispatch, so before a placed creature's SPAWN.
@@ -673,6 +676,7 @@ impl Default for World {
             conversation_ending: false,
             band_pass_due: false,
             moving: Default::default(),
+            move_direction: Default::default(),
             spawn_dead_pending: Vec::new(),
             registrations: 0,
             pools: Vec::new(),
