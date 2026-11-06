@@ -4346,3 +4346,407 @@ gog,decision,note
 0x00ad8970,not-needed,atexit destructor of the animation manager's singleton
 0x00ad8cd0,replaced,"`dynamic atexit destructor for 'InputMapper::Dispatch::s_rawInputMessage'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00a67d80,replaced,AnimModelLods::ReleaseCurrentModel: a creature's model change despawns the old model entity; the LOD recycler pool and deferred delete queue are plumbing (creature/model_lod.rs)
+0x0079e730,not-needed,CCVisualEffectPool::NewEffect: object pool of effect instances; Bevy spawns and despawns effect entities
+0x0079d9a0,not-needed,CCVisualEffectPool::ReleaseAll: object pool of effect instances; Bevy spawns and despawns effect entities
+0x0086df60,not-needed,CD3DEnumeration::Get: Direct3D 9 adapter enumeration singleton; wgpu chooses the adapter
+0x0079ed50,replaced,"FinalizeVFXTask::Run: effect loading and placement run as Bevy asset loading and a spawn system (render/vfx.rs), not as threaded tasks"
+0x005d1fc0,not-needed,FreeLODMemoryTask::Run: frees model LOD memory pools on a worker thread; Rust ownership frees it
+0x00a2bef0,not-needed,"Gff4::File::AddCountedBlock: GFF4 writing builders (struct allocation, array append, field set); Paragon saves JSON and DAOLib owns the format"
+0x00a2be90,not-needed,"Gff4::File::AddDwordArray: GFF4 writing builders (struct allocation, array append, field set); Paragon saves JSON and DAOLib owns the format"
+0x00a2bd90,not-needed,"Gff4::File::AllocStruct: GFF4 writing builders (struct allocation, array append, field set); Paragon saves JSON and DAOLib owns the format"
+0x0059d440,not-needed,"Gff4::FlatFile::AppendUIntArray: GFF4 writing builders (struct allocation, array append, field set); Paragon saves JSON and DAOLib owns the format"
+0x0057f700,not-needed,"Gff4::FlatRef::SetByteField: GFF4 writing builders (struct allocation, array append, field set); Paragon saves JSON and DAOLib owns the format"
+0x00597a90,not-needed,"Gff4::FlatRef::SetFloat16Field: GFF4 writing builders (struct allocation, array append, field set); Paragon saves JSON and DAOLib owns the format"
+0x0057f720,not-needed,"Gff4::FlatRef::SetVector4Field: GFF4 writing builders (struct allocation, array append, field set); Paragon saves JSON and DAOLib owns the format"
+0x00569450,not-needed,"Gff4::FlatRef::SetVector4FieldById: GFF4 writing builders (struct allocation, array append, field set); Paragon saves JSON and DAOLib owns the format"
+0x004d5120,replaced,"Gff4::ListReader::GetStructReader: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x00455cf0,replaced,"Gff4::StructReader::GetValueRefById: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x00588290,replaced,"Gff4::StructReader::ReadFloatVector3ById: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x0058c9d0,replaced,"Gff4::StructReader::ReadMatrix4: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x00456b90,replaced,"Gff4::ValueRef::ReadVector4: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
+0x0050b360,replaced,Graphics::MaterialInternalParamTemp::CreateParam: material .mao/XML parsing is DAOLib's; the shader families are ported with their parameters in render/material.rs
+0x0050a720,replaced,Graphics::MaterialInternalParamTemp::ReadAttributes: material .mao/XML parsing is DAOLib's; the shader families are ported with their parameters in render/material.rs
+0x005067a0,not-needed,Graphics::MaterialParameterNames::FindId: name-to-id interning of shader parameter names under a lock; Rust strings and Bevy's shader bindings replace it
+0x00506870,not-needed,Graphics::MaterialParameterNames::GetName: name-to-id interning of shader parameter names under a lock; Rust strings and Bevy's shader bindings replace it
+0x00506d40,not-needed,Graphics::MaterialParameterNames::GetOrAddId: name-to-id interning of shader parameter names under a lock; Rust strings and Bevy's shader bindings replace it
+0x004fe090,not-needed,Graphics::MaterialShaderManager::Get: singleton accessor of the shader manager; Bevy's pipeline cache replaces it
+0x00867f20,not-needed,Graphics::VertexStreamMask::AddColor: vertex stream usage bit masks for Direct3D 9 vertex declarations; Bevy meshes carry their own attribute sets
+0x00867f00,not-needed,Graphics::VertexStreamMask::AddTexCoord: vertex stream usage bit masks for Direct3D 9 vertex declarations; Bevy meshes carry their own attribute sets
+0x00867ef0,not-needed,Graphics::VertexStreamMask::AddUsage: vertex stream usage bit masks for Direct3D 9 vertex declarations; Bevy meshes carry their own attribute sets
+0x00867ed0,not-needed,Graphics::VertexStreamMask::Merge: vertex stream usage bit masks for Direct3D 9 vertex declarations; Bevy meshes carry their own attribute sets
+0x0054bac0,replaced,"GraphicsStructures::Object::GetSnapToPointCount: snap-to and use-point nodes are read from the model by DAOLib and placed as entities/transforms; Paragon looks them up by name, not by node-kind scan"
+0x00547e10,replaced,"GraphicsStructures::Object::GetSnapToPointPosition: snap-to and use-point nodes are read from the model by DAOLib and placed as entities/transforms; Paragon looks them up by name, not by node-kind scan"
+0x00547ef0,replaced,"GraphicsStructures::Object::GetSnapToPointRotation: snap-to and use-point nodes are read from the model by DAOLib and placed as entities/transforms; Paragon looks them up by name, not by node-kind scan"
+0x0054bbc0,replaced,"GraphicsStructures::Object::GetUsePointCount: snap-to and use-point nodes are read from the model by DAOLib and placed as entities/transforms; Paragon looks them up by name, not by node-kind scan"
+0x00547fa0,replaced,"GraphicsStructures::Object::GetUsePointNode: snap-to and use-point nodes are read from the model by DAOLib and placed as entities/transforms; Paragon looks them up by name, not by node-kind scan"
+0x00572290,replaced,"GraphicsStructures::ObjectNodeBlueprint::ApplyMorph: a head morph is applied by making the figure again with the morph's bake (creature/character.rs, convert, ui/appearance.rs), not by editing vertices in place"
+0x00571f90,replaced,"GraphicsStructures::ObjectNodeBlueprint::BindExportValues: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x00571ac0,replaced,"GraphicsStructures::ObjectNodeBlueprint::CollectMaterialNames: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x005718a0,replaced,"GraphicsStructures::ObjectNodeBlueprint::ComputeBindMatrices: inverse bind poses are built from the model's bones in world/level.rs (SkinnedMeshInverseBindposes), after DAOLib dev/CHARACTERS.md's reading of 0x005B5DB0"
+0x005715f0,replaced,"GraphicsStructures::ObjectNodeBlueprint::GetFilteredTreeSize: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x00571570,replaced,"GraphicsStructures::ObjectNodeBlueprint::GetTreeSize: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x00572230,replaced,"GraphicsStructures::ObjectNodeBlueprint::InitNode: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x005b5db0,replaced,"GraphicsStructures::ObjectNodeBone::UpdateBindPose: inverse bind poses are built from the model's bones in world/level.rs (SkinnedMeshInverseBindposes), after DAOLib dev/CHARACTERS.md's reading of 0x005B5DB0"
+0x005b5d40,replaced,GraphicsStructures::ObjectNodeBone::UpdateWorldTransform: skinning is Bevy's: the bone entity's GlobalTransform times its inverse bind pose
+0x005b09a0,replaced,"GraphicsStructures::ObjectNodeBoneBlueprint::Instantiate: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x0057d940,replaced,"GraphicsStructures::ObjectNodeMeshBlueprint::ApplyMorph: a head morph is applied by making the figure again with the morph's bake (creature/character.rs, convert, ui/appearance.rs), not by editing vertices in place"
+0x0057cc30,replaced,"GraphicsStructures::ObjectNodeMeshBlueprint::AttachToObject: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x0057cf30,replaced,"GraphicsStructures::ObjectNodeMeshBlueprint::CollectMaterialNames: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x0057ced0,replaced,"GraphicsStructures::ObjectNodeMeshBlueprint::GetByte_0x1A4: mesh blueprint flags (cast shadow, hidden, ...) are read by DAOLib's model reading and applied as component state; no accessor needed"
+0x0057cee0,replaced,"GraphicsStructures::ObjectNodeMeshBlueprint::GetByte_0x1A8: mesh blueprint flags (cast shadow, hidden, ...) are read by DAOLib's model reading and applied as component state; no accessor needed"
+0x0057cef0,replaced,"GraphicsStructures::ObjectNodeMeshBlueprint::GetByte_0x1A9: mesh blueprint flags (cast shadow, hidden, ...) are read by DAOLib's model reading and applied as component state; no accessor needed"
+0x0057ceb0,replaced,"GraphicsStructures::ObjectNodeMeshBlueprint::GetNodeSize: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x0057d010,replaced,"GraphicsStructures::ObjectNodeMeshBlueprint::Instantiate: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x005b0800,replaced,"GraphicsStructures::ObjectNodeSnaptoPointBlueprint::Instantiate: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x005b2010,replaced,"GraphicsStructures::ObjectNodeTerrain::Render: drawing a node is Bevy's mesh/material draw (render/material.rs, trails.rs, vfx.rs); no per-node submit"
+0x005b1e80,replaced,"GraphicsStructures::ObjectNodeTerrainBlueprint::GetNodeSize: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x005b2b90,replaced,"GraphicsStructures::ObjectNodeTerrainBlueprint::Instantiate: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x005b0580,replaced,"GraphicsStructures::ObjectNodeUsePointBlueprint::GetNodeSize: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x005b0720,replaced,"GraphicsStructures::ObjectNodeUsePointBlueprint::Instantiate: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x0057cb80,replaced,"GraphicsStructures::ObjectNodeVFXMesh::Construct: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x00559fc0,replaced,"GraphicsStructures::ObjectNodeVFXMesh::GetExportValue: drawing a node is Bevy's mesh/material draw (render/material.rs, trails.rs, vfx.rs); no per-node submit"
+0x0055aa90,replaced,"GraphicsStructures::ObjectNodeVFXMesh::Render: drawing a node is Bevy's mesh/material draw (render/material.rs, trails.rs, vfx.rs); no per-node submit"
+0x0055aad0,replaced,"GraphicsStructures::ObjectNodeVFXMesh::RenderPasses: drawing a node is Bevy's mesh/material draw (render/material.rs, trails.rs, vfx.rs); no per-node submit"
+0x005b1840,replaced,"GraphicsStructures::ObjectNodeWeapontrail::Render: drawing a node is Bevy's mesh/material draw (render/material.rs, trails.rs, vfx.rs); no per-node submit"
+0x005b0c70,replaced,"GraphicsStructures::ObjectNodeWeapontrail::RenderPasses: drawing a node is Bevy's mesh/material draw (render/material.rs, trails.rs, vfx.rs); no per-node submit"
+0x005b1820,replaced,"GraphicsStructures::ObjectNodeWeapontrail::UpdateBonePalette: drawing a node is Bevy's mesh/material draw (render/material.rs, trails.rs, vfx.rs); no per-node submit"
+0x005b0c60,replaced,"GraphicsStructures::ObjectNodeWeapontrailBlueprint::GetNodeSize: the model's node tree is spawned as Bevy entities from DAOLib's model reading (world/level.rs, creature/); no node arena or blueprint instantiation"
+0x0058c170,replaced,GraphicsStructures::ObjectNodeWeapontrailBlueprint::UsesVariationTint: weapon trail tint is applied in render/trails.rs from the effect's data
+0x00706700,not-needed,KeyedEntryList::ReleaseIfListed: defers a model's deletion to the graphics thread; entities are despawned by Bevy's commands
+0x0079ed10,replaced,"LoadVFXTask::Run: effect loading and placement run as Bevy asset loading and a spawn system (render/vfx.rs), not as threaded tasks"
+0x00618950,replaced,"LodBand::Add: the band pass is computed directly each tick for every creature (scripting/performer.rs lod_bands, creature/model_lod.rs, 0x006184E0); the per-level acquire/release bookkeeping, time-sliced classification and sorted band queues serve a cache Paragon has no use for"
+0x00618bf0,replaced,"LodManager::AcquireObject: the band pass is computed directly each tick for every creature (scripting/performer.rs lod_bands, creature/model_lod.rs, 0x006184E0); the per-level acquire/release bookkeeping, time-sliced classification and sorted band queues serve a cache Paragon has no use for"
+0x006173c0,replaced,"LodManager::BandOfObject: the band pass is computed directly each tick for every creature (scripting/performer.rs lod_bands, creature/model_lod.rs, 0x006184E0); the per-level acquire/release bookkeeping, time-sliced classification and sorted band queues serve a cache Paragon has no use for"
+0x00618f80,replaced,"LodManager::ClassifyDistancesTimed: the band pass is computed directly each tick for every creature (scripting/performer.rs lod_bands, creature/model_lod.rs, 0x006184E0); the per-level acquire/release bookkeeping, time-sliced classification and sorted band queues serve a cache Paragon has no use for"
+0x00618dc0,replaced,"LodManager::RebuildBands: the band pass is computed directly each tick for every creature (scripting/performer.rs lod_bands, creature/model_lod.rs, 0x006184E0); the per-level acquire/release bookkeeping, time-sliced classification and sorted band queues serve a cache Paragon has no use for"
+0x006186e0,replaced,"LodManager::ReleaseObject: the band pass is computed directly each tick for every creature (scripting/performer.rs lod_bands, creature/model_lod.rs, 0x006184E0); the per-level acquire/release bookkeeping, time-sliced classification and sorted band queues serve a cache Paragon has no use for"
+0x0053ad20,not-needed,MaskedFlagsDiffer: a one-line bit test: (mask & a) != (mask & b)
+0x00a2c510,not-needed,Math::BoxVolume: volume helpers for the physics/budget estimates; not used by anything Paragon draws
+0x00a2c530,not-needed,Math::CapsuleVolume: volume helpers for the physics/budget estimates; not used by anything Paragon draws
+0x0053ca20,not-needed,Math::FastSqrtNoRefine: SSE rsqrt approximation as a speed trick; f32::sqrt is exact
+0x00a28440,replaced,Math::FloatsToHalfFloats: vertex and texture data go to the GPU as wgpu formats converted by the half crate or convert; no hand-rolled float16 packing
+0x00a67b00,not-needed,ModelDeleteTask::Queue: defers a model's deletion to the graphics thread; entities are despawned by Bevy's commands
+0x004e3030,not-needed,"PostScreenshotToOnlineFeatures: uploads a screenshot to the online locker service, which is gone"
+0x0046e9f0,replaced,"Renderer::ADAttributeAffinity::Matches: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0046e2f0,replaced,"Renderer::ADAttributeAffinity::Merge: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0046e290,replaced,"Renderer::ADClassAffinity::Matches: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0046e2c0,replaced,"Renderer::ADClassAffinity::Merge: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0046e640,replaced,"Renderer::ADIncludesSemanticAffinity::GetType: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0046e380,replaced,"Renderer::ADIncludesSemanticAffinity::Matches: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0046e320,replaced,"Renderer::ADMaterialNameAffinity::Matches: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0046e670,replaced,"Renderer::ADMultiPassAffinity::Matches: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0046e650,replaced,"Renderer::ADNoShadowCastAffinity::Matches: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0046e6f0,replaced,"Renderer::ADNodeShadowCasterAffinity::Matches: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0046e3d0,replaced,"Renderer::ADNodeShadowCasterAffinity::Merge: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0046e350,replaced,"Renderer::ADSemanticNameAffinity::Matches: submission-class affinities pick which render objects a pass takes (class, material, semantic, shadow caster); Bevy's phases and Paragon's per-family materials make that choice by construction"
+0x0045d2f0,replaced,"Renderer::BindTargetToFilter: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00455b00,replaced,"Renderer::ClearEffectPassFlag: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00461990,replaced,"Renderer::CreateFrameBufferResource: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045e080,replaced,"Renderer::FBBackbufferResource::SetAttribute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00457150,replaced,"Renderer::FBEclipseResource::IsRegistered: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00469ba0,replaced,"Renderer::FBEffectBuilderXML2::OnCharacterData: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00469cc0,replaced,"Renderer::FBEffectBuilderXML2::OnEndElement: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0046a1c0,replaced,"Renderer::FBEffectBuilderXML2::OnStartElement: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00469e60,replaced,"Renderer::FBEffectBuilderXML2::ReadElementAttributes: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00469980,replaced,"Renderer::FBEffectBuilderXML2::StartResourceElement: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045d5d0,replaced,"Renderer::FBIAssignEclipseParameter::Execute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045d4d0,replaced,"Renderer::FBIAssignFloat32::Execute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045f490,replaced,"Renderer::FBIAssignFloat32FromResource::Execute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045f380,replaced,"Renderer::FBIAssignFloat32ToResource::Execute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045d6d0,replaced,"Renderer::FBIAssignVector4fFromResource::Execute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045e9d0,replaced,"Renderer::FBIBindBackBuffer::Execute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045eb20,replaced,"Renderer::FBIBindBackBuffer::Refresh: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045e410,replaced,"Renderer::FBIBindTarget::Execute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045e650,replaced,"Renderer::FBIBindTarget::Refresh: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045d740,replaced,"Renderer::FBICopyTargetToTarget::Execute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045f5b0,replaced,"Renderer::FBIDumpRenderTarget::Execute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00460ce0,replaced,"Renderer::FBParseBind: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00460a40,replaced,"Renderer::FBParseCopy: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00461190,replaced,"Renderer::FBParseDump: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00461570,replaced,"Renderer::FBParseFilterLine: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00461b30,replaced,"Renderer::FBRenderTargetResource::AdoptShared: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00461c00,replaced,"Renderer::FBRenderTargetResource::Create: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00461640,replaced,"Renderer::FBRenderTargetResource::ParseAttribute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00461e10,replaced,"Renderer::FBTextureResource::Create: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045ee20,replaced,"Renderer::FBVector4fResource::SetAttribute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045fcd0,replaced,"Renderer::FrameBufferEventGroup::Run: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045fd40,replaced,"Renderer::FrameBufferEventGroup::RunOwnEvent: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00456240,replaced,"Renderer::FrameBufferResource::GetClearColor: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045f1c0,replaced,"Renderer::FrameBufferResource::IsValid: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00460400,replaced,"Renderer::FrameBufferStage::AddFilter: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045f6e0,replaced,"Renderer::FrameBufferStage::Refresh: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00a1ecb0,not-needed,Renderer::GraphicsCommandRing::SkipBytes: the threaded driver's command ring and render-thread processor; wgpu and Bevy's render world replace it
+0x00a24220,replaced,"Renderer::ICuller::Create: an orthographic view (shadow maps, map camera) is Bevy's OrthographicProjection; culling is Bevy's frustum visibility"
+0x0045dbf0,replaced,"Renderer::IFBGenericSurfaceResource::SetAttribute: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x004558e0,replaced,"Renderer::IFBGenericSurfaceResource::SetFormat: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x004718e0,replaced,"Renderer::ISubmissionOperation::Create: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f680,replaced,"Renderer::ISubmissionSwitch::Create: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046bb70,not-needed,Renderer::LightState::Reset: clears a per-object light slot array before a choice; figure_light.rs builds each frame's choice fresh
+0x00457df0,replaced,"Renderer::LoadFBEffectFromGFF: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x0045b0f0,replaced,Renderer::NodePositionDistanceLess::operator(): Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
+0x00a25290,replaced,"Renderer::OrthogonalCamera::BuildProjection: an orthographic view (shadow maps, map camera) is Bevy's OrthographicProjection; culling is Bevy's frustum visibility"
+0x00a254d0,replaced,"Renderer::OrthogonalCamera::GetFrustumPlanes: an orthographic view (shadow maps, map camera) is Bevy's OrthographicProjection; culling is Bevy's frustum visibility"
+0x00a252e0,replaced,"Renderer::OrthogonalCamera::SetBounds: an orthographic view (shadow maps, map camera) is Bevy's OrthographicProjection; culling is Bevy's frustum visibility"
+0x00a25350,replaced,"Renderer::OrthogonalCamera::UnprojectScreenPoint: an orthographic view (shadow maps, map camera) is Bevy's OrthographicProjection; culling is Bevy's frustum visibility"
+0x00455980,replaced,"Renderer::ParseFBEffectEvent: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x00a1ece0,not-needed,Renderer::RenderCommandProcessorTask::DrainAndReset: the threaded driver's command ring and render-thread processor; wgpu and Bevy's render world replace it
+0x00a1f980,not-needed,Renderer::RenderCommandProcessorTask::Run: the threaded driver's command ring and render-thread processor; wgpu and Bevy's render world replace it
+0x00465f50,replaced,"Renderer::RenderContext::GetCameraPosition: render context state (view matrix, camera position, current shader param) is Bevy's view uniforms and the camera's Transform"
+0x00465f40,replaced,"Renderer::RenderContext::GetCurrentShaderParam: render context state (view matrix, camera position, current shader param) is Bevy's view uniforms and the camera's Transform"
+0x00465f20,replaced,"Renderer::RenderContext::GetViewMatrix: render context state (view matrix, camera position, current shader param) is Bevy's view uniforms and the camera's Transform"
+0x00465f30,replaced,"Renderer::RenderContext::SetCurrentShaderParam: render context state (view matrix, camera position, current shader param) is Bevy's view uniforms and the camera's Transform"
+0x004660d0,replaced,"Renderer::RenderContext::SetViewMatrix: render context state (view matrix, camera position, current shader param) is Bevy's view uniforms and the camera's Transform"
+0x0046f470,replaced,Renderer::SODistanceSort::DistanceSquaredToEye: Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
+0x004721c0,replaced,Renderer::SODistanceSort::Execute: Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
+0x00472060,replaced,Renderer::SODistanceSort::SortFarthestFirst: Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
+0x00472230,replaced,Renderer::SOMaterialSort::Execute: Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
+0x0046f760,replaced,Renderer::SOMaterialSort::Less: Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
+0x0046f600,replaced,"Renderer::SOSMBindBackbuffer::Execute: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f5c0,replaced,"Renderer::SOSMBlurPartition::Execute: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f630,replaced,"Renderer::SOSMResetInvisibles::ExecuteOnObject: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f530,replaced,"Renderer::SOSMStartPartition::Execute: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f560,replaced,"Renderer::SOSMStopPartition::Execute: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f1e0,replaced,"Renderer::SOSemanticOverride::ExecuteOnObject: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046c790,replaced,"Renderer::SQObject::GetClasses: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x00472010,replaced,Renderer::SQObjectVector::SortNearestFirst: Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
+0x0046f670,replaced,"Renderer::SSFBEffectsEnabled::IsEnabled: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f660,replaced,"Renderer::SSShadowsEnabled::IsEnabled: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x00a20b30,replaced,"Renderer::ScaleformRenderer::FillStyle::Apply: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
+0x00a1ffc0,replaced,"Renderer::ScaleformRenderer::FillStyle::Disable: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
+0x00a20c20,replaced,"Renderer::ScaleformRenderer::FillStyle::SetBitmap: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
+0x00a20630,replaced,"Renderer::ScaleformRenderer::FillStyle::SetColor: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
+0x00a1ffd0,replaced,"Renderer::ScaleformRenderer::FillStyle::SetCxform: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
+0x00a20c80,replaced,"Renderer::ScaleformRenderer::FillStyle::SetGouraud: the interface is drawn by Ruffle on Bevy's wgpu device (crates/paragon-gui), not by the game's Scaleform renderer"
+0x00455ae0,replaced,"Renderer::SetEffectPassFlag: the generic frame-buffer effect VM (XML parse, resources, bind/copy/dump instructions) is replaced by the three known effects as fixed Bevy fullscreen passes (render/frame.rs, dof.rs, glow.rs, grade.rs)"
+0x004f2530,not-needed,Renderer::ShaderControlBooleans::GetData: shader constant staging and D3D9 vertex stream lists; Bevy bind groups and vertex buffer layouts replace them
+0x004f2550,not-needed,Renderer::ShaderControlBooleans::SetBoolean: shader constant staging and D3D9 vertex stream lists; Bevy bind groups and vertex buffer layouts replace them
+0x0045a410,not-needed,Renderer::ShaderParameterList::Clear: shader constant staging and D3D9 vertex stream lists; Bevy bind groups and vertex buffer layouts replace them
+0x0046f700,replaced,"Renderer::SubmissionClass::GetFirstObjectMaterial: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f0d0,replaced,"Renderer::SubmissionClass::HasIncludes: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f0a0,replaced,"Renderer::SubmissionClass::KeepsCopy: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f110,replaced,"Renderer::SubmissionClass::SetCondition: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f0b0,replaced,"Renderer::SubmissionClass::SetForceDraw: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046f080,replaced,"Renderer::SubmissionClass::SetKeepCopy: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x004696d0,replaced,"Renderer::SubmissionQueue::AddAll: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0046d1a0,replaced,"Renderer::SubmissionQueue::Create: the game's data-driven submission queue (classes, operations, switches) is replaced by Bevy render phases and Paragon's fixed pass order (render/frame.rs, shadow.rs); the shadow and frame-effect switches are the options read in shadow.rs and render_path.rs"
+0x0045b3b0,replaced,Renderer::TransformDistanceLess::operator(): Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
+0x0053bbe0,not-needed,Renderer::VertexStreamList::AddStream: shader constant staging and D3D9 vertex stream lists; Bevy bind groups and vertex buffer layouts replace them
+0x0050f440,not-needed,ResetWideStringStream: string/stream helpers; Rust formatting and parse replace them
+0x0052ed30,replaced,"SpeedTree::GetInstanceLeafAngles: the tree shader's wind and light matrices and leaf angles are uniforms of render/shaders/dao_tree.wesl, fed from trees.rs"
+0x0052ea80,replaced,"SpeedTree::GetShaderMatrices: the tree shader's wind and light matrices and leaf angles are uniforms of render/shaders/dao_tree.wesl, fed from trees.rs"
+0x0052d780,replaced,"SpeedTree::SetShaderMatrices: the tree shader's wind and light matrices and leaf angles are uniforms of render/shaders/dao_tree.wesl, fed from trees.rs"
+0x005338b0,replaced,SpeedTree::SortInstancesFarToNear: tree leaves are alpha-tested in dao_tree.wesl and need no far-to-near instance sort
+0x00458520,not-needed,String::FromFloat: string/stream helpers; Rust formatting and parse replace them
+0x00458470,not-needed,String::ToFloat: string/stream helpers; Rust formatting and parse replace them
+0x00844fb0,replaced,"TexManager::TextureManager::SetNextTextureSize: texture quality is chosen where textures are converted (crates/convert, the install's texture pack selection); no manager state"
+0x00748860,replaced,TintFile::GetFileNameFromGdaRow: the creature's tints come from core's Character::Resolve (gda row to .tnt) and convert::tint; no separate row loader
+0x00749600,replaced,"TintFile::Load: convert::tint (crates/convert/src/lib.rs) reads the .tnt's ten labels 14000-14009 with the same defaults (0 for the opacities, 1 for colours)"
+0x007498f0,replaced,TintFile::LoadFromGdaRow: the creature's tints come from core's Character::Resolve (gda row to .tnt) and convert::tint; no separate row loader
+0x007499b0,replaced,TintFile::LoadFromGdaRowAndMerge: the creature's tints come from core's Character::Resolve (gda row to .tnt) and convert::tint; no separate row loader
+0x004d4ff0,replaced,TransformPositionInPlace: glam's Vec3 and Mat4 transform_point3 do this
+0x0057bec0,replaced,Vector3::Normalized: glam's Vec3 and Mat4 transform_point3 do this
+0x00465770,replaced,Vector3::Zero: glam's Vec3 and Mat4 transform_point3 do this
+0x007e9c70,replaced,VfxObject::SetTint: an effect's tint reaches its materials in render/vfx.rs when it is spawned; the cache of loaded effect templates is Bevy's asset handles
+0x007eae20,replaced,VisualEffectCache::CreateEntry: an effect's tint reaches its materials in render/vfx.rs when it is spawned; the cache of loaded effect templates is Bevy's asset handles
+0x00a6db20,not-needed,AnimModelLod::AnimModelLod: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0079e6a0,not-needed,CCVisualEffectPool::CCVisualEffectPool: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0079dae0,not-needed,"CCVisualEffectPool::~CCVisualEffectPool: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00548c40,not-needed,"Core::GetVectorRange<EightByteElement>: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x0050b4d0,not-needed,"Core::MapValueOrDefault<unsigned int,?>: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00a56370,not-needed,"Core::PointerArray::Free: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00574cb0,not-needed,"Core::VectorBackOrDefault<?>: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00574d10,not-needed,"Core::VectorBackOrDefault<?>: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00574d70,not-needed,"Core::VectorBackOrDefault<?>: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x0086b9a0,not-needed,"Core::VectorClear<?>: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00847e80,not-needed,"Core::VectorEraseAt<?>: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x004572a0,not-needed,"Core::VectorReserveIfLarger<unsigned int>: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00454f20,not-needed,"Core::WideIostreamClearAndWrite: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x0052a8d0,not-needed,"DefaultSet<?>::DefaultSet: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x0052a980,not-needed,"DefaultSet<?>::~DefaultSet: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00469870,not-needed,"ECStack<int>::Top: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x005272b0,not-needed,"Eclipse::IGraphics::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005272a0,not-needed,"Eclipse::IGraphics::~IGraphics: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00458420,not-needed,"General::SafePointer::Assign: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00542c70,not-needed,"Graphics::IRenderable::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00542c60,not-needed,"Graphics::IRenderable::~IRenderable: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00571520,not-needed,GraphicsStructures::ObjectNodeBlueprint::CollectResourceFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x00571990,not-needed,GraphicsStructures::ObjectNodeBlueprint::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x00571ed0,not-needed,GraphicsStructures::ObjectNodeBlueprint::ObjectNodeBlueprint: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00571dd0,not-needed,"GraphicsStructures::ObjectNodeBlueprint::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00571ca0,not-needed,"GraphicsStructures::ObjectNodeBlueprint::~ObjectNodeBlueprint: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b5d00,not-needed,GraphicsStructures::ObjectNodeBone::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x005b0920,not-needed,GraphicsStructures::ObjectNodeBone::ObjectNodeBone: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x005b08e0,not-needed,GraphicsStructures::ObjectNodeBoneBlueprint::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x0058c020,not-needed,"GraphicsStructures::ObjectNodeBoneBlueprint::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0057b9a0,not-needed,GraphicsStructures::ObjectNodeCrust::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x0057b820,not-needed,GraphicsStructures::ObjectNodeCrust::ObjectNodeCrust: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x005b3020,not-needed,GraphicsStructures::ObjectNodeCrust::ObjectNodeCrust: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0057ba10,not-needed,"GraphicsStructures::ObjectNodeCrust::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0057ba00,not-needed,"GraphicsStructures::ObjectNodeCrust::`scalar deleting destructor'`adjustor{12}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0057b9e0,not-needed,"GraphicsStructures::ObjectNodeCrust::`scalar deleting destructor'`adjustor{4}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0057b9f0,not-needed,"GraphicsStructures::ObjectNodeCrust::`scalar deleting destructor'`adjustor{8}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0057b8b0,not-needed,"GraphicsStructures::ObjectNodeCrust::~ObjectNodeCrust: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b2fe0,not-needed,GraphicsStructures::ObjectNodeCrustBlueprint::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x0058c5d0,not-needed,"GraphicsStructures::ObjectNodeCrustBlueprint::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0057cc70,not-needed,GraphicsStructures::ObjectNodeMeshBlueprint::CollectResourceFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x0057cd50,not-needed,GraphicsStructures::ObjectNodeMeshBlueprint::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x0057d7d0,not-needed,GraphicsStructures::ObjectNodeMeshBlueprint::ObjectNodeMeshBlueprint: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0057cf10,not-needed,"GraphicsStructures::ObjectNodeMeshBlueprint::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0057cdb0,not-needed,"GraphicsStructures::ObjectNodeMeshBlueprint::~ObjectNodeMeshBlueprint: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b0650,not-needed,GraphicsStructures::ObjectNodeSnaptoPoint::ObjectNodeSnaptoPoint: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0058bff0,not-needed,"GraphicsStructures::ObjectNodeSnaptoPointBlueprint::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b2210,not-needed,GraphicsStructures::ObjectNodeTerrain::CollectResourceFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x005b1f50,not-needed,GraphicsStructures::ObjectNodeTerrain::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x005b2720,not-needed,GraphicsStructures::ObjectNodeTerrain::ObjectNodeTerrain: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x005b2b30,not-needed,GraphicsStructures::ObjectNodeTerrain::ObjectNodeTerrain: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x005b2700,not-needed,"GraphicsStructures::ObjectNodeTerrain::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b2420,not-needed,"GraphicsStructures::ObjectNodeTerrain::`scalar deleting destructor'`adjustor{12}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b2410,not-needed,"GraphicsStructures::ObjectNodeTerrain::`scalar deleting destructor'`adjustor{384}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b23f0,not-needed,"GraphicsStructures::ObjectNodeTerrain::`scalar deleting destructor'`adjustor{4}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b2400,not-needed,"GraphicsStructures::ObjectNodeTerrain::`scalar deleting destructor'`adjustor{8}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b2300,not-needed,"GraphicsStructures::ObjectNodeTerrain::~ObjectNodeTerrain: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b22a0,not-needed,GraphicsStructures::ObjectNodeTerrainBlueprint::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x0058c460,not-needed,GraphicsStructures::ObjectNodeTerrainBlueprint::ObjectNodeTerrainBlueprint: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0058c570,not-needed,"GraphicsStructures::ObjectNodeTerrainBlueprint::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0058c4e0,not-needed,"GraphicsStructures::ObjectNodeTerrainBlueprint::~ObjectNodeTerrainBlueprint: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b5cc0,not-needed,GraphicsStructures::ObjectNodeUsePoint::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x005b05d0,not-needed,GraphicsStructures::ObjectNodeUsePoint::ObjectNodeUsePoint: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x005b0590,not-needed,GraphicsStructures::ObjectNodeUsePointBlueprint::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x0058bfc0,not-needed,"GraphicsStructures::ObjectNodeUsePointBlueprint::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0055b9e0,not-needed,GraphicsStructures::ObjectNodeVFXMesh::ObjectNodeVFXMesh: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0055b660,not-needed,"GraphicsStructures::ObjectNodeVFXMesh::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0055b500,not-needed,"GraphicsStructures::ObjectNodeVFXMesh::`scalar deleting destructor'`adjustor{12}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0055b4f0,not-needed,"GraphicsStructures::ObjectNodeVFXMesh::`scalar deleting destructor'`adjustor{384}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0055b510,not-needed,"GraphicsStructures::ObjectNodeVFXMesh::`scalar deleting destructor'`adjustor{428}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0055b4d0,not-needed,"GraphicsStructures::ObjectNodeVFXMesh::`scalar deleting destructor'`adjustor{4}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0055b4e0,not-needed,"GraphicsStructures::ObjectNodeVFXMesh::`scalar deleting destructor'`adjustor{8}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0055b490,not-needed,"GraphicsStructures::ObjectNodeVFXMesh::~ObjectNodeVFXMesh: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b0d50,not-needed,GraphicsStructures::ObjectNodeWeapontrail::CollectResourceFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x005b0cd0,not-needed,GraphicsStructures::ObjectNodeWeapontrail::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x005b1900,not-needed,GraphicsStructures::ObjectNodeWeapontrail::ObjectNodeWeapontrail: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x005b1a00,not-needed,GraphicsStructures::ObjectNodeWeapontrail::ObjectNodeWeapontrail: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x005b1880,not-needed,"GraphicsStructures::ObjectNodeWeapontrail::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b0f50,not-needed,"GraphicsStructures::ObjectNodeWeapontrail::`scalar deleting destructor'`adjustor{12}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b0f40,not-needed,"GraphicsStructures::ObjectNodeWeapontrail::`scalar deleting destructor'`adjustor{384}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b0f10,not-needed,"GraphicsStructures::ObjectNodeWeapontrail::`scalar deleting destructor'`adjustor{4}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b0f30,not-needed,"GraphicsStructures::ObjectNodeWeapontrail::`scalar deleting destructor'`adjustor{8}': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b0e20,not-needed,"GraphicsStructures::ObjectNodeWeapontrail::~ObjectNodeWeapontrail: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005b18a0,not-needed,GraphicsStructures::ObjectNodeWeapontrailBlueprint::GetMemoryFootprint: memory footprint accounting for the engine's budget; Paragon has no pooled budgets
+0x0058c080,not-needed,GraphicsStructures::ObjectNodeWeapontrailBlueprint::ObjectNodeWeapontrailBlueprint: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0058c180,not-needed,"GraphicsStructures::ObjectNodeWeapontrailBlueprint::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0058c0f0,not-needed,"GraphicsStructures::ObjectNodeWeapontrailBlueprint::~ObjectNodeWeapontrailBlueprint: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0052a310,not-needed,GuiMovieEntry::GuiMovieEntry: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0052a370,not-needed,GuiMovieEntry::GuiMovieEntry: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0052a400,not-needed,GuiMovieEntry::GuiMovieEntry: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00528f30,not-needed,"GuiMovieEntry::~GuiMovieEntry: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00528100,not-needed,GuiMovieRef::GuiMovieRef: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00a64620,not-needed,ILodRecycler::ILodRecycler: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00616f60,not-needed,"ILodRecycler::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00616f50,not-needed,"ILodRecycler::~ILodRecycler: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0079d360,not-needed,LoadVFXTask::LoadVFXTask: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0079d560,not-needed,"LoadVFXTask::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x006188f0,not-needed,LodBand::LodBand: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x006189c0,not-needed,"LodBand::~LodBand: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00618cc0,not-needed,LodManager::LodManager: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00618da0,not-needed,"LodManager::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00618a00,not-needed,"LodManager::~LodManager: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00501f00,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::Map: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x005026f0,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::operator=: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00502610,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::operator[]: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00501fa0,not-needed,"Map<unsigned int,ECBase::ECDynArray<Math::VectorUA4f>>::~Map: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x004ff140,not-needed,"Map<unsigned int,Math::VectorUA4f>::Find: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x005010f0,not-needed,"Map<unsigned int,Math::VectorUA4f>::Map: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x004ff0e0,not-needed,"Map<unsigned int,RefHandle>::Find: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x004f6eb0,not-needed,"NamedWStringMap::NamedWStringMap: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x0046e5a0,not-needed,Renderer::ADIncludesSemanticAffinity::ADIncludesSemanticAffinity: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046e410,not-needed,Renderer::ADMaterialNameAffinity::ADMaterialNameAffinity: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046e4e0,not-needed,"Renderer::ADMaterialNameAffinity::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0046e480,not-needed,"Renderer::ADMaterialNameAffinity::~ADMaterialNameAffinity: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0046e690,not-needed,Renderer::ADNodeShadowCasterAffinity::ADNodeShadowCasterAffinity: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046e500,not-needed,Renderer::ADSemanticNameAffinity::ADSemanticNameAffinity: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045d0e0,not-needed,Renderer::FBBackbufferResource::FBBackbufferResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045d080,not-needed,Renderer::FBEclipseResource::FBEclipseResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045f180,not-needed,Renderer::FBFloat32Resource::FBFloat32Resource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045d4e0,not-needed,Renderer::FBIAssignEclipseParameter::FBIAssignEclipseParameter: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045d400,not-needed,Renderer::FBIAssignFloat32::FBIAssignFloat32: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045f3a0,not-needed,Renderer::FBIAssignFloat32FromResource::FBIAssignFloat32FromResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045d3c0,not-needed,Renderer::FBIAssignFloat32ToResource::FBIAssignFloat32ToResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045d5f0,not-needed,Renderer::FBIAssignVector4fFromResource::FBIAssignVector4fFromResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045e820,not-needed,Renderer::FBIBindBackBuffer::FBIBindBackBuffer: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045e190,not-needed,Renderer::FBIBindTarget::FBIBindTarget: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045e3f0,not-needed,"Renderer::FBIBindTarget::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0045d7e0,not-needed,"Renderer::FBIBindTarget::~FBIBindTarget: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0045d780,not-needed,Renderer::FBICopyBackbufferToTarget::FBICopyBackbufferToTarget: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045d6f0,not-needed,Renderer::FBICopyTargetToTarget::FBICopyTargetToTarget: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045d8c0,not-needed,Renderer::FBIDumpRenderTarget::FBIDumpRenderTarget: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045d9b0,not-needed,"Renderer::FBIDumpRenderTarget::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0045d950,not-needed,"Renderer::FBIDumpRenderTarget::~FBIDumpRenderTarget: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0045d850,not-needed,Renderer::FBIRunSemantic::FBIRunSemantic: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00461860,not-needed,Renderer::FBTextureResource::FBTextureResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00461970,not-needed,"Renderer::FBTextureResource::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x004618f0,not-needed,"Renderer::FBTextureResource::~FBTextureResource: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0045e110,not-needed,Renderer::FBVector4fResource::FBVector4fResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045e9b0,not-needed,"Renderer::FrameBufferInstruction::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0045d070,not-needed,"Renderer::FrameBufferInstruction::~FrameBufferInstruction: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x004557d0,not-needed,Renderer::FrameBufferResource::FrameBufferResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0045d0b0,not-needed,"Renderer::FrameBufferResource::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x004558d0,not-needed,"Renderer::FrameBufferResource::~FrameBufferResource: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00454470,not-needed,Renderer::FrameBufferStage::FrameBufferStage: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x004544f0,not-needed,"Renderer::FrameBufferStage::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00460390,not-needed,"Renderer::FrameBufferStage::~FrameBufferStage: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0046e700,not-needed,"Renderer::IAffinityDirective::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0046e400,not-needed,"Renderer::IAffinityDirective::~IAffinityDirective: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00a23fa0,not-needed,"Renderer::ICuller::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00a23f90,not-needed,"Renderer::ICuller::~ICuller: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00455860,not-needed,Renderer::IFBGenericSurfaceResource::IFBGenericSurfaceResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046f0e0,not-needed,Renderer::ISubmissionOperation::ISubmissionOperation: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046f230,not-needed,"Renderer::ISubmissionOperation::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0046f100,not-needed,"Renderer::ISubmissionOperation::~ISubmissionOperation: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0046f810,not-needed,"Renderer::ISubmissionSwitch::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00a25240,not-needed,Renderer::OrthogonalCamera::OrthogonalCamera: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00a25330,not-needed,"Renderer::OrthogonalCamera::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00a25280,not-needed,"Renderer::OrthogonalCamera::~OrthogonalCamera: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x00a1ed30,not-needed,Renderer::RenderCommandProcessorTask::RenderCommandProcessorTask: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00466120,not-needed,Renderer::RenderContext::RenderContext: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046f450,not-needed,Renderer::SODistanceSort::SODistanceSort: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046f4f0,not-needed,Renderer::SOMaterialSort::SOMaterialSort: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046f5e0,not-needed,Renderer::SOSMBindBackbuffer::SOSMBindBackbuffer: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046f5a0,not-needed,Renderer::SOSMBlurPartition::SOSMBlurPartition: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046f570,not-needed,Renderer::SOSMRenderFadedSpeedTrees::SOSMRenderFadedSpeedTrees: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046f610,not-needed,Renderer::SOSMResetInvisibles::SOSMResetInvisibles: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046f510,not-needed,Renderer::SOSMStartPartition::SOSMStartPartition: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046f540,not-needed,Renderer::SOSMStopPartition::SOSMStopPartition: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046f130,not-needed,Renderer::SOSemanticOverride::SOSemanticOverride: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00a20600,not-needed,Renderer::ScaleformRenderer::FillStyle::FillStyle: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00a217f0,not-needed,Renderer::ScaleformRenderer::ShaderRecord::ShaderRecord: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x00a216b0,not-needed,"Renderer::ScaleformRenderer::ShaderRecord::~ShaderRecord: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005279d0,not-needed,Renderer::ShaderParameter::ShaderParameter: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046d170,not-needed,Renderer::SubmissionQueue::SubmissionQueue: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0046d250,not-needed,"Renderer::SubmissionQueue::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0046d190,not-needed,"Renderer::SubmissionQueue::~SubmissionQueue: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x004f4710,not-needed,"ResourceHandle::operator=: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x0069f5c0,not-needed,SoundPlayParams::SoundPlayParams: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x0084a7d0,not-needed,"StringMap<?>::StringMap: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x0056a2a0,not-needed,"StringMap<?>::~StringMap: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x005703c0,not-needed,"StringMap<StringMap<std::vector<Math::Vector4f>>>::StringMap: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00570450,not-needed,"StringMap<StringMap<std::vector<Math::Vector4f>>>::~StringMap: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0056e9d0,not-needed,"StringMap<std::pair<Multithreading::SynchSafePointer<?>,StringMap<?>>>::~StringMap: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x007ead30,not-needed,VisualEffectCache::VisualEffectEntry::VisualEffectEntry: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x007eaf40,not-needed,"VisualEffectCache::VisualEffectEntry::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0059d180,not-needed,"WStringMap<Gff4::FlatRef>::operator[]: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x00ad5a00,not-needed,`dynamic atexit destructor for 'Graphics::ProvideRemoteMaterialParams::s_constants'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5dc0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::Font::Flush::s_defaultSemantic'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5f90,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateCrustObject::s_doneEvent'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5fb0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateCrustObject::s_task'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5fa0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateMergeObject::s_doneEvent'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5fe0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateMergeObject::s_task'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5f80,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateObject::s_doneEvent'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5fd0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateObject::s_task'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad5e60,not-needed,`dynamic atexit destructor for 'GraphicsStructures::ObjectNodeMesh::SetTintColor::s_tintColorName'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad8800,not-needed,`dynamic atexit destructor for 'g_visualEffectCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad3400,not-needed,`dynamic initializer for 'g_visualEffectCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00577140,not-needed,"stdext::_Hash<?>::~_Hash: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0056a3f0,not-needed,"stdext::hash_map<?>::hash_map: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x0056a140,not-needed,"stdext::hash_map<?>::~hash_map: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x0084a670,not-needed,"stdext::hash_map<std::wstring,void *>::operator[]: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"

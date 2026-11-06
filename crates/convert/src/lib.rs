@@ -131,6 +131,7 @@ pub fn specular(dds: &[u8]) -> daolib_sys::Result<(Image, Image)> {
 /// specular's, 14006 and 14007 alpha's diffuse and specular, 14008 and 14009 the diffuse and
 /// specular opacity; the order is the one Alistair's morph holds t3_har_dbl in, baked by the
 /// toolset, value for value. An entry the file lacks is 0 for the opacities, 1 for the colours.
+/// The exe's TintFile::Load (0x00749600) reads the same ten labels with the same defaults.
 /// Read through the shim's generic GFF4 access, a stopgap until core's resolver gives tints.
 pub fn tint(tnt: &[u8]) -> daolib_sys::Result<[Vec4; 10]> {
     let file = Gff4::parse(tnt)?;
