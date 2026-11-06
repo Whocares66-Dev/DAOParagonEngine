@@ -780,7 +780,7 @@ fn send_of(path: &str, preset: &str, music: bool, groups: &paragon_core::audio::
 /// The reverb buses: starts their outputs once, reads the presets of `master_reverb.fev` once, and each frame gives every
 /// instance the design of the preset its group holds, faded as the exe fades it (reverb.rs, [`GroupProps`]).
 fn reverb_buses(
-    mut mixer: ResMut<Mixer>,
+    mixer: ResMut<Mixer>,
     reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,
     mut presets: ResMut<ReverbPresets>,
     mut clips: ResMut<Assets<Clip>>,

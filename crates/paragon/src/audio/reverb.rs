@@ -572,7 +572,8 @@ mod tests {
         let mut props = GroupProps::default();
         // An area's cut: at once.
         groups.set_reverb("Hall", 0.0);
-        let p = props.step(&groups, &groups.update(0.016), &presets);
+        let fading = groups.update(0.016);
+        let p = props.step(&groups, &fading, &presets);
         assert_eq!(p[0], hall);
         // A trigger back to nothing: 0.33 s from the hall to off, halfway at 0.165 s.
         groups.set_reverb("", -1.0);
