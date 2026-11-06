@@ -6738,7 +6738,11 @@ gog,decision,note
 0x0062d380,not-needed,C++ destructor: Rust drops the value. (CreatureAbilities::~CreatureAbilities)
 0x0062d550,not-needed,CCCreatureStats::DefineCPS1Schema: serialization of a format DAOLib reads
 0x0062d6d0,not-needed,CCCreatureStats::BuildCPS1Template: serialization of a format DAOLib reads
+0x0062d960,not-needed,AbilityInstance objects are the Scaleform movie's data binding for the level-up and ability lists; Paragon's chains.rs gives the entries plain.
+0x0062da80,not-needed,Frees the GUI ability records and tree roots; Rust drops chains.rs's entries.
+0x0062dab0,not-needed,Allocates one tree node of the ability chains for the GUI; chains.rs walks the same tree as plain rows.
 0x0062e250,replaced,"ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearAndFree: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0062e2c0,not-needed,"Set difference of two (ability, item) lists for the GUI's ready flags (see RefreshReadyFlags); no other use."
 0x0062e3d0,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0062e460,not-needed,PartyData::PartyData: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x0062ea80,not-needed,PartyMemberRecord::PartyMemberRecord: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
@@ -7140,7 +7144,15 @@ gog,decision,note
 0x006749a0,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x00674a90,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 0x00675210,replaced,Fills the command table with the handlers; Paragon's dispatch by command id (core vm/functions.rs and the command files) is that table.
+0x00679670,not-needed,CProjectile allocation; the world adds the object.
 0x006796e0,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
+0x006796f0,not-needed,Constructor of the projectile's load task (a worker-thread job).
+0x00679720,replaced,"The model load on a worker thread, then an init task on the main one; the host loads the arrow's model when it spawns it (render/arrows.rs), StartProjectile's rules are projectile_manager::start_hook."
+0x006799a0,not-needed,"Called only from the manager's destructor and its vtable slot, at shutdown; the world drops its projectile objects."
+0x00679a90,not-needed,CProjectileManager destructor.
+0x00679be0,replaced,"ProjectileInitTask::Execute: the main-thread end of a load, its rule is projectile_manager::start_hook (cited there); the thread hand-off is not Paragon's."
+0x00679c60,not-needed,Scalar deleting destructor.
+0x00679c80,not-needed,CProjectileManager constructor.
 0x0067a050,replaced,"CCArea::UpdateTimerAndEffects: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067a080,replaced,CCArea::ApplyReverbPreset: audio/ambience.rs reverb_preset_at gives the region's preset to the mixer; the engine's SoundManager call is the host's
 0x0067a0b0,not-needed,AreaEntry::AreaEntry: object construction or destruction plumbing; Rust values own their fields
@@ -8604,14 +8616,19 @@ gog,decision,note
 0x0071a8f0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CooldownEntry::CooldownEntry)
 0x0071a940,not-needed,RegisterAttributes: interface attribute registration
 0x0071b070,replaced,SetClass: property 27 base; has-mana derived from it where asked
+0x0071c0c0,not-needed,Frees the cooldown entries; Rust drops them.
 0x0071c190,replaced,"ECBase::ECList<?>::GetNext_0xC: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0071c250,replaced,"Find by ability and tag, case-insensitive: the creature's cooldowns map keyed by ability and lowercased tag (combat/functions.rs)."
 0x0071c660,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CooldownManager::CooldownManager)
 0x0071c6c0,not-needed,C++ destructor: Rust drops the value. (CooldownManager::~CooldownManager)
+0x0071c7e0,replaced,"Remove: the cooldown entry stays readable while it cools, as the kept end time does (world/creature.rs RemoveAbility)."
 0x0071c990,not-needed,ReapplyAnimationTrees: the host's animation
 0x0071ca00,replaced,CCCreatureStats::Cooldowns: accessor; cooldowns live on the creature data
 0x0071ca70,replaced,TickCooldowns: remaining times are end times that the properties pass moves on for a creature not ticked
 0x0071d2b0,not-needed,PublishQuickslotReasons: quickbar UI
 0x0071d570,replaced,"ECBase::ECDynArray<unsigned int>::`default constructor closure': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0071d630,replaced,"SetCooldown: ported in combat/functions.rs SetCooldown (acts only on an ability the creature has, a time under 0 stored as 0); the remaining time is an end time on the world's clock."
+0x0071d6d0,replaced,FindOrCreate from AddAbility makes the entry SetCooldown needs: the creature's abilities list is that entry's existence (combat/functions.rs SetCooldown).
 0x0071d7b0,not-needed,CCCreatureStats destructor: memory management
 0x0071d8f0,not-needed,CCCreatureStats adjustor thunk: memory management
 0x0071d900,not-needed,CCCreatureStats adjustor thunk: memory management
@@ -9531,9 +9548,20 @@ gog,decision,note
 0x00742090,replaced,Command::SetSequence and SetType set the record's sequence id and type byte: CommandData.id and kind.
 0x007420a0,replaced,"Command::operator== compares type, sequence id, the static byte and the data arrays (when both have them): CommandData derives PartialEq."
 0x00742120,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SubAction::SubAction)
+0x007421e0,not-needed,Examine has no script constructor and no engine call queues it (QueueNewCommand and QueuePlayerCommand callers use other types); only a saved queue could hold one.
+0x00742280,not-needed,DropItem has no script constructor and no engine call queues it; only a saved queue could hold one.
+0x007423c0,not-needed,PickupItem has no script constructor and no engine call queues it; only a saved queue could hold one.
+0x00742500,not-needed,ForceFollowObject has no script constructor and no engine call queues it; only a saved queue could hold one.
 0x007425a0,replaced,"Commands::DefaultStart answers whether the object exists and adds no sub-action: a start that adds none ends the command with success (World::start_next, `starts_empty`)."
+0x007425b0,not-needed,"DoFunction: its constructor 0x006703C0 has no script name (script_commands.csv), and no engine call queues it."
+0x00742640,not-needed,"DoEvent: its constructor 0x006704D0 has no script name (script_commands.csv), and no engine call queues it."
+0x00742810,not-needed,SpeakString has no script constructor and no engine call queues it; only a saved queue could hold one.
+0x007428b0,not-needed,SpeakStrref has no script constructor and no engine call queues it; only a saved queue could hold one.
+0x00742ad0,not-needed,PlaySound has no script constructor and no engine call queues it; only a saved queue could hold one.
 0x00742ce0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CCommandController::CCommandController)
 0x00742cf0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCommandController::`scalar deleting destructor')
+0x00743290,not-needed,GiveItem has no script constructor and no engine call queues it; only a saved queue could hold one.
+0x00743420,not-needed,TakeItem has no script constructor and no engine call queues it; only a saved queue could hold one.
 0x00743990,replaced,CCItem::GetIconName: the host reads the item's template
 0x00745230,not-needed,"Core::ListRemoveValue<unsigned int>: std::list::remove, Vec::retain."
 0x00745a90,not-needed,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
@@ -9544,6 +9572,7 @@ gog,decision,note
 0x00745dd0,not-needed,C++ scalar deleting destructor: Rust drops the value. (CSCommandHandler::`scalar deleting destructor')
 0x00746490,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CommandPool::CommandPool)
 0x00746840,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CSCommandHandler::CSCommandHandler)
+0x00746dd0,replaced,"MoveToObjectEnd (also the drive's end): ported as World::walk_drops (commands/queue.rs drops_walk), the host dropping the walk (Walker::drop_walk)."
 0x00746e70,replaced,Commands::EquipItemEnd only chains to EndShared (0x00746900): World::command_completed and end_shared_creature.
 0x00747b40,replaced,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
 0x00747b50,replaced,"SetGender stores 1 to 3 and any other value as 1. The gender is the creature's ""gender"" state (world/creature.rs, 0x0065A470) and DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) takes it as the template gives it; the clamp to 1 is not in the core (reported to lib-agent: out-of-range gender)."
@@ -11367,7 +11396,22 @@ gog,decision,note
 0x007e5920,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 32): memory
 0x007e5930,not-needed,CCAreaOfEffectObject scalar deleting destructor: memory
 0x007e6630,replaced,"SaveSchema::MakeAOE1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
+0x007e6860,not-needed,"Stops the effect attached to a projectile at its arrival; Paragon attaches none (a spell's projectile has none, render/arrows.rs), the ITEM_CRUST effect of an attack's arrow being unread."
+0x007e6880,replaced,Sets the model's orientation; render/arrows.rs orients the arrow's entity.
+0x007e68a0,replaced,Getter of the projectile's attack record; the attack's Flying and Struck records (combat/attack.rs) carry it.
+0x007e68c0,replaced,The cache entry's row load: Flight::read reads the same columns (cited there).
+0x007e69b0,replaced,Puts the model in the area's scene; the arrow is a Bevy entity under the area's root.
+0x007e70e0,replaced,Detaches the arrow's model from its target's hook; the arrow's entity is despawned with the projectile or its target (projectile_manager::stuck_in).
+0x007e7680,replaced,Releases the model and its effects at destruction: the entity's despawn does.
+0x007e85b0,not-needed,Adjustor thunk to the scalar deleting destructor.
+0x007e85c0,not-needed,Adjustor thunk to the scalar deleting destructor.
+0x007e85d0,not-needed,Adjustor thunk to the scalar deleting destructor.
+0x007e85e0,not-needed,Adjustor thunk to the scalar deleting destructor.
+0x007e85f0,not-needed,Adjustor thunk to the scalar deleting destructor.
+0x007e8600,not-needed,CProjectile destructor; its work is the entity's despawn.
+0x007e89d0,not-needed,Scalar deleting destructor.
 0x007e8ab0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (ProjectileCache::ProjectileEntry::ProjectileEntry)
+0x007e8b30,not-needed,Allocates a projectile cache entry; the M2DA reads need none.
 0x007e8ba0,not-needed,C++ destructor: Rust drops the value. (ProjectileCache::ProjectileEntry::~ProjectileEntry)
 0x007e8bf0,not-needed,C++ scalar deleting destructor: Rust drops the value. (ProjectileCache::ProjectileEntry::`scalar deleting destructor')
 0x007e9840,not-needed,"Stub::FreeBuffer_0xC: Entry point, folded stub or thunk."
@@ -14385,47 +14429,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x0062d960,not-needed,AbilityInstance objects are the Scaleform movie's data binding for the level-up and ability lists; Paragon's chains.rs gives the entries plain.
-0x0062da80,not-needed,Frees the GUI ability records and tree roots; Rust drops chains.rs's entries.
-0x0062dab0,not-needed,Allocates one tree node of the ability chains for the GUI; chains.rs walks the same tree as plain rows.
-0x0062e2c0,not-needed,"Set difference of two (ability, item) lists for the GUI's ready flags (see RefreshReadyFlags); no other use."
-0x00679670,not-needed,CProjectile allocation; the world adds the object.
-0x006796f0,not-needed,Constructor of the projectile's load task (a worker-thread job).
-0x00679720,replaced,"The model load on a worker thread, then an init task on the main one; the host loads the arrow's model when it spawns it (render/arrows.rs), StartProjectile's rules are projectile_manager::start_hook."
-0x006799a0,not-needed,"Called only from the manager's destructor and its vtable slot, at shutdown; the world drops its projectile objects."
-0x00679a90,not-needed,CProjectileManager destructor.
-0x00679be0,replaced,"ProjectileInitTask::Execute: the main-thread end of a load, its rule is projectile_manager::start_hook (cited there); the thread hand-off is not Paragon's."
-0x00679c60,not-needed,Scalar deleting destructor.
-0x00679c80,not-needed,CProjectileManager constructor.
-0x0071c0c0,not-needed,Frees the cooldown entries; Rust drops them.
-0x0071c250,replaced,"Find by ability and tag, case-insensitive: the creature's cooldowns map keyed by ability and lowercased tag (combat/functions.rs)."
-0x0071c7e0,replaced,"Remove: the cooldown entry stays readable while it cools, as the kept end time does (world/creature.rs RemoveAbility)."
-0x0071d630,replaced,"SetCooldown: ported in combat/functions.rs SetCooldown (acts only on an ability the creature has, a time under 0 stored as 0); the remaining time is an end time on the world's clock."
-0x0071d6d0,replaced,FindOrCreate from AddAbility makes the entry SetCooldown needs: the creature's abilities list is that entry's existence (combat/functions.rs SetCooldown).
-0x007421e0,not-needed,Examine has no script constructor and no engine call queues it (QueueNewCommand and QueuePlayerCommand callers use other types); only a saved queue could hold one.
-0x00742280,not-needed,DropItem has no script constructor and no engine call queues it; only a saved queue could hold one.
-0x007423c0,not-needed,PickupItem has no script constructor and no engine call queues it; only a saved queue could hold one.
-0x00742500,not-needed,ForceFollowObject has no script constructor and no engine call queues it; only a saved queue could hold one.
-0x007425b0,not-needed,"DoFunction: its constructor 0x006703C0 has no script name (script_commands.csv), and no engine call queues it."
-0x00742640,not-needed,"DoEvent: its constructor 0x006704D0 has no script name (script_commands.csv), and no engine call queues it."
-0x00742810,not-needed,SpeakString has no script constructor and no engine call queues it; only a saved queue could hold one.
-0x007428b0,not-needed,SpeakStrref has no script constructor and no engine call queues it; only a saved queue could hold one.
-0x00742ad0,not-needed,PlaySound has no script constructor and no engine call queues it; only a saved queue could hold one.
-0x00743290,not-needed,GiveItem has no script constructor and no engine call queues it; only a saved queue could hold one.
-0x00743420,not-needed,TakeItem has no script constructor and no engine call queues it; only a saved queue could hold one.
-0x00746dd0,replaced,"MoveToObjectEnd (also the drive's end): ported as World::walk_drops (commands/queue.rs drops_walk), the host dropping the walk (Walker::drop_walk)."
-0x007e6860,not-needed,"Stops the effect attached to a projectile at its arrival; Paragon attaches none (a spell's projectile has none, render/arrows.rs), the ITEM_CRUST effect of an attack's arrow being unread."
-0x007e6880,replaced,Sets the model's orientation; render/arrows.rs orients the arrow's entity.
-0x007e68a0,replaced,Getter of the projectile's attack record; the attack's Flying and Struck records (combat/attack.rs) carry it.
-0x007e68c0,replaced,The cache entry's row load: Flight::read reads the same columns (cited there).
-0x007e69b0,replaced,Puts the model in the area's scene; the arrow is a Bevy entity under the area's root.
-0x007e70e0,replaced,Detaches the arrow's model from its target's hook; the arrow's entity is despawned with the projectile or its target (projectile_manager::stuck_in).
-0x007e7680,replaced,Releases the model and its effects at destruction: the entity's despawn does.
-0x007e8600,not-needed,CProjectile destructor; its work is the entity's despawn.
-0x007e85b0,not-needed,Adjustor thunk to the scalar deleting destructor.
-0x007e85c0,not-needed,Adjustor thunk to the scalar deleting destructor.
-0x007e85d0,not-needed,Adjustor thunk to the scalar deleting destructor.
-0x007e85e0,not-needed,Adjustor thunk to the scalar deleting destructor.
-0x007e85f0,not-needed,Adjustor thunk to the scalar deleting destructor.
-0x007e89d0,not-needed,Scalar deleting destructor.
-0x007e8b30,not-needed,Allocates a projectile cache entry; the M2DA reads need none.
