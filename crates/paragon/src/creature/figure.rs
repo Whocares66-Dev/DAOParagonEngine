@@ -323,6 +323,9 @@ mod tests {
         ("PartOf", Home::Relationship),
         ("VisualEffect", Home::Own),
         ("TrailRibbon", Home::Own),
+        // A party picker clone's held crust effect (picker_stage.rs): placed on the clone's hooks and taken away by
+        // the crust system or with the clone.
+        ("PickerPose", Home::Own),
         ("CloneOf", Home::Creature),
     ];
 

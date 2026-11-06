@@ -12,6 +12,8 @@ use std::sync::Arc;
 /// (the table at 0x00B23D94: vfxcast 500, vfximpact 502, vfxduration 501, vfxcessation 503).
 pub(crate) const PHASES: [i32; 4] = [500, 502, 501, 503];
 
+pub(crate) const CAST: usize = 0;
+
 pub(crate) const IMPACT: usize = 1;
 
 pub(crate) const DURATION: usize = 2;
@@ -64,6 +66,10 @@ pub struct VisualEffect {
     pub(crate) key: Option<(u32, i32)>,
     /// Held while its owner lasts (a model effect): past its last phase it keeps a duration.
     pub(crate) held: bool,
+    /// Placed held (`VfxManager::Place` with held mode 1, then `FinishPlacement` 0x0079DA72 makes its +0x448 3): it stays in its
+    /// cast phase until [`start_held`] (`StartHeldEffect` 0x0079D810). That the update holds the cast phase for it is inferred:
+    /// no reader of +0x448 was found but the start's own.
+    pub(crate) hold: bool,
     pub(crate) stopping: bool,
     /// By item.
     pub(crate) nodes: Vec<Entity>,
@@ -126,6 +132,17 @@ pub(crate) fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> 
     }
     let from = if stopping { from.max(CESSATION) } else { from };
     (from..DONE).find(|&p| phases[p].is_some()).unwrap_or(DONE)
+}
+
+/// `StartHeldEffect` (0x0079D810) for an effect placed held: while it is in its cast phase, `AdvancePhase` (0x007EAC30) takes it on
+/// to the first later phase its tree has; in any other phase it is only let go of its hold (the engine's mode 2).
+pub(crate) fn start_held(effect: &mut VisualEffect) {
+    let was_hold = std::mem::take(&mut effect.hold);
+    if was_hold && effect.phase == CAST {
+        effect.phase = next_phase(effect, CAST + 1, false);
+        effect.time = 0.0;
+        effect.weight = 0.0;
+    }
 }
 
 /// `GetStopMode` (0x007E9AD0): 1 for a tree with an impact and no duration, a clip of no length counting as none; else 2.
@@ -305,6 +322,7 @@ pub(crate) fn advance_effects(
         }
         if let Some(clip) = &asset.phases[effect.phase]
             && effect.time >= clip.length
+            && !(effect.hold && effect.phase == CAST)
         {
             if effect.phase == DURATION && !effect.stopping {
                 // The duration loops; the events at its start fire again.

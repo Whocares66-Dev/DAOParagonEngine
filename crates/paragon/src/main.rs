@@ -530,6 +530,8 @@ fn main() -> AppExit {
                     "crafting",
                     "itemupgrade",
                     "fademap",
+                    // The cover the party picker's exit shows (scene 0x22, ui/party.rs).
+                    "load_fade",
                     "abilities",
                     "itemexamine",
                     // The plot-action bar (the HUD scene ArmyControl, 0x1C; gui_army.rs, #282).

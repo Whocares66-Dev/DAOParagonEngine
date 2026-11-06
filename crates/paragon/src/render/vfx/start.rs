@@ -730,6 +730,7 @@ pub(crate) fn spawn_effect(
         remote_removed: false,
         key,
         held: false,
+        hold: false,
         stopping: false,
         nodes,
         extra_nodes,

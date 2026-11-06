@@ -50,6 +50,8 @@ pub enum Screen {
     ItemUpgrade,
     /// The Fade map (scene 0x1F), which OpenFadeMap opens (gui_fademap.rs).
     FadeMap,
+    /// FadeToBlackLoading (scene 0x22, `load_fade`): the cover the party picker's exit shows before it closes (party.rs).
+    FadeToBlackLoading,
 }
 
 /// The menus Tab and Shift+Tab step through, in order, wrapping (the ring DragonAgeGUISystem's constructor fills at +0x1D4:
@@ -157,6 +159,10 @@ pub struct Tree {
     /// The party picker while it is up, and the scripts' PP_GUI_STATUS (SetPartyPickerGUIStatus).
     pub picker: Option<crate::ui::party::PickerView>,
     pub picker_status: i32,
+    /// The picker's closing (`GameModePartyPicker` +0xA1, +0xD4: [`paragon_core::mode_effects::PartyPickerPhase`]) and the cover's byte
+    /// (`GUIFadeToBlackLoading` +0xC0, which its `FadeCompleteMessage` sets and its OnShow clears).
+    pub picker_phase: paragon_core::mode_effects::PartyPickerPhase,
+    pub fade_complete: bool,
     /// The Chanter's board while its screen is up (`Journal.ChanterBoard`), the world's as ShowChantersGUI built it.
     pub chanters: Option<paragon_core::ChanterBoard>,
     /// The crafting screen's `GUICrafting` while it is up (gui_crafting.rs).

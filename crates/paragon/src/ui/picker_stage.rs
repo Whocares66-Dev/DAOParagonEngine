@@ -16,7 +16,7 @@
 //! global), so the stage is a place 3 km from it in the same world, under the level's root, seen by the one camera while the
 //! picker is up (the sky follows the camera). The clones are copies of the followers' figures (as the portraits' studio
 //! copies a figure, gui_portrait.rs), standing as they stood, not the engine's fresh creatures with their blend trees; the
-//! poses (673 to 676), the sounds, the crust effects and the unavailable tint are not made yet. The stage's own set is
+//! poses (673 to 676) and the sounds are made; the crust effects are `crust` below; the unavailable tint is not made yet. The stage's own set is
 //! drawn: char_stage's layout (oth999d: floor, three arches, the platform glow), its lamps and lightmaps, by
 //! level::spawn_stage_set, and its three figure lights light the clones (DAOLib dev/CHARGEN.md, "The stage the camera
 //! looks at").
@@ -70,7 +70,7 @@ pub(crate) struct PickerStagePlugin;
 impl Plugin for PickerStagePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PickerStage>()
-            .add_systems(Update, (clones, reveal, animate, poses, lighting).chain())
+            .add_systems(Update, (clones, reveal, animate, poses, crust, lighting).chain())
             .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write));
     }
 }
@@ -89,6 +89,9 @@ struct Row {
     remove_sound: i32,
     /// Stature (default 1).
     stature: i64,
+    /// VFX: the entry's effect row (+0x2C; only Morrigan's 3042 and Wynne's 3043, the crust rows `fxc_mor_gui_c` and
+    /// `fxc_wyn_gui_c`), 0 for none.
+    vfx: i32,
 }
 
 fn row(install: &daolib_sys::Index, tag: &str) -> Row {
@@ -104,6 +107,7 @@ fn row(install: &daolib_sys::Index, tag: &str) -> Row {
             add_sound: number("AddSound").unwrap_or(0.0) as i32,
             remove_sound: number("RemoveSound").unwrap_or(0.0) as i32,
             stature: number("Stature").map_or(1, |s| s as i64),
+            vfx: number("VFX").unwrap_or(0.0) as i32,
         })
         .zip(cell("Tag").and_then(|c| c.text().map(str::to_owned)))
     };
@@ -348,7 +352,7 @@ type Clip = (bevy::animation::graph::AnimationNodeIndex, f32, bool);
 /// does, 0x00765880; the app's virtual clock is held while the picker is up, gui_party.rs `hold`, and Bevy's own advance
 /// and transitions run on it).
 #[derive(Component)]
-struct Pose {
+struct PickerPose {
     id: u32,
     /// The entry's state now: 1 chosen, 2 available, 3 unavailable, 7 locked.
     state: i32,
@@ -357,9 +361,18 @@ struct Pose {
     layers: Vec<Layer>,
     /// The TransitionTo a one-shot goes on to, and the seconds until its clip is done.
     then: Option<(i32, f32)>,
+    /// By clip node: the seconds of its animation event 8 whose string is not 0 (`CCCreature::OnAnimationEvent` 0x006C0BF0 files
+    /// the string's integer at the creature's +0xCF4).
+    crust_events: std::collections::HashMap<bevy::animation::graph::AnimationNodeIndex, Vec<f32>>,
+    /// +0xCF4 is set: an event 8 has played since the entry's update last took it (0x007658D4).
+    crust_flag: bool,
+    /// The entry's effect (+0x30): the entity of the placed effect, none for -1.
+    effect: Option<Entity>,
+    /// Whether the entry was picked at the last effect step; none before the first (the opening poses').
+    crust_picked: Option<bool>,
 }
 
-impl Pose {
+impl PickerPose {
     fn play(&mut self, animation: i32, blend: Blend) {
         let Some(&(node, len, repeat)) = self.clips.get(&animation) else {
             return;
@@ -406,6 +419,7 @@ impl Pose {
 
     fn tick(&mut self, dt: f32, player: &mut AnimationPlayer) {
         for l in &mut self.layers {
+            let before = l.t;
             let step = l.rate * dt;
             l.weight = if l.weight < l.to {
                 (l.weight + step).min(l.to)
@@ -417,6 +431,11 @@ impl Pose {
             } else {
                 (l.t + dt).min((l.len - 1e-3).max(0.0))
             };
+            if let Some(at) = self.crust_events.get(&l.node)
+                && at.iter().any(|&e| event_passed(before, l.t, l.len, l.repeat, e))
+            {
+                self.crust_flag = true;
+            }
         }
         self.layers.retain(|l| {
             let keep = l.weight > 0.0 || l.to > 0.0;
@@ -447,7 +466,7 @@ fn animate(
     install: Res<Install>,
     world: Res<ScriptWorld>,
     tree: Res<SharedTree>,
-    figures: Query<(Entity, &PickerClone, &CloneOf), (With<Revealed>, Without<Pose>)>,
+    figures: Query<(Entity, &PickerClone, &CloneOf), (With<Revealed>, Without<PickerPose>)>,
     sources: Query<(&crate::world::level::ClipTree, &crate::world::level::ClipRest)>,
     children: Query<&Children>,
     targets: Query<(), With<bevy::animation::AnimationTargetId>>,
@@ -468,6 +487,7 @@ fn animate(
         let row = row(&install.0, &object.tag);
         let mut handles = Vec::new();
         let mut rows = Vec::new();
+        let mut events8: Vec<Vec<f32>> = Vec::new();
         let mut add = |animation: i32, file: Option<String>| {
             let Some(file) = file else { return };
             let Ok(clip) = crate::creature::anim::read_clip(&install.0, &file) else {
@@ -479,6 +499,7 @@ fn animate(
                 .is_ok_and(|t| t as i32 & 1 != 0);
             handles.push(clips.add(crate::creature::anim::bevy_clip(&clip, &rest.0)));
             rows.push((animation, clip.length, repeat));
+            events8.push(crust_event_times(&install.0, &file));
         };
         add(1, install.0.anim_clip(look.appearance, look.gender, 1));
         if !row.blend_tree.is_empty() {
@@ -491,7 +512,13 @@ fn animate(
         }
         let (graph, nodes) = AnimationGraph::from_clips(handles);
         let state = paragon_core::screens::picker_state(&world.0, &chosen, &locked, *id);
-        let mut pose = Pose {
+        let crust_events = nodes
+            .iter()
+            .copied()
+            .zip(events8)
+            .filter(|(_, e)| !e.is_empty())
+            .collect();
+        let mut pose = PickerPose {
             id: *id,
             state,
             row: row.clone(),
@@ -502,6 +529,10 @@ fn animate(
                 .collect(),
             layers: Vec::new(),
             then: None,
+            crust_events,
+            crust_flag: false,
+            effect: None,
+            crust_picked: None,
         };
         let opening = if matches!(state, 1 | 7) {
             row.add_animation
@@ -543,7 +574,7 @@ fn poses(
     install: Res<Install>,
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
-    mut figures: Query<(&mut Pose, &mut AnimationPlayer)>,
+    mut figures: Query<(&mut PickerPose, &mut AnimationPlayer)>,
     mut last_sound: Local<f64>,
 ) {
     let (chosen, locked) = {
@@ -597,6 +628,161 @@ fn poses(
     }
 }
 
+/// The animation event that sets a creature's +0xCF4 (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 8: the event's string
+/// to an integer by `ForScript_StringToInt`). The entry's update (`PartyPickerEntry::Update` 0x007658D4) takes a non-zero one
+/// and ends its effect.
+const CRUST_EVENT: u32 = 8;
+
+/// The seconds of a clip's events that set the flag: id 8 with a string whose integer is not 0 (`<stem>.evt`).
+fn crust_event_times(install: &daolib_sys::Index, file: &str) -> Vec<f32> {
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
+    install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e.id == CRUST_EVENT && e.text.trim().parse::<i32>().unwrap_or(0) != 0)
+        .map(|e| e.time as f32)
+        .collect()
+}
+
+/// Whether an event at `at` seconds was passed as a clip's time went from `before` to `after` (a looping clip's wrapping past its
+/// end passes the events on both sides of it; one at the very start fires with the first step).
+fn event_passed(before: f32, after: f32, len: f32, repeat: bool, at: f32) -> bool {
+    if after > before {
+        (before < at && at <= after) || (before == 0.0 && at == 0.0)
+    } else {
+        repeat && after < before && (at > before || at <= after) && at <= len
+    }
+}
+
+/// What the entry's effect asks this frame.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct CrustStep {
+    /// `PlaceEffect` (0x00765F90): make the entry's effect on the clone, held in its cast phase, if it has none.
+    place: bool,
+    /// `EndEffect` (0x00765400) of a picked or locked entry: `StartHeldEffect`, taking it out of its cast.
+    start: bool,
+    /// `EndEffect` of any other state: the effect removed.
+    remove: bool,
+}
+
+/// The effect's rules for one frame. `opening`: the clone's first frame (`SetOpeningPoses`, 0x00766AB0: a picked or locked entry
+/// places its effect and ends it at once, `EndEffect(immediate)`). Else a pick places it (`SelectEntry`, 0x007660FD; a let-go
+/// does nothing to it), and `flag` (+0xCF4, set by the pose's event 8) has the update call `EndEffect`, which starts it for a
+/// picked entry and removes it for any other.
+fn crust_step(has_row: bool, opening: bool, picked: bool, was_picked: bool, has_effect: bool, flag: bool) -> CrustStep {
+    let mut step = CrustStep::default();
+    if !has_row {
+        return step;
+    }
+    if opening && picked {
+        step.place = !has_effect;
+        step.start = true;
+    } else if picked && !was_picked {
+        step.place = !has_effect;
+    }
+    if flag && (has_effect || step.place) {
+        if picked {
+            step.start = true;
+        } else {
+            step.remove = true;
+        }
+    }
+    step
+}
+
+/// The crust effects of the clones (`PartyPickerEntry::PlaceEffect` and `EndEffect`): Morrigan's and Wynne's rows (VFX 3042 and
+/// 3043) place their crust effect on the clone while it is picked or locked, held in its cast phase until the pose's event 8
+/// starts it; a clone let go has it removed by the next event 8. Its hooks are the clone's own (a crust row draws on an owner
+/// with hooks only, as `start_effects` has it).
+#[allow(clippy::too_many_arguments)]
+fn crust(
+    mut commands: Commands,
+    world: Res<ScriptWorld>,
+    install: Res<Install>,
+    definitions: Res<crate::world::level::MaterialDefinitions>,
+    look: Res<crate::render::render_path::AreaLook>,
+    mut library: ResMut<crate::render::vfx::asset::EffectLibrary>,
+    mut assets: crate::render::vfx::materials::VfxAssets,
+    roots: Query<Entity, With<LevelRoot>>,
+    children: Query<&Children>,
+    hooks: Query<&crate::creature::model_parts::CrustHook>,
+    mut figures: Query<(Entity, &mut PickerPose)>,
+    mut effects: Query<&mut crate::render::vfx::playing::VisualEffect>,
+) {
+    use crate::render::vfx::playing::{end, spawn_visual, start_held};
+    let Ok(level_root) = roots.single() else { return };
+    for (figure, mut pose) in &mut figures {
+        let picked = matches!(pose.state, 1 | 7);
+        let opening = pose.crust_picked.is_none();
+        let was_picked = pose.crust_picked.unwrap_or(picked);
+        pose.crust_picked = Some(picked);
+        let flag = std::mem::take(&mut pose.crust_flag);
+        let step = crust_step(
+            pose.row.vfx > 0,
+            opening,
+            picked,
+            was_picked,
+            pose.effect.is_some(),
+            flag,
+        );
+        let mut placed = None;
+        if step.place {
+            let appearance = world.0.get(pose.id).map_or(0, |o| o.appearance);
+            let size = if appearance > 0 {
+                library.space_of(&install.0, appearance)
+            } else {
+                0.0
+            };
+            if let Some((asset, scale)) = library.effect(
+                &install.0,
+                &definitions.0,
+                &mut assets,
+                &look,
+                i64::from(pose.row.vfx),
+                size,
+            ) {
+                let owner_hooks: Vec<(u8, Entity)> = children
+                    .iter_descendants(figure)
+                    .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e)))
+                    .collect();
+                if !(asset.row.crust && owner_hooks.is_empty()) {
+                    let mut effect = crate::render::vfx::start::spawn_effect(
+                        &mut commands,
+                        &mut assets.meshes,
+                        asset,
+                        figure,
+                        &owner_hooks,
+                        level_root,
+                        None,
+                        scale,
+                    );
+                    effect.hold = true;
+                    placed = Some(effect);
+                }
+            }
+        }
+        if let Some(mut effect) = placed {
+            if step.start {
+                start_held(&mut effect);
+            }
+            let name = Name::new(format!("vfx {} on picker clone {}", pose.row.vfx, pose.id));
+            pose.effect = Some(spawn_visual(&mut commands, name, effect));
+        } else if let Some(e) = pose.effect {
+            if step.remove {
+                end(&mut commands, e);
+                pose.effect = None;
+            } else if step.start
+                && let Ok(mut effect) = effects.get_mut(e)
+            {
+                start_held(&mut effect);
+            }
+        }
+    }
+}
+
 /// The unavailable entry's tint amount (0x00C0D700, the float 0.85): `PartyPickerEntry::RefreshTint` (0x00765830, and its twin 0x00765950) gives an entry in state 3 this and the
 /// others 0, with the colour at 0x00C374B0 (three floats nothing writes: black).
 const UNAVAILABLE_TINT: f32 = 0.85;
@@ -608,7 +794,7 @@ const UNAVAILABLE_TINT: f32 = 0.85;
 /// mml_vTintColor, which the character shaders divide the colour by (rgb) and fade (alpha).
 fn lighting(
     sets: Query<&crate::world::level::StageSet>,
-    figures: Query<(Entity, Option<&Pose>), With<PickerClone>>,
+    figures: Query<(Entity, Option<&PickerPose>), With<PickerClone>>,
     children: Query<&Children>,
     materials: Query<&MeshMaterial3d<crate::render::material::DaoCharacter>>,
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
@@ -676,4 +862,52 @@ fn camera(
         Transform::from_translation(crate::coords::to_bevy(eye)).looking_at(crate::coords::to_bevy(target), Vec3::Y),
         FOV.to_radians(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_is_passed_once_per_crossing() {
+        assert!(event_passed(0.1, 0.2, 1.0, false, 0.15));
+        assert!(!event_passed(0.2, 0.3, 1.0, false, 0.15));
+        // An event at the very start fires with the first step.
+        assert!(event_passed(0.0, 0.016, 1.0, false, 0.0));
+        // A loop's wrap passes events on both sides.
+        assert!(event_passed(0.95, 0.02, 1.0, true, 0.98));
+        assert!(event_passed(0.95, 0.02, 1.0, true, 0.01));
+        assert!(!event_passed(0.95, 0.02, 1.0, true, 0.5));
+        // A one-shot held at its end passes nothing.
+        assert!(!event_passed(0.99, 0.99, 1.0, false, 0.99));
+    }
+
+    #[test]
+    fn effect_follows_the_entry() {
+        let place_start = CrustStep {
+            place: true,
+            start: true,
+            remove: false,
+        };
+        let place_only = CrustStep {
+            place: true,
+            start: false,
+            remove: false,
+        };
+        // Opening picked or locked: placed and started at once (SetOpeningPoses).
+        assert_eq!(crust_step(true, true, true, true, false, false), place_start);
+        // Opening available: nothing.
+        assert_eq!(crust_step(true, true, false, false, false, false), CrustStep::default());
+        // Picked later: placed, held until the event.
+        assert_eq!(crust_step(true, false, true, false, false, false), place_only);
+        // The event with a picked entry starts it; with a let-go entry removes it.
+        assert!(crust_step(true, false, true, true, true, true).start);
+        assert!(crust_step(true, false, false, true, true, true).remove);
+        // The event with no effect does nothing (EndEffect on handle -1).
+        assert_eq!(crust_step(true, false, false, false, false, true), CrustStep::default());
+        // A row without a VFX has no effect.
+        assert_eq!(crust_step(false, true, true, true, false, true), CrustStep::default());
+        // A let-go alone leaves the effect until the event.
+        assert_eq!(crust_step(true, false, false, true, true, false), CrustStep::default());
+    }
 }

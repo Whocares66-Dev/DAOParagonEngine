@@ -235,25 +235,70 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
             }
         }
         "SubmitPartyChanges" | "SubmitPartyChangesMessage" => {
-            let picker = t.picker.take().unwrap();
-            t.closing = false;
-            t.screen = Screen::None;
-            drop(t);
-            // The states and events (DROPPED, ADDED, CLOSED, queued in the engine's order), then the mode left.
+            // Ignored while the mode leaves (+0xA1; 0x00767060).
+            if t.picker_phase.closing {
+                return true;
+            }
+            // The states and events (DROPPED, ADDED, CLOSED, queued in the engine's order), then the exit.
+            let picker = t.picker.as_ref().unwrap();
             let offered = paragon_core::screens::picker_offered(&world.0, &picker.order);
             paragon_core::screens::picker_submit(&mut world.0, &offered, &picker.chosen);
-            close(world);
+            begin_exit(&mut t);
         }
-        "ExitPartyPickerMessage" => {
-            t.picker = None;
-            t.screen = Screen::None;
-            drop(t);
-            // Escape raises no event at all (DAOLib PARTY.md:403).
-            close(world);
-        }
+        // Escape raises no event at all (DAOLib PARTY.md:403).
+        "ExitPartyPickerMessage" => begin_exit(&mut t),
         _ => return false,
     }
     true
+}
+
+/// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene 0x22 shown (its byte cleared, OnShow 0x007281C0), the
+/// closing flag set and its wait begun (+0xD4 = 0); the mode finishes in [`close_step`]. No test of the state: a second exit
+/// shows the scene again and begins the wait again.
+fn begin_exit(t: &mut crate::ui::tree::Tree) {
+    if !t.up(Screen::FadeToBlackLoading) {
+        t.pushed.push(Screen::FadeToBlackLoading);
+    }
+    t.fade_complete = false;
+    t.picker_phase = paragon_core::mode_effects::PartyPickerPhase {
+        closing: true,
+        ..Default::default()
+    };
+}
+
+/// The cover's message: `GUIFadeToBlackLoading.FadeComplete` (the movie's fscommand, load_fade.gfx's string; the message
+/// `FadeCompleteMessage`, handler 0x007281B0) sets the scene's byte at +0xC0. That the movie is the sender is inferred (DAOLib
+/// GUI.md: its ActionScript was not decompiled).
+pub(crate) fn fade_message(message: &str, tree: &SharedTree) -> bool {
+    let name = message.split_once(' ').map_or(message, |(n, _)| n);
+    let name = name.strip_prefix("GUIFadeToBlackLoading.").unwrap_or(name);
+    if matches!(name, "FadeComplete" | "FadeCompleteMessage") {
+        tree.0.lock().unwrap().fade_complete = true;
+        return true;
+    }
+    false
+}
+
+/// The update's closing step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::mode_effects::PartyPickerPhase::update`]): the mode
+/// waits for the cover, its byte or 2 s (0x00B1D0E4), then hides scene 0x1B and finishes; the controller's leave
+/// (0x0076BEC0) hides the cover 0x22 and destroys the clones. The wait runs on the real clock (the picker holds the game's).
+pub(crate) fn close_step(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, time: Res<Time<Real>>) {
+    let mut t = tree.0.lock().unwrap();
+    if t.picker.is_none() || !t.picker_phase.closing {
+        return;
+    }
+    let ready = t.fade_complete;
+    if t.picker_phase.update(time.delta_secs(), ready) != paragon_core::mode_effects::PickerStep::Close {
+        return;
+    }
+    t.picker = None;
+    t.picker_phase = Default::default();
+    t.fade_complete = false;
+    t.pushed.retain(|s| *s != Screen::FadeToBlackLoading);
+    t.closing = false;
+    t.screen = Screen::None;
+    drop(t);
+    close(&mut world);
 }
 
 /// The picker's mode finished: the controller, its stack empty, takes the base slot (+0x8C), the standing explore or combat

@@ -333,9 +333,13 @@ impl Plugin for GuiPlugin {
                         crate::ui::army::sync,
                     )
                         .chain(),
-                    crate::ui::party::open,
-                    crate::ui::party::keys,
-                    crate::ui::party::hold,
+                    (
+                        crate::ui::party::open,
+                        crate::ui::party::keys,
+                        crate::ui::party::hold,
+                        crate::ui::party::close_step,
+                    )
+                        .chain(),
                     (crate::ui::death::tell,),
                     actions,
                     appearance_head,
@@ -628,6 +632,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "itemexamine" => tree.front_end == 2 && tree.up(Screen::ItemExamine),
         "itemupgrade" => tree.front_end == 2 && tree.up(Screen::ItemUpgrade),
         "fademap" => tree.front_end == 2 && tree.up(Screen::FadeMap),
+        "load_fade" => tree.front_end == 2 && tree.up(Screen::FadeToBlackLoading),
         // Pushed over the start menu by the pregame mode's enter or the menu's Credits (gui_credits.rs).
         "credits" => tree.front_end == 0 && tree.up(Screen::Credits),
         // GameModeDead's scene, up while the mode lasts.
@@ -4533,6 +4538,7 @@ fn dispatch(cx: &mut Cx, message: &str) -> bool {
         || crate::ui::popup::message(message, tree, world, install, cache, talks)
         || crate::ui::store::message(message, tree, world, install, cache, talks)
         || crate::ui::party::message(message, tree, world)
+        || crate::ui::party::fade_message(message, tree)
         || crate::ui::credits::message(message, tree)
         || crate::ui::chanters::message(message, tree, world, install, cache, talks)
         || crate::ui::tactics::message(message, tree, world, install, cache, talks)

@@ -74,7 +74,7 @@ const fn scene(
 }
 
 /// Every screen, [`Screen::None`] first.
-pub(crate) static SCENES: [SceneDef; 21] = [
+pub(crate) static SCENES: [SceneDef; 22] = [
     scene(Screen::None, -1, "", "", "", false, false),
     SceneDef {
         on_close: Some(crate::ui::saves::inventory_close),
@@ -165,6 +165,17 @@ pub(crate) static SCENES: [SceneDef; 21] = [
         false,
     ),
     scene(Screen::FadeMap, 0x1F, "FadeMap", "fademap", "FadeMap", false, false),
+    // FadeToBlackLoading (0x22): shown by the party picker's exit (0x00765960), hidden by the picker's leave (0x0076BEC0). Its
+    // OnShow (0x007281C0) clears the byte its FadeCompleteMessage (0x007281B0) sets; party.rs does so as it shows it.
+    scene(
+        Screen::FadeToBlackLoading,
+        0x22,
+        "FadeToBlackLoading",
+        "load_fade",
+        "GUIFadeToBlackLoading",
+        false,
+        false,
+    ),
 ];
 
 /// The row of a screen.
