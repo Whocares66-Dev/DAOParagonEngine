@@ -5960,8 +5960,8 @@ Game,0x0062c3d0,12175,CreatureAbilities::LoadQuickbars,ported,crates/core/src/in
 Game,0x0062cf60,12182,PartyData::RemoveAbility,replaced,,yes,PartyData::RemoveAbility: party/item_abilities.rs removes an item instance with its quickslots.
 Game,0x0062d000,12183,AbilityTreeNode::DestroyChildren,read,,yes,
 Game,0x0062d380,12192,CreatureAbilities::~CreatureAbilities,not-needed,,yes,C++ destructor: Rust drops the value. (CreatureAbilities::~CreatureAbilities)
-Game,0x0062d550,12193,CCCreatureStats::DefineCPS1Schema,read,,yes,
-Game,0x0062d6d0,12194,CCCreatureStats::BuildCPS1Template,read,,yes,
+Game,0x0062d550,12193,CCCreatureStats::DefineCPS1Schema,not-needed,,yes,CCCreatureStats::DefineCPS1Schema: serialization of a format DAOLib reads
+Game,0x0062d6d0,12194,CCCreatureStats::BuildCPS1Template,not-needed,,yes,CCCreatureStats::BuildCPS1Template: serialization of a format DAOLib reads
 Game,0x0062d760,12195,PartyData::AddOrUpdateInstance,ported,crates/core/src/interface/quickbar.rs,yes,
 Game,0x0062d960,12196,AbilityChains::CreateAbilityInstance,read,,yes,
 Game,0x0062da80,12197,AbilityChains::Clear,unread,,,
@@ -6979,29 +6979,29 @@ Game,0x007064b0,16057,FormPackage::WaitLoadedForAbility,read,,yes,
 Game,0x00706e70,16072,FormPackage::AcquireForAbility,read,,yes,
 Game,0x00706eb0,16073,FormPackage::ReleaseForAbility,read,,yes,
 Game,0x00706f30,16075,FormPackage::ReleaseForCreatureTemplate,read,,yes,
-Game,0x007141a0,16332,CCItem::GetDescription,ported,crates/core/src/interface/views.rs,yes,
+Game,0x007141a0,16332,CCItem::GetDescription,ported,crates/core/src/interface/views.rs,yes,CCItem::GetDescription: the host reads the item's template
 Game,0x007199d0,16471,CCCreatureStats::GetAbilityVector,ported,crates/core/src/combat/abilities.rs,,
-Game,0x007199f0,16472,CCCreatureStats::GetAbilityVector,read,,yes,
+Game,0x007199f0,16472,CCCreatureStats::GetAbilityVector,not-needed,,yes,GetAbilityVector: abilities are typed sets on the creature
 Game,0x00719a00,16473,CCCreatureStats::NotifyPropertyChanged,ported,crates/core/src/combat.rs,yes,
 Game,0x00719a40,16474,CCCreatureStats::SetAbilityGuiAttribute,ported,crates/core/src/combat/modal.rs,yes,
-Game,0x00719a70,16475,CCCreatureStats::GetAbilityGuiInfo,read,,yes,
-Game,0x00719a90,16476,CCCreatureStats::FindAbilityChains,read,,yes,
+Game,0x00719a70,16475,CCCreatureStats::GetAbilityGuiInfo,not-needed,,yes,GetAbilityGuiInfo: interface views read the ability instances
+Game,0x00719a90,16476,CCCreatureStats::FindAbilityChains,not-needed,,yes,FindAbilityChains: ability chains are the quickbar UI's
 Game,0x00719ab0,16477,CCCreatureStats::RebuildQuickbar,ported,crates/paragon/src/ui/gui.rs,yes,
 Game,0x00719ac0,16478,CCCreatureStats::SetQuickbarLocked,ported,crates/core/src/interface/quickbar.rs,yes,
 Game,0x00719ae0,16479,CCCreatureStats::SetQuickslotBar,ported,crates/core/src/interface/quickbar.rs,yes,
 Game,0x00719b30,16481,CCCreatureStats::GuiAbilitiesAddIfNotOwner,ported,crates/core/src/party/item_abilities.rs,yes,
-Game,0x00719b50,16482,CCCreatureStats::GuiAbilitiesRemoveIfOwner,read,,yes,
-Game,0x00719b70,16483,CCCreatureStats::UnregisterAttributes,read,,yes,
-Game,0x00719ea0,16484,CCCreatureStats::GetRacialType,read,,yes,
-Game,0x00719eb0,16485,CCCreatureStats::SetRacialType,read,,yes,
-Game,0x00719f90,16486,CCCreatureStats::GetStringAttr_0x7C,read,,yes,
+Game,0x00719b50,16482,CCCreatureStats::GuiAbilitiesRemoveIfOwner,not-needed,,yes,GuiAbilitiesRemoveIfOwner: UI plumbing
+Game,0x00719b70,16483,CCCreatureStats::UnregisterAttributes,not-needed,,yes,UnregisterAttributes: interface attribute registration
+Game,0x00719ea0,16484,CCCreatureStats::GetRacialType,replaced,,yes,GetRacialType: creature state holds the race
+Game,0x00719eb0,16485,CCCreatureStats::SetRacialType,replaced,,yes,SetRacialType: creature state holds the race; the display name comes from the talk tables
+Game,0x00719f90,16486,CCCreatureStats::GetStringAttr_0x7C,not-needed,,yes,GetStringAttr_0x7C: UI string accessor
 Game,0x00719fc0,16487,CCCreatureStats::SetClassName,ported,crates/paragon/src/ui/gui.rs,yes,
 Game,0x0071a060,16488,CCCreatureStats::ClassHasMana,ported,crates/core/src/combat/ability.rs,,
 Game,0x0071a070,16489,CCCreatureStats::SetClassHasMana,ported,crates/core/src/combat/ability.rs,,
 Game,0x0071a0c0,16490,CCCreatureStats::GetWeaponStyleCondition,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0071a1a0,16491,CCCreatureStats::IsModeOn,ported,crates/paragon/src/input/aim.rs,,
-Game,0x0071a1d0,16492,CCCreatureStats::IsQuickbarLocked,ported,crates/core/src/items/can_use.rs,yes,
-Game,0x0071a1f0,16493,CCCreatureStats::GetAutoLevelUp,ported,crates/core/src/interface/functions.rs,,
+Game,0x0071a1d0,16492,CCCreatureStats::IsQuickbarLocked,ported,crates/core/src/items/can_use.rs,yes,IsQuickbarLocked: the party's quickbar lock
+Game,0x0071a1f0,16493,CCCreatureStats::GetAutoLevelUp,ported,crates/core/src/interface/functions.rs,,GetAutoLevelUp: the interface's auto_level_up map
 Game,0x0071a210,16494,CCCreatureAppearance::GetRestrictionGroup,ported,crates/core/src/combat.rs,,
 Game,0x0071a230,16495,CCCreature::GetAttributeBase,ported,crates/core/src/combat.rs,yes,
 Game,0x0071a280,16496,CooldownEntry::~CooldownEntry,not-needed,,yes,C++ destructor: Rust drops the value. (CooldownEntry::~CooldownEntry)
@@ -7012,11 +7012,11 @@ Game,0x0071a620,16500,CreatureProperties::SetModifier,ported,crates/core/src/wor
 Game,0x0071a710,16501,CreatureProperties::AddCurrent,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0071a800,16502,CreatureProperties::AddModifier,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0071a8f0,16503,CooldownEntry::CooldownEntry,not-needed,,yes,C++ constructor: the Rust type is built by its own constructor or Default. (CooldownEntry::CooldownEntry)
-Game,0x0071a940,16504,CCCreatureStats::RegisterAttributes,read,,,
+Game,0x0071a940,16504,CCCreatureStats::RegisterAttributes,not-needed,,,RegisterAttributes: interface attribute registration
 Game,0x0071ab10,16505,CCCreatureStats::RegisterPartyDataAttributes,ported,crates/paragon/src/ui/tree.rs,yes,
 Game,0x0071afb0,16506,CCCreatureStats::GetBackground,ported,crates/core/src/party/names.rs,yes,
 Game,0x0071b010,16507,CCCreatureStats::GetClass,ported,crates/core/src/combat.rs,,
-Game,0x0071b070,16508,CCCreatureStats::SetClass,ported,crates/core/src/combat/ability.rs,yes,
+Game,0x0071b070,16508,CCCreatureStats::SetClass,ported,crates/core/src/combat/ability.rs,yes,SetClass: property 27 base; has-mana derived from it where asked
 Game,0x0071b0e0,16509,CCCreatureStats::UpdateRegeneration,ported,crates/core/src/world/properties.rs,,
 Game,0x0071b230,16510,CCCreatureStats::SetBase,ported,crates/core/src/combat.rs,,
 Game,0x0071b280,16511,CCCreatureStats::SetModifier,ported,crates/core/src/combat.rs,,
@@ -7036,28 +7036,28 @@ Game,0x0071c660,16529,CooldownManager::CooldownManager,not-needed,,yes,C++ const
 Game,0x0071c6c0,16530,CooldownManager::~CooldownManager,not-needed,,yes,C++ destructor: Rust drops the value. (CooldownManager::~CooldownManager)
 Game,0x0071c7e0,16531,CooldownManager::Remove,read,,yes,
 Game,0x0071c840,16532,CooldownManager::Tick,ported,crates/core/src/world/properties.rs,,
-Game,0x0071c990,16533,CCCreatureStats::ReapplyAnimationTrees,read,,yes,
-Game,0x0071ca00,16534,CCCreatureStats::Cooldowns,read,,,
-Game,0x0071ca70,16535,CCCreatureStats::TickCooldowns,ported,crates/core/src/world/properties.rs,yes,
+Game,0x0071c990,16533,CCCreatureStats::ReapplyAnimationTrees,not-needed,,yes,ReapplyAnimationTrees: the host's animation
+Game,0x0071ca00,16534,CCCreatureStats::Cooldowns,replaced,,,CCCreatureStats::Cooldowns: accessor; cooldowns live on the creature data
+Game,0x0071ca70,16535,CCCreatureStats::TickCooldowns,ported,crates/core/src/world/properties.rs,yes,TickCooldowns: remaining times are end times that the properties pass moves on for a creature not ticked
 Game,0x0071ccd0,16537,CCCreatureStats::EnsurePartyData,ported,crates/core/src/combat.rs,,
 Game,0x0071ce90,16539,CCCreatureStats::CanUseAbility,ported,crates/core/src/combat/ability.rs,,
 Game,0x0071d1b0,16540,CCCreatureStats::RefreshQuickslotUsable,ported,crates/core/src/combat/ability.rs,yes,
-Game,0x0071d2b0,16541,CCCreatureStats::PublishQuickslotReasons,read,,yes,
+Game,0x0071d2b0,16541,CCCreatureStats::PublishQuickslotReasons,not-needed,,yes,PublishQuickslotReasons: quickbar UI
 Game,0x0071d4a0,16543,CCCreatureStats::UpdateQuickbarUsable,ported,crates/core/src/interface/quickbar.rs,yes,
 Game,0x0071d630,16546,CooldownManager::SetCooldown,read,,yes,
 Game,0x0071d6d0,16547,CooldownManager::FindOrCreate,read,,yes,
-Game,0x0071d7b0,16548,CCCreatureStats::~CCCreatureStats,read,,yes,
-Game,0x0071d8f0,16549,CCCreatureStats::`scalar deleting destructor'`adjustor{8}',read,,yes,
-Game,0x0071d900,16550,CCCreatureStats::`scalar deleting destructor'`adjustor{28}',read,,yes,
-Game,0x0071d910,16551,CCCreatureStats::`scalar deleting destructor'`adjustor{32}',read,,yes,
+Game,0x0071d7b0,16548,CCCreatureStats::~CCCreatureStats,not-needed,,yes,CCCreatureStats destructor: memory management
+Game,0x0071d8f0,16549,CCCreatureStats::`scalar deleting destructor'`adjustor{8}',not-needed,,yes,CCCreatureStats adjustor thunk: memory management
+Game,0x0071d900,16550,CCCreatureStats::`scalar deleting destructor'`adjustor{28}',not-needed,,yes,CCCreatureStats adjustor thunk: memory management
+Game,0x0071d910,16551,CCCreatureStats::`scalar deleting destructor'`adjustor{32}',not-needed,,yes,CCCreatureStats adjustor thunk: memory management
 Game,0x0071d920,16552,CCCreatureStats::GetAbilityList,ported,crates/core/src/combat/abilities.rs,,
-Game,0x0071dce0,16554,CCCreatureStats::SetCooldown,read,,,
-Game,0x0071ddc0,16556,CCCreatureStats::`scalar deleting destructor',read,,yes,
-Game,0x0071dde0,16557,CCCreatureStats::SaveSchema_Fields,read,,yes,
-Game,0x0071de50,16558,CCCreatureStats::SaveSchema,read,,yes,
+Game,0x0071dce0,16554,CCCreatureStats::SetCooldown,replaced,,,SetCooldown: script command 194 stores the end time (the exe also needs an existing entry; not ported)
+Game,0x0071ddc0,16556,CCCreatureStats::`scalar deleting destructor',not-needed,,yes,CCCreatureStats scalar deleting destructor: memory management
+Game,0x0071dde0,16557,CCCreatureStats::SaveSchema_Fields,not-needed,,yes,CCCreatureStats::SaveSchema_Fields: DAOLib reads the save
+Game,0x0071de50,16558,CCCreatureStats::SaveSchema,not-needed,,yes,CCCreatureStats::SaveSchema: DAOLib reads the save
 Game,0x0071dee0,16559,CCCreatureStats::CheckModalAbilities,ported,crates/core/src/combat.rs,,
 Game,0x0071e0d0,16560,CCCreatureStats::RemoveQueuedAbilityCommands,read,,yes,
-Game,0x0071e1d0,16561,CCCreatureStats::RefreshQueuedAbilities,read,,yes,
+Game,0x0071e1d0,16561,CCCreatureStats::RefreshQueuedAbilities,not-needed,,yes,RefreshQueuedAbilities: feeds the quickbar ready flags
 Game,0x0071e300,16562,CCCreatureStats::RefreshCreatureAttributes,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0071e940,16563,CCCreatureStats::CCCreatureStats,ported,crates/core/src/combat.rs,,
 Game,0x0071eac0,16564,CCCreatureStats::AddAbility,ported,crates/core/src/combat/abilities.rs,,
@@ -7104,7 +7104,7 @@ Game,0x0073f6d0,17583,Inventory::GetItemAt,replaced,,yes,"Inventory::GetItemAt: 
 Game,0x0073f6f0,17584,Inventory::FindItemLocation,replaced,,yes,"Inventory::FindItemLocation: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 Game,0x0073f710,17585,Inventory::FindLocationFor,replaced,,yes,"Inventory::FindLocationFor: Routes a plot item to the plot list and copper to no list (copper is money); Paragon's one list holds plot items (put_in) and copper goes to the purse (add_item, 0x00740950 cited)."
 Game,0x0073f7a0,17586,Inventory::Load,read,,yes,
-Game,0x0073fc70,17609,Inventory::Save,read,,yes,
+Game,0x0073fc70,17609,Inventory::Save,not-needed,,yes,Inventory::Save: serialization; saves are JSON
 Game,0x0073fe00,17613,Inventory::CraftRecipe,ported,crates/core/src/crafting.rs,,
 Game,0x00740200,17614,Inventory::~Inventory,not-needed,,yes,"Inventory::~Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
 Game,0x007402e0,17615,Inventory::`scalar deleting destructor',not-needed,,yes,"Inventory::`scalar deleting destructor': Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
@@ -7112,7 +7112,7 @@ Game,0x00740300,17616,Inventory::Remove,ported,crates/core/src/items/loot.rs,yes
 Game,0x00740430,17617,Inventory::RemoveByTag,ported,crates/core/src/items/inventory.rs,yes,
 Game,0x00740530,17618,Inventory::CreateIterator,replaced,,yes,"Inventory::CreateIterator: Accessor of the three locations an Inventory holds (backpack, plot items, money); Paragon keeps one list per holder (World::backpack, plot items in it) and the purse apart."
 Game,0x007405e0,17619,Inventory::Inventory,not-needed,,yes,"Inventory::Inventory: Constructor and destructor of the Inventory's three parts; the backpack's 96-entry limit is World::max_slots (0x007CAAE0 cited), the purse starts at 0."
-Game,0x00740750,17620,Inventory::SaveSchema,read,,yes,
+Game,0x00740750,17620,Inventory::SaveSchema,not-needed,,yes,Inventory::SaveSchema: serialization of a format DAOLib reads
 Game,0x00740790,17621,Inventory::Load,ported,crates/paragon/src/save/savegame.rs,yes,
 Game,0x007408b0,17622,Inventory::LearnRecipe,ported,crates/core/src/crafting.rs,,
 Game,0x00740950,17623,Inventory::Add,ported,crates/core/src/crafting.rs,,
@@ -7160,7 +7160,7 @@ Game,0x00743290,17686,Commands::GiveItemStart,read,,yes,
 Game,0x00743420,17687,Commands::TakeItemStart,read,,yes,
 Game,0x00743570,17688,Commands::SwitchWeaponSetsStart,ported,crates/paragon/src/scripting/commands.rs,,
 Game,0x00743690,17689,Commands::InteractStart,ported,crates/core/src/performing.rs,,
-Game,0x00743990,17690,CCItem::GetIconName,ported,crates/core/src/interface/views.rs,yes,
+Game,0x00743990,17690,CCItem::GetIconName,ported,crates/core/src/interface/views.rs,yes,CCItem::GetIconName: the host reads the item's template
 Game,0x007439c0,17691,Command::Write,read,,yes,
 Game,0x00743b20,17692,Command::GetIconName,read,,yes,
 Game,0x00743c70,17693,SubAction::Write,ported,crates/core/src/carry_out.rs,yes,
@@ -7416,8 +7416,8 @@ Game,0x007532d0,17986,CCItem::GetRuneSlotMask,ported,crates/core/src/interface/v
 Game,0x007532e0,17987,ItemTemplate::ReadDisplay,ported,crates/core/src/crafting.rs,,
 Game,0x00753670,17988,CCItem::SetPropertyEffectId,replaced,,yes,"CCItem::SetPropertyEffectId: Stores the effect id of a property by index; ItemProps.property_effects (items.rs, items/item_props.rs)."
 Game,0x007536c0,17989,CCItem::SetPropertyVfxId,ported,crates/core/src/effects/property_vfx.rs,yes,
-Game,0x00753710,17990,CCItem::ReadEntryFields,ported,crates/core/src/store.rs,yes,
-Game,0x00753800,17991,CCItem::LoadFromListEntry,ported,crates/core/src/items/inventory.rs,yes,
+Game,0x00753710,17990,CCItem::ReadEntryFields,ported,crates/core/src/store.rs,yes,CCItem::ReadEntryFields: add_listed's stack
+Game,0x00753800,17991,CCItem::LoadFromListEntry,ported,crates/core/src/items/inventory.rs,yes,CCItem::LoadFromListEntry: add_listed and ItemData::of
 Game,0x007539b0,17992,CCItem::LoadModel,read,,yes,
 Game,0x00753b10,17993,CCItem::EventHandler,ported,crates/core/src/items.rs,yes,
 Game,0x00753be0,17994,CCItem::ClearPropertyEffectIds,ported,crates/core/src/effects/property_vfx.rs,yes,
@@ -7427,7 +7427,7 @@ Game,0x00753d90,17998,CCItem::GetRuneSlotCount,ported,crates/core/src/items/rune
 Game,0x00753e70,17999,CCItem::GetModelObject,ported,crates/core/src/effects/apply.rs,yes,
 Game,0x00753fa0,18000,CCItem::RegisterHandler_RepairItemMessage,not-needed,,,"CCItem::RegisterHandler_RepairItemMessage: Class registration, message-handler registration and class info: the engine's reflection, which Paragon has no use for."
 Game,0x00754020,18001,CCItem::SaveToStruct,ported,crates/paragon/src/save/capture.rs,yes,
-Game,0x007545f0,18002,CCItem::LoadPlacementFromStruct,read,,yes,
+Game,0x007545f0,18002,CCItem::LoadPlacementFromStruct,replaced,,yes,CCItem::LoadPlacementFromStruct: the save reader in DAOLib
 Game,0x007546f0,18003,CCItem::RegisterDataTree,ported,crates/core/src/items/inventory.rs,,
 Game,0x00755270,18004,CCItem::GetRequirement,ported,crates/core/src/items/can_use.rs,,
 Game,0x00755430,18005,CCItem::RecalculateCost,ported,crates/core/src/items.rs,yes,
@@ -7449,7 +7449,7 @@ Game,0x007564f0,18025,CCItem::`scalar deleting destructor',not-needed,,yes,"CCIt
 Game,0x00756800,18029,CCItem::AddProperty,ported,crates/core/src/items.rs,yes,
 Game,0x00756a40,18031,CCItem::CCItem,not-needed,,yes,"CCItem::CCItem: Constructor: its attribute defaults (stack 1, everything else 0 or false, ability and the shown property vfx 200000, owner -1) are what ItemData::of and InitDefaults 0x00752E90 give; checked field by field."
 Game,0x00756da0,18032,CCItem::CCItem_copy,not-needed,,yes,"CCItem::CCItem_copy: Allocate and copy-construct an item; the copy of an item Paragon needs is split_off (items/inventory.rs, CopyFrom 0x007589D0 cited)."
-Game,0x007570f0,18033,CCItem::SaveSchema,read,,yes,
+Game,0x007570f0,18033,CCItem::SaveSchema,not-needed,,yes,CCItem::SaveSchema: serialization of a format DAOLib reads
 Game,0x007572d0,18034,CCItem::ReadFields,ported,crates/core/src/items.rs,,
 Game,0x007579f0,18035,CCItem::RemovePropertyVfx,ported,crates/core/src/effects/hand_items.rs,yes,
 Game,0x00757b90,18036,CCItem::RemoveCreatedEffects,ported,crates/core/src/effects/property_vfx.rs,,
@@ -7544,8 +7544,8 @@ Game,0x007612c0,18167,ItemLocation::`scalar deleting destructor',not-needed,,yes
 Game,0x007612e0,18168,ItemLocation::FindItemLocationOrInvalid,replaced,,,"ItemLocation::FindItemLocationOrInvalid: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
 Game,0x00761340,18169,ItemLocation::FindLocationForOrInvalid,ported,crates/core/src/items/inventory.rs,yes,
 Game,0x007613a0,18170,Backpack::FindByTag,ported,crates/core/src/crafting.rs,,
-Game,0x00761470,18171,ItemLocation::SaveEmptyItemList,read,,yes,
-Game,0x007614b0,18172,ItemLocation::MakeAllItemsDroppable,read,,yes,
+Game,0x00761470,18171,ItemLocation::SaveEmptyItemList,not-needed,,yes,ItemLocation::SaveEmptyItemList: serialization of a format DAOLib reads; saves are JSON
+Game,0x007614b0,18172,ItemLocation::MakeAllItemsDroppable,replaced,,yes,ItemLocation::MakeAllItemsDroppable: iterating the Vec (its RestoreState caller is ported separately)
 Game,0x00761560,18173,ItemLocation::PositionToLocation,read,,yes,
 Game,0x007615a0,18174,ItemLocation::LocationToPosition,read,,yes,
 Game,0x007615f0,18175,Backpack::CountByTag,ported,crates/core/src/crafting.rs,,
@@ -7555,12 +7555,12 @@ Game,0x007617f0,18178,ItemMove::ItemMove,not-needed,,yes,C++ constructor: the Ru
 Game,0x00761870,18179,ItemLocation::AppendItemsTo,replaced,,yes,"ItemLocation::AppendItemsTo: Virtual dispatch over a location's list; Paragon's holders are plain lists (World::backpack, ObjectData.equipped and weapon_sets)."
 Game,0x00761940,18180,Backpack::AddItem,ported,crates/core/src/crafting.rs,,
 Game,0x007619e0,18181,ItemLocation::Remove,ported,crates/core/src/store.rs,yes,
-Game,0x00761b30,18182,ItemLocation::RemoveByTag,ported,crates/core/src/items/functions.rs,yes,
+Game,0x00761b30,18182,ItemLocation::RemoveByTag,ported,crates/core/src/items/functions.rs,yes,ItemLocation::RemoveByTag: no Paragon caller; iterating the Vec
 Game,0x00761d10,18183,ItemLocation::SaveItemList,ported,crates/core/src/items.rs,yes,
 Game,0x00761ec0,18184,Backpack::LoadItemsFromTemplate,ported,crates/core/src/items.rs,yes,
 Game,0x00762010,18185,ItemLocation::TryAddItem,ported,crates/core/src/items/runes.rs,yes,
 Game,0x00762240,18188,ItemLocation::Add,ported,crates/core/src/items/inventory.rs,,
-Game,0x00762610,18189,ItemLocation::AddItemListToSchema,read,,yes,
+Game,0x00762610,18189,ItemLocation::AddItemListToSchema,not-needed,,yes,ItemLocation::AddItemListToSchema: serialization of a format DAOLib reads
 Game,0x007626c0,18190,ItemLocation::LoadItemList,ported,crates/core/src/items/saved.rs,yes,
 Game,0x00762990,18191,ItemLocation::MoveItemTo,ported,crates/core/src/items/inventory.rs,,
 Game,0x00762b90,18192,ItemLocation::AddItemTo,ported,crates/core/src/items/runes.rs,,
@@ -7595,12 +7595,12 @@ Game,0x00795930,19414,CreatureProperty::~CreatureProperty,not-needed,,yes,C++ de
 Game,0x00795940,19415,CreatureProperty::GetCurrent,ported,crates/core/src/world/properties.rs,yes,
 Game,0x00795950,19416,CreatureProperty::`scalar deleting destructor',not-needed,,yes,C++ scalar deleting destructor: Rust drops the value. (CreatureProperty::`scalar deleting destructor')
 Game,0x00795970,19417,DerivedFunctionality::`scalar deleting destructor',not-needed,,yes,C++ scalar deleting destructor: Rust drops the value. (DerivedFunctionality::`scalar deleting destructor')
-Game,0x00795990,19418,CreaturePropertyAttribute::Clone,read,,yes,
+Game,0x00795990,19418,CreaturePropertyAttribute::Clone,not-needed,,yes,CreaturePropertyAttribute::Clone: storage
 Game,0x00795a10,19419,CreaturePropertySimple::GetBase,ported,crates/core/src/world/properties.rs,yes,
 Game,0x00795a20,19420,CreaturePropertyAttribute::GetModifier,ported,crates/core/src/world/properties.rs,yes,
 Game,0x00795a30,19421,CreaturePropertyAttribute::AddModifier,ported,crates/core/src/world/properties.rs,yes,
 Game,0x00795a40,19422,CreaturePropertyAttribute::SetModifier,ported,crates/core/src/world/properties.rs,yes,
-Game,0x00795a50,19423,CreaturePropertyAttribute::GetSaveStructType,read,,yes,
+Game,0x00795a50,19423,CreaturePropertyAttribute::GetSaveStructType,not-needed,,yes,CreaturePropertyAttribute::GetSaveStructType: DAOLib reads the save
 Game,0x00795a60,19424,CreaturePropertyDerived::CreaturePropertyDerived,not-needed,,yes,C++ constructor: the Rust type is built by its own constructor or Default. (CreaturePropertyDerived::CreaturePropertyDerived)
 Game,0x00795af0,19425,CreaturePropertyDerived::`scalar deleting destructor'`adjustor{60}',not-needed,,yes,C++ scalar deleting destructor: Rust drops the value. (CreaturePropertyDerived::`scalar deleting destructor'`adjustor{60}')
 Game,0x00795b00,19426,CreaturePropertySimple::`scalar deleting destructor'`adjustor{60}',not-needed,,yes,C++ scalar deleting destructor: Rust drops the value. (CreaturePropertySimple::`scalar deleting destructor'`adjustor{60}')
@@ -7609,18 +7609,18 @@ Game,0x00795b40,19428,Stub::VectorEmpty_Shift1,not-needed,,yes,"Stub:: shared fo
 Game,0x00795b70,19429,CreaturePropertyDerived::`scalar deleting destructor',not-needed,,yes,C++ scalar deleting destructor: Rust drops the value. (CreaturePropertyDerived::`scalar deleting destructor')
 Game,0x00795ba0,19430,CCCreatureStats::RegenerateAll,ported,crates/core/src/world/properties.rs,,
 Game,0x00795c10,19431,CreatureProperties::ResetToDefaults,ported,crates/core/src/combat/functions.rs,yes,
-Game,0x00795da0,19432,CreatureProperties::ClearAllModified,read,,yes,
+Game,0x00795da0,19432,CreatureProperties::ClearAllModified,replaced,,yes,CreatureProperties::ClearAllModified: no dirty flag is kept
 Game,0x00795e20,19433,CreatureProperties::ResetToDefaultsFromTemplate,ported,crates/core/src/world/properties.rs,yes,
 Game,0x00795e30,19434,CreatureProperties::Load,ported,crates/core/src/world/properties.rs,yes,
 Game,0x00796170,19435,CreatureProperties::CloneDefaultProperties,ported,crates/core/src/world/properties.rs,yes,
-Game,0x00796230,19436,CreatureProperty::Create,read,,yes,
+Game,0x00796230,19436,CreatureProperty::Create,not-needed,,yes,CreatureProperty::Create: factory over storage; Row.kind picks the class
 Game,0x007964f0,19437,CreatureProperties::LoadDefinitions,read,,yes,
 Game,0x007966d0,19438,CreatureProperties::LoadHeroicDefinitions,ported,crates/core/src/world/properties.rs,yes,
 Game,0x00796a50,19440,CreatureProperties::~CreatureProperties,not-needed,,yes,C++ destructor: Rust drops the value. (CreatureProperties::~CreatureProperties)
 Game,0x00796ad0,19441,CreatureProperties::CreatureProperties,not-needed,,yes,C++ constructor: the Rust type is built by its own constructor or Default. (CreatureProperties::CreatureProperties)
-Game,0x00796b50,19442,CreatureProperties::RegisterSaveStructs,read,,yes,
+Game,0x00796b50,19442,CreatureProperties::RegisterSaveStructs,not-needed,,yes,CreatureProperties::RegisterSaveStructs: DAOLib reads the save
 Game,0x00796cd0,19443,CreatureProperties::WriteToSaveList,ported,crates/core/src/world/properties.rs,yes,
-Game,0x00796ff0,19444,CreatureProperties::DeleteHeroicStatList,read,,yes,
+Game,0x00796ff0,19444,CreatureProperties::DeleteHeroicStatList,not-needed,,yes,CreatureProperties::DeleteHeroicStatList: memory management
 Game,0x00797000,19445,CreatureProperties::WriteToSave,ported,crates/core/src/world/properties.rs,yes,
 Game,0x007970d0,19446,Equipment::CanAdd,ported,crates/core/src/items/equipment.rs,yes,
 Game,0x00797100,19447,Equipment::GetItemCount,replaced,,yes,"Equipment::GetItemCount: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
@@ -7636,7 +7636,7 @@ Game,0x00797510,19458,EquipmentItemIteratorImpl::EquipmentItemIteratorImpl,porte
 Game,0x007975d0,19459,EquipmentItemIteratorImpl::`scalar deleting destructor',not-needed,,yes,C++ scalar deleting destructor: Rust drops the value. (EquipmentItemIteratorImpl::`scalar deleting destructor')
 Game,0x007975f0,19460,EquipmentItemIteratorImpl::Next,read,,yes,
 Game,0x00797660,19461,Equipment::RemoveItemWhereHeld,replaced,,yes,"Equipment::RemoveItemWhereHeld: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
-Game,0x00797700,19462,Equipment::Save,read,,yes,
+Game,0x00797700,19462,Equipment::Save,not-needed,,yes,Equipment::Save: serialization; saves are JSON
 Game,0x00797740,19463,Equipment::CreateIterator,ported,crates/core/src/items/functions.rs,,
 Game,0x007977b0,19464,Equipment::GetSetCount,replaced,,,"Equipment::GetSetCount: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 Game,0x007977d0,19465,Equipment::SwitchToSet,ported,crates/core/src/items/equipment.rs,,
@@ -7654,47 +7654,47 @@ Game,0x007980b0,19479,Equipment::~Equipment,not-needed,,yes,"Equipment::~Equipme
 Game,0x00798150,19480,Equipment::GetItemByIndex,replaced,,yes,"Equipment::GetItemByIndex: Lookup over the equipment's slot map and weapon sets; ObjectData.equipped and weapon_sets (items.rs in_slot, items/equipment.rs), detach removes where held."
 Game,0x00798160,19481,Equipment::`scalar deleting destructor'`adjustor{8}',not-needed,,yes,"Equipment::`scalar deleting destructor'`adjustor{8}': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 Game,0x00798170,19482,Equipment::`scalar deleting destructor',not-needed,,yes,"Equipment::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
-Game,0x00798190,19483,Equipment::GetStoredItemIds,read,,yes,
-Game,0x007982c0,19484,Equipment::SaveSchema,read,,yes,
+Game,0x00798190,19483,Equipment::GetStoredItemIds,replaced,,yes,Equipment::GetStoredItemIds: the weapon_sets values
+Game,0x007982c0,19484,Equipment::SaveSchema,not-needed,,yes,Equipment::SaveSchema: serialization of a format DAOLib reads
 Game,0x00798410,19487,SlotItemLocation::SlotItemLocation_copy,not-needed,,yes,"SlotItemLocation::SlotItemLocation_copy: Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 Game,0x007984a0,19488,SlotItemLocation::`scalar deleting destructor',not-needed,,yes,"SlotItemLocation::`scalar deleting destructor': Constructor, destructor, adjustor or copy of a C++ object: Rust's struct initialisers and ownership replace them."
 Game,0x00798530,19490,EquipmentSet::`scalar deleting destructor',not-needed,,yes,C++ scalar deleting destructor: Rust drops the value. (EquipmentSet::`scalar deleting destructor')
-Game,0x00798c60,19506,Equipment::Equipment,ported,crates/core/src/items/equipment.rs,yes,
+Game,0x00798c60,19506,Equipment::Equipment,ported,crates/core/src/items/equipment.rs,yes,Equipment constructor: 20 slots and 2 stored sets
 Game,0x0079c2d0,19613,Math::Clamp,not-needed,,yes,"Math::Clamp(value, maximum, minimum): f32::clamp (the exe lets the minimum win on a reversed pair; no caller passes one)."
 Game,0x0079c330,19614,CreatureProperty::CreatureProperty,not-needed,,yes,C++ constructor: the Rust type is built by its own constructor or Default. (CreatureProperty::CreatureProperty)
 Game,0x0079c370,19615,CreatureProperty::SetLimits,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0079c390,19616,CreatureProperty::SetLimitsFromRow,ported,crates/core/src/world/properties.rs,yes,
-Game,0x0079c3f0,19617,CreatureProperty::IsModified,read,,yes,
-Game,0x0079c420,19618,CreatureProperty::ClearModified,read,,yes,
-Game,0x0079c430,19619,CreaturePropertySimple::IsModified,read,,yes,
-Game,0x0079c450,19620,CreaturePropertySimple::ClearModified,read,,yes,
-Game,0x0079c460,19621,CreaturePropertyAttribute::IsModified,read,,yes,
-Game,0x0079c480,19622,CreaturePropertyAttribute::ClearModified,read,,yes,
+Game,0x0079c3f0,19617,CreatureProperty::IsModified,replaced,,yes,CreatureProperty::IsModified: no dirty flag is kept
+Game,0x0079c420,19618,CreatureProperty::ClearModified,replaced,,yes,CreatureProperty::ClearModified: no dirty flag is kept
+Game,0x0079c430,19619,CreaturePropertySimple::IsModified,replaced,,yes,CreaturePropertySimple::IsModified: the UI mirror diffs property values each frame instead of tracking dirty flags
+Game,0x0079c450,19620,CreaturePropertySimple::ClearModified,replaced,,yes,CreaturePropertySimple::ClearModified: no dirty flag is kept
+Game,0x0079c460,19621,CreaturePropertyAttribute::IsModified,replaced,,yes,CreaturePropertyAttribute::IsModified: no dirty flag is kept
+Game,0x0079c480,19622,CreaturePropertyAttribute::ClearModified,replaced,,yes,CreaturePropertyAttribute::ClearModified: no dirty flag is kept
 Game,0x0079c490,19623,CreaturePropertyDepletable::SetMinimumCurrent,ported,crates/core/src/world/creature.rs,yes,
 Game,0x0079c4a0,19624,CreaturePropertyDepletable::AddCurrent,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0079c4d0,19625,CreaturePropertyDepletable::SetRegenerationParameter,ported,crates/core/src/world/properties.rs,yes,
-Game,0x0079c510,19626,CreaturePropertyDepletable::IsModified,read,,yes,
-Game,0x0079c540,19627,CreaturePropertyDepletable::ClearModified,read,,yes,
+Game,0x0079c510,19626,CreaturePropertyDepletable::IsModified,replaced,,yes,CreaturePropertyDepletable::IsModified: no dirty flag is kept
+Game,0x0079c540,19627,CreaturePropertyDepletable::ClearModified,replaced,,yes,CreaturePropertyDepletable::ClearModified: no dirty flag is kept
 Game,0x0079c560,19628,DerivedFunctionality::DerivedFunctionality,not-needed,,yes,C++ constructor: the Rust type is built by its own constructor or Default. (DerivedFunctionality::DerivedFunctionality)
 Game,0x0079c580,19629,DerivedFunctionality::DerivedFunctionality_copy,not-needed,,yes,C++ copy constructor: Rust Clone. (DerivedFunctionality::DerivedFunctionality_copy)
 Game,0x0079c5b0,19630,DerivedFunctionality::Evaluate,ported,crates/core/src/world/properties.rs,yes,
-Game,0x0079c600,19631,CreaturePropertySimple::GetSaveStructType,read,,yes,
+Game,0x0079c600,19631,CreaturePropertySimple::GetSaveStructType,not-needed,,yes,CreaturePropertySimple::GetSaveStructType: DAOLib reads the save
 Game,0x0079c610,19632,CreaturePropertySimple::CreaturePropertySimple_copy,not-needed,,yes,C++ copy constructor: Rust Clone. (CreaturePropertySimple::CreaturePropertySimple_copy)
 Game,0x0079c660,19633,CreaturePropertySimple::CreaturePropertySimple,not-needed,,yes,C++ constructor: the Rust type is built by its own constructor or Default. (CreaturePropertySimple::CreaturePropertySimple)
 Game,0x0079c6b0,19634,CreaturePropertySimple::SetBase,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0079c6d0,19635,CreaturePropertySimple::GetTotal,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0079c720,19636,CreaturePropertyAttribute::CreaturePropertyAttribute_copy,not-needed,,yes,C++ copy constructor: Rust Clone. (CreaturePropertyAttribute::CreaturePropertyAttribute_copy)
 Game,0x0079c760,19637,CreaturePropertyAttribute::GetTotal,ported,crates/core/src/world/properties.rs,yes,
-Game,0x0079c7c0,19638,CreaturePropertyDepletable::GetSaveStructType,read,,yes,
+Game,0x0079c7c0,19638,CreaturePropertyDepletable::GetSaveStructType,not-needed,,yes,CreaturePropertyDepletable::GetSaveStructType: DAOLib reads the save
 Game,0x0079c7d0,19639,CreaturePropertyDepletable::CreaturePropertyDepletable_copy,not-needed,,yes,C++ copy constructor: Rust Clone. (CreaturePropertyDepletable::CreaturePropertyDepletable_copy)
-Game,0x0079c830,19640,CreaturePropertyDepletable::Clone,read,,yes,
+Game,0x0079c830,19640,CreaturePropertyDepletable::Clone,not-needed,,yes,CreaturePropertyDepletable::Clone: storage
 Game,0x0079c860,19641,CreaturePropertyDepletable::SetBase,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0079c890,19642,CreaturePropertyDepletable::SetModifier,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0079c8b0,19643,CreaturePropertyDepletable::AddModifier,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0079c8d0,19644,CreaturePropertyDepletable::SetCurrent,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0079c910,19645,CreaturePropertyDerived::Clone,read,,yes,
 Game,0x0079c970,19646,CreaturePropertyDerived::GetTotal,read,,yes,
-Game,0x0079c9b0,19647,CreaturePropertySimple::Clone,read,,yes,
+Game,0x0079c9b0,19647,CreaturePropertySimple::Clone,not-needed,,yes,CreaturePropertySimple::Clone: storage
 Game,0x0079c9e0,19648,CreaturePropertySimple::WriteToSave,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0079ca00,19649,CreaturePropertyAttribute::WriteToSave,read,,yes,
 Game,0x0079ca30,19650,CreaturePropertyDepletable::CreaturePropertyDepletable,not-needed,,yes,C++ constructor: the Rust type is built by its own constructor or Default. (CreaturePropertyDepletable::CreaturePropertyDepletable)
@@ -7711,10 +7711,10 @@ Game,0x0079d0f0,19660,DerivedFunctionality::Formula_ResistancePhysical,ported,cr
 Game,0x0079d1e0,19661,CreaturePropertySimple::ReadFromSave,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0079d200,19662,CreaturePropertyAttribute::ReadFromSave,read,,yes,
 Game,0x0079d230,19663,CreaturePropertyDepletable::ReadFromSave,ported,crates/core/src/world/properties.rs,yes,
-Game,0x0079d280,19664,CreatureProperty::DefineSaveStruct,read,,yes,
-Game,0x0079d2a0,19665,CreaturePropertySimple::DefineSaveStruct,read,,yes,
-Game,0x0079d2d0,19666,CreaturePropertyAttribute::DefineSaveStruct,read,,yes,
-Game,0x0079d300,19667,CreaturePropertyDepletable::DefineSaveStruct,read,,yes,
+Game,0x0079d280,19664,CreatureProperty::DefineSaveStruct,not-needed,,yes,CreatureProperty::DefineSaveStruct: DAOLib reads the save
+Game,0x0079d2a0,19665,CreaturePropertySimple::DefineSaveStruct,not-needed,,yes,CreaturePropertySimple::DefineSaveStruct: DAOLib reads the save
+Game,0x0079d2d0,19666,CreaturePropertyAttribute::DefineSaveStruct,not-needed,,yes,CreaturePropertyAttribute::DefineSaveStruct: DAOLib reads the save
+Game,0x0079d300,19667,CreaturePropertyDepletable::DefineSaveStruct,not-needed,,yes,CreaturePropertyDepletable::DefineSaveStruct: DAOLib reads the save
 Game,0x0079d4d0,19671,Camera::StartShake,ported,crates/core/src/camera.rs,yes,
 Game,0x0079f180,19716,EffectsHolder::TryStartEffectAnimation,ported,crates/core/src/effects/apply.rs,yes,
 Game,0x0079f1e0,19717,EffectsHolder::AddEffectListField,not-needed,,yes,EffectsHolder::AddEffectListField defines the save template's field; daolib-sys writes SavegameEffectList through DAOLib's writer
@@ -8122,7 +8122,7 @@ Game,0x007f6410,21386,Orders::Attack,ported,crates/core/src/party/follow.rs,,
 Game,0x007f64c0,21387,Orders::Talk,ported,crates/paragon/src/input/controls.rs,yes,
 Game,0x007f6550,21388,Orders::UseObject,read,,,
 Game,0x007f6690,21389,Orders::UseAbility,ported,crates/core/src/combat/ability.rs,,
-Game,0x0080cfb0,21779,Inventory::DeclarePlotItemsField,read,,yes,
+Game,0x0080cfb0,21779,Inventory::DeclarePlotItemsField,not-needed,,yes,DeclarePlotItemsField: serialization of a format DAOLib reads
 Game,0x0080cfd0,21780,PlotItems::Save,read,,,
 Game,0x0080cff0,21781,PlotItems::Load,unread,,,
 Game,0x0080d010,21782,PlotItems::SaveEmpty,unread,,,
@@ -16736,7 +16736,7 @@ Save,0x0074a080,17819,SaveGame::AddAppearancePoolFields,unread,,,
 Save,0x0074a0e0,17820,SaveGame::MakeAppearancePoolTemplate,unread,,,
 Save,0x0074a170,17821,SaveGame::AddAppearanceHeroFields,unread,,,
 Save,0x0074a1a0,17822,SaveGame::MakeAppearanceHeroTemplate,read,,,
-Scripting,0x004027f0,81,ScriptDebugger::LaunchDebugServer,read,,yes,
+Scripting,0x004027f0,81,ScriptDebugger::LaunchDebugServer,not-needed,,yes,"ScriptDebugger::LaunchDebugServer: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
 Scripting,0x00477eb0,3169,Online::FormatFeslResultError,unread,,,
 Scripting,0x0047d4d0,3305,ScriptBackend::ForScript_SendOnlineTelemetry,read,,,
 Scripting,0x0047eb30,3314,ScriptBackend::ForScript_IncrementAchievementCountByID,read,,,
@@ -16787,9 +16787,9 @@ Scripting,0x0064b480,12766,ScriptBackend::ForScript_SetAILevel,ported,crates/cor
 Scripting,0x0064b9a0,12777,ScriptBackend::ForScript_GetGroupHostility,ported,crates/core/src/world.rs,,
 Scripting,0x0064bb40,12781,ScriptBackend::ForScript_IsObjectHostile,read,,,
 Scripting,0x0064c060,12789,ScriptBackend::ForScript_SetGroupHostility,ported,crates/core/src/combat/perception.rs,,
-Scripting,0x0064dd40,12839,CVirtualMachineCommands::Register,read,,,
+Scripting,0x0064dd40,12839,CVirtualMachineCommands::Register,replaced,,,CVirtualMachineCommands::Register: the match dispatch
 Scripting,0x0064dd60,12840,CVirtualMachineCommands::ExecuteCommand,ported,crates/core/src/combat/functions.rs,,
-Scripting,0x0064dd90,12841,CScriptLocation::CScriptLocation_copy,read,,,
+Scripting,0x0064dd90,12841,CScriptLocation::CScriptLocation_copy,replaced,,,CScriptLocation copy constructor: Clone on Location
 Scripting,0x0064ddd0,12842,CVirtualMachineCommands::GetGameDefinedStructureName,unread,,,
 Scripting,0x0064df50,12846,ScriptCommand::PRINTINTEGER,ported,crates/core/src/vm/functions.rs,,
 Scripting,0x0064dfa0,12847,ScriptCommand::PRINTFLOAT,ported,crates/core/src/vm/functions.rs,,
@@ -17387,7 +17387,7 @@ Scripting,0x00670010,13484,ScriptCommand::COMMANDJUMPTOLOCATION,ported,crates/co
 Scripting,0x006701b0,13485,ScriptCommand::COMMANDUSEABILITY,ported,crates/core/src/commands/functions.rs,,
 Scripting,0x006703c0,13486,ScriptCommand::COMMANDDOFUNCTION,unread,,,
 Scripting,0x006704d0,13487,ScriptCommand::COMMANDDOEVENT,unread,,,
-Scripting,0x006705f0,13488,CVirtualMachineCommands::SetTextField_0x78,read,,yes,
+Scripting,0x006705f0,13488,CVirtualMachineCommands::SetTextField_0x78,not-needed,,yes,CVirtualMachineCommands::SetTextField_0x78: debug text
 Scripting,0x00670940,13492,CVirtualMachineCommands::ReportMessage,unread,,,
 Scripting,0x006709d0,13493,EffectMatcherVector::Insert,unread,,,
 Scripting,0x00670a80,13494,EffectMatcherVector::PushBack,read,,,
@@ -17426,22 +17426,22 @@ Scripting,0x006748e0,13527,ScriptCommand::REMOVEALLITEMVFXS,ported,crates/core/s
 Scripting,0x00674af0,13530,CVirtualMachineCommands::CopyGameDefinedStructure,ported,crates/core/src/effects/functions.rs,,
 Scripting,0x00674c80,13531,ScriptCommand::SETAPPEARANCETYPE,ported,crates/core/src/combat/functions.rs,,
 Scripting,0x00674e90,13532,ScriptCommand::READINIENTRY,ported,crates/core/src/interface/functions.rs,,
-Scripting,0x00675210,13533,CVirtualMachineCommands::InitializeCommands,read,,,
+Scripting,0x00675210,13533,CVirtualMachineCommands::InitializeCommands,replaced,,,CVirtualMachineCommands::InitializeCommands: the match dispatch
 Scripting,0x006849c0,13767,ScriptBackend::GetNearestObjects,ported,crates/core/src/world/creature.rs,,
 Scripting,0x00692e90,13986,ScriptBackend::ForScript_SetTrainingMode,ported,crates/core/src/interface/functions.rs,,
 Scripting,0x00693190,13987,ScriptBackend::ForScript_BeginTrainingStep,ported,crates/core/src/interface/functions.rs,,
-Scripting,0x0069baa0,14240,CScriptEvent::InitStaticOnce,read,,yes,
+Scripting,0x0069baa0,14240,CScriptEvent::InitStaticOnce,not-needed,,yes,CScriptEvent::InitStaticOnce: sets a done flag
 Scripting,0x0069bac0,14241,CScriptEvent::CScriptEvent,ported,crates/core/src/effects/apply.rs,,
 Scripting,0x0069bb30,14242,CScriptEvent::CScriptEvent,unread,,,
-Scripting,0x0069bba0,14243,CScriptEvent::Equals,read,,yes,
-Scripting,0x0069bc60,14246,CScriptEvent::WriteToResGFF,read,,yes,
+Scripting,0x0069bba0,14243,CScriptEvent::Equals,not-needed,,yes,CScriptEvent::Equals: only reached by EQUAL/NEQUAL on structures
+Scripting,0x0069bc60,14246,CScriptEvent::WriteToResGFF,not-needed,,yes,CScriptEvent::WriteToResGFF: GFF3 writer; Paragon's JSON save keeps EventData
 Scripting,0x0069bcd0,14247,CScriptEvent::ReadFromResGFF,read,,yes,
 Scripting,0x0069bdb0,14249,CScriptEvent::GetIntegerAt,read,,yes,
-Scripting,0x0069bf70,14255,CScriptEvent::WriteToSave,read,,yes,
+Scripting,0x0069bf70,14255,CScriptEvent::WriteToSave,not-needed,,yes,CScriptEvent::WriteToSave: GFF4 writer; saving stays JSON
 Scripting,0x0069c0f0,14256,CScriptEvent::GetResource,ported,crates/core/src/commands/functions.rs,yes,
 Scripting,0x0069c720,14267,CScriptEvent::~CScriptEvent,unread,,,
 Scripting,0x0069ca90,14270,CScriptEvent::`scalar deleting destructor',unread,,,
-Scripting,0x0069cb10,14272,CScriptEvent::CScriptEvent_copy,read,,,
+Scripting,0x0069cb10,14272,CScriptEvent::CScriptEvent_copy,replaced,,,CScriptEvent copy constructor: Clone on EventData
 Scripting,0x0069cca0,14275,CScriptEvent::DefineSaveStruct,unread,,,
 Scripting,0x0069cdc0,14276,CScriptEvent::ReadFromSave,unread,,,
 Scripting,0x0069cf90,14277,ScriptBackend::ForScript_SetEventResource,ported,crates/core/src/commands/functions.rs,,
@@ -17457,7 +17457,7 @@ Scripting,0x006d2790,15261,CClientVirtualMachineCommands::ExecuteCommand,unread,
 Scripting,0x006d27d0,15262,Stub::ReturnZero_16,unread,,,
 Scripting,0x006d27e0,15263,Stub::ReturnZero_12,unread,,,
 Scripting,0x006d27f0,15264,CClientVirtualMachineCommands::GetGameDefinedStructureName,unread,,,
-Scripting,0x006d2820,15265,CClientVirtualMachineCommands::DescribeGameDefinedStructure,read,,yes,
+Scripting,0x006d2820,15265,CClientVirtualMachineCommands::DescribeGameDefinedStructure,not-needed,,yes,CClientVirtualMachineCommands::DescribeGameDefinedStructure: debugger and printer text
 Scripting,0x006d2830,15266,ClientScriptCommand::CONSOLECOMMAND,unread,,,
 Scripting,0x006d2950,15267,ClientScriptCommand::UNEQUIPITEM,unread,,,
 Scripting,0x006d2980,15268,ClientScriptCommand::STRINGTOINT,unread,,,
@@ -17489,7 +17489,7 @@ Scripting,0x006d3a00,15293,CClientVirtualMachineCommands::CClientVirtualMachineC
 Scripting,0x006d3a20,15294,CClientVirtualMachineCommands::~CClientVirtualMachineCommands,unread,,,
 Scripting,0x006d3a50,15295,CVirtualMachineCommands::GetGameDefinedStructureDisplayName,unread,,,
 Scripting,0x006d3b70,15296,CClientVirtualMachineCommands::WaitFor,read,,,
-Scripting,0x006d3bd0,15297,CClientVirtualMachineCommands::WaitUntil,read,,,
+Scripting,0x006d3bd0,15297,CClientVirtualMachineCommands::WaitUntil,not-needed,,,CClientVirtualMachineCommands::WaitUntil: WAITUNTIL is in no shipped script
 Scripting,0x006d3c30,15298,ClientScriptCommand::SHUTDOWN,unread,,,
 Scripting,0x006d3c70,15299,ClientScriptCommand::PERFORMWALKTO,read,,,
 Scripting,0x006d3d00,15300,ClientScriptCommand::VECTOR,unread,,,
@@ -17616,7 +17616,7 @@ Scripting,0x006daa60,15420,ClientScriptCommand::GETPARTYLIST,unread,,,
 Scripting,0x006dab80,15421,ClientScriptCommand::GETNEARESTOBJECTBYTAG,unread,,,
 Scripting,0x006db040,15422,ClientScriptCommand::GETOBJECTSINAREA,unread,,,
 Scripting,0x006db1f0,15423,ClientScriptCommand::GETEFFECTS,unread,,,
-Scripting,0x006db420,15424,CClientVirtualMachineCommands::InitializeCommands,read,,,
+Scripting,0x006db420,15424,CClientVirtualMachineCommands::InitializeCommands,replaced,,,CClientVirtualMachineCommands::InitializeCommands: the match dispatch
 Scripting,0x006dbc50,15425,CClientVirtualMachineCommands::CopyGameDefinedStructure,unread,,,
 Scripting,0x006dc680,15448,ScriptBackend::ForScript_PlayMovie,ported,crates/core/src/interface/functions.rs,,
 Scripting,0x006fc450,15837,ScriptBackend::ForScript_SetPlotActionsEnabled,read,,,
@@ -17633,7 +17633,7 @@ Scripting,0x007000a0,15919,ScriptBackend::ForScript_OpenFadeMap,ported,crates/co
 Scripting,0x00700a60,15942,ScriptBackend::ForScript_WorldMapCompleteRandomEncounter,ported,crates/core/src/interface/worldmap.rs,,
 Scripting,0x00700d80,15947,ScriptBackend::ForScript_SetWorldMapPrimary,read,,,
 Scripting,0x00700db0,15948,ScriptBackend::ForScript_SetWorldMapSecondary,read,,,
-Scripting,0x00702650,15986,CScriptEvent::operator=,read,,yes,
+Scripting,0x00702650,15986,CScriptEvent::operator=,replaced,,yes,CScriptEvent::operator=: Clone on EventData
 Scripting,0x00702e90,16006,ScriptBackend::ForScript_GetLocalInt,ported,crates/core/src/party.rs,,
 Scripting,0x00702ec0,16007,ScriptBackend::ForScript_GetLocalFloat,ported,crates/core/src/vm/functions.rs,,
 Scripting,0x00702ef0,16008,ScriptBackend::ForScript_GetLocalString,ported,crates/core/src/vm/functions.rs,,
@@ -17643,7 +17643,7 @@ Scripting,0x007030a0,16011,ScriptBackend::ForScript_GetLocalPlayer,read,,,
 Scripting,0x007030c0,16012,ScriptBackend::ForScript_GetLocalEvent,ported,crates/core/src/vm/functions.rs,,
 Scripting,0x00703170,16013,ScriptBackend::ForScript_GetLocalCommand,ported,crates/core/src/commands/functions.rs,,
 Scripting,0x00703210,16014,ScriptBackend::ForScript_GetLocalEffect,ported,crates/core/src/effects/functions.rs,,
-Scripting,0x007032c0,16015,ScriptBackend::ForScript_GetLocalItemProperty,read,,,
+Scripting,0x007032c0,16015,ScriptBackend::ForScript_GetLocalItemProperty,not-needed,,,ForScript_GetLocalItemProperty: command 93 has a null handler and aborts the script
 Scripting,0x00703370,16016,ScriptBackend::ForScript_GetLocalResource,ported,crates/core/src/world/objects/functions.rs,,
 Scripting,0x00703db0,16032,ScriptBackend::ForScript_SetLocalInt,ported,crates/core/src/vm/functions.rs,,
 Scripting,0x00703df0,16033,ScriptBackend::ForScript_SetLocalFloat,ported,crates/core/src/vm/functions.rs,,
@@ -17654,7 +17654,7 @@ Scripting,0x00703f50,16037,ScriptBackend::ForScript_SetLocalPlayer,ported,crates
 Scripting,0x00703f80,16038,ScriptBackend::ForScript_SetLocalEvent,ported,crates/core/src/vm/functions.rs,,
 Scripting,0x00704020,16039,ScriptBackend::ForScript_SetLocalCommand,ported,crates/core/src/commands/functions.rs,,
 Scripting,0x007040c0,16040,ScriptBackend::ForScript_SetLocalEffect,ported,crates/core/src/effects/functions.rs,,
-Scripting,0x00704160,16041,ScriptBackend::ForScript_SetLocalItemProperty,read,,,
+Scripting,0x00704160,16041,ScriptBackend::ForScript_SetLocalItemProperty,not-needed,,,ForScript_SetLocalItemProperty: command 94 has a null handler and aborts the script
 Scripting,0x00704200,16042,ScriptBackend::ForScript_SetLocalResource,ported,crates/core/src/world/objects/functions.rs,,
 Scripting,0x00719990,16470,ScriptBackend::GetAbilityType,ported,crates/core/src/combat/abilities.rs,,
 Scripting,0x00719b10,16480,ScriptBackend::ForScript_SetAutoLevelUp,ported,crates/core/src/interface/functions.rs,,
@@ -17695,10 +17695,10 @@ Scripting,0x007633f0,18206,ScriptBackend::ForScript_MoveItem,ported,crates/core/
 Scripting,0x007634b0,18207,ScriptBackend::ForScript_MoveItemList,ported,crates/core/src/items/inventory.rs,,
 Scripting,0x00763570,18208,ScriptBackend::ForScript_MoveAllItems,ported,crates/core/src/items/functions.rs,,
 Scripting,0x00797410,19454,ScriptBackend::ForScript_GetActiveWeaponSet,read,,,
-Scripting,0x007abcb0,19898,CScriptLocation::Equals,read,,yes,
+Scripting,0x007abcb0,19898,CScriptLocation::Equals,not-needed,,yes,CScriptLocation::Equals: as CScriptEvent::Equals
 Scripting,0x007abd00,19899,CScriptLocation::CScriptLocation,ported,crates/core/src/commands.rs,,
-Scripting,0x007abd20,19900,CScriptLocation::ReadFromGff,read,,yes,
-Scripting,0x007abe10,19901,CScriptLocation::WriteToGff,read,,yes,
+Scripting,0x007abd20,19900,CScriptLocation::ReadFromGff,not-needed,,yes,CScriptLocation::ReadFromGff: locations are never saved by locals
+Scripting,0x007abe10,19901,CScriptLocation::WriteToGff,not-needed,,yes,CScriptLocation::WriteToGff: locations are never saved by locals
 Scripting,0x007adab0,19954,ScriptBackend::ForScript_GetTacticPresetID,read,,,
 Scripting,0x007adb40,19955,ScriptBackend::ForScript_SetTacticPresetID,ported,crates/core/src/combat/functions.rs,,
 Scripting,0x007af4e0,19982,ScriptBackend::ForScript_AddTacticPresetID,ported,crates/core/src/combat/functions.rs,,
@@ -17707,17 +17707,17 @@ Scripting,0x007c1ff0,20314,ScriptBackend::ForScript_StopSoundObject,read,,,
 Scripting,0x007c20f0,20321,ScriptBackend::ForScript_PlaySoundObject,read,,,
 Scripting,0x007c3770,20348,ScriptBackend::ForScript_GetAttackImpactDamageEffect,ported,crates/core/src/combat/attack.rs,,
 Scripting,0x00a29f60,32405,ScriptBackend::ForScript_HasConversation,read,,,
-Scripting,0x00a2ce80,32481,CVirtualMachineScript::CVirtualMachineScript,read,,yes,
-Scripting,0x00a2cf10,32482,CVirtualMachineScript::ParseHeader,read,,yes,
-Scripting,0x00a2cff0,32483,Stub::ClearFiveDwords,read,,yes,
+Scripting,0x00a2ce80,32481,CVirtualMachineScript::CVirtualMachineScript,not-needed,,yes,CVirtualMachineScript constructor: a zeroed slot
+Scripting,0x00a2cf10,32482,CVirtualMachineScript::ParseHeader,not-needed,,yes,CVirtualMachineScript::ParseHeader: DAOLib checks the NCS header
+Scripting,0x00a2cff0,32483,Stub::ClearFiveDwords,not-needed,,yes,Stub::ClearFiveDwords: zeroes fields
 Scripting,0x00a2d010,32484,ScriptArray::ElementType,ported,crates/core/src/vm/machine.rs,yes,
-Scripting,0x00a2d090,32486,CVirtualMachineStack::SetCellType,read,,yes,
-Scripting,0x00a2d110,32487,CVirtualMachineStack::AddToInteger,read,,yes,
-Scripting,0x00a2d140,32488,CVirtualMachine::PopBasePointer,read,,yes,
-Scripting,0x00a2d180,32489,CVirtualMachine::PushBasePointer,read,,yes,
+Scripting,0x00a2d090,32486,CVirtualMachineStack::SetCellType,replaced,,yes,CVirtualMachineStack::SetCellType: Kind::default_value
+Scripting,0x00a2d110,32487,CVirtualMachineStack::AddToInteger,replaced,,yes,CVirtualMachineStack::AddToInteger: Machine::add_to
+Scripting,0x00a2d140,32488,CVirtualMachine::PopBasePointer,replaced,,yes,CVirtualMachine::PopBasePointer: Machine's bp and call frames
+Scripting,0x00a2d180,32489,CVirtualMachine::PushBasePointer,replaced,,yes,CVirtualMachine::PushBasePointer: Machine's bp and call frames
 Scripting,0x00a2d1b0,32490,CVirtualMachine::GetReturnInteger,ported,crates/core/src/vm/machine.rs,yes,
-Scripting,0x00a2d1e0,32491,CVirtualMachine::StackPeekString,read,,yes,
-Scripting,0x00a2d230,32492,ScriptBackend::ForScript_DebugSpawnScriptDebugger,read,,,
+Scripting,0x00a2d1e0,32491,CVirtualMachine::StackPeekString,replaced,,yes,CVirtualMachine::StackPeekString: Machine's Vec<Value> stack
+Scripting,0x00a2d230,32492,ScriptBackend::ForScript_DebugSpawnScriptDebugger,not-needed,,,ForScript_DebugSpawnScriptDebugger: only stores a flag for the script debugger
 Scripting,0x00a2d240,32493,CVirtualMachine::SetCommandImplementer,unread,,,
 Scripting,0x00a2d260,32494,ScriptArray::ScriptArray_copy,unread,,,
 Scripting,0x00a2d330,32495,ScriptArray::GetIntVector,unread,,,
@@ -17729,86 +17729,86 @@ Scripting,0x00a2d3d0,32500,ScriptArray::GetStructureVector,unread,,,
 Scripting,0x00a2d420,32501,CVirtualMachineStack::PushCell,unread,,,
 Scripting,0x00a2d4e0,32502,CVirtualMachineStack::CopyValue,unread,,,
 Scripting,0x00a2d610,32503,CVirtualMachineStack::CopyCellValue,unread,,,
-Scripting,0x00a2d650,32504,CVirtualMachine::StackPushInteger,ported,crates/core/src/vm/machine.rs,,
-Scripting,0x00a2d690,32505,CVirtualMachine::StackPushFloat,ported,crates/core/src/vm/machine.rs,,
-Scripting,0x00a2d6d0,32506,CVirtualMachine::StackPushVector,ported,crates/core/src/vm/machine.rs,,
-Scripting,0x00a2d730,32507,CVirtualMachine::StackPushString,ported,crates/core/src/vm/machine.rs,,
+Scripting,0x00a2d650,32504,CVirtualMachine::StackPushInteger,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPushInteger: Machine's Vec<Value> stack
+Scripting,0x00a2d690,32505,CVirtualMachine::StackPushFloat,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPushFloat: Machine's Vec<Value> stack
+Scripting,0x00a2d6d0,32506,CVirtualMachine::StackPushVector,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPushVector: Machine's Vec<Value> stack
+Scripting,0x00a2d730,32507,CVirtualMachine::StackPushString,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPushString: Machine's Vec<Value> stack
 Scripting,0x00a2d7c0,32508,CVirtualMachine::StackPushArray,unread,,,
-Scripting,0x00a2d890,32509,CVirtualMachine::StackPushResource,ported,crates/core/src/vm/machine.rs,,
+Scripting,0x00a2d890,32509,CVirtualMachine::StackPushResource,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPushResource: Machine's Vec<Value> stack
 Scripting,0x00a2d920,32510,CVirtualMachine::StackPushEngineStructure,ported,crates/core/src/effects/functions.rs,,
-Scripting,0x00a2d980,32511,CVirtualMachine::StackPushObject,ported,crates/core/src/vm/machine.rs,,
+Scripting,0x00a2d980,32511,CVirtualMachine::StackPushObject,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPushObject: Machine's Vec<Value> stack
 Scripting,0x00a2d9c0,32512,CVirtualMachine::RunDebugSession,unread,,,
-Scripting,0x00a2db80,32519,ScriptArray::Size,read,,,
+Scripting,0x00a2db80,32519,ScriptArray::Size,replaced,,,ScriptArray::Size: Vec::len
 Scripting,0x00a2dc10,32520,CVirtualMachine::LoadScript,ported,crates/core/src/commands/functions.rs,,
 Scripting,0x00a2de20,32521,CVirtualMachine::PushScript,ported,crates/core/src/vm/machine.rs,yes,
-Scripting,0x00a2e3e0,32530,ScriptArray::ScriptArray,read,,yes,
-Scripting,0x00a2e490,32531,ScriptArray::ScriptArray,read,,yes,
-Scripting,0x00a2e5b0,32534,ScriptArray::ScriptArray,read,,yes,
-Scripting,0x00a2e660,32535,ScriptArray::ScriptArray,read,,yes,
+Scripting,0x00a2e3e0,32530,ScriptArray::ScriptArray,not-needed,,yes,ScriptArray constructor: Value::Array(tag
+Scripting,0x00a2e490,32531,ScriptArray::ScriptArray,not-needed,,yes,ScriptArray constructor: Value::Array(tag
+Scripting,0x00a2e5b0,32534,ScriptArray::ScriptArray,not-needed,,yes,ScriptArray constructor: Value::Array(tag
+Scripting,0x00a2e660,32535,ScriptArray::ScriptArray,not-needed,,yes,ScriptArray constructor: Value::Array(tag
 Scripting,0x00a2e830,32537,ScriptArray::~ScriptArray,unread,,,
 Scripting,0x00a2e920,32538,ScriptArray::ScriptArray,unread,,,
 Scripting,0x00a2ec20,32539,CVirtualMachineStack::WriteArrayElement,ported,crates/core/src/vm/machine.rs,yes,
-Scripting,0x00a2f140,32543,CVirtualMachine::StackPushNewArray,ported,crates/core/src/vm/machine.rs,yes,
-Scripting,0x00a2f1d0,32544,ScriptArray::Delete,read,,yes,
-Scripting,0x00a2f1f0,32545,ScriptCache::~ScriptCache,read,,yes,
-Scripting,0x00a2f260,32546,CVirtualMachineStack::FreeCellValue,read,,yes,
-Scripting,0x00a2f300,32547,CVirtualMachineStack::ClearCell,read,,yes,
-Scripting,0x00a2f330,32548,CVirtualMachineStack::Clear,read,,yes,
+Scripting,0x00a2f140,32543,CVirtualMachine::StackPushNewArray,ported,crates/core/src/vm/machine.rs,yes,CVirtualMachine::StackPushNewArray: Machine's Vec<Value> stack
+Scripting,0x00a2f1d0,32544,ScriptArray::Delete,not-needed,,yes,ScriptArray::Delete: Rust drops it
+Scripting,0x00a2f1f0,32545,ScriptCache::~ScriptCache,not-needed,,yes,ScriptCache destructor: Rust drops it
+Scripting,0x00a2f260,32546,CVirtualMachineStack::FreeCellValue,not-needed,,yes,CVirtualMachineStack::FreeCellValue: Rust drops the cell's value
+Scripting,0x00a2f300,32547,CVirtualMachineStack::ClearCell,not-needed,,yes,CVirtualMachineStack::ClearCell: Rust drops the cell's value
+Scripting,0x00a2f330,32548,CVirtualMachineStack::Clear,not-needed,,yes,CVirtualMachineStack::Clear: Rust drops the cells
 Scripting,0x00a2f390,32549,CVirtualMachineStack::Truncate,unread,,,
-Scripting,0x00a2f3c0,32550,CVirtualMachine::StackPopInteger,ported,crates/core/src/vm/machine.rs,,
-Scripting,0x00a2f410,32551,CVirtualMachine::StackPopFloat,ported,crates/core/src/vm/machine.rs,,
-Scripting,0x00a2f460,32552,CVirtualMachine::StackPopVector,ported,crates/core/src/vm/machine.rs,,
-Scripting,0x00a2f4c0,32553,CVirtualMachine::StackPopString,ported,crates/core/src/vm/machine.rs,,
+Scripting,0x00a2f3c0,32550,CVirtualMachine::StackPopInteger,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPopInteger: typed pops that error on a mismatch as the exe's -639
+Scripting,0x00a2f410,32551,CVirtualMachine::StackPopFloat,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPopFloat: typed pops that error on a mismatch as the exe's -639
+Scripting,0x00a2f460,32552,CVirtualMachine::StackPopVector,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPopVector: typed pops that error on a mismatch as the exe's -639
+Scripting,0x00a2f4c0,32553,CVirtualMachine::StackPopString,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPopString: typed pops that error on a mismatch as the exe's -639
 Scripting,0x00a2f520,32554,CVirtualMachine::StackPopArray,unread,,,
-Scripting,0x00a2f5f0,32555,CVirtualMachine::StackPopResource,ported,crates/core/src/vm/machine.rs,,
-Scripting,0x00a2f650,32556,CVirtualMachine::StackPopEngineStructure,read,,,
-Scripting,0x00a2f6d0,32557,CVirtualMachine::StackPopObject,ported,crates/core/src/vm/machine.rs,,
-Scripting,0x00a2f720,32558,CVirtualMachine::StackPopValue,ported,crates/core/src/vm/machine.rs,,
+Scripting,0x00a2f5f0,32555,CVirtualMachine::StackPopResource,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPopResource: typed pops that error on a mismatch as the exe's -639
+Scripting,0x00a2f650,32556,CVirtualMachine::StackPopEngineStructure,replaced,,,CVirtualMachine::StackPopEngineStructure: structures are handles in World
+Scripting,0x00a2f6d0,32557,CVirtualMachine::StackPopObject,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPopObject: typed pops that error on a mismatch as the exe's -639
+Scripting,0x00a2f720,32558,CVirtualMachine::StackPopValue,ported,crates/core/src/vm/machine.rs,,CVirtualMachine::StackPopValue: Machine's Vec<Value> stack
 Scripting,0x00a2f780,32559,CVirtualMachine::StackPopCells,ported,crates/core/src/vm/machine.rs,,
-Scripting,0x00a2f7c0,32560,ScriptStackValue::~ScriptStackValue,read,,,
-Scripting,0x00a2f7e0,32561,CVirtualMachineStack::Clear,read,,yes,
+Scripting,0x00a2f7c0,32560,ScriptStackValue::~ScriptStackValue,not-needed,,,ScriptStackValue destructor: Rust drops it
+Scripting,0x00a2f7e0,32561,CVirtualMachineStack::Clear,not-needed,,yes,CVirtualMachineStack::Clear: Rust drops the cells
 Scripting,0x00a2f7f0,32562,CVirtualMachineStack::CopyCell,unread,,,
 Scripting,0x00a2f840,32563,CVirtualMachineStack::ReadArrayElement,ported,crates/core/src/vm/machine.rs,,
 Scripting,0x00a2fb90,32564,CVirtualMachineStack::SaveStack,ported,crates/core/src/vm/machine.rs,,
 Scripting,0x00a2fd10,32565,CVirtualMachine::StackPopCommand,ported,crates/core/src/vm/machine.rs,,
 Scripting,0x00a2fe90,32566,CVirtualMachineScript::Clear,unread,,,
 Scripting,0x00a2fef0,32567,CVirtualMachineScript::~CVirtualMachineScript,unread,,,
-Scripting,0x00a2ff60,32568,CVirtualMachine::CVirtualMachine,read,,,
+Scripting,0x00a2ff60,32568,CVirtualMachine::CVirtualMachine,replaced,,,CVirtualMachine::CVirtualMachine: Machine::default; the loader strings and ScriptCache are plumbing
 Scripting,0x00a300a0,32569,CVirtualMachine::~CVirtualMachine,unread,,,
 Scripting,0x00a30190,32570,CVirtualMachine::DeleteScript,unread,,,
 Scripting,0x00a301b0,32571,CVirtualMachine::RunScriptChunk,unread,,,
-Scripting,0x00a31d00,32572,CVirtualMachine::RunLoadedScript,ported,crates/core/src/vm/machine.rs,yes,
+Scripting,0x00a31d00,32572,CVirtualMachine::RunLoadedScript,ported,crates/core/src/vm/machine.rs,yes,CVirtualMachine::RunLoadedScript: Machine::run and execute; return_integer answers the lone int
 Scripting,0x00a31e70,32573,CVirtualMachine::RunScript,ported,crates/core/src/conversation.rs,,
-Scripting,0x00a320b0,32574,CVirtualMachine::RunScriptSituation,read,,yes,
-Scripting,0x00a3d220,32855,ScriptDebugger::EndSession,read,,yes,
-Scripting,0x00a3d270,32856,ScriptDebugger::ReadInt,read,,yes,
-Scripting,0x00a3d2c0,32857,ScriptDebugger::ReadString,read,,yes,
-Scripting,0x00a3d370,32858,ScriptDebugger::ToggleExpanded,read,,yes,
-Scripting,0x00a3d420,32859,ScriptDebugger::FindLineEnd,read,,yes,
-Scripting,0x00a3d490,32860,ScriptDebugger::FindFunction,read,,yes,
-Scripting,0x00a3d4c0,32861,ScriptDebugger::FindLine,read,,yes,
-Scripting,0x00a3d580,32862,ScriptDebugger::FindNextVariableInScope,read,,yes,
-Scripting,0x00a3d620,32863,ScriptDebugger::FindFunctionVariable,read,,yes,
-Scripting,0x00a3d690,32864,ScriptDebugger::AllocVariableSlot,read,,yes,
-Scripting,0x00a3dc20,32865,ScriptDebugger::FindVariable,read,,yes,
-Scripting,0x00a3dca0,32866,ScriptDebugger::ScriptDebugger,read,,yes,
-Scripting,0x00a3dda0,32867,ScriptDebugger::~ScriptDebugger,read,,yes,
-Scripting,0x00a3e1b0,32868,ScriptDebugger::LoadResource,read,,yes,
-Scripting,0x00a3e2c0,32869,ScriptDebugger::GetTypeSize,read,,yes,
-Scripting,0x00a3e3a0,32870,ScriptDebugger::GetTypeName,read,,yes,
-Scripting,0x00a3e500,32871,ScriptDebugger::FormatValue,read,,yes,
-Scripting,0x00a3e6a0,32872,ScriptDebugger::GetFrameLocalsSize,read,,yes,
-Scripting,0x00a3e790,32873,ScriptDebugger::FormatVariable,read,,yes,
-Scripting,0x00a3e890,32874,ScriptDebugger::FormatFrame,read,,yes,
-Scripting,0x00a3eb50,32875,ScriptDebugger::SendCallStack,read,,yes,
-Scripting,0x00a3edb0,32876,ScriptDebugger::SendVariable,read,,yes,
-Scripting,0x00a3f6f0,32877,ScriptDebugger::SendFrameVariables,read,,yes,
-Scripting,0x00a3fc30,32878,ScriptDebugger::SendStringLists,read,,yes,
-Scripting,0x00a3ff30,32879,ScriptDebugger::SendSource,read,,yes,
-Scripting,0x00a40210,32880,ScriptDebugger::SelectFrame,read,,yes,
-Scripting,0x00a403b0,32881,ScriptDebugger::ResumeExecution,read,,yes,
-Scripting,0x00a40450,32882,ScriptDebugger::ProcessCommand,read,,yes,
-Scripting,0x00a406d0,32883,ScriptDebugger::Poll,read,,yes,
+Scripting,0x00a320b0,32574,CVirtualMachine::RunScriptSituation,replaced,,yes,CVirtualMachine::RunScriptSituation: Machine::resume after STORE_STATE and a delayed action
+Scripting,0x00a3d220,32855,ScriptDebugger::EndSession,not-needed,,yes,"ScriptDebugger::EndSession: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3d270,32856,ScriptDebugger::ReadInt,not-needed,,yes,"ScriptDebugger::ReadInt: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3d2c0,32857,ScriptDebugger::ReadString,not-needed,,yes,"ScriptDebugger::ReadString: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3d370,32858,ScriptDebugger::ToggleExpanded,not-needed,,yes,"ScriptDebugger::ToggleExpanded: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3d420,32859,ScriptDebugger::FindLineEnd,not-needed,,yes,"ScriptDebugger::FindLineEnd: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3d490,32860,ScriptDebugger::FindFunction,not-needed,,yes,"ScriptDebugger::FindFunction: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3d4c0,32861,ScriptDebugger::FindLine,not-needed,,yes,"ScriptDebugger::FindLine: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3d580,32862,ScriptDebugger::FindNextVariableInScope,not-needed,,yes,"ScriptDebugger::FindNextVariableInScope: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3d620,32863,ScriptDebugger::FindFunctionVariable,not-needed,,yes,"ScriptDebugger::FindFunctionVariable: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3d690,32864,ScriptDebugger::AllocVariableSlot,not-needed,,yes,"ScriptDebugger::AllocVariableSlot: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3dc20,32865,ScriptDebugger::FindVariable,not-needed,,yes,"ScriptDebugger::FindVariable: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3dca0,32866,ScriptDebugger::ScriptDebugger,not-needed,,yes,"ScriptDebugger::ScriptDebugger: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3dda0,32867,ScriptDebugger::~ScriptDebugger,not-needed,,yes,"ScriptDebugger::~ScriptDebugger: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3e1b0,32868,ScriptDebugger::LoadResource,not-needed,,yes,"ScriptDebugger::LoadResource: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3e2c0,32869,ScriptDebugger::GetTypeSize,not-needed,,yes,"ScriptDebugger::GetTypeSize: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3e3a0,32870,ScriptDebugger::GetTypeName,not-needed,,yes,"ScriptDebugger::GetTypeName: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3e500,32871,ScriptDebugger::FormatValue,not-needed,,yes,"ScriptDebugger::FormatValue: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3e6a0,32872,ScriptDebugger::GetFrameLocalsSize,not-needed,,yes,"ScriptDebugger::GetFrameLocalsSize: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3e790,32873,ScriptDebugger::FormatVariable,not-needed,,yes,"ScriptDebugger::FormatVariable: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3e890,32874,ScriptDebugger::FormatFrame,not-needed,,yes,"ScriptDebugger::FormatFrame: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3eb50,32875,ScriptDebugger::SendCallStack,not-needed,,yes,"ScriptDebugger::SendCallStack: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3edb0,32876,ScriptDebugger::SendVariable,not-needed,,yes,"ScriptDebugger::SendVariable: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3f6f0,32877,ScriptDebugger::SendFrameVariables,not-needed,,yes,"ScriptDebugger::SendFrameVariables: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3fc30,32878,ScriptDebugger::SendStringLists,not-needed,,yes,"ScriptDebugger::SendStringLists: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a3ff30,32879,ScriptDebugger::SendSource,not-needed,,yes,"ScriptDebugger::SendSource: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a40210,32880,ScriptDebugger::SelectFrame,not-needed,,yes,"ScriptDebugger::SelectFrame: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a403b0,32881,ScriptDebugger::ResumeExecution,not-needed,,yes,"ScriptDebugger::ResumeExecution: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a40450,32882,ScriptDebugger::ProcessCommand,not-needed,,yes,"ScriptDebugger::ProcessCommand: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
+Scripting,0x00a406d0,32883,ScriptDebugger::Poll,not-needed,,yes,"ScriptDebugger::Poll: the developer script debugger, a client of the debug server (utils/DebugServer.exe)"
 Scripting,0x00ad6de0,59238,`dynamic atexit destructor for 'g_plotSummaryCloseTag'',unread,,,
 Scripting,0x00ad6df0,59239,`dynamic atexit destructor for 'g_plotSummaryOpenTag'',unread,,,
 Scripting,0x00ad6e00,59240,`dynamic atexit destructor for 'g_skipCharGenKey'',unread,,,
