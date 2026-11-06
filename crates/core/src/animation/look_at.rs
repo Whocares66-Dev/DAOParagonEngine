@@ -6,7 +6,7 @@
 //! Angles are radians from the creature's facing: the yaw toward +x negative as the game measures it (0 straight ahead), the
 //! pitch up positive.
 
-use super::quat::{Quat, normalize_or_zero};
+use super::quat::{Quat, Vec3, normalize_or_zero};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// What a part turned (head or eyes) is doing: where it looks now (yaw and pitch from the creature's facing, radians) and the
@@ -83,7 +83,8 @@ pub fn limited(target: (f32, f32), limits: &Limits) -> (f32, f32) {
     (yaw, pitch)
 }
 
-/// A part turned toward a target (yaw, pitch) as `PartLookAtController::Update` does: the target limited to what the part may
+/// A part turned toward a target (yaw, pitch) as `PartLookAtController::Update` does (with the controllers' turn-speed
+/// multiplier, `LookAt::SetTurnSpeedMultiplier` 0x006C9F10: their speeds times k): the target limited to what the part may
 /// turn, the speed from the angle left (rising only while the turn lasts), a step that reaches the target snapping to it.
 pub fn turn(part: &mut Part, target: (f32, f32), limits: &Limits, multiplier: f32, dt: f32) {
     let (yaw, pitch) = limited(target, limits);
@@ -171,10 +172,102 @@ pub fn aim(eye: [f32; 3], facing: f32, slots: [(Option<[f32; 3]>, f32); 2]) -> O
         .find(|(yaw, _)| yaw.abs() < FRAC_PI_2)
 }
 
+/// What a look-at is doing (`LookAt` +0xDC): the mode `RecomputeTargetRotation` reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// 0: off.
+    #[default]
+    Off,
+    /// 1: automatic, aimed at the target when there is one.
+    Automatic,
+    /// 2: returning to neutral (`ResetToNeutral` 0x006CAB90 runs one Apply in it).
+    Returning,
+}
+
+/// The look-at's aim: the quaternion its three controllers are given (`LookAt` +0x15C), and what it is rebuilt from.
+/// `LookAt::InitState` (0x006C9F80): mode off, no target, the neutral the identity (the constructors, 0x006CA690 and 0x006CA800),
+/// the aim dirty and the look-at enabled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aim {
+    pub mode: Mode,
+    /// +0x130 and +0x120: the target, a place; none is no target.
+    target: Option<Vec3>,
+    /// +0x134: the quaternion aimed at with no target (`SetNeutralOffset` 0x006C9FE0).
+    neutral: Quat,
+    /// +0x144: the aim is to be rebuilt.
+    dirty: bool,
+    /// +0x15C.
+    rotation: Quat,
+    /// +0x16C.
+    pub enabled: bool,
+}
+
+impl Default for Aim {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Off,
+            target: None,
+            neutral: Quat::IDENTITY,
+            dirty: true,
+            rotation: Quat::IDENTITY,
+            enabled: true,
+        }
+    }
+}
+
+impl Aim {
+    /// `SetNeutralOffset` (0x006C9FE0): the neutral as a yaw and a pitch (roll 0), the aim to be rebuilt.
+    pub fn set_neutral_offset(&mut self, yaw: f32, pitch: f32) {
+        self.neutral = Quat::from_yaw_pitch(yaw, pitch);
+        self.dirty = true;
+    }
+
+    /// `SetTargetPosition` (0x006CA100): whether there is a target, and where when there is (the place is kept when none is
+    /// given); the aim to be rebuilt.
+    pub fn set_target_position(&mut self, target: Option<Vec3>) {
+        if target.is_some() {
+            self.target = target;
+        }
+        self.has_target(target.is_some());
+    }
+
+    fn has_target(&mut self, has: bool) {
+        if !has {
+            self.target = None;
+        }
+        self.dirty = true;
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// `RecomputeTargetRotation` (0x006CA250), when the aim is dirty: in automatic mode with a target, the direction from `eye`
+    /// to it as a yaw and a pitch, each clamped to a quarter turn either way (0x00B10B8C, 0x00B00618), as one quaternion times
+    /// the inverse of the creature's `facing`; with no target the neutral; in any other mode the identity. Clears the dirty
+    /// byte and returns the aim.
+    pub fn recompute(&mut self, eye: Vec3, facing: Quat) -> Quat {
+        if !self.dirty {
+            return self.rotation;
+        }
+        self.rotation = match (self.mode, self.target) {
+            (Mode::Automatic, Some(t)) => {
+                let d = normalize_or_zero([t[0] - eye[0], t[1] - eye[1], t[2] - eye[2]]);
+                let (yaw, pitch) = target_of(Some((f32::atan2(-d[0], d[1]), f32::atan2(d[2], d[0].hypot(d[1])))));
+                turn_of((yaw, pitch)) * facing.inverse()
+            }
+            (Mode::Automatic, None) => self.neutral,
+            _ => Quat::IDENTITY,
+        };
+        self.dirty = false;
+        self.rotation
+    }
+}
+
 /// A creature's glances: who it looks at, when it next decides, the multiplier on its turn speeds and its own random numbers.
 #[derive(Clone, Debug)]
 pub struct Glance {
-    /// The object it glances at (slot 3).
+    /// The object it glances at (slot 3 of the four candidate slots, `LookAt::SetTargetSlot` 0x006CA950).
     pub target: Option<u32>,
     /// The milliseconds to its next glance decision.
     pub next: f32,
@@ -243,6 +336,29 @@ pub fn clip_mix(part: &Part, length: f32) -> (f32, [f32; 3]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The aim is rebuilt only when asked for: a target set looks at it (yaw and pitch each held to a quarter turn), and
+    /// losing it falls back to the neutral offset, never to the last target (`RecomputeTargetRotation` 0x006CA250).
+    #[test]
+    fn an_aim_follows_its_target_and_falls_back_to_the_neutral() {
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_target_position(Some([0.0, 5.0, 0.0]));
+        assert_eq!(aim.recompute([0.0; 3], Quat::IDENTITY), Quat::IDENTITY);
+        // Behind the creature: the yaw is held at a quarter turn, not the half turn.
+        aim.set_target_position(Some([0.0, -5.0, 0.0]));
+        let q = aim.recompute([0.0; 3], Quat::IDENTITY);
+        assert!(2.0 * q.w.abs().clamp(0.0, 1.0).acos() <= FRAC_PI_2 + 1e-3);
+        aim.set_neutral_offset(0.3, 0.0);
+        aim.set_target_position(None);
+        assert_eq!(aim.recompute([0.0; 3], Quat::IDENTITY), Quat::from_yaw_pitch(0.3, 0.0));
+        assert!(!aim.is_dirty());
+        aim.mode = Mode::Off;
+        aim.set_neutral_offset(0.0, 0.0);
+        assert_eq!(aim.recompute([0.0; 3], Quat::IDENTITY), Quat::IDENTITY);
+    }
 
     fn angle_of(t: (f32, f32)) -> f32 {
         2.0 * turn_of(t).w.abs().clamp(0.0, 1.0).acos()

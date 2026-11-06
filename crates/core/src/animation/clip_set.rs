@@ -15,6 +15,23 @@ pub struct WeightTween {
     target: f32,
     /// Units a second; zero when the weight is where it is going.
     rate: f32,
+    shape: Shape,
+}
+
+/// How a tween that is not a straight line goes (`WeightTween::Update` 0x008151F0's modes 2 and 3).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Shape {
+    #[default]
+    Linear,
+    /// Mode 2, `SetEased` 0x00815190: from `start` to the target by `u * (2 - u)` of the way, u the share of the time gone.
+    Eased { start: f32, elapsed: f32 },
+    /// Mode 3, `SetCurve` 0x00815110: the weight follows a .tbi blend curve, a cubic Bezier of (time, weight) points, and the
+    /// incoming clip's is one minus it.
+    Curve {
+        points: [(f32, f32); 4],
+        incoming: bool,
+        elapsed: f32,
+    },
 }
 
 impl WeightTween {
@@ -26,6 +43,7 @@ impl WeightTween {
             weight,
             target: weight,
             rate: 0.0,
+            shape: Shape::Linear,
         }
     }
 
@@ -43,10 +61,62 @@ impl WeightTween {
         }
         self.target = target;
         self.rate = 1.0 / blend.as_secs_f32();
+        self.shape = Shape::Linear;
+    }
+
+    /// `SetEased` (0x00815190, through `ModelAnimationTree::SetWeightEased` 0x008137E0): as `SetLinear`, but along `u * (2 - u)`, and a target the weight already has changes nothing.
+    pub fn set_eased(&mut self, target: f32, blend: Duration) {
+        if self.weight == target {
+            return;
+        }
+        self.set_linear(target, blend);
+        if self.rate > 0.0 {
+            self.shape = Shape::Eased {
+                start: self.weight,
+                elapsed: 0.0,
+            };
+        }
+    }
+
+    /// `SetCurve` (0x00815110): the weight follows the blend curve's four (time, weight) points from now; the incoming clip's
+    /// is one minus the curve's (`SetWeightCurve` 0x00813860's fade-in byte).
+    pub fn set_curve(&mut self, points: [(f32, f32); 4], incoming: bool) {
+        self.shape = Shape::Curve {
+            points,
+            incoming,
+            elapsed: 0.0,
+        };
+        self.rate = 0.0;
     }
 
     /// `Update`: the weight a frame on.
     pub fn update(&mut self, dt: f32) -> f32 {
+        match &mut self.shape {
+            Shape::Eased { start, elapsed } if self.rate > 0.0 => {
+                *elapsed += dt;
+                let u = *elapsed * self.rate / (self.target - *start).abs();
+                if u >= 1.0 {
+                    self.set_immediate(self.target);
+                } else if u > 0.0 {
+                    self.weight = *start + (self.target - *start) * u * (2.0 - u);
+                }
+                return self.weight;
+            }
+            Shape::Curve {
+                points,
+                incoming,
+                elapsed,
+            } => {
+                *elapsed += dt;
+                if *elapsed > 0.0 {
+                    let y = curve_weight(points, *elapsed);
+                    self.weight = if *incoming { 1.0 - y } else { y };
+                    self.target = self.weight;
+                }
+                return self.weight;
+            }
+            _ => {}
+        }
         if self.rate > 0.0 {
             let step = self.rate * dt;
             if (self.target - self.weight).abs() <= step {
@@ -66,6 +136,29 @@ impl WeightTween {
     pub fn is_out(&self) -> bool {
         self.weight <= 0.0 && self.target <= 0.0
     }
+}
+
+/// A blend curve's weight at `time` seconds (`Update` 0x008151F0, mode 3): past the last point's time, its weight; before, the
+/// Bezier's y where its x is the time, found by bisection. INFERRED: the exe's own search (stopping tolerance and step, with
+/// 1/30 at 0x00C12420) was not decoded; the Bezier it solves is the same, so the answer differs only below that tolerance.
+fn curve_weight(p: &[(f32, f32); 4], time: f32) -> f32 {
+    if time >= p[3].0 {
+        return p[3].1;
+    }
+    let bezier = |s: f32, k: fn((f32, f32)) -> f32| {
+        let m = 1.0 - s;
+        m * m * m * k(p[0]) + 3.0 * m * m * s * k(p[1]) + 3.0 * m * s * s * k(p[2]) + s * s * s * k(p[3])
+    };
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..24 {
+        let mid = 0.5 * (lo + hi);
+        if bezier(mid, |q| q.0) < time {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    bezier(0.5 * (lo + hi), |q| q.1)
 }
 
 /// The least weight a clip is given in Bevy's blend, which weighs by a ratio: a first clip fading in from the 0 of its entry
@@ -105,6 +198,26 @@ mod tests {
         assert!((t.update(0.25) - 0.5).abs() < 1e-6);
         assert_eq!(t.update(1.0), 0.0);
         assert!(t.is_out());
+    }
+
+    /// An eased fade covers the same time as a straight one and leaves the same weight, but leads it; a curve ends where its
+    /// last point says, the incoming clip's at one minus it (`SetEased` 0x00815190, `SetCurve` 0x00815110).
+    #[test]
+    fn eased_and_curved_fades_end_where_the_straight_one_does() {
+        let mut e = WeightTween::at(0.0);
+        e.set_eased(1.0, Duration::from_secs(1));
+        assert!(e.update(0.5) > 0.5);
+        assert_eq!(e.update(0.6), 1.0);
+        e.set_eased(1.0, Duration::from_secs(1));
+        assert_eq!(e.weight(), 1.0);
+        let pts = [(0.0, 1.0), (0.2, 1.0), (0.4, 0.0), (0.6, 0.0)];
+        let (mut out, mut inc) = (WeightTween::at(1.0), WeightTween::at(0.0));
+        out.set_curve(pts, false);
+        inc.set_curve(pts, true);
+        for _ in 0..3 {
+            assert!((out.update(0.1) + inc.update(0.1) - 1.0).abs() < 1e-5);
+        }
+        assert_eq!((out.update(1.0), inc.update(1.0)), (0.0, 1.0));
     }
 
     /// A tween goes at its rate from where it is: set again from half way, it covers the rest at the new rate.

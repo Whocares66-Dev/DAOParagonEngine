@@ -21,7 +21,8 @@ use daolib_sys::Clip;
 /// The two layers of a creature's animation graph: its base clips blended as the exe's normal tree is (`base`, a blend, the
 /// ratio of their weights), and over them the clips whose own flag, AnimationIsAdditive (4011, ModelAnimation +0x2D), puts
 /// them in the additive list (`add`: the sampler 0x00544620 puts each key on as slerp(identity, key, weight) x pose, DAOLib
-/// dev/ANIMATION.md "Additive and override clips"). A clip with the flag holds deltas near the identity, not a pose: played as
+/// dev/ANIMATION.md "Additive and override clips"; the flags are read as `AnimationManager::IsAdditive` 0x0080FEC0,
+/// `IsOverride` 0x0080FFA0 and the tree's own 0x00813EE0, 0x00813F70 read them). A clip with the flag holds deltas near the identity, not a pose: played as
 /// a base clip its few keys would replace the bones they name with the identity and turn the body over (the mabari's
 /// hit, `c_dog.dmg_v1`; #414). The flag is the clip's, not its row's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

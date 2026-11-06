@@ -580,6 +580,15 @@ gog,decision,note
 0x00543e10,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x00543e30,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
 0x00543eb0,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00543fc0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00544090,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00544140,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00544370,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00544510,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00544700,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00544ab0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00544e20,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00545170,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00545830,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
 0x00545a90,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00545c20,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
@@ -664,6 +673,7 @@ gog,decision,note
 0x0054dcc0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x0054e0c0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0054e180,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
+0x0054e7e0,not-needed,"Tree entry construction, copy and destruction: container plumbing; Paragon's entries are Bevy graph nodes"
 0x0054e880,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0054ea50,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0054eb20,replaced,"morph targets: the figure's morph application (creature/model_lod.rs, world/level.rs ApplyMorph)"
@@ -1233,10 +1243,57 @@ gog,decision,note
 0x00616fa0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00616fc0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00616fe0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0069f620,replaced,SetWeightRequest: the weight a slot asks of a clip is creature/clipset.rs's share_weight and override_weight into the graph
+0x006a1180,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
+0x006a1470,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
 0x006c5100,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x006c9e40,not-needed,AimInfo destructor (memory)
+0x006c9ef0,replaced,StartPartClips: creature/lookat.rs binds the look clips to the creature's graph when its tree set changes
+0x006ca690,replaced,"The LookAt constructors: a creature's Parts, Glance and Aim components"
+0x006ca800,replaced,"The LookAt constructors: a creature's Parts, Glance and Aim components"
 0x00747b70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0079b310,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x007b1730,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
+0x007c17c0,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
+0x007c1a60,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
+0x007f5fb0,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
+0x007f6170,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
+0x0080f980,not-needed,AnimationManager::GetTree: a lookup in the manager's tree table; Paragon holds trees in the creature's tree set
+0x00810300,replaced,SetPaused: the game's pause is Bevy's virtual time pause (the animation systems run on it)
+0x00810d60,replaced,AnimSceneManagerDefault::BeginUpdate: Bevy's animation systems are the frame's update
+0x00810e70,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00810e90,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00810f40,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves. The Vector4 (colour) channel's mean is not carried: Paragon plays no colour tracks"
+0x00810fe0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00811030,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves"
+0x008110f0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00811270,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x008112a0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x008112e0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00811330,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x008118d0,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00811a60,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00811b20,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
+0x00811bd0,replaced,The entry's playhead and clip length are the AnimationPlayer's time and the loaded clip's length
+0x00811ce0,replaced,The entry's playhead and clip length are the AnimationPlayer's time and the loaded clip's length
+0x00811e30,not-needed,"Tree entry construction, copy and destruction: container plumbing; Paragon's entries are Bevy graph nodes"
+0x00811e90,not-needed,"Tree entry construction, copy and destruction: container plumbing; Paragon's entries are Bevy graph nodes"
+0x00811f00,not-needed,"Tree entry construction, copy and destruction: container plumbing; Paragon's entries are Bevy graph nodes"
+0x00811f70,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x00811fa0,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x00812320,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x00812880,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x00813d10,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x00814260,replaced,ModelAnimationTree::Advance: Bevy's AnimationPlayer advances each node's clip
+0x008143f0,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x00814460,replaced,"Tree node, name and clip-name accessors: creature/tree_set.rs reads the .anb tree's nodes and clips"
+0x008155d0,not-needed,Destructor of the light-flicker controller (memory)
+0x00815fb0,replaced,ModelAnimation::Load: the clip is read by core's ClipOf through daolib-sys (creature/anim.rs)
+0x008169f0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
+0x00816ad0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
+0x00816fe0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
+0x00817eb0,not-needed,AnimationTreeBuilder writes .anb files (an editor path); the game only reads them
+0x00818490,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00844ed0,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
 0x00844f10,not-needed,"the singleton's lifetime, device-texture release and memory accounting"
 0x00844f30,replaced,async texture loading: Bevy's asset loading and the area load's own threads (world/level.rs; PARAGON_LOAD_SYNC for in place)
@@ -1378,6 +1435,8 @@ gog,decision,note
 0x0087b280,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
 0x00a21f90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00a284e0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00a38550,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a385b0,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a55c80,not-needed,"Wind object plumbing (parameter setters and getters, instance lifetime, construction): the parameters are the table's inputs in tools/spt_bake and the .wnd read by core."
 0x00a55cb0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00a55cc0,replaced,"The wind's simulation is baked once into a table by tools/spt_bake --wind (the DLL's CSpeedWind, advanced at 30 Hz) and sampled by time in dao_tree.wesl (render/trees.rs wind_table); see the INFERRED note on whether the exe's own copy equals the DLL's."
@@ -1419,4 +1478,63 @@ gog,decision,note
 0x00a59fb0,not-needed,the engine's dynamic array: Vec
 0x00a5a140,not-needed,"constructor, copy or assignment: plumbing"
 0x00a5a860,not-needed,the engine's dynamic array: Vec
+0x00a5c7f0,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
+0x00a5c830,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
+0x00a5c840,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5c8a0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5c980,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5c9d0,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
+0x00a5c9e0,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
+0x00a5ca20,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
+0x00a5ca60,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
+0x00a5cab0,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
+0x00a5cae0,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
+0x00a5cb20,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
+0x00a5cb50,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a5cb70,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
+0x00a5cba0,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
+0x00a5cbe0,replaced,The model's placement: the creature entity's Transform
+0x00a5ccc0,replaced,The model's placement: the creature entity's Transform
+0x00a5cd00,replaced,The model's placement: the creature entity's Transform
+0x00a5cd50,replaced,The model's placement: the creature entity's Transform
+0x00a5cdf0,replaced,The model's placement: the creature entity's Transform
+0x00a5ceb0,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
+0x00a5cf90,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
+0x00a5d070,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
+0x00a5d2b0,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
+0x00a5d440,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
+0x00a5d4d0,replaced,"A voice's presence, play and length: creature/face.rs's heard time and the audio player (core animation/face.rs)"
+0x00a5d640,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
+0x00a5d660,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
+0x00a5d820,replaced,SetAnimationPaused: Bevy's AnimationPlayer pause
+0x00a5d870,replaced,"The creature's scene instance and model-holder plumbing: Bevy entities in the scene's hierarchy (render/, creature/figure.rs)"
+0x00a5d920,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a5d9b0,replaced,The model's placement: the creature entity's Transform
+0x00a5e090,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a5e150,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a5e670,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
+0x00a5e730,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a5e8a0,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a5ef30,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5efa0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f090,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f1e0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f2a0,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f300,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f350,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f480,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
+0x00a5f810,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5f860,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
+0x00a5f980,replaced,"A clip's weight, speed, time and blend by row id: creature/clipset.rs over core's WeightTween; the .tbi blend curve by row is open (33461)"
+0x00a5fda0,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
+0x00a60010,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a60150,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a60220,replaced,"Playing a clip by row or name, its transition on a one-shot's end: core commands/animation.rs (the Done handler's TransitionTo, 3.0) and creature/clipset.rs"
+0x00a604a0,replaced,SetTintMaskColors: the creature's tint colours in creature/character.rs
+0x00a60980,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a60b30,replaced,The model levels: creature/model_lod.rs draws the level's meshes and hides the others
+0x00a60b50,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a616b0,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a61770,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a61b10,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00ad53c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"

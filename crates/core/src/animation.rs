@@ -8,6 +8,7 @@ pub mod clip_set;
 pub mod face;
 pub mod look_at;
 pub mod quat;
+pub mod sync_align;
 pub mod tilt;
 
 /// What `CCCreature::AnimationStepLength` (0x006957A0) asks of a creature's animation set, row by row. Lengths are
