@@ -6,9 +6,10 @@
 //!
 //! Read: 0x007C1550, 0x007C1570, 0x007C15C0, 0x007C1600, 0x007C1690, 0x007C1880, 0x007C1A30, 0x007C1AA0, 0x007C1B20,
 //! 0x007C1EA0, 0x0069F810, 0x0069F840 (ghidra-dao, 2026-11-05), with `UpdateRecord` 0x007C17C0 and `RefreshWithPartner` 0x007C1A60
-//! (DAOLib's reconciled reading) left to the host, which owns the creatures they look up. NOT ported: `AdjustRootMotion` 0x007C1B70, the goal pose
-//! itself (its decompilation is too tangled to port from; it needs the disassembly) and `UpdateRecord` 0x007C17C0's
-//! host calls (the animation host's slot 0x7C and a node lookup), so the record's slots `a` and `b` are set by the host.
+//! (DAOLib's reconciled reading) left to the host, which owns the creatures they look up. `AdjustRootMotion` 0x007C1B70 is
+//! [`SyncAlign::adjust_root_motion`], ported from its disassembly (the decompilation aliases its arguments). NOT ported:
+//! `UpdateRecord` 0x007C17C0's host calls (the animation host's slot 0x7C and a node lookup), so the record's slots `a` and `b`
+//! are set by the host, which also hands in the two nodes' posed places.
 //! INFERRED: that the float `SetDwarfOffsetFromTable` reads is the value it hands `SetDwarfOffset` (the decompiler lost it
 //! in a return-address alias).
 
@@ -219,6 +220,68 @@ impl SyncAlign {
     }
 }
 
+/// A node's place as the animation host poses it: the exe's slot +8 (position) and +0xC (rotation) of a node, each asked with the
+/// identity (0, 0, 0, 1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NodePlace {
+    pub position: Vec3,
+    pub rotation: Quat,
+}
+
+fn yaw_of(q: Quat) -> f32 {
+    q.to_euler_zxy().0
+}
+
+impl SyncAlign {
+    /// The goal `AdjustRootMotion` (0x007C1B70) walks the root to, from the root's own place `root` (the arguments b and c), the two
+    /// nodes of the record (`own`, the creature's, found at the animation host's slot 0x7C with 3; `partner`, the record's +8),
+    /// and `facing`, the creature's facing vector (+0x130):
+    /// - the position is the creature's node less the partner's node's offset from the root, the offset times the record's dwarf
+    ///   offset (`own - dwarf * (partner - root)`, 0x007C1D5F to 0x007C1DDF);
+    /// - the rotation is a yaw only: for the attacker the yaw of the creature's node less that of the partner's plus the root's
+    ///   (0x007C1C86 to 0x007C1CBB); for the other the facing vector negated, as an angle (`Vector::ToAngle` 0x004EE570: the same
+    ///   angle `atan2(-x, y)` that the facing is kept as).
+    pub fn goal_pose(&self, root: (Vec3, Quat), own: NodePlace, partner: NodePlace, facing: Vec3) -> (Vec3, Quat) {
+        let r = self.record.clone().unwrap_or_default();
+        let yaw = if r.attacker {
+            yaw_of(own.rotation) - (yaw_of(partner.rotation) - yaw_of(root.1))
+        } else {
+            (facing[0]).atan2(-facing[1])
+        };
+        let away = [
+            partner.position[0] - root.0[0],
+            partner.position[1] - root.0[1],
+            partner.position[2] - root.0[2],
+        ];
+        let at = [
+            own.position[0] - r.dwarf_offset * away[0],
+            own.position[1] - r.dwarf_offset * away[1],
+            own.position[2] - r.dwarf_offset * away[2],
+        ];
+        (at, Quat::from_yaw_pitch(yaw, 0.0))
+    }
+
+    /// `AdjustRootMotion` (0x007C1B70): the pose the root is given this frame. Once the record has reached its goal the goal is
+    /// the pose (re-found each frame, so a partner that moves is followed); until then the root is stepped toward it
+    /// ([`step_to_goal`](Self::step_to_goal) at a scale of 1) and the record's reached byte takes the answer.
+    pub fn adjust_root_motion(
+        &mut self,
+        dt: f32,
+        root: (Vec3, Quat),
+        own: NodePlace,
+        partner: NodePlace,
+        facing: Vec3,
+    ) -> (Vec3, Quat) {
+        let goal = self.goal_pose(root, own, partner, facing);
+        if self.record_mut().reached {
+            return goal;
+        }
+        let (position, rotation, reached) = self.step_to_goal(dt, root, goal, 1.0);
+        self.record_mut().reached = reached;
+        (position, rotation)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -300,5 +363,44 @@ mod tests {
         assert_eq!(s.record_mut().dwarf_offset, 1.0);
         s.set_dwarf_offset_from_table(true, 1.4);
         assert_eq!(s.record_mut().dwarf_offset, 1.4);
+    }
+
+    /// The root is walked to a goal that puts the creature's node where the partner's is (less the dwarf offset's scaling of the
+    /// way between), and faces away from the partner's facing unless it is the attacker, which takes the nodes' yaws; once there,
+    /// the goal is the pose.
+    #[test]
+    fn the_root_is_walked_to_its_goal_and_then_held_on_it() {
+        let node = |x: f32, yaw: f32| NodePlace {
+            position: [x, 0.0, 0.0],
+            rotation: Quat::from_rotation_z(yaw),
+        };
+        let mut s = bound(1, 2);
+        s.attach_record(false);
+        s.record_mut().a = Some(1);
+        // The defender faces the negated facing vector.
+        let (at, rot) = s.goal_pose(([0.0; 3], Quat::IDENTITY), node(1.0, 0.0), node(3.0, 0.0), [0.0, 1.0, 0.0]);
+        assert_eq!(at, [-2.0, 0.0, 0.0], "own - 1 * (partner - root)");
+        let forward = rot.rotate([0.0, 1.0, 0.0]);
+        assert!(forward[1] < -0.999, "turned about: {forward:?}");
+        // The dwarf offset scales the way between.
+        s.set_dwarf_offset(0.5);
+        let (at, _) = s.goal_pose(([0.0; 3], Quat::IDENTITY), node(1.0, 0.0), node(3.0, 0.0), [0.0, 1.0, 0.0]);
+        assert_eq!(at, [-0.5, 0.0, 0.0]);
+        // The attacker's yaw is its node's less the partner's plus the root's.
+        s.attach_record(true);
+        s.record_mut().a = Some(1);
+        let (_, rot) = s.goal_pose(([0.0; 3], Quat::from_rotation_z(0.1)), node(0.0, 0.5), node(0.0, 0.2), [0.0, 1.0, 0.0]);
+        assert!((yaw_of(rot) - 0.4).abs() < 1e-5);
+        // Stepping: at the record's rate, then held at the goal.
+        s.set_rate(1.0);
+        let start = ([0.0; 3], Quat::IDENTITY);
+        let (p, _) = s.adjust_root_motion(0.5, start, node(2.0, 0.0), node(0.0, 0.0), [0.0, 1.0, 0.0]);
+        assert!((p[0] - 0.5).abs() < 1e-5 && !s.record().unwrap().reached);
+        let (p, r) = s.adjust_root_motion(10.0, start, node(2.0, 0.0), node(0.0, 0.0), [0.0, 1.0, 0.0]);
+        assert!((p[0] - 2.0).abs() < 1e-5);
+        let _ = r;
+        s.record_mut().reached = true;
+        let (p, _) = s.adjust_root_motion(0.1, start, node(5.0, 0.0), node(0.0, 0.0), [0.0, 1.0, 0.0]);
+        assert_eq!(p, [5.0, 0.0, 0.0]);
     }
 }

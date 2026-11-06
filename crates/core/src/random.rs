@@ -29,6 +29,13 @@ pub struct Randoms {
     /// `RandomFloat`'s inlined copy of the same generator (0x00C349AC) nor `Random` shares. The exe seeds it from the
     /// clock (`srand(time)`) at start-up (`CClientExoApp::Initialize`) and again as trees are built.
     crt: u32,
+    /// The stream at 0x00C31994 that `RandomBelow` (0x0053DF70) and `RandomUnitFloat` (0x0053DEF0) draw: the same MSVC
+    /// generator, never seeded (0 at launch), and shared with the particle's birth (0x0053F980). The look-at's glance roll and its
+    /// look-away speed draw it (0x006CAD80).
+    shared: u32,
+    /// The look-at's own: the function-local `s_randomSeed` of `LookAt::Update` (0x00C35780, read and written only at 0x006CB1C3
+    /// and 0x006CB1D6), 0 at launch, drawn for the turn-speed multiplier on gaining a target.
+    look_at: u32,
 }
 
 impl Default for Randoms {
@@ -37,6 +44,8 @@ impl Default for Randoms {
             float: FLOAT_LAUNCH,
             words: WORDS_LAUNCH,
             crt: 1,
+            shared: 0,
+            look_at: 0,
         }
     }
 }
@@ -69,6 +78,28 @@ impl Randoms {
     pub fn crt_rand(&mut self) -> u32 {
         self.crt = self.crt.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
         (self.crt >> 16) & 0x7FFF
+    }
+
+    /// `RandomBelow(n)` (0x0053DF70): the shared stream's next 15 bits modulo `n` (a roll of 100 for the look-at's glance). `n` of
+    /// 0 is a divide fault in the exe; here 0, with no draw.
+    pub fn shared_below(&mut self, n: u32) -> u32 {
+        if n == 0 {
+            return 0;
+        }
+        self.shared = self.shared.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
+        ((self.shared >> 16) & 0x7FFF) % n
+    }
+
+    /// `RandomUnitFloat()` (0x0053DEF0): the shared stream's next 15 bits times 1/32767 (the double at 0x00AF7EB0), 0 to 1.
+    pub fn shared_unit(&mut self) -> f32 {
+        self.shared = self.shared.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
+        (f64::from((self.shared >> 16) & 0x7FFF) * (1.0 / 32767.0)) as f32
+    }
+
+    /// The look-at's own stream (`LookAt::Update`'s `s_randomSeed`, 0x00C35780): the next 15 bits times 1/32767.
+    pub fn look_at_unit(&mut self) -> f32 {
+        self.look_at = self.look_at.wrapping_mul(0x343FD).wrapping_add(0x0026_9EC3);
+        ((self.look_at >> 16) & 0x7FFF) as f32 * (1.0 / 32767.0)
     }
 
     /// `Random`'s next 32-bit value (`RandomGenerator::Next`, 0x004E7050): the four components' XOR.
@@ -131,6 +162,20 @@ mod tests {
         assert_eq!(r.crt_rand(), 18467);
         let mut untouched = Randoms::default();
         assert_eq!((r.unit(), r.next_word()), (untouched.unit(), untouched.next_word()));
+    }
+
+    /// The shared stream and the look-at's own are two generators from 0: the first draws are the textbook ones (41, 18467) of
+    /// the MSVC LCG, each stream moves alone, and a unit is that draw over 32767.
+    #[test]
+    fn the_shared_and_look_at_streams_are_their_own() {
+        let mut r = Randoms::default();
+        assert_eq!(r.shared_below(100000), 38);
+        assert_eq!(r.shared_below(100000), 7719);
+        let mut fresh = Randoms::default();
+        assert_eq!(fresh.look_at_unit(), 38.0 / 32767.0);
+        assert_eq!(fresh.shared_unit(), 38.0 / 32767.0);
+        assert_eq!(fresh.shared_unit(), 7719.0 / 32767.0);
+        assert_eq!(fresh.shared_below(0), 0);
     }
 
     /// `Random(n)` stays within 0 to n-1 and covers it, whatever the seed (a launch seeds from entropy).

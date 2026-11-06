@@ -1,145 +1,488 @@
-//! The look-at's rules (issue #392; creature/lookat.rs is the Bevy side): where a creature's head and eyes turn, how far and how
-//! fast, who it glances at and the weights of the clips that show it. Lib-agent-2's reading of the engine (DAOLib
-//! dev/ANIMATION.md "Clamp"): `PartLookAtController::Update` 0x007F53E0, `LookAt::Apply` 0x006CA990, the glance decision
-//! (globals rows 3 to 6).
+//! The look-at's rules (issue #392; creature/lookat.rs is the Bevy side): where a creature's body, head and eyes turn, how far and
+//! how fast, who it glances at and the weights of the clips that show it. Lib-agent-2's reading of the engine (DAOLib
+//! dev/ANIMATION.md "Look-at"), checked here in the exe: `PartLookAtController::Update` 0x007F53E0, `LookAt::Apply` 0x006CA990 and
+//! `ApplyPart` 0x006CA150, `PartConfig::Load` 0x007F5C40, `LookAt::Update` 0x006CAD80 (the glance decision, the candidates, the
+//! turn-speed multiplier), `GetObjectEyePlacement` 0x006CABF0, `FillAttackTargetSlot` 0x006CACD0.
 //!
 //! Angles are radians from the creature's facing: the yaw toward +x negative as the game measures it (0 straight ahead), the
 //! pitch up positive.
 
 use super::quat::{Quat, Vec3, normalize_or_zero};
+use crate::random::Randoms;
+use crate::world::game::Data;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-/// What a part turned (head or eyes) is doing: where it looks now (yaw and pitch from the creature's facing, radians) and the
-/// speed it turns at, -1 for none begun.
+/// m2da_base's table 229 (`look_at.gda`, the parts' settings) and 105 (`globals.gda`).
+const TABLE_LOOK_AT: i32 = 229;
+const TABLE_GLOBALS: i32 = 105;
+
+/// The controllers' order in the look-at (`LookAt::GetPartConfig` 0x007F6350: the settings row is the index). `LookAt::Apply`
+/// (0x006CA990) runs them the other way round, the body first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Which {
+    Eyes = 0,
+    Head = 1,
+    Body = 2,
+}
+
+/// A look-at table row as the file has it, in degrees and degrees a second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RawRow {
+    /// The animation rows of the centre, up and down clips.
+    pub rows: [i32; 3],
+    pub min_yaw: f32,
+    pub max_yaw: f32,
+    pub min_pitch: f32,
+    pub max_pitch: f32,
+    pub min_speed: f32,
+    pub max_speed: f32,
+    pub slow_angle: f32,
+    pub fast_angle: f32,
+    pub max_allowed_yaw: f32,
+    pub max_allowed_pitch: f32,
+}
+
+/// A part's settings as `LookAt::PartConfig::Load` (0x007F5C40) leaves them: every angle and speed in radians, the slow and fast
+/// angles as the cosine of half of them (so they compare with a quaternion's dot), and the most it may turn in yaw and in pitch
+/// held to the range its clips cover.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartConfig {
+    /// +0, +4, +8: the animation rows of the centre, up and down clips.
+    pub rows: [i32; 3],
+    /// +0xC to +0x18: the range the clips cover.
+    pub min_yaw: f32,
+    pub max_yaw: f32,
+    pub min_pitch: f32,
+    pub max_pitch: f32,
+    /// +0x1C, +0x20: the most the target may be turned from neutral, about the vertical and about a horizontal axis.
+    pub allowed_yaw: f32,
+    pub allowed_pitch: f32,
+    /// +0x24, +0x28: the speeds, radians a second.
+    pub min_speed: f32,
+    pub max_speed: f32,
+    /// +0x2C, +0x30: cos(angle / 2) of the slow and the fast angle.
+    pub cos_slow: f32,
+    pub cos_fast: f32,
+}
+
+impl PartConfig {
+    /// `PartConfig::Load`'s arithmetic over a row's values: degrees to radians (the constant 0.017453279 at 0x00AF14C0); the slow
+    /// and fast angles to cos(a / 2); then the most allowed is held to the least of itself (not under 0), the range's end and the
+    /// range's start negated (0x007F5E43 to 0x007F5F9F), for yaw and for pitch.
+    pub fn from_row(r: RawRow) -> Self {
+        let rad = |d: f32| (f64::from(d) * 0.017453279) as f32;
+        let cos_half = |d: f32| (f64::from(d) * 0.017453279 * 0.5).cos() as f32;
+        let (min_yaw, max_yaw, min_pitch, max_pitch) =
+            (rad(r.min_yaw), rad(r.max_yaw), rad(r.min_pitch), rad(r.max_pitch));
+        let held = |allowed: f32, max: f32, min: f32| max.min(allowed.max(0.0)).min(-min);
+        Self {
+            rows: r.rows,
+            min_yaw,
+            max_yaw,
+            min_pitch,
+            max_pitch,
+            allowed_yaw: held(rad(r.max_allowed_yaw), max_yaw, min_yaw),
+            allowed_pitch: held(rad(r.max_allowed_pitch), max_pitch, min_pitch),
+            min_speed: rad(r.min_speed),
+            max_speed: rad(r.max_speed),
+            cos_slow: cos_half(r.slow_angle),
+            cos_fast: cos_half(r.fast_angle),
+        }
+    }
+
+    /// `EnsureConfigsLoaded` (0x007F62F0) reading a part's row of table 229 (the IDs 0, 1 and 2 are the eyes, head and body, the
+    /// `Controller` column naming them); none where the install has no such row.
+    pub fn load(data: &dyn Data, which: Which) -> Option<Self> {
+        let row = which as i32;
+        let int = |c: &str| data.m2da_int(TABLE_LOOK_AT, c, row, "");
+        let float = |c: &str| data.m2da_float(TABLE_LOOK_AT, c, row, "");
+        Some(Self::from_row(RawRow {
+            rows: [int("LookCenterAnimation")?, int("LookupAnimation")?, int("LookDownAnimation")?],
+            min_yaw: float("MinAnimationYaw")?,
+            max_yaw: float("MaxAnimationYaw")?,
+            min_pitch: float("MinAnimationPitch")?,
+            max_pitch: float("MaxAnimationPitch")?,
+            min_speed: float("MinSpeed")?,
+            max_speed: float("MaxSpeed")?,
+            slow_angle: float("SlowAngle")?,
+            fast_angle: float("FastAngle")?,
+            max_allowed_yaw: float("MaxAllowedYaw")?,
+            max_allowed_pitch: float("MaxAllowedPitch")?,
+        }))
+    }
+
+    /// The three parts' settings, eyes, head, body.
+    pub fn load_all(data: &dyn Data) -> Option<[Self; 3]> {
+        Some([
+            Self::load(data, Which::Eyes)?,
+            Self::load(data, Which::Head)?,
+            Self::load(data, Which::Body)?,
+        ])
+    }
+
+    /// The shipped table's three rows (look_at.gda in the install's 2da.erf, read with ghilana), for a test.
+    pub fn shipped() -> [Self; 3] {
+        let row = |rows, min_speed, max_speed, slow, fast, yaw, pitch| RawRow {
+            rows,
+            min_yaw: -45.0,
+            max_yaw: 45.0,
+            min_pitch: -45.0,
+            max_pitch: 45.0,
+            min_speed,
+            max_speed,
+            slow_angle: slow,
+            fast_angle: fast,
+            max_allowed_yaw: yaw,
+            max_allowed_pitch: pitch,
+        };
+        [
+            Self::from_row(row([12, 13, 14], 360.0, 360.0, 10.0, 25.0, 20.0, 10.0)),
+            Self::from_row(row([4, 5, 6], 20.0, 200.0, 20.0, 55.0, 45.0, 10.0)),
+            Self::from_row(row([7, 8, 9], 96.0, 96.0, 10.0, 25.0, 45.0, 30.0)),
+        ]
+    }
+}
+
+/// The weights and the place in the sweep a part's clips are at: the weights of the centre, up and down clips, and where the yaw
+/// puts the time, 0 to 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Part {
-    pub yaw: f32,
-    pub pitch: f32,
-    pub speed: f32,
+pub struct Pose {
+    pub weights: [f32; 3],
+    pub sweep: f32,
 }
 
-impl Part {
-    /// Looking straight ahead and none turning.
-    pub const NEUTRAL: Self = Self {
-        yaw: 0.0,
-        pitch: 0.0,
-        speed: -1.0,
-    };
+/// One part's controller: the exe's `PartLookAtController` (0x44 bytes; `Update` 0x007F53E0). It holds where the part is turned to
+/// (a quaternion from the creature's facing), the speed it turns at (-1 for none begun), and the settings' speeds times the
+/// look-at's multiplier.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Controller {
+    pub config: PartConfig,
+    /// The quaternion the part is at (+0x24 of the look-at's struct, +0x20 of the controller's).
+    current: Quat,
+    /// +0x10: the speed it turns at, only rising while a turn lasts.
+    speed: f32,
+    /// +8 and +0xC: the settings' speeds times the multiplier (`SetTurnSpeedMultiplier` 0x006C9F10).
+    min_speed: f32,
+    max_speed: f32,
+    /// +0x18: the creature has all three clips of the part (`HasAnimation` 0xA5D920); a part without them stays at the identity.
+    has_clips: bool,
+    pose: Pose,
 }
 
-/// The limits and speeds of a part: `look_at` table 229's rows (Eyes, Head), in degrees and degrees a second: the most it may
-/// turn in yaw and pitch, and its speed from the angle left to turn.
-#[derive(Clone, Copy, Debug)]
-pub struct Limits {
-    pub yaw: f32,
-    pub pitch: f32,
-    pub slow: (f32, f32),
-    pub fast: (f32, f32),
+impl Controller {
+    pub fn new(config: PartConfig, has_clips: bool) -> Self {
+        Self {
+            config,
+            current: Quat::IDENTITY,
+            speed: -1.0,
+            min_speed: config.min_speed,
+            max_speed: config.max_speed,
+            has_clips,
+            pose: Pose {
+                weights: [1.0, 0.0, 0.0],
+                sweep: 0.5,
+            },
+        }
+    }
+
+    /// Where the part is.
+    pub fn current(&self) -> Quat {
+        self.current
+    }
+
+    pub fn has_clips(&self) -> bool {
+        self.has_clips
+    }
+
+    /// The yaw and the pitch of where the part is (`Quaternion::Yaw` 0x004EE310, `Pitch` 0x004EE370), radians.
+    pub fn angles(&self) -> (f32, f32) {
+        let (yaw, pitch, _) = self.current.to_euler_zxy();
+        (yaw, pitch)
+    }
+
+    /// The pose the part's clips are at.
+    pub fn pose(&self) -> Pose {
+        self.pose
+    }
+
+    /// The time in a clip of `length` seconds the sweep is at: the clip's first 1/30 s is a placeholder, so the sweep runs from
+    /// there to the end (`NormalizedToClipTime`, 0x007F53C0).
+    pub fn clip_time(&self, length: f32) -> f32 {
+        self.pose.sweep * (length - 1.0 / 30.0) + 1.0 / 30.0
+    }
+
+    /// Looking straight ahead and none turning (`ResetToNeutral` 0x006CAB90's reset of the controllers).
+    pub fn reset(&mut self) {
+        self.current = Quat::IDENTITY;
+        self.speed = -1.0;
+    }
+
+    /// `SetTurnSpeedMultiplier` (0x006C9F10), one part's share: the settings' speeds times `k`, the turn in hand forgotten.
+    pub fn set_multiplier(&mut self, k: f32) {
+        self.min_speed = self.config.min_speed * k;
+        self.max_speed = self.config.max_speed * k;
+        self.speed = -1.0;
+    }
+
+    /// `PartLookAtController::Update` (0x007F53E0), given the quaternion the part is to look along (from the creature's facing): the
+    /// target limited as the settings allow, the part turned toward it at a speed from the angle left to turn (a snap where
+    /// the step reaches it), its yaw and pitch held to the range the clips cover; those are the pose.
+    pub fn update(&mut self, dt: f32, target: Quat) {
+        if !self.has_clips {
+            self.current = Quat::IDENTITY;
+            return;
+        }
+        let cfg = self.config;
+        let q = limit_target(target, &cfg);
+        let dot = self.current.dot(q).abs();
+        let t = (1.0 - (dot - cfg.cos_fast) / (cfg.cos_slow - cfg.cos_fast)).clamp(0.0, 1.0);
+        let candidate = (self.max_speed - self.min_speed) * t + self.min_speed;
+        self.speed = self.speed.max(candidate);
+        let step = self.speed * dt;
+        if f64::from(step) > 1.570_796_3 || (f64::from(step) * 0.5).cos() as f32 <= dot {
+            self.current = q;
+            self.speed = -1.0;
+        } else {
+            let to = normalize_or_zero(q.rotate([0.0, 1.0, 0.0]));
+            let from = normalize_or_zero(self.current.rotate([0.0, 1.0, 0.0]));
+            let axis = normalize_or_zero(cross(from, to));
+            self.current = (Quat::from_axis_angle(axis, step) * self.current).normalize();
+        }
+        let (yaw, pitch, _) = self.current.to_euler_zxy();
+        let yaw = yaw.clamp(cfg.min_yaw, cfg.max_yaw.max(cfg.min_yaw));
+        let pitch = pitch.clamp(cfg.min_pitch, cfg.max_pitch.max(cfg.min_pitch));
+        self.current = Quat::from_yaw_pitch(yaw, pitch);
+        let ratio = |p: f32, end: f32| if end.abs() > 0.0 { p / end } else { 0.0 };
+        let (up, down) = if pitch <= 0.0 {
+            (0.0, ratio(pitch, cfg.min_pitch))
+        } else {
+            (ratio(pitch, cfg.max_pitch), 0.0)
+        };
+        let span = cfg.max_yaw - cfg.min_yaw;
+        self.pose = Pose {
+            weights: [1.0 - (up + down), up, down],
+            sweep: if span.abs() > 0.0 { (yaw - cfg.min_yaw) / span } else { 0.0 },
+        };
+    }
 }
 
-pub const EYES: Limits = Limits {
-    yaw: 20.0,
-    pitch: 10.0,
-    slow: (10.0, 360.0),
-    fast: (25.0, 360.0),
-};
-pub const HEAD: Limits = Limits {
-    yaw: 45.0,
-    pitch: 10.0,
-    slow: (20.0, 20.0),
-    fast: (55.0, 200.0),
-};
-/// The clips' sweep and the pitch that gives a clip full weight (table 229's animation range), degrees.
-pub const ANIMATION_RANGE: f32 = 45.0;
-/// The height of a creature's eyes over its feet, where the engine takes the midpoint of its eye bones (0x006A1BF0).
-pub const EYE_HEIGHT: f32 = 1.6;
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// The target limited as the controller limits it (`PartLookAtController::Update` 0x007F53E0, 0x007F5456 to 0x007F5599): one
+/// limit on the whole rotation's angle, `a * MaxAllowedYaw + (1 - a) * MaxAllowedPitch`, where `a` is |z| of the normalised cross
+/// product of the neutral forward and the target's (the constant at 0x00C11C80 is (0, 0, 1): read in the data), so a turn about
+/// the vertical takes the yaw limit and one about a horizontal axis the pitch limit. A target whose |w| is under cos(limit / 2) is
+/// rebuilt as that angle about the same axis (`FromAxisAngle` 0x004CBC40), taken to its yaw and pitch and put together again
+/// with no roll.
+pub fn limit_target(target: Quat, cfg: &PartConfig) -> Quat {
+    let ahead = normalize_or_zero(target.rotate([0.0, 1.0, 0.0]));
+    let axis = normalize_or_zero(cross([0.0, 1.0, 0.0], ahead));
+    let a = axis[2].abs();
+    let limit = (1.0 - a) * cfg.allowed_pitch + cfg.allowed_yaw * a;
+    if target.w.abs() >= (f64::from(limit) * 0.5).cos() as f32 {
+        return target;
+    }
+    let (yaw, pitch, _) = Quat::from_axis_angle(axis, limit).to_euler_zxy();
+    Quat::from_yaw_pitch(yaw, pitch)
+}
 
 /// A yaw and a pitch as one turn, yaw about z then pitch about x (0x004EE200).
 pub fn turn_of((yaw, pitch): (f32, f32)) -> Quat {
     Quat::from_yaw_pitch(yaw, pitch)
 }
 
-/// The target (yaw, pitch) limited as the controller limits its target quaternion (`PartLookAtController::Update` 0x007F53E0,
-/// 0x007F5456 to 0x007F54E9; lib-agent-2, DAOLib dev/ANIMATION.md "Clamp"): one limit on the whole rotation's angle,
-/// `a * MaxAllowedYaw + (1 - a) * MaxAllowedPitch`, where `a` is |z| of the normalised cross product of the neutral and the
-/// target direction (the constant at 0x00C11C80 is (0, 0, 1)), so a turn about the vertical takes the yaw limit, one about a
-/// horizontal axis the pitch limit and a slanted one the blend. A rotation whose |w| is under cos(limit / 2) is rebuilt about
-/// its own axis at the limit (0x004CBC40); there are no separate yaw and pitch clamps. INFERRED (#169): that the direction
-/// crossed with the target's is the neutral forward (+y), the quaternion being relative to the creature's facing.
-pub fn limited(target: (f32, f32), limits: &Limits) -> (f32, f32) {
-    let q = turn_of(target);
-    let ahead = q.rotate([0.0, 1.0, 0.0]);
-    // Y x v.
-    let axis = normalize_or_zero([ahead[2], 0.0, -ahead[0]]);
-    let a = axis[2].abs();
-    let limit = (a * limits.yaw.to_radians() + (1.0 - a) * limits.pitch.to_radians()).min(PI);
-    if q.w.abs() >= (limit / 2.0).cos() {
-        return target;
-    }
-    let about = normalize_or_zero([q.x, q.y, q.z]);
-    let sign = if q.w.is_sign_negative() { -1.0 } else { 1.0 };
-    let about = [about[0] * sign, about[1] * sign, about[2] * sign];
-    let (yaw, pitch, _) = Quat::from_axis_angle(about, limit).to_euler_zxy();
-    (yaw, pitch)
+/// Which parts are on: the three bytes at +8 (eyes, head, body) and the alternate three at +0xB that the look-at uses while a shot
+/// is loaded (+0xE; `LookAt::Apply` 0x006CA990). Made (`InitState` 0x006C9F80) with the eyes and head on and the body off in both;
+/// the stance switch (`CCCreature::SetCombatTrees` 0x006A7F30) puts the eyes and head off in the first set for combat and on out of
+/// it; the loaded shot's set has the body on and the eyes and head off (`end_shared.rs`: the projectile load sets it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Switches {
+    pub primary: [bool; 3],
+    pub alternate: [bool; 3],
+    /// +0xE: the alternate set is the one in use.
+    pub loaded: bool,
 }
 
-/// A part turned toward a target (yaw, pitch) as `PartLookAtController::Update` does (with the controllers' turn-speed
-/// multiplier, `LookAt::SetTurnSpeedMultiplier` 0x006C9F10: their speeds times k): the target limited to what the part may
-/// turn, the speed from the angle left (rising only while the turn lasts), a step that reaches the target snapping to it.
-pub fn turn(part: &mut Part, target: (f32, f32), limits: &Limits, multiplier: f32, dt: f32) {
-    let (yaw, pitch) = limited(target, limits);
-    let (dy, dp) = (yaw - part.yaw, pitch - part.pitch);
-    let left = (dy * dy + dp * dp).sqrt();
-    if left < 1e-4 {
-        part.yaw = yaw;
-        part.pitch = pitch;
-        part.speed = -1.0;
-        return;
-    }
-    let degrees = left.to_degrees();
-    let t = ((degrees - limits.slow.0) / (limits.fast.0 - limits.slow.0).max(1e-3)).clamp(0.0, 1.0);
-    let candidate = (limits.slow.1 + (limits.fast.1 - limits.slow.1) * t).to_radians() * multiplier;
-    part.speed = part.speed.max(candidate);
-    let step = part.speed * dt;
-    if step >= left {
-        part.yaw = yaw;
-        part.pitch = pitch;
-        part.speed = -1.0;
-    } else {
-        part.yaw += dy * step / left;
-        part.pitch += dp * step / left;
-    }
-}
-
-/// The head and the eyes of a creature.
-#[derive(Clone, Copy, Debug)]
-pub struct Parts {
-    pub head: Part,
-    pub eyes: Part,
-}
-
-impl Default for Parts {
+impl Default for Switches {
     fn default() -> Self {
-        Self::neutral()
+        Self {
+            primary: [true, true, false],
+            alternate: [true, true, false],
+            loaded: false,
+        }
     }
+}
+
+impl Switches {
+    /// The set in use, eyes, head, body.
+    pub fn in_use(&self) -> [bool; 3] {
+        if self.loaded { self.alternate } else { self.primary }
+    }
+
+    /// `CCCreature::SetCombatTrees` (0x006A7F30): bytes 8 and 9 are 1 out of combat and 0 in it.
+    pub fn set_stance(&mut self, combat: bool) {
+        self.primary[0] = !combat;
+        self.primary[1] = !combat;
+    }
+}
+
+/// The body, the head and the eyes of a creature: the three controllers `LookAt::Apply` (0x006CA990) runs in turn, each handed
+/// what the one before left: the target times the conjugate of where that part now is (`ApplyPart` 0x006CA150).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Parts {
+    pub eyes: Controller,
+    pub head: Controller,
+    pub body: Controller,
+    pub switches: Switches,
 }
 
 impl Parts {
-    /// Both looking straight ahead and none turning (`ResetToNeutral`).
-    pub const fn neutral() -> Self {
+    /// The three controllers for these settings (eyes, head, body) and which of them have their three clips.
+    pub fn new(config: [PartConfig; 3], has_clips: [bool; 3]) -> Self {
         Self {
-            head: Part::NEUTRAL,
-            eyes: Part::NEUTRAL,
+            eyes: Controller::new(config[0], has_clips[0]),
+            head: Controller::new(config[1], has_clips[1]),
+            body: Controller::new(config[2], has_clips[2]),
+            switches: Switches::default(),
         }
     }
 
-    /// The parts in the engine's order, the head before the eyes (0x006CA990), each handed what the one before left: the
-    /// target times the conjugate of where that part now is (0x006CA150), so the eyes turn only by what the head does not.
-    pub fn turn(&mut self, target: (f32, f32), multiplier: f32, dt: f32) {
-        turn(&mut self.head, target, &HEAD, multiplier, dt);
-        let rest = turn_of(target) * turn_of((self.head.yaw, self.head.pitch)).conjugate();
-        let (yaw, pitch, _) = rest.to_euler_zxy();
-        turn(&mut self.eyes, (yaw, pitch), &EYES, multiplier, dt);
+    /// All three looking straight ahead and none turning (`ResetToNeutral` 0x006CAB90).
+    pub fn reset(&mut self) {
+        for c in [&mut self.eyes, &mut self.head, &mut self.body] {
+            c.reset();
+        }
+    }
+
+    /// `SetTurnSpeedMultiplier` (0x006C9F10): all three.
+    pub fn set_multiplier(&mut self, k: f32) {
+        for c in [&mut self.eyes, &mut self.head, &mut self.body] {
+            c.set_multiplier(k);
+        }
+    }
+
+    /// `LookAt::Apply` (0x006CA990) with the target rotation: the body, the head and the eyes in turn. A part that is on is
+    /// updated to the target it is handed; one that is off is sent to neutral (updated to the identity, unless it is there
+    /// already, 0x006CA1AA, when it hands nothing on); either way the next part's target is this one's times the conjugate of
+    /// where this one is.
+    pub fn apply(&mut self, target: Quat, dt: f32) {
+        let on = self.switches.in_use();
+        let mut rest = target;
+        for (c, on) in [(&mut self.body, on[2]), (&mut self.head, on[1]), (&mut self.eyes, on[0])] {
+            if on {
+                c.update(dt, rest);
+            } else if c.current.w.abs() < 0.9999 {
+                c.update(dt, Quat::IDENTITY);
+            } else {
+                continue;
+            }
+            rest = rest * c.current.conjugate();
+        }
+    }
+}
+
+/// The globals table's numbers the glances read (`GetGlobalFloat` of table 105, column Value; 0x00A2CD70): rows 0 and 1 the time
+/// between decisions in ms, 2 the percent chance to look at the player, 3 to 6 the turn speed multipliers' ranges, 9 and 10 the
+/// distance limits of the player-select and nearby-NPC slots. A row the install lacks reads 0, as the exe's default is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Globals {
+    pub min_time: f32,
+    pub max_time: f32,
+    pub percent_player: f32,
+    pub look_speed: (f32, f32),
+    pub away_speed: (f32, f32),
+    pub player_select_distance: f32,
+    pub nearby_distance: f32,
+}
+
+impl Globals {
+    pub fn load(data: &dyn Data) -> Self {
+        let g = |row: i32| data.m2da_float(TABLE_GLOBALS, "Value", row, "").unwrap_or(0.0);
+        Self {
+            min_time: g(0),
+            max_time: g(1),
+            percent_player: g(2),
+            look_speed: (g(3), g(4)),
+            away_speed: (g(5), g(6)),
+            player_select_distance: g(9),
+            nearby_distance: g(10),
+        }
+    }
+
+    /// The shipped globals.gda's values, for a test.
+    pub fn shipped() -> Self {
+        Self {
+            min_time: 1500.0,
+            max_time: 4000.0,
+            percent_player: 70.0,
+            look_speed: (0.75, 1.0),
+            away_speed: (0.4, 0.6),
+            player_select_distance: 25.0,
+            nearby_distance: 5.0,
+        }
+    }
+
+    /// The squared distance limits of the four candidate slots (`InitializeLookAtThresholds` 0x006C9E80, the array at
+    /// 0x00C35784): the attack target's and slot 1's 65505.0, the player-select's and the nearby NPC's the globals squared.
+    pub fn slot_limits(&self) -> [f32; 4] {
+        [
+            SLOT_LIMIT,
+            SLOT_LIMIT,
+            self.player_select_distance * self.player_select_distance,
+            self.nearby_distance * self.nearby_distance,
+        ]
+    }
+}
+
+/// The squared distance of the first two slots (0x477FE100 = 65505.0, about 256 m).
+pub const SLOT_LIMIT: f32 = 65505.0;
+
+/// The eye hooks of a model, in the order `GetModelEyePlacement` (0x006CA450) tries them: crust node 5, else 6, else 1.
+pub const EYE_HOOKS: [i32; 3] = [5, 6, 1];
+
+/// Where an object's eyes are (`LookAt::GetObjectEyePlacement` 0x006CABF0 through `GetModelEyePlacement`): the world place of the
+/// first of its model's crust hooks 5, 6 and 1 that it has, as the host posed it (`CreatureData::crust_nodes`), else the
+/// object's own place (+0x120).
+pub fn eye_place(crust: &[(i32, [f32; 3])], position: [f32; 3]) -> [f32; 3] {
+    EYE_HOOKS
+        .iter()
+        .find_map(|h| crust.iter().find(|(id, _)| id == h).map(|(_, at)| *at))
+        .unwrap_or(position)
+}
+
+/// An object's eyes in the world: [`eye_place`] of its crust nodes and place.
+pub fn eyes_of(world: &crate::world::World, object: u32) -> Option<[f32; 3]> {
+    let o = world.get(object)?;
+    Some(eye_place(&o.creature.crust_nodes, o.position))
+}
+
+/// What the attack-target slot (slot 0) holds (`LookAt::FillAttackTargetSlot` 0x006CACD0): the creature's attack target (the combat
+/// data's +4); but with a loaded shot the front projectile of its queue (+0x158) decides: its target if it has one, else the
+/// slot is the creature itself and the place its eyes are taken to is the projectile's destination point (`AimInfo` +4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AttackSlot {
+    None,
+    Object(u32),
+    Point([f32; 3]),
+}
+
+pub fn attack_slot(world: &crate::world::World, creature: u32) -> AttackSlot {
+    let Some(o) = world.get(creature) else {
+        return AttackSlot::None;
+    };
+    let projectile = o
+        .creature
+        .loaded
+        .queue
+        .first()
+        .and_then(|&id| world.get(id))
+        .and_then(|p| p.projectile.as_ref());
+    match projectile {
+        None => o.creature.attack_target.map_or(AttackSlot::None, AttackSlot::Object),
+        Some(p) if world.get(p.target).is_some() => AttackSlot::Object(p.target),
+        Some(p) => AttackSlot::Point(p.point),
     }
 }
 
@@ -157,17 +500,18 @@ pub fn target_of(aim: Option<(f32, f32)>) -> (f32, f32) {
     })
 }
 
-/// The slots in order, the first whose object is near enough (slot 1 with no limit, slot 3 within 5 m) and in front of the
-/// creature (a positive dot with its forward axis, 0x008D8B60): each slot with its object's place (none for an empty slot or
-/// the creature itself) and its range. The angles to it from `eye`, with the creature's `facing`.
-pub fn aim(eye: [f32; 3], facing: f32, slots: [(Option<[f32; 3]>, f32); 2]) -> Option<(f32, f32)> {
+/// The four candidate slots in order (attack target, 1, player-select, glance), the first whose object is under its slot's squared
+/// distance limit ([`Globals::slot_limits`], tested strictly) and in front of the creature (a positive dot with its forward
+/// axis, 0x008D8B60): each slot with its object's eyes (none for an empty slot). The angles to it from `eye`, with the creature's
+/// `facing`. INFERRED: that the forward axis is the horizontal facing, so the test is |yaw| under a quarter turn.
+pub fn aim(eye: [f32; 3], facing: f32, slots: [Option<[f32; 3]>; 4], limits: [f32; 4]) -> Option<(f32, f32)> {
     slots
         .into_iter()
+        .zip(limits)
         .filter_map(|(place, limit)| {
-            let t = place?;
-            let p = [t[0], t[1], t[2] + EYE_HEIGHT];
+            let p = place?;
             let d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
-            ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() <= limit).then(|| angles(eye, facing, p))
+            ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < limit).then(|| angles(eye, facing, p))
         })
         .find(|(yaw, _)| yaw.abs() < FRAC_PI_2)
 }
@@ -264,78 +608,229 @@ impl Aim {
     }
 }
 
-/// A creature's glances: who it looks at, when it next decides, the multiplier on its turn speeds and its own random numbers.
+/// A creature's glances (`LookAt::Update` 0x006CAD80): who it looks at (slot 3), the milliseconds to its next decision, and the
+/// multiplier on its turn speeds. Its random numbers are the engine's two streams ([`Randoms`]): the decision's roll and the
+/// time to the next from the shared stream (`RandomBelow` 0x0053DF70), the multiplier on gaining a target from the look-at's own
+/// (`s_randomSeed`, 0x00C35780) and on losing one from the shared stream again (`RandomUnitFloat` 0x0053DEF0).
 #[derive(Clone, Debug)]
 pub struct Glance {
     /// The object it glances at (slot 3 of the four candidate slots, `LookAt::SetTargetSlot` 0x006CA950).
     pub target: Option<u32>,
-    /// The milliseconds to its next glance decision.
-    pub next: f32,
-    /// Whether it had a target last frame, for the multiplier drawn as one is acquired or lost.
+    /// +0x148: the milliseconds to its next glance decision (the made look-at has 0, so the first frame decides).
+    pub next: i32,
+    /// +0x130: whether it had a target last frame, for the multiplier drawn as one is acquired or lost.
     pub had: bool,
-    /// The multiplier on its turn speeds (0.75 to 1 on acquiring a target, 0.4 to 0.6 on losing one).
+    /// The multiplier on its turn speeds (`SetTurnSpeedMultiplier`).
     pub multiplier: f32,
-    pub rng: u32,
+}
+
+impl Default for Glance {
+    fn default() -> Self {
+        Self {
+            target: None,
+            next: 0,
+            had: false,
+            multiplier: 1.0,
+        }
+    }
 }
 
 impl Glance {
-    pub fn new(rng: u32, next: f32) -> Self {
-        Self {
-            target: None,
-            next,
-            had: false,
-            multiplier: 1.0,
-            rng,
-        }
-    }
-
-    /// The next of the creature's random numbers, 0 to 1.
-    pub fn random(&mut self) -> f32 {
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 17;
-        self.rng ^= self.rng << 5;
-        (self.rng % 10_000) as f32 / 10_000.0
-    }
-
-    /// The glance decision: every 1.5 to 4 s, 70 % to look at the player when not looking, and half to go on looking when
-    /// looking; the controlled creature (`controlled`) has none.
-    pub fn decide(&mut self, dt: f32, controlled: bool, player: u32) {
-        self.next -= dt * 1000.0;
+    /// The glance decision of the automatic mode: the controlled creature has none (its slot 3 is cleared); a creature whose slot 3
+    /// is empty or the controlled creature's counts its countdown down (the frame's milliseconds, truncated) and at 0 rolls 0 to 99:
+    /// under the percent chance (70) it looks at the controlled creature if it was not, and under half of it goes on looking if it
+    /// was; otherwise it looks away. The next decision is a draw below the span of the two times, plus the least (1500 to 3999 ms).
+    /// A slot 3 holding anything else is left alone and counts nothing.
+    pub fn decide(&mut self, dt: f32, controlled: bool, player: u32, globals: &Globals, rng: &mut Randoms) {
         if controlled {
             self.target = None;
-        } else if self.next <= 0.0 {
-            let roll = self.random() * 100.0;
-            let looking = self.target == Some(player);
-            let want = if looking { roll < 35.0 } else { roll < 70.0 };
-            self.target = want.then_some(player);
-            self.next = 1500.0 + self.random() * 2500.0;
+            return;
         }
+        if self.target.is_some() && self.target != Some(player) {
+            return;
+        }
+        if self.next >= 1 {
+            self.next -= (dt * 1000.0) as i32;
+            return;
+        }
+        let roll = rng.shared_below(100) as i32;
+        let percent = globals.percent_player as i32;
+        let looking = self.target == Some(player);
+        let keep = if looking { roll < percent >> 1 } else { roll < percent };
+        self.target = keep.then_some(player);
+        let (least, most) = (globals.min_time as i32, globals.max_time as i32);
+        self.next = rng.shared_below((most - least).max(0) as u32) as i32 + least;
     }
 
-    /// The multiplier on the turn speeds, drawn as a target is acquired (0.75 to 1) or lost (0.4 to 0.6, globals rows 3 to 6).
-    pub fn acquire(&mut self, aimed: bool) {
-        if aimed != self.had {
-            let r = self.random();
-            self.multiplier = if aimed { 0.75 + r * 0.25 } else { 0.4 + r * 0.2 };
-        }
+    /// The multiplier on the turn speeds, drawn as a target is acquired (`least + (most - least) * r` of the look-at's own stream,
+    /// 0.75 to 1) or lost (0.4 to 0.6, the shared stream's unit). Returns it when it changed, for `SetTurnSpeedMultiplier`.
+    pub fn acquire(&mut self, aimed: bool, globals: &Globals, rng: &mut Randoms) -> Option<f32> {
+        let changed = if !self.had && aimed {
+            let (least, most) = globals.look_speed;
+            Some(least + (most - least) * rng.look_at_unit())
+        } else if self.had && !aimed {
+            let (least, most) = globals.away_speed;
+            Some(least + (most - least) * rng.shared_unit())
+        } else {
+            None
+        };
         self.had = aimed;
+        if let Some(k) = changed {
+            self.multiplier = k;
+        }
+        changed
     }
-}
-
-/// How a part's clips are mixed at its yaw and pitch: the yaw the time in the clips (-45 degrees at their start to +45 at
-/// their end, from 1/30 s) and the pitch the weights of the up or the down clip and the centre's the rest: the time and the
-/// weights of the centre, up and down clips, for clips of `length` seconds.
-pub fn clip_mix(part: &Part, length: f32) -> (f32, [f32; 3]) {
-    let range = ANIMATION_RANGE.to_radians();
-    let u = ((part.yaw / range + 1.0) / 2.0).clamp(0.0, 1.0);
-    let time = u * (length - 1.0 / 30.0) + 1.0 / 30.0;
-    let lean = (part.pitch / range).clamp(-1.0, 1.0);
-    (time, [1.0 - lean.abs(), lean.max(0.0), (-lean).max(0.0)])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const EYES: usize = 0;
+    const HEAD: usize = 1;
+
+    fn parts(has_clips: [bool; 3]) -> Parts {
+        Parts::new(PartConfig::shipped(), has_clips)
+    }
+
+    fn angle_of(q: Quat) -> f32 {
+        2.0 * q.w.abs().clamp(0.0, 1.0).acos()
+    }
+
+    fn run(p: &mut Parts, target: (f32, f32), seconds: f32) {
+        for _ in 0..(seconds * 60.0) as usize {
+            p.apply(turn_of(target), 1.0 / 60.0);
+        }
+    }
+
+    /// The table's rows come out as `PartConfig::Load` leaves them: radians, the slow and fast angles as cosines of half, and the most
+    /// allowed held to the clips' range (a row allowing more than the range covers is cut to it, a negative one to 0).
+    #[test]
+    fn a_row_is_loaded_in_radians_and_held_to_the_range() {
+        let [eyes, head, body] = PartConfig::shipped();
+        assert!((eyes.allowed_yaw - 20f32.to_radians()).abs() < 1e-5);
+        assert!((eyes.allowed_pitch - 10f32.to_radians()).abs() < 1e-5);
+        assert!((head.allowed_yaw - 45f32.to_radians()).abs() < 1e-5);
+        assert!((body.allowed_pitch - 30f32.to_radians()).abs() < 1e-5);
+        assert!((head.cos_slow - (10f32.to_radians()).cos()).abs() < 1e-5);
+        assert!((head.cos_fast - (27.5f32.to_radians()).cos()).abs() < 1e-5);
+        assert!((head.max_speed - 200f32.to_radians()).abs() < 1e-4);
+        let wide = |yaw, pitch| {
+            PartConfig::from_row(RawRow {
+                rows: [0; 3],
+                min_yaw: -30.0,
+                max_yaw: 45.0,
+                min_pitch: -45.0,
+                max_pitch: 45.0,
+                min_speed: 1.0,
+                max_speed: 1.0,
+                slow_angle: 10.0,
+                fast_angle: 20.0,
+                max_allowed_yaw: yaw,
+                max_allowed_pitch: pitch,
+            })
+        };
+        let c = wide(90.0, -5.0);
+        assert!((c.allowed_yaw - 30f32.to_radians()).abs() < 1e-5, "the range's start, negated");
+        assert_eq!(c.allowed_pitch, 0.0);
+    }
+
+    /// A turn about the vertical takes the yaw limit, one about a horizontal axis the pitch limit, a slanted one the blend.
+    #[test]
+    fn the_limit_blends_by_the_axis() {
+        let head = PartConfig::shipped()[HEAD];
+        let (yaw, pitch) = (head.allowed_yaw, head.allowed_pitch);
+        let vertical = angle_of(limit_target(turn_of((1.5, 0.0)), &head));
+        assert!((vertical - yaw).abs() < 1e-3, "vertical: {vertical}");
+        let horizontal = angle_of(limit_target(turn_of((0.0, 1.0)), &head));
+        assert!((horizontal - pitch).abs() < 1e-3, "horizontal: {horizontal}");
+        let slanted = angle_of(limit_target(turn_of((1.0, 1.0)), &head));
+        assert!(slanted > pitch + 1e-3 && slanted < yaw - 1e-3, "slanted: {slanted}");
+        // Inside the limit nothing changes.
+        let inside = turn_of((0.1, 0.05));
+        assert_eq!(limit_target(inside, &head), inside);
+    }
+
+    /// The head's speed is its slow speed for a small turn and its fast one for a big one, and it never goes under what it has
+    /// reached while a turn lasts; the eyes are flat at 360 degrees a second.
+    #[test]
+    fn a_part_turns_at_a_speed_from_the_angle_left() {
+        let mut head = Controller::new(PartConfig::shipped()[HEAD], true);
+        head.update(0.1, turn_of((5f32.to_radians(), 0.0)));
+        let (yaw, _) = head.angles();
+        assert!((yaw - 2f32.to_radians()).abs() < 1e-3, "slow: {} degrees in 0.1 s", yaw.to_degrees());
+        let mut head = Controller::new(PartConfig::shipped()[HEAD], true);
+        head.update(0.05, turn_of((40f32.to_radians(), 0.0)));
+        let (yaw, _) = head.angles();
+        assert!(yaw.to_degrees() > 4.0, "fast: {} degrees in 0.05 s", yaw.to_degrees());
+        // The multiplier scales it.
+        let mut slow = Controller::new(PartConfig::shipped()[HEAD], true);
+        slow.set_multiplier(0.5);
+        slow.update(0.05, turn_of((40f32.to_radians(), 0.0)));
+        assert!(slow.angles().0 < yaw);
+    }
+
+    /// The body turns first, takes what its limits allow (45 degrees of yaw), and hands the rest to the head, which hands what it
+    /// cannot take to the eyes: the three add up to the target.
+    #[test]
+    fn each_part_is_handed_what_the_one_before_left() {
+        let mut p = parts([true; 3]);
+        p.switches.primary[2] = true;
+        run(&mut p, (80f32.to_radians(), 0.0), 4.0);
+        let (body, head, eyes) = (p.body.angles().0, p.head.angles().0, p.eyes.angles().0);
+        assert!((body - 45f32.to_radians()).abs() < 2e-3, "body {}", body.to_degrees());
+        assert!((head - 35f32.to_radians()).abs() < 2e-3, "head {}", head.to_degrees());
+        assert!(eyes.abs() < 2e-3, "eyes {}", eyes.to_degrees());
+        // With the body off (its usual state) the head takes 45 and the eyes the other 20 they may.
+        let mut p = parts([true; 3]);
+        run(&mut p, (80f32.to_radians(), 0.0), 4.0);
+        assert!(p.body.angles().0.abs() < 1e-4);
+        assert!((p.head.angles().0 - 45f32.to_radians()).abs() < 2e-3);
+        assert!((p.eyes.angles().0 - 20f32.to_radians()).abs() < 2e-3);
+        // No target: all come home.
+        run(&mut p, (0.0, 0.0), 4.0);
+        assert!(p.head.angles().0.abs() < 1e-3 && p.eyes.angles().0.abs() < 1e-3);
+    }
+
+    /// A part without its clips stays at neutral and hands the whole target on; one switched off (the eyes and head in combat) goes
+    /// home, the next part getting what is left.
+    #[test]
+    fn a_part_without_clips_or_switched_off_hands_the_target_on() {
+        let mut p = parts([true, false, true]);
+        run(&mut p, (30f32.to_radians(), 0.0), 2.0);
+        assert!(p.head.angles().0.abs() < 1e-6);
+        assert!((p.eyes.angles().0 - 20f32.to_radians()).abs() < 2e-3, "the eyes take what they may of the whole");
+        let mut p = parts([true; 3]);
+        run(&mut p, (30f32.to_radians(), 0.0), 2.0);
+        assert!(p.head.angles().0 > 0.4);
+        p.switches.set_stance(true);
+        run(&mut p, (30f32.to_radians(), 0.0), 3.0);
+        // Home, as near as the exe takes it: a part within |w| 0.9999 (1.6 degrees) of neutral is left (0x006CA1C3).
+        assert!(p.head.angles().0.abs() < 0.03 && p.eyes.angles().0.abs() < 0.03);
+        // A loaded shot uses the alternate set: the body on, the eyes and head off.
+        p.switches.alternate = [false, false, true];
+        p.switches.loaded = true;
+        run(&mut p, (30f32.to_radians(), 0.0), 3.0);
+        assert!((p.body.angles().0 - 30f32.to_radians()).abs() < 2e-3);
+        assert!(p.head.angles().0.abs() < 0.03);
+    }
+
+    /// The clips' pose: the yaw sets the time in the clips from -45 degrees at their start to +45 at their end, the pitch the
+    /// up or the down clip's weight and the centre the rest.
+    #[test]
+    fn the_pose_is_the_sweep_and_the_weights() {
+        let mut c = Controller::new(PartConfig::shipped()[HEAD], true);
+        c.update(10.0, turn_of((0.0, 0.0)));
+        let pose = c.pose();
+        assert!((pose.sweep - 0.5).abs() < 1e-5 && pose.weights == [1.0, 0.0, 0.0]);
+        assert!((c.clip_time(6.0) - (0.5 * (6.0 - 1.0 / 30.0) + 1.0 / 30.0)).abs() < 1e-5);
+        c.update(10.0, turn_of((0.0, 5f32.to_radians())));
+        let pose = c.pose();
+        assert!((pose.weights[1] - 5.0 / 45.0).abs() < 1e-3 && pose.weights[2] == 0.0);
+        assert!((pose.weights.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+        c.update(10.0, turn_of((0.0, -5f32.to_radians())));
+        assert!((c.pose().weights[2] - 5.0 / 45.0).abs() < 1e-3);
+    }
 
     /// The aim is rebuilt only when asked for: a target set looks at it (yaw and pitch each held to a quarter turn), and
     /// losing it falls back to the neutral offset, never to the last target (`RecomputeTargetRotation` 0x006CA250).
@@ -350,7 +845,7 @@ mod tests {
         // Behind the creature: the yaw is held at a quarter turn, not the half turn.
         aim.set_target_position(Some([0.0, -5.0, 0.0]));
         let q = aim.recompute([0.0; 3], Quat::IDENTITY);
-        assert!(2.0 * q.w.abs().clamp(0.0, 1.0).acos() <= FRAC_PI_2 + 1e-3);
+        assert!(angle_of(q) <= FRAC_PI_2 + 1e-3);
         aim.set_neutral_offset(0.3, 0.0);
         aim.set_target_position(None);
         assert_eq!(aim.recompute([0.0; 3], Quat::IDENTITY), Quat::from_yaw_pitch(0.3, 0.0));
@@ -360,114 +855,120 @@ mod tests {
         assert_eq!(aim.recompute([0.0; 3], Quat::IDENTITY), Quat::IDENTITY);
     }
 
-    fn angle_of(t: (f32, f32)) -> f32 {
-        2.0 * turn_of(t).w.abs().clamp(0.0, 1.0).acos()
-    }
-
-    /// A turn about the vertical takes the yaw limit, one about a horizontal axis the pitch limit, a slanted one the blend.
-    #[test]
-    fn the_limit_blends_by_the_axis() {
-        let (yaw, pitch) = (HEAD.yaw.to_radians(), HEAD.pitch.to_radians());
-        let vertical = limited((1.5, 0.0), &HEAD);
-        assert!(
-            (angle_of(vertical) - yaw).abs() < 1e-3,
-            "vertical: {}",
-            angle_of(vertical)
-        );
-        let horizontal = limited((0.0, 1.0), &HEAD);
-        assert!(
-            (angle_of(horizontal) - pitch).abs() < 1e-3,
-            "horizontal: {}",
-            angle_of(horizontal)
-        );
-        let slanted = limited((1.0, 1.0), &HEAD);
-        let angle = angle_of(slanted);
-        assert!(angle > pitch + 1e-3 && angle < yaw - 1e-3, "slanted: {angle}");
-        // Inside the limit nothing changes.
-        assert_eq!(limited((0.1, 0.05), &HEAD), (0.1, 0.05));
-    }
-
-    /// The head turns first and the eyes only by what it leaves: a target past the head's limit leaves the eyes the rest, and
-    /// both end in the target's direction within their limits.
-    #[test]
-    fn the_eyes_turn_by_what_the_head_leaves() {
-        let mut parts = Parts::neutral();
-        let target = (60f32.to_radians(), 0.0);
-        for _ in 0..600 {
-            parts.turn(target, 1.0, 1.0 / 60.0);
-        }
-        assert!((parts.head.yaw - HEAD.yaw.to_radians()).abs() < 1e-3);
-        assert!(
-            (parts.eyes.yaw - 15f32.to_radians()).abs() < 2e-3,
-            "{}",
-            parts.eyes.yaw.to_degrees()
-        );
-        // No target: both come home.
-        for _ in 0..600 {
-            parts.turn((0.0, 0.0), 1.0, 1.0 / 60.0);
-        }
-        assert!(parts.head.yaw.abs() < 1e-3 && parts.eyes.yaw.abs() < 1e-3);
-    }
-
     /// A point ahead is yaw 0, one to the creature's left (the game's +x negative: facing 0 is along +y) is positive about
-    /// the exe's sign, and a point behind is not aimed at.
+    /// the exe's sign; the first of the four slots near enough (strictly under its squared limit) and in front is the aim.
     #[test]
     fn the_aim_is_the_first_slot_in_front_and_in_range() {
-        let eye = [0.0, 0.0, EYE_HEIGHT];
-        let (yaw, pitch) = angles(eye, 0.0, [0.0, 3.0, EYE_HEIGHT]);
+        let eye = [0.0, 0.0, 1.6];
+        let (yaw, pitch) = angles(eye, 0.0, [0.0, 3.0, 1.6]);
         assert!(yaw.abs() < 1e-6 && pitch.abs() < 1e-6);
-        let (yaw, _) = angles(eye, 0.0, [-3.0, 0.0, EYE_HEIGHT]);
+        let (yaw, _) = angles(eye, 0.0, [-3.0, 0.0, 1.6]);
         assert!((yaw - FRAC_PI_2).abs() < 1e-5);
+        let limits = Globals::shipped().slot_limits();
         // Slot 1 behind, slot 3 in front and near: slot 3.
-        let found = aim(
-            eye,
-            0.0,
-            [(Some([0.0, -2.0, 0.0]), f32::INFINITY), (Some([0.0, 3.0, 0.0]), 5.0)],
-        );
+        let found = aim(eye, 0.0, [None, Some([0.0, -2.0, 1.6]), None, Some([0.0, 3.0, 1.6])], limits);
         assert!(found.is_some_and(|(yaw, _)| yaw.abs() < 1e-5));
-        // Slot 3 beyond 5 m: none.
-        assert!(aim(eye, 0.0, [(None, f32::INFINITY), (Some([0.0, 6.0, 0.0]), 5.0)]).is_none());
+        // Slot 3 at 6 m is past its 5 m; slot 2 (the player-select's) takes 25 m.
+        assert!(aim(eye, 0.0, [None, None, None, Some([0.0, 6.0, 1.6])], limits).is_none());
+        assert!(aim(eye, 0.0, [None, None, Some([0.0, 6.0, 1.6]), None], limits).is_some());
+        // Slot 0 is first when in range.
+        let first = aim(eye, 0.0, [Some([-3.0, 0.0, 1.6]), None, None, Some([0.0, 3.0, 1.6])], limits);
+        assert!(first.is_some_and(|(yaw, _)| (yaw - FRAC_PI_2).abs() < 1e-5));
         assert_eq!(target_of(None), (0.0, 0.0));
         assert_eq!(target_of(Some((3.0, -3.0))), (FRAC_PI_2, -FRAC_PI_2));
     }
 
-    /// The glance decision runs every 1.5 to 4 s, the controlled creature never glances, and a target gained or lost draws its
-    /// multiplier from the engine's ranges.
+    /// The eyes are the model's crust hook 5, else 6, else 1; a model with none has its object's own place.
     #[test]
-    fn a_glance_is_decided_every_few_seconds() {
-        let mut g = Glance::new(2463534242, 100.0);
-        g.decide(0.05, false, 7);
-        assert!(g.target.is_none() && g.next == 50.0);
-        let mut decided = 0;
-        for _ in 0..2000 {
-            let before = g.next;
-            g.decide(0.01, false, 7);
-            if g.next > before {
-                decided += 1;
-                assert!((1500.0..=4000.0).contains(&g.next));
-            }
-        }
-        assert!(decided >= 4);
-        g.decide(0.01, true, 7);
-        assert!(g.target.is_none());
-        g.acquire(true);
-        assert!((0.75..=1.0).contains(&g.multiplier));
-        g.acquire(false);
-        assert!((0.4..=0.6).contains(&g.multiplier));
+    fn the_eyes_are_the_first_eye_hook_the_model_has() {
+        let at = |x| [x, 0.0, 1.7];
+        assert_eq!(eye_place(&[(1, at(1.0)), (6, at(6.0)), (5, at(5.0))], [0.0; 3]), at(5.0));
+        assert_eq!(eye_place(&[(1, at(1.0)), (6, at(6.0))], [0.0; 3]), at(6.0));
+        assert_eq!(eye_place(&[(1, at(1.0))], [0.0; 3]), at(1.0));
+        assert_eq!(eye_place(&[(2, at(2.0))], [9.0, 9.0, 0.0]), [9.0, 9.0, 0.0]);
     }
 
-    /// The clips' time follows the yaw from -45 to +45 degrees, the pitch gives the up or the down clip its weight and the
-    /// centre the rest.
+    /// The attack target is slot 0, and a loaded shot's projectile overrides it: its target when it has one, else its point.
     #[test]
-    fn the_clips_are_mixed_by_the_yaw_and_pitch() {
-        let at = |yaw: f32, pitch: f32| clip_mix(&Part { yaw, pitch, speed: 0.0 }, 2.0);
-        let (time, w) = at(-1.0, 0.0);
-        assert!((time - 1.0 / 30.0).abs() < 1e-6 && w == [1.0, 0.0, 0.0]);
-        let (time, _) = at(1.0, 0.0);
-        assert!((time - 2.0).abs() < 1e-6);
-        let (_, w) = at(0.0, 0.5 * ANIMATION_RANGE.to_radians());
-        assert_eq!(w, [0.5, 0.5, 0.0]);
-        let (_, w) = at(0.0, -ANIMATION_RANGE.to_radians());
-        assert_eq!(w, [0.0, 0.0, 1.0]);
+    fn the_attack_slot_is_the_attack_target_or_the_loaded_shots() {
+        use crate::combat::attack::Flying;
+        use crate::effects::projectiles::Projectile;
+        use crate::world::{ObjectType, World};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let archer = world.add(ObjectType::Creature, "archer", "", area, [0.0; 3]);
+        let foe = world.add(ObjectType::Creature, "foe", "", area, [5.0, 0.0, 0.0]);
+        assert_eq!(attack_slot(&world, archer), AttackSlot::None);
+        world.get_mut(archer).unwrap().creature.attack_target = Some(foe);
+        assert_eq!(attack_slot(&world, archer), AttackSlot::Object(foe));
+        let arrow = world.add(ObjectType::Projectile, "", "", crate::vm::value::OBJECT_INVALID, [0.0; 3]);
+        let shot = |target| Projectile {
+            kind: 1,
+            point: [7.0, 7.0, 1.0],
+            target,
+            crust: 0,
+            wide_angle: false,
+            event_target: crate::vm::value::OBJECT_INVALID,
+            impact: None,
+            flight: None,
+            flying: Flying::new([0.0; 3]),
+            hits: Vec::new(),
+            last: 0.0,
+            landed: false,
+        };
+        world.get_mut(arrow).unwrap().projectile = Some(shot(crate::vm::value::OBJECT_INVALID));
+        world.get_mut(archer).unwrap().creature.loaded.load(arrow);
+        assert_eq!(attack_slot(&world, archer), AttackSlot::Point([7.0, 7.0, 1.0]));
+        world.get_mut(arrow).unwrap().projectile = Some(shot(foe));
+        assert_eq!(attack_slot(&world, archer), AttackSlot::Object(foe));
+    }
+
+    /// The decision draws a roll of 100 and the time to the next from the shared stream (38, then 7719 from its launch state): a
+    /// roll under 70 looks at the player, the next time is 1500 plus the draw below 2500; the controlled creature has none, and a
+    /// creature glancing at someone else counts nothing.
+    #[test]
+    fn a_glance_is_decided_from_the_shared_stream() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut g = Glance::default();
+        g.decide(0.016, false, 7, &globals, &mut rng);
+        assert_eq!(g.target, Some(7), "a roll of 38 is under 70");
+        assert_eq!(g.next, 7719 % 2500 + 1500);
+        let before = g.next;
+        g.decide(0.5, false, 7, &globals, &mut rng);
+        assert_eq!(g.next, before - 500);
+        // Looking, a roll of 35 or more looks away (it takes half of 70).
+        g.next = 0;
+        let mut seen = [false; 2];
+        for _ in 0..200 {
+            g.next = 0;
+            g.target = Some(7);
+            g.decide(0.0, false, 7, &globals, &mut rng);
+            seen[usize::from(g.target.is_some())] = true;
+            assert!((1500..4000).contains(&g.next));
+        }
+        assert!(seen[0] && seen[1]);
+        g.target = Some(9);
+        g.next = 0;
+        g.decide(1.0, false, 7, &globals, &mut rng);
+        assert_eq!((g.target, g.next), (Some(9), 0));
+        g.decide(0.01, true, 7, &globals, &mut rng);
+        assert!(g.target.is_none());
+    }
+
+    /// The multiplier is drawn as a target is gained (0.75 to 1, the look-at's own stream) or lost (0.4 to 0.6, the shared one),
+    /// and only then; the two streams are not each other's.
+    #[test]
+    fn the_multiplier_is_drawn_as_a_target_is_gained_or_lost() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut g = Glance::default();
+        let k = g.acquire(true, &globals, &mut rng).expect("gained");
+        assert!((k - (0.75 + 0.25 * 38.0 / 32767.0)).abs() < 1e-6);
+        assert_eq!(g.acquire(true, &globals, &mut rng), None);
+        let k = g.acquire(false, &globals, &mut rng).expect("lost");
+        assert!((k - (0.4 + 0.2 * 38.0 / 32767.0)).abs() < 1e-6, "the shared stream's first unit");
+        assert_eq!(g.acquire(false, &globals, &mut rng), None);
+        assert_eq!(g.multiplier, k);
     }
 }
