@@ -7237,3 +7237,969 @@ gog,decision,note
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00401ca0,replaced,"Messages::IObservable::IObservable: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x00401cb0,not-needed,Messages::IObservable::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x004029f0,not-needed,Messages::Observable::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x00402a90,replaced,"Messages::MessageObserver::RegisterClass: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x00413e50,not-needed,CommitOptionsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00413e90,not-needed,CommitOptionsMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x004141e0,not-needed,CommitOptionsMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00414250,not-needed,CommitOptionsMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x004740b0,replaced,"MessageRegistry::Get: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x00474130,not-needed,"Online::HttpRecord::HttpRecord: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00474190,not-needed,"Online::EntitlementInfo::EntitlementInfo: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004741e0,not-needed,"Online::EntitlementInfo::~EntitlementInfo: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00474240,replaced,StringTable::GetStringAtOffset: raw GFF4 or string-blob accessor (read in full above: a one-line store or lookup); DAOLib core reads the formats.
+0x00474290,not-needed,"OnlineFeatures::Achievement::Achievement: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004743a0,not-needed,"OnlineFeatures::Achievement::~Achievement: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004744b0,not-needed,"ReConnectMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004744e0,not-needed,"ReConnectMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00474fd0,not-needed,Messages::MessageFactoryEntry::~MessageFactoryEntry: destructor plumbing; Rust drops it.
+0x00475040,not-needed,"ReConnectMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00475980,not-needed,"ReConnectMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004759f0,not-needed,"ReConnectMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004784b0,not-needed,Messages::MessageFactoryEntry::~MessageFactoryEntry`adjustor{4}': destructor plumbing; Rust drops it.
+0x004785a0,not-needed,"Messages::Private::MemberFunctionMessageHandler<OnlineFeatures,ReConnectMessage,&OnlineFeatures::HandleMessage>::Handle: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00489290,not-needed,"Messages::RegisterText<ReConnectMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b24f0,not-needed,"RefreshBalanceAndEntitlementsMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2520,not-needed,"RefreshBalanceAndEntitlementsMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2540,not-needed,"OpenTechnicalHelpMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2570,not-needed,"OpenTechnicalHelpMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2590,not-needed,"BuyDownloadMessage::BuyDownloadMessage: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b25f0,not-needed,"BuyDownloadMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2620,not-needed,"BuyDownloadMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2640,not-needed,"BuyDownloadMessage::BuyDownloadMessage_copy: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b26b0,not-needed,"InstallContentMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b26e0,not-needed,"InstallContentMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2700,not-needed,"DisplayInformationDialogMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2730,not-needed,"DisplayInformationDialogMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2750,not-needed,"RetryDownloadOrInstallMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2780,not-needed,"RetryDownloadOrInstallMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b27a0,not-needed,"SetOfferSeenMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b27d0,not-needed,"SetOfferSeenMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b27f0,not-needed,"SetAddInSeenMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2820,not-needed,"SetAddInSeenMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2840,not-needed,"UpdateGameMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2870,not-needed,"UpdateGameMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2ef0,not-needed,"RefreshBalanceAndEntitlementsMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2f50,not-needed,"BuyDownloadMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b2fc0,not-needed,"InstallContentMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3040,not-needed,"DisplayInformationDialogMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b30c0,not-needed,"RetryDownloadOrInstallMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3140,not-needed,"OpenTechnicalHelpMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b31a0,not-needed,"SetOfferSeenMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3220,not-needed,"SetAddInSeenMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b32a0,not-needed,"UpdateGameMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3410,not-needed,"RefreshBalanceAndEntitlementsMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3480,not-needed,"RefreshBalanceAndEntitlementsMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b34f0,not-needed,"OpenTechnicalHelpMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3560,not-needed,"OpenTechnicalHelpMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b35d0,not-needed,"BuyDownloadMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3640,not-needed,"BuyDownloadMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b36b0,not-needed,"InstallContentMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3720,not-needed,"InstallContentMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3790,not-needed,"DisplayInformationDialogMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3800,not-needed,"DisplayInformationDialogMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3870,not-needed,"RetryDownloadOrInstallMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b38e0,not-needed,"RetryDownloadOrInstallMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3950,not-needed,"SetOfferSeenMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b39c0,not-needed,"SetOfferSeenMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3a30,not-needed,"SetAddInSeenMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3aa0,not-needed,"SetAddInSeenMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3b10,not-needed,"UpdateGameMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b3b80,not-needed,"UpdateGameMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b4700,not-needed,"Messages::RegisterText<RefreshBalanceAndEntitlementsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b47c0,not-needed,"Messages::RegisterText<BuyDownloadMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b4880,not-needed,"Messages::RegisterText<InstallContentMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b4940,not-needed,"Messages::RegisterText<DisplayInformationDialogMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b4a00,not-needed,"Messages::RegisterText<RetryDownloadOrInstallMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b4ac0,not-needed,"Messages::RegisterText<OpenTechnicalHelpMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b4b80,not-needed,"Messages::RegisterText<SetOfferSeenMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b4c40,not-needed,"Messages::RegisterText<SetAddInSeenMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004b4d00,not-needed,"Messages::RegisterText<UpdateGameMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x004c4e40,not-needed,Messages::Observable::~Observable: destructor plumbing; Rust drops it.
+0x004c4f10,replaced,"Messages::Observable::RemoveObserver: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004c4f30,replaced,"Messages::Observable::NotifyObservers: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004c4fe0,replaced,"Messages::Observable::AddObserver: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004c5080,replaced,"Messages::MessageObserver::MessageObserver: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004c50e0,not-needed,Messages::MessageObserver::~MessageObserver: destructor plumbing; Rust drops it.
+0x004c5150,replaced,"Messages::MessageObserver::OnNotify: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004c5170,replaced,"Messages::MessageObserver::GetClassInfo: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004c51a0,not-needed,Messages::MessageObserver::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x004c51c0,not-needed,Messages::MessageObserver::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x004c51d0,not-needed,Messages::Observer::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x004c51f0,not-needed,Messages::MessageObserver::MessageObserver_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x004c5270,not-needed,Messages::MessageObserver::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x004d1fc0,replaced,Messages::EnsureMessageSuffix: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004d2070,not-needed,Messages::Message::Message: message constructor (stores arguments into fields); plumbing.
+0x004d2080,not-needed,Messages::Message::Message_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x004d20a0,not-needed,Messages::Message::~Message: destructor plumbing; Rust drops it.
+0x004d20b0,not-needed,Messages::Message::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x004d20e0,replaced,"Messages::Post: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004d2160,replaced,stdext::hash_map::_Lower_bound: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004d22b0,replaced,Messages::MessageFactory::CreateByHash: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004d2320,replaced,Messages::FromText: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004d7f20,replaced,"MessageRegistry::AssignClassId: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004d7f40,replaced,"MessageRegistry::GetRow: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004d7f80,replaced,"MessageRegistry::Row::GetSlot: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004d7fb0,not-needed,Messages::PostedMessage::PostedMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x004d8230,replaced,"MessageRegistry::HasHandler: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004d82a0,replaced,"MessageRegistry::Find: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004d8330,replaced,"MessageRegistry::Dispatch: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004d8380,replaced,"MessageRegistry::DeliverPosted: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004d9190,replaced,"MessageRegistry::Register: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004e4230,not-needed,RimLoadedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x004e4270,not-needed,RimUnloadedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x004e96b0,replaced,"Messages::Observer::StopObserving: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004e96e0,replaced,"Messages::Observer::ObservableDestroyed: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004e9710,replaced,"Messages::Observer::Observer: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004e9730,replaced,"Messages::Observer::Observe: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004e9770,replaced,"Messages::Observer::StopObservingAll: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004e9860,not-needed,Messages::Observer::~Observer: destructor plumbing; Rust drops it.
+0x004e98c0,replaced,"Messages::MessageReceiver::MessageReceiver: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004e98d0,not-needed,Messages::MessageReceiver::MessageReceiver_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x004e98e0,replaced,"Messages::MessageReceiver::GetClassInfo: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x004e98f0,not-needed,Messages::MessageReceiver::~MessageReceiver: destructor plumbing; Rust drops it.
+0x004e9910,not-needed,Messages::MessageReceiver::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x004ea390,replaced,Messages::DataStream::DataStream: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004ea3a0,not-needed,Messages::DataStream::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x004ea3c0,not-needed,Messages::InputStringDataStream::~InputStringDataStream: destructor plumbing; Rust drops it.
+0x004ea430,replaced,Messages::InputStringDataStream::ReadByte: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004ea450,replaced,Messages::InputStringDataStream::ReadInt2: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004ea470,replaced,Messages::InputStringDataStream::ReadInt4: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004ea490,replaced,Messages::InputStringDataStream::ReadFloat4: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004ea4b0,not-needed,Messages::InputStringDataStream::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x004ea4d0,replaced,Messages::InputStringDataStream::SetText: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004ea9e0,replaced,Messages::InputStringDataStream::ReadWChar: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004eab70,replaced,Messages::InputStringDataStream::ReadString: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004eac00,replaced,Messages::InputStringDataStream::ReadBool: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004eac10,replaced,Messages::InputStringDataStream::ReadInt16: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004eac20,replaced,Messages::InputStringDataStream::ReadUInt16: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004eac30,replaced,Messages::InputStringDataStream::ReadInt32: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004eac40,replaced,Messages::InputStringDataStream::ReadUInt32: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004eac50,replaced,Messages::InputStringDataStream::ReadFloat: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004eac60,replaced,Messages::InputStringDataStream::InputStringDataStream: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004eacc0,replaced,Messages::InputStringDataStream::ReadLine: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004edc90,replaced,Messages::StreamReadInt2: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004edcc0,replaced,Messages::StreamReadInt4: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004edd00,replaced,Endian::SwapColorArray: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x004edd30,replaced,Messages::StreamReadFloat4: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x00511350,replaced,"Messages::Private::MessageHandler::Handle_ScaleformManagerReceiver: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x0051b000,not-needed,PlayMovieMessage::PlayMovieMessage: message constructor (stores arguments into fields); plumbing.
+0x0051b060,not-needed,PlayMovieMessage::PlayMovieMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0051b0d0,not-needed,Stub::MessageWithWStringAt4_Destroy: message constructor (stores arguments into fields); plumbing.
+0x0051b130,not-needed,StopMovieMessage::StopMovieMessage: message constructor (stores arguments into fields); plumbing.
+0x0051b190,not-needed,StopMovieMessage::StopMovieMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0051b200,not-needed,PushGUIScreenMessage::PushGUIScreenMessage_FromName: message constructor (stores arguments into fields); plumbing.
+0x0051b260,not-needed,PushGUIScreenMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0051b2a0,not-needed,PushGUIScreenMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0051b300,not-needed,PushGUIScreenMessage::PushGUIScreenMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0051c890,not-needed,PlayMovieMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0051c8c0,not-needed,PlayMovieMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0051c930,not-needed,PlayMovieMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0051c950,not-needed,PlayMovieMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0051c9c0,not-needed,Stub::ScalarDeletingDestructor_MessageWString4: destructor plumbing; Rust drops it.
+0x0051c9e0,not-needed,StopMovieMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0051ca10,not-needed,StopMovieMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0051ca80,not-needed,StopMovieMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0051caa0,not-needed,StopMovieMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0051cb10,not-needed,PushGUIScreenMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0051cb80,not-needed,PushGUIScreenMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00524be0,replaced,Messages::FromCallbackText: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x00525ef0,replaced,"Messages::RegisterText<PrintToConsoleMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00525fb0,replaced,"Messages::RegisterText<PrintToLogMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00526070,replaced,"Messages::RegisterText<PrintToLogWindowMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00526130,replaced,"Messages::RegisterText<RunConsoleCommandMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x005261f0,replaced,"Messages::RegisterText<RunClientScriptMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x005262b0,replaced,"Messages::RegisterText<RunScriptMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00526370,replaced,"Messages::RegisterText<SetCursorMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00527080,replaced,Messages::GFxValueDataStream::SetValues: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x005270d0,replaced,Messages::GFxValueDataStream::GFxValueDataStream: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x00527110,replaced,Messages::GFxValueDataStream::ReadUInt8: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x00527160,replaced,Messages::GFxValueDataStream::ReadInt16: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x00527190,replaced,Messages::GFxValueDataStream::ReadUInt16: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x00527280,not-needed,Messages::GFxValueDataStream::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x005d4110,not-needed,SaveGameMessage::SaveGameMessage: message constructor (stores arguments into fields); plumbing.
+0x005d4170,not-needed,SaveGameMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005d41b0,not-needed,SaveGameMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005d4210,replaced,SaveGameMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x005d4250,not-needed,SaveGameMessage::SaveGameMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x005d42e0,not-needed,ResumeGameMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005d4320,not-needed,ResumeGameMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005d4380,not-needed,LoadExternalSaveMessage::LoadExternalSaveMessage: message constructor (stores arguments into fields); plumbing.
+0x005d43e0,not-needed,LoadExternalSaveMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005d4420,not-needed,LoadExternalSaveMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005d4480,not-needed,LoadExternalSaveMessage::LoadExternalSaveMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x005d4880,not-needed,GUIDialogResultMessage::GUIDialogResultMessage: message constructor (stores arguments into fields); plumbing.
+0x005d48e0,not-needed,GUIDialogResultMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005d4910,not-needed,GUIDialogResultMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005d4930,not-needed,GUIDialogResultMessage::GUIDialogResultMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x005d49a0,not-needed,Stub::Message_Destructor_IntWString: destructor plumbing; Rust drops it.
+0x005d4a00,not-needed,LoadModuleSkipUnauthorizedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005d4a30,not-needed,LoadModuleSkipUnauthorizedMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005d4ac0,not-needed,GUIDialogResultMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x005d4b30,not-needed,LoadModuleSkipUnauthorizedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x005d4cf0,not-needed,SaveGameMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x005d4d60,not-needed,SaveGameMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x005d4dd0,not-needed,ResumeGameMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x005d4e40,not-needed,ResumeGameMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x005d4eb0,not-needed,LoadExternalSaveMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x005d4f50,not-needed,LoadExternalSaveMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x005d6110,not-needed,GUIDialogResultMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x005d6180,not-needed,GUIDialogResultMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x005d61f0,not-needed,Stub::ScalarDeletingDestructor_MessageIntWString8: destructor plumbing; Rust drops it.
+0x005d6210,not-needed,LoadModuleSkipUnauthorizedMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x005d6280,not-needed,LoadModuleSkipUnauthorizedMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x005dc200,replaced,"Messages::RegisterText<GUIDialogResultMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x005dc2c0,replaced,"Messages::RegisterText<LoadModuleSkipUnauthorizedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x005dd6d0,not-needed,SetClientOptionMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x005dd710,not-needed,RestoreDefaultsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605c40,not-needed,RotatePaperdollLeftMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605c70,not-needed,RotatePaperdollLeftMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605c90,not-needed,RotatePaperdollRightMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605cc0,not-needed,RotatePaperdollRightMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605ce0,not-needed,RotatePaperdollCameraMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605d10,not-needed,RotatePaperdollCameraMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605d30,not-needed,Stub::Message_Read_Float4_Float8: message constructor (stores arguments into fields); plumbing.
+0x00605d60,not-needed,UpdatePortraitMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605d90,not-needed,UpdatePortraitMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605e10,not-needed,SetFullScreenGUIMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605e50,not-needed,SetFullScreenGUIMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605eb0,not-needed,SetFullScreenGUIMessage::SetFullScreenGUIMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00605f20,not-needed,ToggleFullScreenGUIMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605f60,not-needed,HideFullScreenGUIMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00605fa0,not-needed,HideFullScreenGUIMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606000,not-needed,PopGUIScreenMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606040,not-needed,ShowCraftingGUIMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606080,not-needed,ShowCraftingGUIMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006060e0,not-needed,HideCraftingGUIMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606120,not-needed,HideCraftingGUIMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606180,not-needed,CycleFullScreenGUILeftMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006061c0,not-needed,RepairItemMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606200,not-needed,RepairItemMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606260,not-needed,AttachRuneToItemMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006062a0,not-needed,AttachRuneToItemMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606300,not-needed,DetachRuneFromItemMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606340,not-needed,DetachRuneFromItemMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006063a0,not-needed,SetSoundSetMessage::SetSoundSetMessage: message constructor (stores arguments into fields); plumbing.
+0x00606400,not-needed,SetSoundSetMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606440,not-needed,SetSoundSetMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006064a0,not-needed,SetSoundSetMessage::SetSoundSetMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00606510,not-needed,PlaySoundSetEntryMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606550,not-needed,PlaySoundSetEntryMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606f30,not-needed,Messages::MessageFactoryEntry::~MessageFactoryEntry: destructor plumbing; Rust drops it.
+0x006072e0,not-needed,ShowCraftingGUIMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607360,not-needed,HideCraftingGUIMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607a20,not-needed,RotatePaperdollLeftMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607a90,not-needed,RotatePaperdollRightMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607b00,not-needed,RotatePaperdollCameraMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607b70,not-needed,UpdatePortraitMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607bd0,not-needed,RepairItemMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607c30,not-needed,AttachRuneToItemMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607cb0,not-needed,DetachRuneFromItemMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607d30,not-needed,SetSoundSetMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00607e20,not-needed,PlaySoundSetEntryMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x0060a300,not-needed,RotatePaperdollLeftMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060a370,not-needed,RotatePaperdollLeftMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060a3e0,not-needed,RotatePaperdollRightMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060a450,not-needed,RotatePaperdollRightMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060a4c0,not-needed,RotatePaperdollCameraMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060a530,not-needed,RotatePaperdollCameraMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060a5a0,not-needed,UpdatePortraitMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060a610,not-needed,UpdatePortraitMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060a680,not-needed,SetFullScreenGUIMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060a6f0,not-needed,SetFullScreenGUIMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060a760,not-needed,HideFullScreenGUIMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060a7d0,not-needed,HideFullScreenGUIMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060a840,not-needed,ShowCraftingGUIMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060a8b0,not-needed,ShowCraftingGUIMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060a920,not-needed,HideCraftingGUIMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060a990,not-needed,HideCraftingGUIMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060aa00,not-needed,RepairItemMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060aa70,not-needed,RepairItemMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060aae0,not-needed,AttachRuneToItemMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060ab50,not-needed,AttachRuneToItemMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060abc0,not-needed,DetachRuneFromItemMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060ac30,not-needed,DetachRuneFromItemMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060aca0,not-needed,SetSoundSetMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060ad10,not-needed,SetSoundSetMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060ad80,not-needed,PlaySoundSetEntryMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0060adf0,not-needed,PlaySoundSetEntryMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060c100,not-needed,Messages::MessageFactoryEntry::~MessageFactoryEntry`adjustor{4}': destructor plumbing; Rust drops it.
+0x0060c480,replaced,"Messages::Private::MessageHandler::Handle: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x00611ae0,replaced,"Messages::RegisterText<GUI::ShowInventoryGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00611ba0,replaced,"Messages::RegisterText<GUI::HideInventoryGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00611c60,replaced,"Messages::RegisterText<GUI::ShowJournalGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00611d20,replaced,"Messages::RegisterText<GUI::HideJournalGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00611de0,replaced,"Messages::RegisterText<GUI::ShowConversationGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00611ea0,replaced,"Messages::RegisterText<GUI::HideConversationGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00611f60,replaced,"Messages::RegisterText<GUI::ShowCharGenGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612020,replaced,"Messages::RegisterText<GUI::HideCharGenGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006120e0,replaced,"Messages::RegisterText<GUI::ShowCraftingGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006121a0,replaced,"Messages::RegisterText<GUI::HideCraftingGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612260,replaced,"Messages::RegisterText<GUI::ShowContainerGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612320,replaced,"Messages::RegisterText<GUI::HideContainerGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006123e0,replaced,"Messages::RegisterText<GUI::UpdateFloatyLayerStageSizeMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006124a0,replaced,"Messages::RegisterText<GUI::GoToQuestMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612560,replaced,"Messages::RegisterText<GUI::GoToCodexMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612620,replaced,"Messages::RegisterText<GUI::GoToJournalPRCTabMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006126e0,replaced,"Messages::RegisterText<GUI::GoToItemMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006127a0,replaced,"Messages::RegisterText<GUI::GoToLevelUpMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612860,replaced,"Messages::RegisterText<GUI::GoToGuiWithFollowerMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612920,replaced,"Messages::RegisterText<GUI::GoToStoreMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006129e0,not-needed,"Messages::RegisterText<GUI::GoToForumsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00612aa0,not-needed,"Messages::RegisterText<GUI::GoToOnlineProfileMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00612b60,not-needed,"Messages::RegisterText<GUI::GoToForgotPasswordMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00612c20,replaced,"Messages::RegisterText<GUI::ShowDialogBoxMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612ce0,replaced,"Messages::RegisterText<GUI::ShowItemSplitDialogMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612da0,replaced,"Messages::RegisterText<GUI::RotatePaperdollLeftMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612e60,replaced,"Messages::RegisterText<GUI::RotatePaperdollRightMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612f20,replaced,"Messages::RegisterText<GUI::RotatePaperdollCameraMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00612fe0,replaced,"Messages::RegisterText<GUI::UpdatePortraitMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006130a0,replaced,"Messages::RegisterText<GUI::RepairItemMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00613160,replaced,"Messages::RegisterText<GUI::AttachRuneToItemMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00613220,replaced,"Messages::RegisterText<GUI::DetachRuneFromItemMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006132e0,replaced,"Messages::RegisterText<GUI::SetSoundSetMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006133a0,replaced,"Messages::RegisterText<GUI::TestSoundSetMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00613460,replaced,"Messages::RegisterText<GUI::PlaySoundSetEntryMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00613520,replaced,"Messages::RegisterText<GUI::StartDraggingMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006135e0,replaced,"Messages::RegisterText<GUI::StopDraggingMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006136a0,replaced,"Messages::RegisterText<GUI::DialogBoxClosedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006169f0,not-needed,LoadGameMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00616a30,not-needed,LoadGameMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00616aa0,not-needed,Stub::CopyConstruct_Int_WString_WString: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00616b10,not-needed,LoadGameMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00616b80,not-needed,LoadGameMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x006191a0,not-needed,ErrorResultMessage::ErrorResultMessage: message constructor (stores arguments into fields); plumbing.
+0x00619200,not-needed,ErrorResultMessage::ErrorResultMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00619270,not-needed,"SetForwardingIdMessage::SetForwardingIdMessage: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006192d0,not-needed,"SetForwardingIdMessage::SetForwardingIdMessage_copy: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619550,not-needed,"DoLoginMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006195b0,not-needed,"DoLogoutMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619610,not-needed,"DoCancelLoginMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619670,not-needed,ErrorResultMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x006196e0,not-needed,"BeginAccountCreationFlowMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619740,not-needed,"UpdateCountrySelectionMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006197c0,not-needed,"UpdateLanguageSelectionMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619840,not-needed,"DoCreateAccountMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006198a0,not-needed,"CancelAccountCreationMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619900,not-needed,"ViewTOSMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619960,not-needed,"CancelTOSMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006199c0,not-needed,"AcceptTOSMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619a20,not-needed,HandleOptionChangesMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00619a80,not-needed,"SetForwardingIdMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619b50,not-needed,"DoLoginMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619b80,not-needed,"DoLoginMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619bf0,not-needed,"DoLoginMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619c10,not-needed,"DoLoginMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619c80,not-needed,"DoLogoutMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619cb0,not-needed,"DoLogoutMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619d20,not-needed,"DoLogoutMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619d40,not-needed,"DoLogoutMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619db0,not-needed,"DoCancelLoginMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619de0,not-needed,"DoCancelLoginMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619e50,not-needed,"DoCancelLoginMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619e70,not-needed,"DoCancelLoginMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619ee0,not-needed,"BeginAccountCreationFlowMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619f10,not-needed,"BeginAccountCreationFlowMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619f80,not-needed,"BeginAccountCreationFlowMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00619fa0,not-needed,"BeginAccountCreationFlowMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a010,not-needed,"DoCreateAccountMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a040,not-needed,"DoCreateAccountMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a0b0,not-needed,"DoCreateAccountMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a0d0,not-needed,"DoCreateAccountMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a140,not-needed,"CancelAccountCreationMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a170,not-needed,"CancelAccountCreationMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a1e0,not-needed,"CancelAccountCreationMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a200,not-needed,"CancelAccountCreationMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a270,not-needed,"ViewTOSMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a2a0,not-needed,"ViewTOSMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a310,not-needed,"ViewTOSMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a330,not-needed,"ViewTOSMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a3a0,not-needed,"CancelTOSMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a3d0,not-needed,"CancelTOSMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a440,not-needed,"CancelTOSMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a460,not-needed,"CancelTOSMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a4d0,not-needed,"AcceptTOSMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a500,not-needed,"AcceptTOSMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a570,not-needed,"AcceptTOSMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a590,not-needed,"AcceptTOSMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a600,not-needed,"UpdateCountrySelectionMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a630,not-needed,"UpdateCountrySelectionMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a6a0,not-needed,"UpdateCountrySelectionMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a6c0,not-needed,"UpdateCountrySelectionMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a730,not-needed,"UpdateLanguageSelectionMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a760,not-needed,"UpdateLanguageSelectionMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a7d0,not-needed,"UpdateLanguageSelectionMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a7f0,not-needed,"UpdateLanguageSelectionMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061a860,not-needed,ErrorResultMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0061a890,not-needed,ErrorResultMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0061a900,not-needed,ErrorResultMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0061a920,replaced,Stub::MessageRead_Slot9_WString_0x4: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x0061a950,not-needed,ErrorResultMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0061a9c0,not-needed,HandleOptionChangesMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0061a9f0,not-needed,HandleOptionChangesMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0061aa60,not-needed,HandleOptionChangesMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0061aa80,not-needed,HandleOptionChangesMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0061aaf0,not-needed,"SetForwardingIdMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061ab20,not-needed,"SetForwardingIdMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061ab90,not-needed,"SetForwardingIdMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061abb0,not-needed,"SetForwardingIdMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061d970,not-needed,"Messages::RegisterText<DoLoginMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061da30,not-needed,"Messages::RegisterText<DoLogoutMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061daf0,not-needed,"Messages::RegisterText<DoCancelLoginMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061dbb0,replaced,"Messages::RegisterText<ErrorResultMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0061dc70,not-needed,"Messages::RegisterText<BeginAccountCreationFlowMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061dd30,not-needed,"Messages::RegisterText<UpdateCountrySelectionMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061ddf0,not-needed,"Messages::RegisterText<UpdateLanguageSelectionMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061deb0,not-needed,"Messages::RegisterText<DoCreateAccountMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061df70,not-needed,"Messages::RegisterText<CancelAccountCreationMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061e030,not-needed,"Messages::RegisterText<ViewTOSMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061e0f0,not-needed,"Messages::RegisterText<CancelTOSMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061e1b0,not-needed,"Messages::RegisterText<AcceptTOSMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0061e270,replaced,"Messages::RegisterText<HandleOptionChangesMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0061e330,not-needed,"Messages::RegisterText<SetForwardingIdMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006209d0,not-needed,"RetrieveAchievementListMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620a30,not-needed,"RetrieveAchievementInfoMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620ab0,not-needed,"ClearAchievementStatusMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620b30,not-needed,"RetrieveScreenshotListMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620b90,not-needed,"SelectScreenshotMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620c10,not-needed,"UploadSelectedScreenshotsMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620c70,not-needed,"DeleteSelectedScreenshotsMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620cd0,not-needed,"UnselectAllScreenshotsMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620d30,not-needed,"ScreenshotInfoChangedMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620db0,not-needed,"GUICanDeleteSSMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620e30,not-needed,"FilterScreenshotListMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620eb0,not-needed,"LoadScreenshotInfoMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620f30,not-needed,"RetrieveAchievementListMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620f60,not-needed,"RetrieveAchievementListMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620fd0,not-needed,"RetrieveAchievementListMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00620ff0,not-needed,"RetrieveAchievementListMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621060,not-needed,"RetrieveAchievementInfoMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621090,not-needed,"RetrieveAchievementInfoMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621100,not-needed,"RetrieveAchievementInfoMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621120,not-needed,"RetrieveAchievementInfoMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621190,not-needed,"ClearAchievementStatusMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006211c0,not-needed,"ClearAchievementStatusMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621230,not-needed,"ClearAchievementStatusMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621250,not-needed,"ClearAchievementStatusMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006212c0,not-needed,"RetrieveScreenshotListMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006212f0,not-needed,"RetrieveScreenshotListMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621360,not-needed,"RetrieveScreenshotListMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621380,not-needed,"RetrieveScreenshotListMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006213f0,not-needed,"SelectScreenshotMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621420,not-needed,"SelectScreenshotMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621490,not-needed,"SelectScreenshotMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006214b0,not-needed,"SelectScreenshotMessage::Read: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006214e0,not-needed,"SelectScreenshotMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621550,not-needed,"UploadSelectedScreenshotsMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621580,not-needed,"UploadSelectedScreenshotsMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006215f0,not-needed,"UploadSelectedScreenshotsMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621610,not-needed,"UploadSelectedScreenshotsMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621680,not-needed,"DeleteSelectedScreenshotsMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006216b0,not-needed,"DeleteSelectedScreenshotsMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621720,not-needed,"DeleteSelectedScreenshotsMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621740,not-needed,"DeleteSelectedScreenshotsMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006217b0,not-needed,"UnselectAllScreenshotsMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006217e0,not-needed,"UnselectAllScreenshotsMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621850,not-needed,"UnselectAllScreenshotsMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621870,not-needed,"UnselectAllScreenshotsMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006218e0,not-needed,"ScreenshotInfoChangedMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621910,not-needed,"ScreenshotInfoChangedMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621980,not-needed,"ScreenshotInfoChangedMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006219a0,not-needed,"ScreenshotInfoChangedMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621a10,not-needed,"GUICanDeleteSSMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621a40,not-needed,"GUICanDeleteSSMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621ab0,not-needed,"GUICanDeleteSSMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621ad0,not-needed,"GUICanDeleteSSMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621b40,not-needed,"FilterScreenshotListMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621b70,not-needed,"FilterScreenshotListMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621be0,not-needed,"FilterScreenshotListMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621c00,not-needed,"FilterScreenshotListMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621c70,not-needed,"LoadScreenshotInfoMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621ca0,not-needed,"LoadScreenshotInfoMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621d10,not-needed,"LoadScreenshotInfoMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00621d30,not-needed,"LoadScreenshotInfoMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00625bd0,not-needed,"Messages::RegisterText<RetrieveAchievementListMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00625c90,not-needed,"Messages::RegisterText<RetrieveAchievementInfoMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00625d50,not-needed,"Messages::RegisterText<ClearAchievementStatusMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00625e10,not-needed,"Messages::RegisterText<RetrieveScreenshotListMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00625ed0,not-needed,"Messages::RegisterText<SelectScreenshotMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00625f90,not-needed,"Messages::RegisterText<UploadSelectedScreenshotsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00626050,not-needed,"Messages::RegisterText<DeleteSelectedScreenshotsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00626110,not-needed,"Messages::RegisterText<UnselectAllScreenshotsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x006261d0,not-needed,"Messages::RegisterText<ScreenshotInfoChangedMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00626290,not-needed,"Messages::RegisterText<GUICanDeleteSSMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00626350,not-needed,"Messages::RegisterText<FilterScreenshotListMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00626410,not-needed,"Messages::RegisterText<LoadScreenshotInfoMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0062eab0,not-needed,FocusCameraOnObject::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0062eaf0,not-needed,FocusCameraOnObject::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0062eee0,not-needed,HideAlertMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0062ef10,not-needed,HideAlertMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0062ef30,not-needed,HideUberAlertMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0062ef60,not-needed,HideUberAlertMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0062efe0,not-needed,HideAlertMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x0062f060,not-needed,HideUberAlertMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x0062f0c0,replaced,Gff4::Field::StoreFloat: raw GFF4 or string-blob accessor (read in full above: a one-line store or lookup); DAOLib core reads the formats.
+0x0062f0e0,replaced,Data::StructAccessor::ReadFieldNameSet: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x0062f110,not-needed,FocusCameraOnObject::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0062f180,not-needed,FocusCameraOnObject::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0062f3a0,not-needed,HideAlertMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0062f410,not-needed,HideAlertMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0062f480,not-needed,HideUberAlertMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0062f4f0,not-needed,HideUberAlertMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00639530,replaced,"Messages::RegisterText<HideAlertMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006395f0,replaced,"Messages::RegisterText<HideUberAlertMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0063fe90,not-needed,UserTogglePauseMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0063fed0,not-needed,ShutDownToStartMenuMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0064ca70,not-needed,RefreshCreditEntriesMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0064cab0,not-needed,ShowCreditsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0064dc30,not-needed,AutoLevelUpMessage::AutoLevelUpMessage: message constructor (stores arguments into fields); plumbing.
+0x0064dc50,not-needed,AutoLevelUpMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0064dc90,not-needed,AutoLevelUpMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0064dcf0,not-needed,OpenStoreMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0064dd20,not-needed,OpenStoreMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0064dea0,not-needed,ShowPartyPickerMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0064dee0,not-needed,ShowPartyPickerMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0064df40,not-needed,Messages::Message::~Message: destructor plumbing; Rust drops it.
+0x0064f650,not-needed,DisplayFloatyMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0064f690,not-needed,DisplayFloatyMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0064f6f0,replaced,DisplayFloatyMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x0064f740,not-needed,DisplayFloatyMessage::DisplayFloatyMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0064f970,not-needed,DisplayFloatyMessage::~DisplayFloatyMessage: destructor plumbing; Rust drops it.
+0x00650ce0,not-needed,"TakeScreenshotMessage::TakeScreenshotMessage: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00650d60,not-needed,"TakeScreenshotMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00650da0,not-needed,"TakeScreenshotMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00650e00,not-needed,"TakeScreenshotMessage::Read: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00650e50,not-needed,"TakeScreenshotMessage::TakeScreenshotMessage_copy: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00650ef0,not-needed,"TakeScreenshotMessage::~TakeScreenshotMessage: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00652650,not-needed,AutoLevelUpMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x006526c0,not-needed,AutoLevelUpMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00652780,not-needed,OpenStoreMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x006527f0,not-needed,OpenStoreMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x006533d0,not-needed,ShowPartyPickerMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00653520,not-needed,ShowPartyPickerMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00655d90,not-needed,DisplayFloatyMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00655e00,not-needed,DisplayFloatyMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00655e70,not-needed,DisplayFloatyMessage::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x00658c50,not-needed,"TakeScreenshotMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00658eb0,not-needed,"TakeScreenshotMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00659010,not-needed,"TakeScreenshotMessage::`scalar deleting destructor': Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x0067a570,not-needed,OnMinimapScaleChangedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0067a5a0,not-needed,OnMinimapScaleChangedMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0067a880,not-needed,OnMinimapScaleChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x0067b920,not-needed,OnMinimapScaleChangedMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0067b990,not-needed,OnMinimapScaleChangedMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0067bc60,replaced,"Messages::Private::MessageHandler::Handle_CCAreaReceiver: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x00692df0,replaced,"Messages::MessageReceiver::CallInitMessageReceiver: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x0069e320,not-needed,AcquireItemMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0069e360,not-needed,DropItemMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0069e3a0,not-needed,UnequipItemMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0069e3e0,not-needed,SwitchWeaponSetMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0069e420,not-needed,SwitchWeaponSetMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0069ed70,not-needed,HideAbilityHeaderMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0069fd40,not-needed,SwitchWeaponSetMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0069fdb0,not-needed,SwitchWeaponSetMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x006a4cf0,replaced,"Messages::Private::MessageHandler::Handle_GameObjectReceiver: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
+0x006a4d30,not-needed,Messages::Private::MessageHandler::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x006cb430,not-needed,RefreshHeroesMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006cb470,not-needed,RefreshHeroesForImportMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006cb4b0,not-needed,SelectHeroMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006dbeb0,not-needed,SkipMovieMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006ead00,not-needed,SetActiveQuestMessage::SetActiveQuestMessage: message constructor (stores arguments into fields); plumbing.
+0x006ead60,not-needed,SetActiveQuestMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006eada0,not-needed,SetActiveQuestMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006eae00,not-needed,SetActiveQuestMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x006eae70,not-needed,SetActiveQuestMessage::SetActiveQuestMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x006eb320,not-needed,SetActiveQuestMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x006eb450,not-needed,SetActiveQuestMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x006f4cd0,replaced,"Messages::RegisterText<SetActiveQuestMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x006ffb30,not-needed,HideGUIScreenMessage::HideGUIScreenMessage_FromName: message constructor (stores arguments into fields); plumbing.
+0x006ffb90,not-needed,HideGUIScreenMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006ffbd0,not-needed,HideGUIScreenMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006ffc30,not-needed,HideGUIScreenMessage::HideGUIScreenMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x006ffca0,not-needed,WorldMapClosedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006ffce0,not-needed,WorldMapClosedMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006ffd40,not-needed,WorldMapPreTransitionMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006ffd80,not-needed,WorldMapPreTransitionMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006ffde0,not-needed,WorldMapSwapMapsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006ffe20,not-needed,WorldMapSwapMapsMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x006ffe80,not-needed,WorldMapPreTransitionMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00700170,not-needed,HideGUIScreenMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007001e0,not-needed,HideGUIScreenMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00700250,not-needed,WorldMapClosedMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007002c0,not-needed,WorldMapClosedMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00700330,not-needed,WorldMapPreTransitionMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007003a0,not-needed,WorldMapPreTransitionMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00700410,not-needed,WorldMapSwapMapsMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00700480,not-needed,WorldMapSwapMapsMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00701d30,replaced,"Messages::RegisterText<WorldMapClosedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00701df0,replaced,"Messages::RegisterText<WorldMapPreTransitionMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00701eb0,replaced,"Messages::RegisterText<WorldMapSwapMapsMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00709080,not-needed,ScriptDialogResultMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00709100,not-needed,ScriptDialogResultMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00709130,not-needed,ScriptDialogResultMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007091b0,not-needed,ScriptDialogResultMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007091d0,replaced,ScriptDialogResultMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x00709210,not-needed,ScriptDialogResultMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00709b70,replaced,"Messages::RegisterText<ScriptDialogResultMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0070aa00,not-needed,SelectPartyMemberIndexMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070aa40,not-needed,SelectPartyMemberIndexMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070aaa0,replaced,SelectPartyMemberIndexMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x0070abf0,not-needed,CameraZoomInMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070ac30,not-needed,CameraZoomOutMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070ac70,not-needed,PerformAbilityOnTargetUnderCursorMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070acb0,not-needed,PerformPrimaryActionOnTargetUnderCursorMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070acf0,not-needed,PerformPrimaryActionOnTargetUnderCursorMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070ad50,not-needed,HideAllFloatiesMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070ad90,not-needed,SetQuickslotMessage::SetQuickslotMessage: message constructor (stores arguments into fields); plumbing.
+0x0070ae00,not-needed,SetQuickslotMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070ae40,not-needed,SetQuickslotMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070aea0,replaced,SetQuickslotMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x0070aef0,not-needed,SetQuickslotMessage::SetQuickslotMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0070af80,not-needed,SetQuickslotMessage::~SetQuickslotMessage: destructor plumbing; Rust drops it.
+0x0070aff0,not-needed,EnableObjectGlowMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070b030,not-needed,EnableObjectGlowMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070b090,not-needed,DisableObjectGlowMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070b0d0,not-needed,DisableObjectGlowMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0070b130,not-needed,SetQuickslotMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x0070bc90,not-needed,SelectPartyMemberIndexMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0070bd00,not-needed,SelectPartyMemberIndexMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0070c180,not-needed,PerformPrimaryActionOnTargetUnderCursorMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0070c1f0,not-needed,PerformPrimaryActionOnTargetUnderCursorMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0070c260,not-needed,SetQuickslotMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0070c2d0,not-needed,SetQuickslotMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0070c340,not-needed,SetQuickslotMessage::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x0070c360,not-needed,EnableObjectGlowMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0070c3d0,not-needed,EnableObjectGlowMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0070c440,not-needed,DisableObjectGlowMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0070c4b0,not-needed,DisableObjectGlowMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x007133d0,replaced,"Messages::RegisterText<SetQuickslotMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00716a50,not-needed,ShowBookContentsMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00716ab0,not-needed,ShowBookFrontMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00716b10,not-needed,HideBookFrontMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00716b70,not-needed,HideBookBackMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00716bd0,not-needed,ShowBookContentsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00716c00,not-needed,ShowBookContentsMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00716c70,not-needed,ShowBookContentsMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00716c90,not-needed,ShowBookContentsMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00716d00,not-needed,ShowBookFrontMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00716d30,not-needed,ShowBookFrontMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00716da0,not-needed,ShowBookFrontMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00716dc0,not-needed,ShowBookFrontMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00716e30,not-needed,HideBookFrontMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00716e60,not-needed,HideBookFrontMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00716ed0,not-needed,HideBookFrontMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00716ef0,not-needed,HideBookFrontMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00716f60,not-needed,HideBookBackMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00716f90,not-needed,HideBookBackMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00717000,not-needed,HideBookBackMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00717020,not-needed,HideBookBackMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x007175b0,replaced,"Messages::RegisterText<ShowBookContentsMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00717670,replaced,"Messages::RegisterText<ShowBookFrontMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00717730,replaced,"Messages::RegisterText<HideBookFrontMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x007177f0,replaced,"Messages::RegisterText<HideBookBackMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00717bc0,not-needed,ExitToStartMenuMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00717c00,not-needed,FindAbilityChainsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00717c40,not-needed,FindAbilityChainsMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00717ca0,replaced,FindAbilityChainsMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x00717ce0,not-needed,FindAbilityChainsMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00717d60,not-needed,AreaTransitionMessage::AreaTransitionMessage: message constructor (stores arguments into fields); plumbing.
+0x00717dc0,not-needed,AreaTransitionMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00717e00,not-needed,AreaTransitionMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00717e60,not-needed,AreaTransitionMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00717ed0,not-needed,AreaTransitionMessage::AreaTransitionMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00718400,not-needed,FindAbilityChainsMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00718480,not-needed,FindAbilityChainsMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x007184f0,not-needed,AreaTransitionMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00718560,not-needed,AreaTransitionMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007185d0,not-needed,Messages::WStringMessage::`scalar deleting destructor': destructor plumbing; Rust drops it.
+0x00718f00,replaced,"Messages::RegisterText<FindAbilityChainsMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00718fc0,replaced,"Messages::RegisterText<AreaTransitionMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0071fd60,not-needed,ShowItemExamineMessage::ShowItemExamineMessage: message constructor (stores arguments into fields); plumbing.
+0x0071fdc0,not-needed,ShowItemExamineMessage::ShowItemExamineMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0071fe30,not-needed,ShowItemExamineMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x0071fea0,not-needed,ShowItemExamineMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0071fed0,not-needed,ShowItemExamineMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0071ff40,not-needed,ShowItemExamineMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0071ff60,replaced,ShowItemExamineMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x0071ffa0,not-needed,ShowItemExamineMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x007203a0,replaced,"Messages::RegisterText<ShowItemExamineMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00720820,not-needed,"DeleteScreenshotsMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720880,not-needed,"UploadScreenshotsMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007208e0,not-needed,"SelectNoneAllScreenshotsMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720940,not-needed,"DeleteScreenshotsMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720970,not-needed,"DeleteScreenshotsMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007209e0,not-needed,"DeleteScreenshotsMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720a00,not-needed,"DeleteScreenshotsMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720a70,not-needed,"UploadScreenshotsMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720aa0,not-needed,"UploadScreenshotsMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720b10,not-needed,"UploadScreenshotsMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720b30,not-needed,"UploadScreenshotsMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720ba0,not-needed,"SelectNoneAllScreenshotsMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720bd0,not-needed,"SelectNoneAllScreenshotsMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720c40,not-needed,"SelectNoneAllScreenshotsMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00720c60,not-needed,"SelectNoneAllScreenshotsMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722180,not-needed,"Messages::RegisterText<DeleteScreenshotsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722240,not-needed,"Messages::RegisterText<UploadScreenshotsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722300,not-needed,"Messages::RegisterText<SelectNoneAllScreenshotsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007228a0,not-needed,"AddInDetailsMessage::AddInDetailsMessage: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722900,not-needed,"AddInDetailsMessage::AddInDetailsMessage_copy: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722970,not-needed,Stub::MessageDtor_WString_0x4: destructor plumbing; Rust drops it.
+0x007229d0,not-needed,"AddInStatusMessage::AddInStatusMessage: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722a30,not-needed,"AddInStatusMessage::AddInStatusMessage_copy: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722b10,not-needed,"AddInEnableMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722b90,not-needed,"AddInDisableMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722c10,not-needed,"AddInDetailsMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722c80,not-needed,"AddInStatusMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722cf0,not-needed,"GoToRedeemCodeMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722d50,not-needed,"GUIPRCDialogResultMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722e00,not-needed,"GoToRedeemCodeMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722e30,not-needed,"GoToRedeemCodeMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722ea0,not-needed,"GoToRedeemCodeMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722ec0,not-needed,"GoToRedeemCodeMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722f30,not-needed,"AddInEnableMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722f60,not-needed,"AddInEnableMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722fd0,not-needed,"AddInEnableMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00722ff0,not-needed,"AddInEnableMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723060,not-needed,"AddInDisableMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723090,not-needed,"AddInDisableMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723100,not-needed,"AddInDisableMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723120,not-needed,"AddInDisableMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723190,not-needed,"AddInDetailsMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007231c0,not-needed,"AddInDetailsMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723230,not-needed,"AddInDetailsMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723250,not-needed,"AddInDetailsMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007232c0,not-needed,Stub::MessageDeletingDtor_WString_0x4: destructor plumbing; Rust drops it.
+0x007232e0,not-needed,"AddInStatusMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723310,not-needed,"AddInStatusMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723380,not-needed,"AddInStatusMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007233a0,not-needed,"AddInStatusMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723410,not-needed,"GUIPRCDialogResultMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723440,not-needed,"GUIPRCDialogResultMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007234b0,not-needed,"GUIPRCDialogResultMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007234d0,not-needed,"GUIPRCDialogResultMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00723f40,not-needed,"Messages::RegisterText<AddInEnableMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724000,not-needed,"Messages::RegisterText<AddInDisableMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007240c0,not-needed,"Messages::RegisterText<AddInDetailsMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724180,not-needed,"Messages::RegisterText<AddInStatusMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724240,not-needed,"Messages::RegisterText<GoToRedeemCodeMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724300,not-needed,"Messages::RegisterText<GUIPRCDialogResultMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724630,not-needed,"ConfirmPurchaseMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724690,not-needed,"CancelPurchaseMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724720,not-needed,"ConfirmPurchaseMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724750,not-needed,"ConfirmPurchaseMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007247c0,not-needed,"ConfirmPurchaseMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007247e0,not-needed,"ConfirmPurchaseMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724850,not-needed,"CancelPurchaseMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724880,not-needed,"CancelPurchaseMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007248f0,not-needed,"CancelPurchaseMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724910,not-needed,"CancelPurchaseMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724ce0,not-needed,"Messages::RegisterText<ConfirmPurchaseMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724da0,not-needed,"Messages::RegisterText<CancelPurchaseMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00725b30,not-needed,CountIngredientsMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00725b90,not-needed,CraftItemMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00725c10,not-needed,CountIngredientsMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00725c40,not-needed,CountIngredientsMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00725cb0,not-needed,CountIngredientsMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00725cd0,not-needed,CountIngredientsMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00725d40,not-needed,CraftItemMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00725d70,not-needed,CraftItemMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00725de0,not-needed,CraftItemMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00725e00,not-needed,CraftItemMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00727ca0,replaced,"Messages::RegisterText<CountIngredientsMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00727d60,replaced,"Messages::RegisterText<CraftItemMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x007282b0,not-needed,FadeCompleteMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007282f0,not-needed,FadeCompleteMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00728350,not-needed,FadeCompleteMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00728460,not-needed,FadeCompleteMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x007284c0,not-needed,FadeCompleteMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00728e10,replaced,"Messages::RegisterText<FadeCompleteMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00729030,not-needed,PartyBackpackChangedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00729060,not-needed,PartyBackpackChangedMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007290d0,not-needed,PartyBackpackChangedMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007290f0,not-needed,PartyBackpackChangedMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00729160,not-needed,StoreChangedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00729190,not-needed,StoreChangedMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00729200,not-needed,StoreChangedMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00729220,not-needed,StoreChangedMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00729290,not-needed,CloseStoreMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007292c0,not-needed,CloseStoreMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00729330,not-needed,CloseStoreMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00729350,not-needed,CloseStoreMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0072a2c0,not-needed,TestMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x0072a340,not-needed,TestMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0072a370,not-needed,TestMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0072a3e0,not-needed,TestMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x0072a400,not-needed,TestMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0072af00,replaced,"Messages::RegisterText<TestMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x007306d0,not-needed,PartyBackpackChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00730730,not-needed,PartyPlotItemsChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00730790,not-needed,ContainerChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x007307f0,not-needed,SelectedGUICharacterChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00730850,not-needed,SetItemListFilterMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x007308d0,not-needed,ClearNewlyAcquiredFlagMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00730950,not-needed,SetBackpackSortMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x007309d0,not-needed,PartyPlotItemsChangedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00730a00,not-needed,PartyPlotItemsChangedMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00730a70,not-needed,PartyPlotItemsChangedMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00730a90,not-needed,PartyPlotItemsChangedMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00730b00,not-needed,ContainerChangedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00730b30,not-needed,ContainerChangedMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00730ba0,not-needed,ContainerChangedMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00730bc0,not-needed,ContainerChangedMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00730c30,not-needed,SetItemListFilterMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00730c60,not-needed,SetItemListFilterMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00730cd0,not-needed,SetItemListFilterMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00730cf0,not-needed,SetItemListFilterMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00730d60,not-needed,SetBackpackSortMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00730d90,not-needed,SetBackpackSortMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00730e00,not-needed,SetBackpackSortMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00730e20,not-needed,SetBackpackSortMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00730e90,not-needed,SelectedGUICharacterChangedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00730ec0,not-needed,SelectedGUICharacterChangedMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00730f30,not-needed,SelectedGUICharacterChangedMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00730f50,not-needed,SelectedGUICharacterChangedMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00730fc0,not-needed,ClearNewlyAcquiredFlagMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00730ff0,not-needed,ClearNewlyAcquiredFlagMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00731060,not-needed,ClearNewlyAcquiredFlagMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00731080,not-needed,ClearNewlyAcquiredFlagMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00732280,replaced,"Messages::RegisterText<PartyBackpackChangedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00732340,replaced,"Messages::RegisterText<PartyPlotItemsChangedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00732400,replaced,"Messages::RegisterText<ContainerChangedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x007324c0,replaced,"Messages::RegisterText<SelectedGUICharacterChangedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00732580,replaced,"Messages::RegisterText<SetItemListFilterMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00732640,replaced,"Messages::RegisterText<ClearNewlyAcquiredFlagMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00732700,replaced,"Messages::RegisterText<SetBackpackSortMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00733990,not-needed,CharGenSelectLevelupClassMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007339d0,not-needed,CharGenSelectLevelupClassMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00733a30,not-needed,CharGenSelectLevelupClassMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00733b00,not-needed,CharGenSelectLevelupClassMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00733b80,not-needed,CharGenSelectLevelupClassMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00734170,replaced,"Messages::RegisterText<CharGenSelectLevelupClassMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x007343e0,not-needed,UpdateHeroAppearanceMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734420,not-needed,ImportHeroMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734460,not-needed,CharGenUpdateBeardMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007344a0,not-needed,CharGenUpdateBeardMessage::CharGenUpdateBeardMessage: message constructor (stores arguments into fields); plumbing.
+0x007344c0,not-needed,CharGenUpdateBeardMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734520,replaced,Stub::MessageRead_Float_0x4: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x007346e0,not-needed,CharGenResetCreatureMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734720,not-needed,CharGenResetCreatureMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734780,not-needed,CharGenResetCreatureMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x007347f0,not-needed,CharGenSelectGenderMessage::CharGenSelectGenderMessage: message constructor (stores arguments into fields); plumbing.
+0x00734810,not-needed,CharGenSelectGenderMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734850,not-needed,CharGenSelectGenderMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007348b0,not-needed,CharGenSelectGenderMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00734920,not-needed,CharGenSelectRaceMessage::CharGenSelectRaceMessage: message constructor (stores arguments into fields); plumbing.
+0x00734940,not-needed,CharGenSelectRaceMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734980,not-needed,CharGenSelectRaceMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007349e0,not-needed,CharGenSelectRaceMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00734a50,not-needed,CharGenSelectClassMessage::CharGenSelectClassMessage: message constructor (stores arguments into fields); plumbing.
+0x00734a70,not-needed,CharGenSelectClassMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734ab0,not-needed,CharGenSelectClassMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734b10,not-needed,CharGenSelectClassMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00734b80,not-needed,CharGenSelectSpecializationMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734bc0,not-needed,CharGenSelectSpecializationMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734c20,not-needed,CharGenSelectSpecializationMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00734c90,not-needed,CharGenSelectBackgroundMessage::CharGenSelectBackgroundMessage: message constructor (stores arguments into fields); plumbing.
+0x00734cb0,not-needed,CharGenSelectBackgroundMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734cf0,not-needed,CharGenSelectBackgroundMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734d50,replaced,Stub::MessageRead_Word4_0x4: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x00734da0,not-needed,CharGenSelectBackgroundMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00734e10,not-needed,CharGenStartAppearanceSceneMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734e50,not-needed,CharGenStartAppearanceSceneMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734eb0,not-needed,CharGenStartAppearanceSceneMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00734f20,not-needed,CharGenSelectAppearanceAndSoundSetMessage::CharGenSelectAppearanceAndSoundSetMessage: message constructor (stores arguments into fields); plumbing.
+0x00734f80,not-needed,CharGenSelectAppearanceAndSoundSetMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00734fc0,not-needed,CharGenSelectAppearanceAndSoundSetMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00735020,replaced,CharGenSelectAppearanceAndSoundSetMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x00735060,not-needed,CharGenSelectAppearanceAndSoundSetMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x007350d0,not-needed,CharGenSelectAppearanceAndSoundSetMessage::CharGenSelectAppearanceAndSoundSetMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007351a0,not-needed,CharGenSelectNameMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007351e0,not-needed,CharGenSelectNameMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00735240,not-needed,CharGenSelectNameMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x007352b0,not-needed,CharGenUploadInfoMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007352f0,not-needed,CharGenUploadInfoMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00735350,not-needed,CharGenUploadInfoMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x007353c0,not-needed,CharGenSaveInfoMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00735400,not-needed,CharGenSaveInfoMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00735460,not-needed,CharGenSaveInfoMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00735740,not-needed,CharGenUpdateBeardMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007357b0,not-needed,CharGenUpdateBeardMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00735b30,not-needed,CharGenResetCreatureMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00735b90,not-needed,CharGenSelectGenderMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00735c10,not-needed,CharGenSelectRaceMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00735c90,not-needed,CharGenSelectClassMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00735d10,not-needed,CharGenSelectSpecializationMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00735d90,not-needed,CharGenSelectBackgroundMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00735e10,not-needed,CharGenStartAppearanceSceneMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00735e90,not-needed,CharGenSelectAppearanceAndSoundSetMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00735f00,not-needed,CharGenSelectNameMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00735f80,not-needed,CharGenUploadInfoMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00735fe0,not-needed,CharGenSaveInfoMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x00736140,not-needed,CharGenResetCreatureMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007361b0,not-needed,CharGenSelectGenderMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00736230,not-needed,CharGenSelectRaceMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007362b0,not-needed,CharGenSelectClassMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00736330,not-needed,CharGenSelectSpecializationMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007363b0,not-needed,CharGenSelectBackgroundMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00736430,not-needed,CharGenStartAppearanceSceneMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007364a0,not-needed,CharGenSelectAppearanceAndSoundSetMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00736510,not-needed,Stub::MessageDeletingDtor_WString_0xC: destructor plumbing; Rust drops it.
+0x00736530,not-needed,CharGenSelectNameMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x007365a0,not-needed,CharGenUploadInfoMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00736610,not-needed,CharGenSaveInfoMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x0073a6a0,replaced,"Messages::RegisterText<CharGenResetCreatureMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0073a760,replaced,"Messages::RegisterText<CharGenSelectGenderMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0073a820,replaced,"Messages::RegisterText<CharGenSelectRaceMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0073a8e0,replaced,"Messages::RegisterText<CharGenSelectClassMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0073a9a0,replaced,"Messages::RegisterText<CharGenSelectSpecializationMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0073aa60,replaced,"Messages::RegisterText<CharGenSelectBackgroundMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0073ab20,replaced,"Messages::RegisterText<CharGenStartAppearanceSceneMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0073abe0,replaced,"Messages::RegisterText<CharGenSelectAppearanceAndSoundSetMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0073aca0,replaced,"Messages::RegisterText<CharGenSelectNameMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0073ad60,replaced,"Messages::RegisterText<CharGenUpdateBeardMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0073ae20,replaced,"Messages::RegisterText<CharGenUploadInfoMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0073aee0,replaced,"Messages::RegisterText<CharGenSaveInfoMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x0074be60,not-needed,InventoryClosedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007654b0,not-needed,SubmitPartyChangesMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007654f0,not-needed,ExitPartyPickerMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00765530,not-needed,ExitPartyPickerMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00765590,not-needed,UnselectPartyMemberMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007655d0,not-needed,UnselectPartyMemberMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00765630,replaced,UnselectPartyMemberMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
+0x00765650,not-needed,ClearPartyPickerMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00765a30,not-needed,ExitPartyPickerMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00765aa0,not-needed,ExitPartyPickerMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00765b10,not-needed,UnselectPartyMemberMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00765b80,not-needed,UnselectPartyMemberMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00771540,not-needed,SetGameModeMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771580,not-needed,SetGameModeMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007715e0,not-needed,PerformDefaultActionOnTargetMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771620,not-needed,PerformDefaultActionOnTargetMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771680,not-needed,PerformSecondaryActionOnTargetMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007716c0,not-needed,PerformSecondaryActionOnTargetMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771720,not-needed,PreMoveCharacterToLocationMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771760,not-needed,PreMoveCharacterToLocationMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007717c0,not-needed,MoveCharacterToLocationMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771800,not-needed,MoveCharacterToLocationMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771860,not-needed,ToggleRunWalkMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007718a0,not-needed,ToggleRunWalkMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771900,not-needed,ToggleTacticalCameraMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771940,not-needed,ToggleTacticalCameraMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007719a0,not-needed,CursorMovedMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x007719e0,not-needed,CursorMovedMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771a40,not-needed,NextPageMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771a80,not-needed,NextPageMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771ae0,not-needed,PrevPageMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771b20,not-needed,PrevPageMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771b80,not-needed,GUICursorLeftButtonDownMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771bc0,not-needed,GUICursorLeftButtonDownMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771c20,not-needed,GUICursorLeftButtonUpMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771c60,not-needed,GUICursorLeftButtonUpMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771cc0,not-needed,GUICursorLeftButtonDblClickMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771d00,not-needed,GUICursorLeftButtonDblClickMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771d60,not-needed,GUICursorMiddleButtonDownMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771da0,not-needed,GUICursorMiddleButtonDownMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771e00,not-needed,GUICursorMiddleButtonUpMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00771e40,not-needed,GUICursorMiddleButtonUpMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
