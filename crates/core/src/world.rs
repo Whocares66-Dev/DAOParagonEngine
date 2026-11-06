@@ -1610,9 +1610,11 @@ impl World {
     /// Whether a creature's update is skipped this frame: the world is held (a cutscene: the AIMaster pass 0x0064B010 does
     /// not run, mode 5's slot 18 being false and the pass testing app+0x100 at 0x0064B01C; DAOLib dev/CUTSCENES.md), or the
     /// creature is frozen by a conversation (`frozen`). Its commands, movement, perception, effects' ageing, regeneration,
-    /// threat and decay all stand. A paused game updates none either.
+    /// threat and decay all stand. A paused game updates none either. Nor does a mode whose slot 18 is false (a cutscene, a
+    /// load, a movie, character creation, the party picker, the fixed camera): `GameModeController::Update` (0x00641F90) runs
+    /// `ClientAIMaster::Update` and `World_Update` only when `GameMode::runs_world`.
     pub fn update_held(&self, id: u32) -> bool {
-        self.held || self.paused || self.frozen.contains(&id)
+        !self.interface.game_mode.runs_world() || self.held || self.paused || self.frozen.contains(&id)
     }
 
     /// `CClientExoApp::IsObjectInDialogOrCutscene` (0x005D5600), which the band pass and `SetVisible` ask before they show or

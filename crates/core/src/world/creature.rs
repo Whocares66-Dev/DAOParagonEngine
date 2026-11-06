@@ -544,21 +544,36 @@ impl Functions<'_> {
                 m.push(Value::Array(0x43, found));
             }
             434 => {
+                // GetNearestObjectToLocation (0x00684DD0, DAOLib dev/script_commands/get_nearest.md): the area's X-sorted list walked
+                // outward from the location, only the id and type-bit tests (inactive objects count), by 3-D squared distance.
                 let l = self.pop_location(m)?;
                 let kind = m.pop_int()?;
                 let count = m.pop_int()?;
-                let found = self.nearest(
-                    l.area,
+                let mut sorted: Vec<(f32, u32)> = self
+                    .world
+                    .ids()
+                    .into_iter()
+                    .filter_map(|id| self.world.get(id))
+                    .filter(|o| o.area == l.area)
+                    .map(|o| (o.position[0], o.id))
+                    .collect();
+                sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let sorted: Vec<u32> = sorted.into_iter().map(|(_, id)| id).collect();
+                let world = &*self.world;
+                let found = crate::area_index::nearest_objects(
+                    &sorted,
                     l.position,
-                    crate::vm::value::OBJECT_INVALID,
-                    kind,
-                    count,
-                    false,
-                    false,
-                    true,
-                    &Nearest::any(),
+                    kind as u32,
+                    count.max(0) as usize,
+                    |id| {
+                        world.get(id).map(|o| crate::area_index::Spatial {
+                            kind: o.kind.bit().trailing_zeros() as u8 + 1,
+                            pos: o.position,
+                        })
+                    },
+                    |id| world.get(id).map(|o| o.position[0]),
                 );
-                m.push(Value::Array(0x43, found));
+                m.push(Value::Array(0x43, found.into_iter().map(Value::Object).collect()));
             }
             669 => {
                 // ResetReaction (0x0065BBE0, reaction.md): SetReactionOverride's (471, any object,

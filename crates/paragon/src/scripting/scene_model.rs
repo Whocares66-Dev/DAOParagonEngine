@@ -92,7 +92,7 @@ pub(super) fn scene_model(
         if world.0.get(o).is_none_or(|c| c.creature.decay.fade.is_some()) {
             continue;
         }
-        let alpha = paragon_core::scene_alpha(&world.0, o);
+        let alpha = paragon_core::draw_alpha(&world.0, o);
         let last = faded.map(|f| f.0);
         if !paragon_core::performing::scene_fade_needs_write(alpha, last) {
             continue;

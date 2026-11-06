@@ -692,6 +692,12 @@ pub fn scene_alpha(world: &World, o: u32) -> f32 {
     world.get(o).map_or(1.0, |c| c.scene.alpha)
 }
 
+/// What an object's model is drawn at: its fade alpha times the alpha scale its alpha effects make (`SEffectsHolder::SetFadeScale`
+/// 0x00699F60, +0x94, which the exe's open-door alpha also writes through slot 0x5C; the effects manager's apply and remove).
+pub fn draw_alpha(world: &World, o: u32) -> f32 {
+    world.get(o).map_or(1.0, |c| c.scene.alpha * c.fade_scale)
+}
+
 /// The seconds an object has spent out of the scene (see [`Scene::away`]); 0 for none.
 pub fn away(world: &World, o: u32) -> f64 {
     world.get(o).map_or(0.0, |c| c.scene.away())

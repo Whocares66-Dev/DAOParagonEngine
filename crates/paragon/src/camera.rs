@@ -131,6 +131,28 @@ pub enum CameraTarget {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct CameraReset;
 
+/// The camera rig's shake (`paragon_core::camera::CameraShake`): started by the temporary camera shake effects the world
+/// collected, advanced each frame. Its offset goes to the scene camera in the exe (`CClientExoApp::FrameUpdate` 0x005D7560,
+/// slot 0x10), whose use of it is not read: nothing here draws it yet.
+#[derive(Resource, Default, Deref, DerefMut)]
+pub struct CameraShake(paragon_core::camera::CameraShake);
+
+/// `EffectsManager::ApplyCameraShake` (0x0079F300) hands `Camera::StartShake` (0x0079D4D0) the effect's length and its four
+/// floats (frequency x and y, amplitude x and y: `CameraRig::StartShake` 0x006C2390; which float array they are read from is
+/// INFERRED, the script's); the rig refuses one while another runs. The frame's step is the render clock's
+/// (`CameraRigShake::Update`, 0x006C2440).
+fn shake_camera(
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    mut shake: ResMut<CameraShake>,
+    time: Res<Time<Real>>,
+) {
+    for (_, effect) in std::mem::take(&mut world.0.camera_shakes) {
+        let f = |i: usize| effect.floats.get(i).copied().unwrap_or(0.0);
+        shake.start([f(0), f(1)], [f(2), f(3)], effect.duration);
+    }
+    shake.update(time.delta_secs());
+}
+
 pub struct GameCameraPlugin;
 
 impl Plugin for GameCameraPlugin {
@@ -138,6 +160,7 @@ impl Plugin for GameCameraPlugin {
         app.init_resource::<GameCamera>()
             .init_resource::<CameraRig>()
             .init_resource::<CameraPose>()
+            .init_resource::<CameraShake>()
             .init_resource::<projection::PixelAspect>()
             .add_message::<CameraTarget>()
             .add_message::<CameraReset>()
@@ -150,6 +173,7 @@ impl Plugin for GameCameraPlugin {
             .add_systems(
                 Update,
                 (
+                    shake_camera,
                     zoom::script_zoom.before(explore::controls),
                     explore::controls,
                     crate::movement::steer::drive_leader.before(crate::movement::walk::click_route),

@@ -534,8 +534,8 @@ pub fn perceive_with(
     world.perceive_clock = world.now;
     // The creature trees, before the creatures' updates and in every mode (World_Update's).
     rebuild_creature_trees(world, view);
-    // Perception runs in explore and combat alone (read: not in conversation, cutscenes, menus or loading).
-    if !world.interface.game_mode.is_explore_or_combat() {
+    // Perception runs where the mode's slot 19 says (explore and combat alone; `GameMode::perceives`, 0x006B89B0).
+    if !world.interface.game_mode.perceives() {
         return;
     }
     let tracking = survival(world);

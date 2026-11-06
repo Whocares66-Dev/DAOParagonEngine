@@ -486,7 +486,7 @@ pub(crate) fn fade_placeables(
             && o.active
             && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
         let alpha = placeable_alpha(
-            paragon_core::scene_alpha(&scene.world.0, object.0),
+            paragon_core::draw_alpha(&scene.world.0, object.0),
             door_open(door, blocks, on),
         );
         if given.get(&entity).copied().unwrap_or(1.0) == alpha {

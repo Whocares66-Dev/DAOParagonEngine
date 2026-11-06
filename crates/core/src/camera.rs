@@ -1110,6 +1110,71 @@ impl RoofFade {
     }
 }
 
+/// The camera rig's shake (`CameraRigShake`, the rig's +0x114): started by a temporary camera shake effect
+/// (`EffectsManager::ApplyCameraShake` 0x0079F300 -> `Camera::StartShake` 0x0079D4D0 -> `CameraRig::StartShake` 0x006C2390), advanced
+/// each frame (`CameraRigShake::Update` 0x006C2440) and read as an offset (`CameraRig::GetShakeOffset` 0x006C23E0, +0x20), which
+/// `CClientExoApp::FrameUpdate` (0x005D7560) hands the scene camera (its slot 0x10; what that does with it is unread).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CameraShake {
+    /// The effect's four floats: the frequencies (x, y) then the amplitudes (x, y).
+    frequency: [f32; 2],
+    amplitude: [f32; 2],
+    /// Seconds into the shake, and its length.
+    time: f32,
+    duration: f32,
+    /// The offset of this frame (z is always 0).
+    offset: [f32; 3],
+}
+
+impl CameraShake {
+    /// `CameraRig::StartShake`: refused (false) while a shake is still running; otherwise it replaces the last one from time 0.
+    pub fn start(&mut self, frequency: [f32; 2], amplitude: [f32; 2], seconds: f32) -> bool {
+        if self.time < self.duration {
+            return false;
+        }
+        *self = Self {
+            frequency,
+            amplitude,
+            time: 0.0,
+            duration: seconds,
+            offset: self.offset,
+        };
+        true
+    }
+
+    /// Whether a shake is running.
+    pub fn running(&self) -> bool {
+        self.time < self.duration
+    }
+
+    /// `CameraRigShake::Update` (0x006C2440): while the time is short of the length, the offset is `sin(f_x p) a_x (1 - p)` and
+    /// `cos(f_y p) a_y (1 - p)` for the progress `p`, so it dies away; at the end the time is set to the length and the offset
+    /// to zero. After the end nothing changes.
+    pub fn update(&mut self, dt: f32) {
+        if !self.running() {
+            return;
+        }
+        let p = self.time / self.duration;
+        if p >= 1.0 {
+            self.time = self.duration;
+            self.offset = [0.0; 3];
+            return;
+        }
+        let fade = 1.0 - p;
+        self.offset = [
+            (self.frequency[0] * p).sin() * (self.amplitude[0] * fade),
+            (self.frequency[1] * p).cos() * (self.amplitude[1] * fade),
+            0.0,
+        ];
+        self.time += dt;
+    }
+
+    /// The offset `update` last made.
+    pub fn offset(&self) -> [f32; 3] {
+        self.offset
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1679,5 +1744,26 @@ mod tests {
     fn the_wheel_gives_way_to_the_zoom_in_key() {
         assert_eq!((wheel_notch(1.0, false), wheel_notch(-1.0, false)), (1.0, -1.0));
         assert_eq!((wheel_notch(1.0, true), wheel_notch(-1.0, true)), (0.0, 0.0));
+    }
+
+    /// A shake dies away to nothing by its end, and a second one asked for while it runs is refused
+    /// (`CameraRig::StartShake` 0x006C2390, `CameraRigShake::Update` 0x006C2440).
+    #[test]
+    fn a_camera_shake_fades_out_and_is_not_restarted_while_it_runs() {
+        let mut shake = CameraShake::default();
+        assert!(shake.start([20.0, 20.0], [1.0, 1.0], 1.0));
+        shake.update(0.1);
+        assert!(!shake.start([5.0, 5.0], [9.0, 9.0], 2.0), "refused while running");
+        let early = shake.offset();
+        assert!(early[0].abs() + early[1].abs() > 0.0);
+        for _ in 0..30 {
+            shake.update(0.1);
+        }
+        let last = shake.offset();
+        assert!(
+            !shake.running() && last[0].abs() + last[1].abs() < 0.2,
+            "dies away to almost nothing"
+        );
+        assert!(shake.start([5.0, 5.0], [9.0, 9.0], 2.0), "taken once it is over");
     }
 }

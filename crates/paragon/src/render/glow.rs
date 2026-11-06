@@ -175,6 +175,15 @@ fn colour_of(
     }
 }
 
+/// `Object::SetTintColor` (0x00546920): the colour is the glow's, the alpha the mesh's own, as `ObjectTint` keeps them.
+fn set_tint_color(tint: Vec4, colour: Vec3) -> Vec4 {
+    let mut t = paragon_core::scene_object::ObjectTint {
+        rgb: tint.truncate().to_array(),
+        alpha: tint.w,
+    };
+    Vec4::from_array(t.set_color(colour.to_array()))
+}
+
 /// Each object's glow to its meshes' `mml_vTintColor` rgb (0x0055A970), where it changed or a mesh does not have it yet.
 #[allow(clippy::too_many_arguments)]
 fn draw(
@@ -231,12 +240,12 @@ fn draw(
             match &materials.vanilla {
                 Vanilla::Static(h) => {
                     if let Some(mut m) = statics.get_mut(h) {
-                        m.params.tint = colour.extend(m.params.tint.w);
+                        m.params.tint = set_tint_color(m.params.tint, colour);
                     }
                 }
                 Vanilla::Character(h) => {
                     if let Some(mut m) = characters.get_mut(h) {
-                        m.params.tint = colour.extend(m.params.tint.w);
+                        m.params.tint = set_tint_color(m.params.tint, colour);
                     }
                 }
                 _ => {}
