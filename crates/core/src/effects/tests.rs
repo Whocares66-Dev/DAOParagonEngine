@@ -2070,3 +2070,89 @@ fn a_selected_hero_stays_selected_until_the_death_event_is_raised() {
     assert_eq!(crate::party::selection(&world), [friend]);
     assert_eq!(world.physics_released, [hero]);
 }
+
+/// A movement rate effect sets its holder's animation speed to the product of the valid movement rate (9) and debuff (11)
+/// effects' multipliers, and taking one off recomputes it without that one (`ApplyMovementRate` 0x007A0610,
+/// `RemoveMovementRate` 0x007A0690, `GetEffectFloatProduct` 0x0079F910): a haste and a slow cancel, and none left is 1.0.
+#[test]
+fn movement_rate_effects_multiply_into_the_animation_speed() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let rate = |kind: i32, id: i32, factor: f32| {
+        let mut e = held(kind, DURATION_PERMANENT, 0, c, id);
+        e.engine.floats = vec![0.0, factor];
+        e
+    };
+    let speed = |w: &World| w.get(c).unwrap().creature.animation_speed;
+    Functions::new(&mut world).hold_effect(c, rate(9, 1, 1.5));
+    assert_eq!(speed(&world), Some(1.5));
+    Functions::new(&mut world).hold_effect(c, rate(11, 2, 0.5));
+    assert_eq!(speed(&world), Some(0.75));
+    Functions::new(&mut world).remove_effect(c, 1);
+    assert_eq!(speed(&world), Some(0.5));
+    Functions::new(&mut world).remove_effect(c, 2);
+    assert_eq!(speed(&world), Some(1.0));
+}
+
+/// Alpha effects scale the holder's fade the same way (`ApplyAlpha` 0x007A06F0, `RemoveAlpha` 0x0079FA30), and an invalid one
+/// no longer counts.
+#[test]
+fn alpha_effects_multiply_into_the_fade_scale() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let alpha = |id: i32, factor: f32| {
+        let mut e = held(10, DURATION_PERMANENT, 0, c, id);
+        e.engine.floats = vec![0.0, factor];
+        e
+    };
+    Functions::new(&mut world).hold_effect(c, alpha(1, 0.5));
+    Functions::new(&mut world).hold_effect(c, alpha(2, 0.5));
+    assert_eq!(world.get(c).unwrap().fade_scale, 0.25);
+    Functions::new(&mut world).remove_effect(c, 2);
+    assert_eq!(world.get(c).unwrap().fade_scale, 0.5);
+    Functions::new(&mut world).remove_effect(c, 1);
+    assert_eq!(world.get(c).unwrap().fade_scale, 1.0);
+}
+
+/// Only a temporary camera shake is carried out; any other is marked invalid and listed (`ApplyCameraShake` 0x0079F300).
+#[test]
+fn only_a_temporary_camera_shake_is_handed_to_the_host() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    Functions::new(&mut world).hold_effect(c, held(6, DURATION_PERMANENT, 0, c, 1));
+    assert!(world.camera_shakes.is_empty());
+    assert!(world.get(c).unwrap().effects[0].invalid);
+    let mut shake = held(6, DURATION_TEMPORARY, 0, c, 2);
+    shake.duration = 1.0;
+    Functions::new(&mut world).hold_effect(c, shake);
+    assert_eq!(world.camera_shakes.len(), 1);
+}
+
+/// The manager's walk takes the effects that pass every matcher, and the empty filter all of them (`MatchesAll` 0x00A64770);
+/// `RemoveAllEffectsAndDropQuiet` (0x007A16F0) empties the list, protected effects too, and raises no REMOVE_EFFECT.
+#[test]
+fn the_walk_matches_all_its_matchers_and_a_quiet_drop_empties_the_holder() {
+    use super::manager::{Callback, EffectFilter, Test};
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    for (id, kind, duration) in [
+        (1, 1014, DURATION_PERMANENT),
+        (2, 1014, DURATION_INNATE),
+        (3, 1015, DURATION_PERMANENT),
+    ] {
+        Functions::new(&mut world).hold_effect(c, held(kind, duration, 0, c, id));
+    }
+    let ids = |w: &World| w.get(c).unwrap().effects.iter().map(|e| e.id).collect::<Vec<_>>();
+    let filter = EffectFilter::default()
+        .require(Test::Type(1014))
+        .exclude(Test::DurationType(DURATION_INNATE));
+    Functions::new(&mut world).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, true);
+    assert_eq!(ids(&world), vec![2, 3]);
+    Functions::new(&mut world).remove_all_effects_and_drop_quiet(c);
+    assert!(ids(&world).is_empty());
+    // Kept by RemoveEffectKeep: the handler runs and the effect stays listed and valid.
+    Functions::new(&mut world).hold_effect(c, held(1014, DURATION_PERMANENT, 0, c, 4));
+    Functions::new(&mut world).remove_all_effects_keep(c);
+    assert_eq!(ids(&world), vec![4]);
+    assert!(!world.get(c).unwrap().effects[0].invalid);
+}

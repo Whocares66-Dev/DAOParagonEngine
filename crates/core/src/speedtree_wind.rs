@@ -355,9 +355,11 @@ mod tests {
             ..WindParameters::text_defaults(&area)
         };
         assert!(Wind::new(many, [0.0, 1.0, 0.0]).matrix(6).is_some());
-        assert!(Wind::new(WindParameters::text_defaults(&area), [0.0; 3])
-            .matrix(0)
-            .is_some());
+        assert!(
+            Wind::new(WindParameters::text_defaults(&area), [0.0; 3])
+                .matrix(0)
+                .is_some()
+        );
     }
 
     #[test]

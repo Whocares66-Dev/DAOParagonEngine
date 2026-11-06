@@ -268,6 +268,9 @@ pub struct Object {
     pub roam_radius: f32,
     /// How bloodied it is (`SetCreatureGoreLevel`), 0 to 1.
     pub gore: f32,
+    /// The alpha scale its alpha effects make (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94): 1.0 until one applies (inferred:
+    /// the constructor is unread, and an alpha effect's removal restores 1.0).
+    pub fade_scale: f32,
     /// The abilities it has, in the order given (abilities.rs: the exe's per-type vectors).
     pub abilities: crate::combat::abilities::Abilities,
     /// The event types its script is not sent (EnablevEvent).
@@ -610,6 +613,9 @@ pub struct World {
     /// an impact): never kept on their target, so handed here for the host to play once: the
     /// target and the effect. The host takes them.
     pub instant_visuals: Vec<(u32, crate::effects::EffectData)>,
+    /// Temporary camera shake effects applied (the holder and the effect: duration in its +0x2C, four floats of its script
+    /// arguments, `ApplyCameraShake` 0x0079F300 through `CCObject::ApplyScreenFade` 0x00695FE0): the host starts the shake.
+    pub camera_shakes: Vec<(u32, crate::effects::EffectData)>,
     /// Creatures activated with an appear animation (`SetObjectActive` with nAnimation): the creature and the animation row,
     /// for the host to play at once (it also holds the creature with a Wait, queued by the command). The host takes them.
     pub appear_clips: Vec<(u32, i32)>,
@@ -706,6 +712,7 @@ impl Default for World {
             look_at_asked: Vec::new(),
             queued_abilities: Vec::new(),
             instant_visuals: Vec::new(),
+            camera_shakes: Vec::new(),
             appear_clips: Vec::new(),
             applied_visuals: Vec::new(),
         };
@@ -805,6 +812,7 @@ impl World {
                 roam: None,
                 roam_radius: 0.0,
                 gore: 0.0,
+                fade_scale: 1.0,
                 abilities: Default::default(),
                 effects: Vec::new(),
                 disabled_events: Default::default(),

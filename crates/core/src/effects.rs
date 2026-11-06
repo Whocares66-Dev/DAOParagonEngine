@@ -17,6 +17,7 @@ pub(crate) mod animation;
 mod apply;
 pub(crate) mod death;
 pub(crate) mod functions;
+pub(crate) mod manager;
 pub(crate) mod projectiles;
 
 #[cfg(test)]
@@ -215,13 +216,6 @@ pub fn effect_counter(world: &World) -> i32 {
 /// made takes `next`, so it does not number from 1 beside the restored effects under their saved ids.
 pub fn restore_effect_counter(world: &mut World, next: i32) {
     world.effect_events.last_id = next.max(1).wrapping_sub(1);
-}
-
-/// Whether the removals by filter take an effect (the exe's 0x007A0C90 with its added test,
-/// effect_access.md): not one already invalid (being removed), and never an equipped item's (4),
-/// an innate (5) or a death (6) effect.
-fn removable(e: &EffectData) -> bool {
-    !e.invalid && !matches!(e.duration_type, DURATION_EQUIPPED | DURATION_INNATE | DURATION_DEATH)
 }
 
 /// An effect's creator as Prepare (0x0065C760) and ApplyEffectVisualEffect (0x0079F410) store it: an area of effect

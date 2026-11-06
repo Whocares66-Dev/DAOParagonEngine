@@ -1,0 +1,313 @@
+//! The effects manager's own parts (`EffectsManager`, 0x007A.... and 0x0079F...): its one walk over a holder's effects with
+//! matchers (`ForEachMatchingEffect` 0x0079F5D0, `CGameEffect::MatchesAll` 0x00A64770), the three callbacks it is given to
+//! remove effects with, and the native handlers of the types it has no script for that change a holder's numbers: movement
+//! rate (9 and 11), alpha (10) and camera shake (6).
+//!
+//! Paragon's one model of an ended effect differs from the exe's in one place, on purpose: `EndEffect` (0x007A0A90) marks the
+//! effect invalid and runs its remove handler, and the effect then stays listed, invalid, until the next update pass drops it
+//! (`AgeEffect` 0x007A0B10 answers 1 for an invalid one); here [`Functions::remove_effect`] takes it out of the list at once.
+//! Every query passes over an invalid effect, so nothing can tell the two apart but a walk taken between.
+
+use super::{DURATION_TEMPORARY, EffectData};
+use crate::vm::functions::Functions;
+use crate::world::World;
+
+/// The type of a movement rate effect (the manager's table entry 9, `ApplyMovementRate` 0x007A0610).
+pub(super) const TYPE_MOVEMENT_RATE: i32 = 9;
+/// The type of an alpha effect (10, `ApplyAlpha` 0x007A06F0).
+pub(super) const TYPE_ALPHA: i32 = 10;
+/// The type of a movement rate debuff (11: the same handler, the product over 9 and 11).
+pub(super) const TYPE_MOVEMENT_RATE_DEBUFF: i32 = 11;
+/// The type of a camera shake (6, `ApplyCameraShake` 0x0079F300).
+pub(super) const TYPE_CAMERA_SHAKE: i32 = 6;
+
+/// One test of an effect, the exe's `EffectMatcher::*` (the function `0x00651810` and its kin).
+#[derive(Clone, Copy)]
+pub(crate) enum Test<'a> {
+    /// `EffectMatcher::TypeIs` (0x00651810), the type word +0x24.
+    Type(i32),
+    /// `EffectMatcher::DurationTypeIs` (0x00695400), +0x28.
+    DurationType(i32),
+    /// `EffectMatcher::IdIs` (0x006517B0), +0x20.
+    Id(i32),
+    /// `EffectMatcher::InvalidWordIs` (0x006953E0), +0x48: true for an invalid effect.
+    Invalid(bool),
+    /// Anything else a caller asks (the script's creator and ability matchers, 0x006517D0 and 0x006517F0).
+    When(&'a dyn Fn(&EffectData) -> bool),
+}
+
+impl Test<'_> {
+    fn holds(&self, e: &EffectData) -> bool {
+        match *self {
+            Test::Type(t) => e.kind == t,
+            Test::DurationType(t) => e.duration_type == t,
+            Test::Id(id) => e.id == id,
+            Test::Invalid(invalid) => e.invalid == invalid,
+            Test::When(f) => f(e),
+        }
+    }
+}
+
+/// A list of matchers ANDed (`EffectMatcherVector`; `CGameEffect::MatchesAll` 0x00A64770): each entry is a test and the answer
+/// that rejects the effect (its expected byte), and an effect matches when no entry's test answers what rejects it. The empty
+/// filter matches every effect, which is how the walk removes all of them.
+#[derive(Clone, Default)]
+pub(crate) struct EffectFilter<'a>(Vec<(Test<'a>, bool)>);
+
+impl<'a> EffectFilter<'a> {
+    /// The effect must pass the test (expected byte 0: it is rejected when the test fails).
+    pub(crate) fn require(mut self, test: Test<'a>) -> Self {
+        self.0.push((test, false));
+        self
+    }
+
+    /// The effect must fail the test (expected byte 1: rejected when it passes).
+    pub(crate) fn exclude(mut self, test: Test<'a>) -> Self {
+        self.0.push((test, true));
+        self
+    }
+
+    /// `CGameEffect::MatchesAll` (0x00A64770): false at the first entry whose answer is the one that rejects.
+    pub(crate) fn matches_all(&self, e: &EffectData) -> bool {
+        !self.0.iter().any(|(test, rejects)| test.holds(e) == *rejects)
+    }
+}
+
+/// What a walk's callback tells it of the effect it was given (the exe's return: 1 and 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Walked {
+    /// 1: the walk takes the effect off the holder's list.
+    Drop,
+    /// 3: the effect stays.
+    Keep,
+}
+
+/// The callbacks the manager hands its walk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Callback {
+    /// `EndEffect` (0x007A0A90): an effect not yet invalid ends, its REMOVE_EFFECT run unless the holder's events are off.
+    End,
+    /// `RemoveEffectAndDrop` (0x007A0C20): it ends, and goes from the list whether it had already ended or not.
+    RemoveAndDrop,
+    /// `RemoveEffectKeep` (0x007A0C50): its remove handler runs and the effect stays listed and valid.
+    RemoveKeep,
+}
+
+impl Functions<'_> {
+    /// `EffectsManager::ForEachMatchingEffect` (0x0079F5D0): the callback for each effect of the holder that matches, over the
+    /// list as it stood when the walk began (an effect an earlier callback took away is not given). A callback answering
+    /// [`Walked::Drop`] has the effect taken off the list; then the holder's slot 0x34 runs once if any was
+    /// (`CCCreature::MarkEffectsDirty` 0x0069EB30: the host's, which reads the list afresh).
+    ///
+    /// `events` is the holder's events byte (+4, set by its constructor, cleared by the quiet removals 0x007A16F0): off, no
+    /// REMOVE_EFFECT is raised (`RaiseRemoveEffect` 0x007A0840 tests it).
+    pub(crate) fn for_each_matching_effect(
+        &mut self,
+        holder: u32,
+        filter: &EffectFilter<'_>,
+        callback: Callback,
+        events: bool,
+    ) {
+        let ids: Vec<i32> = self.world.get(holder).map_or_else(Vec::new, |o| {
+            o.effects
+                .iter()
+                .filter(|e| filter.matches_all(e))
+                .map(|e| e.id)
+                .collect()
+        });
+        for id in ids {
+            // An effect gone from the list is the exe's dangling pointer, which its walk is not safe against: not given.
+            if !self
+                .world
+                .get(holder)
+                .is_some_and(|o| o.effects.iter().any(|e| e.id == id))
+            {
+                continue;
+            }
+            if self.run_callback(holder, id, callback, events) == Walked::Drop
+                && let Some(o) = self.world.get_mut(holder)
+                && let Some(p) = o.effects.iter().position(|e| e.id == id)
+            {
+                o.effects.remove(p);
+            }
+        }
+    }
+
+    fn run_callback(&mut self, holder: u32, id: i32, callback: Callback, events: bool) -> Walked {
+        let Some(invalid) = self
+            .world
+            .get(holder)
+            .and_then(|o| o.effects.iter().find(|e| e.id == id))
+            .map(|e| e.invalid)
+        else {
+            return Walked::Keep;
+        };
+        match callback {
+            Callback::End => {
+                if !invalid {
+                    self.end_effect(holder, id, events);
+                }
+                // `EndEffect` answers 1 only for a holder whose keep byte (+5) is set, which no walk of ours sets: the
+                // effect is out of the list already (`remove_effect` above), so there is nothing for the walk to drop.
+                Walked::Keep
+            }
+            Callback::RemoveAndDrop => {
+                if !invalid {
+                    self.end_effect(holder, id, events);
+                }
+                Walked::Drop
+            }
+            Callback::RemoveKeep => {
+                // 0x007A0C50: the handler alone, not the invalid mark; a scripted type's REMOVE_EFFECT is raised still.
+                self.run_remove_handlers(holder, id, events);
+                Walked::Keep
+            }
+        }
+    }
+
+    /// `RemoveEffectKeep`'s `EffectsManager::RemoveEffect` (0x007A08E0) for an effect that stays: the REMOVE_EFFECT of a
+    /// scripted type, the native handler (movement rate, alpha without the effect, an area of effect asked to end, the death
+    /// effect's innate visuals started again), and the upkeep sum without it; the effect is not marked invalid and not
+    /// taken from the list.
+    fn run_remove_handlers(&mut self, holder: u32, id: i32, events: bool) {
+        let Some(e) = self
+            .world
+            .get(holder)
+            .and_then(|o| o.effects.iter().find(|e| e.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        self.raise_remove_effect(holder, &e, events);
+        self.world.remove_native_numbers(holder, &e);
+        if e.kind == super::TYPE_UPKEEP {
+            self.upkeep_sum_without(holder, id);
+        }
+        if e.kind == super::TYPE_DEATH {
+            self.restart_innate_visuals(holder);
+        }
+        if e.kind == super::TYPE_AOE
+            && let Some(&aoe) = e.objects.first()
+        {
+            self.area_of_effect_effect_removed(aoe);
+        }
+    }
+
+    /// `EffectsHolder::RemoveMatchingEffects` (0x007A0C90): the manager's `EndMatchingEffects` (0x007A0AF0) over the matching
+    /// effects, with the equipped (4), innate (5) and death (6) effects excluded unless `include_protected`.
+    pub(crate) fn remove_matching_effects(&mut self, holder: u32, filter: EffectFilter<'_>, include_protected: bool) {
+        let filter = if include_protected {
+            filter
+        } else {
+            filter
+                .exclude(Test::DurationType(6))
+                .exclude(Test::DurationType(5))
+                .exclude(Test::DurationType(4))
+        };
+        self.for_each_matching_effect(holder, &filter, Callback::End, true);
+    }
+
+    /// `SEffectsHolder::RemoveAllEffectsAndDropQuiet` (0x007A16F0, from `CCObject`'s destructor): the holder's events off, every
+    /// effect through `RemoveEffectAndDrop` (0x007A0C20, by `RemoveAllEffectsAndDrop` 0x007A1570 with the empty filter): each
+    /// not yet ended ends with its native handler and no REMOVE_EFFECT, and the list is left empty, protected effects too.
+    #[allow(dead_code)] // The tests' and the host's: `World::destroy` has no `Functions`, and does the AOE end itself.
+    pub(crate) fn remove_all_effects_and_drop_quiet(&mut self, holder: u32) {
+        self.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveAndDrop, false);
+    }
+
+    /// `SEffectsHolder::RemoveAllEffects` (0x007A1710, through `RemoveAllEffectsKeep` 0x007A15E0): the holder's events off and
+    /// its keep byte (+5) on, every effect's remove handler run and none taken off the list (the holder is being reset, as
+    /// an area of effect's owner is: combat/aoe.rs). Not an end: no effect is marked invalid.
+    #[allow(dead_code)] // The reset's (combat/aoe.rs does its own pass); the walk's keep callback is held here, tested.
+    pub(crate) fn remove_all_effects_keep(&mut self, holder: u32) {
+        self.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveKeep, false);
+    }
+}
+
+/// The product of float 1 of the engine arguments of a holder's valid effects of a type, times `initial`, the effect whose id
+/// is `excluded` left out (`EffectsManager::GetEffectFloatProduct` 0x0079F910; an `excluded` of -1 leaves none out).
+pub(crate) fn effect_float_product(world: &World, holder: u32, kind: i32, initial: f32, excluded: i32) -> f32 {
+    let mut filter = EffectFilter::default()
+        .require(Test::Type(kind))
+        .require(Test::Invalid(false));
+    if excluded != -1 {
+        filter = filter.exclude(Test::Id(excluded));
+    }
+    world.get(holder).map_or(initial, |o| {
+        o.effects
+            .iter()
+            .filter(|e| filter.matches_all(e))
+            .fold(initial, |product, e| product * engine_float_1(e))
+    })
+}
+
+/// `CDataArrays::GetFloat(1)` of the effect's engine arguments (+0x54: 0x00A5A250 at 0x0079F9F3), the multiplier a movement rate
+/// or alpha effect carries. A list too short answers 0.0 (inferred: the getter's default for an index past the end is unread).
+fn engine_float_1(e: &EffectData) -> f32 {
+    e.engine.floats.get(1).copied().unwrap_or(0.0)
+}
+
+impl World {
+    /// The multipliers a holder's movement rate effects make, handed to holder slot 0x58 (`CCCreature::SetAnimationSpeed`
+    /// 0x006A3700, +0xA94: the creature's animation speed, which its walk and run play at); a holder of another kind has the
+    /// base's empty slot (0x00455850).
+    fn set_movement_rate(&mut self, holder: u32, rate: f32) {
+        if let Some(o) = self.get_mut(holder)
+            && o.kind == crate::world::ObjectType::Creature
+        {
+            o.creature.animation_speed = Some(rate);
+        }
+    }
+
+    /// Slot 0x5C (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94 of any object): the alpha scale its draw is multiplied by.
+    fn set_fade_scale(&mut self, holder: u32, alpha: f32) {
+        if let Some(o) = self.get_mut(holder) {
+            o.fade_scale = alpha;
+        }
+    }
+
+    /// The movement rate recomputed: the product over types 9 and 11, `initial` and `excluded` as the apply or remove gives them
+    /// (`ApplyMovementRate` 0x007A0610, `RemoveMovementRate` 0x007A0690).
+    fn recompute_movement_rate(&mut self, holder: u32, initial: f32, excluded: i32) {
+        let rate = effect_float_product(self, holder, TYPE_MOVEMENT_RATE, initial, excluded);
+        let rate = effect_float_product(self, holder, TYPE_MOVEMENT_RATE_DEBUFF, rate, excluded);
+        self.set_movement_rate(holder, rate);
+    }
+
+    /// The apply handlers of the native types that act on the holder's numbers, run by the apply (0x007A0E30) before the
+    /// effect is listed. The answer is the handler's: 0 for the effect to go on, 1 for it to be marked invalid and listed
+    /// (`ApplyCameraShake`: only a temporary shake is carried out, the host's `camera_shakes`).
+    pub(super) fn apply_native_numbers(&mut self, holder: u32, e: &EffectData) -> i32 {
+        match e.kind {
+            TYPE_MOVEMENT_RATE | TYPE_MOVEMENT_RATE_DEBUFF => {
+                // Both types share one handler (0x007A0610) that starts from this effect's own float.
+                self.recompute_movement_rate(holder, engine_float_1(e), e.id);
+                0
+            }
+            TYPE_ALPHA => {
+                let alpha = effect_float_product(self, holder, TYPE_ALPHA, engine_float_1(e), e.id);
+                self.set_fade_scale(holder, alpha);
+                0
+            }
+            TYPE_CAMERA_SHAKE if e.duration_type == DURATION_TEMPORARY => {
+                self.camera_shakes.push((holder, e.clone()));
+                0
+            }
+            TYPE_CAMERA_SHAKE => 1,
+            _ => 0,
+        }
+    }
+
+    /// The remove handlers of the same types (`RemoveMovementRate` 0x007A0690, `RemoveAlpha` 0x0079FA30): the product without
+    /// the effect, from 1.0.
+    pub(super) fn remove_native_numbers(&mut self, holder: u32, e: &EffectData) {
+        match e.kind {
+            TYPE_MOVEMENT_RATE | TYPE_MOVEMENT_RATE_DEBUFF => self.recompute_movement_rate(holder, 1.0, e.id),
+            TYPE_ALPHA => {
+                let alpha = effect_float_product(self, holder, TYPE_ALPHA, 1.0, e.id);
+                self.set_fade_scale(holder, alpha);
+            }
+            _ => {}
+        }
+    }
+}

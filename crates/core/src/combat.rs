@@ -184,6 +184,9 @@ pub struct CreatureData {
     /// effects manager hands holder slot 0x80 (0x0069EB40) after an apply or removal of one (0x007A11BD, 0x007A0A57). The
     /// scripts pass each cost negative. Not saved; 0 after a load.
     pub ability_upkeep_cost: f32,
+    /// The animation speed its movement rate effects make (`CCCreature::SetAnimationSpeed` 0x006A3700, +0xA94), which its walk and
+    /// run cycles play at; none until one applies, 1.0 then (inferred: the constructor is unread).
+    pub animation_speed: Option<f32>,
     /// The passives applied to its property modifiers, by ability, what each added
     /// (properties.rs, `sync_passives`).
     pub passives: BTreeMap<i32, Vec<(i32, f32)>>,

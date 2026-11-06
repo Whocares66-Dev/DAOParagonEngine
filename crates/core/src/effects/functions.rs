@@ -281,7 +281,8 @@ impl Functions<'_> {
             594 => {
                 // RemoveAllEffects (0x00673AB0, effect_access.md): bIgnoreInjuries leaves the
                 // injuries (abilities 500001 to 500099); bDeath takes only the types whose
-                // effects.gda (136) IgnoreDeath is 0 (all, with no tables at hand).
+                // effects.gda (136) IgnoreDeath is 0 (all, with no tables at hand; `CGameEffect::GetIgnoreDeath` 0x00A653A0 reads
+                // the column through `GetEffectsTableInt` 0x00A65260, whose default is 0).
                 let target = m.pop_object()?;
                 let ignore_injuries = m.pop_int()? != 0;
                 let death = m.pop_int()? != 0;

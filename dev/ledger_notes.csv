@@ -2090,6 +2090,7 @@ gog,decision,note
 0x006f4e40,replaced,"Convert::Uint16ToString: String helper; Rust's str/String, parse and format replace it."
 0x006fc420,replaced,"ECBase::ECDynArray<ArmyInfo*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006fe370,replaced,"stdext::hash_map<unsigned int,?>::lower_bound: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x007023d0,not-needed,CGameEffect's assignment: EffectData is Clone.
 0x007024a0,replaced,"ScriptVariableTable::GetSaveLabelForType: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00702510,replaced,"ScriptVariableTable::GetTypeForSaveLabel: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00702560,replaced,"Gff4::GenericRef::GetWideString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -2226,6 +2227,12 @@ gog,decision,note
 0x0079e110,replaced,"ECBase::ECDynArray<std::pair<unsigned int,CCVisualEffect *>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0079e1f0,not-needed,"CCVisualEffectPool::Grow: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x0079e2b0,not-needed,"CCVisualEffectPool::Acquire: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
+0x0079f330,replaced,The host's visual start and its fit of a visual's length to its effect (visual_fitted; render/vfx) stand for the unstarted test.
+0x0079f3b0,replaced,A held visual is started by the host when the effect's visual is drawn (render/vfx); no callback walks the list.
+0x0079f480,not-needed,The singleton accessor of the effects manager: the manager's rules are methods on Functions (effects/manager.rs).
+0x007a0200,replaced,A visual's stop is the host's (render/vfx/playing.rs); the core marks visual_stopped and drops the effect.
+0x007a0210,replaced,A visual's stop with the effect kept is the host's (render/vfx/playing.rs); the core's Callback::RemoveKeep runs the handlers only.
+0x007a05f0,replaced,A paralysis' remove handler stops its visual: the host's (render/vfx/playing.rs) once the effect leaves the list.
 0x007af0a0,replaced,"ECBase::ECDynArray<SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007b1730,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x007b1740,replaced,"CharGen::PreloadRims: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
@@ -2875,6 +2882,14 @@ gog,decision,note
 0x00a616b0,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a61770,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a61b10,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
+0x00a65130,not-needed,CGameEffect's copy constructor: EffectData is Clone.
+0x00a651f0,not-needed,CGameEffect's destructor: EffectData is dropped by Rust.
+0x00a65250,replaced,SetCreator stores the effect's creator word: the field EffectData::creator, written by SetEffectCreator (effects/functions.rs).
+0x00a65260,replaced,GetEffectsTableInt reads an effects.gda column by row: Data::m2da_int(136, column, kind) wherever an effect's row is read (apply.rs new_effect; functions.rs).
+0x00a65360,not-needed,CGameEffect's scalar deleting destructor: EffectData is dropped by Rust.
+0x00a65490,replaced,An effect's save record is written from EffectData by the save capture (crates/paragon/src/save/capture.rs effects_of); vanilla's .das is read by DAOLib.
+0x00a656f0,replaced,An effect read back from a save is made by the save loader (crates/paragon/src/save/savegame.rs effect_of) with its saved id and not applied.
+0x00a659c0,replaced,The save struct definition is DAOLib's reading of SavegameEffectList (daolib-sys save.rs), not Paragon's.
 0x00a67ad0,replaced,"ECResMan::DeleteSourceTask::Execute: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a6d960,not-needed,"AnimModelLod::Entry::Entry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00a6da00,not-needed,"AnimModelLod::AnimModelLod: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."

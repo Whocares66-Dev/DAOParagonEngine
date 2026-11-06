@@ -2,9 +2,10 @@
 //! visual effects.
 
 use super::death::{TYPE_SIMULATE_DEATH, death_animation};
+use super::manager::{EffectFilter, Test};
 use super::{
     DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData,
-    TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put, removable,
+    TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put,
 };
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
@@ -29,8 +30,9 @@ fn start_visual(e: &mut EffectData, holder: u32) {
     put(&mut e.objects, 0, OBJECT_INVALID, holder);
 }
 
-/// EFFECT_TYPE_SCREEN_SHAKE, the manager's type 6.
-const TYPE_CAMERA_SHAKE: i32 = 6;
+/// The manager's type 2, whose apply (`ApplyEffectType2` 0x007A01A0) writes this in the effect's engine int 0.
+const TYPE_2: i32 = 2;
+const TYPE_2_ENGINE_INT: i32 = 0x47B;
 
 /// `SEffectsHolder::HasTopDeathEffect` (0x00A...) or a simulated death held: the apply of a SimulateDeath calls the holder's
 /// death hook only without them (0x007A0E30: `!HasTopDeathEffect(holder, false) && !HasSimulateDeath(0)`).
@@ -47,7 +49,8 @@ pub(super) fn has_handler(kind: i32) -> bool {
 }
 
 impl Functions<'_> {
-    /// A new effect of a type, its id the next of the game's (0 for type 0).
+    /// A new effect of a type, its id the next of the game's (0 for type 0): `CGameEffect::CGameEffect` (0x00A652A0), which
+    /// takes `s_nextEffectId`, 1 where it was -1, and reads the row of effects.gda.
     pub(crate) fn new_effect(&mut self, kind: i32, creator: u32) -> EffectData {
         let id = if kind == 0 {
             0
@@ -155,8 +158,14 @@ impl Functions<'_> {
         }
         // The handler's result for a type with a handler in the manager's table (0x007A0E30 returns it, and
         // `EffectsManager::AddEffect` 0x007A1920 marks the effect invalid on a 1 and lists it all the same): a screen shake
-        // answers 1 unless it is temporary (`ApplyCameraShake`); the other handlers read answer 0 here.
-        if e.kind == TYPE_CAMERA_SHAKE && e.duration_type != DURATION_TEMPORARY {
+        // answers 1 unless it is temporary (`ApplyCameraShake` 0x0079F300); the other handlers answer 0. The handlers that
+        // change a holder's numbers (movement rate, alpha: 0x007A0610, 0x007A06F0) or hand the host a shake (manager.rs) run
+        // here, before the effect is listed; type 2's (0x007A01A0) sets engine int 0 and starts its visual as type 4's does.
+        if e.kind == TYPE_2 {
+            put(&mut e.engine.ints, 0, 0, TYPE_2_ENGINE_INT);
+            start_visual(&mut e, target);
+        }
+        if self.world.apply_native_numbers(target, &e) == 1 {
             e.invalid = true;
             if let Some(o) = self.world.get_mut(target) {
                 o.effects.push(e);
@@ -218,6 +227,17 @@ impl Functions<'_> {
     /// hands the sum to holder slot 0x80, `AbilityUpkeepCost` (0x007A1114-0x007A11C9 on apply, 0x007A09B2-0x007A0A63 on
     /// removal; DAOLib CB readings, 2026-11-02). `refused` is an applied effect the script refused: not listed, yet counted.
     /// An effect whose id is the changed one's is not summed twice.
+    /// The sum as the removal of effect `id` computes it (0x007A09B2: that one's id left out), the effect still listed.
+    pub(super) fn upkeep_sum_without(&mut self, holder: u32, id: i32) {
+        let Some(o) = self.world.get_mut(holder) else { return };
+        o.creature.ability_upkeep_cost = o
+            .effects
+            .iter()
+            .filter(|e| e.kind == TYPE_UPKEEP && e.id != id)
+            .map(|e| e.floats.first().copied().unwrap_or(0.0))
+            .sum();
+    }
+
     fn upkeep_sum(&mut self, holder: u32, kind: i32, refused: Option<&EffectData>) {
         if kind != TYPE_UPKEEP {
             return;
@@ -236,6 +256,12 @@ impl Functions<'_> {
     /// Takes an effect off its holder by its id, its REMOVE_EFFECT run first on the holder's
     /// script; one not there, or whose REMOVE_EFFECT is already running, is left alone.
     pub(crate) fn remove_effect(&mut self, holder: u32, id: i32) {
+        self.end_effect(holder, id, true);
+    }
+
+    /// `EffectsManager::EndEffect` (0x007A0A90) with the holder's events byte given: `events` off (a holder being destroyed,
+    /// 0x007A16F0) raises no REMOVE_EFFECT, the native handler still running.
+    pub(super) fn end_effect(&mut self, holder: u32, id: i32, events: bool) {
         if self.world.effect_events.removing.contains(&(holder, id)) {
             return;
         }
@@ -262,11 +288,8 @@ impl Functions<'_> {
         // the effect, 0x007A0690, 0x0079FA30, whose holder slots are the host's here). The death effect's handler
         // (0x007A1410) raises REMOVE_EFFECT itself, first. Any other type, type 3 included, has the event raised
         // (RaiseRemoveEffect 0x007A0840, at 0x007A0975).
-        if !has_handler(e.kind) || e.kind == TYPE_DEATH {
-            self.world.effect_events.removing.push((holder, id));
-            self.raise_effect_event(EVENT_REMOVE, holder, &e);
-            self.world.effect_events.removing.retain(|&r| r != (holder, id));
-        }
+        self.raise_remove_effect(holder, &e, events);
+        self.world.remove_native_numbers(holder, &e);
         if let Some(o) = self.world.get_mut(holder) {
             o.effects.retain(|x| x.id != id);
         }
@@ -289,9 +312,19 @@ impl Functions<'_> {
         }
     }
 
+    /// `EffectsManager::RaiseRemoveEffect` (0x007A0840): the event raised for a type the manager has no handler for (the death
+    /// effect's own handler, 0x007A1410, raises it as well), unless the holder's events byte is off (+4, 0x007A0852).
+    pub(super) fn raise_remove_effect(&mut self, holder: u32, e: &EffectData, events: bool) {
+        if events && (!has_handler(e.kind) || e.kind == TYPE_DEATH) {
+            self.world.effect_events.removing.push((holder, e.id));
+            self.raise_effect_event(EVENT_REMOVE, holder, e);
+            self.world.effect_events.removing.retain(|&r| r != (holder, e.id));
+        }
+    }
+
     /// The death effect's removal putting a creature's crust back (0x007A1410): each valid innate visual effect applied
     /// again, its stopped mark cleared and its visual started.
-    fn restart_innate_visuals(&mut self, holder: u32) {
+    pub(super) fn restart_innate_visuals(&mut self, holder: u32) {
         let Some(o) = self.world.get_mut(holder) else { return };
         let mut started = Vec::new();
         for e in o
@@ -333,18 +366,13 @@ impl Functions<'_> {
     }
 
     /// Takes off an object's effects a test picks, each with its REMOVE_EFFECT: never one the
-    /// removals by filter leave be ([`removable`]).
+    /// removals by filter leave be (`remove_matching_effects`: not one ended already, nor an equipped, innate or death effect).
     pub(super) fn remove_effects_where(&mut self, holder: u32, pick: impl Fn(&EffectData) -> bool) {
-        let ids: Vec<i32> = self.world.get(holder).map_or(Vec::new(), |o| {
-            o.effects
-                .iter()
-                .filter(|e| removable(e) && pick(e))
-                .map(|e| e.id)
-                .collect()
-        });
-        for id in ids {
-            self.remove_effect(holder, id);
-        }
+        let pick = |e: &EffectData| pick(e);
+        let filter = EffectFilter::default()
+            .require(Test::Invalid(false))
+            .require(Test::When(&pick));
+        self.remove_matching_effects(holder, filter, false);
     }
 
     /// AddItemVisualEffect (0x0065D4A0, DAOLib dev/script_commands/effect_access.md, read 2026-10-29 by lib-agent-2): a
