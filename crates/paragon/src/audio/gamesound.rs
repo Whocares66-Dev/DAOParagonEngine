@@ -155,14 +155,14 @@ fn stop_started(mixer: &mut Mixer, started: &Started, event: &str) {
     }
 }
 
-/// A creature's sound set (`paragon_core::sound_set`, `ss_<name>`), a line of its entry chosen as the
-/// backend does (DAOLib dev/AUDIO.md Q10, lib-agent-2's reading of 0x006B5740): the chance is the
-/// override or `ss_types`' Probability; `sst_<set>` says how many lines the entry has and
-/// `sse_<set>` row entry * 100 + i the talk-table string of line i; the voice is `<set>/VO/<strref>_m`.
-/// The shuffle bag the engine draws from is a random pick here. Answers the set and the line's string reference.
+/// A creature's sound set (`paragon_core::sound_set`, `ss_<name>`), the line of its entry the exe's backend plays
+/// (`ForScript_PlaySoundSet` 0x006B5740, ported as `paragon_core::sound_set::choose_line`: the shuffle bag, the
+/// probability, the rolls): `sst_<set>` says how many lines the entry has, `sse_<set>` row entry * 100 + i the talk-table
+/// string of line i; the voice is `<set>/VO/<strref>_m`. Answers the set and the line's string reference.
 fn sound_set_line(
     install: &daolib_sys::Index,
-    world: &paragon_core::World,
+    world: &mut paragon_core::World,
+    bags: &mut paragon_core::sound_set::SoundSetBags,
     creature: u32,
     entry: i32,
     probability: f32,
@@ -172,26 +172,33 @@ fn sound_set_line(
     if set.is_empty() {
         return None;
     }
-    let chance = if probability > 0.0 {
-        f64::from(probability)
-    } else {
+    let count = install.table_number(&format!("sst_{set}.gda"), entry, "Count").ok()? as i32;
+    let strid = |row: i32| {
         install
+            .table_number(&format!("sse_{set}.gda"), row, "StrID")
+            .ok()
+            .map(|v| v as i32)
+    };
+    let tables = paragon_core::sound_set::EntryTables {
+        count,
+        lines: (0..count.max(0)).map(|i| strid(entry * 100 + i)).collect(),
+        override_probability: probability,
+        // INFERRED: the set's project property `Disable2DAProbabilities` (creature +0x969) is not read.
+        ignores_probabilities: false,
+        type_probability: install
             .table_number("ss_types.gda", entry, "Probability")
             .ok()
-            .unwrap_or(1.0)
+            .map(|v| v as f32),
+        use_modifier: install
+            .table_number("ss_types.gda", entry, "BUseProbablityModifier")
+            .map_or(1, |v| v as i32),
+        modifier: install
+            .table_number("ss_probabilitymodif.gda", count, "ProbabilityModifier")
+            .ok()
+            .map(|v| v as f32),
     };
-    if f64::from(crate::audio::soundbank::rand()) >= chance {
-        return None;
-    }
-    let count = install.table_number(&format!("sst_{set}.gda"), entry, "Count").ok()? as i32;
-    if count <= 0 {
-        return None;
-    }
-    let pick = ((crate::audio::soundbank::rand() * count as f32) as i32).min(count - 1);
-    let strref = install
-        .table_number(&format!("sse_{set}.gda"), entry * 100 + pick, "StrID")
-        .ok()? as u32;
-    Some((set, strref))
+    let strref = paragon_core::sound_set::choose_line(bags, &mut world.random, &set, entry, &tables)?;
+    Some((set, strref as u32))
 }
 
 /// The events a script started, by their paths, for StopSound.
@@ -326,6 +333,7 @@ fn script_requests(
     barking: Query<&crate::audio::Speaking>,
     mut ambience: ResMut<crate::audio::ambience::Ambience>,
     mut ducking: ResMut<crate::audio::ducking::DuckingVoices>,
+    mut bags: Local<paragon_core::sound_set::SoundSetBags>,
 ) {
     let _phase = daolib_sys::profile::phase("sys gamesound::script_requests");
     started.0.retain(|(_, v)| mixer.alive(*v));
@@ -399,7 +407,9 @@ fn script_requests(
                     continue;
                 }
                 let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(2);
-                let Some((set, strref)) = sound_set_line(&install.0, &world.0, creature, entry, probability) else {
+                let Some((set, strref)) =
+                    sound_set_line(&install.0, &mut world.0, &mut bags, creature, entry, probability)
+                else {
                     debug!("sound set: object {creature} entry {entry}: no line");
                     continue;
                 };

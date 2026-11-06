@@ -14,6 +14,7 @@
 //! instructions by hand, for tests.
 
 mod angle;
+pub use angle::wrap_degrees;
 pub mod approach;
 pub mod carry_out;
 pub mod cast;
@@ -45,6 +46,7 @@ pub use items::clear_newly_acquired;
 pub use items::runes;
 pub mod scene_object;
 pub mod screens;
+pub mod sound_set;
 pub mod speedtree_wind;
 pub mod staging;
 pub mod store;

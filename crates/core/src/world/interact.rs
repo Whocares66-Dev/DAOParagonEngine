@@ -21,7 +21,7 @@ pub fn inside<P: Copy + Into<[f32; 2]>>(p: [f32; 2], outline: &[P]) -> bool {
 
 /// The unsigned angle between two vectors in the plane (`Vector3::AngleBetweenRadians` 0x004D4C20: both taken with z 0 and
 /// normalised, a vector too short to normalise (squared length below 1e-6, `Vector3::Normalized`) becoming (1, 0); then
-/// `AngleBetweenUnit`: acos of the dot, 0 or pi when its magnitude is 1 or more).
+/// `AngleBetweenUnit` 0x004D4B80: acos of the dot, 0 or pi when its magnitude is 1 or more).
 fn angle_between(a: [f32; 2], b: [f32; 2]) -> f32 {
     fn unit(v: [f32; 2]) -> [f32; 2] {
         let l2 = v[0] * v[0] + v[1] * v[1];

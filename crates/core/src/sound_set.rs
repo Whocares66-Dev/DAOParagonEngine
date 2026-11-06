@@ -1,0 +1,183 @@
+//! A creature's sound-set line: which line of an entry a `PlaySoundSet` plays, and whether it plays at all, as the
+//! exe's backend decides it (`ScriptBackend::ForScript_PlaySoundSet` 0x006B5740 with the sound manager's shuffle
+//! bags, `SoundManager::PickRandomSoundSetEntry` 0x005B8890 and `AddSoundSetEntries` 0x005B8970; DAOLib
+//! `dev/script_commands/sounds.md`). The tables' values come from the host; the draws come from [`Randoms`].
+//!
+//! The manager keeps, per sound set and entry, a bag of the lines not yet played and the line played last. A line is
+//! drawn from the bag by the C runtime's `rand` (`rand() % size`) and leaves it; an empty bag is dropped, and the next
+//! play fills a new one with every line but the last played, so no line plays twice in a row across a refill.
+//!
+//! INFERRED: the manager registers a set when a creature takes it (`LoadSoundSet` 0x005B80B0, from `SetSoundSet`) and
+//! the bags go with it (`UnloadProject` 0x005B8630); the host does not tell us of that, so a set's bags here are
+//! never let go, and every set counts as registered.
+
+use std::collections::HashMap;
+
+use crate::random::Randoms;
+
+/// The sound manager's shuffle bags: for each (set, entry), the lines left to play and the line played last.
+#[derive(Clone, Debug, Default)]
+pub struct SoundSetBags {
+    bags: HashMap<(String, i32), Vec<i32>>,
+    last: HashMap<(String, i32), i32>,
+}
+
+impl SoundSetBags {
+    /// `PickRandomSoundSetEntry` (0x005B8890): a line of the bag by `rand() % size`, taken out of it (the rest keep their
+    /// order) and kept as the last played. No bag, or an empty one (dropped here, as the exe erases it): `None`.
+    pub fn pick(&mut self, randoms: &mut Randoms, set: &str, entry: i32) -> Option<i32> {
+        let key = (set.to_owned(), entry);
+        let bag = self.bags.get_mut(&key)?;
+        if bag.is_empty() {
+            self.bags.remove(&key);
+            return None;
+        }
+        let i = randoms.crt_rand() as usize % bag.len();
+        let line = bag.remove(i);
+        self.last.insert(key, line);
+        Some(line)
+    }
+
+    /// `AddSoundSetEntries` (0x005B8970): where the entry has no bag, a new one of `lines` but the last played. An entry
+    /// that has a bag is left as it is.
+    pub fn refill(&mut self, set: &str, entry: i32, lines: &[i32]) {
+        let key = (set.to_owned(), entry);
+        if self.bags.contains_key(&key) {
+            return;
+        }
+        let last = self.last.get(&key).copied();
+        self.bags
+            .insert(key, lines.iter().copied().filter(|l| Some(*l) != last).collect());
+    }
+}
+
+/// What the tables say of the entry being played, read by the host.
+#[derive(Clone, Debug)]
+pub struct EntryTables {
+    /// `sst_<set>` `Count` of the entry.
+    pub count: i32,
+    /// `sse_<set>` `StrID` of rows entry * 100 + i for i in 0..count, `None` where a row has none.
+    pub lines: Vec<Option<i32>>,
+    /// The call's probability override (0: the tables').
+    pub override_probability: f32,
+    /// The creature's flag (+0x969): the set's project says to ignore the probabilities, so every line plays.
+    pub ignores_probabilities: bool,
+    /// `ss_types` `Probability` of the entry, if the table has it.
+    pub type_probability: Option<f32>,
+    /// `ss_types` `BUseProbablityModifier`: 1 where the table lacks it.
+    pub use_modifier: i32,
+    /// `ss_probabilitymodif` `ProbabilityModifier` at the row `count`, if the table has one.
+    pub modifier: Option<f32>,
+}
+
+/// The line `ForScript_PlaySoundSet` plays (a string reference of `sse_<set>`), or none. An entry of one line plays that
+/// line; of more, the shuffle bag gives it (a refill when it is empty and every line has a row). Then the probability:
+/// the override where it isn't 0; else 1 when the creature ignores probabilities, else the entry's `Probability` times
+/// the count's modifier where the entry uses it; nothing at 0 or below; and the line plays when
+/// `(RandomBelow(100) + 1) / 100` is not above it.
+pub fn choose_line(
+    bags: &mut SoundSetBags,
+    randoms: &mut Randoms,
+    set: &str,
+    entry: i32,
+    tables: &EntryTables,
+) -> Option<i32> {
+    if tables.count <= 0 {
+        return None;
+    }
+    let first = (*tables.lines.first()?)?;
+    let mut line = first;
+    if tables.count >= 2 {
+        line = bags.pick(randoms, set, entry).unwrap_or(-1);
+        if line < 1 {
+            let present: Vec<i32> = tables
+                .lines
+                .iter()
+                .take(tables.count as usize)
+                .flatten()
+                .copied()
+                .collect();
+            if present.len() == tables.count as usize {
+                bags.refill(set, entry, &present);
+                line = bags.pick(randoms, set, entry).unwrap_or(-1);
+            }
+        }
+    }
+    if line < 1 {
+        return None;
+    }
+    let mut p = tables.override_probability;
+    if p == 0.0 {
+        if tables.ignores_probabilities {
+            p = 1.0;
+        } else {
+            p = tables.type_probability.unwrap_or(0.0);
+            if tables.use_modifier > 0 {
+                p *= tables.modifier.unwrap_or(1.0);
+            }
+            if p <= 0.0 {
+                return None;
+            }
+        }
+    } else if p <= 0.0 {
+        return None;
+    }
+    let roll = (randoms.shared_below(100) + 1) as f32 / 100.0;
+    (roll <= p).then_some(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tables(count: i32) -> EntryTables {
+        EntryTables {
+            count,
+            lines: (0..count).map(|i| Some(100 + i)).collect(),
+            override_probability: 1.0,
+            ignores_probabilities: false,
+            type_probability: Some(1.0),
+            use_modifier: 0,
+            modifier: None,
+        }
+    }
+
+    /// A line never plays twice in a row (a bag holds each line once, and a refill leaves out the line played last,
+    /// 0x005B8970), and every line comes up.
+    #[test]
+    fn a_line_never_repeats_at_once() {
+        let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
+        let t = tables(4);
+        let plays: Vec<i32> = (0..200)
+            .map(|_| choose_line(&mut bags, &mut r, "ss_x", 1, &t).expect("probability 1 always plays"))
+            .collect();
+        assert!(plays.windows(2).all(|w| w[0] != w[1]));
+        for line in 100..104 {
+            assert!(plays.contains(&line));
+        }
+    }
+
+    /// An entry of one line plays it, bag or no bag; of none, nothing.
+    #[test]
+    fn a_single_line_entry_plays_its_line() {
+        let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &tables(1)), Some(100));
+        assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &tables(0)), None);
+    }
+
+    /// A probability of 0 never plays; the creature that ignores probabilities always does (0x006B5740).
+    #[test]
+    fn probabilities_gate_the_line() {
+        let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
+        let mut t = tables(1);
+        t.override_probability = 0.0;
+        t.type_probability = Some(0.0);
+        for _ in 0..50 {
+            assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), None);
+        }
+        t.ignores_probabilities = true;
+        for _ in 0..50 {
+            assert_eq!(choose_line(&mut bags, &mut r, "ss_x", 1, &t), Some(100));
+        }
+    }
+}

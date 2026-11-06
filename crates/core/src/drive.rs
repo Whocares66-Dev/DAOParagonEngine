@@ -56,8 +56,7 @@ pub enum Mover {
 
 /// A frame's wrap of an angle into -180 to 180 (`Angle::Wrap`).
 fn wrap(angle: f32) -> f32 {
-    let a = angle.rem_euclid(360.0);
-    if a > 180.0 { a - 360.0 } else { a }
+    crate::angle::wrap_degrees(angle, -180.0, 180.0)
 }
 
 /// The unit direction of an engine angle (`Vector3::FromAngle`): (-sin, cos).

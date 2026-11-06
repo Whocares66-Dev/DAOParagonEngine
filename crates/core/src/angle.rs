@@ -24,3 +24,43 @@ pub(crate) fn acos_approx(v: f32) -> f32 {
         std::f32::consts::PI - result
     }
 }
+
+/// `Angle::Wrap` (0x004EDD70): an angle in degrees brought into [`min`, `max`] by adding or taking off whole turns of 360 one
+/// at a time, so an angle already inside is untouched, to the bit, and the ends themselves stay (-180 is -180, not 180). The
+/// steering, turning and look-at callers pass -180 and 180. A value that is not finite is answered as it is (the exe's loop
+/// would never end).
+pub fn wrap_degrees(mut angle: f32, min: f32, max: f32) -> f32 {
+    if !angle.is_finite() || !min.is_finite() || !max.is_finite() || max - min < 360.0 {
+        return angle;
+    }
+    // A turn count too large for single steps to move the value would spin: take most of it off at once.
+    if angle.abs() > 1.0e6 {
+        angle = angle.rem_euclid(360.0);
+    }
+    while angle < min {
+        angle += 360.0;
+    }
+    while angle > max {
+        angle -= 360.0;
+    }
+    angle
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap_degrees;
+
+    /// The wrapped angle is the same direction, inside the range, and one already inside is not touched; the range's own
+    /// ends stay where they are (0x004EDD70 tests `<` and `>`).
+    #[test]
+    fn wrap_keeps_the_direction_and_the_range_ends() {
+        for a in [-725.0f32, -540.0, -181.0, 0.0, 90.0, 179.5, 181.0, 360.0, 1000.0] {
+            let w = wrap_degrees(a, -180.0, 180.0);
+            assert!((-180.0..=180.0).contains(&w));
+            assert!(((w - a) / 360.0 - ((w - a) / 360.0).round()).abs() < 1e-4);
+        }
+        assert_eq!(wrap_degrees(-180.0, -180.0, 180.0), -180.0);
+        assert_eq!(wrap_degrees(180.0, -180.0, 180.0), 180.0);
+        assert_eq!(wrap_degrees(37.25, -180.0, 180.0), 37.25);
+    }
+}

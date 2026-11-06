@@ -363,9 +363,50 @@ pub fn seconds_to_days(seconds: f32) -> i32 {
     days
 }
 
+/// A calendar date and time as the world timer's milliseconds (`EC::WorldTimer::SetDateTime` 0x00A35E80): the day number
+/// (`DayNumber` 0x00A35C40: 12 months of 28 days, 336 a year; a year above 32,000 counts as 1340, a month outside 1 to 12 as
+/// 6, and a day outside 1 to 28 adds nothing) times a day, plus the milliseconds of the day (`MillisecondsOfDay` 0x00A35C90:
+/// the hour counts minutes-per-hour (5) x 60,000 ms and the minute 60,000 ms, as the exe has them; an hour above 23 counts
+/// as 23, a minute above 59 as 59 and a second above 59 as 56 s).
+pub const fn date_time_ms(year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32, ms: i32) -> i64 {
+    let mut days = if year < 0x7D01 { year * 336 } else { 0x6DEC0 } as i64;
+    days += if month.wrapping_sub(1) < 12 {
+        (month - 1) * 28
+    } else {
+        0x8C
+    } as i64;
+    if day.wrapping_sub(1) < 28 {
+        days += day as i64 - 1;
+    }
+    let minutes_per_hour = 5i64;
+    let mut of_day = if hour < 24 {
+        minutes_per_hour * hour as i64 * 60_000
+    } else {
+        minutes_per_hour * 0x150EA0
+    };
+    of_day += if minute < 60 { minute as i64 * 60_000 } else { 0x36_0420 };
+    of_day += if second < 60 {
+        second as i64 * 1000 + ms as i64
+    } else {
+        56_000 + ms as i64
+    };
+    days * DAY_MS + of_day
+}
+
 /// The timer a new game starts at: the constructor's `SetDate` (year 1340, month 6, day 1, 23:59:56), which `WorldTime`
 /// reads as day 450,381 and 3,296,000 ms.
-const NEW_GAME_TIMER_MS: f64 = (450_381 * DAY_MS + 3_296_000) as f64;
+const NEW_GAME_TIMER_MS: f64 = date_time_ms(1340, 6, 1, 23, 59, 56, 0) as f64;
+
+#[cfg(test)]
+mod date_tests {
+    use super::*;
+
+    /// The new game's date is the day and time the save format reads it as (DAOLib dev/SAVES.md).
+    #[test]
+    fn the_new_game_date_is_the_timers_start() {
+        assert_eq!(date_time_ms(1340, 6, 1, 23, 59, 56, 0), 450_381 * DAY_MS + 3_296_000);
+    }
+}
 
 /// The client app's two conversation globals (`CClientExoApp` +0x210 and +0x214). Outside any conversation they hold
 /// whatever the last action or condition left (DAOLib dev/script_commands/dialog.md, DialogIsAmbient).
