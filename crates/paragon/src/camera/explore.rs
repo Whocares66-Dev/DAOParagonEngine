@@ -20,8 +20,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 use paragon_core::camera::{
-    CLOSE_RADIUS, FAR_RADIUS, FOV_CLOSE, FOV_TACTICAL, MICKEY, ORBIT_RATE_MAX, PAN_SPEED, TACTICAL_HEIGHT,
-    TILT_KEY_RATE, View, Watched, ZOOM_KEY_RATE, ZoomInput, edge_pan, tactical_step, wheel_notch,
+    CLOSE_RADIUS, FAR_RADIUS, FOV_CLOSE, FOV_TACTICAL, MICKEY, ORBIT_RATE_MAX, PAN_SPEED, TILT_KEY_RATE, View, Watched,
+    ZOOM_KEY_RATE, ZoomInput, edge_pan, tactical_step, wheel_notch,
 };
 
 /// The player's turning, tilting, zooming and panning; F between it and the free camera. The numbered inputs, through
