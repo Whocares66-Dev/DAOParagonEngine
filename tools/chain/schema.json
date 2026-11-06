@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["address", "name", "summary", "branches", "fields", "callees", "indirect_calls", "paragon", "verdict", "differences", "inferred"],
+  "properties": {
+    "address": {"type": "string", "description": "the function's GOG address, 0x%08X"},
+    "name": {"type": "string"},
+    "summary": {"type": "string", "description": "what the function does, in order, in a few sentences"},
+    "branches": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["condition", "effect"],
+      "properties": {"condition": {"type": "string"}, "effect": {"type": "string"}}}},
+    "fields": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["object", "offset", "name", "access"],
+      "properties": {"object": {"type": "string"}, "offset": {"type": "string"}, "name": {"type": "string"}, "access": {"type": "string", "enum": ["read", "write", "read-write"]}}}},
+    "callees": {"type": "array", "description": "EVERY direct callee you were given, each accounted for",
+      "items": {"type": "object", "additionalProperties": false, "required": ["address", "disposition", "note"],
+      "properties": {"address": {"type": "string"},
+        "disposition": {"type": "string", "enum": ["descend", "trivial", "library"], "description": "descend: its behaviour matters and must be audited on its own; trivial: a getter/setter/wrapper whose whole effect you state in note; library: CRT, allocator, container or string plumbing"},
+        "note": {"type": "string"}}}},
+    "indirect_calls": {"type": "array", "description": "every call through a pointer or vtable slot in this function",
+      "items": {"type": "object", "additionalProperties": false, "required": ["site", "slot", "targets"],
+      "properties": {"site": {"type": "string", "description": "the call instruction's address"}, "slot": {"type": "string"},
+        "targets": {"type": "array", "items": {"type": "string"}, "description": "the functions it can reach, by address, resolved from the vtables"}}}},
+    "paragon": {"type": "array", "description": "where Paragon does this function's work",
+      "items": {"type": "object", "additionalProperties": false, "required": ["file", "line", "what"],
+      "properties": {"file": {"type": "string", "description": "path relative to the Paragon snapshot root, e.g. crates/core/src/world.rs"}, "line": {"type": "integer"}, "what": {"type": "string"}}}},
+    "verdict": {"type": "string", "enum": ["same", "different", "missing", "not-needed"]},
+    "differences": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["what", "vanilla", "paragon", "impact", "fix"],
+      "properties": {"what": {"type": "string"}, "vanilla": {"type": "string", "description": "with the exe address"}, "paragon": {"type": "string", "description": "with file:line"},
+        "impact": {"type": "string", "enum": ["high", "medium", "low"]}, "fix": {"type": "string"}}}},
+    "inferred": {"type": "array", "description": "only what the exe truly cannot tell; each with what you tried",
+      "items": {"type": "object", "additionalProperties": false, "required": ["what", "tried"],
+      "properties": {"what": {"type": "string"}, "tried": {"type": "string"}}}}
+  }
+}
