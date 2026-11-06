@@ -435,6 +435,36 @@ fn removals_leave_equipped_innate_death_and_as_asked() {
     assert_eq!(kinds(&w, far).len(), 6);
 }
 
+/// GetEffectsByCreator (0x00673FB0, collecting by 0x00A64950): the creator's area alone, valid effects only, an
+/// ability of 0 any and any other value (a negative too) exactly.
+#[test]
+fn effects_by_creator_come_from_the_creators_area_and_its_valid_effects() {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+    let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+    let far = w.add(ObjectType::Creature, "f", "", elsewhere, [0.0; 3]);
+    let mut gone = held(1013, 3, 0, c, 9);
+    gone.invalid = true;
+    w.get_mut(c).unwrap().effects = vec![
+        held(1013, 3, 0, c, 1),
+        held(1013, 3, 7, c, 2),
+        held(1013, 3, -1, c, 3),
+        gone,
+    ];
+    w.get_mut(far).unwrap().effects = vec![held(1013, 3, 0, c, 4)];
+    let ids = |w: &mut World, ability: i32| {
+        let v = call(w, c, 713, &[O(c), I(ability), I(0)]);
+        let [Value::Array(_, handles)] = &v[..] else {
+            panic!("{v:?}")
+        };
+        handles.iter().map(|h| effect(w, h).id).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&mut w, 0), [1, 2, 3]);
+    assert_eq!(ids(&mut w, 7), [2]);
+    assert_eq!(ids(&mut w, -1), [3]);
+}
+
 #[test]
 fn at_a_location_on_its_area() {
     let mut w = World::default();

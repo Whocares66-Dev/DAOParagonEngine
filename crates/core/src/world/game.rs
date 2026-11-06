@@ -313,7 +313,8 @@ impl Functions<'_> {
                 m.push(Value::Object(OBJECT_INVALID));
             }
             504 => {
-                // The player's party (party.rs), whichever creature is asked about.
+                // GetPartyList (COMMAND_GETPARTYLIST 0x00672BA0): the party object's member vector (+0x234), whichever
+                // object is asked about; empty with no party. The player's party (party.rs).
                 m.pop_object()?;
                 let party = crate::party::members(self.world)
                     .into_iter()

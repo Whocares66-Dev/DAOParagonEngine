@@ -624,6 +624,48 @@ fn listed(w: &mut World, data: &Tables, of: u32, option: i32) -> Vec<Value> {
     items.clone()
 }
 
+/// GetItemsInInventory (0x00672410): a tag is matched exactly (case too); bIgnorePlotItems lists the backpack
+/// location alone, so a plot item is left out; a placeable's items are listed by the tag alone, whatever the base
+/// type and option asked for.
+#[test]
+fn items_in_inventory_filters_as_the_exe_does() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+    let make = |w: &mut World, who: u32, what: &str, tag: &str| {
+        let v = call(w, &data, c, 212, &[s(what), O(who), I(1), s(tag), I(0), I(1)]);
+        let [O(i)] = v[..] else { panic!() };
+        i
+    };
+    let (robe, sword, in_chest) = (
+        make(&mut w, c, "robe", "Bag"),
+        make(&mut w, c, "sword", "bag"),
+        make(&mut w, chest, "robe", "Bag"),
+    );
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().plot = true;
+    let list = |w: &mut World, of: u32, option: i32, base: i32, tag: &str, plot: i32| {
+        let v = call(
+            w,
+            &data,
+            c,
+            ITEMS_IN_INVENTORY,
+            &[O(of), I(option), I(base), s(tag), I(plot)],
+        );
+        let [Value::Array(_, items)] = &v[..] else {
+            panic!("{v:?}")
+        };
+        items.clone()
+    };
+    assert_eq!(list(&mut w, c, 0, 0, "Bag", 0), [O(robe)]);
+    assert_eq!(list(&mut w, c, 0, 0, "", 0), [O(robe), O(sword)]);
+    assert_eq!(list(&mut w, c, 0, 0, "", 1), [O(robe)]);
+    let wrong_base = w.get(robe).unwrap().item.as_ref().unwrap().base_item + 1;
+    assert_eq!(list(&mut w, chest, 2, wrong_base, "Bag", 1), [O(in_chest)]);
+    let module = w.module();
+    assert!(list(&mut w, module, 0, 0, "", 0).is_empty());
+}
+
 #[test]
 fn a_follower_joining_the_pool_moves_its_pack_and_money_into_the_partys() {
     let data = Tables::new();

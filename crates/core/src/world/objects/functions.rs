@@ -43,6 +43,8 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
     (818, 0, "treasure_rank", 0),
     (817, 0, "treasure_category", 0),
     // AutoRemoveKey and PickLock: every placeable has its constructor's values from its making (`placeables::init_fields`).
+    // GetPlaceableAutoRemoveKey 0x0065F020 (+0x5E8), GetPlaceableKeyRequired 0x0065F080 (+0x5E4), GetPlaceablePickLockLevel
+    // 0x0065F1C0 (+0x5E0): each by `GetPlaceableById`, 0 for anything else.
     (154, 0, "auto_remove_key", 0),
     (157, 0, "pick_lock_level", 0),
     (155, 0, "key_required", 0),
@@ -262,21 +264,32 @@ impl Functions<'_> {
                 self.world.set_active(o, active);
             }
             808 => {
-                // GetTeam: the objects of a type (creatures or placeables) with the team.
+                // GetTeam (COMMAND_GETTEAM 0x0066E570, over `CCArea::GetTeam` 0x0066E3D0): the current area's team of
+                // one object type, in the order the objects joined it (`AddObjectToTeam` 0x00687980). The type is
+                // `OBJECT_TYPE_*`'s highest set bit as the exe's own number (log2 + 1; creature 32 is its 6): a
+                // combined mask asks for its highest type alone, a type of 0 or less for none. Team -1 is no team and
+                // answers an empty array; nMembersType is optional (creatures).
                 let team = m.pop_int()?;
                 let kind = m.pop_int()?;
-                let mut ids: Vec<u32> = self
-                    .world
-                    .ids()
-                    .into_iter()
-                    .filter(|&id| {
-                        self.world.get(id).is_some_and(|o| {
-                            o.kind.bit() & kind != 0 && o.state.get("team").copied().unwrap_or(-1) == team
+                let wanted = (kind > 0).then(|| 1 << kind.ilog2());
+                let mut ids: Vec<(i32, u32)> = if team == -1 {
+                    Vec::new()
+                } else {
+                    self.world
+                        .ids()
+                        .into_iter()
+                        .filter_map(|id| {
+                            let o = self.world.get(id)?;
+                            (Some(o.kind.bit()) == wanted && o.state.get("team").copied().unwrap_or(-1) == team)
+                                .then(|| (o.state.get("team_seq").copied().unwrap_or(0), id))
                         })
-                    })
-                    .collect();
+                        .collect()
+                };
                 ids.sort_unstable();
-                m.push(Value::Array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
+                m.push(Value::Array(
+                    OBJECTS,
+                    ids.into_iter().map(|(_, id)| Value::Object(id)).collect(),
+                ));
             }
             // IsObjectHostile 0x0065BA20: handler (DAOLib dev/script_commands)
             468 => {

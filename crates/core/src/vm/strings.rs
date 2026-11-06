@@ -306,15 +306,12 @@ impl Functions<'_> {
                 m.push_vector([0.0; 3]);
             }
             383 => {
-                // ECSplitString: split at every comma, script.ldf's hard-coded delimiter; the
-                // pieces as they are (empty ones kept), none for the empty string.
-                let s = m.pop_string()?;
-                let pieces = if s.is_empty() {
-                    Vec::new()
-                } else {
-                    s.split(',').map(text).collect()
-                };
-                m.push(Value::Array(STRINGS, pieces));
+                // ECSplitString (COMMAND_SPLITSTRING 0x00672EA0): pops the string and splits it at ',' (the delimiter at
+                // 0x00AE8300) with ECString::Split 0x004C4C20, which keeps no empty piece, into a vector that is then never
+                // used: the array pushed is built from a fresh empty vector, so vanilla answers an empty string[] whatever
+                // the string. Kept (no shipped script calls it).
+                m.pop_string()?;
+                m.push(Value::Array(STRINGS, Vec::new()));
             }
             // IntToHexString 0x0064FBC0: handler (DAOLib dev/script_commands)
             57 => {
@@ -513,8 +510,10 @@ mod tests {
         );
     }
 
+    /// COMMAND_SPLITSTRING 0x00672EA0 answers an empty string[] for any string (its pieces go into a vector the
+    /// pushed array is not built from): a script that splits gets nothing, as in vanilla.
     #[test]
-    fn a_string_split_at_its_commas() {
+    fn splitting_a_string_gives_the_empty_array_vanilla_gives() {
         let stack = run(vec![
             s("a,b,,c"),
             Op::Action { command: 383, args: 1 },
@@ -524,10 +523,7 @@ mod tests {
         ]);
         assert_eq!(
             stack,
-            [
-                Value::Array(STRINGS, vec![text("a"), text("b"), text(""), text("c")]),
-                Value::Array(STRINGS, Vec::new()),
-            ]
+            [Value::Array(STRINGS, Vec::new()), Value::Array(STRINGS, Vec::new())]
         );
     }
 

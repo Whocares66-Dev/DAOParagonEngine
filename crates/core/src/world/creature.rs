@@ -26,6 +26,7 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     // The constructor's -1 (0x00699670: +0x3C0); ReadFields 0x0069AAD0 reads GroupId over it, so an object with no group
     // field (an item, a trigger, the one template without) keeps it.
     (469, 470, "group", -1),
+    // GetGroupId 0x0065BAA0 (any object, -1 for none), SetGroupId 0x0065BB00 above.
     // GetTeamId 0x0065BCD0 (SetTeamID 0x0065BC30 is the setter).
     (807, 806, "team", -1),
     // GetCombatState 0x0065DDD0, SetCombatState 0x0065DD60.
@@ -576,7 +577,14 @@ impl Functions<'_> {
                 && self.world.get(o).is_some_and(|x| {
                     x.kind == ObjectType::Creature && fits(x) && x.state.get(key).copied().unwrap_or(0) != v
                 });
+            // SetTeamId (0x0065BC30) takes the object out of its area's team and puts it back at the end of the new
+            // team's list (`CCArea::RemoveObjectFromTeam` 0x00687A50, `AddObjectToTeam` 0x00687980), which GetTeam lists
+            // in that order: the join's number, kept in "team_seq".
+            let team_seq = (key == "team").then(|| self.world.next_team_seq());
             if let Some(x) = self.world.get_mut(o).filter(|o| fits(o)) {
+                if let Some(seq) = team_seq {
+                    x.state.insert("team_seq", seq);
+                }
                 // SetTeamId (0x0065BC30) writes the current team (+0x3C4) and not the original (+0x3C8), which a pooled
                 // creature's reset (0x006AB900) puts back: the team the creature had before its first change is kept.
                 if key == "team" {

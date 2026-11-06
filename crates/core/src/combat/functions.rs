@@ -256,6 +256,7 @@ impl Functions<'_> {
                 m.push(Value::Int(seen.into()));
             }
             169 => {
+                // GetPerceivedCreatureList (COMMAND_GETPERCEIVEDCREATURELIST 0x00670D40): pops the object, then bHostile.
                 let o = m.pop_object()?;
                 let hostile_only = m.pop_int()? != 0;
                 // The exe's list is a `std::set` of ids (+0xC18, ForScript_GetPerceivedCreatureList 0x006B3330): ascending, as

@@ -14229,3 +14229,10 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00653c90,not-needed,"ScriptCommand::ASSIGNFUNCTION: NWN-style function-pointer command, in no script.ldf and called by none of the 2766 shipped .ncs (checked by their ACTION ids)"
+0x00653d20,not-needed,"ScriptCommand::DELAYFUNCTION: NWN-style delayed function command, in no script.ldf and called by none of the 2766 shipped .ncs"
+0x00654e40,not-needed,"ScriptCommand::ADDITEMSUBITEM: Rune-adding command outside script.ldf; no shipped .ncs calls it (Paragon's rune slots are set by the item functions)"
+0x00654f30,not-needed,"ScriptCommand::REMOVEITEMSUBITEM: Rune-removing command outside script.ldf; no shipped .ncs calls it"
+0x0065e610,not-needed,"ScriptCommand::GETPARTYSIZE: Pops an object and answers the party's size; no shipped .ncs calls command 398 (scripts use GetPartyList)"
+0x006703c0,not-needed,"ScriptCommand::COMMANDDOFUNCTION: NWN-style DoFunction command, in no script.ldf and called by none of the shipped .ncs"
+0x006704d0,not-needed,"ScriptCommand::COMMANDDOEVENT: NWN-style DoEvent command, in no script.ldf and called by none of the shipped .ncs"

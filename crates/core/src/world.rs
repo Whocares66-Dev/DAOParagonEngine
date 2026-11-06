@@ -1127,6 +1127,16 @@ impl World {
         self.set_money(who, self.money(who).wrapping_add(by));
     }
 
+    /// The number the next join of a team takes: a team's list is in the order of its joins (`CCArea::AddObjectToTeam`
+    /// 0x00687980 pushes at the back), which `GetTeam` answers; an object that never changed team keeps its place by id.
+    pub fn next_team_seq(&self) -> i32 {
+        self.ids()
+            .into_iter()
+            .filter_map(|id| self.get(id).and_then(|o| o.state.get("team_seq")).copied())
+            .max()
+            .map_or(1, |n| n + 1)
+    }
+
     /// What an object's backpack holds, in order: the shared one for a pool member.
     pub fn backpack(&self, o: u32) -> &[u32] {
         self.get(self.pack_of(o)).map_or(&[], |p| &p.inventory)

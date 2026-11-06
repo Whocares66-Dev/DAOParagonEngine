@@ -358,13 +358,35 @@ impl Functions<'_> {
                 m.push(Value::Int(any.into()));
             }
             713 => {
+                // GetEffectsByCreator (COMMAND_GETEFFECTSBYCREATOR 0x00673FB0): pops the creator, nAbilityID and, with
+                // three arguments, nType (0 any). The effects of every object in the creator's area (an area as
+                // creator: itself) and then the area's own, each holder's list in order, collected by
+                // `EffectList::CollectMatchingEffects` 0x00A64950: valid ones only, the type (0 any), the creator
+                // (invalid any), the ability (+0x44; 0 any, any other value exactly, -1 too).
                 let creator = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let kind = m.pop_int()?;
-                let mut found = Vec::new();
-                for id in self.world.ids() {
-                    found.extend(self.effects_on(id, kind, ability, creator));
-                }
+                let area = self
+                    .world
+                    .get(creator)
+                    .map(|c| if c.kind == ObjectType::Area { creator } else { c.area });
+                let mut holders: Vec<u32> = area.map_or_else(Vec::new, |area| {
+                    self.world
+                        .ids()
+                        .into_iter()
+                        .filter(|&id| {
+                            self.world
+                                .get(id)
+                                .is_some_and(|o| o.area == area && o.kind != ObjectType::Area)
+                        })
+                        .collect()
+                });
+                holders.extend(area.filter(|&a| self.world.get(a).is_some()));
+                let found: Vec<EffectData> = holders
+                    .into_iter()
+                    .flat_map(|id| self.effects_on(id, kind, 0, creator))
+                    .filter(|e| !e.invalid && (ability == 0 || e.ability == ability))
+                    .collect();
                 let handles = found.into_iter().map(|e| self.keep_effect(e)).collect();
                 m.push(Value::Array(0x53, handles));
             }

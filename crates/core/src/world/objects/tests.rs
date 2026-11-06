@@ -1326,6 +1326,39 @@ fn placeables_teams_and_plot_actions() {
     assert_eq!(got, [Value::Int(1)]);
 }
 
+/// GetTeam (0x0066E570) lists a team in the order its members joined it, as the area's vector does
+/// (`AddObjectToTeam` 0x00687980 pushes at the back; a SetTeamId moves the creature to the new team's end), of the one
+/// object type asked for, and team -1 is no team.
+#[test]
+fn a_team_is_listed_in_the_order_of_its_joins() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let [a, b, c] = [1, 2, 3].map(|n| world.add(ObjectType::Creature, &format!("c{n}"), "c", area, [0.0; 3]));
+    let door = world.add(ObjectType::Placeable, "door", "door", area, [0.0; 3]);
+    for id in [a, b, c, door] {
+        world.get_mut(id).unwrap().state.insert("team", 7);
+    }
+    let team = |world: &mut World, kind: i32, id: i32| {
+        run(world, a, vec![int(kind), int(id), Op::Action { command: 808, args: 2 }])
+    };
+    let creatures = |ids: &[u32]| [Value::Array(OBJECTS, ids.iter().map(|&i| Value::Object(i)).collect())];
+    assert_eq!(team(&mut world, 32, 7), creatures(&[a, b, c]));
+    assert_eq!(
+        team(&mut world, 512, 7),
+        [Value::Array(OBJECTS, vec![Value::Object(door)])]
+    );
+    // a leaves the team and returns: it is last now.
+    for t in [-1, 7] {
+        run(
+            &mut world,
+            a,
+            vec![int(t), object(a), Op::Action { command: 806, args: 2 }],
+        );
+    }
+    assert_eq!(team(&mut world, 32, 7), creatures(&[b, c, a]));
+    assert_eq!(team(&mut world, 32, -1), creatures(&[]));
+}
+
 /// The location a handle on a stack stands for.
 fn location_of(world: &World, v: &Value) -> Location {
     match v {

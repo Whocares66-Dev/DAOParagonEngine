@@ -175,26 +175,57 @@ impl Functions<'_> {
                 }
             }
             ITEMS_IN_INVENTORY => {
+                // GetItemsInInventory (COMMAND_GETITEMSININVENTORY 0x00672410): pops the object, nGetItemsOptions, the base
+                // type (0 any, else the item's +0x464), the tag ("" any; compared exactly, case and all) and, when the call
+                // has five arguments, bIgnorePlotItems. By the object's type: a creature lists its equipment when the
+                // option is above 0 (1 all, 2 equipment only), then its Inventory unless the option is 2: with
+                // bIgnorePlotItems the backpack location alone (+0x8; plot items and copper have locations of their own),
+                // else the whole Inventory (INFERRED, #169: its iterator's reach over the plot and money locations is not
+                // read; here the backpack as Paragon keeps it, which holds both); a placeable's inventory or a store's
+                // items are listed by the tag alone, whatever the option, base type and plot flag. Any other object: none.
                 let o = m.pop_object()?;
                 let option = m.pop_int()?;
                 let base = m.pop_int()?;
                 let tag = m.pop_string()?;
-                let no_plot = m.pop_int()? != 0;
-                let items = self
-                    .held(o, option)
-                    .into_iter()
-                    .filter(|i| {
-                        let Some(object) = self.world.get(*i) else {
-                            return false;
+                let ignore_plot = m.pop_int()? != 0;
+                let matches_tag = |object: &crate::world::Object| tag.is_empty() || *object.tag == *tag;
+                let found: Vec<u32> = match self.world.get(o).map(|o| o.kind) {
+                    Some(ObjectType::Creature) => {
+                        let equipped = if option > 0 {
+                            self.held(o, OPTION_EQUIPPED)
+                        } else {
+                            Vec::new()
                         };
-                        let data = object.item.as_ref();
-                        (base == 0 || data.is_some_and(|d| d.base_item == base))
-                            && (tag.is_empty() || object.tag.eq_ignore_ascii_case(&tag))
-                            && !(no_plot && data.is_some_and(|d| d.plot))
-                    })
-                    .map(Value::Object)
-                    .collect();
-                m.push(Value::Array(0x43, items));
+                        let backpack = if option != OPTION_EQUIPPED {
+                            self.held(o, OPTION_BACKPACK)
+                        } else {
+                            Vec::new()
+                        };
+                        let wanted = |i: u32, in_backpack: bool| {
+                            let Some(object) = self.world.get(i) else {
+                                return false;
+                            };
+                            let data = object.item.as_ref();
+                            (base == 0 || data.is_some_and(|d| d.base_item == base))
+                                && matches_tag(object)
+                                && !(in_backpack
+                                    && ignore_plot
+                                    && data.is_some_and(|d| d.plot || d.base_item == crate::items::loot::COPPER))
+                        };
+                        equipped
+                            .into_iter()
+                            .filter(|&i| wanted(i, false))
+                            .chain(backpack.into_iter().filter(|&i| wanted(i, true)))
+                            .collect()
+                    }
+                    Some(ObjectType::Placeable | ObjectType::Store) => self
+                        .held(o, OPTION_BACKPACK)
+                        .into_iter()
+                        .filter(|&i| self.world.get(i).is_some_and(matches_tag))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                m.push(Value::Array(0x43, found.into_iter().map(Value::Object).collect()));
             }
             // EquipItem 0x0065CDA0: handler (DAOLib dev/script_commands)
             392 => {

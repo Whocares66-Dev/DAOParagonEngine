@@ -300,7 +300,8 @@ impl Functions<'_> {
                 let c = self.pop_command(m)?;
                 m.push(Value::Int(c.kind));
             }
-            // GetCommandInt 0x0066EC70, GetCommandFloat 0x0066EDB0: handler (DAOLib dev/script_commands)
+            // GetCommandInt 0x0066EC70, GetCommandFloat 0x0066EDB0, GetCommandObject 0x0066EF20 (a null command or an index
+            // past the list answers OBJECT_INVALID): handler (DAOLib dev/script_commands)
             544 | 546 | 550 => {
                 let c = self.pop_command(m)?;
                 let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
@@ -403,7 +404,7 @@ impl Functions<'_> {
                 m.pop_int()?;
                 m.pop_int()?;
             }
-            // SetCommandFloat (0x0066EE60, commands.md), SetCommandObject: the command with an
+            // SetCommandFloat (0x0066EE60, commands.md), SetCommandObject (0x0066EFC0): the command with an
             // argument set, returned. A null command is returned as it is; a negative index
             // clears the floats and the value is lost (CDataArrays::SetFloat 0x00A5B7D0 compares the index
             // unsigned with the size and resizes to index + 1, 0x00534B10 → the vector resize 0x00533920, a size
