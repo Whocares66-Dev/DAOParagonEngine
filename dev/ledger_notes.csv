@@ -580,6 +580,7 @@ gog,decision,note
 0x004d54d0,replaced,"Gff4::StructReader::GetTemplateView: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004d5860,replaced,"Resources::Release: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004d5960,replaced,"Resources::WaitLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004d65a0,not-needed,WorldDatabase::WorldDatabase: object construction or destruction plumbing; Rust values own their fields
 0x004d68d0,replaced,BinkVideo::DestroyPlaneTextures: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x004d6c50,replaced,BinkVideo::DrawFrame: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x004d7ae0,not-needed,"Multithreading::SynchSafePointerListBase::ReleaseStrong: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
@@ -2000,11 +2001,16 @@ gog,decision,note
 0x00652340,not-needed,"EquipSlotKey::EquipSlotKey: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00652430,replaced,"ECBase::ECDynArray<?>::Resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00652550,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0067a0b0,not-needed,AreaEntry::AreaEntry: object construction or destruction plumbing; Rust values own their fields
+0x0067a110,not-needed,AreaEntry::~AreaEntry: object construction or destruction plumbing; Rust values own their fields
 0x0067a560,replaced,"CResGFF::~CResGFF: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x0067a850,not-needed,"Container12::Container12: Container, registry or hash helper; Rust's std collections replace it."
 0x00680000,replaced,"StringMap<?>::FindOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00688cb0,not-needed,CCArea::CCArea: object construction or destruction plumbing; Rust values own their fields
 0x006898e0,not-needed,"Stub::GetDword_0x334: Entry point, folded stub or thunk."
 0x00689a90,not-needed,"Stub::GetDword_0x590: Entry point, folded stub or thunk."
+0x0068a7e0,not-needed,CCArea::~CCArea: object construction or destruction plumbing; Rust values own their fields
+0x0068bf70,not-needed,CCArea scalar deleting destructor: object construction or destruction plumbing; Rust values own their fields
 0x0068cae0,not-needed,"Stub::GetString_0x0: Entry point, folded stub or thunk."
 0x0068cd60,replaced,"EclipseGame::IsCapturingMovie: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x0068f840,replaced,"ECBase::ECDynArray<unk_ptr>::DestroyAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -2220,6 +2226,7 @@ gog,decision,note
 0x00796940,replaced,"ECBase::ECDynArray<CreatureProperty *>::DeleteAllVirtual: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00799c30,replaced,"Gff4::BlockRef::SetListElementVector3: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0079a770,replaced,"Gff4::BlockRef::GetListElementVector3: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x0079b2c0,not-needed,CCTriggerAreaTransition::CCTriggerAreaTransition: object construction or destruction plumbing; Rust values own their fields
 0x0079b310,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0079d530,replaced,"ECBase::ECDynArray<std::pair<unsigned int,CCVisualEffect *>>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0079de70,replaced,"ECBase::ECDynArray<std::pair<unsigned int,CCVisualEffect *>>::Reserve: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -2250,7 +2257,9 @@ gog,decision,note
 0x007bd920,replaced,"Map<unsigned int,RefHandle>::Insert: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007c17c0,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
 0x007c1a60,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
+0x007c3a30,not-needed,CCWayPoint::CCWayPoint: object construction or destruction plumbing; Rust values own their fields
 0x007c58f0,replaced,"ECBase::ECDynArray<unsigned int>::TryGet: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x007c89f0,not-needed,MapObject::MapObject: object construction or destruction plumbing; Rust values own their fields
 0x007cd750,not-needed,"WStringArray::WStringArray: Container, registry or hash helper; Rust's std collections replace it."
 0x007cd860,replaced,GetDoubleAtOffset: a field read at an offset of a record; a Rust struct field.
 0x007cec90,replaced,"Gff4::StructReader::ReadDouble: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -2611,6 +2620,7 @@ gog,decision,note
 0x0095ba40,replaced,"Math::VectorUA4f::VectorUA4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00a21f90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00a284e0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00a29400,not-needed,IRoomLayout::IRoomLayout: object construction or destruction plumbing; Rust values own their fields
 0x00a299b0,replaced,"stdext::hash_map<std::wstring,Math::Vector4f>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00a29e50,replaced,"ResRef::ResRef: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a29e70,replaced,"ResRef::Set: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."

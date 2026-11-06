@@ -1,0 +1,315 @@
+//! An area's own indexes as rules on plain data (the exe's CCArea and WorldDatabase): the X-sorted object list that spatial queries
+//! walk, the team maps, the door pairs between rooms, the importance filter, and a world database's id pool. The host keeps the
+//! objects; these take what they need to read of them (an object's X, whether an id still names one) as closures.
+
+use std::collections::HashMap;
+
+/// The first index whose object's X is not below `x` (`CCArea::FindObjectIndexByX` 0x0067CD00: a binary search over the list at
+/// +0x690, an object missing from the world ends it with none). `None` when every object is below `x`, or the list is empty.
+pub fn find_index_by_x(ids: &[u32], x: f32, x_of: impl Fn(u32) -> Option<f32>) -> Option<usize> {
+    let (mut lo, mut hi) = (0usize, ids.len());
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let ox = x_of(ids[mid])?;
+        if x > ox {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    (lo < ids.len()).then_some(lo)
+}
+
+/// An object whose X changed put back in order (`CCArea::ResortObjectByX` 0x0067F660): it moves one step at a time toward its place,
+/// right while the next object's X is below its own, left while the previous object's is above, and stops at an object the world
+/// no longer has. Nothing if the id is not in the list.
+pub fn resort_by_x(ids: &mut [u32], id: u32, x_of: impl Fn(u32) -> Option<f32>) {
+    let Some(mut at) = ids.iter().position(|&i| i == id) else { return };
+    let Some(x) = x_of(id) else { return };
+    while at + 1 < ids.len() {
+        match x_of(ids[at + 1]) {
+            Some(next) if x > next => {
+                ids.swap(at, at + 1);
+                at += 1;
+            }
+            _ => break,
+        }
+    }
+    while at > 0 {
+        match x_of(ids[at - 1]) {
+            Some(prev) if prev > x => {
+                ids.swap(at, at - 1);
+                at -= 1;
+            }
+            _ => break,
+        }
+    }
+}
+
+/// What a nearest-objects query reads of an object.
+#[derive(Clone, Copy, Debug)]
+pub struct Spatial {
+    /// The object's type number (+0x14), 1-based: the mask has bit `type - 1`.
+    pub kind: u8,
+    pub pos: [f32; 3],
+}
+
+/// The objects of the kinds in `mask` nearest `at`, nearest first (`CCArea::GetNearestObjectsToLocation` 0x00684DD0): the X-sorted
+/// list is walked outward from where `at`'s X falls, each object of a wanted kind inserted by its squared distance in three axes
+/// (after those at the same distance), and a side stops once `count` are held and its X offset alone is farther than the
+/// `count`th. More than `count` can come back, as in the exe (INFERRED: the exe's alternating walk is read only as far as its stop
+/// rule; here each side is walked in turn, which holds the same set of the nearest and the same order).
+pub fn nearest_objects(
+    sorted: &[u32],
+    at: [f32; 3],
+    mask: u32,
+    count: usize,
+    info: impl Fn(u32) -> Option<Spatial>,
+    x_of: impl Fn(u32) -> Option<f32>,
+) -> Vec<u32> {
+    let mut out: Vec<(f32, u32)> = Vec::new();
+    let Some(start) = find_index_by_x(sorted, at[0], x_of) else { return Vec::new() };
+    let consider =|id: u32, out: &mut Vec<(f32, u32)>| -> bool {
+        let Some(s) = info(id) else { return true };
+        let dx = s.pos[0] - at[0];
+        if count > 0 && out.len() >= count && out[count - 1].0 < dx * dx {
+            return false;
+        }
+        if s.kind == 0 || mask & (1u32 << ((s.kind - 1) & 31)) == 0 {
+            return true;
+        }
+        let (dy, dz) = (s.pos[1] - at[1], s.pos[2] - at[2]);
+        let d = dx * dx + dy * dy + dz * dz;
+        let place = out.iter().position(|&(e, _)| e > d).unwrap_or(out.len());
+        out.insert(place, (d, id));
+        true
+    };
+    for &id in &sorted[start + 1..] {
+        if !consider(id, &mut out) {
+            break;
+        }
+    }
+    for &id in sorted[..start].iter().rev() {
+        if !consider(id, &mut out) {
+            break;
+        }
+    }
+    out.into_iter().map(|(_, id)| id).collect()
+}
+
+/// Whether an object of `importance` (0 or 1) passes an area's filter (`CCArea::ImportanceFilterMatches` 0x0067A170): an area at
+/// importance 1 takes both in mode 0 and only importance 1 in mode 1; an area at 0 takes only importance 0, in mode 0; any other
+/// importance or mode matches nothing.
+pub fn importance_filter_matches(importance: i32, area_min_importance: i32, mode: i32) -> bool {
+    if importance != 0 && importance != 1 {
+        return false;
+    }
+    match (area_min_importance, mode) {
+        (1, 0) => true,
+        (1, 1) => importance == 1,
+        (0, 0) => importance == 0,
+        _ => false,
+    }
+}
+
+/// An area's team maps, one per object type: a team number to the objects on it (`CCArea::GetTeamMapForType` 0x006863C0,
+/// `AddObjectToTeam` 0x00687980, `RemoveObjectFromTeam` 0x00687A50). Team -1 is none and is never kept.
+#[derive(Default, Debug)]
+pub struct TeamMaps {
+    teams: HashMap<(u8, i32), Vec<u32>>,
+}
+
+impl TeamMaps {
+    pub fn add(&mut self, kind: u8, team: i32, id: u32) {
+        if team != -1 {
+            self.teams.entry((kind, team)).or_default().push(id);
+        }
+    }
+
+    /// Takes the object off the team; a team left empty is dropped.
+    pub fn remove(&mut self, kind: u8, team: i32, id: u32) {
+        if team == -1 {
+            return;
+        }
+        if let Some(list) = self.teams.get_mut(&(kind, team)) {
+            if let Some(i) = list.iter().position(|&o| o == id) {
+                list.remove(i);
+            }
+            if list.is_empty() {
+                self.teams.remove(&(kind, team));
+            }
+        }
+    }
+
+    pub fn members(&self, kind: u8, team: i32) -> &[u32] {
+        self.teams.get(&(kind, team)).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// The placeables that are doors between rooms, by the pair (`CCArea::GetDoorsBetweenRooms` 0x00685100: the key is the lower room
+/// then the higher, so the order asked in does not matter; ids that name no placeable now are left out).
+#[derive(Default, Debug)]
+pub struct DoorPairs {
+    pairs: HashMap<(u32, u32), Vec<u32>>,
+}
+
+impl DoorPairs {
+    fn key(a: u32, b: u32) -> (u32, u32) {
+        (a.min(b), a.max(b))
+    }
+
+    pub fn add(&mut self, a: u32, b: u32, door: u32) {
+        self.pairs.entry(Self::key(a, b)).or_default().push(door);
+    }
+
+    pub fn doors_between(&self, a: u32, b: u32, exists: impl Fn(u32) -> bool) -> Vec<u32> {
+        self.pairs
+            .get(&Self::key(a, b))
+            .map_or_else(Vec::new, |v| v.iter().copied().filter(|&d| exists(d)).collect())
+    }
+}
+
+/// One of a world database's id pools (`WorldDatabase::TakeNextId` 0x004D5DC0; the pool is `IdPool`, saved by 0x004D64C0 and
+/// loaded by 0x004D5CD0): ids run from `base` up to `limit`; after the limit the pool has wrapped, and from then on each id is
+/// looked up and the next free one taken, none (-1) after a full circle.
+#[derive(Clone, Copy, Debug)]
+pub struct IdPool {
+    pub base: u32,
+    pub limit: u32,
+    pub cursor: u32,
+    pub wrapped: bool,
+}
+
+impl IdPool {
+    pub fn new(base: u32, limit: u32) -> Self {
+        Self {
+            base,
+            limit,
+            cursor: base.wrapping_sub(1),
+            wrapped: false,
+        }
+    }
+
+    pub fn take_next(&mut self, taken: impl Fn(u32) -> bool) -> Option<u32> {
+        self.cursor = self.cursor.wrapping_add(1);
+        if self.limit <= self.cursor {
+            self.wrapped = true;
+            self.cursor = self.base.wrapping_sub(1);
+        }
+        if !self.wrapped {
+            return Some(self.cursor);
+        }
+        let start = self.cursor;
+        let mut id = start;
+        while taken(id) {
+            id = id.wrapping_add(1);
+            if id == u32::MAX {
+                id = self.base.wrapping_sub(1);
+            }
+            if id == start {
+                return None;
+            }
+            self.cursor = id;
+        }
+        Some(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn xs(table: &[(u32, f32)]) -> impl Fn(u32) -> Option<f32> + '_ {
+        move |id| table.iter().find(|(i, _)| *i == id).map(|(_, x)| *x)
+    }
+
+    // The X-sorted list is what spatial queries binary-search: resorting one moved object keeps it sorted.
+    #[test]
+    fn resort_restores_order_and_search_finds_first_not_below() {
+        let mut table = vec![(1, 0.0), (2, 1.0), (3, 2.0), (4, 3.0)];
+        let mut ids = vec![1, 2, 3, 4];
+        table[0].1 = 2.5;
+        resort_by_x(&mut ids, 1, xs(&table));
+        assert_eq!(ids, vec![2, 3, 1, 4]);
+        table[3].1 = -1.0;
+        resort_by_x(&mut ids, 4, xs(&table));
+        assert_eq!(ids, vec![4, 2, 3, 1]);
+        assert_eq!(find_index_by_x(&ids, 1.0, xs(&table)), Some(1));
+        assert_eq!(find_index_by_x(&ids, 9.0, xs(&table)), None);
+        assert_eq!(find_index_by_x(&[], 0.0, xs(&table)), None);
+    }
+
+    // A nearest-objects query returns the wanted kinds only, nearest first, and stops early without missing a nearer one.
+    #[test]
+    fn nearest_is_sorted_filtered_and_complete() {
+        let objs: Vec<(u32, Spatial)> = (0..20)
+            .map(|i| {
+                (
+                    i,
+                    Spatial {
+                        kind: if i % 2 == 0 { 5 } else { 9 },
+                        pos: [i as f32, (i * 7 % 5) as f32, 0.0],
+                    },
+                )
+            })
+            .collect();
+        let info = |id: u32| objs.iter().find(|(i, _)| *i == id).map(|(_, s)| *s);
+        let x_of = |id: u32| info(id).map(|s| s.pos[0]);
+        let sorted: Vec<u32> = (0..20).collect();
+        let at = [10.2, 0.0, 0.0];
+        let got = nearest_objects(&sorted, at, 1 << 4, 3, info, x_of);
+        let d = |id: u32| {
+            let p = info(id).unwrap().pos;
+            (p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2) + p[2].powi(2)
+        };
+        assert!(got.iter().all(|&i| info(i).unwrap().kind == 5));
+        assert!(got.windows(2).all(|w| d(w[0]) <= d(w[1])));
+        let mut all: Vec<u32> = (0..20).filter(|i| i % 2 == 0).collect();
+        all.sort_by(|&a, &b| d(a).total_cmp(&d(b)));
+        assert_eq!(&got[..3], &all[..3]);
+    }
+
+    #[test]
+    fn importance_filter_is_the_exes_table() {
+        assert!(importance_filter_matches(0, 1, 0) && importance_filter_matches(1, 1, 0));
+        assert!(!importance_filter_matches(0, 1, 1) && importance_filter_matches(1, 1, 1));
+        assert!(importance_filter_matches(0, 0, 0) && !importance_filter_matches(1, 0, 0));
+        assert!(!importance_filter_matches(2, 1, 0) && !importance_filter_matches(0, 0, 1));
+    }
+
+    #[test]
+    fn team_left_empty_is_dropped_and_none_is_never_kept() {
+        let mut t = TeamMaps::default();
+        t.add(5, -1, 1);
+        assert!(t.members(5, -1).is_empty());
+        t.add(5, 2, 1);
+        t.add(5, 2, 2);
+        t.remove(5, 2, 1);
+        assert_eq!(t.members(5, 2), &[2]);
+        t.remove(5, 2, 2);
+        assert!(t.teams.is_empty());
+    }
+
+    #[test]
+    fn doors_are_found_whichever_room_is_asked_first() {
+        let mut d = DoorPairs::default();
+        d.add(7, 3, 100);
+        d.add(3, 7, 101);
+        assert_eq!(d.doors_between(3, 7, |_| true), vec![100, 101]);
+        assert_eq!(d.doors_between(7, 3, |id| id != 100), vec![101]);
+        assert!(d.doors_between(1, 2, |_| true).is_empty());
+    }
+
+    // An id is never handed out twice while the pool has a free one, and a full pool says so.
+    #[test]
+    fn id_pool_skips_taken_after_wrap_and_reports_full() {
+        let base = u32::MAX - 3;
+        let mut p = IdPool::new(base, u32::MAX);
+        let used: Vec<u32> = (0..3).map(|_| p.take_next(|_| false).unwrap()).collect();
+        assert_eq!(used, vec![base, base + 1, base + 2]);
+        assert!(!p.wrapped);
+        let free = p.take_next(|id| used.contains(&id)).unwrap();
+        assert!(p.wrapped && !used.contains(&free));
+        assert_eq!(p.take_next(|_| true), None);
+    }
+}
