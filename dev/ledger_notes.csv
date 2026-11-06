@@ -300,6 +300,7 @@ gog,decision,note
 0x004632f0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
 0x00463790,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
 0x004637b0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x00464200,not-needed,"ChooseForPoint: the forest's call (mask 8, probes, room -1) picks the best-scoring probe as figure_light.rs nearest_probe does for a figure; its one tree consumer's result is read by no shader, so no tree uses it."
 0x00464960,not-needed,swap-remove on the list's vector.
 0x00464a30,not-needed,constructor.
 0x00464b50,not-needed,LightList::Erase finds a reference by light and swap-removes it: container upkeep of the lists Paragon replaces with Vec.
@@ -1625,7 +1626,7 @@ gog,decision,note
 0x0052e630,not-needed,"WindProxy ctor: draws rand()/32767 for the pick; the pick changes nothing seen (cloth.rs doc, 'The level's wind a cloth samples')"
 0x0052e680,not-needed,WindProxy::SetPosition: re-picks the wind by the same fraction; the position is unused by the pick (GetWindByFraction ignores it)
 0x0052e7e0,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x0052ea80,replaced,"SpeedTree::GetShaderMatrices: the tree shader's wind and light matrices and leaf angles are uniforms of render/shaders/dao_tree.wesl, fed from trees.rs"
+0x0052ea80,not-needed,"SpeedTree::GetShaderMatrices: copies the tree globals into a model's g_mIrradianceParams (UpdateShaderConstants); the tree probe's irradiance (SpeedTreeForest::UpdateLightProbe) fills g_mIrradianceParams of the SpeedTree materials, but no shipped spt_* vertex or pixel shader (SM2 or SM3) reads that constant, so the game's trees are lit by the sun and the level tint alone; Paragon draws the same and keeps no probe for trees."
 0x0052ed30,replaced,"SpeedTree::GetInstanceLeafAngles: the tree shader's wind and light matrices and leaf angles are uniforms of render/shaders/dao_tree.wesl, fed from trees.rs"
 0x005313a0,not-needed,destructor: Rust ownership
 0x005313c0,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
@@ -1633,7 +1634,7 @@ gog,decision,note
 0x00531b80,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
 0x00531e90,replaced,AttachToPhysicsScene (called at 0x005CC005 per placed tree) hands the instance a body and runs CreatePhysicsActor: Paragon has the same shapes in the scene from Ground::read before the level's trees are placed
 0x00531f10,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
-0x00531fa0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
+0x00531fa0,not-needed,"UpdateLightProbe: the tree probe's irradiance (SpeedTreeForest::UpdateLightProbe) fills g_mIrradianceParams of the SpeedTree materials, but no shipped spt_* vertex or pixel shader (SM2 or SM3) reads that constant, so the game's trees are lit by the sun and the level tint alone; Paragon draws the same and keeps no probe for trees."
 0x005320b0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x005320d0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x005324e0,not-needed,SpeedTreeWorld::UpdateWindProxies: re-picks every proxy on SetWind; identical winds
@@ -4760,6 +4761,3 @@ gog,decision,note
 0x00ad8970,not-needed,atexit destructor of the animation manager's singleton
 0x00ad8cd0,replaced,"`dynamic atexit destructor for 'InputMapper::Dispatch::s_rawInputMessage'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x00531fa0,not-needed,"UpdateLightProbe: the tree probe's irradiance (SpeedTreeForest::UpdateLightProbe) fills g_mIrradianceParams of the SpeedTree materials, but no shipped spt_* vertex or pixel shader (SM2 or SM3) reads that constant, so the game's trees are lit by the sun and the level tint alone; Paragon draws the same and keeps no probe for trees."
-0x00464200,not-needed,"ChooseForPoint: the forest's call (mask 8, probes, room -1) picks the best-scoring probe as figure_light.rs nearest_probe does for a figure; its one tree consumer's result is read by no shader, so no tree uses it."
-0x0052ea80,not-needed,"SpeedTree::GetShaderMatrices: copies the tree globals into a model's g_mIrradianceParams (UpdateShaderConstants); the tree probe's irradiance (SpeedTreeForest::UpdateLightProbe) fills g_mIrradianceParams of the SpeedTree materials, but no shipped spt_* vertex or pixel shader (SM2 or SM3) reads that constant, so the game's trees are lit by the sun and the level tint alone; Paragon draws the same and keeps no probe for trees."
