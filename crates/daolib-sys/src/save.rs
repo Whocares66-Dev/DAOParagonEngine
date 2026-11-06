@@ -323,6 +323,26 @@ mod sys {
     }
 
     #[repr(C)]
+    pub struct dl_sv_sound {
+        pub id: u32,
+        pub tag: *const c_char,
+        pub name: *const c_char,
+        pub position: [f32; 3],
+        pub orientation: [f32; 4],
+        pub active: i32,
+        pub volume: f32,
+        pub pitch: f32,
+        pub fade_in: i32,
+        pub fade_out: i32,
+        pub max_distance_mult: f32,
+        pub cone_inside: f32,
+        pub cone_outside: f32,
+        pub cone_volume: f32,
+        pub priority: i32,
+        pub occludable: i32,
+    }
+
+    #[repr(C)]
     pub struct dl_sv_trigger {
         pub id: u32,
         pub kind: *const c_char,
@@ -342,6 +362,15 @@ mod sys {
         pub subactions: *const dl_sv_subaction,
         pub subaction_count: u32,
         pub has_action_queue: i32,
+        pub has_reverb: i32,
+        pub reverb: *const c_char,
+        pub sounds: *const dl_sv_sound,
+        pub sound_count: u32,
+        pub has_music: i32,
+        pub music_enter_state: i32,
+        pub music_exit_state: i32,
+        pub music_enter_delay: f32,
+        pub music_exit_delay: f32,
     }
 
     #[repr(C)]
@@ -382,6 +411,7 @@ mod sys {
         pub explored_size: u32,
         pub stores: *const dl_sv_store,
         pub min_creature_importance: i32,
+        pub sounds: *const dl_sv_sound,
     }
 
     #[repr(C)]
@@ -1127,6 +1157,51 @@ pub struct SavedTrigger {
     pub current_command: Option<SavedCommand>,
     #[serde(default)]
     pub current_subactions: Option<Vec<SavedSubaction>>,
+    /// A reverb or sounds region's preset (TRAR, TRAV; SavegameAreaTriggerReverbPreset 16108): none for the other kinds.
+    #[serde(default)]
+    pub reverb: Option<String>,
+    /// A sounds region's sound objects (TRAV; 16111), as the region holds them.
+    #[serde(default)]
+    pub sounds: Vec<SavedSound>,
+    /// A music region's states and delays (TRAM; 16113 to 16116).
+    #[serde(default)]
+    pub music: Option<SavedMusic>,
+}
+
+/// A music region's states and delays as its save holds them (`CCTriggerAudioMusicVolume` +0x510 to +0x51C: the delays
+/// are seconds once loaded, 0x0079AAA0 reads them as floats).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedMusic {
+    pub enter_state: i32,
+    pub exit_state: i32,
+    pub enter_delay_s: f32,
+    pub exit_delay_s: f32,
+}
+
+/// A sound object (`SND1`, `CCSoundObject`) as its save holds it (0x007C2970 writes it, 0x007C2BE0 makes the object from
+/// it alone): the fields of an area's `SoundList` entry, placed, with its Active flag as it was left. A script's
+/// `ActivateSoundByTag` changes that flag.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedSound {
+    pub id: u32,
+    /// SoundTag (16900), the object's tag.
+    pub tag: String,
+    /// SoundName (16902), the FMOD event's path.
+    pub event: String,
+    pub position: [f32; 3],
+    pub orientation: [f32; 4],
+    pub active: bool,
+    /// Decibels.
+    pub volume: f32,
+    pub pitch: f32,
+    pub fade_in_ms: i32,
+    pub fade_out_ms: i32,
+    pub max_distance_mult: f32,
+    pub cone_inside: f32,
+    pub cone_outside: f32,
+    pub cone_volume: f32,
+    pub priority: i32,
+    pub occludable: bool,
 }
 
 /// An area of effect (`CCAreaOfEffectObject`), as its save writes it (0x007E4C70 after the object's own fields; DAOLib
@@ -1230,6 +1305,10 @@ pub struct SavedArea {
     #[serde(default)]
     pub aoe_objects: Vec<SavedAoe>,
     pub sounds: usize,
+    /// Its sound objects (SavegameAreaSounds 16019) as the save holds them: `sounds` of them, or none in a save of Paragon's
+    /// from before they were kept (the area's own then).
+    #[serde(default)]
+    pub sound_objects: Vec<SavedSound>,
     /// Its stores (SavegameAreaStores 16017).
     #[serde(default, deserialize_with = "stores_or_count")]
     pub stores: Vec<SavedStore>,
@@ -1758,6 +1837,29 @@ fn store(s: &sys::dl_sv_store) -> SavedStore {
     }
 }
 
+fn sounds(l: &[sys::dl_sv_sound]) -> Vec<SavedSound> {
+    l.iter()
+        .map(|s| SavedSound {
+            id: s.id,
+            tag: cs(s.tag),
+            event: cs(s.name),
+            position: s.position,
+            orientation: s.orientation,
+            active: s.active != 0,
+            volume: s.volume,
+            pitch: s.pitch,
+            fade_in_ms: s.fade_in,
+            fade_out_ms: s.fade_out,
+            max_distance_mult: s.max_distance_mult,
+            cone_inside: s.cone_inside,
+            cone_outside: s.cone_outside,
+            cone_volume: s.cone_volume,
+            priority: s.priority,
+            occludable: s.occludable != 0,
+        })
+        .collect()
+}
+
 fn area(a: &sys::dl_sv_area) -> SavedArea {
     SavedArea {
         tag: cs(a.tag),
@@ -1780,6 +1882,14 @@ fn area(a: &sys::dl_sv_area) -> SavedArea {
                 commands: commands(t.commands, t.command_count),
                 current_command: current_command(t.current_command),
                 current_subactions: subactions(t.subactions, t.subaction_count, t.has_action_queue),
+                reverb: (t.has_reverb != 0).then(|| cs(t.reverb)),
+                sounds: sounds(list(t.sounds, t.sound_count)),
+                music: (t.has_music != 0).then_some(SavedMusic {
+                    enter_state: t.music_enter_state,
+                    exit_state: t.music_exit_state,
+                    enter_delay_s: t.music_enter_delay,
+                    exit_delay_s: t.music_exit_delay,
+                }),
             })
             .collect(),
         waypoints: list(a.waypoints, a.waypoint_count)
@@ -1804,6 +1914,7 @@ fn area(a: &sys::dl_sv_area) -> SavedArea {
         aoe_objects: Vec::new(),
         stores: list(a.stores, a.store_count).iter().map(store).collect(),
         sounds: a.sound_count as usize,
+        sound_objects: sounds(list(a.sounds, a.sound_count)),
         min_creature_importance: Some(a.min_creature_importance),
         explored: list(a.explored, a.explored_size).to_vec(),
     }

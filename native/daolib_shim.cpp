@@ -8781,6 +8781,36 @@ dl_sv_placeable Placeable(Arena &a, const sv::Placeable &p)
     return o;
 }
 
+dl_sv_sound SoundView(Arena &a, const sv::Sound &s)
+{
+    dl_sv_sound o{};
+    o.id = s.id;
+    o.tag = a.Str(s.soundTag.empty() ? s.tag : s.soundTag);
+    o.name = a.Str(s.name);
+    Put(o.position, s.soundPosition);
+    Put(o.orientation, s.soundOrientation);
+    o.active = s.active;
+    o.volume = s.volume;
+    o.pitch = s.pitch;
+    o.fade_in = s.fadeIn;
+    o.fade_out = s.fadeOut;
+    o.max_distance_mult = s.maxDistanceMult;
+    o.cone_inside = s.coneInside;
+    o.cone_outside = s.coneOutside;
+    o.cone_volume = s.coneVolume;
+    o.priority = s.priority;
+    o.occludable = s.occludable;
+    return o;
+}
+
+void Sounds(Arena &a, const std::vector<sv::Sound> &list, const dl_sv_sound *&at, uint32_t &count)
+{
+    std::vector<dl_sv_sound> out;
+    for (const auto &s : list)
+        out.push_back(SoundView(a, s));
+    a.Set(at, count, std::move(out));
+}
+
 dl_sv_trigger Trigger(Arena &a, const sv::Trigger &t)
 {
     dl_sv_trigger o{};
@@ -8799,6 +8829,14 @@ dl_sv_trigger Trigger(Arena &a, const sv::Trigger &t)
     o.geometry = a.Hold(std::move(xy));
     Vars(a, t.variables, o.vars, o.var_count);
     Commands(a, t.commands, t.actionQueue, o);
+    o.has_reverb = t.reverbPreset.has_value();
+    o.reverb = a.Str(t.reverbPreset.value_or(L""));
+    Sounds(a, t.sounds, o.sounds, o.sound_count);
+    o.has_music = t.musicEnterState || t.musicExitState || t.musicEnterDelay || t.musicExitDelay;
+    o.music_enter_state = t.musicEnterState.value_or(0);
+    o.music_exit_state = t.musicExitState.value_or(0);
+    o.music_enter_delay = t.musicEnterDelay.value_or(0.0F);
+    o.music_exit_delay = t.musicExitDelay.value_or(0.0F);
     return o;
 }
 
@@ -8869,7 +8907,7 @@ dl_sv_area AreaView(Arena &a, const sv::Area &area)
     for (const auto &s : area.stores)
         stores.push_back(StoreView(a, s));
     a.Set(o.stores, o.store_count, std::move(stores));
-    o.sound_count = static_cast<uint32_t>(area.sounds.size());
+    Sounds(a, area.sounds, o.sounds, o.sound_count);
     a.Set(o.explored, o.explored_size, std::vector<std::uint8_t>(area.map.bits));
     o.min_creature_importance = area.minCreatureImportance;
     return o;

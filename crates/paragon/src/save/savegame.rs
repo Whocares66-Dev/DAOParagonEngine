@@ -1141,6 +1141,12 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, diffic
     crate::world::rooms::set_pending(&area.layout, &saved.rooms_viewed);
     area.saved_state = Some((saved.vars.clone(), saved.effects.clone()));
     area.saved_aoes = saved.aoe_objects.clone();
+    // The sound list (CCArea's sound-list load 0x0067DA40, DAOLib dev/AUDIO.md Q5): an area with a saved struct takes its sound
+    // objects from the save alone, each made by CCSoundObject::LoadFromSaveStruct 0x007C2BE0, which keeps Active as saved
+    // (the `.are`'s load goes through SetActive). A save of Paragon's from before they were kept has none: the file's stay.
+    if !saved.sound_objects.is_empty() {
+        area.sounds = saved.sound_objects.iter().map(|s| area_sound(s, None)).collect();
+    }
     let tags_of = |placed: &[Placed], template: &str| -> Option<String> {
         placed.iter().find(|p| p.template == template).map(|p| p.tag.clone())
     };
@@ -1266,6 +1272,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, diffic
             let _ = d;
             t.placed.active = s.active;
             t.placed.saved = Some(SavedObject::Trigger(Box::new(s.clone())));
+            overlay_audio_trigger(t, s);
         }
     }
     for w in &mut area.waypoints {
@@ -1280,6 +1287,50 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, diffic
             w.active = s.active;
             w.saved = Some(SavedObject::Waypoint(s.clone()));
         }
+    }
+}
+
+/// An `AreaSound` made from a saved sound object (`CCSoundObject::LoadFromSaveStruct` 0x007C2BE0: every field, the
+/// orientation's w as saved). A sounds region's objects are put at the region's position after the load
+/// (`CCTriggerAudioVolume::LoadSoundListFromSave` 0x0079A620, `SetPosition`), `at` here.
+fn area_sound(s: &daolib_sys::save::SavedSound, at: Option<[f32; 3]>) -> daolib_sys::AreaSound {
+    daolib_sys::AreaSound {
+        id: s.id,
+        event: s.event.clone(),
+        tag: s.tag.clone(),
+        at: at.unwrap_or(s.position),
+        turn: s.orientation,
+        active: s.active,
+        volume: s.volume,
+        pitch: s.pitch,
+        fade_in_ms: s.fade_in_ms,
+        fade_out_ms: s.fade_out_ms,
+        max_distance_mult: s.max_distance_mult,
+        cone_inside: s.cone_inside,
+        cone_outside: s.cone_outside,
+        cone_volume: s.cone_volume,
+        present: 0x0F,
+        priority: s.priority,
+        occludable: s.occludable,
+    }
+}
+
+/// A trigger the save holds laid over the area's own for what the audio kinds keep: a reverb or sounds region's preset
+/// (`CCTriggerAudioReverb::LoadFromStruct` 0x0079A9D0), a sounds region's objects (`CCTriggerAudioVolume::LoadFromStruct`
+/// 0x0079AB40, which loads the reverb's fields and then the sound list), a music region's states and delays
+/// (`CCTriggerAudioMusicVolume::LoadFromStruct` 0x0079AAA0). A field the saved trigger lacks leaves the file's.
+fn overlay_audio_trigger(t: &mut crate::world::area::Trigger, s: &SavedTrigger) {
+    if matches!(t.kind, 3 | 4)
+        && let Some(r) = &s.reverb
+    {
+        t.reverb.clone_from(r);
+    }
+    if t.kind == 4 && !s.sounds.is_empty() {
+        let at = t.placed.at.to_array();
+        t.sounds = s.sounds.iter().map(|x| area_sound(x, Some(at))).collect();
+    }
+    if t.kind == 5 {
+        t.saved_music = s.music;
     }
 }
 
@@ -1521,6 +1572,7 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
             .map(|(_, points)| points.iter().flat_map(|p| [p.x, p.y]).collect())
             .unwrap_or_default()
     };
+    let audio = crate::save::capture::AudioNow::of(world);
     let mut tree = world.remove_resource::<SaveTree>().unwrap_or_default();
     // The tree goes back whatever the outcome: a new game's first transition leaves no area (the hero is in none).
     let tag = (|| {
@@ -1532,6 +1584,12 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
             .filter(|a| a.kind == ObjectType::Area)
             .map(|a| a.tag.clone())?;
         let mut saved = crate::save::capture::area_of(w, area, &outline, &|_, _| None)?;
+        if let Some(before) = tree.area(&tag) {
+            crate::save::capture::keep_audio(&mut saved, &before);
+        }
+        if let Some(audio) = &audio {
+            audio.apply(&mut saved);
+        }
         // The rooms seen: the area shown keeps them (rooms.rs), else the tree's.
         let before = tree.area(&tag).map(|b| b.rooms_viewed).unwrap_or_default();
         saved.rooms_viewed = crate::world::rooms::viewed_now(before);

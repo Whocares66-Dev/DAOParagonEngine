@@ -120,6 +120,8 @@ pub struct Trigger {
     pub reverb: String,
     pub sounds: Vec<daolib_sys::AreaSound>,
     pub music: daolib_sys::MusicRegion,
+    /// A music region's states and delays as a save holds them (seconds; savegame.rs `overlay_area`), over `music`'s.
+    pub saved_music: Option<daolib_sys::save::SavedMusic>,
 }
 
 impl From<&daolib_sys::AreaObject> for Placed {
@@ -191,6 +193,7 @@ impl Area {
                     reverb: t.reverb.clone(),
                     sounds: t.sounds.clone(),
                     music: t.music,
+                    saved_music: None,
                     outline: t
                         .outline
                         .iter()

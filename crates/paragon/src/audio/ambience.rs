@@ -45,6 +45,8 @@ struct Object {
     /// The reverb preset of its place.
     reverb: String,
     runs: Vec<Run>,
+    /// The sounds region (its index among the area's triggers) that holds it, none for an object of the area's own list.
+    trigger: Option<usize>,
     /// The sound object's playing flag (+0x4A1; core's `SoundObjectState::playing`): set where the event is started (the
     /// tick's, a script's `PlaySoundObject`, `SetActive`) and cleared only by a stop (`StopSoundObject`, `SetActive`
     /// false), never by the event ending or by the listener going out of earshot, which is FMOD's. So an object that is
@@ -171,11 +173,34 @@ pub fn reverb_preset_at<'a>(
 pub struct Ambience {
     objects: Vec<Object>,
     clock: f32,
+    /// The area the objects are of.
+    area: String,
 }
 
 impl Ambience {
     pub fn playing(&self) -> usize {
         self.objects.iter().filter(|o| o.playing()).count()
+    }
+
+    /// The sound objects of the area `tag` as they stand, for a save (the area's own list at 0x007C2970, which writes each
+    /// object's fields with its Active flag, and each sounds region's by its index among the area's triggers); none where
+    /// the area's objects are not the ones made yet.
+    pub fn saved(&self, tag: &str) -> Option<(Vec<AreaSound>, Vec<(usize, Vec<AreaSound>)>)> {
+        if !self.area.eq_ignore_ascii_case(tag) {
+            return None;
+        }
+        let mut own = Vec::new();
+        let mut regions: Vec<(usize, Vec<AreaSound>)> = Vec::new();
+        for o in &self.objects {
+            match o.trigger {
+                None => own.push(o.sound.clone()),
+                Some(t) => match regions.iter_mut().find(|(i, _)| *i == t) {
+                    Some((_, list)) => list.push(o.sound.clone()),
+                    None => regions.push((t, vec![o.sound.clone()])),
+                },
+            }
+        }
+        Some((own, regions))
     }
 
     /// ActivateSoundByTag (`SoundRequest::ActivateObject`): `CCSoundObject::SetActive` (0x007C2190), core's
@@ -268,7 +293,7 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
         }
     }
     let mut objects = Vec::new();
-    let mut add = |sound: &AreaSound, region: Option<Vec<Vec2>>| {
+    let mut add = |sound: &AreaSound, region: Option<(usize, Vec<Vec2>)>| {
         let event = (!sound.event.is_empty())
             .then(|| mixer.bank.event(&sound.event))
             .flatten();
@@ -286,7 +311,8 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
         objects.push(Object {
             sound: sound.clone(),
             event,
-            region,
+            trigger: region.as_ref().map(|(i, _)| *i),
+            region: region.map(|(_, outline)| outline),
             reverb,
             runs: Vec::new(),
             started: false,
@@ -295,9 +321,9 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
     for s in &area.sounds {
         add(s, None);
     }
-    for t in area.triggers.iter().filter(|t| t.kind == 4) {
+    for (i, t) in area.triggers.iter().enumerate().filter(|(_, t)| t.kind == 4) {
         for s in &t.sounds {
-            add(s, Some(t.outline.clone()));
+            add(s, Some((i, t.outline.clone())));
         }
     }
     info!(
@@ -311,6 +337,7 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
         objects.iter().filter(|o| o.event.is_some()).count()
     );
     ambience.objects = objects;
+    ambience.area = area.tag.clone();
 }
 
 fn play_sounds(
@@ -530,5 +557,35 @@ mod tests {
         assert_eq!(reverb_preset_at("own", triggers(), Vec2::ZERO), "closet");
         assert_eq!(reverb_preset_at("own", triggers(), Vec2::new(5.0, 0.0)), "hall");
         assert_eq!(reverb_preset_at("own", triggers(), Vec2::new(50.0, 0.0)), "own");
+    }
+
+    /// A script's `ActivateSoundByTag` (0x007C2190) is what a save of the area keeps (the writer 0x007C2970 writes Active
+    /// as it stands), for the area's own objects and a sounds region's apart, and for no other area.
+    #[test]
+    fn a_save_keeps_the_active_flag_a_script_left() {
+        let object = |tag: &str, trigger: Option<usize>| Object {
+            sound: AreaSound {
+                tag: tag.into(),
+                active: true,
+                ..Default::default()
+            },
+            event: None,
+            region: None,
+            reverb: String::new(),
+            runs: Vec::new(),
+            trigger,
+            started: false,
+        };
+        let mut ambience = Ambience {
+            objects: vec![object("amb", None), object("in_region", Some(3))],
+            clock: 0.0,
+            area: "tst100ar_audio".into(),
+        };
+        assert_eq!(ambience.set_active("AMB", false), 1);
+        assert_eq!(ambience.set_active("in_region", false), 1);
+        let (own, regions) = ambience.saved("TST100AR_AUDIO").expect("the area's");
+        assert!(!own[0].active);
+        assert_eq!((regions[0].0, regions[0].1[0].active), (3, false));
+        assert!(ambience.saved("another_area").is_none());
     }
 }

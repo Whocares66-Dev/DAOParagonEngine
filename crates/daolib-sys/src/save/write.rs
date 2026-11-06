@@ -6,7 +6,7 @@
 
 use super::{
     DataArrays, Meta, Save, SavedArea, SavedCommand, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedQuest,
-    SavedStore, SavedSubaction, SavedTactics, SavedTrigger, SavedWaypoint, Stat, Var, VarValue, sys,
+    SavedSound, SavedStore, SavedSubaction, SavedTactics, SavedTrigger, SavedWaypoint, Stat, Var, VarValue, sys,
 };
 use crate::{Result, last_error};
 use std::ffi::{CStr, CString, c_char};
@@ -455,7 +455,44 @@ fn trigger(a: &mut Arena, t: &SavedTrigger) -> sys::dl_sv_trigger {
     o.subactions = q.subactions.0;
     o.subaction_count = q.subactions.1;
     o.has_action_queue = q.has;
+    if let Some(r) = &t.reverb {
+        o.has_reverb = 1;
+        o.reverb = a.s(r);
+    }
+    (o.sounds, o.sound_count) = sounds(a, &t.sounds);
+    if let Some(m) = &t.music {
+        o.has_music = 1;
+        (o.music_enter_state, o.music_exit_state) = (m.enter_state, m.exit_state);
+        (o.music_enter_delay, o.music_exit_delay) = (m.enter_delay_s, m.exit_delay_s);
+    }
     o
+}
+
+fn sounds(a: &mut Arena, l: &[SavedSound]) -> (*const sys::dl_sv_sound, u32) {
+    let list = l
+        .iter()
+        .map(|s| {
+            let mut o: sys::dl_sv_sound = zeroed();
+            o.id = s.id;
+            o.tag = a.s(&s.tag);
+            o.name = a.s(&s.event);
+            o.position = s.position;
+            o.orientation = s.orientation;
+            o.active = i32::from(s.active);
+            o.volume = s.volume;
+            o.pitch = s.pitch;
+            o.fade_in = s.fade_in_ms;
+            o.fade_out = s.fade_out_ms;
+            o.max_distance_mult = s.max_distance_mult;
+            o.cone_inside = s.cone_inside;
+            o.cone_outside = s.cone_outside;
+            o.cone_volume = s.cone_volume;
+            o.priority = s.priority;
+            o.occludable = i32::from(s.occludable);
+            o
+        })
+        .collect();
+    a.v(list)
 }
 
 fn waypoint(a: &mut Arena, w: &SavedWaypoint) -> sys::dl_sv_waypoint {
@@ -494,6 +531,8 @@ fn area(a: &mut Arena, s: &SavedArea) -> sys::dl_sv_area {
     (o.explored, o.explored_size) = a.v(s.explored.clone());
     let list = s.stores.iter().map(|st| store(a, st)).collect();
     (o.stores, o.store_count) = a.v(list);
+    // Their count is the list's: a save of Paragon's from before they were kept has none, and the file's stay.
+    (o.sounds, o.sound_count) = sounds(a, &s.sound_objects);
     o
 }
 

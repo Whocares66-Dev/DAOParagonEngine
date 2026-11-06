@@ -650,4 +650,107 @@ mod tests {
         assert_eq!(next_slot(&dir), "Slot_11");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    fn sound(tag: &str, active: bool) -> daolib_sys::save::SavedSound {
+        daolib_sys::save::SavedSound {
+            tag: tag.into(),
+            event: format!("global_amb_wal/3d_placeables/{tag}"),
+            position: [1.0, 2.0, 3.0],
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            active,
+            volume: -4.0,
+            fade_out_ms: 100,
+            max_distance_mult: 0.8,
+            cone_inside: 360.0,
+            cone_outside: 360.0,
+            cone_volume: 1.0,
+            priority: 221,
+            ..Default::default()
+        }
+    }
+
+    fn audio_save() -> Save {
+        use daolib_sys::save::{SavedMusic, SavedTrigger};
+        let mut save = hero_save();
+        save.areas.push(SavedArea {
+            tag: "tst100ar_audio".into(),
+            id: 9,
+            sounds: 2,
+            sound_objects: vec![sound("amb_a", true), sound("amb_b", false)],
+            triggers: vec![
+                SavedTrigger {
+                    id: 0x7F00_0001,
+                    kind: "TRAV".into(),
+                    tag: "sounds_region".into(),
+                    reverb: Some("cave".into()),
+                    sounds: vec![sound("in_region", true)],
+                    ..Default::default()
+                },
+                SavedTrigger {
+                    id: 0x7F00_0002,
+                    kind: "TRAM".into(),
+                    tag: "music_region".into(),
+                    music: Some(SavedMusic {
+                        enter_state: 3,
+                        exit_state: 1,
+                        enter_delay_s: 0.5,
+                        exit_delay_s: 2.0,
+                    }),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+        save
+    }
+
+    /// A sound object's Active flag a script changed, a region's reverb preset and sound list and a music region's states
+    /// and delays survive a `.das` written and read again (SND1 writer 0x007C2970, TRAR 0x0079A450, TRAV 0x0079A600, TRAM
+    /// 0x00799FA0): a rewrite with nothing changed is the same bytes, and a changed Active and reverb reach the file.
+    #[test]
+    fn a_sound_objects_active_flag_and_the_audio_regions_survive_a_das() {
+        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let first = audio_save().write_original(&blank).expect("written");
+        let back = Save::parse(&first.bytes).expect("reads");
+        let area = back.area("tst100ar_audio").expect("the area");
+        let flags: Vec<(&str, bool)> = area.sound_objects.iter().map(|s| (s.tag.as_str(), s.active)).collect();
+        assert_eq!(flags, [("amb_a", true), ("amb_b", false)]);
+        assert_eq!(area.sound_objects[0].priority, 221);
+        let region = area
+            .triggers
+            .iter()
+            .find(|t| t.tag == "sounds_region")
+            .expect("sounds region");
+        assert_eq!((region.kind.as_str(), region.reverb.as_deref()), ("TRAV", Some("cave")));
+        assert_eq!(region.sounds.len(), 1);
+        let music = area
+            .triggers
+            .iter()
+            .find(|t| t.tag == "music_region")
+            .expect("music region");
+        assert_eq!(music.music.map(|m| (m.enter_state, m.exit_state)), Some((3, 1)));
+        assert_eq!(music.music.map(|m| m.enter_delay_s), Some(0.5));
+        // Nothing changed: the same bytes.
+        let same = back.write_original(&first.bytes).expect("written");
+        assert!(same.bytes == first.bytes, "an unchanged rewrite changed the file");
+        // A script's ActivateSoundByTag and a changed preset.
+        let mut area = back.area("tst100ar_audio").expect("area");
+        area.sound_objects[1].active = true;
+        area.triggers[0].reverb = Some("hall".into());
+        let mut changed = back;
+        changed.areas.push(area);
+        let second = changed.write_original(&first.bytes).expect("written");
+        let area = Save::parse(&second.bytes)
+            .expect("reads")
+            .area("tst100ar_audio")
+            .expect("area");
+        assert!(area.sound_objects.iter().all(|s| s.active));
+        let region = area
+            .triggers
+            .iter()
+            .find(|t| t.tag == "sounds_region")
+            .expect("sounds region");
+        assert_eq!(region.reverb.as_deref(), Some("hall"));
+        assert_eq!(area.sound_objects.len(), 2, "no sound was made or lost by the change");
+    }
 }

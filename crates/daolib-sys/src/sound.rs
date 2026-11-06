@@ -229,6 +229,8 @@ pub(crate) use ffi::{dl_area_music_trigger, dl_sound_object};
 /// changes the event's own properties (see DAOLib dev/AUDIO.md, "Q5").
 #[derive(Clone, Debug, Default)]
 pub struct AreaSound {
+    /// The ObjectID a save gave it (0 for one of a `.are`, which has none).
+    pub id: u32,
     pub event: String,
     pub tag: String,
     pub at: [f32; 3],
@@ -253,6 +255,7 @@ pub struct AreaSound {
 impl AreaSound {
     pub(crate) fn from_raw(event: String, tag: String, o: &dl_sound_object) -> Self {
         Self {
+            id: 0,
             event,
             tag,
             at: o.at,

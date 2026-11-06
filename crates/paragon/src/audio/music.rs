@@ -52,6 +52,8 @@ pub enum MusicCommand {
 }
 
 struct Region {
+    /// The trigger's index among the area's.
+    index: usize,
     tag: String,
     outline: Vec<Vec2>,
     /// The trigger's states and delays and its inside byte (+0x520), `CCTriggerAudioMusicVolume`.
@@ -139,15 +141,29 @@ fn area_theme(shown: Res<crate::world::level::AreaToShow>, mut music: ResMut<Mus
     music.regions = area
         .triggers
         .iter()
-        .filter(|t| t.kind == 5 && t.outline.len() >= 3)
-        .map(|t| Region {
+        .enumerate()
+        .filter(|(_, t)| t.kind == 5 && t.outline.len() >= 3)
+        .map(|(index, t)| Region {
+            index,
             tag: t.placed.tag.clone(),
             outline: t.outline.clone(),
-            trigger: paragon_core::audio::MusicVolumeTrigger::from_file(
-                t.music.enter_state,
-                t.music.exit_state,
-                t.music.enter_delay_ms,
-                t.music.exit_delay_ms,
+            // A save's trigger holds its delays in seconds already (0x0079AAA0 reads floats); the file's are milliseconds.
+            trigger: t.saved_music.map_or_else(
+                || {
+                    paragon_core::audio::MusicVolumeTrigger::from_file(
+                        t.music.enter_state,
+                        t.music.exit_state,
+                        t.music.enter_delay_ms,
+                        t.music.exit_delay_ms,
+                    )
+                },
+                |m| paragon_core::audio::MusicVolumeTrigger {
+                    enter_state: m.enter_state,
+                    exit_state: m.exit_state,
+                    enter_delay_s: m.enter_delay_s,
+                    exit_delay_s: m.exit_delay_s,
+                    inside: false,
+                },
             ),
         })
         .collect();
@@ -343,6 +359,12 @@ fn state_change(time: Res<Time>, world: Res<ScriptWorld>, mut music: ResMut<Musi
 }
 
 impl Music {
+    /// The music regions' states as they stand, by the trigger's index among the area's, for a save
+    /// (`CCTriggerAudioMusicVolume`'s writer 0x00799FA0: both states and both delays, in seconds).
+    pub fn saved_regions(&self) -> Vec<(usize, paragon_core::audio::MusicVolumeTrigger)> {
+        self.regions.iter().map(|r| (r.index, r.trigger)).collect()
+    }
+
     /// The track sounding (its name, `main`, `combat`), for the music's ducking events (0x005BCCD0).
     pub fn sounding_track(&self, mixer: &Mixer) -> Option<&str> {
         let p = self.playing.as_ref()?;

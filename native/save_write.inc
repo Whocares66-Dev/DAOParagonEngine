@@ -142,7 +142,11 @@ struct WriteCtx
                 if (t.id && *t.id != sv::kNoObject)
                     triggers.emplace(*t.id, &t);
                 Use(t.id);
+                for (const auto &s : t.sounds)
+                    Use(s.id);
             }
+            for (const auto &s : a.sounds)
+                Use(s.id);
             for (const auto &w : a.waypoints)
             {
                 if (w.id && *w.id != sv::kNoObject)
@@ -945,6 +949,84 @@ void PutPlaceable(WriteCtx &ctx, sv::Placeable &p, const dl_sv_placeable &v, boo
     PutQueue(p.commands, p.actionQueue, v);
 }
 
+// A sound object as the engine writes it (0x007C2970): every field, the orientation's w as 1.0. The base position and tag
+// of a sound the file has stay as they are (the engine's load overrides both with the sound's own).
+void PutSound(WriteCtx &ctx, sv::Sound &s, const dl_sv_sound &v, bool make)
+{
+    if (make)
+    {
+        s.id = ctx.Claim(v.id);
+        s.position = V3(v.position);
+        s.tag = Wide(v.tag);
+    }
+    const std::wstring tag = Wide(v.tag);
+    if ((s.soundTag.empty() ? s.tag : s.soundTag) != tag)
+        s.soundTag = tag;
+    s.name = Wide(v.name);
+    s.active = v.active;
+    s.soundPosition = V3(v.position);
+    const auto q = Q4(v.orientation);
+    s.soundOrientation = {q.x, q.y, q.z, 1.0F};
+    s.volume = v.volume;
+    s.pitch = v.pitch;
+    s.fadeIn = v.fade_in;
+    s.fadeOut = v.fade_out;
+    s.maxDistanceMult = v.max_distance_mult;
+    s.coneInside = v.cone_inside;
+    s.coneOutside = v.cone_outside;
+    s.coneVolume = v.cone_volume;
+    s.priority = v.priority;
+    s.occludable = v.occludable;
+}
+
+// A list of sound objects from the views, in their order: each the list's own of that id, else of that tag, with the
+// views' fields laid over, or a new one. The list's others are gone (the engine writes every sound of the area or region).
+void SyncSounds(WriteCtx &ctx, std::vector<sv::Sound> &list, std::span<const dl_sv_sound> views)
+{
+    std::vector<sv::Sound> out;
+    std::vector<bool> taken(list.size());
+    const auto find = [&](const auto &same) {
+        for (std::size_t i = 0; i < list.size(); ++i)
+            if (!taken[i] && same(list[i]))
+                return i;
+        return list.size();
+    };
+    for (const auto &v : views)
+    {
+        const std::wstring tag = Wide(v.tag);
+        std::size_t at = v.id != 0 && v.id != sv::kNoObject ? find([&](const sv::Sound &s) { return s.id == v.id; })
+                                                             : list.size();
+        if (at == list.size())
+            at = find([&](const sv::Sound &s) { return SameText(s.soundTag.empty() ? s.tag : s.soundTag, tag); });
+        const bool make = at == list.size();
+        sv::Sound s = make ? sv::Sound{} : list[at];
+        if (!make)
+            taken[at] = true;
+        PutSound(ctx, s, v, make);
+        if (make)
+            ++ctx.created;
+        out.push_back(std::move(s));
+    }
+    list = std::move(out);
+}
+
+// The audio fields of a trigger of the kinds that have them: the file's own kept where it has the field, else set only
+// for a trigger made here, of the kind that has it (0x0079A450, 0x0079A600, 0x00799FA0).
+void PutAudio(WriteCtx &ctx, sv::Trigger &t, const dl_sv_trigger &v, bool make)
+{
+    if (v.has_reverb)
+        Put(t.reverbPreset, Wide(v.reverb), make);
+    if (v.sound_count || (make && v.sounds))
+        SyncSounds(ctx, t.sounds, Span(v.sounds, v.sound_count));
+    if (v.has_music)
+    {
+        Put(t.musicEnterState, v.music_enter_state, make);
+        Put(t.musicExitState, v.music_exit_state, make);
+        Put(t.musicEnterDelay, v.music_enter_delay, make);
+        Put(t.musicExitDelay, v.music_exit_delay, make);
+    }
+}
+
 void PutTrigger(WriteCtx &ctx, sv::Trigger &t, const dl_sv_trigger &v, bool make)
 {
     if (make)
@@ -954,6 +1036,17 @@ void PutTrigger(WriteCtx &ctx, sv::Trigger &t, const dl_sv_trigger &v, bool make
         t.templateResRef = Wide(v.template_resref);
         for (uint32_t i = 0; i < v.point_count && v.geometry; ++i)
             t.geometry.push_back({v.geometry[i * 3], v.geometry[i * 3 + 1], v.geometry[i * 3 + 2]});
+        // The type the engine picks the class by (SavegameAreaTriggerType 16112) follows the template's label.
+        if (t.label == "TRAT")
+            t.type = 1;
+        else if (t.label == "TRTP")
+            t.type = 2;
+        else if (t.label == "TRAR")
+            t.type = 3;
+        else if (t.label == "TRAV")
+            t.type = 4;
+        else if (t.label == "TRAM")
+            t.type = 5;
     }
     Put(t.tag, Wide(v.tag), make);
     Put(t.position, V3(v.position), make);
@@ -963,6 +1056,7 @@ void PutTrigger(WriteCtx &ctx, sv::Trigger &t, const dl_sv_trigger &v, bool make
         t.eventScript = Wide(v.event_script);
     SyncVars(t.variables, Span(v.vars, v.var_count), make);
     PutQueue(t.commands, t.actionQueue, v);
+    PutAudio(ctx, t, v, make);
 }
 
 void PutWaypoint(WriteCtx &ctx, sv::Waypoint &w, const dl_sv_waypoint &v, bool make)
@@ -1102,6 +1196,9 @@ void PutArea(WriteCtx &ctx, sv::Area &a, const dl_sv_area &v)
         Assign(a.roomsViewed, v.rooms_viewed, v.room_viewed_count);
     SyncEffects(a.effects, Span(v.effects, v.effect_count), ctx);
     SyncVars(a.variables, Span(v.vars, v.var_count), true);
+    // The area's sound objects (SavegameAreaSounds): the views are the area's whole list; none held leaves the file's.
+    if (v.sound_count)
+        SyncSounds(ctx, a.sounds, Span(v.sounds, v.sound_count));
     // An area the file has keeps its grid's size (the load takes bytes of exactly W * H / 8 + 1 and ignores others); a new
     // one takes the model's, which is made at that size from the same rectangle.
     if (v.explored_size && (a.map.bits.empty() || v.explored_size == a.map.bits.size()))

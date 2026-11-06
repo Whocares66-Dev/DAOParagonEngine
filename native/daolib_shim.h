@@ -1675,6 +1675,24 @@ extern "C"
         int32_t has_action_queue;
     } dl_sv_placeable;
 
+    // A SND1 (exe 0x007C2970 writes it, 0x007C2BE0 reads it): a sound object of an area, or of a sounds region (TRAV), as
+    // left. The engine reads every field (a missing one is 0) and makes the object from the struct alone. The orientation's
+    // w is written as 1.0 whatever it is (0x007C2970); `tag` is SoundTag (16900), which overrides the object's tag, and
+    // `name` the event's path (SoundName 16902).
+    typedef struct dl_sv_sound
+    {
+        uint32_t id;
+        const char *tag;
+        const char *name;
+        float position[3];
+        float orientation[4];
+        int32_t active;
+        float volume, pitch;
+        int32_t fade_in, fade_out;
+        float max_distance_mult, cone_inside, cone_outside, cone_volume;
+        int32_t priority, occludable;
+    } dl_sv_sound;
+
     typedef struct dl_sv_trigger
     {
         uint32_t id;
@@ -1695,6 +1713,17 @@ extern "C"
         const dl_sv_subaction *subactions;
         uint32_t subaction_count;
         int32_t has_action_queue;
+        // The audio triggers' fields (CCTriggerAudioReverb::LoadFromStruct 0x0079A9D0, CCTriggerAudioVolume 0x0079AB40 with
+        // LoadSoundListFromSave 0x0079A620, CCTriggerAudioMusicVolume 0x0079AAA0): a reverb or sounds region's preset, a
+        // sounds region's sound objects, a music region's states and delays (seconds, as the save holds them). A `has_`
+        // of 0 is a field the trigger's kind does not have.
+        int32_t has_reverb;
+        const char *reverb;
+        const dl_sv_sound *sounds;
+        uint32_t sound_count;
+        int32_t has_music;
+        int32_t music_enter_state, music_exit_state;
+        float music_enter_delay, music_exit_delay;
     } dl_sv_trigger;
 
     typedef struct dl_sv_waypoint
@@ -1756,6 +1785,7 @@ extern "C"
         uint32_t explored_size;
         const dl_sv_store *stores; // store_count of them
         int32_t min_creature_importance; // AreaMinImportance (16020): the area's filter when it was saved
+        const dl_sv_sound *sounds; // sound_count of them (SavegameAreaSounds 16019)
     } dl_sv_area;
 
     typedef struct dl_sv_quest
