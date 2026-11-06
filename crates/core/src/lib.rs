@@ -13,7 +13,9 @@
 //! The instructions come from core's decoder through the shim; [`Script::assemble`] lays out
 //! instructions by hand, for tests.
 
+mod angle;
 pub mod approach;
+pub mod carry_out;
 pub mod cast;
 
 pub mod animation;

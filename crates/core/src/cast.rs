@@ -255,4 +255,46 @@ mod tests {
         w.destroy(target);
         assert_eq!(destination(&w, target, [0.0; 3], seen), seen);
     }
+
+    /// An aimed ability goes Aim, its wait, Fire, Withdraw in that order, the impact at Fire's own launch event inside Fire's
+    /// clip, and ends after the Withdraw; a creature with no Fire clip has neither Fire nor Withdraw (`plan_shot`'s steps for a
+    /// talent, DAOLib dev/ABILITIES.md).
+    #[test]
+    fn an_aimed_ability_is_aim_wait_fire_withdraw_in_order() {
+        let plan = plan_aimed(10.0, 1.0, 0.5, Some(0.8), Some(0.4), true, Some(0.6));
+        assert_eq!(plan.wait, (11.0, 11.5));
+        assert_eq!(plan.loop_at, Some(11.0));
+        let (fire, withdraw) = (plan.fire_at.unwrap(), plan.withdraw_at.unwrap());
+        assert!(plan.wait.1 <= fire && fire <= withdraw);
+        assert!(
+            plan.impact_at >= fire && plan.impact_at <= fire + 0.8,
+            "the impact is inside Fire's clip"
+        );
+        assert!(
+            (plan.until - (withdraw + 0.4)).abs() < 1e-5,
+            "it ends after the Withdraw"
+        );
+        let no_fire = plan_aimed(10.0, 1.0, 0.5, None, Some(0.4), true, None);
+        assert_eq!((no_fire.fire_at, no_fire.withdraw_at), (None, None));
+        assert!((no_fire.until - 11.5).abs() < 1e-5);
+        // No wait, no loop clip to hold it.
+        assert_eq!(plan_aimed(10.0, 1.0, 0.0, Some(0.8), None, true, None).loop_at, None);
+    }
+
+    /// A cast's impacts fall where the clip puts them: each event 7 of a creature's own clip, else the one event of a
+    /// projectile's launch, else a fraction of the cast, so a cast never lands nothing (0x007A7440, DAOLib dev/ABILITIES.md;
+    /// #304: Assault's four blows).
+    #[test]
+    fn a_casts_impacts_fall_at_the_clips_events() {
+        let now = 20.0;
+        let mut own = cast_impacts(Some(&[0.2, 0.6, 1.0]), false, [Some(0.2), None, None], now, 2.0);
+        assert_eq!(own.times(), [now + 0.2, now + 0.6, now + 1.0]);
+        assert_eq!(own.due(now + 0.7), 2);
+        // A projectile's launch (event 10) is the one impact, whatever the clip's own events.
+        let flight = cast_impacts(Some(&[0.2, 0.6]), true, [Some(0.2), Some(0.4), Some(0.9)], now, 2.0);
+        assert_eq!(flight.times(), [now + 0.9]);
+        // Nothing read: half the cast.
+        let unread = cast_impacts(None, false, [None; 3], now, 2.0);
+        assert_eq!(unread.times(), [now + 2.0 * IMPACT_AT]);
+    }
 }

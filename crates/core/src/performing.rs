@@ -5,6 +5,7 @@
 //!
 //! The rules were moved from the app as they were; each keeps the reading it was ported from.
 
+use crate::angle::acos_approx;
 use crate::commands::animation::TABLE_ANIMATIONS;
 use crate::commands::{
     ATTACK, CommandData, FLAG_RUN, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, START_CONVERSATION, USE_ABILITY,
@@ -323,31 +324,6 @@ pub fn evade_faces(target: [f32; 2], attacker: [f32; 2], facing: f32) -> bool {
     // sign `angle_to` gives it is dropped, as the evade takes its absolute value; `acos_approx` is not negative).
     let angle = acos_approx(dot(face, to) / (dot(face, face) * dot(to, to)).sqrt());
     !(angle.to_degrees() > EVADE_FACING)
-}
-
-/// glam's `acos_approx` (from DirectXMath's `XMScalarAcos`): a 7th-degree minimax approximation, the input clamped to [-1, 1].
-#[allow(clippy::approx_constant)]
-fn acos_approx(v: f32) -> f32 {
-    let nonnegative = v >= 0.0;
-    let x = v.abs();
-    let mut omx = 1.0 - x;
-    if omx < 0.0 {
-        omx = 0.0;
-    }
-    let root = omx.sqrt();
-    let mut result =
-        ((((((-0.001_262_491_1 * x + 0.006_670_09) * x - 0.017_088_126) * x + 0.030_891_88) * x - 0.050_174_303) * x
-            + 0.088_978_99)
-            * x
-            - 0.214_598_8)
-            * x
-            + 1.570_796_3;
-    result *= root;
-    if nonnegative {
-        result
-    } else {
-        std::f32::consts::PI - result
-    }
 }
 
 /// Evade v1 (181) or v2 (176) by the parity of rand(); v1 where the creature has no clip for the one drawn.

@@ -1,0 +1,661 @@
+//! A creature's current command carried out, as plain data: the rules the app's scripting/commands.rs applies each step to
+//! the creature's entity. The stance a combat state asks for, the starts of the commands that walk (a conversation, a use, a
+//! move to an object, a jump, a turn, a move through points), the events a conversation and a use send, a wait's end, and the
+//! sub-actions a save keeps of a command under way and what a load makes of them all take plain values; the app keeps the
+//! walker, the animation player and the figure, calls these and writes the answers back.
+//!
+//! The rules were moved from the app as they were; each keeps the reading it was ported from.
+
+use crate::{
+    ATTACK, CommandData, EventData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION,
+    PlayingAnimation, Queued, SHEATHING, SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS,
+    SUBACTION_SWING, SUBACTION_WAIT, SUCCESSFUL, Subaction, USE_ABILITY, WAIT, World,
+};
+
+/// anim_combat 100 `enter`, a non-humanoid's start of combat.
+pub const ENTER: i32 = 100;
+
+/// How near a creature the one who starts a conversation with it walks: max(3, PerSpace + 1), the
+/// creatures' PerSpace being under 2 (commands.md, CommandStartConversation).
+pub const TALK_REACH: f32 = 3.0;
+
+/// Whether the stance a creature is loaded with is the combat one (`stance` calls it once, at the first frame).
+pub fn stance_at_load(combat_state: i32, template_drawn: bool, unsheathed: bool) -> bool {
+    // The creature's load: 0x006BDC70 calls 0x006A7F30(combat state == 1), and a WeaponsDrawn instance's load
+    // (0x006C04C0 -> 0x006A8580(1, 0)) 0x006A7F30(1).
+    combat_state == 1 || (template_drawn && unsheathed)
+}
+
+/// What a change of the combat state asks of the stance (`fighting` the state now, `edge` that it differs from the last frame's).
+/// None where nothing is asked.
+pub fn stance_asked(edge: bool, fighting: bool, humanoid: bool, unsheathed: bool) -> Option<bool> {
+    if edge && fighting {
+        // CCCreature::SetCombatState's enter (0x006ABA40) calls 0x006A7F30(1) on every path.
+        Some(true)
+    } else if edge && (!humanoid || !unsheathed) {
+        // Its leave (0x006ABBF0): a non-humanoid or a sheathed creature calls 0x006A7F30(0) at once.
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Whether a non-humanoid entering combat with no command under way plays row 100 `enter`.
+pub fn plays_enter(edge: bool, fighting: bool, humanoid: bool, has_current: bool) -> bool {
+    edge && fighting && !humanoid && !has_current
+}
+
+/// Row 100 `enter` as the command a non-humanoid entering combat is given.
+pub fn enter_command() -> CommandData {
+    // A non-humanoid entering combat with no command under way plays row 100 `enter` (0x006ABA40): a PlayAnimation put
+    // in front, static, with no add behaviour of its own (override -1), which holds it a clip's length before its first
+    // attack (the wolf's 0.75 s in vanilla). A humanoid's draw is the Sheathing below.
+    CommandData {
+        kind: PLAY_ANIMATION,
+        ints: vec![ENTER, 1, 0, 1],
+        is_static: true,
+        ..CommandData::default()
+    }
+}
+
+/// What a humanoid's change of combat state does with its weapons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Draw {
+    /// Nothing: no change, a creature leaving combat with WeaponsDrawn set (0x006ABBF0: its weapons and trees stay), or one busy.
+    None,
+    /// One under way (whose upper body plays the overlay instead, no command): its drawn state changes at once.
+    Overlay,
+    /// A Sheathing command queued.
+    Sheathing,
+}
+
+/// What a humanoid's change of combat state does with its weapons (`edge` that the state differs from the last frame's, `free`
+/// that the creature has no command current or queued, `moving` that it is under way).
+pub fn humanoid_draw(
+    edge: bool,
+    fighting: bool,
+    humanoid: bool,
+    template_drawn: bool,
+    moving: bool,
+    free: bool,
+) -> Draw {
+    // A humanoid leaving combat with WeaponsDrawn set does nothing (0x006ABBF0): its weapons and trees stay.
+    let kept = edge && !fighting && humanoid && template_drawn;
+    if !(edge && humanoid && !kept) {
+        Draw::None
+    } else if moving {
+        // Drawn on entering combat, sheathed on leaving it, as CCCreature::SetCombatState's enter
+        // and leave (0x006ABA40, 0x006ABBF0) do it for a humanoid (lib-agent-2, 2026-10-18): a
+        // Sheathing command queued, a draw only when it has no command (an attack draws at its
+        // swing, `use_abilities`'s), a sheathe behind whatever it has. One under way (whose upper
+        // body plays the overlay instead, no command) changes its drawn state at once. The trees follow the
+        // clips: a standing sheathe's row 101 (`sheathing`) and a moving one's 109 at its end (`move_weapons`)
+        // call 0x006A7F30(0), not this leave.
+        Draw::Overlay
+    } else if free || !fighting {
+        Draw::Sheathing
+    } else {
+        Draw::None
+    }
+}
+
+/// The Sheathing command of a draw or a sheathe, with its delay (`random` the creature's next number).
+pub fn sheathing_command(fighting: bool, random: u32) -> CommandData {
+    // The command's delay: a draw's 0 to 99 ms, a sheathing's 1000 to 2999 ms (0x006ABA40,
+    // 0x006ABBF0).
+    let delay = if fighting { random % 100 } else { 1000 + random % 2000 };
+    CommandData {
+        kind: SHEATHING,
+        ints: vec![i32::from(fighting), delay as i32],
+        ..CommandData::default()
+    }
+}
+
+/// An attack still sheathed when its swing starts draws (sub-action 50: lib-agent-2), at once. The draw (sub-action 48, row 100 out
+/// of combat state) calls 0x006A7F30(1) through CCCreature::Play: its combat trees. Marks the weapons drawn; true where the stance
+/// is then wanted.
+pub fn draw_for_attack(world: &mut World, object: u32) -> bool {
+    let Some(o) = world.get_mut(object) else { return false };
+    let wanted = o.state.get("weapons_unsheathed").copied().unwrap_or(0) == 0
+        && o.state.get("combat_state").copied().unwrap_or(0) == 0;
+    o.state.insert("weapons_unsheathed", 1);
+    wanted
+}
+
+/// Whether the speaker is near enough to the creature it talks to to speak at once, not walk: a placeable's reach is a spot before
+/// it, found by walking.
+pub fn within_talk_reach(here: [f32; 2], there: [f32; 2], placeable: bool) -> bool {
+    !placeable && distance(here, there) <= TALK_REACH
+}
+
+/// The range a conversation's walk keeps from its target: a creature's, or none to a placeable's spot (0x007452A0).
+pub fn talk_range(placeable: bool) -> (f32, f32) {
+    if placeable { (0.0, 0.0) } else { (TALK_REACH, 0.0) }
+}
+
+/// EVENT_TYPE_DIALOGUE (18) run on a creature's or placeable's script, as a start-conversation
+/// command's sub-action 12 runs it: its creator the speaker, resource 0 the dialog named; the
+/// command done with success.
+pub fn speak_to(world: &mut World, target: u32, speaker: u32, file: String) {
+    let mut e = EventData::new(18);
+    e.target = target;
+    e.creator = speaker;
+    e.resources = vec![file];
+    let at = world.now;
+    world.queue(Queued {
+        at,
+        event: e,
+        script: None,
+    });
+    world.complete(speaker, SUCCESSFUL);
+}
+
+/// Arrival at a use's spot is any of: within 1.0 of the placeable's centre, no farther from it than the spot is, or on the spot
+/// (0x0074D0A0).
+pub fn use_in_place(here: [f32; 2], there: [f32; 2], spot: [f32; 2]) -> bool {
+    let from_centre = distance(here, there);
+    from_centre <= 1.0 || from_centre <= distance(spot, there) || distance(here, spot) < 0.05
+}
+
+/// EVENT_TYPE_USE (14) to a placeable, its user the creator, int 0 1 where the user is on its front side (the scripts' bVariation:
+/// a door swings away from its user). Its front is taken as its model's +y turned by its facing. True where the USE was queued,
+/// false where a trap sprang instead.
+pub fn use_object(world: &mut World, target: u32, user: u32) -> bool {
+    // A creature using a placeable with TrapFlag 1 springs its trap (event 16, where enabled) and the use returns without
+    // USE (`CSSubActionHandler::UseObject` 0x007A78F0). INFERRED: after the body bag's fill, which is the creature's
+    // (0x006B9620), before UseObject's own action check.
+    if crate::traps::trap_on_use(world, target, user) {
+        return false;
+    }
+    let front = match (world.get(target), world.get(user)) {
+        (Some(p), Some(u)) => {
+            let facing = p.facing.to_radians();
+            let ahead = [-facing.sin(), facing.cos()];
+            let to_user = [u.position[0] - p.position[0], u.position[1] - p.position[1]];
+            ahead[0] * to_user[0] + ahead[1] * to_user[1] > 0.0
+        }
+        _ => true,
+    };
+    let mut e = EventData::new(14);
+    e.target = target;
+    e.creator = user;
+    e.ints = vec![i32::from(front)];
+    let at = world.now;
+    world.queue(Queued {
+        at,
+        event: e,
+        script: None,
+    });
+    true
+}
+
+/// The status of a move or a jump with no target to go to: CommandMoveToObject's start (0x00746F00) with an id that names no object
+/// adds no sub-action, and a command with none ends in success (DAOLib dev/script_commands/commands.md); the others fail.
+pub fn no_target_status(kind: i32) -> i32 {
+    if kind == MOVE_TO_OBJECT {
+        SUCCESSFUL
+    } else {
+        crate::FAILED
+    }
+}
+
+/// The deadline of a move to an object, only where the command carries one in its float 5 (DAOLib dev/TURN_BASED.md, "What ends an
+/// approach otherwise": from the approach's first run, -10 when it runs out).
+pub fn approach_deadline(command: &CommandData, now: f32) -> Option<f32> {
+    command.floats.get(5).copied().filter(|t| *t > 0.0).map(|t| now + t)
+}
+
+/// Whether a move to an object searches for its way at its start: to a placeable always, to anything else unless the creature is in
+/// range already or flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once). The approach (sub-action 4 to a
+/// placeable, 15 to anything else: 0x00746F00) runs the move update 0x007A9130 from its first run (0x007AA7BA, 0x007AA200).
+pub fn approach_searches(
+    placeable: bool,
+    flees: bool,
+    here: [f32; 2],
+    there: [f32; 2],
+    range: f32,
+    least: f32,
+) -> bool {
+    placeable || (!flees && !crate::within_band(here, there, range, least))
+}
+
+/// A jump's reach: 0x007A4100 to a location, 20 m; JumpToObject's, 5 m (lib-agent-2-jumpz.md).
+pub fn jump_reach(kind: i32) -> f32 {
+    if kind == JUMP_TO_LOCATION { 20.0 } else { 5.0 }
+}
+
+/// Whether a jump's safe spot must be reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178,
+/// pushed 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push 0` at
+/// 0x007A3F20). DAOLib PATHFINDING.md a91beef.
+pub fn jump_reachable(command: &CommandData) -> bool {
+    command.kind == JUMP_TO_LOCATION && command.flag(0)
+}
+
+/// A group move's member sets off after its delay (paragon-core's MOVE_DELAY): when it is due, none where it goes at once. #34.
+pub fn move_start_at(command: &CommandData, now: f32) -> Option<f32> {
+    let delay = command.ints.get(crate::MOVE_DELAY).copied().unwrap_or(0);
+    (command.kind == MOVE_TO_LOCATION && delay > 0).then(|| now + delay as f32 / 1000.0)
+}
+
+/// A turn to a facing: CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)), the walker's the engine's, in
+/// radians.
+pub fn turn_to(command: &CommandData) -> f32 {
+    crate::mirror_facing(command.floats.first().copied().unwrap_or(0.0)).to_radians()
+}
+
+/// The places a move through several places goes to, from the one asked (looping is not done).
+pub fn points_from(command: &CommandData) -> Vec<[f32; 2]> {
+    let first = command.ints.get(1).copied().unwrap_or(0).max(0) as usize;
+    command
+        .locations
+        .iter()
+        .skip(first)
+        .map(|l| [l.position[0], l.position[1]])
+        .collect()
+}
+
+/// When a Wait ends, or None for a command not carried out here.
+pub fn wait_end(command: &CommandData, now: f32) -> Option<f32> {
+    match command.kind {
+        WAIT => Some(now + command.floats.first().copied().unwrap_or(0.0)),
+        _ => None,
+    }
+}
+
+/// PARAGON_MOVE="tag,x,y": the tag and the place, none where the spec is not that.
+pub fn parse_move(spec: &str) -> Option<(&str, f32, f32)> {
+    let parts: Vec<&str> = spec.split(',').collect();
+    let (Some(tag), Some(x), Some(y)) = (
+        parts.first(),
+        parts.get(1).and_then(|v| v.trim().parse::<f32>().ok()),
+        parts.get(2).and_then(|v| v.trim().parse::<f32>().ok()),
+    ) else {
+        return None;
+    };
+    Some((tag, x, y))
+}
+
+/// The CommandMoveToLocation PARAGON_MOVE gives the creature, for trying moves where no script asks for one.
+pub fn test_move_command(area: u32, x: f32, y: f32) -> CommandData {
+    CommandData {
+        kind: MOVE_TO_LOCATION,
+        ints: vec![0, 0],
+        location: Some(crate::Location {
+            area,
+            position: [x, y, 0.0],
+            facing: 0.0,
+            orientation: Some([0.0; 3]),
+        }),
+        ..CommandData::default()
+    }
+}
+
+fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
+    ((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1])).sqrt()
+}
+
+/// What a command put back by a load does at its first step. (A saved list that is empty ends the command with success
+/// before the host sees it: `World::restore_commands`.)
+#[derive(Debug, PartialEq)]
+pub enum Resume {
+    /// A wait with so many seconds left, or a swing or a conjure saved after its first step (flag 0 set): its set-up is
+    /// skipped and only the time left counts down. No clip is restarted and the impact event is lost, as the exe's (DAOLib
+    /// dev/SAVES.md :98); the creature stands in its pause for that time, the command then ending with success.
+    Timed(f32),
+    /// An animation set up (flag 0): the animation now playing (the record's int 0), its phase (int 3: 0 a one-shot, 1 a
+    /// loop, 2 the play-next tail) and the record itself, whose TimeIndex and Length say where the step is (0x007A4390).
+    Animation {
+        animation: i32,
+        phase: u8,
+        saved: Subaction,
+    },
+    /// A move through points (52): the waypoint index it was at; the route is made again from where the creature stands.
+    Waypoint(i32),
+    /// The handler's first step as for a new command: the moves 4, 14 and 15 and the turn (the route made again from
+    /// the present place, the full timeout, ended at once if in reach; the turn from the present facing), a swing or a
+    /// conjure saved before its first step (flag 0 clear), a one-tick step still in the list (50, 8, 2, 48).
+    Begin,
+}
+
+/// How a command with these saved sub-actions resumes. The waits' and animations' own time and phase are kept; the
+/// others are the nearest behaviour, a fresh begin, which is said.
+pub fn resume_of(command: &CommandData, subs: &[Subaction]) -> Resume {
+    let find = |kind: u32| subs.iter().find(|s| s.kind == kind);
+    match command.kind {
+        WAIT => find(SUBACTION_WAIT).map_or(Resume::Begin, |s| {
+            // The duration is Length, seeded from data int 0 only where Length is 0 (0x007A20C0); the runner counts
+            // TimeIndex only for a timed sub-action, so an untimed one has all its duration left.
+            let (total, elapsed) = if s.length_ms > 0 {
+                (s.length_ms, s.elapsed_ms)
+            } else {
+                (s.ints.first().copied().unwrap_or(0), 0)
+            };
+            Resume::Timed((total - elapsed).max(0) as f32 / 1000.0)
+        }),
+        // Flag 0 is the set-up's: set, the handler only counts Length - TimeIndex down (a timed one, else nothing left).
+        ATTACK | USE_ABILITY => subs
+            .iter()
+            .find(|s| {
+                matches!(s.kind, SUBACTION_SWING | SUBACTION_CONJURE) && s.flags.first().copied().unwrap_or(false)
+            })
+            .map_or(Resume::Begin, |s| {
+                let left = if s.length_ms > 0 { s.length_ms - s.elapsed_ms } else { 0 };
+                Resume::Timed(left.max(0) as f32 / 1000.0)
+            }),
+        MOVE_TO_POINTS => find(SUBACTION_MOVE_POINTS)
+            .and_then(|s| s.ints.get(5).copied())
+            .map_or(Resume::Begin, |i| Resume::Waypoint(i.max(0))),
+        // Flag 0 clear: the set-up has not run, the handler plays the clip from its top.
+        PLAY_ANIMATION => find(SUBACTION_ANIMATION)
+            .filter(|s| s.flags.first().copied().unwrap_or(false))
+            .map_or(Resume::Begin, |s| Resume::Animation {
+                animation: s.ints.first().copied().unwrap_or(0),
+                phase: s.ints.get(3).copied().unwrap_or(0).clamp(0, 2) as u8,
+                saved: s.clone(),
+            }),
+        _ => Resume::Begin,
+    }
+}
+
+/// The sub-actions of the command under way that a save keeps (`SubAction::Write` 0x00743C70: type, flag, interruptible
+/// byte, TimeIndex, LastTimeIndex, Length, StartTime, data; DAOLib dev/SAVES.md :158) for the two the host can say, read
+/// back by `resume_of`: the wait (36), whose Length is the whole wait and TimeIndex what has gone (0x007A20C0), and the
+/// animation (37) with its flag 0 set once its set-up is done, the animation now playing in int 0 and the phase in int 3
+/// (0x007A4390), the command's other ints and flags (flag 4 the play-next) as its constructor made them. Any other
+/// command is none: a save of it begins it again. Inferred: the animation's Length and TimeIndex are the step's own (the
+/// exe accumulates them over its phases, so a left of Length - TimeIndex is the same), and the interruptible byte is 0.
+/// `saved_data` gives a command's saved ints and flags, the save's layout.
+pub fn live_subactions(
+    command: &CommandData,
+    until: Option<f32>,
+    animating: Option<(&PlayingAnimation, (f32, f32))>,
+    kept: Option<&Subaction>,
+    now: f32,
+    saved_data: &dyn Fn(&CommandData) -> (Vec<i32>, Vec<i32>),
+) -> Option<Vec<Subaction>> {
+    let ms = |seconds: f32| (seconds * 1000.0).round() as i32;
+    match command.kind {
+        WAIT => {
+            let total = ms(command.floats.first().copied().unwrap_or(0.0)).max(0);
+            let left = ms((until? - now).max(0.0)).min(total);
+            Some(vec![Subaction {
+                kind: SUBACTION_WAIT,
+                elapsed_ms: total - left,
+                last_ms: total - left,
+                length_ms: total,
+                ints: vec![total],
+                ..Subaction::default()
+            }])
+        }
+        PLAY_ANIMATION => {
+            let (playing, (began, seconds)) = animating?;
+            let length = ms(seconds).max(0);
+            let elapsed = ms((now - began).max(0.0)).min(length);
+            let (mut ints, bools) = saved_data(command);
+            ints.resize(ints.len().max(4), 0);
+            ints[0] = playing.animation;
+            ints[3] = i32::from(playing.phase().unwrap_or(0));
+            let mut flags: Vec<bool> = bools.iter().map(|b| *b != 0).collect();
+            flags.resize(flags.len().max(1), false);
+            flags[0] = true;
+            Some(vec![Subaction {
+                kind: SUBACTION_ANIMATION,
+                elapsed_ms: elapsed,
+                length_ms: length,
+                ints,
+                flags,
+                // What a load put back stands as read, the sub-action's own bytes (CoreSubaction, the interruptible byte,
+                // LastTimeIndex, the delay): nothing in the exe's runner (0x0073CB60) moves them.
+                // A new one has CoreSubaction set (inferred: every animation sub-action of the late-game save has it).
+                flag: kept.is_none_or(|k| k.flag),
+                interruptable: kept.map_or(0, |k| k.interruptable),
+                last_ms: kept.map_or(0, |k| k.last_ms),
+                delay_ms: kept.map_or(0, |k| k.delay_ms),
+                // The data's other arrays (the four floats of an animation) as read.
+                floats: kept.map(|k| k.floats.clone()).unwrap_or_default(),
+                objects: kept.map(|k| k.objects.clone()).unwrap_or_default(),
+                strings: kept.map(|k| k.strings.clone()).unwrap_or_default(),
+                vectors: kept.map(|k| k.vectors.clone()).unwrap_or_default(),
+                quaternions: kept.map(|k| k.quaternions.clone()).unwrap_or_default(),
+            }])
+        }
+        _ => None,
+    }
+}
+
+/// Where a clip of `clip` seconds is when its step has run `elapsed` seconds: a loop's step runs over its repeats, so the time is
+/// the remainder; any other holds its end.
+pub fn clip_time(elapsed: f32, clip: f32, looping: bool) -> f32 {
+    if clip <= 0.0 {
+        0.0
+    } else if looping {
+        elapsed % clip
+    } else {
+        elapsed.min(clip)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SUBACTION_PENDING;
+
+    fn sub(kind: u32, elapsed_ms: i32, length_ms: i32) -> Subaction {
+        Subaction {
+            kind,
+            elapsed_ms,
+            length_ms,
+            ..Subaction::default()
+        }
+    }
+
+    fn flagged(s: Subaction) -> Subaction {
+        Subaction { flags: vec![true], ..s }
+    }
+
+    fn of(kind: i32) -> CommandData {
+        CommandData {
+            kind,
+            ..CommandData::default()
+        }
+    }
+
+    /// What the save layout makes of an animation command's data: the app's `saved_from_command`, here as the test needs it
+    /// (ints 5, 1, 0, 1: animation 5, one loop, not play-next).
+    fn saved(command: &CommandData) -> (Vec<i32>, Vec<i32>) {
+        let int = |i: usize| command.ints.get(i).copied().unwrap_or(0);
+        (
+            vec![
+                int(0),
+                0,
+                int(1),
+                0,
+                0,
+                0,
+                0,
+                if command.ints.len() > 3 && int(3) == 0 { 2 } else { 0 },
+            ],
+            vec![0, 0, 0, 0, i32::from(int(2) != 0)],
+        )
+    }
+
+    /// What a save keeps of a wait and an animation under way is what `resume_of` reads back (SubAction::Write 0x00743C70).
+    #[test]
+    fn a_wait_and_an_animation_under_way_are_kept_for_a_save() {
+        let wait = CommandData {
+            kind: WAIT,
+            floats: vec![2.0],
+            ..CommandData::default()
+        };
+        // 2 s from t = 10 s, now 10.5: 500 ms gone.
+        let subs = live_subactions(&wait, Some(12.0), None, None, 10.5, &saved).expect("a wait is kept");
+        assert_eq!(
+            (subs[0].kind, subs[0].length_ms, subs[0].elapsed_ms),
+            (SUBACTION_WAIT, 2000, 500)
+        );
+        assert_eq!(resume_of(&wait, &subs), Resume::Timed(1.5));
+        // A wait with no end set (not yet begun) is none: it begins again.
+        assert_eq!(live_subactions(&wait, None, None, None, 1.0, &saved), None);
+        let play = CommandData {
+            kind: PLAY_ANIMATION,
+            ints: vec![5, 1, 0, 1],
+            ..CommandData::default()
+        };
+        // The tail (phase 2) of animation 9, its step began at 11 s and lasts 2 s, now 12.25 s: the record keeps the
+        // animation now playing (int 0) and the phase (int 3), flag 0 set and the play-next flag (4) as it was.
+        let playing = PlayingAnimation::resumed(&play, 9, 2);
+        let subs = live_subactions(&play, Some(13.0), Some((&playing, (11.0, 2.0))), None, 12.25, &saved)
+            .expect("an animation is kept");
+        assert_eq!(
+            (subs[0].kind, subs[0].length_ms, subs[0].elapsed_ms),
+            (SUBACTION_ANIMATION, 2000, 1250)
+        );
+        assert_eq!((subs[0].ints[0], subs[0].ints[3]), (9, 2));
+        assert!(subs[0].flags[0]);
+        assert_eq!(
+            resume_of(&play, &subs),
+            Resume::Animation {
+                animation: 9,
+                phase: 2,
+                saved: subs[0].clone()
+            }
+        );
+        assert_eq!(live_subactions(&of(ATTACK), None, None, None, 0.0, &saved), None);
+    }
+
+    /// A resumed animation is saved again as it was read but for the time that has passed: its Length stays, its TimeIndex
+    /// goes on from the record's, and the other fields stand (the file kept CoreSubaction 1 and LastTimeIndex 0).
+    #[test]
+    fn a_resumed_animation_is_kept_whole_for_the_next_save() {
+        let play = CommandData {
+            kind: PLAY_ANIMATION,
+            ints: vec![5, 1, 0, 1],
+            ..CommandData::default()
+        };
+        let record = Subaction {
+            flag: true,
+            interruptable: 1,
+            last_ms: 0,
+            delay_ms: 0,
+            ints: vec![9, 0, 0, 1],
+            floats: vec![1.0, 0.0, 0.0, 0.5],
+            ..flagged(sub(SUBACTION_ANIMATION, 10_888, 13_299))
+        };
+        let playing = PlayingAnimation::resumed(&play, 9, 1);
+        // Resumed at t = 100 s: the step began 10.888 s before, and 2 s later 12 888 ms of 13 299 have gone.
+        let kept = live_subactions(
+            &play,
+            None,
+            Some((&playing, (100.0 - 10.888, 13.299))),
+            Some(&record),
+            102.0,
+            &saved,
+        )
+        .expect("an animation is kept");
+        let back = &kept[0];
+        assert_eq!((back.length_ms, back.elapsed_ms), (13_299, 12_888));
+        assert_eq!((back.flag, back.interruptable, back.last_ms), (true, 1, 0));
+        assert_eq!(back.floats, record.floats);
+    }
+
+    #[test]
+    fn a_clip_is_shown_at_the_steps_time() {
+        assert_eq!(clip_time(5.5, 2.0, true), 1.5);
+        assert_eq!(clip_time(5.5, 2.0, false), 2.0);
+        assert_eq!(clip_time(1.0, 0.0, true), 0.0);
+    }
+
+    /// A command put back by a load resumes from its saved sub-actions (DAOLib dev/SAVES.md :92): an empty list ends it
+    /// with success (the queue's), a wait and an animation keep their time left, the rest begins again.
+    #[test]
+    fn a_resumed_command_goes_on_from_its_sub_actions() {
+        assert_eq!(
+            resume_of(&of(WAIT), &[sub(SUBACTION_WAIT, 400, 1000)]),
+            Resume::Timed(0.6)
+        );
+        assert_eq!(
+            resume_of(&of(WAIT), &[sub(SUBACTION_WAIT, 2000, 1000)]),
+            Resume::Timed(0.0)
+        );
+        let untimed = Subaction {
+            ints: vec![1500],
+            ..sub(SUBACTION_WAIT, 500, 0)
+        };
+        assert_eq!(
+            resume_of(&of(WAIT), &[untimed]),
+            Resume::Timed(1.5),
+            "the duration from the data where none is kept, none of it spent (the runner counts only a timed one)"
+        );
+        let record = Subaction {
+            ints: vec![7, 0, 0, 1],
+            ..flagged(sub(SUBACTION_ANIMATION, 1250, 3000))
+        };
+        assert_eq!(
+            resume_of(&of(PLAY_ANIMATION), std::slice::from_ref(&record)),
+            Resume::Animation {
+                animation: 7,
+                phase: 1,
+                saved: record
+            }
+        );
+        assert_eq!(
+            resume_of(&of(PLAY_ANIMATION), &[sub(SUBACTION_ANIMATION, 1250, 3000)]),
+            Resume::Begin,
+            "flag 0 clear: set up from the top"
+        );
+        assert_eq!(
+            resume_of(&of(PLAY_ANIMATION), &[sub(SUBACTION_WAIT, 0, 0)]),
+            Resume::Begin
+        );
+        assert_eq!(resume_of(&of(ATTACK), &[sub(SUBACTION_PENDING, 0, 0)]), Resume::Begin);
+    }
+
+    /// A swing or a conjure saved after its first step only counts its time down, with no impact; before it, it runs
+    /// normally (DAOLib dev/SAVES.md :98).
+    #[test]
+    fn a_swing_or_conjure_waits_out_its_time_with_no_impact() {
+        assert_eq!(
+            resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, 300, 1000))]),
+            Resume::Timed(0.7)
+        );
+        assert_eq!(
+            resume_of(&of(USE_ABILITY), &[flagged(sub(SUBACTION_CONJURE, 2500, 2000))]),
+            Resume::Timed(0.0)
+        );
+        assert_eq!(
+            resume_of(&of(ATTACK), &[sub(SUBACTION_SWING, 0, 0)]),
+            Resume::Begin,
+            "saved before its first step: PENDING and the clip, as new"
+        );
+        // A one-tick step in front of it is not a swing; the swing behind it decides.
+        assert_eq!(
+            resume_of(
+                &of(ATTACK),
+                &[sub(SUBACTION_PENDING, 0, 0), flagged(sub(SUBACTION_SWING, 100, 400))]
+            ),
+            Resume::Timed(0.3)
+        );
+        for one_tick in [50, 8, 2, 48] {
+            assert_eq!(resume_of(&of(USE_ABILITY), &[sub(one_tick, 0, 0)]), Resume::Begin);
+        }
+    }
+
+    /// The moves set up again (their flag 0 is blanked in the save), the turn keeps its flag and turns on from the
+    /// present facing; the move through points keeps its waypoint index.
+    #[test]
+    fn moves_and_turns_begin_again_and_points_keep_their_index() {
+        for (command, sub_kind) in [
+            (MOVE_TO_LOCATION, 14),
+            (MOVE_TO_OBJECT, 4),
+            (MOVE_TO_OBJECT, 15),
+            (crate::TURN, 42),
+        ] {
+            assert_eq!(resume_of(&of(command), &[sub(sub_kind, 700, 0)]), Resume::Begin);
+        }
+        let points = Subaction {
+            ints: vec![0, 0, 0, 0, 0, 2],
+            ..sub(SUBACTION_MOVE_POINTS, 0, 0)
+        };
+        assert_eq!(resume_of(&of(MOVE_TO_POINTS), &[points]), Resume::Waypoint(2));
+    }
+}

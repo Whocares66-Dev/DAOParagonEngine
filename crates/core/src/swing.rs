@@ -4,6 +4,7 @@
 //! these, plays the clips and draws the arrows.
 
 use crate::World;
+use crate::angle::acos_approx;
 use std::time::Duration;
 
 /// anim_base's `Aim` and `Fire`, the steps 37 of a ranged shot (`0x007A4DD0`, DAOLib src/dao/Animation.cpp).
@@ -225,31 +226,6 @@ pub fn past_aim_cone(facing: f32, to: [f32; 3]) -> bool {
     };
     let cosine = dot(facing, unit) / (dot(facing, facing) * dot(unit, unit)).sqrt();
     acos_approx(cosine).to_degrees() > AIM_CONE
-}
-
-/// glam's `acos_approx` (from DirectXMath's `XMScalarAcos`): a 7th-degree minimax approximation, the input clamped to [-1, 1].
-#[allow(clippy::approx_constant)]
-fn acos_approx(v: f32) -> f32 {
-    let nonnegative = v >= 0.0;
-    let x = v.abs();
-    let mut omx = 1.0 - x;
-    if omx < 0.0 {
-        omx = 0.0;
-    }
-    let root = omx.sqrt();
-    let mut result =
-        ((((((-0.001_262_491_1 * x + 0.006_670_09) * x - 0.017_088_126) * x + 0.030_891_88) * x - 0.050_174_303) * x
-            + 0.088_978_99)
-            * x
-            - 0.214_598_8)
-            * x
-            + 1.570_796_3;
-    result *= root;
-    if nonnegative {
-        result
-    } else {
-        std::f32::consts::PI - result
-    }
 }
 
 /// One run of the aim's wait, sub-action 6 (`CSSubActionHandler::AimWait` 0x007A2410; DAOLib dev/ABILITIES.md, "The aim"):
@@ -491,5 +467,73 @@ mod tests {
         // Asked again with no more time out, nothing moves.
         s.wait_for_scene(4.5);
         assert_eq!(s.impacts[0].at, 2.5);
+    }
+
+    /// A swing's blows fall at their clip events, scaled by the speed the clip plays at, each for its hand and in the clip's
+    /// order; a clip whose events cannot be read lands one blow at a fraction of the swing, never none (the blow comes from
+    /// the animation's event, `CCCreature::OnAnimationEvent` 0x006C0BF0; DAOLib dev/COMBAT.md, "The impact comes from the
+    /// animation").
+    #[test]
+    fn a_swings_blows_fall_at_their_events_time() {
+        let now = 10.0;
+        let events = SwingEvents::of([(1, 0.5, "|Left"), (1, 1.0, "")]);
+        let blows = swing_impacts(Some(&events), now, 2.0, 1.5);
+        let at: Vec<(f32, Option<usize>)> = blows.iter().map(|b| (b.at, b.hand)).collect();
+        assert_eq!(at, [(now + 0.25, Some(1)), (now + 0.5, Some(0))]);
+        assert!(blows.iter().all(|b| !b.done));
+        for unread in [None, Some(&SwingEvents::default())] {
+            let blows = swing_impacts(unread, now, 1.0, 1.5);
+            assert_eq!(blows.len(), 1);
+            assert_eq!(blows[0].at, now + 1.5 * IMPACT_AT);
+        }
+    }
+
+    /// A shot's arrow is made at its load event (Aim's, scaled by the aim's speed, else Fire's) before the string is let go, the
+    /// projectile leaves inside Fire's clip, and the shot ends only after Fire and its Withdraw (`0x007A4DD0`'s steps; the arrow
+    /// held at Prop01 until ProjectileFire, 0x007E6F70; DAOLib dev/COMBAT.md, "An arrow's flight").
+    #[test]
+    fn a_shots_arrow_is_made_at_its_load_event_and_leaves_inside_fire() {
+        let now = 5.0;
+        let clips = ShotClips {
+            aim: Some(1.0),
+            aim_loop: true,
+            fire: Some(0.8),
+            withdraw: Some(0.4),
+        };
+        let blend = Duration::from_millis(100);
+        let transition = Duration::from_millis(300);
+        let events = ShotEvents {
+            aim_load: Some(0.3),
+            fire_load: Some(0.1),
+            fire_launch: Some(0.5),
+        };
+        // The scripts' attack time of 2 s stretches the 1 s aim: it plays at half speed, so its event comes at twice its time.
+        let plan = plan_shot(now, Some(2.0), Some(0.5), &clips, &events, blend, transition);
+        let load = plan.load_at.expect("an arrow is made");
+        assert!((load - (now + 0.3 / plan.aim_speed)).abs() < 1e-5);
+        assert!(load <= plan.fire_at, "the arrow is made before the string is let go");
+        assert!(
+            plan.launched <= clips.fire.unwrap(),
+            "the projectile leaves inside Fire's clip"
+        );
+        assert!(
+            (plan.fire_seconds - 1.2).abs() < 1e-5,
+            "the shot lasts through Fire and its Withdraw"
+        );
+        let times: Vec<f32> = plan.steps.iter().map(|s| s.0).collect();
+        assert!(times.windows(2).all(|w| w[0] <= w[1]), "the steps follow in order");
+        assert_eq!(plan.steps.last().map(|s| s.1), Some(WITHDRAW));
+        // With no load event on the aim, Fire's makes it, in Fire's own time.
+        let events = ShotEvents {
+            aim_load: None,
+            ..events
+        };
+        let plan = plan_shot(now, None, None, &clips, &events, blend, transition);
+        assert_eq!(plan.load_at, Some(plan.fire_at + 0.1));
+        // A creature with no Fire clip fires nothing and has no Withdraw to play.
+        let none = ShotClips { fire: None, ..clips };
+        let plan = plan_shot(now, None, None, &none, &events, blend, transition);
+        assert!(plan.steps.iter().all(|s| s.1 != FIRE && s.1 != WITHDRAW));
+        assert_eq!(plan.fire_seconds, 0.0);
     }
 }

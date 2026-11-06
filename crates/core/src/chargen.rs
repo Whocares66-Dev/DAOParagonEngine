@@ -131,4 +131,34 @@ mod tests {
         assert_eq!(chargen(&[(4, 5)], &[]).exit_point(), 2);
         assert_eq!(chargen(&[], &[100011]).exit_point(), 2);
     }
+
+    /// A finished character sends the rest of its choices in the screen's order, after gender, race, class and background: the
+    /// voice, then each attribute, then each ability, and the name last (DAOLib dev/CHARGEN.md; sys_chargen applies each event as it
+    /// comes, and the name ends the making). A voice is sent only if one was chosen, and an unnamed hero is "Hero".
+    #[test]
+    fn finishing_sends_the_choices_in_the_screens_order() {
+        let mut maker = chargen(&[(1, 2), (4, 3)], &[100011, 100012]);
+        maker.sound_set = "voice".into();
+        let kinds: Vec<i32> = maker.finishing().iter().map(|s| s.0).collect();
+        assert_eq!(
+            kinds,
+            [
+                CHARGEN_VOICE,
+                crate::CHARGEN_ASSIGN_ATTRIBUTES,
+                crate::CHARGEN_ASSIGN_ATTRIBUTES,
+                crate::CHARGEN_ASSIGN_ABILITIES,
+                crate::CHARGEN_ASSIGN_ABILITIES,
+                CHARGEN_NAME
+            ]
+        );
+        let steps = maker.finishing();
+        assert_eq!(steps[1].1, [1, 2]);
+        assert_eq!(steps[3].1, [100011, 0], "int 1 is 0 for all but a specialization");
+        assert_eq!(steps.last().unwrap().2, ["Tester"]);
+        maker.sound_set.clear();
+        maker.name.clear();
+        let steps = maker.finishing();
+        assert_ne!(steps[0].0, CHARGEN_VOICE);
+        assert_eq!(steps.last().unwrap().2, ["Hero"]);
+    }
 }
