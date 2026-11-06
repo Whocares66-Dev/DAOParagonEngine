@@ -87,6 +87,7 @@ gog,decision,note
 0x00455910,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
 0x00455b20,not-needed,Renderer::SetFlag_0xC1E8B7: Sets one global flag byte of the frame's top level (no reader outside the Direct3D path).
 0x00455b30,replaced,"FixedArray<unsigned int>::FixedArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00455c70,not-needed,"FBEffectRequest is the load queue's record (owner, file, effect); Paragon loads an effect by name at once (frame.rs program())."
 0x00455ec0,replaced,"Renderer::ReleaseRenderTargets: The frame's main and auxiliary Direct3D render targets, shared targets and cleared-resource list: Bevy's camera target and the effects' own textures (render/frame.rs)."
 0x00455f50,replaced,"frame_draw.rs: Bevy owns render targets and their size follows the window; no bound-target, auto-clear or refresh bookkeeping"
 0x00456000,replaced,"Renderer::BindMainRenderTarget: The frame's main and auxiliary Direct3D render targets, shared targets and cleared-resource list: Bevy's camera target and the effects' own textures (render/frame.rs)."
@@ -94,6 +95,7 @@ gog,decision,note
 0x004560f0,replaced,"Core::VectorAtOrEmpty<std::wstring>: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00456140,replaced,"Gff4::ReadStringPtrAt: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00456260,replaced,"Renderer::ClearAuxRenderTargets: The frame's main and auxiliary Direct3D render targets, shared targets and cleared-resource list: Bevy's camera target and the effects' own textures (render/frame.rs)."
+0x00456280,replaced,Whether a file is loaded is the library of programs keyed by file name in FrameEffects (render/frame.rs program()).
 0x00456320,replaced,"Math::Vector4f::GetOrigin: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00456370,replaced,"Gff4::StructReader::ReadStringPtr: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00456590,replaced,"frame_draw.rs: Bevy owns render targets and their size follows the window; no bound-target, auto-clear or refresh bookkeeping"
@@ -104,10 +106,15 @@ gog,decision,note
 0x00456f70,replaced,"frame_draw.rs: Bevy owns render targets and their size follows the window; no bound-target, auto-clear or refresh bookkeeping"
 0x004572d0,not-needed,"construction, teardown and resource ownership of the effect classes: Rust ownership"
 0x00457330,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
+0x00457430,replaced,"The loaded effects are one program per name in FrameEffects' library, a second file's same-named effect resolving to the first as the merge does, each list sorted by layer once (render/frame.rs)."
+0x00457590,replaced,The request's owner links are the engine's unload bookkeeping; the requirements an effect names are loaded at once (render/frame.rs load_requirements).
 0x00457860,not-needed,"construction, teardown and resource ownership of the effect classes: Rust ownership"
 0x00457b30,replaced,"Renderer::AddClearedResource: The frame's main and auxiliary Direct3D render targets, shared targets and cleared-resource list: Bevy's camera target and the effects' own textures (render/frame.rs)."
 0x00457b40,replaced,Renderer::CreateFullScreenQuad: The full-screen quad the frame-buffer filters draw: Bevy's fullscreen-triangle pass.
+0x00458190,replaced,The empty name's da_init is no resource of the game; the start-up loads its standard effects directly (render/frame.rs start).
 0x00458260,not-needed,"construction, teardown and resource ownership of the effect classes: Rust ownership"
+0x00458620,not-needed,Constructor of the Direct3D render target resource; targets are wgpu textures sized by the plan (render/frame_draw.rs).
+0x00458700,not-needed,Scalar deleting destructor of the render target resource.
 0x00458720,not-needed,"construction, teardown and resource ownership of the effect classes: Rust ownership"
 0x00458850,replaced,"frame_draw.rs: Bevy owns render targets and their size follows the window; no bound-target, auto-clear or refresh bookkeeping"
 0x00458a20,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -149,23 +156,45 @@ gog,decision,note
 0x0045b010,replaced,"Renderer::ShutdownUmbra: Umbra's occlusion and cells are not run: Bevy's frustum visibility plus the room graph's visibility (world/rooms.rs, RoomVisibility, issue #108) decide what draws; the library, its renderer and queue are never made."
 0x0045bee0,not-needed,"Renderer::DrawVisibleOnDirectDriver: Switches the draw to the render thread's direct driver, then DrawVisible; the threaded driver is not used."
 0x0045c190,replaced,"Renderer::SetDepthPassColorWrite: Sets the colour write mask of DepthPass.sta, ColorDepthPass.sta and ColorDepthPassTwoSided.sta: Bevy's depth prepass and Paragon's own depth for the effects (render/dof.rs) are their own passes."
+0x0045d110,replaced,"A filter's parameters are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's assigned map), not looked up by name per frame."
+0x0045d130,replaced,"A filter's parameters are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's assigned map), not looked up by name per frame."
+0x0045d150,replaced,"A filter's textures are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's textures map)."
+0x0045d170,replaced,"A filter's parameters are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's assigned map), not looked up by name per frame."
+0x0045d1b0,replaced,"A filter's parameters are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's assigned map), not looked up by name per frame."
+0x0045d1f0,replaced,"A filter's textures are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's textures map)."
+0x0045d230,replaced,A semantic is found in the material's ported set when the effect is compiled (render/frame.rs compile through frame_draw.rs SEMANTICS); the reader's own lookup is core's ffx::Read.
+0x0045dd80,not-needed,Zeroes the render target resource's fields.
+0x0045dd90,not-needed,Sets the Direct3D format; every shipped target is A8R8G8B8 and Paragon's follow the frame's format (render/frame_draw.rs).
+0x0045dda0,not-needed,Sets the Direct3D depth format; no driven effect gives a target its own depth (the depth of field reads Bevy's depth).
+0x0045ddb0,not-needed,Releases the Direct3D texture; wgpu textures are dropped with their owner.
+0x0045ec30,not-needed,The `properties` attribute adopts a registered shared target's size and format; no shipped effect writes it.
+0x0045ed20,not-needed,Sets a Direct3D texture-stage parameter of the target; the sampler is the semantic's own in frame_draw.rs.
+0x0045ed40,not-needed,Sets a Direct3D texture-stage parameter of the target; the sampler is the semantic's own in frame_draw.rs.
+0x0045ed60,not-needed,"Stores the autoclear colour; the only driven target with one, DistortionMask, clears in render/distortion_mask.rs, and the depth target is not driven."
 0x0045f1d0,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
 0x0045f310,replaced,"render/frame.rs: load_requirements loads what an effect requires, on, once (INFERRED: nothing switches dependents off; UpdateDependencies bit 2 stays #169)"
 0x0045f4e0,replaced,render/frame.rs: instances are found by program name in FrameEffects' lists and a program's steps are a Vec; no lookups by name over stage trees
 0x0045f500,replaced,render/frame.rs: instances are found by program name in FrameEffects' lists and a program's steps are a Vec; no lookups by name over stage trees
+0x0045f550,not-needed,Refresh re-binds each instruction's Direct3D target after a device reset or resize; Paragon's targets follow the frame's size each frame (render/frame_draw.rs).
 0x0045f610,replaced,"render/frame.rs: requirements are loaded names, not a dependent/requirement graph; nothing is detached because instances are never destroyed while their area lives"
 0x0045f680,replaced,"render/frame.rs: requirements are loaded names, not a dependent/requirement graph; nothing is detached because instances are never destroyed while their area lives"
 0x0045f770,replaced,"render/frame.rs: the program's events are driven by the frame's own schedule points (EndFrame only so far), not broadcast to resources"
 0x0045f820,replaced,"frame_draw.rs: Bevy owns render targets and their size follows the window; no bound-target, auto-clear or refresh bookkeeping"
 0x0045f870,replaced,"render/frame.rs: requirements are loaded names, not a dependent/requirement graph; nothing is detached because instances are never destroyed while their area lives"
 0x0045fa60,replaced,render/frame.rs: instances are found by program name in FrameEffects' lists and a program's steps are a Vec; no lookups by name over stage trees
+0x0045fbd0,replaced,A filter's instructions run in order as the plan's steps (render/frame_draw.rs run).
+0x0045fc40,not-needed,Destructor of the render target resource.
 0x0045fd50,not-needed,"construction, teardown and resource ownership of the effect classes: Rust ownership"
 0x00460280,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
 0x004602d0,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
 0x00460370,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
+0x00460430,not-needed,Constructor of the filter object; Paragon's steps are plain values.
+0x004604e0,not-needed,Destructor of the filter object.
+0x00460570,replaced,A filter's instruction list is the steps vector built in render/frame.rs compile.
 0x004610a0,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
 0x00461400,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
 0x004614b0,not-needed,"construction, teardown and resource ownership of the effect classes: Rust ownership"
+0x00461550,not-needed,Scalar deleting destructor of the filter object.
 0x00461840,not-needed,"construction, teardown and resource ownership of the effect classes: Rust ownership"
 0x00461f20,not-needed,Renderer::AdvanceLightGroupFades: Forwarding thunk to LightList::AdvanceFades; the fades are ported with the light manager (tri-lights).
 0x00461f40,replaced,"MarkChanged bumps the lights-changed stamp; Paragon re-chooses every frame from the current lamps, so it keeps no stamp (render/figure_light.rs)."
@@ -238,6 +267,13 @@ gog,decision,note
 0x004697d0,not-needed,"Renderer::SubmissionQueueNULL::SubmissionQueueNULL: The null submission queue (accepts nodes, draws nothing), used when no renderer is wanted; not used."
 0x00469850,not-needed,"Renderer::SubmissionQueueNULL::Submit: The null submission queue (accepts nodes, draws nothing), used when no renderer is wanted; not used."
 0x00469860,not-needed,"Renderer::SubmissionQueueNULL::Clear: The null submission queue (accepts nodes, draws nothing), used when no renderer is wanted; not used."
+0x004698f0,replaced,The builder's state stack is core's ffx::Read state machine (DAOLib FrameEffect.cpp).
+0x00469940,not-needed,Scalar deleting destructor of the XML builder.
+0x00469960,replaced,The builder's state stack is core's ffx::Read state machine (DAOLib FrameEffect.cpp).
+0x00469ca0,not-needed,Thunk from the XML parser's character callback to OnCharacterData.
+0x0046a1b0,not-needed,Thunk from the XML parser's end-element callback to OnEndElement.
+0x0046a340,not-needed,Thunk from the XML parser's start-element callback to OnStartElement.
+0x0046a360,not-needed,Constructor of the XML builder; core's ffx::Read is the reader.
 0x0046a5c0,not-needed,SafePointerList reference release.
 0x0046a5e0,not-needed,SafePointer MakeWeak.
 0x0046aeb0,not-needed,LightList::Clear deletes the slots and the vector storage: container upkeep.
@@ -287,7 +323,9 @@ gog,decision,note
 0x0046de10,replaced,"Renderer::EmitterManager::OnObjectAdded: Emitter registry: gathers a scene's emitters, queues the particle update on the thread pool, locks the vertex pools and feeds physics contacts to sprite particles: render/vfx's emitter systems update on Bevy's schedule (the contact rule is vfx's physics particles)."
 0x0046df50,replaced,"Renderer::EmitterManager::OnObjectRemoved: Emitter registry: gathers a scene's emitters, queues the particle update on the thread pool, locks the vertex pools and feeds physics contacts to sprite particles: render/vfx's emitter systems update on Bevy's schedule (the contact rule is vfx's physics particles)."
 0x0046e040,replaced,"Renderer::EmitterManager::BeginUpdate: Emitter registry: gathers a scene's emitters, queues the particle update on the thread pool, locks the vertex pools and feeds physics contacts to sprite particles: render/vfx's emitter systems update on Bevy's schedule (the contact rule is vfx's physics particles)."
+0x0046e720,not-needed,Constructor of the invisible-shadow-caster affinity; the case is Bevy's shadow pass drawing a mesh outside the main camera's view (render/shadow.rs).
 0x0046e740,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0046e750,replaced,"Matches a node MarkNodeInPartition 0x00454D70 flagged 0x10000 because the main camera does not see it, to draw it into the sun's map only; Bevy's shadow pass draws meshes outside the main view (render/shadow.rs). A node a script hides has Umbra flags 0x100 or 0x200 and is never reported to the sun's camera, so casts nothing in either."
 0x0046e770,replaced,"Renderer::CreateAffinityDirective: Factory of the submission stages' node-routing directives (always, class, attribute, material name, semantic, no-shadow-cast, shadow caster, invisible shadow caster, multipass): Bevy's render phases and material families route draws (render/material.rs, draw_order.rs); the shadow-caster directives are shadow.rs's CastsShadow, whose invisible casters are an open gap noted there."
 0x0046ea00,replaced,"Renderer::SubmissionGroup::RemoveObject: The draw lists' submission (stage, group, queue, affinity directives sort scene nodes into passes and batches for the render thread): Bevy's extract and phase queues with Paragon's material families and draw order (render/material.rs, draw_order.rs) replace them."
 0x0046ea40,replaced,"Renderer::SubmissionGroup::ClearObjects: The draw lists' submission (stage, group, queue, affinity directives sort scene nodes into passes and batches for the render thread): Bevy's extract and phase queues with Paragon's material families and draw order (render/material.rs, draw_order.rs) replace them."
@@ -304,6 +342,8 @@ gog,decision,note
 0x0046f360,not-needed,the `force material` operation: the shipped dadefaultsub.sub.xml has no such line (only `force semantic PSSM` for the shadow groups)
 0x0046f390,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
 0x0046f400,not-needed,C++ object lifetime and template plumbing; Rust ownership and Bevy assets do it
+0x0046f420,not-needed,Constructor of the draw-order program's event-trigger object; the EndFrame stage runs at its place in the render graph (render/frame_draw.rs) and the mask's at distortion_mask.rs.
+0x0046f440,replaced,"The trigger runs FrameBufferEffects::TriggerEvent at a fixed point of the draw order; Paragon's point is the frame's own (EndFrame in render/frame_draw.rs, DistortionMaskEnd in render/distortion_mask.rs)."
 0x0046f5d0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x0046f6d0,replaced,"the shader a semantic's technique names: DAOLib core MaterialDefinition.cpp (Read, Pass/Technique/Parameter) and the shader family ported in render/material.rs (StaticVariant, which pixel shader)"
 0x00470920,replaced,"Renderer::SubmissionStage::AcceptsNode: The draw lists' submission (stage, group, queue, affinity directives sort scene nodes into passes and batches for the render thread): Bevy's extract and phase queues with Paragon's material families and draw order (render/material.rs, draw_order.rs) replace them."
@@ -313,6 +353,10 @@ gog,decision,note
 0x00471270,replaced,"Renderer::SubmissionStage::SubmitDisabled: The draw lists' submission (stage, group, queue, affinity directives sort scene nodes into passes and batches for the render thread): Bevy's extract and phase queues with Paragon's material families and draw order (render/material.rs, draw_order.rs) replace them."
 0x00471440,replaced,"Renderer::SubmissionStage::SubmitPass: The draw lists' submission (stage, group, queue, affinity directives sort scene nodes into passes and batches for the render thread): Bevy's extract and phase queues with Paragon's material families and draw order (render/material.rs, draw_order.rs) replace them."
 0x00471670,replaced,"Renderer::SubmissionStage::RemoveNode: The draw lists' submission (stage, group, queue, affinity directives sort scene nodes into passes and batches for the render thread): Bevy's extract and phase queues with Paragon's material families and draw order (render/material.rs, draw_order.rs) replace them."
+0x004716a0,not-needed,Constructor of the draw-order program's effect-stage object.
+0x00471830,replaced,"The stage runs its event group when enabled; the frame's event groups run at their places in the render graph (render/frame_draw.rs, render/distortion_mask.rs)."
+0x00471850,not-needed,Destructor of the effect-stage object.
+0x004718c0,not-needed,Scalar deleting destructor of the effect-stage object.
 0x00471cb0,replaced,"Renderer::SubmissionStage::Submit: The draw lists' submission (stage, group, queue, affinity directives sort scene nodes into passes and batches for the render thread): Bevy's extract and phase queues with Paragon's material families and draw order (render/material.rs, draw_order.rs) replace them."
 0x004720b0,replaced,"Renderer::SubmissionStage::ClearQueue: The draw lists' submission (stage, group, queue, affinity directives sort scene nodes into passes and batches for the render thread): Bevy's extract and phase queues with Paragon's material families and draw order (render/material.rs, draw_order.rs) replace them."
 0x004720c0,replaced,"Renderer::SubmissionStage::MergeAffinityDirective: The draw lists' submission (stage, group, queue, affinity directives sort scene nodes into passes and batches for the render thread): Bevy's extract and phase queues with Paragon's material families and draw order (render/material.rs, draw_order.rs) replace them."
@@ -4151,47 +4195,3 @@ gog,decision,note
 0x00ad53c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00ad8cd0,replaced,"`dynamic atexit destructor for 'InputMapper::Dispatch::s_rawInputMessage'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x00455c70,not-needed,"FBEffectRequest is the load queue's record (owner, file, effect); Paragon loads an effect by name at once (frame.rs program())."
-0x00456280,replaced,"Whether a file is loaded is the library of programs keyed by file name in FrameEffects (render/frame.rs program())."
-0x00457430,replaced,"The loaded effects are one program per name in FrameEffects' library, a second file's same-named effect resolving to the first as the merge does, each list sorted by layer once (render/frame.rs)."
-0x00457590,replaced,"The request's owner links are the engine's unload bookkeeping; the requirements an effect names are loaded at once (render/frame.rs load_requirements)."
-0x00458190,replaced,"The empty name's da_init is no resource of the game; the start-up loads its standard effects directly (render/frame.rs start)."
-0x0045d110,replaced,"A filter's parameters are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's assigned map), not looked up by name per frame."
-0x0045d130,replaced,"A filter's parameters are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's assigned map), not looked up by name per frame."
-0x0045d150,replaced,"A filter's textures are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's textures map)."
-0x0045d170,replaced,"A filter's parameters are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's assigned map), not looked up by name per frame."
-0x0045d1b0,replaced,"A filter's parameters are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's assigned map), not looked up by name per frame."
-0x0045d1f0,replaced,"A filter's textures are resolved when the effect is compiled into steps (render/frame.rs compile, the filter's textures map)."
-0x0045d230,replaced,"A semantic is found in the material's ported set when the effect is compiled (render/frame.rs compile through frame_draw.rs SEMANTICS); the reader's own lookup is core's ffx::Read."
-0x0045f550,not-needed,"Refresh re-binds each instruction's Direct3D target after a device reset or resize; Paragon's targets follow the frame's size each frame (render/frame_draw.rs)."
-0x0045fbd0,replaced,"A filter's instructions run in order as the plan's steps (render/frame_draw.rs run)."
-0x00460570,replaced,"A filter's instruction list is the steps vector built in render/frame.rs compile."
-0x00460430,not-needed,"Constructor of the filter object; Paragon's steps are plain values."
-0x004604e0,not-needed,"Destructor of the filter object."
-0x00461550,not-needed,"Scalar deleting destructor of the filter object."
-0x00458620,not-needed,"Constructor of the Direct3D render target resource; targets are wgpu textures sized by the plan (render/frame_draw.rs)."
-0x00458700,not-needed,"Scalar deleting destructor of the render target resource."
-0x0045fc40,not-needed,"Destructor of the render target resource."
-0x0045dd80,not-needed,"Zeroes the render target resource's fields."
-0x0045dd90,not-needed,"Sets the Direct3D format; every shipped target is A8R8G8B8 and Paragon's follow the frame's format (render/frame_draw.rs)."
-0x0045dda0,not-needed,"Sets the Direct3D depth format; no driven effect gives a target its own depth (the depth of field reads Bevy's depth)."
-0x0045ddb0,not-needed,"Releases the Direct3D texture; wgpu textures are dropped with their owner."
-0x0045ec30,not-needed,"The `properties` attribute adopts a registered shared target's size and format; no shipped effect writes it."
-0x0045ed20,not-needed,"Sets a Direct3D texture-stage parameter of the target; the sampler is the semantic's own in frame_draw.rs."
-0x0045ed40,not-needed,"Sets a Direct3D texture-stage parameter of the target; the sampler is the semantic's own in frame_draw.rs."
-0x0045ed60,not-needed,"Stores the autoclear colour; the only driven target with one, DistortionMask, clears in render/distortion_mask.rs, and the depth target is not driven."
-0x004698f0,replaced,"The builder's state stack is core's ffx::Read state machine (DAOLib FrameEffect.cpp)."
-0x00469960,replaced,"The builder's state stack is core's ffx::Read state machine (DAOLib FrameEffect.cpp)."
-0x00469940,not-needed,"Scalar deleting destructor of the XML builder."
-0x00469ca0,not-needed,"Thunk from the XML parser's character callback to OnCharacterData."
-0x0046a1b0,not-needed,"Thunk from the XML parser's end-element callback to OnEndElement."
-0x0046a340,not-needed,"Thunk from the XML parser's start-element callback to OnStartElement."
-0x0046a360,not-needed,"Constructor of the XML builder; core's ffx::Read is the reader."
-0x0046f420,not-needed,"Constructor of the draw-order program's event-trigger object; the EndFrame stage runs at its place in the render graph (render/frame_draw.rs) and the mask's at distortion_mask.rs."
-0x0046f440,replaced,"The trigger runs FrameBufferEffects::TriggerEvent at a fixed point of the draw order; Paragon's point is the frame's own (EndFrame in render/frame_draw.rs, DistortionMaskEnd in render/distortion_mask.rs)."
-0x004716a0,not-needed,"Constructor of the draw-order program's effect-stage object."
-0x00471830,replaced,"The stage runs its event group when enabled; the frame's event groups run at their places in the render graph (render/frame_draw.rs, render/distortion_mask.rs)."
-0x00471850,not-needed,"Destructor of the effect-stage object."
-0x004718c0,not-needed,"Scalar deleting destructor of the effect-stage object."
-0x0046e720,not-needed,"Constructor of the invisible-shadow-caster affinity; the case is Bevy's shadow pass drawing a mesh outside the main camera's view (render/shadow.rs)."
-0x0046e750,replaced,"Matches a node MarkNodeInPartition 0x00454D70 flagged 0x10000 because the main camera does not see it, to draw it into the sun's map only; Bevy's shadow pass draws meshes outside the main view (render/shadow.rs). A node a script hides has Umbra flags 0x100 or 0x200 and is never reported to the sun's camera, so casts nothing in either."
