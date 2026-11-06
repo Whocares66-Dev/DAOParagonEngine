@@ -8203,3 +8203,969 @@ gog,decision,note
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00771ea0,not-needed,GUICursorMiddleButtonDblClickMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00771ee0,not-needed,GUICursorMiddleButtonDblClickMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00771f40,not-needed,GUICursorRightButtonDownMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00771f80,not-needed,GUICursorRightButtonDownMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00771fe0,not-needed,GUICursorRightButtonUpMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772020,not-needed,GUICursorRightButtonUpMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772080,not-needed,GUICursorRightButtonDblClickMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007720c0,not-needed,GUICursorRightButtonDblClickMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772120,not-needed,GUICursorMovedMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772160,not-needed,GUICursorMovedMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007721c0,not-needed,GUICursorScrollUpMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772200,not-needed,GUICursorScrollUpMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772260,not-needed,GUICursorScrollDownMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007722a0,not-needed,GUICursorScrollDownMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772300,not-needed,ActivateLinearTargetModeMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772340,not-needed,ActivateLinearTargetModeMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007723a0,not-needed,ActivateAnalogTargetModeMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007723e0,not-needed,ActivateAnalogTargetModeMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772440,not-needed,SkipDialogMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772480,not-needed,SkipDialogMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007724e0,not-needed,SelectResponseMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772520,not-needed,SelectResponseMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772580,not-needed,RequestTargetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007725c0,not-needed,RequestTargetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772620,not-needed,PerformAbilityMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772660,not-needed,PerformAbilityMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007726c0,not-needed,GiftItemMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772700,not-needed,GiftItemMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772760,not-needed,IsValidTargetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007727a0,not-needed,IsValidTargetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772800,not-needed,SelectNextHostileTargetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772840,not-needed,SelectNextHostileTargetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007728a0,not-needed,SelectPreviousHostileTargetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007728e0,not-needed,SelectPreviousHostileTargetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772940,not-needed,SelectNextUsableObjectMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772980,not-needed,SelectNextUsableObjectMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007729e0,not-needed,SelectPreviousUsableObjectMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772a20,not-needed,SelectPreviousUsableObjectMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772a80,not-needed,SelectNextCreatureTargetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772ac0,not-needed,SelectNextCreatureTargetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772b20,not-needed,SelectPreviousCreatureTargetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772b60,not-needed,SelectPreviousCreatureTargetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772bc0,not-needed,"SetFullScreenGUIMessage::SetFullScreenGUIMessage: message object construction, copy or destruction; Rust ownership replaces it."
+0x00772c20,not-needed,"ToggleFullScreenGUIMessage::ToggleFullScreenGUIMessage: message object construction, copy or destruction; Rust ownership replaces it."
+0x00772c80,not-needed,ToggleFullScreenGUIMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772ce0,not-needed,"ToggleFullScreenGUIMessage::ToggleFullScreenGUIMessage_copy: message object construction, copy or destruction; Rust ownership replaces it."
+0x00772d50,not-needed,DisplayLastFullScreenGUIMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772d90,not-needed,DisplayLastFullScreenGUIMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772df0,not-needed,ToggleMainInterfaceMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772e30,not-needed,ToggleMainInterfaceMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772e90,not-needed,"HideGUIScreenMessage::HideGUIScreenMessage: message object construction, copy or destruction; Rust ownership replaces it."
+0x00772ef0,not-needed,"PushGUIScreenMessage::PushGUIScreenMessage: message object construction, copy or destruction; Rust ownership replaces it."
+0x00772f50,not-needed,PopGUIScreenMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772fb0,not-needed,ConsumeTutorialMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00772ff0,not-needed,ConsumeTutorialMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773050,not-needed,CycleFullScreenGUILeftMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007730b0,not-needed,CycleFullScreenGUIRightMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007730f0,not-needed,CycleFullScreenGUIRightMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773150,not-needed,SetSaveLoadModeMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773190,not-needed,SetSaveLoadModeMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007731f0,not-needed,DeleteSaveGameMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773230,not-needed,DeleteSaveGameMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773290,not-needed,SaveKeyFrameMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007732d0,not-needed,SaveKeyFrameMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773330,not-needed,RefreshHeroesMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773390,not-needed,RefreshHeroesForImportMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007733f0,not-needed,SelectHeroMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773450,not-needed,DeleteHeroMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773490,not-needed,DeleteHeroMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007734f0,not-needed,UpdateHeroAppearanceMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773550,not-needed,UpdateHeroAppearanceMessage::Read: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x00773590,not-needed,ImportHeroMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007735f0,not-needed,Messages::Message::Read_Int_UInt: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x00773620,not-needed,UsePlotActionMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773660,not-needed,UsePlotActionMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007736c0,not-needed,AcquireItemMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773720,not-needed,AcquireAllItemsMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773760,not-needed,AcquireAllItemsMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007737c0,not-needed,DropItemMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773820,not-needed,EquipItemMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773860,not-needed,EquipItemMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007738c0,not-needed,Messages::Message::Read_UInt_UInt: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x007738f0,not-needed,UnequipItemMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773950,not-needed,SwitchWeaponSetNowMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773990,not-needed,SwitchWeaponSetNowMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007739f0,not-needed,DisplayContextMenuMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773a30,not-needed,DisplayContextMenuMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773a90,not-needed,HideContextMenuMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773ad0,not-needed,HideContextMenuMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773b30,not-needed,PerformUseObjectMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773b70,not-needed,PerformUseObjectMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773bd0,not-needed,Messages::Message::Read_UInt_UInt_Int: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x00773c10,not-needed,InventoryClosedMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773c70,not-needed,SelectCharacterMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773cb0,not-needed,SelectCharacterMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773d10,not-needed,SelectNextCharacterMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773d50,not-needed,SelectNextCharacterMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773db0,not-needed,SelectPreviousCharacterMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773df0,not-needed,SelectPreviousCharacterMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773e50,not-needed,ToggleFullPartySelectMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773e90,not-needed,ToggleFullPartySelectMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773ef0,not-needed,ToggleHoldPartyMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773f30,not-needed,ToggleHoldPartyMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773f90,not-needed,SelectPartyMemberUnderCursorMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00773fd0,not-needed,SelectPartyMemberUnderCursorMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774030,not-needed,Messages::Message::Read_Bool: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x00774050,not-needed,SelectHostileUnderCursorMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774090,not-needed,SelectHostileUnderCursorMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007740f0,not-needed,CenterOnObjectUnderCursorMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774130,not-needed,CenterOnObjectUnderCursorMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774190,not-needed,CenterOnMainPartyMemberMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007741d0,not-needed,CenterOnMainPartyMemberMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774230,not-needed,CenterOnObjectMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774270,not-needed,CenterOnObjectMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007742d0,not-needed,AcceptChantersQuestMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774310,not-needed,AcceptChantersQuestMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774370,not-needed,ClearChanterBoardMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007743b0,not-needed,ClearChanterBoardMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774410,not-needed,ApplyPartyPickerChangesMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774450,not-needed,ApplyPartyPickerChangesMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007744b0,not-needed,MakeDonationMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007744f0,not-needed,MakeDonationMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774550,not-needed,"MarkCodexAsReadMessage::MarkCodexAsReadMessage: message object construction, copy or destruction; Rust ownership replaces it."
+0x007745b0,not-needed,MarkCodexAsReadMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007745f0,not-needed,MarkCodexAsReadMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774650,not-needed,"MarkCodexAsReadMessage::MarkCodexAsReadMessage_copy: message object construction, copy or destruction; Rust ownership replaces it."
+0x007746c0,not-needed,MarkAllCodexAsReadMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774700,not-needed,MarkAllCodexAsReadMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774760,not-needed,PauseMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007747a0,not-needed,PauseMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774800,not-needed,UnpauseMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774840,not-needed,UnpauseMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007748a0,not-needed,UserTogglePauseMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774900,not-needed,RefreshCreditEntriesMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774960,not-needed,ShowCreditsMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007749c0,not-needed,Messages::Message::Read_UInt: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x007749e0,not-needed,"RimLoadedMessage::RimLoadedMessage: message object construction, copy or destruction; Rust ownership replaces it."
+0x00774a40,not-needed,RimLoadedMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774aa0,not-needed,"RimLoadedMessage::RimLoadedMessage_copy: message object construction, copy or destruction; Rust ownership replaces it."
+0x00774b10,not-needed,"RimUnloadedMessage::RimUnloadedMessage: message object construction, copy or destruction; Rust ownership replaces it."
+0x00774b70,not-needed,RimUnloadedMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774bd0,not-needed,"RimUnloadedMessage::RimUnloadedMessage_copy: message object construction, copy or destruction; Rust ownership replaces it."
+0x00774c40,not-needed,CameraZoomInMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774ca0,not-needed,CameraZoomOutMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774d00,not-needed,PerformAbilityOnTargetUnderCursorMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774d60,not-needed,CancelAbilityTargetingMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774da0,not-needed,CancelAbilityTargetingMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774e00,not-needed,PerformSecondaryActionOnTargetUnderCursorMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774e40,not-needed,PerformSecondaryActionOnTargetUnderCursorMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774ea0,not-needed,PerformAbilityOnSelectedTargetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774ee0,not-needed,PerformAbilityOnSelectedTargetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774f40,not-needed,PerformAbilityOnPlayerMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774f80,not-needed,PerformAbilityOnPlayerMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00774fe0,not-needed,"DisplayFloatyMessage::DisplayFloatyMessage: message object construction, copy or destruction; Rust ownership replaces it."
+0x00775050,not-needed,ShowFloatyMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775090,not-needed,ShowFloatyMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007750f0,not-needed,HideFloatyMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775130,not-needed,HideFloatyMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775190,not-needed,ShowAllFloatiesMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007751d0,not-needed,ShowAllFloatiesMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775230,not-needed,HideAllFloatiesMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775290,not-needed,SkipCutsceneMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007752d0,not-needed,SkipCutsceneMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775330,not-needed,SkipMovieMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775390,not-needed,ShutDownToStartMenuMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007753f0,not-needed,LeftThumbstickMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775430,not-needed,LeftThumbstickMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775490,not-needed,RightThumbstickMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007754d0,not-needed,RightThumbstickMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775530,not-needed,TeleportPlayerMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775570,not-needed,TeleportPlayerMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007755d0,not-needed,DeathResurrectPartyMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775610,not-needed,DeathResurrectPartyMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775670,not-needed,ExitToStartMenuMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007756d0,not-needed,"SetClientOptionMessage::SetClientOptionMessage: message object construction, copy or destruction; Rust ownership replaces it."
+0x00775740,not-needed,SetClientOptionMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007757a0,not-needed,SetClientOptionMessage::Read: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x007757d0,not-needed,"SetClientOptionMessage::SetClientOptionMessage_copy: message object construction, copy or destruction; Rust ownership replaces it."
+0x00775850,not-needed,"SetClientOptionMessage::~SetClientOptionMessage: message object construction, copy or destruction; Rust ownership replaces it."
+0x007758c0,not-needed,RestoreDefaultsMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775920,not-needed,CharGenGoBackMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775960,not-needed,CharGenGoBackMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007759c0,not-needed,HideAbilityHeaderMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775a20,not-needed,Messages::Message::Read_Short_UChar: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x00775a50,not-needed,ShowAbilityHeaderMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775a90,not-needed,ShowAbilityHeaderMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775af0,not-needed,ShowAllGuiLabelsMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775b30,not-needed,ShowAllGuiLabelsMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775b90,not-needed,Messages::Message::Read_Int: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x00775bb0,not-needed,RawInputMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775bf0,not-needed,RawInputMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775c50,not-needed,"EnableKeyRemappingMessage::EnableKeyRemappingMessage: message object construction, copy or destruction; Rust ownership replaces it."
+0x00775cb0,not-needed,EnableKeyRemappingMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775cf0,not-needed,EnableKeyRemappingMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775d50,not-needed,Messages::Message::Read_WString_UInt: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x00775d80,not-needed,"EnableKeyRemappingMessage::EnableKeyRemappingMessage_copy: message object construction, copy or destruction; Rust ownership replaces it."
+0x00775df0,not-needed,DisableKeyRemappingMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775e30,not-needed,DisableKeyRemappingMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775e90,not-needed,SubmitPartyChangesMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775ef0,not-needed,ClearPartyPickerMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775f50,not-needed,OpenConsoleMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775f90,not-needed,OpenConsoleMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x00775ff0,not-needed,"PerformAbilityMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776070,not-needed,"GiftItemMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007760f0,not-needed,"RequestTargetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776170,replaced,SkipDialogMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::SkipDialog from its text.
+0x007761d0,replaced,SelectResponseMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::SelectResponse from its text.
+0x00776250,not-needed,"SelectCharacterMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007762d0,not-needed,"SelectNextCharacterMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776330,not-needed,"SelectPreviousCharacterMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776390,replaced,SelectPartyMemberIndexMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::SelectPartyMember from its text.
+0x00776410,replaced,ToggleFullPartySelectMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::ToggleFullPartySelect from its text.
+0x00776470,replaced,ToggleHoldPartyMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::ToggleHoldParty from its text.
+0x007764d0,not-needed,"SelectPartyMemberUnderCursorMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776550,not-needed,"SelectHostileUnderCursorMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007765b0,not-needed,"ShowPartyPickerMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776610,not-needed,"CenterOnMainPartyMemberMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776670,not-needed,"CenterOnObjectUnderCursorMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007766d0,not-needed,"CenterOnObjectMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776750,not-needed,"SetGameModeMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007767d0,not-needed,"AcceptChantersQuestMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776850,not-needed,"ClearChanterBoardMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007768b0,not-needed,"ApplyPartyPickerChangesMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776910,not-needed,"WorldMapClosedMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776990,not-needed,"WorldMapSwapMapsMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007769f0,not-needed,"MakeDonationMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776a70,not-needed,"MarkCodexAsReadMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776ae0,not-needed,"MarkAllCodexAsReadMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776b40,not-needed,"PerformDefaultActionOnTargetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776ba0,not-needed,"PerformSecondaryActionOnTargetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776c00,not-needed,"PreMoveCharacterToLocationMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776c60,not-needed,"MoveCharacterToLocationMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776cc0,replaced,ToggleRunWalkMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::ToggleRunWalk from its text.
+0x00776d20,not-needed,"ToggleTacticalCameraMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776d80,not-needed,"FocusCameraOnObject::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776e00,not-needed,"CursorMovedMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776e60,not-needed,"GUICursorLeftButtonDownMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776ec0,not-needed,"GUICursorLeftButtonUpMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776f20,not-needed,"GUICursorLeftButtonDblClickMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776f80,not-needed,"GUICursorMiddleButtonDownMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00776fe0,not-needed,"GUICursorMiddleButtonUpMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777040,not-needed,"GUICursorMiddleButtonDblClickMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007770a0,not-needed,"GUICursorRightButtonDownMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777100,not-needed,"GUICursorRightButtonUpMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777160,not-needed,"GUICursorRightButtonDblClickMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007771c0,not-needed,"GUICursorMovedMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777220,not-needed,"GUICursorScrollUpMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777280,not-needed,"GUICursorScrollDownMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007772e0,not-needed,"ActivateLinearTargetModeMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777340,not-needed,"ActivateAnalogTargetModeMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007773a0,not-needed,"SelectNextHostileTargetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777400,not-needed,"SelectPreviousHostileTargetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777460,not-needed,"SelectNextUsableObjectMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007774c0,not-needed,"SelectPreviousUsableObjectMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777520,not-needed,"SelectNextCreatureTargetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777580,not-needed,"SelectPreviousCreatureTargetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007775e0,not-needed,"IsValidTargetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777660,not-needed,"SetFullScreenGUIMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007776d0,replaced,ToggleFullScreenGUIMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::ToggleScreen from its text.
+0x00777740,not-needed,"DisplayLastFullScreenGUIMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007777a0,not-needed,"HideFullScreenGUIMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777800,replaced,ToggleMainInterfaceMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::ToggleMainInterface from its text.
+0x00777860,not-needed,"HideGUIScreenMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007778d0,not-needed,"PushGUIScreenMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777940,replaced,PopGUIScreenMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::PopGUIScreen from its text.
+0x007779a0,not-needed,"ConsumeTutorialMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777a20,replaced,CycleFullScreenGUILeftMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::CycleScreen from its text.
+0x00777a80,replaced,CycleFullScreenGUIRightMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::CycleScreen from its text.
+0x00777ae0,not-needed,"SetSaveLoadModeMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777b60,replaced,SaveGameMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::QuickSave from its text.
+0x00777bd0,replaced,LoadGameMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::QuickLoad from its text.
+0x00777c50,not-needed,"ResumeGameMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777cb0,not-needed,"LoadExternalSaveMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777d20,not-needed,"DeleteSaveGameMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777da0,not-needed,"SaveKeyFrameMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777e00,not-needed,"RefreshHeroesMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777e60,not-needed,"RefreshHeroesForImportMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777ec0,not-needed,"SelectHeroMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777f40,not-needed,"DeleteHeroMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00777fc0,not-needed,"UpdateHeroAppearanceMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778040,not-needed,"ImportHeroMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007780c0,not-needed,"CharGenUpdateBeardMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778130,not-needed,"UsePlotActionMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007781b0,replaced,CameraZoomInMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::CameraZoomIn from its text.
+0x00778210,replaced,CameraZoomOutMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::CameraZoomOut from its text.
+0x00778270,not-needed,"PerformAbilityOnTargetUnderCursorMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007782d0,replaced,CancelAbilityTargetingMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::CancelAbilityTargeting from its text.
+0x00778330,not-needed,"PerformAbilityOnSelectedTargetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778390,not-needed,"PerformAbilityOnPlayerMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778410,replaced,PerformPrimaryActionOnTargetUnderCursorMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::PerformPrimaryActionUnderCursor from its text.
+0x00778470,replaced,PerformSecondaryActionOnTargetUnderCursorMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::PerformSecondaryActionUnderCursor from its text.
+0x007784d0,not-needed,"DisplayContextMenuMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778530,not-needed,"HideContextMenuMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778590,not-needed,"PerformUseObjectMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778610,not-needed,"InventoryClosedMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778670,not-needed,"PauseMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007786d0,not-needed,"UnpauseMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778730,replaced,UserTogglePauseMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::UserTogglePause from its text.
+0x00778790,not-needed,"RefreshCreditEntriesMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007787f0,not-needed,"ShowCreditsMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778870,not-needed,"AcquireItemMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007788f0,not-needed,"AcquireAllItemsMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778970,not-needed,"DropItemMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007789f0,not-needed,"EquipItemMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778a70,not-needed,"UnequipItemMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778af0,not-needed,"SwitchWeaponSetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778b70,not-needed,"SwitchWeaponSetNowMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778bf0,not-needed,"DisplayFloatyMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778c60,not-needed,"ShowFloatyMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778ce0,not-needed,"HideFloatyMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778d40,not-needed,"ShowAllFloatiesMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778dc0,not-needed,"HideAllFloatiesMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778e20,replaced,SkipCutsceneMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::SkipCutscene from its text.
+0x00778e80,replaced,SkipMovieMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::SkipMovie from its text.
+0x00778ee0,not-needed,"RimLoadedMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778f50,not-needed,"RimUnloadedMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00778fc0,not-needed,"ShutDownToStartMenuMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779020,not-needed,"LeftThumbstickMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779080,not-needed,"RightThumbstickMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007790e0,not-needed,"TeleportPlayerMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779140,not-needed,"DeathResurrectPartyMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007791a0,not-needed,"ExitToStartMenuMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779200,not-needed,"CharGenGoBackMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779260,not-needed,"SetClientOptionMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007792d0,not-needed,"CommitOptionsMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779330,not-needed,"RestoreDefaultsMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007793b0,not-needed,"NextPageMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779410,not-needed,"PrevPageMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779470,replaced,TakeScreenshotMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::TakeScreenshot from its text.
+0x007794e0,replaced,EnableObjectGlowMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::ObjectGlow from its text.
+0x00779540,replaced,DisableObjectGlowMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::ObjectGlow from its text.
+0x007795a0,replaced,ShowAllGuiLabelsMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::ShowAllGuiLabels from its text.
+0x00779620,not-needed,"RawInputMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007796a0,not-needed,"EnableKeyRemappingMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779710,not-needed,"DisableKeyRemappingMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779770,not-needed,"SubmitPartyChangesMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007797d0,not-needed,"ExitPartyPickerMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779830,not-needed,"UnselectPartyMemberMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007798b0,not-needed,"ClearPartyPickerMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779910,not-needed,"HideAbilityHeaderMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779990,not-needed,"ShowAbilityHeaderMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x00779a10,replaced,OpenConsoleMessage::Create: message factory entry; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) builds the typed KeyMessage::OpenConsole from its text.
+0x00779a70,not-needed,SetGameModeMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x00779ae0,not-needed,SetGameModeMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x00779b50,not-needed,PerformDefaultActionOnTargetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x00779bc0,not-needed,PerformDefaultActionOnTargetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x00779c30,not-needed,PerformSecondaryActionOnTargetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x00779ca0,not-needed,PerformSecondaryActionOnTargetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x00779d10,not-needed,PreMoveCharacterToLocationMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x00779d80,not-needed,PreMoveCharacterToLocationMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x00779df0,not-needed,MoveCharacterToLocationMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x00779e60,not-needed,MoveCharacterToLocationMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x00779ed0,not-needed,ToggleRunWalkMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x00779f40,not-needed,ToggleRunWalkMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x00779fb0,not-needed,ToggleTacticalCameraMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a020,not-needed,ToggleTacticalCameraMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077a090,not-needed,CursorMovedMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a100,not-needed,CursorMovedMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077a170,not-needed,NextPageMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a1e0,not-needed,NextPageMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077a250,not-needed,PrevPageMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a2c0,not-needed,PrevPageMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077a330,not-needed,GUICursorLeftButtonDownMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a3a0,not-needed,GUICursorLeftButtonDownMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077a410,not-needed,GUICursorLeftButtonUpMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a480,not-needed,GUICursorLeftButtonUpMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077a4f0,not-needed,GUICursorLeftButtonDblClickMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a560,not-needed,GUICursorLeftButtonDblClickMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077a5d0,not-needed,GUICursorMiddleButtonDownMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a640,not-needed,GUICursorMiddleButtonDownMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077a6b0,not-needed,GUICursorMiddleButtonUpMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a720,not-needed,GUICursorMiddleButtonUpMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077a790,not-needed,GUICursorMiddleButtonDblClickMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a800,not-needed,GUICursorMiddleButtonDblClickMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077a870,not-needed,GUICursorRightButtonDownMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a8e0,not-needed,GUICursorRightButtonDownMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077a950,not-needed,GUICursorRightButtonUpMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077a9c0,not-needed,GUICursorRightButtonUpMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077aa30,not-needed,GUICursorRightButtonDblClickMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077aaa0,not-needed,GUICursorRightButtonDblClickMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077ab10,not-needed,GUICursorMovedMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077ab80,not-needed,GUICursorMovedMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077abf0,not-needed,GUICursorScrollUpMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077ac60,not-needed,GUICursorScrollUpMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077acd0,not-needed,GUICursorScrollDownMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077ad40,not-needed,GUICursorScrollDownMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077adb0,not-needed,ActivateLinearTargetModeMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077ae20,not-needed,ActivateLinearTargetModeMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077ae90,not-needed,ActivateAnalogTargetModeMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077af00,not-needed,ActivateAnalogTargetModeMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077af70,not-needed,SkipDialogMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077afe0,not-needed,SkipDialogMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077b050,not-needed,SelectResponseMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077b0c0,not-needed,SelectResponseMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077b130,not-needed,RequestTargetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077b1a0,not-needed,RequestTargetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077b210,not-needed,PerformAbilityMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077b290,not-needed,PerformAbilityMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077b300,not-needed,GiftItemMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077b370,not-needed,GiftItemMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077b3e0,not-needed,IsValidTargetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077b450,not-needed,IsValidTargetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077b4c0,not-needed,SelectNextHostileTargetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077b530,not-needed,SelectNextHostileTargetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077b5a0,not-needed,SelectPreviousHostileTargetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077b610,not-needed,SelectPreviousHostileTargetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077b680,not-needed,SelectNextUsableObjectMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077b6f0,not-needed,SelectNextUsableObjectMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077b760,not-needed,SelectPreviousUsableObjectMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077b7d0,not-needed,SelectPreviousUsableObjectMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077b840,not-needed,SelectNextCreatureTargetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077b8b0,not-needed,SelectNextCreatureTargetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077b920,not-needed,SelectPreviousCreatureTargetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077b990,not-needed,SelectPreviousCreatureTargetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077ba00,not-needed,ToggleFullScreenGUIMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077ba70,not-needed,ToggleFullScreenGUIMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077bae0,not-needed,DisplayLastFullScreenGUIMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077bb50,not-needed,DisplayLastFullScreenGUIMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077bbc0,not-needed,ToggleMainInterfaceMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077bc30,not-needed,ToggleMainInterfaceMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077bca0,not-needed,PopGUIScreenMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077bd10,not-needed,PopGUIScreenMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077bd80,not-needed,ConsumeTutorialMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077bdf0,not-needed,ConsumeTutorialMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077be60,not-needed,CycleFullScreenGUILeftMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077bed0,not-needed,CycleFullScreenGUILeftMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077bf40,not-needed,CycleFullScreenGUIRightMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077bfb0,not-needed,CycleFullScreenGUIRightMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c020,not-needed,SetSaveLoadModeMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077c090,not-needed,SetSaveLoadModeMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c100,not-needed,DeleteSaveGameMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077c170,not-needed,DeleteSaveGameMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c1e0,not-needed,SaveKeyFrameMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077c250,not-needed,SaveKeyFrameMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c2c0,not-needed,RefreshHeroesMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077c330,not-needed,RefreshHeroesMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c3a0,not-needed,RefreshHeroesForImportMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077c410,not-needed,RefreshHeroesForImportMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c480,not-needed,SelectHeroMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077c4f0,not-needed,SelectHeroMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c560,not-needed,DeleteHeroMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077c5d0,not-needed,DeleteHeroMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c640,not-needed,UpdateHeroAppearanceMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077c6c0,not-needed,UpdateHeroAppearanceMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c730,not-needed,ImportHeroMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077c7a0,not-needed,ImportHeroMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c810,not-needed,UsePlotActionMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077c880,not-needed,UsePlotActionMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c8f0,not-needed,AcquireItemMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077c960,not-needed,AcquireItemMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077c9d0,not-needed,AcquireAllItemsMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077ca40,not-needed,AcquireAllItemsMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077cab0,not-needed,DropItemMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077cb20,not-needed,DropItemMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077cb90,not-needed,EquipItemMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077cc00,not-needed,EquipItemMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077cc70,not-needed,UnequipItemMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077cce0,not-needed,UnequipItemMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077cd50,not-needed,SwitchWeaponSetNowMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077cdc0,not-needed,SwitchWeaponSetNowMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077ce30,not-needed,DisplayContextMenuMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077cea0,not-needed,DisplayContextMenuMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077cf10,not-needed,HideContextMenuMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077cf80,not-needed,HideContextMenuMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077cff0,not-needed,PerformUseObjectMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077d070,not-needed,PerformUseObjectMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077d0e0,not-needed,InventoryClosedMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077d150,not-needed,InventoryClosedMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077d1c0,not-needed,SelectCharacterMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077d230,not-needed,SelectCharacterMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077d2a0,not-needed,SelectNextCharacterMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077d310,not-needed,SelectNextCharacterMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077d380,not-needed,SelectPreviousCharacterMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077d3f0,not-needed,SelectPreviousCharacterMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077d460,not-needed,ToggleFullPartySelectMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077d4d0,not-needed,ToggleFullPartySelectMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077d540,not-needed,ToggleHoldPartyMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077d5b0,not-needed,ToggleHoldPartyMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077d620,not-needed,SelectPartyMemberUnderCursorMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077d690,not-needed,SelectPartyMemberUnderCursorMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077d700,not-needed,SelectHostileUnderCursorMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077d770,not-needed,SelectHostileUnderCursorMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077d7e0,not-needed,CenterOnObjectUnderCursorMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077d850,not-needed,CenterOnObjectUnderCursorMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077d8c0,not-needed,CenterOnMainPartyMemberMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077d930,not-needed,CenterOnMainPartyMemberMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077d9a0,not-needed,CenterOnObjectMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077da10,not-needed,CenterOnObjectMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077da80,not-needed,AcceptChantersQuestMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077daf0,not-needed,AcceptChantersQuestMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077db60,not-needed,ClearChanterBoardMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077dbd0,not-needed,ClearChanterBoardMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077dc40,not-needed,ApplyPartyPickerChangesMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077dcb0,not-needed,ApplyPartyPickerChangesMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077dd20,not-needed,MakeDonationMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077dd90,not-needed,MakeDonationMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077de00,not-needed,MarkCodexAsReadMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077de70,not-needed,MarkCodexAsReadMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077dee0,not-needed,MarkAllCodexAsReadMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077df50,not-needed,MarkAllCodexAsReadMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077dfc0,not-needed,PauseMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e030,not-needed,PauseMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077e0a0,not-needed,UnpauseMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e110,not-needed,UnpauseMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077e180,not-needed,UserTogglePauseMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e1f0,not-needed,UserTogglePauseMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077e260,not-needed,RefreshCreditEntriesMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e2d0,not-needed,RefreshCreditEntriesMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077e340,not-needed,ShowCreditsMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e3b0,not-needed,ShowCreditsMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077e420,not-needed,RimLoadedMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e490,not-needed,RimLoadedMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077e500,not-needed,RimUnloadedMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e570,not-needed,RimUnloadedMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077e5e0,not-needed,CameraZoomInMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e650,not-needed,CameraZoomInMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077e6c0,not-needed,CameraZoomOutMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e730,not-needed,CameraZoomOutMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077e7a0,not-needed,PerformAbilityOnTargetUnderCursorMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e810,not-needed,PerformAbilityOnTargetUnderCursorMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077e880,not-needed,CancelAbilityTargetingMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e8f0,not-needed,CancelAbilityTargetingMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077e960,not-needed,PerformSecondaryActionOnTargetUnderCursorMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077e9d0,not-needed,PerformSecondaryActionOnTargetUnderCursorMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077ea40,not-needed,PerformAbilityOnSelectedTargetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077eab0,not-needed,PerformAbilityOnSelectedTargetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077eb20,not-needed,PerformAbilityOnPlayerMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077eb90,not-needed,PerformAbilityOnPlayerMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077ec00,not-needed,ShowFloatyMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077ec70,not-needed,ShowFloatyMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077ece0,not-needed,HideFloatyMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077ed50,not-needed,HideFloatyMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077edc0,not-needed,ShowAllFloatiesMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077ee30,not-needed,ShowAllFloatiesMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077eea0,not-needed,HideAllFloatiesMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077ef10,not-needed,HideAllFloatiesMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077ef80,not-needed,SkipCutsceneMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077eff0,not-needed,SkipCutsceneMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077f060,not-needed,SkipMovieMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077f0d0,not-needed,SkipMovieMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077f140,not-needed,ShutDownToStartMenuMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077f1b0,not-needed,ShutDownToStartMenuMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077f220,not-needed,LeftThumbstickMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077f290,not-needed,LeftThumbstickMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077f300,not-needed,RightThumbstickMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077f370,not-needed,RightThumbstickMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077f3e0,not-needed,TeleportPlayerMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077f450,not-needed,TeleportPlayerMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077f4c0,not-needed,DeathResurrectPartyMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077f530,not-needed,DeathResurrectPartyMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077f5a0,not-needed,ExitToStartMenuMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077f610,not-needed,ExitToStartMenuMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077f680,not-needed,SetClientOptionMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077f6f0,not-needed,SetClientOptionMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077f760,not-needed,"SetClientOptionMessage::`scalar deleting destructor': message object construction, copy or destruction; Rust ownership replaces it."
+0x0077f780,not-needed,RestoreDefaultsMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077f7f0,not-needed,RestoreDefaultsMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077f860,not-needed,CharGenGoBackMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077f8d0,not-needed,CharGenGoBackMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077f940,not-needed,HideAbilityHeaderMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077f9b0,not-needed,HideAbilityHeaderMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077fa20,not-needed,ShowAbilityHeaderMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077fa90,not-needed,ShowAbilityHeaderMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077fb00,not-needed,ShowAllGuiLabelsMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077fb70,not-needed,ShowAllGuiLabelsMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077fbe0,not-needed,RawInputMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077fc50,not-needed,RawInputMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077fcc0,not-needed,EnableKeyRemappingMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077fd30,not-needed,EnableKeyRemappingMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077fda0,not-needed,DisableKeyRemappingMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077fe10,not-needed,DisableKeyRemappingMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077fe80,not-needed,SubmitPartyChangesMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077fef0,not-needed,SubmitPartyChangesMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x0077ff60,not-needed,ClearPartyPickerMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x0077ffd0,not-needed,ClearPartyPickerMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x00780040,not-needed,OpenConsoleMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007800b0,not-needed,OpenConsoleMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x00780120,replaced,"Messages::RegisterText<PerformAbilityMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007801e0,replaced,"Messages::RegisterBindingText<PerformAbilityMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007802a0,replaced,"Messages::RegisterText<GiftItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00780360,replaced,"Messages::RegisterBindingText<GiftItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00780420,replaced,"Messages::RegisterText<RequestTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007804e0,replaced,"Messages::RegisterBindingText<RequestTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007805a0,replaced,Messages::RegisterText<SkipDialogMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::SkipDialog.
+0x00780660,replaced,Messages::RegisterBindingText<SkipDialogMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::SkipDialog.
+0x00780720,replaced,Messages::RegisterText<SelectResponseMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::SelectResponse.
+0x007807e0,replaced,Messages::RegisterBindingText<SelectResponseMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::SelectResponse.
+0x007808a0,replaced,"Messages::RegisterText<SelectCharacterMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00780960,replaced,"Messages::RegisterBindingText<SelectCharacterMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00780a20,replaced,"Messages::RegisterText<SelectNextCharacterMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00780ae0,replaced,"Messages::RegisterBindingText<SelectNextCharacterMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00780ba0,replaced,"Messages::RegisterText<SelectPreviousCharacterMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00780c60,replaced,"Messages::RegisterBindingText<SelectPreviousCharacterMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00780d20,replaced,Messages::RegisterText<SelectPartyMemberIndexMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::SelectPartyMember.
+0x00780de0,replaced,Messages::RegisterBindingText<SelectPartyMemberIndexMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::SelectPartyMember.
+0x00780ea0,replaced,Messages::RegisterText<ToggleFullPartySelectMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ToggleFullPartySelect.
+0x00780f60,replaced,Messages::RegisterBindingText<ToggleFullPartySelectMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ToggleFullPartySelect.
+0x00781020,replaced,Messages::RegisterText<ToggleHoldPartyMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ToggleHoldParty.
+0x007810e0,replaced,Messages::RegisterBindingText<ToggleHoldPartyMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ToggleHoldParty.
+0x007811a0,replaced,"Messages::RegisterText<SelectPartyMemberUnderCursorMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781260,replaced,"Messages::RegisterBindingText<SelectPartyMemberUnderCursorMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781320,replaced,"Messages::RegisterText<SelectHostileUnderCursorMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007813e0,replaced,"Messages::RegisterBindingText<SelectHostileUnderCursorMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007814a0,replaced,"Messages::RegisterText<ShowPartyPickerMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781560,replaced,"Messages::RegisterBindingText<ShowPartyPickerMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781620,replaced,"Messages::RegisterText<CenterOnMainPartyMemberMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007816e0,replaced,"Messages::RegisterBindingText<CenterOnMainPartyMemberMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007817a0,replaced,"Messages::RegisterText<CenterOnObjectUnderCursorMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781860,replaced,"Messages::RegisterBindingText<CenterOnObjectUnderCursorMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781920,replaced,"Messages::RegisterText<CenterOnObjectMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007819e0,replaced,"Messages::RegisterBindingText<CenterOnObjectMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781aa0,replaced,"Messages::RegisterText<SetGameModeMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781b60,replaced,"Messages::RegisterBindingText<SetGameModeMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781c20,replaced,"Messages::RegisterText<AcceptChantersQuestMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781ce0,replaced,"Messages::RegisterBindingText<AcceptChantersQuestMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781da0,replaced,"Messages::RegisterText<ClearChanterBoardMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781e60,replaced,"Messages::RegisterBindingText<ClearChanterBoardMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781f20,replaced,"Messages::RegisterText<ApplyPartyPickerChangesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00781fe0,replaced,"Messages::RegisterBindingText<ApplyPartyPickerChangesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007820a0,replaced,"Messages::RegisterBindingText<WorldMapClosedMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782160,replaced,"Messages::RegisterBindingText<WorldMapPreTransitionMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782220,replaced,"Messages::RegisterBindingText<WorldMapSwapMapsMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007822e0,replaced,"Messages::RegisterText<MakeDonationMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007823a0,replaced,"Messages::RegisterBindingText<MakeDonationMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782460,replaced,"Messages::RegisterText<MarkCodexAsReadMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782520,replaced,"Messages::RegisterBindingText<MarkCodexAsReadMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007825e0,replaced,"Messages::RegisterText<MarkAllCodexAsReadMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007826a0,replaced,"Messages::RegisterBindingText<MarkAllCodexAsReadMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782760,replaced,"Messages::RegisterText<PerformDefaultActionOnTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782820,replaced,"Messages::RegisterBindingText<PerformDefaultActionOnTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007828e0,replaced,"Messages::RegisterText<PerformSecondaryActionOnTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007829a0,replaced,"Messages::RegisterBindingText<PerformSecondaryActionOnTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782a60,replaced,"Messages::RegisterText<PreMoveCharacterToLocationMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782b20,replaced,"Messages::RegisterBindingText<PreMoveCharacterToLocationMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782be0,replaced,"Messages::RegisterText<MoveCharacterToLocationMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782ca0,replaced,"Messages::RegisterBindingText<MoveCharacterToLocationMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782d60,replaced,Messages::RegisterText<ToggleRunWalkMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ToggleRunWalk.
+0x00782e20,replaced,Messages::RegisterBindingText<ToggleRunWalkMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ToggleRunWalk.
+0x00782ee0,replaced,"Messages::RegisterText<ToggleTacticalCameraMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00782fa0,replaced,"Messages::RegisterBindingText<ToggleTacticalCameraMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783060,replaced,"Messages::RegisterText<FocusCameraOnObject>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783120,replaced,"Messages::RegisterBindingText<FocusCameraOnObject>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007831e0,replaced,"Messages::RegisterText<CursorMovedMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007832a0,replaced,"Messages::RegisterBindingText<CursorMovedMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783360,replaced,"Messages::RegisterText<GUICursorLeftButtonDownMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783420,replaced,"Messages::RegisterBindingText<GUICursorLeftButtonDownMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007834e0,replaced,"Messages::RegisterText<GUICursorLeftButtonUpMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007835a0,replaced,"Messages::RegisterBindingText<GUICursorLeftButtonUpMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783660,replaced,"Messages::RegisterText<GUICursorLeftButtonDblClickMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783720,replaced,"Messages::RegisterBindingText<GUICursorLeftButtonDblClickMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007837e0,replaced,"Messages::RegisterText<GUICursorMiddleButtonDownMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007838a0,replaced,"Messages::RegisterBindingText<GUICursorMiddleButtonDownMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783960,replaced,"Messages::RegisterText<GUICursorMiddleButtonUpMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783a20,replaced,"Messages::RegisterBindingText<GUICursorMiddleButtonUpMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783ae0,replaced,"Messages::RegisterText<GUICursorMiddleButtonDblClickMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783ba0,replaced,"Messages::RegisterBindingText<GUICursorMiddleButtonDblClickMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783c60,replaced,"Messages::RegisterText<GUICursorRightButtonDownMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783d20,replaced,"Messages::RegisterBindingText<GUICursorRightButtonDownMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783de0,replaced,"Messages::RegisterText<GUICursorRightButtonUpMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783ea0,replaced,"Messages::RegisterBindingText<GUICursorRightButtonUpMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00783f60,replaced,"Messages::RegisterText<GUICursorRightButtonDblClickMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784020,replaced,"Messages::RegisterBindingText<GUICursorRightButtonDblClickMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007840e0,replaced,"Messages::RegisterText<GUICursorMovedMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007841a0,replaced,"Messages::RegisterBindingText<GUICursorMovedMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784260,replaced,"Messages::RegisterText<GUICursorScrollUpMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784320,replaced,"Messages::RegisterBindingText<GUICursorScrollUpMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007843e0,replaced,"Messages::RegisterText<GUICursorScrollDownMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007844a0,replaced,"Messages::RegisterBindingText<GUICursorScrollDownMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784560,replaced,"Messages::RegisterText<ActivateLinearTargetModeMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784620,replaced,"Messages::RegisterBindingText<ActivateLinearTargetModeMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007846e0,replaced,"Messages::RegisterText<ActivateAnalogTargetModeMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007847a0,replaced,"Messages::RegisterBindingText<ActivateAnalogTargetModeMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784860,replaced,"Messages::RegisterText<SelectNextHostileTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784920,replaced,"Messages::RegisterBindingText<SelectNextHostileTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007849e0,replaced,"Messages::RegisterText<SelectPreviousHostileTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784aa0,replaced,"Messages::RegisterBindingText<SelectPreviousHostileTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784b60,replaced,"Messages::RegisterText<SelectNextUsableObjectMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784c20,replaced,"Messages::RegisterBindingText<SelectNextUsableObjectMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784ce0,replaced,"Messages::RegisterText<SelectPreviousUsableObjectMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784da0,replaced,"Messages::RegisterBindingText<SelectPreviousUsableObjectMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784e60,replaced,"Messages::RegisterText<SelectNextCreatureTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784f20,replaced,"Messages::RegisterBindingText<SelectNextCreatureTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00784fe0,replaced,"Messages::RegisterText<SelectPreviousCreatureTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007850a0,replaced,"Messages::RegisterBindingText<SelectPreviousCreatureTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00785160,replaced,"Messages::RegisterText<IsValidTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00785220,replaced,"Messages::RegisterBindingText<IsValidTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007852e0,replaced,"Messages::RegisterText<SetFullScreenGUIMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007853a0,replaced,"Messages::RegisterBindingText<SetFullScreenGUIMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00785460,replaced,Messages::RegisterText<ToggleFullScreenGUIMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ToggleScreen.
+0x00785520,replaced,Messages::RegisterBindingText<ToggleFullScreenGUIMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ToggleScreen.
+0x007855e0,replaced,"Messages::RegisterText<DisplayLastFullScreenGUIMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007856a0,replaced,"Messages::RegisterBindingText<DisplayLastFullScreenGUIMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00785760,replaced,"Messages::RegisterText<HideFullScreenGUIMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00785820,replaced,"Messages::RegisterBindingText<HideFullScreenGUIMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007858e0,replaced,Messages::RegisterText<ToggleMainInterfaceMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ToggleMainInterface.
+0x007859a0,replaced,Messages::RegisterBindingText<ToggleMainInterfaceMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ToggleMainInterface.
+0x00785a60,replaced,"Messages::RegisterText<HideGUIScreenMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00785b20,replaced,"Messages::RegisterBindingText<HideGUIScreenMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00785be0,replaced,"Messages::RegisterText<PushGUIScreenMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00785ca0,replaced,"Messages::RegisterBindingText<PushGUIScreenMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00785d60,replaced,Messages::RegisterText<PopGUIScreenMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::PopGUIScreen.
+0x00785e20,replaced,Messages::RegisterBindingText<PopGUIScreenMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::PopGUIScreen.
+0x00785ee0,replaced,"Messages::RegisterText<ConsumeTutorialMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00785fa0,replaced,"Messages::RegisterBindingText<ConsumeTutorialMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00786060,replaced,Messages::RegisterText<CycleFullScreenGUILeftMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::CycleScreen.
+0x00786120,replaced,Messages::RegisterBindingText<CycleFullScreenGUILeftMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::CycleScreen.
+0x007861e0,replaced,Messages::RegisterText<CycleFullScreenGUIRightMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::CycleScreen.
+0x007862a0,replaced,Messages::RegisterBindingText<CycleFullScreenGUIRightMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::CycleScreen.
+0x00786360,replaced,"Messages::RegisterText<SetSaveLoadModeMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00786420,replaced,"Messages::RegisterBindingText<SetSaveLoadModeMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007864e0,replaced,Messages::RegisterText<SaveGameMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::QuickSave.
+0x007865a0,replaced,Messages::RegisterBindingText<SaveGameMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::QuickSave.
+0x00786660,replaced,Messages::RegisterText<LoadGameMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::QuickLoad.
+0x00786720,replaced,Messages::RegisterBindingText<LoadGameMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::QuickLoad.
+0x007867e0,replaced,"Messages::RegisterText<ResumeGameMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007868a0,replaced,"Messages::RegisterBindingText<ResumeGameMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00786960,replaced,"Messages::RegisterText<LoadExternalSaveMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00786a20,replaced,"Messages::RegisterBindingText<LoadExternalSaveMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00786ae0,replaced,"Messages::RegisterText<DeleteSaveGameMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00786ba0,replaced,"Messages::RegisterBindingText<DeleteSaveGameMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00786c60,replaced,"Messages::RegisterText<SaveKeyFrameMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00786d20,replaced,"Messages::RegisterBindingText<SaveKeyFrameMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00786de0,replaced,"Messages::RegisterText<RefreshHeroesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00786ea0,replaced,"Messages::RegisterBindingText<RefreshHeroesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00786f60,replaced,"Messages::RegisterText<RefreshHeroesForImportMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00787020,replaced,"Messages::RegisterBindingText<RefreshHeroesForImportMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007870e0,replaced,"Messages::RegisterText<SelectHeroMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007871a0,replaced,"Messages::RegisterBindingText<SelectHeroMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00787260,replaced,"Messages::RegisterText<DeleteHeroMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00787320,replaced,"Messages::RegisterBindingText<DeleteHeroMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007873e0,replaced,"Messages::RegisterText<UpdateHeroAppearanceMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007874a0,replaced,"Messages::RegisterBindingText<UpdateHeroAppearanceMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00787560,replaced,"Messages::RegisterText<ImportHeroMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00787620,replaced,"Messages::RegisterBindingText<ImportHeroMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007876e0,replaced,"Messages::RegisterBindingText<CharGenUpdateBeardMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007877a0,replaced,"Messages::RegisterText<UsePlotActionMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00787860,replaced,"Messages::RegisterBindingText<UsePlotActionMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00787920,replaced,Messages::RegisterText<CameraZoomInMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::CameraZoomIn.
+0x007879e0,replaced,Messages::RegisterBindingText<CameraZoomInMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::CameraZoomIn.
+0x00787aa0,replaced,Messages::RegisterText<CameraZoomOutMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::CameraZoomOut.
+0x00787b60,replaced,Messages::RegisterBindingText<CameraZoomOutMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::CameraZoomOut.
+0x00787c20,replaced,"Messages::RegisterText<PerformAbilityOnTargetUnderCursorMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00787ce0,replaced,"Messages::RegisterBindingText<PerformAbilityOnTargetUnderCursorMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00787da0,replaced,Messages::RegisterText<CancelAbilityTargetingMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::CancelAbilityTargeting.
+0x00787e60,replaced,Messages::RegisterBindingText<CancelAbilityTargetingMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::CancelAbilityTargeting.
+0x00787f20,replaced,"Messages::RegisterText<PerformAbilityOnSelectedTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00787fe0,replaced,"Messages::RegisterBindingText<PerformAbilityOnSelectedTargetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007880a0,replaced,"Messages::RegisterText<PerformAbilityOnPlayerMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00788160,replaced,"Messages::RegisterBindingText<PerformAbilityOnPlayerMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00788220,replaced,Messages::RegisterText<PerformPrimaryActionOnTargetUnderCursorMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::PerformPrimaryActionUnderCursor.
+0x007882e0,replaced,Messages::RegisterBindingText<PerformPrimaryActionOnTargetUnderCursorMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::PerformPrimaryActionUnderCursor.
+0x007883a0,replaced,Messages::RegisterText<PerformSecondaryActionOnTargetUnderCursorMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::PerformSecondaryActionUnderCursor.
+0x00788460,replaced,Messages::RegisterBindingText<PerformSecondaryActionOnTargetUnderCursorMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::PerformSecondaryActionUnderCursor.
+0x00788520,replaced,"Messages::RegisterText<DisplayContextMenuMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007885e0,replaced,"Messages::RegisterBindingText<DisplayContextMenuMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007886a0,replaced,"Messages::RegisterText<HideContextMenuMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00788760,replaced,"Messages::RegisterBindingText<HideContextMenuMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00788820,replaced,"Messages::RegisterText<PerformUseObjectMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007888e0,replaced,"Messages::RegisterBindingText<PerformUseObjectMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007889a0,replaced,"Messages::RegisterText<InventoryClosedMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00788a60,replaced,"Messages::RegisterBindingText<InventoryClosedMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00788b20,replaced,"Messages::RegisterText<PauseMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00788be0,replaced,"Messages::RegisterBindingText<PauseMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00788ca0,replaced,"Messages::RegisterText<UnpauseMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00788d60,replaced,"Messages::RegisterBindingText<UnpauseMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00788e20,replaced,Messages::RegisterText<UserTogglePauseMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::UserTogglePause.
+0x00788ee0,replaced,Messages::RegisterBindingText<UserTogglePauseMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::UserTogglePause.
+0x00788fa0,replaced,"Messages::RegisterText<RefreshCreditEntriesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789060,replaced,"Messages::RegisterBindingText<RefreshCreditEntriesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789120,replaced,"Messages::RegisterText<ShowCreditsMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007891e0,replaced,"Messages::RegisterBindingText<ShowCreditsMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007892a0,replaced,"Messages::RegisterText<AcquireItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789360,replaced,"Messages::RegisterBindingText<AcquireItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789420,replaced,"Messages::RegisterText<AcquireAllItemsMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007894e0,replaced,"Messages::RegisterBindingText<AcquireAllItemsMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007895a0,replaced,"Messages::RegisterText<DropItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789660,replaced,"Messages::RegisterBindingText<DropItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789720,replaced,"Messages::RegisterText<EquipItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007897e0,replaced,"Messages::RegisterBindingText<EquipItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007898a0,replaced,"Messages::RegisterText<UnequipItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789960,replaced,"Messages::RegisterBindingText<UnequipItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789a20,replaced,"Messages::RegisterText<SwitchWeaponSetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789ae0,replaced,"Messages::RegisterBindingText<SwitchWeaponSetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789ba0,replaced,"Messages::RegisterText<SwitchWeaponSetNowMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789c60,replaced,"Messages::RegisterBindingText<SwitchWeaponSetNowMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789d20,replaced,"Messages::RegisterText<DisplayFloatyMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789de0,replaced,"Messages::RegisterBindingText<DisplayFloatyMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789ea0,replaced,"Messages::RegisterText<ShowFloatyMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00789f60,replaced,"Messages::RegisterBindingText<ShowFloatyMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078a020,replaced,"Messages::RegisterText<HideFloatyMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078a0e0,replaced,"Messages::RegisterBindingText<HideFloatyMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078a1a0,replaced,"Messages::RegisterText<ShowAllFloatiesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078a260,replaced,"Messages::RegisterBindingText<ShowAllFloatiesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078a320,replaced,"Messages::RegisterText<HideAllFloatiesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078a3e0,replaced,"Messages::RegisterBindingText<HideAllFloatiesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078a4a0,replaced,Messages::RegisterText<SkipCutsceneMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::SkipCutscene.
+0x0078a560,replaced,Messages::RegisterBindingText<SkipCutsceneMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::SkipCutscene.
+0x0078a620,replaced,Messages::RegisterText<SkipMovieMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::SkipMovie.
+0x0078a6e0,replaced,Messages::RegisterBindingText<SkipMovieMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::SkipMovie.
+0x0078a7a0,replaced,"Messages::RegisterText<RimLoadedMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078a860,replaced,"Messages::RegisterBindingText<RimLoadedMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078a920,replaced,"Messages::RegisterText<RimUnloadedMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078a9e0,replaced,"Messages::RegisterBindingText<RimUnloadedMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078aaa0,replaced,"Messages::RegisterText<ShutDownToStartMenuMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078ab60,replaced,"Messages::RegisterBindingText<ShutDownToStartMenuMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078ac20,replaced,"Messages::RegisterText<LeftThumbstickMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078ace0,replaced,"Messages::RegisterBindingText<LeftThumbstickMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078ada0,replaced,"Messages::RegisterText<RightThumbstickMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078ae60,replaced,"Messages::RegisterBindingText<RightThumbstickMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078af20,replaced,"Messages::RegisterText<TeleportPlayerMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078afe0,replaced,"Messages::RegisterBindingText<TeleportPlayerMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b0a0,replaced,"Messages::RegisterText<DeathResurrectPartyMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b160,replaced,"Messages::RegisterBindingText<DeathResurrectPartyMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b220,replaced,"Messages::RegisterText<ExitToStartMenuMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b2e0,replaced,"Messages::RegisterBindingText<ExitToStartMenuMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b3a0,replaced,"Messages::RegisterText<CharGenGoBackMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b460,replaced,"Messages::RegisterBindingText<CharGenGoBackMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b520,replaced,"Messages::RegisterText<SetClientOptionMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b5e0,replaced,"Messages::RegisterBindingText<SetClientOptionMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b6a0,replaced,"Messages::RegisterText<CommitOptionsMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b760,replaced,"Messages::RegisterBindingText<CommitOptionsMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b820,replaced,"Messages::RegisterText<RestoreDefaultsMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b8e0,replaced,"Messages::RegisterBindingText<RestoreDefaultsMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078b9a0,replaced,"Messages::RegisterText<NextPageMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078ba60,replaced,"Messages::RegisterBindingText<NextPageMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078bb20,replaced,"Messages::RegisterText<PrevPageMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078bbe0,replaced,"Messages::RegisterBindingText<PrevPageMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078bca0,replaced,Messages::RegisterText<TakeScreenshotMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::TakeScreenshot.
+0x0078bd60,replaced,Messages::RegisterBindingText<TakeScreenshotMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::TakeScreenshot.
+0x0078be20,replaced,Messages::RegisterText<EnableObjectGlowMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ObjectGlow.
+0x0078bee0,replaced,Messages::RegisterBindingText<EnableObjectGlowMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ObjectGlow.
+0x0078bfa0,replaced,Messages::RegisterText<DisableObjectGlowMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ObjectGlow.
+0x0078c060,replaced,Messages::RegisterBindingText<DisableObjectGlowMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ObjectGlow.
+0x0078c120,replaced,Messages::RegisterText<ShowAllGuiLabelsMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ShowAllGuiLabels.
+0x0078c1e0,replaced,Messages::RegisterBindingText<ShowAllGuiLabelsMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::ShowAllGuiLabels.
+0x0078c2a0,replaced,"Messages::RegisterText<RawInputMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078c360,replaced,"Messages::RegisterBindingText<RawInputMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078c420,replaced,"Messages::RegisterText<EnableKeyRemappingMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078c4e0,replaced,"Messages::RegisterBindingText<EnableKeyRemappingMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078c5a0,replaced,"Messages::RegisterText<DisableKeyRemappingMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078c660,replaced,"Messages::RegisterBindingText<DisableKeyRemappingMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078c720,replaced,"Messages::RegisterText<SubmitPartyChangesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078c7e0,replaced,"Messages::RegisterBindingText<SubmitPartyChangesMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078c8a0,replaced,"Messages::RegisterText<ExitPartyPickerMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078c960,replaced,"Messages::RegisterBindingText<ExitPartyPickerMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078ca20,replaced,"Messages::RegisterText<UnselectPartyMemberMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078cae0,replaced,"Messages::RegisterBindingText<UnselectPartyMemberMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078cba0,replaced,"Messages::RegisterText<ClearPartyPickerMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078cc60,replaced,"Messages::RegisterBindingText<ClearPartyPickerMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078cd20,replaced,"Messages::RegisterText<HideAbilityHeaderMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078cde0,replaced,"Messages::RegisterBindingText<HideAbilityHeaderMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078cea0,replaced,"Messages::RegisterText<ShowAbilityHeaderMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078cf60,replaced,"Messages::RegisterBindingText<ShowAbilityHeaderMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x0078d020,replaced,Messages::RegisterText<OpenConsoleMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::OpenConsole.
+0x0078d0e0,replaced,Messages::RegisterBindingText<OpenConsoleMessage>: text-to-message factory registration (crc32 of name); KeyMessage::from_text (crates/paragon/src/input/bindings.rs) maps the text to KeyMessage::OpenConsole.
+0x0078d1a0,replaced,"Messages::RegisterFactories: message name and factory tables, binding text to message; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) and the Rust type names replace them."
+0x007957d0,replaced,"Messages::FromBindingText: message name and factory tables, binding text to message; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) and the Rust type names replace them."
+0x007ac020,not-needed,DirtyPresetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac060,not-needed,DirtyPresetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac0c0,not-needed,LoadPresetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac100,not-needed,LoadPresetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac160,not-needed,SavePresetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac1a0,not-needed,SavePresetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac200,not-needed,SetBehaviourMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac240,not-needed,SetBehaviourMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac2a0,not-needed,RefreshTacticsDataMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac2e0,not-needed,RefreshTacticsDataMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac340,not-needed,ValidateActionMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac380,not-needed,ValidateActionMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007ac480,not-needed,"DirtyPresetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007ac4e0,not-needed,"LoadPresetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007ac560,not-needed,"SavePresetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007ac5e0,not-needed,"SetBehaviourMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007ac660,not-needed,"RefreshTacticsDataMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007ac6e0,not-needed,"ValidateActionMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007ac760,not-needed,DirtyPresetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007ac7d0,not-needed,DirtyPresetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007ac840,not-needed,LoadPresetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007ac8b0,not-needed,LoadPresetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007ac920,not-needed,SavePresetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007ac990,not-needed,SavePresetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007aca00,not-needed,SetBehaviourMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007aca70,not-needed,SetBehaviourMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007acae0,not-needed,RefreshTacticsDataMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007acb50,not-needed,RefreshTacticsDataMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007acbc0,not-needed,ValidateActionMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007acc30,not-needed,ValidateActionMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007b0390,replaced,"Messages::RegisterText<DirtyPresetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007b0450,replaced,"Messages::RegisterText<LoadPresetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007b0510,replaced,"Messages::RegisterText<SavePresetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007b05d0,replaced,"Messages::RegisterText<SetBehaviourMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007b0690,replaced,"Messages::RegisterText<RefreshTacticsDataMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007b0750,replaced,"Messages::RegisterText<ValidateActionMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007b1970,not-needed,"SetCameraPresetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007b1e10,not-needed,EquipmentChangedMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007b1e40,not-needed,EquipmentChangedMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007b1eb0,not-needed,EquipmentChangedMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007b1ed0,not-needed,EquipmentChangedMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007b1f40,not-needed,SetCameraPresetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007b1f70,not-needed,SetCameraPresetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007b1fe0,not-needed,SetCameraPresetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007b2000,not-needed,SetCameraPresetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007eaf60,not-needed,"BuyItemMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007eafe0,not-needed,"SellItemMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007eb060,not-needed,"CloseStoreMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007eb0c0,not-needed,BuyItemMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007eb0f0,not-needed,BuyItemMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007eb170,not-needed,BuyItemMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007eb190,not-needed,BuyItemMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007eb200,not-needed,SellItemMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007eb230,not-needed,SellItemMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007eb2b0,not-needed,SellItemMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007eb2d0,not-needed,SellItemMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007ed530,replaced,"Messages::RegisterText<BuyItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007ed5f0,replaced,"Messages::RegisterText<SellItemMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007ed6b0,replaced,"Messages::RegisterText<CloseStoreMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007fbc10,not-needed,"LoadSeededCharactersMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007fbc70,not-needed,"UpdatePaperDollFromSeededCharacterMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007fbcf0,not-needed,LoadSeededCharactersMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fbd20,not-needed,LoadSeededCharactersMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007fbd90,not-needed,LoadSeededCharactersMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fbdb0,not-needed,LoadSeededCharactersMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007fbe20,not-needed,"Messages::Message::`scalar deleting destructor': message object construction, copy or destruction; Rust ownership replaces it."
+0x007fbe40,not-needed,UpdatePaperDollFromSeededCharacterMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fbe70,not-needed,UpdatePaperDollFromSeededCharacterMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007fbee0,not-needed,UpdatePaperDollFromSeededCharacterMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fbf00,not-needed,UpdatePaperDollFromSeededCharacterMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007fbf70,not-needed,CharGenStartMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fbfb0,not-needed,CharGenStartMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fc010,not-needed,CharGenStartMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007fc080,not-needed,CharGenEndMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fc0c0,not-needed,CharGenEndMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fc120,not-needed,Messages::Message::Read_UInt_UInt_UInt: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x007fc160,not-needed,CharGenEndMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007fc1d0,not-needed,CharGenAssignAttributeMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fc210,not-needed,CharGenAssignAttributeMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fc270,not-needed,CharGenAssignAttributeMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007fc2e0,not-needed,CharGenAssignAbilityMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fc320,not-needed,CharGenAssignAbilityMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fc380,not-needed,CharGenAssignAbilityMessage::Read: reads a message's fields from the client/server byte stream; Paragon has no message stream.
+0x007fc3c0,not-needed,CharGenAssignAbilityMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007fc430,not-needed,ResetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fc470,not-needed,ResetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
+0x007fc4d0,not-needed,ResetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007fc550,not-needed,"CharGenStartMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007fc5d0,not-needed,"ResetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007fc630,not-needed,"CharGenEndMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007fc6b0,not-needed,"CharGenAssignAttributeMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007fc730,not-needed,"CharGenAssignAbilityMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007fc7b0,not-needed,"AutoLevelUpMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
+0x007fc830,not-needed,CharGenStartMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007fc8a0,not-needed,CharGenEndMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007fc920,not-needed,CharGenAssignAttributeMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007fc9a0,not-needed,CharGenAssignAbilityMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007fca20,not-needed,ResetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007fd330,replaced,"Messages::RegisterText<CharGenStartMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007fd3f0,replaced,"Messages::RegisterText<ResetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007fd4b0,replaced,"Messages::RegisterText<CharGenEndMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007fd570,replaced,"Messages::RegisterText<CharGenAssignAttributeMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007fd630,replaced,"Messages::RegisterText<CharGenAssignAbilityMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007fd6f0,replaced,"Messages::RegisterText<AutoLevelUpMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007fd7b0,replaced,"Messages::RegisterText<LoadSeededCharactersMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007fd870,replaced,"Messages::RegisterText<UpdatePaperDollFromSeededCharacterMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x00a37e10,replaced,"Messages::RegisterMessageName: message name and factory tables, binding text to message; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) and the Rust type names replace them."
+0x00a58330,not-needed,"RimLoadedMessage::RimLoadedMessage_FromName: message object construction, copy or destruction; Rust ownership replaces it."
+0x00a58390,not-needed,"RimUnloadedMessage::RimUnloadedMessage_FromName: message object construction, copy or destruction; Rust ownership replaces it."
