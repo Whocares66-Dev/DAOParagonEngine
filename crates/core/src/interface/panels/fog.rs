@@ -75,10 +75,12 @@ impl Grid {
         (ix, iy)
     }
 
+    /// Whether a cell is in the grid (`IsCellInGrid`, 0x007C9690): both coordinates from 0 below the width and the height.
     fn inside(&self, (ix, iy): (i64, i64)) -> bool {
         (0..self.w as i64).contains(&ix) && (0..self.h as i64).contains(&iy)
     }
 
+    /// The cell's bit: row by width plus column, its byte that over 8 and its bit that modulo 8 (`CellToBit`, 0x007C96C0).
     fn index(&self, (ix, iy): (i64, i64)) -> usize {
         iy as usize * self.w + ix as usize
     }
@@ -131,6 +133,12 @@ impl Grid {
                 self.is_set((ix, iy)) && (cx - x).powi(2) + (cy - y).powi(2) <= r * r
             })
         })
+    }
+
+    /// Every cell set, or none (`SetAllExplored`, 0x007C9E00: the bytes all 0xFF or all 0, then the mask repainted, which the
+    /// host does when it draws the map).
+    pub fn set_all(&mut self, explored: bool) {
+        self.bits.fill(if explored { 0xFF } else { 0 });
     }
 
     /// How many cells are set.
@@ -311,6 +319,15 @@ mod tests {
         // A 2 by 2 opaque white picture: the mask's upper half keeps its upper row.
         let out = compose(&mask, &[255; 16], 2, 2, 2, 2);
         assert_eq!([out[3], out[7], out[11], out[15]], [255, 255, 0, 0]);
+    }
+
+    #[test]
+    fn set_all_fills_or_clears_every_byte() {
+        let mut g = forest();
+        g.set_all(true);
+        assert!(g.bytes().iter().all(|b| *b == 0xFF));
+        g.set_all(false);
+        assert_eq!(g.count(), 0);
     }
 
     #[test]

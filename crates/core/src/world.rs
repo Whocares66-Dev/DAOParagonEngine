@@ -342,7 +342,7 @@ pub enum EngineData {
 
 /// Every object, by id; the engine structures the scripts hold, by handle; the events waiting.
 /// A day of the world timer in milliseconds: 5 x 1,440,000, set only by the constructor (`WorldTimer` +0x4C; DAOLib
-/// dev/SAVES.md). One game hour is 5 minutes.
+/// dev/SAVES.md; the constructor 0x00A35F30, through `SetMinutesPerHour` 0x00A35E50). One game hour is 5 minutes.
 pub const DAY_MS: i64 = 7_200_000;
 
 /// The timer a new game starts at: the constructor's `SetDate` (year 1340, month 6, day 1, 23:59:56), which `WorldTime`
@@ -1570,13 +1570,14 @@ impl World {
     }
 
     /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,
-    /// 0x00A36010: 16701, 16702, then `SetTime`), the play time at the seconds played.
+    /// 0x00A36010: 16701, 16702, then `SetTime`, `SetWorldTime` 0x00A35A80: the offsets are the loaded time less the running total;
+    /// the total moves on by `Advance`, 0x00A35A10, which the host's clock does), the play time at the seconds played.
     pub fn set_clocks(&mut self, day: i32, time_ms: i32, played: f64) {
         self.timer_offset_ms = f64::from(day) * DAY_MS as f64 + f64::from(time_ms) - self.now * 1000.0;
         self.play_zero = self.now - played;
     }
 
-    /// The world timer as a save writes it (`WorldTimer::WorldTime`, 0xA35AF0): the day and the milliseconds into it,
+    /// The world timer as a save writes it (`WorldTimer::Save`, 0x00A35FD0, writes `WorldTime`, 0xA35AF0): the day and the milliseconds into it,
     /// below [`DAY_MS`].
     pub fn world_timer(&self) -> (i32, i32) {
         self.timer_after(0.0)

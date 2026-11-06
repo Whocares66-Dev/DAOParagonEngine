@@ -11,7 +11,7 @@
 //! - Types 1 and 2 are one routine (0x00A3C1E0): octaves 0 for a type 1, for a type 2 clamp(trunc(log2(1 / (0.01 f))) + 1, 3, 100); the
 //!   loop is inclusive, so octaves + 1 run. Octave o has frequency 2^o f and amplitude roughness^o, and is reseeded from the draws made
 //!   right after `srand(seed)`; its coarse noise is `trunc(duration x frequency) + 2` white values (smoothed (0.25, 0.5, 0.25) with
-//!   0.75/0.25 ends when correlated), read at k x 0.01 by cosine interpolation. The sum is not normalised.
+//!   0.75/0.25 ends when correlated), read at k x 0.01 by cosine interpolation (`CutsceneShake_CosineInterpolate`, 0x00A3C0C0: weight (1 - cos(x pi)) / 2 on the second). The sum is not normalised.
 //! - Then the ramps (0x00A3C7C2): a sample over k x 0.01 / rampIn while k x 0.01 < rampIn, and over (duration - k x 0.01) / rampOut
 //!   while k x 0.01 > duration - rampOut, each only where the ramp is over 0.001.
 //! - Any other type leaves the engine's table uninitialised: none is made here, and the shake does nothing.

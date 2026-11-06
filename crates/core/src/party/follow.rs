@@ -209,7 +209,8 @@ fn non_party(world: &World) -> Vec<u32> {
         .collect()
 }
 
-/// Where a follower's slot is about `leader` (0x00760810): the leader's place plus the slot's
+/// Where a follower's slot is about `leader` (0x00760810; the offset turned by the leader's yaw and added to its place is
+/// `PartyFollow::SlotOffsetLocation`, 0x00A38A40): the leader's place plus the slot's
 /// offset, turned by its way while it moves, by its facing when it stands; the sides as the party
 /// has them; on free ground where the host has it.
 pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: Option<Ground>) -> Option<[f32; 3]> {
