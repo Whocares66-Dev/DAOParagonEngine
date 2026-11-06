@@ -22,6 +22,77 @@ pub fn fade_done(now: f32, since: f32) -> bool {
     now - since >= FADE
 }
 
+/// What the actor instance's tick reports (`FxActorInstance::Tick`, called by the player's `Update` 0x00850FB0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tick {
+    /// 0: not begun yet.
+    NotStarted,
+    /// Running.
+    Running,
+    /// 2: it has run its length.
+    Finished,
+}
+
+/// A face's tick at `t` seconds (its voice's position or its clock), for an animation `end` long, once it has `begun`.
+pub fn tick_of(begun: bool, t: f32, end: f32) -> Tick {
+    match (begun, t >= end) {
+        (false, _) => Tick::NotStarted,
+        (true, true) => Tick::Finished,
+        (true, false) => Tick::Running,
+    }
+}
+
+/// What the player's `Update` (0x00850FB0) does after a tick of a face that was playing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// The face is what starts the voice: its tick said not begun and a sound is attached (`SoundEventInstance::Start`).
+    pub voice_start: bool,
+    /// A finished face with the looping flag (+0x7C) stops its voice and plays its animation again.
+    pub restart: bool,
+}
+
+/// The player's decision after `tick` (it was `playing`: its instance not already finished; the engine's `Update` does
+/// nothing of this otherwise). `looping` is `PlayAnimation`'s fifth argument, which `PlayVO` passes as 0.
+pub fn step(tick: Tick, playing: bool, looping: bool, has_voice: bool) -> Step {
+    Step {
+        voice_start: tick == Tick::NotStarted && has_voice && playing,
+        restart: tick == Tick::Finished && looping,
+    }
+}
+
+/// The clock a face is ticked with: the voice's position when one is heard and the manager's ignore flag
+/// (`SetIgnoreVoicePosition` 0x0084D370, the byte at +0xC8 that `UpdatePlayers` 0x0084CAF0 hands each `Update`; only
+/// the `capturemovie` launch option sets it) is clear, else none and FaceFX's own clock.
+pub fn clock_position(heard: Option<f32>, ignore_voice_position: bool) -> Option<f32> {
+    heard.filter(|_| !ignore_voice_position)
+}
+
+/// Whether a bone takes the face's pose: its bind level (`BoneArray` +0x54) is at least the player's (+0x80; `ApplyPose`
+/// 0x0084F550). `PlayVO` plays at level 0, so every bound bone; a cut's face at its `FaHeadMove` byte.
+pub fn bone_takes(bone_level: i32, player_level: i32) -> bool {
+    player_level <= bone_level
+}
+
+/// The levels `BindBone` (0x0084EA30) gives a skeleton's bones: 0 for the whole tree, 1 for the subtree under `subtree` (a
+/// bone's index; None binds none at 1). `parents` gives each bone's parent index. Which node roots the subtree is read
+/// from the object's +0xEC string, which is INFERRED (#169): the caller names it.
+pub fn bind_levels(parents: &[Option<usize>], subtree: Option<usize>) -> Vec<i32> {
+    (0..parents.len())
+        .map(|mut bone| {
+            let Some(root) = subtree else { return 0 };
+            loop {
+                if bone == root {
+                    return 1;
+                }
+                match parents[bone] {
+                    Some(p) => bone = p,
+                    None => return 0,
+                }
+            }
+        })
+        .collect()
+}
+
 /// The face's name of a voice clip: its sample's, `36667_m` of `bhm100_jowan/36667_m.wav`.
 pub fn line_of(clip_name: &str) -> &str {
     let tail = clip_name.rsplit('/').next().unwrap_or(clip_name);
@@ -51,5 +122,33 @@ mod tests {
         assert_eq!(fade_weight(11.0, 10.0), 0.5);
         assert_eq!(fade_weight(13.0, 10.0), 0.0);
         assert!(!fade_done(11.9, 10.0) && fade_done(12.0, 10.0));
+    }
+
+    /// The face drives its voice's start, and a finished looping face restarts while a non-looping one holds (0x00850FB0).
+    #[test]
+    fn the_face_starts_the_voice_and_a_looping_face_restarts() {
+        assert_eq!(tick_of(false, 0.0, 3.0), Tick::NotStarted);
+        assert_eq!(tick_of(true, 1.0, 3.0), Tick::Running);
+        assert_eq!(tick_of(true, 3.0, 3.0), Tick::Finished);
+        assert!(step(Tick::NotStarted, true, false, true).voice_start);
+        assert!(!step(Tick::NotStarted, true, false, false).voice_start);
+        assert!(!step(Tick::Running, true, false, true).voice_start);
+        assert!(step(Tick::Finished, true, true, true).restart);
+        assert!(!step(Tick::Finished, true, false, true).restart);
+        assert_eq!(clock_position(Some(1.0), false), Some(1.0));
+        assert_eq!(clock_position(Some(1.0), true), None);
+    }
+
+    /// A face at level 1 moves only the bound subtree; at level 0 every bone (BindBone 0x0084EA30, ApplyPose).
+    #[test]
+    fn a_higher_level_face_moves_only_the_subtree() {
+        // 0 root, 1 spine, 2 head under it, 3 jaw under head, 4 arm under spine.
+        let parents = [None, Some(0), Some(1), Some(2), Some(1)];
+        let levels = bind_levels(&parents, Some(2));
+        assert_eq!(levels, [0, 0, 1, 1, 0]);
+        assert!(levels.iter().all(|&l| bone_takes(l, 0)));
+        let moved: Vec<bool> = levels.iter().map(|&l| bone_takes(l, 1)).collect();
+        assert_eq!(moved, [false, false, true, true, false]);
+        assert_eq!(bind_levels(&parents, None), [0; 5]);
     }
 }

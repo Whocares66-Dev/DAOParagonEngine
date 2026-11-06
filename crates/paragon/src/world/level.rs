@@ -174,6 +174,9 @@ pub struct Walker {
     pub stop_row: i32,
     /// Whether its run weighs at least its walk (`OnAnimEvent`'s test for the run set's event 25).
     pub run_dominant: bool,
+    /// Where the next restart of its walk and run loops takes them up (`MovementAnimController` +0x64, set by a clip's event
+    /// 26, `MvmtSetOffset`).
+    pub leaf_phase: paragon_core::movement::LeafPhase,
     /// Where it was going when its stop began, the facing its fast turn turns to while it stops
     /// (`MovementController` +0x90).
     pub heading: Option<f32>,
@@ -5324,11 +5327,6 @@ impl Drawing<'_, '_, '_, '_> {
         }
         for (row, at) in stop_ids {
             performer.clips.insert(row, (nodes[at], lengths[at]));
-            if let Some(file) = clip_of(row) {
-                performer
-                    .offsets
-                    .insert(row, crate::scripting::performer::start_offset(install, &file));
-            }
         }
         performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
         performer.run = run_at.map(|i| (nodes[i], run_speed / run_clip_speed.max(0.01)));
@@ -7290,9 +7288,7 @@ pub fn spawn_character(
             draw_events.insert(row, crate::scripting::performer::weapon_events(&install.0, &file));
         }
     }
-    // The movement tree's transition clips (the run's stops and starts, the standing turns) and the
-    // offsets the starts leave the cycle at.
-    let mut offsets = HashMap::default();
+    // The movement tree's transition clips (the run's stops and starts, the standing turns).
     for row in crate::scripting::performer::TRANSITIONS {
         let transition = install.0.anim_clip(built.appearance.unwrap_or(1), built.gender, row);
         let clip = transition
@@ -7310,9 +7306,6 @@ pub fn spawn_character(
                     clip.length,
                 ),
             );
-            if let Some(file) = install.0.anim_clip(built.appearance.unwrap_or(1), built.gender, row) {
-                offsets.insert(row, crate::scripting::performer::start_offset(&install.0, &file));
-            }
         }
     }
     // Its combat stance from its combat trees: their pause and run (anim_base rows 1 and 70).
@@ -7450,7 +7443,6 @@ pub fn spawn_character(
             performer.clips.insert_order(row, false, clip);
         }
         performer.events = draw_events;
-        performer.offsets = offsets;
         performer.swing_events = swing_events;
         performer.cast_events = cast_events;
         performer.dual_wield = built.style == Some("dw.anb");

@@ -7,7 +7,7 @@
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::{GadTotals, RootMotion};
 use crate::movement::transition::{
-    ClipMotions, Held, Kind, Motion, SetTransition, TURN_ANGLE, fast_turn, in_stop_band, start_row,
+    ClipMotions, Held, Kind, Motion, SetOffset, SetTransition, TURN_ANGLE, fast_turn, in_stop_band, start_row,
     start_translation_scale, stop_translation_scale, turn_between, turn_rate, turn_row, turn_yaw_scale,
 };
 use crate::movement::walkgrid::WalkGrid;
@@ -25,6 +25,7 @@ impl Plugin for WalkPlugin {
         app.init_resource::<Route>()
             .init_resource::<ClipMotions>()
             .add_message::<SetTransition>()
+            .add_message::<SetOffset>()
             .add_systems(
                 Startup,
                 (
@@ -46,7 +47,12 @@ impl Plugin for WalkPlugin {
                     // 0x006913E0 asks the owner's standing turn there), updates the world's creatures, then the mode, whose update
                     // binds the cut's actors and `HardStop`s them (0x007F2460), so the owner's turn runs in the creature update
                     // between the two.
-                    (crate::movement::command_end::apply_command_ends, set_transitions, walk)
+                    (
+                        crate::movement::command_end::apply_command_ends,
+                        set_transitions,
+                        set_offsets,
+                        walk,
+                    )
                         .chain()
                         .after(crate::scripting::commands::carry_out)
                         .before(crate::conversation::cutscene::load)
@@ -543,7 +549,6 @@ fn enter_stop(
         kind: Kind::Stop,
         row,
         node,
-        offset: 0.0,
     });
     true
 }
@@ -558,6 +563,16 @@ fn set_transitions(mut reached: MessageReader<SetTransition>, mut walkers: Query
         };
         if !e.from_loop || (walker.motion == Motion::Moving && walker.held.is_none() && walker.run_dominant) {
             walker.stop_row = e.row;
+        }
+    }
+}
+
+/// Each clip's event 26 (`MvmtSetOffset`, `OnAnimEvent` 0x00A6BFA0 case 0x1A) sets the phase the walk and run loops next
+/// restart at (`MovementAnimController` +0x64), whichever clip raises it.
+fn set_offsets(mut reached: MessageReader<SetOffset>, mut walkers: Query<&mut Walker>) {
+    for e in reached.read() {
+        if let Ok(mut walker) = walkers.get_mut(e.entity) {
+            walker.leaf_phase.set_from_text(&e.text);
         }
     }
 }
@@ -683,17 +698,18 @@ fn walk(
                 walker.facing.to_degrees()
             );
             match held.kind {
-                // Its run takes up where the start's MvmtSetOffset says.
+                // Its run takes up where a clip's MvmtSetOffset said (`StartLeafClips` 0x00A69AD0).
                 Kind::Start if walker.motion == Motion::Moving => {
                     if let (Some(p), Some(player), Some(transitions)) =
                         (performer, player.as_deref_mut(), transitions.as_deref_mut())
                         && let Some((cycle, rate)) = p.cycle(walker.running)
                     {
+                        let phase = walker.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0);
                         transitions
                             .play(player, cycle, crate::scripting::performer::MOVE_BLEND)
                             .repeat()
                             .set_speed(rate)
-                            .set_seek_time(held.offset);
+                            .set_seek_time(phase);
                     }
                 }
                 // A path that ended under the start stops now (mode 2 with state 3: mode 8).
@@ -783,21 +799,21 @@ fn walk(
                         1.0,
                     ));
                     transitions.play(player, node, crate::scripting::performer::MOVE_BLEND);
-                    let offset = performer.and_then(|p| p.offsets.get(&row)).copied().unwrap_or(0.0);
                     walker.held = Some(Held {
                         kind: Kind::Start,
                         row,
                         node,
-                        offset,
                     });
                     began = true;
                 }
                 (None, Some(player), Some(transitions)) => {
                     if let Some((cycle, rate)) = performer.and_then(|p| p.cycle(walker.running)) {
+                        let phase = walker.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0);
                         transitions
                             .play(player, cycle, crate::scripting::performer::MOVE_BLEND)
                             .repeat()
-                            .set_speed(rate);
+                            .set_speed(rate)
+                            .set_seek_time(phase);
                     }
                 }
                 _ => {}
@@ -838,7 +854,6 @@ fn walk(
                         kind: Kind::Turn,
                         row,
                         node,
-                        offset: 0.0,
                     });
                     began = true;
                 }
@@ -1070,6 +1085,7 @@ fn walk(
             // the main clip's, which the fades leave what they leave (ClipSet::set_shares; the exe's own weights are
             // absolute; review of #368, finding 2).
             let mut shares: Vec<(AnimationNodeIndex, f32)> = Vec::new();
+            let mut phase: Option<f32> = None;
             if let Some((left_node, right_node)) = walker.run_lean {
                 for (node, weight) in [(left_node, left), (right_node, right)] {
                     if walking && leaning && weight > 0.0 {
@@ -1093,7 +1109,10 @@ fn walk(
                 let wanted = walking && (Some(node) == cycle || blended);
                 if wanted {
                     if !player.is_playing_animation(node) {
-                        player.play(node).repeat();
+                        // The loops restart together, at the phase a clip's event 26 left (`StartLeafClips` 0x00A69AD0).
+                        let at =
+                            *phase.get_or_insert_with(|| walker.leaf_phase.restart(false, 0.0, 0.0).unwrap_or(0.0));
+                        player.play(node).repeat().set_seek_time(at);
                     }
                     if let Some(active) = player.animation_mut(node) {
                         active.set_speed(rate);

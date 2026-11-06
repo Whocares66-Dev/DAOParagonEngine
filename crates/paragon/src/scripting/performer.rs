@@ -141,8 +141,6 @@ pub struct Performer {
     pub(super) upper: Option<(AnimationNodeIndex, f32, f32)>,
     /// A Sheathing command waiting out its delay (the draw's 0 to 99 ms, the sheathing's 1 to 3 s).
     pub(super) deferred: Option<CommandData>,
-    /// Where a turned start's clip leaves the run cycle (its MvmtSetOffset event, in seconds), by row.
-    pub offsets: HashMap<i32, f32>,
     /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
     /// (`evade`).
     pub(super) evade_for: Option<u32>,
@@ -179,22 +177,6 @@ pub(super) struct Blow {
 }
 
 pub use paragon_core::performing::TRANSITIONS;
-
-/// Where a start clip leaves the cycle it hands to: its MvmtSetOffset event (26), the string a number
-/// of frames at 30 a second, in seconds; 0 for none.
-pub fn start_offset(install: &daolib_sys::Index, file: &str) -> f32 {
-    let _phase = daolib_sys::profile::phase("start_offset");
-    let stem = file.strip_suffix(".ani").unwrap_or(file);
-    install
-        .read(&format!("{stem}.evt"))
-        .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .find(|e| e.id == 26)
-        .and_then(|e| e.text.trim().parse::<f32>().ok())
-        .map_or(0.0, |frames| frames / 30.0)
-}
 
 pub use paragon_core::performing::DRAWS;
 
@@ -1111,7 +1093,6 @@ impl Performer {
             upper: None,
             drawing: None,
             deferred: None,
-            offsets: HashMap::default(),
             evade_for: None,
             wield: 1,
             pose: None,
@@ -1167,7 +1148,6 @@ impl Performer {
         self.swing_events = figure.swing_events;
         self.cast_events = figure.cast_events;
         self.dual_wield = figure.dual_wield;
-        self.offsets = figure.offsets;
         self.wield = figure.wield;
         self.layers = figure.layers;
         self.additive = figure.additive;

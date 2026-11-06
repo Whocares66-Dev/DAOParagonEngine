@@ -179,6 +179,29 @@ pub fn obstacles(
         .collect()
 }
 
+/// Where the walk and run loops next restart: a clip's event 26 (`MvmtSetOffset`) leaves a frame's phase (`OnAnimEvent`
+/// 0x00A6BFA0 case 0x1A: the text's integer over 30, in seconds, replacing any before it), and `StartLeafClips` (0x00A69AD0)
+/// restarts the loops at it and forgets it. The run's start clips name where their cycle picks up.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LeafPhase(f32);
+
+impl LeafPhase {
+    /// Event 26's text (`ForScript_StringToInt`: no number is 0).
+    pub fn set_from_text(&mut self, text: &str) {
+        let frames: i32 = text.trim().parse().unwrap_or(0);
+        self.0 = frames as f32 / 30.0;
+    }
+
+    /// `StartLeafClips`: with the loops armed (running) and the `Motion` weight at 0.01 or more they stay as they are (None);
+    /// otherwise they restart `arg` plus the phase in, which is cleared.
+    pub fn restart(&mut self, armed: bool, motion_weight: f32, arg: f32) -> Option<f32> {
+        if armed && motion_weight >= 0.01 {
+            return None;
+        }
+        Some(arg + std::mem::take(&mut self.0))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,5 +315,15 @@ mod tests {
     fn the_yaw_takes_the_shortest_way() {
         let y = lerp_yaw(3.0, -3.0, 50, 50, 100);
         assert!((y - (std::f32::consts::TAU - 3.0)).abs() < 1e-4, "{y}");
+    }
+
+    /// The loops take up where the last event 26 said, once; loops already running are left alone (0x00A69AD0).
+    #[test]
+    fn the_loops_restart_at_the_phase_a_clip_left_once() {
+        let mut p = LeafPhase::default();
+        p.set_from_text(" 15 ");
+        assert_eq!(p.restart(true, 1.0, 0.0), None);
+        assert_eq!(p.restart(true, 0.0, 0.0), Some(0.5));
+        assert_eq!(p.restart(false, 0.0, 0.0), Some(0.0));
     }
 }

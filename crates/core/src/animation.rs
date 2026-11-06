@@ -3,6 +3,7 @@
 //! game's own space, z up) and no engine, asset or clock in them. The app crate (`paragon`, creature/) reads its components,
 //! calls these with the frame's seconds and writes the answer to the bones and the players.
 
+pub mod body_overlay;
 pub mod character;
 pub mod clip_set;
 pub mod face;

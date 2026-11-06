@@ -30,7 +30,9 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use daolib_sys::{Face, FaceActor, FaceSet, Gff4, Index};
-use paragon_core::animation::face::{face_time, fade_done, fade_weight, line_of};
+use paragon_core::animation::face::{
+    Tick, bind_levels, bone_takes, clock_position, face_time, fade_done, fade_weight, line_of, step, tick_of,
+};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// MMHFacialAnimationBlueprintName on a head's model.
@@ -67,6 +69,9 @@ struct Applied {
 pub struct FaceRig {
     actor: Arc<FaceActor>,
     bones: Vec<Option<Entity>>,
+    /// Each bone's bind level (`BindBone` 0x0084EA30): all 0, the whole tree, until the level-1 subtree's root is read
+    /// (INFERRED #169: the object's +0xEC string names it).
+    levels: Vec<i32>,
     applied: HashMap<Entity, Applied>,
 }
 
@@ -76,6 +81,8 @@ pub struct FaceFade {
     face: Face,
     /// When the voice was stopped, on the frame clock.
     since: f32,
+    /// The player's level it was playing at.
+    level: i32,
 }
 
 /// A face animation playing on a creature, for the voice of a slot (or none: a cut's).
@@ -87,6 +94,10 @@ pub struct FacePlay {
     /// When it began on the frame clock, for a face with no sound to follow.
     started: f32,
     end: f32,
+    /// The player's bone level (+0x80): `PlayVO` plays at 0, every bone; a cut's face at its `FaHeadMove` byte.
+    level: i32,
+    /// `PlayAnimation`'s loop argument (+0x7C): `PlayVO` passes 0, so a voice's face never loops.
+    looping: bool,
     face: Option<Face>,
     /// Seconds into the animation as last evaluated.
     pub at: f32,
@@ -159,9 +170,11 @@ pub fn rig(install: &Index, models: &[String], bones: &HashMap<String, Entity>) 
         found.iter().flatten().count(),
         found.len()
     );
+    let levels = bind_levels(&vec![None; found.len()], None);
     Some(FaceRig {
         actor,
         bones: found,
+        levels,
         applied: HashMap::default(),
     })
 }
@@ -191,6 +204,8 @@ pub fn named(install: &Index, name: &str, started: f32) -> Option<FacePlay> {
         anim,
         slot: None,
         started,
+        level: 0,
+        looping: false,
         face: None,
         at: 0.0,
     })
@@ -213,7 +228,11 @@ fn begin(
         let mut entity = commands.entity(e);
         entity.remove::<FacePlay>();
         if let Some(face) = p.face.clone() {
-            entity.insert(FaceFade { face, since: now });
+            entity.insert(FaceFade {
+                face,
+                since: now,
+                level: p.level,
+            });
         }
     };
     for Hush(slot) in hushes.read() {
@@ -251,6 +270,8 @@ fn begin(
             anim,
             slot: Some(s.slot),
             started: time.elapsed_secs(),
+            level: 0,
+            looping: false,
             face: None,
             at: 0.0,
         });
@@ -273,8 +294,19 @@ fn clock(
             .slot
             .and_then(|slot| voices.iter().find(|(s, _)| s.0 == slot))
             .and_then(|(_, sink)| sink.map(|s| s.position().as_secs_f32()));
-        let t = face_time(heard, time.elapsed_secs(), play.started, play.end);
+        // The voice's position is the clock unless the manager's ignore flag (0x0084D370) is set, which only the
+        // `capturemovie` option does: never here.
+        let heard = clock_position(heard, false);
+        let now = time.elapsed_secs();
+        let t = face_time(heard, now, play.started, play.end);
         play.at = t;
+        // A finished face with the loop flag plays again (the player's Update 0x00850FB0). The voice it stops there is
+        // not restarted: a voice's face never loops, so only a cut's face does. PARTIAL: the face does not start the voice
+        // (it follows the voice, `audio::VOICE_START_UP`).
+        let tick = tick_of(true, heard.unwrap_or(now - play.started), play.end);
+        if tick == Tick::Finished && step(tick, true, play.looping, false).restart {
+            play.started = now;
+        }
         play.face = rig.actor.evaluate(&play.set, play.anim, t);
     }
     for (entity, fade) in &fades {
@@ -309,14 +341,18 @@ fn apply(
 ) {
     for (of, mut rig) in &mut rigs {
         // A face playing at full weight, else a stopped one's snapshot at w = 1 - 0.5 d.
-        let (face, weight) = match (plays.get(of.0).ok().and_then(|p| p.face.as_ref()), fades.get(of.0)) {
-            (Some(face), _) => (face, 1.0),
-            (None, Ok(fade)) => (&fade.face, fade_weight(time.elapsed_secs(), fade.since)),
+        let playing = plays.get(of.0).ok().and_then(|p| p.face.as_ref().map(|f| (f, p.level)));
+        let (face, weight, level) = match (playing, fades.get(of.0)) {
+            (Some((face, level)), _) => (face, 1.0, level),
+            (None, Ok(fade)) => (&fade.face, fade_weight(time.elapsed_secs(), fade.since), fade.level),
             _ => continue,
         };
         let mut applied = Vec::new();
-        for (bone, f) in rig.bones.iter().zip(&face.bones) {
+        for ((bone, f), &bound) in rig.bones.iter().zip(&face.bones).zip(&rig.levels) {
             let Some(bone) = *bone else { continue };
+            if !bone_takes(bound, level) {
+                continue;
+            }
             let Ok(mut t) = bones.get_mut(bone) else { continue };
             let base = (t.translation, t.rotation);
             // As the engine hands it to the node (the turn from the reference, {x, z, y, -w}): the model's nodes

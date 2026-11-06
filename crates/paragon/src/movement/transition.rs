@@ -42,14 +42,12 @@ pub enum Kind {
     Turn,
 }
 
-/// A transition clip under way: its kind, its anim_base row, its node in the creature's graph, and for a start where
-/// the cycle takes up after it (its MvmtSetOffset, seconds).
+/// A transition clip under way: its kind, its anim_base row and its node in the creature's graph.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Held {
     pub kind: Kind,
     pub row: i32,
     pub node: AnimationNodeIndex,
-    pub offset: f32,
 }
 
 /// anim_base's `pause`: a stop clip's own event 25 names it, which the chooser answers as none
@@ -170,8 +168,18 @@ pub struct SetTransition {
     pub from_loop: bool,
 }
 
+/// A clip's event 26 (`MvmtSetOffset`), reached: its text, the frame (at 30 a second) the walk and run loops next restart at
+/// (`OnAnimEvent` 0x00A6BFA0 case 0x1A, whatever clip raises it).
+#[derive(Message, Clone, Debug, PartialEq, Eq)]
+pub struct SetOffset {
+    pub entity: Entity,
+    pub text: String,
+}
+
 /// The event id of `MvmtSetTransition` (events.gda).
 const SET_TRANSITION: u32 = 25;
+/// The event id of `MvmtSetOffset`.
+const SET_OFFSET: u32 = 26;
 
 /// A clip's event 25s put into the Bevy clip (the clip's `.evt`), each raising [`SetTransition`].
 ///
@@ -181,6 +189,15 @@ const SET_TRANSITION: u32 = 25;
 /// whose `.gad` moves nothing is taken as a movement loop of the run set (a human's walk loop raises none), and one that
 /// moves as a transition clip.
 pub fn add_events(install: &Index, file: &str, events: &[daolib_sys::ClipEvent], clip: &mut AnimationClip) {
+    for e in events.iter().filter(|e| e.id == SET_OFFSET) {
+        let text = e.text.clone();
+        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
+            commands.write_message(SetOffset {
+                entity,
+                text: text.clone(),
+            });
+        });
+    }
     let mut ours = events.iter().filter(|e| e.id == SET_TRANSITION).peekable();
     if ours.peek().is_none() {
         return;

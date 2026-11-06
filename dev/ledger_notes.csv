@@ -4727,6 +4727,7 @@ gog,decision,note
 0x007dacc0,not-needed,ActionLightRadius constructor.
 0x007dace0,not-needed,ActionLightIntensity constructor.
 0x007dad00,not-needed,ActionLightColor constructor.
+0x007e04e0,not-needed,"EC::Cutscene::Actor::~Actor: teardown of the cutscene actor; its one rule (slot 1 of the body overlay set to 0 for race 1000) belongs to paragon_core::animation::body_overlay, which nothing in the app plays yet."
 0x007e45e0,not-needed,CCAreaOfEffectObject::FreeStateBuffers frees the state-animation buffers; Paragon keeps no per-state animation buffers
 0x007e4680,not-needed,"CCAreaOfEffectObject::SetStateAnimation sets a state's anim_NN visual; the area's visual is the effect's crust row, drawn by the host"
 0x007e4780,not-needed,CCAreaOfEffectObject::AIUpdate only moves the state-animation flags (state 1 to 2) and a visual-ready flag; no rule
@@ -5633,6 +5634,7 @@ gog,decision,note
 0x0084d120,not-needed,"FacialAnimation::FacialAnimationManager::EraseBlueprint: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x0084d1a0,replaced,FacialAnimation::FacialAnimationManager::UnloadBlueprint: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
 0x0084d2f0,not-needed,FacialAnimation::FacialAnimationManager::~FacialAnimationManager: destructor of engine plumbing: Rust drops what it owns
+0x0084d370,replaced,"FacialAnimationManager::SetIgnoreVoicePosition: the same byte as UpdatePlayers 0x0084CAF0 hands each Update (+0xC8), set only by the capturemovie launch option; paragon_core::animation::face::clock_position takes it as an argument, always false in the app (creature/face.rs)."
 0x0084d380,not-needed,"FacialAnimation::FacialAnimationManager::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x0084d3a0,replaced,FacialAnimation::FacialAnimationManager::CreatePlayer: the FaceFX manager's registry of actors and anim sets: creature/face.rs reads each line's .fxe through DAOLib's FaceSet and keeps the set it plays
 0x0084d460,not-needed,hash_map insert: Rust's HashMap replaces the container
