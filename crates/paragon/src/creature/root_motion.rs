@@ -90,7 +90,9 @@ impl RootMotion {
     /// The clip's root motion from the creature's place and facing now, scaled by the controller's translation and yaw
     /// scales, its time running at the clip's play rate.
     pub fn start(gad: Arc<Gad>, from: Vec3, facing: f32, translation_scale: f32, yaw_scale: f32, rate: f32) -> Self {
-        let turns = gad.yaw_degrees().abs() > 1e-3;
+        // HasGobYaw (0x00A394F0, from UpdateMovement 0x006BBA83): the yaw (degrees, Quaternion::Yaw 0x004EE310) of the clip's
+        // rotation at its length (GetGobRotation 0x00A38F70) is above 1e-6 (0x00B58C98) in absolute value.
+        let turns = gad.yaw_degrees().abs() > 1e-6;
         Self {
             gad,
             from,

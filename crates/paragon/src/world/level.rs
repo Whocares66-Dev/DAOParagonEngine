@@ -5291,7 +5291,8 @@ impl Drawing<'_, '_, '_, '_> {
             .zip(nodes.iter().zip(&lengths))
             .map(|(&id, (&node, &length))| (id, (node, length)))
             .collect();
-        // Its speeds (apr_base): it walks at Game_WalkSpeed, its cycle covering Anim_WalkSpeed.
+        // Its speeds (apr_base, read as MovementAnimController::LoadAppearance 0x00A6B2B0 does): it walks at Game_WalkSpeed,
+        // its cycle covering Anim_WalkSpeed.
         let speed_of = |column: &str| {
             built
                 .appearance
