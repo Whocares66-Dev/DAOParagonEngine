@@ -57,6 +57,9 @@ pub struct LevelLights {
     /// Each room's EnvRoomLightVisList (3164), which CRoom::vfunction4 (0x005D3C73) reads into the room's +0xC0:
     /// the rooms its lights reach besides its own (the room test, 0x0053D210).
     pub(crate) light_vis: HashMap<i32, Vec<i32>>,
+    /// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), which a room level's shadows
+    /// follow from the controlled creature's room (render/shadow.rs `steer_sun`).
+    pub(crate) shadow_rooms: HashMap<i32, paragon_core::light::DynShadow>,
     /// Whether the figures' sun follows the cell's light subset (EnvAreaSunlightCanBeOccludedChar, 3148), and
     /// of each subset (LvlLightSubsetList, 3800) whether it lets the sun in: its first entry -1 (0x00462470).
     pub(crate) sun_occluded_char: bool,
@@ -3152,7 +3155,8 @@ fn room_lights(
 /// atmosphere's AtmoFogColor, AtmoFogIntensity and AtmoFogCap, where the intensity is not 0), its
 /// glow (da_bloom's GlowIntensity) and its frame effects.
 fn area_look(layout: &LevelLayout) -> AreaLook {
-    // The sun as the engine's LightManager gives it (GetSun 0x004625D0, lib-agent-2, #78): a chunked
+    // The sun as the engine's LightManager gives it (GetSun 0x004625D0, which `BeginUpdate` 0x00462800 calls each frame;
+    // lib-agent-2, #78): a chunked
     // area's direction as stored, SunlightColor on level meshes and SunlightColorChar on figures; a
     // room level (not chunked) none at all, whatever its .arl stores. The figures' fade to 0.1 in a
     // terrain level's rooms that occlude characters (CanBeOccludedChar) is figure_light.rs's.
@@ -3438,13 +3442,18 @@ pub fn spawn_level(
         .unwrap_or_default();
     let rooms_phase = daolib_sys::profile::phase("rooms read");
     let mut light_vis: HashMap<i32, Vec<i32>> = HashMap::default();
+    let mut shadow_rooms = HashMap::default();
     let rooms: Vec<(String, Room)> = room_names(&install.0, &level.0)
         .into_iter()
-        .filter_map(
-            |name| match install.0.read(&name).and_then(|bytes| Room::parse(&bytes)) {
-                Ok(room) => {
+        .filter_map(|name| {
+            match install.0.read(&name).and_then(|bytes| {
+                let shadow = crate::render::shadow::dyn_shadow_of(&bytes);
+                Room::parse(&bytes).map(|room| (room, shadow))
+            }) {
+                Ok((room, shadow)) => {
                     if let Some(&id) = room_ids.get(&name.strip_suffix(".rml").unwrap_or(&name).to_ascii_lowercase()) {
                         light_vis.insert(id, room.light_vis());
+                        shadow_rooms.extend(shadow.map(|s| (id, s)));
                     }
                     Some((name, room))
                 }
@@ -3452,8 +3461,8 @@ pub fn spawn_level(
                     warn!("{name}: {e}");
                     None
                 }
-            },
-        )
+            }
+        })
         .collect();
 
     drop(rooms_phase);
@@ -3500,6 +3509,14 @@ pub fn spawn_level(
         if std::env::var_os("PARAGON_NO_SUN_SHADOWS").is_none() {
             commands.spawn((crate::render::shadow::vanilla_sun(direction), ChildOf(world)));
         }
+    } else if !level_layout.as_ref().is_some_and(|l| l.chunked)
+        && shadow_rooms.values().any(|s| s.enabled)
+        && std::env::var_os("PARAGON_NO_SUN_SHADOWS").is_none()
+    {
+        // A room level has no sun, and its shadows follow a room's dynamic shadow (`steer_sun`): the sun that casts them
+        // starts straight down (LightManagerDefault's +0xC0, 0x00464CF8). INFERRED: the maps are not otherwise gated
+        // here (the flags at 0x00C1E7E4 are unread).
+        commands.spawn((crate::render::shadow::vanilla_sun(Vec3::NEG_Z), ChildOf(world)));
     }
     // A lamp with an IntensityVariation above 0 flickers (render/lamp_flicker.rs): its entity holds the one factor both
     // paths read, the enhanced path's point light and the vanilla path's registers.
@@ -3877,6 +3894,7 @@ pub fn spawn_level(
         probes: loader.probes.clone(),
         fills: fills.clone(),
         light_vis,
+        shadow_rooms,
         sun_occluded_char: level_layout
             .as_ref()
             .is_some_and(|l| l.chunked && l.sun_occluded_char == Some(true)),

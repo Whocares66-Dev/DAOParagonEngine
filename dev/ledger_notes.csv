@@ -125,15 +125,37 @@ gog,decision,note
 0x00461400,replaced,"core's ffx::Read (DAOLib) parses the .ffx.xml; render/frame.rs Program/Instance builds effects, resources and stages from it"
 0x004614b0,not-needed,"construction, teardown and resource ownership of the effect classes: Rust ownership"
 0x00461840,not-needed,"construction, teardown and resource ownership of the effect classes: Rust ownership"
+0x00461f40,replaced,"MarkChanged bumps the lights-changed stamp; Paragon re-chooses every frame from the current lamps, so it keeps no stamp (render/figure_light.rs)."
+0x00461f60,replaced,MarkLayoutChanged bumps the layout stamp the cutscene player raises; Paragon has no per-state stamp and re-chooses each frame (render/figure_light.rs).
+0x00461f80,replaced,NextFrame bumps the frame stamp that limits ChooseForMoving to once a frame; light_figures runs once a frame (render/figure_light.rs).
 0x00461fa0,replaced,"Math::Vector4f::operator=: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00461fd0,replaced,"Math::Vector4f::UnitW: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00462010,replaced,"Math::Vector4f::ScaledXYZ: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00462060,replaced,"Math::Vector4f::NormalizedXYZ: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00462180,replaced,"Math::Vector4f::Vector4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004621a0,replaced,"Math::VectorUA4f::VectorUA4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
-0x004628a0,not-needed,General::SafePointerList<Renderer::ObjectNodeLightReference>::RemoveReference: Weak/strong pointer bookkeeping of the resource and render objects; Rust ownership and Bevy handles replace it.
-0x00462920,not-needed,General::SafePointer<Renderer::ObjectNodeLightReference>::Reset: Weak/strong pointer bookkeeping of the resource and render objects; Rust ownership and Bevy handles replace it.
-0x004629c0,not-needed,General::SafePointerList<Renderer::ObjectNodeLightReference>::AddReference: Weak/strong pointer bookkeeping of the resource and render objects; Rust ownership and Bevy handles replace it.
+0x004621d0,not-needed,"ScoreGreater is stored in each list but never called; the sort is LightBefore (0x00461EB0), which figure_light.rs `choose` follows."
+0x004622c0,replaced,"LightSubsetOf gives the walk grid subset under a figure; figure_light.rs reads the grid cell directly (SunShare); the cutscene byte that clears it (CutscenePlayer +0x28) is not read, see the report."
+0x004622f0,not-needed,vector at-or-empty accessor.
+0x00462320,not-needed,"LightGroup::SlotAt accessor (only the tree probe walker calls it, see UpdateLightProbe)."
+0x004628a0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x00462920,not-needed,SafePointer Reset.
+0x004629c0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x004629e0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x00462a10,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x00462ce0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x00463280,not-needed,constructor.
+0x004632b0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x004632d0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x004632f0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x00463790,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x004637b0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x00464960,not-needed,swap-remove on the list's vector.
+0x00464a30,not-needed,constructor.
+0x00464b50,not-needed,LightList::Erase finds a reference by light and swap-removes it: container upkeep of the lists Paragon replaces with Vec.
+0x00464be0,not-needed,"LightManagerDefault constructor: the lists, stamps and the shadow direction starting at (0, 0, -1) (core light.rs ShadowDirection::default)."
+0x00464e30,replaced,"AddLights sorts an object's lights into the six lists by kind and affect domain; Paragon builds its lamp, fill and probe lists once at level load (world/level.rs room_lights, LevelLights) and the effect lights in render/vfx/lights.rs."
+0x00465190,replaced,RemoveLights takes an object's lights out of the lists; the level's are fixed and an effect's light is dropped with its entity (render/vfx/lights.rs).
 0x004655a0,not-needed,"camera object plumbing, submission queue and unread fields (+0x138 never written in the shipped game, +0x13C is the sky time read by sky.rs): Bevy's camera components replace the class"
 0x004655b0,replaced,Bevy's Camera viewport and window resize; pixel-aspect factor is camera/projection.rs's PixelAspect (the only part of ApplyViewport the picture shows)
 0x00465600,replaced,Bevy's Camera viewport and window resize; pixel-aspect factor is camera/projection.rs's PixelAspect (the only part of ApplyViewport the picture shows)
@@ -164,7 +186,22 @@ gog,decision,note
 0x00468f20,replaced,Renderer::MoviePlayerInternal::ClearPreloaded: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x004694f0,not-needed,"Stub::JumpMember4VirtualSlot1: Entry point, folded stub or thunk."
 0x00469500,not-needed,"Stub::JumpMember4VirtualSlot2: Entry point, folded stub or thunk."
-0x0046a5c0,not-needed,General::SafePointerList<Renderer::ObjectNodeLightReference>::ReleaseStrongReference: Weak/strong pointer bookkeeping of the resource and render objects; Rust ownership and Bevy handles replace it.
+0x0046a5c0,not-needed,SafePointerList reference release.
+0x0046a5e0,not-needed,SafePointer MakeWeak.
+0x0046aeb0,not-needed,LightList::Clear deletes the slots and the vector storage: container upkeep.
+0x0046afd0,not-needed,constructor.
+0x0046afe0,not-needed,ClearKeepStorage: container upkeep.
+0x0046aff0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0046b040,not-needed,destructor.
+0x0046b1e0,replaced,"SetDefaultProbeCube loads default_blackcubemap.dds for a state with no probe; LevelLights.black_cube (world/level.rs, 0x0046B80F-0x0046B8F9)."
+0x0046b920,not-needed,constructor.
+0x0046bae0,not-needed,destructor.
+0x0046baf0,replaced,"ProvideLightParams hands the 0xD0-byte light register block to the material; the DaoCharacter material carries the same registers (render/figure_light.rs, material.rs)."
+0x0046bb30,replaced,ProvideLightProbeCube hands the state's cube handle to the material (smpCubemap0); DaoCharacter takes the probe's cube (render/figure_light.rs).
+0x0046bb80,replaced,"LightState::SetSun stores the sun direction and colour at +0x60/+0x70; the sun registers of DaoCharacterParams, set by SunShare (render/figure_light.rs)."
+0x0046bc40,replaced,ProvideLightProbeIrradiance copies the probe's three irradiance matrices into the shader constants; DaoCharacterParams holds them (render/figure_light.rs).
+0x0046be70,replaced,SetShaderControlBooleans picks shader variants by whether each static light slot and the sun are present; the ported shader runs its lights at zero colour for an empty slot (render/material.rs DaoCharacter).
+0x0046c440,not-needed,LightState_Complete: the constructor plus three fields and two shared Vector4 arrays' sizes.
 0x0046c720,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
 0x0046c740,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
 0x0046c7f0,not-needed,the program's per-frame node lists and filtered-pass bookkeeping of the engine's own submission; Bevy extracts and queues its phases
@@ -704,7 +741,7 @@ gog,decision,note
 0x004f41d0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
 0x004f4250,replaced,resolving an instance's parameter values for a pass: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table); the draw's constants are Bevy bind groups
 0x004f4670,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
-0x004f4760,replaced,"the per-mesh lightmap place and atlas: render/material.rs DaoStaticParams lightmap_offset_scale, filled by world/level.rs"
+0x004f4760,replaced,sets mml_vLightmapOffsetAndScale on a material instance; the level materials' lightmap offset-and-scale parameter (render/material.rs).
 0x004f4780,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
 0x004f4a60,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
 0x004f4c20,not-needed,per-instance cache of each pass's D3D state blocks and bound parameters; Bevy's pipeline specialisation (render/state.rs Draw key) does the job
@@ -716,7 +753,7 @@ gog,decision,note
 0x004f5ce0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
 0x004f5dc0,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
 0x004f5e30,replaced,an instance's parameter overrides by kind and name: render/material.rs (each Bevy material holds its own parameters; pass_values is ApplyParamDefaults' table)
-0x004f64c0,replaced,"the per-mesh lightmap place and atlas: render/material.rs DaoStaticParams lightmap_offset_scale, filled by world/level.rs"
+0x004f64c0,replaced,the mesh node's texture override that skips mml_tLightmap; the level loader binds a part's lightmap separately from its other textures (world/level.rs).
 0x004f6a70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x004f6a90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x004f7020,not-needed,memory accounting and resource walking for the engine's own caches
@@ -832,7 +869,7 @@ gog,decision,note
 0x00510400,replaced,Renderer::MoviePlayerInternal::SetVolume: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x005108e0,not-needed,GUI::InstallScaleformAllocators: Installs Scaleform's allocators; Ruffle hosts the movies.
 0x005150c0,replaced,"ECBase::ECDynArray<std::wstring>::InsertAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x005272f0,replaced,"light quality is read once from the options (render/shadow.rs graphics_detail, figure_light.rs); no runtime re-apply over scene managers"
+0x005272f0,not-needed,ApplySceneLightQuality hands a scene its detail-level light capacities; Paragon starts at one detail (render/figure_light.rs STATIC_LIGHTS) and reads the options once.
 0x00527310,replaced,the camera's ClearColor in Bevy
 0x00527320,not-needed,"console and debug overlay, debug geometry, display-mode enumeration, movie player getter and the cutscene flag (read nowhere in the draw): none has a use here"
 0x00527520,replaced,"Bevy's world, cameras and entities: scenes are level roots, models spawn through Paragon's loader, off-screen scenes are ui/portrait.rs and ui/paperdoll.rs cameras; world-visible switch not ported (a full-screen GUI scene hiding the world is on the list below)"
@@ -869,7 +906,7 @@ gog,decision,note
 0x00528050,replaced,the shadow maps' Quality and the frame effects' on flag (frame.rs runs(); the options' EnableFrameBufferEffects); off-screen scenes have their own cameras without them
 0x00528060,not-needed,forwards x to two textures that stay null
 0x00528170,replaced,"Bevy's world, cameras and entities: scenes are level roots, models spawn through Paragon's loader, off-screen scenes are ui/portrait.rs and ui/paperdoll.rs cameras; world-visible switch not ported (a full-screen GUI scene hiding the world is on the list below)"
-0x00528450,replaced,"light quality is read once from the options (render/shadow.rs graphics_detail, figure_light.rs); no runtime re-apply over scene managers"
+0x00528450,not-needed,ApplyLightQuality re-applies the capacities on a detail change at run time; Paragon reads the options once.
 0x005284e0,replaced,PARAGON_SCREENSHOT and the remote screenshot (bevy's screenshot); numbered TGA dump not needed
 0x005287b0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x00528b00,replaced,"Bevy's world, cameras and entities: scenes are level roots, models spawn through Paragon's loader, off-screen scenes are ui/portrait.rs and ui/paperdoll.rs cameras; world-visible switch not ported (a full-screen GUI scene hiding the world is on the list below)"
@@ -904,6 +941,7 @@ gog,decision,note
 0x0052D0E0,not-needed,"WindProxy::UpdateWind: repeats the pick"
 0x0052d160,not-needed,Constructor of the .phy shape prototype (poses and type); core reads a .phy straight into its shapes (Collision::add_prop).
 0x0052d380,not-needed,Constructor of the .phy shape prototype (poses and type); core reads a .phy straight into its shapes (Collision::add_prop).
+0x0052d6d0,replaced,SpeedTree::SetLightDirection stores the normalised light direction and its azimuth and elevation for the tree shaders; render/trees.rs takes the sun direction from the level (area_look).
 0x0052dd20,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
 0x0052e0d0,not-needed,destructor: Rust ownership
 0x0052e150,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
@@ -1059,7 +1097,24 @@ gog,decision,note
 0x0053c6f0,not-needed,destructor: Rust ownership
 0x0053c710,not-needed,"the engine's own bitmap-font draw (debug and in-engine text); the game's interface text is Scaleform, played by Ruffle (ui/gui.rs)"
 0x0053c770,not-needed,"constructor, copy or assignment: plumbing"
+0x0053c850,not-needed,GetName adjustor: the node's blueprint name; debug naming.
+0x0053c860,not-needed,GetExportValue forwards to the exporter (editor).
+0x0053c8e0,replaced,the probe's cube handle; LevelProbe.cube.
+0x0053c8f0,replaced,the probe's red irradiance matrix; LevelProbe.irradiance.
+0x0053c900,replaced,the probe's green irradiance matrix; LevelProbe.irradiance.
+0x0053c910,replaced,the probe's blue irradiance matrix; LevelProbe.irradiance.
+0x0053c920,not-needed,GetExportValue is a jmp thunk to the export reader of the model exporter (editor).
+0x0053c930,not-needed,the ambient light's export value (editor/exporter tag).
+0x0053c960,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053c9a0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053c9e0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
 0x0053ca70,replaced,"Math::Matrix4x4f::GetTranslationDivW: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x0053cad0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053caf0,not-needed,constructor.
+0x0053cb70,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cb80,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cb90,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cba0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
 0x0053cbb0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0053cbc0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
 0x0053cbd0,replaced,"transforms and bounds: Bevy's Transform, GlobalTransform and Aabb with the Z-up root (world/level.rs, creature/figure.rs)"
@@ -1067,6 +1122,31 @@ gog,decision,note
 0x0053cbf0,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0053cc00,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
 0x0053cc20,replaced,"the PhysX actors bound to nodes: Paragon's own physics and cloth (dev/PHYSX.md, render/vfx emitters)"
+0x0053cc50,not-needed,destructor.
+0x0053cc90,replaced,"ILight GetPosition returns the node's position; a lamp's position is LevelLamp.at, an effect light's its node's transform."
+0x0053cca0,not-needed,constructor.
+0x0053cd20,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cd30,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cd40,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cd50,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cd60,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cec0,not-needed,constructor.
+0x0053cf00,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cf10,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cf20,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cf30,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cf40,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cf70,not-needed,constructor.
+0x0053cfd0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cfe0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053cff0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053d000,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053d010,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053d0a0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053d0c0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053d110,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053d130,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0053d150,replaced,"ObjectNodeLight::SetRoom stores the room id and room on the light and its children; a lamp's or probe's room is its .rml's (LevelLamp.room, LevelProbe.room), the room test is figure_light.rs room_passes."
 0x0053d4e0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x0053d520,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
 0x0053d5a0,not-needed,"Direct3D 9 draw plumbing: Paragon builds a Bevy mesh and material per emitter or cloth (render/vfx/emitter/fill.rs, render/cloth.rs)"
@@ -1176,7 +1256,7 @@ gog,decision,note
 0x00544e20,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00545170,replaced,"Bevy's AnimationGraph (blend and additive-blend nodes, creature/anim.rs) samples and blends the clip's curves; the rules that are the game's own (override, additive, weight shares) are core clip_set.rs"
 0x00545830,replaced,trigger sub-objects and segment tests: triggers' volumes are read by core's area data and tested in the script world (world/)
-0x00545a90,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00545a90,replaced,SetLightmapOnMeshNodes applies an atlas and its rectangle to the model's mesh nodes (by name or all); world/level.rs does it per part at spawn.
 0x00545c20,replaced,plain field access: the value is a Bevy component or resource where Paragon needs it (see the ported flag rules in core scene_object.rs)
 0x00545c90,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
 0x00545d20,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
@@ -1261,7 +1341,7 @@ gog,decision,note
 0x0054d4b0,replaced,"the animation task's trees and tracks: Bevy's AnimationPlayer and the clip set (creature/clipset.rs, creature/tree_set.rs), the face (creature/face.rs)"
 0x0054d730,replaced,render/vfx/start.rs: BindEmittersToPhysics 0x0054DD80's shapes come from the owner's PhysicsPart (BoundShape)
 0x0054d790,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
-0x0054d7c0,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
+0x0054d7c0,replaced,"Object::AddLightNode records a light interface once on the object; Paragon keeps a model's lights as spawned entities (world/level.rs, render/vfx/lights.rs)."
 0x0054d7f0,replaced,emitter nodes: the effect player (render/vfx/)
 0x0054dac0,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x0054db60,not-needed,memory accounting and tooling enumeration (the exe's resource budget); Paragon has no such budget
@@ -1405,7 +1485,7 @@ gog,decision,note
 0x00559620,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00559be0,not-needed,debug primitive meshes of the renderer (physics-shape debug draw); no use in Paragon
 0x00559d60,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
-0x00559d70,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
+0x00559d70,replaced,ObjectNodeMesh::SetLightmapOffsetAndScale forwards to the material instance; the same parameter (render/material.rs).
 0x00559d80,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
 0x00559dd0,replaced,"the D3D draw batch and bone palette: Bevy's renderer and skinning draw the meshes (render/, creature/figure.rs)"
 0x00559e10,not-needed,"IObjectNodeMesh::SetColor writes the mesh node's material parameter 'color' (the debug primitives' material); no direct caller, reached by slot from the primitive code. INFERRED: no gameplay caller (the gameplay tint is mml_vTintColor, render/glow.rs)"
@@ -1504,7 +1584,29 @@ gog,decision,note
 0x0055f060,replaced,"the node tree, attachment and lookup by name: Bevy's entity hierarchy, Name and transform propagation (creature/figure.rs, world/level.rs); a room is the level's RoomVisibility (world/rooms.rs)"
 0x0055f080,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x0055f140,replaced,emitter nodes: the effect player (render/vfx/)
+0x0055f1e0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0055f220,replaced,PointLightBlueprint::ConstructNode makes the node; the lamp is a LevelLamp (world/level.rs).
+0x0055f280,replaced,AmbientLightBlueprint::ConstructNode makes the node; the ambient light is a colour in LevelLights (world/level.rs).
+0x0055f2e0,replaced,LightProbeBlueprint::ConstructNode makes the node; the probe is a LevelProbe (world/level.rs).
 0x0055f340,not-needed,"constructor, destructor or constant: plumbing"
+0x0055f3e0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0055f3f0,replaced,the point light blueprint's MMHUseVariationTint byte; EffectLight.use_variation_tint and the tint of render/vfx/lights.rs (ObjectNodeLight::Color 0x0053CD90).
+0x0055f400,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0055f410,not-needed,constructor.
+0x0055f440,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0055f450,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0055f460,replaced,ClearIrradiance zeroes a probe blueprint's three matrices before they are read; the probe's irradiance starts at zero (LevelProbe).
+0x0055f710,not-needed,CollectResourceFootprint: memory accounting.
+0x0055f750,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0055f770,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0055f790,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0055f7e0,replaced,AmbientLightBlueprint::Instantiate builds the node from the blueprint and registers it with the object; the room's ambient colour is read at level load (world/level.rs room_lights).
+0x0055f910,replaced,"LightProbeBlueprint::Instantiate: as the ambient's, for a probe (LevelProbe, world/level.rs)."
+0x0055fa10,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0055fa90,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0055faa0,not-needed,"destructor, scalar deleting destructor, adjustor thunk, smart-pointer upkeep or footprint/size accessor: memory plumbing."
+0x0055fe50,not-needed,constructor.
+0x0055fed0,replaced,"LoadEnvMap loads the probe's cube map, falling back to bad_cubemap; the probe's cube is loaded at level load (LevelProbe.cube, LevelLights.probe_cubes)."
 0x0055ffe0,not-needed,memory accounting and resource-footprint reporting for the engine's pools: Paragon has none
 0x00560060,replaced,the client's blueprint and node classes: Paragon reads an effect into EffectAsset (render/vfx/asset.rs) and one EmitterSim per node (emitter.rs)
 0x00560070,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -1657,6 +1759,7 @@ gog,decision,note
 0x00572a60,not-needed,"constructor, copy or assignment: plumbing"
 0x00572ad0,not-needed,"constructor, copy or assignment: plumbing"
 0x00572c40,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
+0x00572d10,not-needed,"ConstructLightmapForExistingModelTask::Execute: the task-queue wrapper of the apply above (pool, delete-queue lock, event)."
 0x00572dc0,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
 0x00572e90,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
 0x00572f50,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
@@ -1667,19 +1770,20 @@ gog,decision,note
 0x00573200,replaced,"ECBase::ECDynArray<Math::Vector4f>::ECDynArray_copy: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00573220,not-needed,the engine's dynamic array: Vec
 0x00573250,replaced,"ECBase::ECDynArray<ECBase::ECDynArray<Math::Vector4f>>::~ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x00573280,replaced,"ECBase::ECDynArray<Renderer::LightState*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00573280,not-needed,ECDynArray<LightState*>::At: a container accessor.
 0x005732f0,replaced,"ECBase::ECDynArray<Math::Vector4f>::ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00573300,not-needed,destructor: Rust ownership
 0x005733c0,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
 0x005735f0,not-needed,the engine's dynamic array: Vec
-0x00573880,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
+0x00573880,not-needed,"ApplyLightmapToExistingModel: the worker thread's apply of a lightmap to a model already built (memory pool push, then ApplyLightmapsOrTextureVariant); Paragon applies lightmaps while it builds the model."
 0x005738f0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00573a00,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00573f20,not-needed,the engine's dynamic array: Vec
 0x00575110,not-needed,"Direct3D device-resource plumbing (unit meshes, device release): Bevy owns its GPU resources."
 0x00575170,replaced,Morphs are read by DAOLib core's dao::core::morph (Morph.h) and applied by Paragon's face and morph code (creature/).
 0x00575250,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
-0x005752d0,not-needed,"Direct3D device-resource plumbing (unit meshes, device release): Bevy owns its GPU resources."
+0x005752d0,not-needed,ReleaseLightState returns a state to the pool.
+0x00575560,not-needed,LightStatePool destructor.
 0x00576060,not-needed,destructor: Rust ownership
 0x00576ae0,not-needed,destructor: Rust ownership
 0x00576b40,not-needed,destructor: Rust ownership
@@ -1692,6 +1796,8 @@ gog,decision,note
 0x005771b0,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
 0x005774a0,not-needed,"constructor, copy or assignment: plumbing"
 0x00577520,not-needed,"the threaded construct-object task: Paragon's loaders build the object where they load it (world/level.rs, creature/figure.rs)"
+0x00577550,not-needed,task constructor.
+0x00577590,not-needed,task scalar deleting destructor.
 0x005775c0,not-needed,TriangulatePolygon is an ear-clipping triangulator whose only caller is GraphicsStructuresManager::CreatePolygonObject 0x005785b0 (manager vtable slot only; it makes a polygon primitive and a trigger sub-object). INFERRED: a display and picking helper; Paragon tests a trigger polygon by core's containment
 0x00577b70,not-needed,Exports a loaded mesh or morph back to XML: toolset and debug only.
 0x00578200,not-needed,"constructor, copy or assignment: plumbing"
@@ -1705,6 +1811,9 @@ gog,decision,note
 0x00578b90,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00579300,not-needed,Exports a loaded mesh or morph back to XML: toolset and debug only.
 0x00579360,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x005793f0,not-needed,LightStatePool constructor: a memory pool.
+0x00579480,not-needed,LightStatePool::AcquireConstructed: a pool allocation plus the state's constructor.
+0x005794e0,not-needed,adjustor thunk of AcquireConstructed.
 0x005794f0,not-needed,"constructor, copy or assignment: plumbing"
 0x005795f0,not-needed,destructor: Rust ownership
 0x00579680,not-needed,destructor: Rust ownership
@@ -1932,6 +2041,8 @@ gog,decision,note
 0x00591460,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x005918a0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x005927b0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00593f20,replaced,"ReadLightProbeBlueprint reads a probe node (name, children, the env map and irradiance nodes) from a model's GFF4; core reads probes (room_lights in world/level.rs takes LevelProbe)."
+0x005942f0,replaced,"ReadAmbientLightBlueprint reads an ambient light's name and colour from GFF4; core reads it (layout.ambient, world/level.rs)."
 0x00594d40,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x00595610,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x00595a90,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
@@ -1954,6 +2065,8 @@ gog,decision,note
 0x0059e5f0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x0059eec0,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x0059f100,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
+0x0059f320,not-needed,"ReadXMLNodeLight converts an XML light node (Color, Radius, IntensityVariation...) into a GFF4 blueprint: the editor's import path; the game's models are GFF4 and core reads them."
+0x0059f8d0,not-needed,ReadXMLNodeAmbientLight: the same XML import for an ambient light.
 0x0059fa80,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x0059fb00,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
 0x0059fd70,not-needed,"the toolset XML authoring path (XML to GFF4 conversion); the install ships the binary files, which DAOLib reads"
@@ -2007,6 +2120,7 @@ gog,decision,note
 0x005b2260,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x005b2430,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b2450,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x005b2470,replaced,"ObjectNodeTerrain::GetLightState returns the terrain node embedded light state (+0xD0), which ChooseForLevel fills; a terrain chunk lamps and probe are chosen at spawn (ObjectLighting, world/level.rs lamps_for)."
 0x005b2480,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x005b2490,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x005b24a0,replaced,"terrain's mask textures (three, V, A and A2, of the given size, bound to the material's parameters) are Bevy images on DaoTerrain (render/material.rs)"
@@ -2058,6 +2172,7 @@ gog,decision,note
 0x005d5e90,replaced,"CClientExoApp::SetGameMode: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5ea0,replaced,"CClientExoApp::GetLoadingData: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d6610,replaced,"CClientExoApp::UpdateSoundListener: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
+0x005d6d10,replaced,RefreshAreaCreatureLightSubsets re-reads every creature's cell light subset after the party is placed; figure_light.rs reads the grid under each figure every frame.
 0x005d95c0,replaced,"CClientExoApp::LoadModule: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005da500,replaced,"CClientExoApp::LoadGameFromSlot: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005da7b0,replaced,"CClientExoApp::LoadGameFromFile: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
@@ -2219,6 +2334,7 @@ gog,decision,note
 0x0069bd60,replaced,"ECBase::ECDynArray<std::wstring>::GetOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0069bde0,replaced,"Gff4::BlockRef::GetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0069be50,replaced,"Gff4::BlockRef::SetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x0069e550,replaced,"SetLightSubsetIndex stores the index if the visual accepts it, on each position change; figure_light.rs queries the grid each frame (no cache)."
 0x0069f620,replaced,SetWeightRequest: the weight a slot asks of a clip is creature/clipset.rs's share_weight and override_weight into the graph
 0x0069f780,not-needed,"StringHandlePair::~StringHandlePair: Container, registry or hash helper; Rust's std collections replace it."
 0x0069fab0,not-needed,"StringHandlePair::StringHandlePair(const StringHandlePair&): Container, registry or hash helper; Rust's std collections replace it."
@@ -2226,6 +2342,7 @@ gog,decision,note
 0x006a1470,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
 0x006a43f0,not-needed,"Constructor zeroing the walk hit record (normal up, ids -1); core's Hit and SweepHit carry the same fields with their own defaults."
 0x006a4d50,replaced,"Gff4::Block::ReadUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x006a5490,replaced,UpdateLightSubsetIndex reads the cell's light subset at the creature and stores it; figure_light.rs reads the grid cell under the figure when it lights it.
 0x006a9d20,not-needed,"ClassRank::ClassRank: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x006ad400,replaced,"ECBase::ECList<?>::GetPrev: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006ad530,replaced,"Gff4::BlockRef::GetUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -2495,6 +2612,9 @@ gog,decision,note
 0x007d7100,not-needed,"CutscenePlayer::BindRecord::operator=: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007d7ac0,replaced,"ECBase::ECDynArray<Resources>::SwapRemoveAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007d7b80,not-needed,"Elem16::Elem16: Container, registry or hash helper; Rust's std collections replace it."
+0x007dacc0,not-needed,ActionLightRadius constructor.
+0x007dace0,not-needed,ActionLightIntensity constructor.
+0x007dad00,not-needed,ActionLightColor constructor.
 0x007e45e0,not-needed,"CCAreaOfEffectObject::FreeStateBuffers frees the state-animation buffers; Paragon keeps no per-state animation buffers"
 0x007e4680,not-needed,"CCAreaOfEffectObject::SetStateAnimation sets a state's anim_NN visual; the area's visual is the effect's crust row, drawn by the host"
 0x007e4780,not-needed,"CCAreaOfEffectObject::AIUpdate only moves the state-animation flags (state 1 to 2) and a visual-ready flag; no rule"
@@ -3082,6 +3202,7 @@ gog,decision,note
 0x00a284e0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x00A288E0,not-needed,"World::ReadScatterObject: reads EnvScatterInstanceList's elements (model 3373, mesh 3374); empty in every shipped .rml"
 0x00a29400,not-needed,IRoomLayout::IRoomLayout: object construction or destruction plumbing; Rust values own their fields
+0x00a29690,replaced,"ReadLightmapAtlases reads a model placement's EnvModelLightmapAtlasList; core reads it (dl_room_part_atlas, dl_room_part_offset_scale) and world/level.rs applies it."
 0x00a299b0,replaced,"stdext::hash_map<std::wstring,Math::Vector4f>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00a29e50,replaced,"ResRef::ResRef: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a29e70,replaced,"ResRef::Set: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."

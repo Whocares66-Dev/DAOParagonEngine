@@ -97,7 +97,9 @@ pub(crate) fn room_passes(
 /// A lamp's score for a body of that centre and radius (`ObjectNodePointLight::Score`, 0x0053D280; 0 is none): none past
 /// the reach (the lamp's radius plus the body's); Version 0 gives |intensity| * (reach - d), a layout lamp's intensity
 /// being 1; Version 1 gives (reach - d) / reach * |intensity| * brightness (0x0053D390-0x0053D3CA; f is 1 / reach,
-/// `Math::ReciprocalNR` 0x004CB490), brightness the mean of the colour's |r|, |g| and |b| (RefreshBrightness 0x0053CE60);
+/// `Math::ReciprocalNR` 0x004CB490), brightness the mean of the colour's |r|, |g| and |b| (RefreshBrightness 0x0053CE60, which
+/// `LightList::RefreshBrightness` 0x00462790 runs over the level's lists each frame from `BeginUpdate` 0x00462800; here it
+/// is read where the score is);
 /// another Version leaves the stored score alone, which is 0 for a node that has never scored.
 fn score(lamp: &LevelLamp, at: Vec3, size: f32) -> f32 {
     let reach = lamp.radius + size;
@@ -211,7 +213,12 @@ pub struct FigureLit {
 }
 
 impl FigureLit {
-    /// ChooseFor over the best fills, then the fades run on by `step` seconds.
+    /// ChooseFor over the best fills, then the fades run on by `step` seconds: `LightList::AdvanceFades` (0x0046AD90, which
+    /// `AdvanceLightGroupFades` 0x00461F20 runs for a group not re-chosen this frame) ends a fade in at 0.25 s and drops a
+    /// faded-out slot (`RemoveSlot` 0x0046AD40, `LightSlot::~LightSlot` 0x0046AC30); a newcomer takes a free slot
+    /// (`LightSlotVector::AddLight` 0x0046B150, `LightSlot` 0x0046B0E0: chosen, fading in unless it is the first choice);
+    /// the group is sorted by `LightBefore` (`LightSlotVector::Sort` 0x0046AE60); `LightState::Reset` (0x0046A4E0) gives
+    /// the capacities, three static and two dynamic.
     fn choose(&mut self, best: &[usize], first: bool, step: f32) {
         if first {
             self.held = best

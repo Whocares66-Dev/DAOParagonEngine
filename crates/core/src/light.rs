@@ -1,0 +1,190 @@
+//! The scene's light manager, as far as the direction of its shadows goes (`Renderer::LightManagerDefault`, vtable
+//! 0x00AE7BF0; dev readings render-05 and render-30, and the exe read again for the focus object).
+//!
+//! The shadow maps take their way from the manager's +0xC0 each frame (`GetShadowDirection` 0x00462290). The
+//! manager's `PrepareFrame` (slot 1, 0x00462360) sets it:
+//! - a terrain layout (kind 1): the layout's own sun direction (EnvAreaSunlightDirection);
+//! - a room layout (kind 2): the scene's *focus object* (`ISceneInstance::SetFocusObject` 0x00537F70, which
+//!   `CCArea::SetFocusObject` gives the room of the controlled creature, from `CCCreature::SetLocation` and
+//!   `CCObject::UpdateControlledRoom` 0x00697961, and the cutscene mode, `GameModeCutscene::Update`): that room's
+//!   EnvRoomDynShadowEnabled (the byte at its +0x6C) and vector (DynamicShadowVectorGame, 3107, at its +0x40). A room
+//!   without the flag leaves the last direction as it was. A vector whose w is 1 is a *point* (a lamp): the way is from
+//!   it to the player's position (`ISceneInstance::SetPlayerPosition` 0x005387B0, set from the controlled creature's
+//!   position by `CCCreature::OnPositionChanged` 0x006B6040); any other w gives the vector over its w;
+//! - no layout: the last direction, which starts straight down (0, 0, -1).
+
+/// A four-lane vector as the engine keeps it (x, y, z, w).
+pub type Vec4 = [f32; 4];
+
+/// A room's dynamic shadow: EnvRoomDynShadowEnabled (3055, the room's byte +0x6C) and DynamicShadowVectorGame (3107, its
+/// vec4 +0x40).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DynShadow {
+    pub enabled: bool,
+    pub vector: Vec4,
+}
+
+/// The kind of layout the scene has (`layout +0x7C`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SceneLayout {
+    /// None (the scene has no layout, or one of another kind): the direction is left as it was.
+    None,
+    /// Kind 1, a terrain level: its sun direction (layout +0xE0).
+    Terrain { sun_direction: Vec4 },
+    /// Kind 2, a room level: the focus room's dynamic shadow, if the scene has a focus room.
+    Rooms { focus: Option<DynShadow> },
+}
+
+/// `Math::Vector4f::NormalizeW` (0x004D4650): the vector over its w, unless w is 0 (the constant the compare reads, at
+/// 0x00B190A4, is 0 in the database).
+pub fn normalize_w(v: Vec4) -> Vec4 {
+    let w = if v[3] != 0.0 { v[3] } else { 1.0 };
+    let f = 1.0 / w;
+    [v[0] * f, v[1] * f, v[2] * f, v[3] * f]
+}
+
+/// `Math::Vector4f::SubHomogeneous` (0x004D4750): both made w = 1 (`NormalizeW`) and subtracted, the result's w the
+/// larger of the two.
+pub fn sub_homogeneous(a: Vec4, b: Vec4) -> Vec4 {
+    let (a, b) = (normalize_w(a), normalize_w(b));
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3].max(b[3])]
+}
+
+/// `Vector4::NormalizedXYZ` (0x00462060): made w = 1, then, if its four-lane dot is above 1e-6 (0x00AE7BD4), x, y and z
+/// over the root of that dot with w kept, else (1, 0, 0, 0). The dot counts w, so a vector comes out unit only if its
+/// w is 0.
+pub fn normalized_xyz(v: Vec4) -> Vec4 {
+    let v = normalize_w(v);
+    let dot = v.iter().map(|c| c * c).sum::<f32>();
+    if dot <= 1e-6 {
+        return [1.0, 0.0, 0.0, 0.0];
+    }
+    let f = 1.0 / dot.sqrt();
+    [v[0] * f, v[1] * f, v[2] * f, v[3]]
+}
+
+/// The manager's shadow-casting direction (+0xC0) and what feeds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadowDirection {
+    direction: Vec4,
+    /// The scene's player position (+0x70, `SetPlayerPosition` 0x005387B0 and `GetPlayerPosition` 0x005387D0); the zero
+    /// vector from the scene's constructor (0x00539FE0).
+    player: Vec4,
+}
+
+impl Default for ShadowDirection {
+    /// Straight down (0x00464CF8..0x00464D14: (0, 0, -1, 0)), and the player at the zero vector.
+    fn default() -> Self {
+        Self {
+            direction: [0.0, 0.0, -1.0, 0.0],
+            player: [0.0; 4],
+        }
+    }
+}
+
+impl ShadowDirection {
+    /// `ISceneInstance::SetPlayerPosition` (0x005387B0), which `CCCreature::OnPositionChanged` calls for the controlled
+    /// creature alone, with its position.
+    pub fn set_player_position(&mut self, position: Vec4) {
+        self.player = position;
+    }
+
+    /// `ISceneInstance::GetPlayerPosition` (0x005387D0).
+    pub fn player_position(&self) -> Vec4 {
+        self.player
+    }
+
+    /// `LightManagerDefault::PrepareFrame` (0x00462360)'s direction: what it writes at +0xC0 for this layout.
+    pub fn prepare_frame(&mut self, layout: SceneLayout) {
+        match layout {
+            SceneLayout::None => {}
+            SceneLayout::Terrain { sun_direction } => self.direction = sun_direction,
+            SceneLayout::Rooms { focus } => {
+                let Some(DynShadow { enabled: true, vector }) = focus else {
+                    return;
+                };
+                self.direction = if vector[3] == 1.0 {
+                    // A point: the way from it to the player, NormalizedXYZ of (player - point), then the
+                    // NormalizedW of the store (0x00452EF0).
+                    let player = [self.player[0], self.player[1], self.player[2], 1.0];
+                    normalize_w(normalized_xyz(sub_homogeneous(player, vector)))
+                } else {
+                    normalize_w(vector)
+                };
+            }
+        }
+    }
+
+    /// `LightManagerDefault::GetShadowDirection` (0x00462290): the stored way with w 1.
+    pub fn get(&self) -> Vec4 {
+        [self.direction[0], self.direction[1], self.direction[2], 1.0]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rooms(vector: Vec4, enabled: bool) -> SceneLayout {
+        SceneLayout::Rooms {
+            focus: Some(DynShadow { enabled, vector }),
+        }
+    }
+
+    #[test]
+    fn a_room_level_with_no_shadow_room_casts_straight_down() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(SceneLayout::Rooms { focus: None });
+        s.prepare_frame(rooms([1.0, 0.0, 0.0, 0.0], false));
+        assert_eq!(s.get(), [0.0, 0.0, -1.0, 1.0]);
+    }
+
+    #[test]
+    fn a_point_shadow_light_casts_away_from_itself_toward_the_player() {
+        // The lamp at (0, 0, 10), the player on the floor under it: the shadows fall straight down, and a player to
+        // the east of the lamp gets a shadow cast east of it.
+        let mut s = ShadowDirection::default();
+        s.set_player_position([0.0, 0.0, 0.0, 1.0]);
+        s.prepare_frame(rooms([0.0, 0.0, 10.0, 1.0], true));
+        let d = s.get();
+        assert!(d[0].abs() < 1e-6 && d[1].abs() < 1e-6 && d[2] < -0.9);
+        s.set_player_position([5.0, 0.0, 0.0, 1.0]);
+        s.prepare_frame(rooms([0.0, 0.0, 10.0, 1.0], true));
+        let d = s.get();
+        assert!(d[0] > 0.0 && d[2] < 0.0);
+    }
+
+    #[test]
+    fn a_point_light_moves_its_shadows_as_the_player_moves_and_a_directional_one_does_not() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(rooms([0.0, 0.6, -0.8, 0.0], true));
+        let fixed = s.get();
+        s.set_player_position([9.0, 9.0, 9.0, 1.0]);
+        s.prepare_frame(rooms([0.0, 0.6, -0.8, 0.0], true));
+        assert_eq!(s.get(), fixed);
+    }
+
+    #[test]
+    fn a_room_that_does_not_cast_leaves_the_last_direction() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(rooms([0.0, 0.6, -0.8, 0.0], true));
+        let before = s.get();
+        s.prepare_frame(rooms([1.0, 0.0, 0.0, 0.0], false));
+        s.prepare_frame(SceneLayout::None);
+        assert_eq!(s.get(), before);
+    }
+
+    #[test]
+    fn a_terrain_level_takes_its_suns_direction() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(SceneLayout::Terrain {
+            sun_direction: [0.3, 0.4, -0.5, 0.0],
+        });
+        assert_eq!(s.get(), [0.3, 0.4, -0.5, 1.0]);
+    }
+
+    #[test]
+    fn a_vector_with_no_length_normalises_to_the_x_axis() {
+        assert_eq!(normalized_xyz([0.0, 0.0, 0.0, 0.0]), [1.0, 0.0, 0.0, 0.0]);
+    }
+}

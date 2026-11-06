@@ -100,6 +100,11 @@ impl Plugin for SunShadowPlugin {
                 PostUpdate,
                 fit.after(SimulationLightSystems::UpdateDirectionalLightCascades)
                     .before(SimulationLightSystems::UpdateLightFrusta),
+            )
+            .init_resource::<LightManager>()
+            .add_systems(
+                PostUpdate,
+                steer_sun.before(SimulationLightSystems::UpdateDirectionalLightCascades),
             );
     }
 }
@@ -182,6 +187,62 @@ struct Sorted;
 /// A mesh of the sky dome, which casts on neither path (it is about the eye, and would shade the world).
 #[derive(Component)]
 struct Dome;
+
+/// The scene's light manager's shadow direction (`LightManagerDefault` +0xC0, light.rs in the core), steered each frame
+/// by [`steer_sun`] as `PrepareFrame` (0x00462360) does.
+#[derive(Resource, Default)]
+pub struct LightManager(paragon_core::light::ShadowDirection);
+
+/// Each room's dynamic shadow (EnvRoomDynShadowEnabled, DynamicShadowVectorGame), read from its `.rml`: the focus room's
+/// is what a room level's shadows follow.
+pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::light::DynShadow> {
+    let gff = daolib_sys::Gff4::parse(rml).ok()?;
+    let enabled = gff.int(&[], 3055)? != 0;
+    let v = gff.floats(&[], 3107);
+    Some(paragon_core::light::DynShadow {
+        enabled,
+        vector: [*v.first()?, *v.get(1)?, *v.get(2)?, v.get(3).copied().unwrap_or(0.0)],
+    })
+}
+
+/// `LightManagerDefault::PrepareFrame` (0x00462360) for the vanilla sun: the scene's focus is the room of the controlled
+/// creature (`CCArea::SetFocusObject`, from `CCCreature::SetLocation`), its position the scene's player position
+/// (`CCCreature::OnPositionChanged` -> `SetPlayerPosition` 0x005387B0); a room level's way comes from that room's dynamic
+/// shadow, a terrain level's is its sun's (set at the spawn). The sun's light, and the cascades' frame (`fit`), take it.
+fn steer_sun(
+    lights: Option<Res<crate::world::level::LevelLights>>,
+    script: Option<Res<crate::scripting::ScriptWorld>>,
+    creatures: Query<(&Transform, &crate::scripting::ScriptObject)>,
+    mut manager: ResMut<LightManager>,
+    mut suns: Query<(&mut VanillaSun, &mut Transform), Without<crate::scripting::ScriptObject>>,
+) {
+    let (Some(lights), Some(script), Some(ground)) = (lights, script, crate::movement::ground::current()) else {
+        return;
+    };
+    if ground.chunked() {
+        return;
+    }
+    let controlled = paragon_core::controlled(&script.0);
+    let Some((at, _)) = creatures.iter().find(|(_, o)| o.0 == controlled) else {
+        return;
+    };
+    let at = at.translation;
+    manager.0.set_player_position([at.x, at.y, at.z, 1.0]);
+    let focus = ground
+        .room_at(at.to_array())
+        .and_then(|room| lights.shadow_rooms.get(&room).copied());
+    manager
+        .0
+        .prepare_frame(paragon_core::light::SceneLayout::Rooms { focus });
+    let [x, y, z, _] = manager.0.get();
+    let going = Vec3::new(x, y, z);
+    for (mut sun, mut transform) in &mut suns {
+        if sun.going != going {
+            sun.going = going;
+            *transform = Transform::default().looking_to(going.normalize_or(Vec3::NEG_Z), Vec3::Z);
+        }
+    }
+}
 
 /// The sun that casts the vanilla path's shadows, its light going along `direction` (the game's axes).
 pub fn vanilla_sun(direction: Vec3) -> impl Bundle {
@@ -442,7 +503,8 @@ fn fit(
                 let corners = projection
                     .get_frustum_corners(-near, -far)
                     .map(|c| level_from_world.transform_point3(eye.transform_point(Vec3::from(c))));
-                // The slice's hull in the sun's frame, and the light camera about its centre (0x00452F90).
+                // The slice's hull in the sun's frame (`ComputeLightSpaceBounds` 0x004534A0: the box of the slice's eight corners
+                // through the light's view), and the light camera about its centre (0x00452F90).
                 let to_sun = |p: Vec3| Vec3::new(axes[0].dot(p), axes[1].dot(p), axes[2].dot(p));
                 let sun_corners = corners.map(to_sun);
                 let hull = Bounds::of(&sun_corners);
