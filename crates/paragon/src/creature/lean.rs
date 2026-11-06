@@ -15,9 +15,9 @@
 use bevy::math::Vec2;
 
 /// A full lean at a turn of about 90 degrees a second: the double at 0x00B59BF0 (bytes 0x3FF921FA20000000), which is
-/// pi / 2 cut to a float's 24 bits, 1.5707953, not `FRAC_PI_2` (1.5707964; `LeanController::Update` 0x00A6DEE0 divides the
+/// pi / 2 cut to a float's 24 bits, 1.5707952, not `FRAC_PI_2` (1.5707964; `LeanController::Update` 0x00A6DEE0 divides the
 /// angle by this times the frame's seconds).
-const FULL_TURN: f32 = 1.570_795_3;
+const FULL_TURN: f32 = f64::from_bits(0x3FF9_21FA_2000_0000) as f32;
 /// The rate's caps, per millisecond: toward the turn (0x00B0FC00) and on a reversal or a decay (0x00AF70B0).
 const RATE_CAP: f32 = 0.002;
 const RATE_CAP_REVERSE: f32 = 0.05;
