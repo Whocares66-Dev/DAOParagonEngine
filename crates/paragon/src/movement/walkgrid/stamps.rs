@@ -363,6 +363,37 @@ mod tests {
         }
     }
 
+    /// A wide mover (a bear, size 1.2) that starts in another creature's crowd ring has no first step: its first fine
+    /// leg drops every ring cell and stops where it began. A walk with no route nodes does not end there: RunLeg
+    /// (0x00A4D1F0) counts the short leg as a failed one and returns 3 with the search going, and the next leg starts from
+    /// the walk's start again with the wide filter and the penalties off (0x00A4D3C0), so the bear is answered the whole
+    /// route and not a two-point path to a spot short of the goal.
+    #[test]
+    fn a_wide_mover_starting_in_a_crowd_ring_is_answered_the_whole_route_by_the_leg_after_the_failed_one() {
+        let mut g = open(120);
+        let bear = Mover {
+            size: 1.2,
+            class: 0,
+            budget: None,
+        };
+        assert!(bear.is_wide(g.cell));
+        let (start, goal) = (Vec2::new(12.0, 8.3), Vec2::new(29.1, 18.4));
+        g.place_creature(2, at(12.1, 8.2, 0.8));
+        g.place_creature(1, at(12.0, 8.3, 1.2));
+        let lifted = g.lifted(1).expect("the mover's own stamp lifted");
+        let route = lifted.find_route(start, goal, bear).expect("a route");
+        let end = route.points.last().unwrap().truncate();
+        assert!(
+            end.distance(goal) < 0.6,
+            "the whole route reaches the goal, ended at {end}"
+        );
+        assert!(
+            route.points.len() > 2 || lifted.direct(start, goal, bear),
+            "{:?}",
+            route.points
+        );
+    }
+
     #[test]
     fn bears_are_wide_and_humans_are_not() {
         assert!(

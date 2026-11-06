@@ -1319,7 +1319,12 @@ mod tests {
         assert!((at[2] - 15.8).abs() < 0.5, "the ray ended at {at:?}");
         let grid = crate::movement::walkgrid::WalkGrid::read(&install.read("ost000a.arl").expect("arl")).expect("grid");
         let path = grid
-            .find_path(Vec2::from_array(start), Vec2::from_array(end), Some(&ground))
+            .find_path(
+                Vec2::from_array(start),
+                Vec2::from_array(end),
+                Some(&ground),
+                &mut paragon_core::random::Randoms::default(),
+            )
             .expect("a path up the ramp");
         let capsule = Some(paragon_core::Controller::new(1.7, 0.5));
         let mut at = [start[0], start[1], ground.height([start[0], start[1], 9.1])];

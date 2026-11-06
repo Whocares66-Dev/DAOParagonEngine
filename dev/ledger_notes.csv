@@ -7601,7 +7601,9 @@ gog,decision,note
 0x006a5de0,replaced,CCCreature::SnapToGround: snaps a place to the ground by a walk-mesh ray; Data::ground_height and snap_location replace it
 0x006a68c0,replaced,CCCreature::SetGender: sets the appearance's gender and the talk table's gender for the controlled hero; the core passes the gender per string (Data::string_of_gender)
 0x006a9030,replaced,"CCCreature::EnsurePartyTactics: makes the creature's PartyTactics lazily (AddToPool 0x0063A020, LoadFromStruct 0x006BE980); CreatureData::tactics exists for every creature"
+0x006a91c0,replaced,"Pathfinding::Path::GetPointCount: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
 0x006a9460,not-needed,CCCreature::RemoveVisualEffects: removes the selection effect and the visual effects; the effects manager's
+0x006a95d0,replaced,MovementController::GetPathPointCount: Forwards to the movement path's waypoint list: the walker's path and next (walk.rs Walker).
 0x006a9640,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (SubActionProgress::SubActionProgress)
 0x006a96c0,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (CCreatureAttribute::CCreatureAttribute)
 0x006a9900,not-needed,C++ scalar deleting destructor: Rust drops the value. (CCreatureAttribute::`scalar deleting destructor'`adjustor{28}')
@@ -13775,10 +13777,141 @@ gog,decision,note
 0x00a44410,not-needed,"Network::FormatLastWinSockError: the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00a45320,not-needed,"CNetLayerInternal::ConnectTcpSocket: the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00a45440,not-needed,"CNetLayerInternal::SetResolvedHost: the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
+0x00a454d0,replaced,Pathfinding::World::CreateInstance: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a45540,replaced,Pathfinding::World::DestroyInstance: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a455a0,replaced,"Pathfinding::Grid::CanStepOnto: Kind below 8: the to-cell test of step_ok (0x00A455C0, which cites it)."
+0x00a45620,not-needed,Pathfinding::SearchEnvironment::SearchEnvironment: Constructor: fields start as the Rust type's defaults.
+0x00a45630,not-needed,Pathfinding::SearchEnvironment::`scalar deleting destructor': Destructor: Rust drops it.
+0x00a45650,not-needed,Pathfinding::MapSuperAbstractionSearchEnvironment::MapSuperAbstractionSearchEnvironment: Constructor: fields start as the Rust type's defaults.
+0x00a45a70,not-needed,Pathfinding::MapSearchEnvironment::MapSearchEnvironment: Constructor: fields start as the Rust type's defaults.
+0x00a45cd0,replaced,"Pathfinding::MapAbstraction::HasSecondLevel: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a45d10,replaced,"Pathfinding::MapSuperAbstractionSearchEnvironment::GetSuccessors: The search environment object: its successors, cost and kind test are WalkGrid's step_ok, step_cost and coarse_penalty (0x00A461A0, 0x00A45AA0, 0x00A45670)."
+0x00a45e40,not-needed,Pathfinding::MapAbstractionSearchEnvironment::MapAbstractionSearchEnvironment: Constructor: fields start as the Rust type's defaults.
+0x00a45ea0,not-needed,Pathfinding::MapAbstractionSearchEnvironment::~MapAbstractionSearchEnvironment: Destructor: Rust drops it.
+0x00a45ed0,not-needed,Pathfinding::MapAbstractionSearchEnvironment::`scalar deleting destructor': Destructor: Rust drops it.
+0x00a46590,not-needed,Pathfinding::World::World: Constructor: fields start as the Rust type's defaults.
+0x00a46630,replaced,Pathfinding::World::AddAreaGrid: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a46670,replaced,Pathfinding::World::RemoveAreaGrid: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a46680,not-needed,Pathfinding::World::~World: Destructor: Rust drops it.
+0x00a467a0,replaced,Pathfinding::World::StepPath: Looks the area grid up and hands the move to the search driver 0x00A4E1B0: Paragon calls WalkGrid::search_route_from (the driver legs and passes) through scripting/route.rs request_path.
+0x00a46870,replaced,"Pathfinding::World::GetCellData: A cell read by area id: the one WalkGrid reads its cell directly (walkgrid.rs kind, ground)."
+0x00a468f0,replaced,"Pathfinding::World::GetStampRecordSize: The cell count a creature stamp of a radius covers, by area id: stamps.rs derives its footprint from the radius and the grid cell size directly."
+0x00a473a0,replaced,"Pathfinding::World::GetCellHeight: A cell read by area id: the one WalkGrid reads its cell directly (walkgrid.rs kind, ground)."
+0x00a473f0,replaced,Pathfinding::World::Step: Looks the area grid up and hands the move to the search driver 0x00A4E1B0: Paragon calls WalkGrid::search_route_from (the driver legs and passes) through scripting/route.rs request_path.
+0x00a474a0,replaced,"Pathfinding::PathFollower::Reset: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
 0x00a47520,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
+0x00a47620,replaced,"Pathfinding::Path::GetWaypoint: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
+0x00a47660,replaced,"Pathfinding::Path::SetWaypoint: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
+0x00a477b0,not-needed,Pathfinding::PathBase::~PathBase: Destructor: Rust drops it.
+0x00a477f0,not-needed,Pathfinding::PathFollower::~PathFollower: Destructor: Rust drops it.
 0x00a478e0,replaced,"ECBase::ECDynArray<?>::RemoveAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00a479a0,replaced,"ECBase::ECDynArray<?>::RemoveRange: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00a47ac0,replaced,"Pathfinding::Path::RemoveWaypoint: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
+0x00a47ad0,replaced,"Pathfinding::Path::RemoveWaypoints: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
+0x00a47fc0,not-needed,Pathfinding::PathFollower::PathFollower: Constructor: fields start as the Rust type's defaults.
 0x00a480a0,replaced,"ECBase::ECDynArray<?>::InsertAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00a48220,not-needed,Pathfinding::PathBase::PathBase: Constructor: fields start as the Rust type's defaults.
+0x00a482d0,not-needed,Pathfinding::Path::Path: Constructor: fields start as the Rust type's defaults.
+0x00a48380,replaced,"Pathfinding::Path::AddWaypoint: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
+0x00a48390,replaced,"Pathfinding::Path::InsertWaypoint: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
+0x00a483a0,replaced,"Pathfinding::Path::SetWaypointAndTruncate: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
+0x00a48440,replaced,"Pathfinding::Path::ClearWaypoints: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
+0x00a48460,replaced,"Pathfinding::Path::Free: The path's waypoint list and follower index: a Vec<Vec3> and the walker's next index (walk.rs Walker, Route.points)."
+0x00a484c0,not-needed,Pathfinding::Path::~Path: Destructor: Rust drops it.
+0x00a48570,not-needed,Pathfinding::AreaGridEntry::~AreaGridEntry: Destructor: Rust drops it.
+0x00a48600,replaced,Pathfinding::AreaGridMap::Clear: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a486a0,replaced,Pathfinding::AreaGridMap::Find: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a48730,replaced,Pathfinding::AreaGridMap::RemoveAreaGrid: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a487a0,not-needed,Pathfinding::AreaGridMap::AreaGridMap: Constructor: fields start as the Rust type's defaults.
+0x00a487d0,not-needed,Pathfinding::AreaGridMap::~AreaGridMap: Destructor: Rust drops it.
+0x00a48870,not-needed,Pathfinding::MapAbstractionBuilder::~MapAbstractionBuilder: Destructor: Rust drops it.
+0x00a48d90,not-needed,Pathfinding::AreaGridEntry::AreaGridEntry: Constructor: fields start as the Rust type's defaults.
+0x00a48e30,replaced,Pathfinding::AreaGridMap::AddAreaGrid: The registry of area grids by area id: Paragon holds the one WalkGrid of the area shown as a resource (walk.rs Grid) and builds it with the area.
+0x00a48f00,not-needed,Pathfinding::Grid::Grid: Constructor: fields start as the Rust type's defaults.
+0x00a48f70,replaced,"Pathfinding::Grid::SetNormal: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
+0x00a491f0,replaced,"Pathfinding::Grid::RemoveRingCounter: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
+0x00a49290,replaced,"Pathfinding::Grid::CellSoundData: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
+0x00a492d0,replaced,"Pathfinding::Grid::CellHeight: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
+0x00a49320,replaced,"Pathfinding::Grid::CellHeightDifference: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
+0x00a493b0,replaced,"Pathfinding::Grid::CellCentreXY: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
+0x00a49470,replaced,"Pathfinding::Grid::SetArrays: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
+0x00a49550,replaced,"Pathfinding::Grid::SetCellKind: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
+0x00a49730,replaced,"Pathfinding::MapAbstraction::Free: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a497c0,replaced,"Pathfinding::Grid::SetAbstraction: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (walkgrid.rs centre, kind, ground, stamps.rs)."
+0x00a49800,not-needed,Pathfinding::Grid::~Grid: Destructor: Rust drops it.
+0x00a49bf0,replaced,"Pathfinding::Grid::CanStepCoarse: Kind below 9 and a height step of 0.5 m or less: the coarse flood's step test (WalkGrid, the 0x00A4B190 flood)."
+0x00a49c50,replaced,"Pathfinding::Grid::IsWalkableCell: Kind below 9 and a height step of 0.5 m or less: the coarse flood's step test (WalkGrid, the 0x00A4B190 flood)."
+0x00a49cb0,replaced,"Pathfinding::MapAbstraction::SuperBlockCells: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a49cc0,replaced,"Pathfinding::MapAbstraction::EntranceCount: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a49d10,replaced,"Pathfinding::MapAbstraction::ParentBlock: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a49d70,replaced,"Pathfinding::MapAbstraction::GetMaskWordCount: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a49dc0,replaced,"Pathfinding::MapAbstraction::BlockOffset: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a49f00,replaced,"Pathfinding::MapAbstraction::ParentEntrance: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a4a190,replaced,"Pathfinding::MapAbstraction::EdgesEnd: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a4a1d0,replaced,"Pathfinding::MapAbstraction::EdgesBegin: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a4a540,not-needed,Pathfinding::MapAbstraction::MapAbstraction: Constructor: fields start as the Rust type's defaults.
+0x00a4a690,not-needed,Pathfinding::MapAbstraction::MapAbstraction: Constructor: fields start as the Rust type's defaults.
+0x00a4a9f0,replaced,"Pathfinding::MapAbstraction::Load: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a4ab30,not-needed,Pathfinding::AStarSearch::~AStarSearch: Destructor: Rust drops it.
+0x00a4ab80,replaced,"Pathfinding::MapAbstraction::Neighbours: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a4ad70,replaced,"Pathfinding::MapAbstraction::SuperNeighbours: The baked coarse level's accessors: DAOLib core reads the layout's levels (daolib_sys GridLevel) and walkgrid.rs searches them (plan, coarse_astar, coarse_penalty)."
+0x00a4e120,not-needed,Pathfinding::Pathfinder::~Pathfinder: Destructor: Rust drops it.
+0x00a4e3a0,not-needed,Pathfinding::Pathfinder::Pathfinder: Constructor: fields start as the Rust type's defaults.
+0x00a4e420,not-needed,"Pathfinding::MapAbstractionBuilder::EncodeEdgeByte: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4e4b0,not-needed,"Pathfinding::MapAbstractionBuilder::EncodeEdgeByte: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4e550,not-needed,"Pathfinding::MapAbstractionBuilder::FirstChildBlock: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4e580,not-needed,"Pathfinding::MapAbstractionBuilder::SuperBlockCount: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4e5b0,not-needed,"Pathfinding::MapAbstractionBuilder::ParentBlock: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4e620,not-needed,"Pathfinding::MapAbstractionBuilder::FloodFillRegion: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4e890,not-needed,"Pathfinding::MapAbstractionBuilder::FindRegionCentreCell: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4eac0,not-needed,"Pathfinding::MapAbstractionBuilder::LabelBlockRegions: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4ebd0,not-needed,"Pathfinding::MapAbstractionBuilder::ParentEntrance: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4ec30,not-needed,"Pathfinding::MapAbstractionBuilder::WriteByte: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4eca0,not-needed,"Pathfinding::MapAbstractionBuilder::SetParentEntrance: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4efb0,not-needed,"Pathfinding::MapAbstractionBuilder::EncodeFirstLevel: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4f3c0,not-needed,"Pathfinding::MapAbstractionBuilder::CountConnectedEntrances: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4f500,not-needed,"Pathfinding::MapAbstractionBuilder::AddEdgeByte: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4f9a0,not-needed,"Pathfinding::MapAbstractionBuilder::RemoveInteriorRegions: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4fe30,not-needed,"Pathfinding::MapAbstractionBuilder::AddEdgeRecord: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a4ff50,not-needed,"Pathfinding::MapAbstractionBuilder::EncodeSuperEntrance: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a50400,not-needed,"Pathfinding::MapAbstractionBuilder::CountEntrancesPerBlock: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a504a0,not-needed,"Pathfinding::MapAbstractionBuilder::ConnectBlockSide: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a506c0,not-needed,"Pathfinding::MapAbstractionBuilder::ConnectBlockCorner: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a50ac0,not-needed,"Pathfinding::MapAbstractionBuilder::EncodeSuperLevel: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a50e20,not-needed,"Pathfinding::MapAbstractionBuilder::ConnectBlockToNeighbours: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a50fc0,not-needed,"Pathfinding::MapAbstractionBuilder::BuildSuperLevel: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a51b40,not-needed,Pathfinding::MapAbstractionBuilder::MapAbstractionBuilder: Constructor: fields start as the Rust type's defaults.
+0x00a51c20,not-needed,"Pathfinding::MapAbstractionBuilder::ConnectAllBlocks: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a51c60,not-needed,"Pathfinding::MapAbstractionBuilder::BuildSuperLevelFromComponents: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a52110,not-needed,"Pathfinding::MapAbstractionBuilder::Build: Builds the coarse levels at load only where a layout has no baked fields 0xC17/0xC18; every shipped layout carries them and DAOLib core reads them (PATHFINDING.md, ""Nothing coarse is built at run time"")."
+0x00a52570,replaced,"Pathfinding::AStarSearch::BuildPath: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a52620,replaced,"stdext::hash_map<unsigned int,?>::hash_map: hash_map of A* nodes: the fine search keeps a node word by cell in a Vec and the coarse search a HashMap by node (walkgrid.rs, fine_search and coarse_astar)."
+0x00a52b20,replaced,"stdext::hash_map<unsigned int,Pathfinding::AStarSearch::Node>::operator[]: hash_map of A* nodes: the fine search keeps a node word by cell in a Vec and the coarse search a HashMap by node (walkgrid.rs, fine_search and coarse_astar)."
+0x00a52bd0,replaced,"Pathfinding::AStarSearch::HeapSiftUp: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a52da0,replaced,"Pathfinding::AStarSearch::HeapSiftDown: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a53020,not-needed,Pathfinding::AStarSearch::AStarSearch: Constructor: fields start as the Rust type's defaults.
+0x00a530d0,replaced,"Pathfinding::AStarSearch::Clear: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a530f0,replaced,"Pathfinding::AStarSearch::HeapPop: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a531b0,replaced,"Pathfinding::AStarSearch::HeapFront: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a53200,replaced,"Pathfinding::AStarSearch::HeapPush: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a53290,replaced,"Pathfinding::AStarSearch::HeapUpdate: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a532e0,not-needed,Pathfinding::AbstractSearch::AbstractSearch: Constructor: fields start as the Rust type's defaults.
+0x00a53640,replaced,"Pathfinding::NodeWordTable::SetGridWidth: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a53650,replaced,"Pathfinding::NodeWordTable::BlockIndex: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a53670,replaced,"Pathfinding::NodeWordTable::CellInBlock: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a53850,replaced,"Pathfinding::FineSearch::HeapFront: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a53f90,not-needed,Pathfinding::NodeWordTable::NodeWordTable: Constructor: fields start as the Rust type's defaults.
+0x00a540f0,not-needed,Pathfinding::NodeWordTable::~NodeWordTable: Destructor: Rust drops it.
+0x00a541c0,replaced,"Pathfinding::NodeWordTable::Clear: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a54320,replaced,"Pathfinding::NodeWordTable::ReadNodeWord: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a54590,replaced,"Pathfinding::NodeWordTable::NodeWordRef: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a547f0,replaced,"Pathfinding::NodeWordTable::WriteNodeWord: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a54a60,not-needed,Pathfinding::FineSearchBase::FineSearchBase: Constructor: fields start as the Rust type's defaults.
+0x00a54ab0,not-needed,Pathfinding::FineSearchBase::~FineSearchBase: Destructor: Rust drops it.
+0x00a54ae0,replaced,"Pathfinding::FineSearchBase::Clear: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a54b70,replaced,"Pathfinding::NodeWordTable::NodeWordRef: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
+0x00a54ea0,not-needed,Pathfinding::FineSearch::FineSearch: Constructor: fields start as the Rust type's defaults.
+0x00a55220,replaced,"Pathfinding::FineSearch::HeapPush: The A* node storage and heap: walkgrid.rs keeps the node word's g in half cells and step code by cell and orders the open list with EngineHeap (0x00A53700, 0x00A54B80, 0x00A54CD0), bit for bit."
 0x00a559e0,not-needed,GUI::GUIScene::~GUIScene: Destructor or deleting-destructor thunk: Rust drops it.
 0x00a55c80,not-needed,"Wind object plumbing (parameter setters and getters, instance lifetime, construction): the parameters are the table's inputs in tools/spt_bake and the .wnd read by core."
 0x00a55cb0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -13974,6 +14107,22 @@ gog,decision,note
 0x00a62030,replaced,"AnimBase::RemoveTree: removes a tree reference by flags and, when no flags remain, stops its clips, unloads it and drops its count: creature/tree_set.rs; trees are never removed one by one in Paragon but with the creature"
 0x00a62300,not-needed,AnimBase::~AnimBase: destructor of engine plumbing: Rust drops what it owns
 0x00a62570,not-needed,"AnimBase::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
+0x00a62590,not-needed,MovementParameters::~MovementParameters: Destructor: Rust drops it.
+0x00a625e0,replaced,MovementPath::NextWaypoint: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
+0x00a625f0,replaced,MovementPath::SetNextWaypoint: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
+0x00a62610,replaced,MovementPath::ClearWaypoints: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
+0x00a62620,replaced,MovementPath::GetWaypoint: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
+0x00a62810,replaced,MovementPath::SetFound: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
+0x00a62820,replaced,MovementPath::SetFlag_0x9C: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
+0x00a62830,not-needed,MovementParameters::MovementParameters: Constructor: fields start as the Rust type's defaults.
+0x00a62880,replaced,MovementPath::Free: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
+0x00a62b20,not-needed,MovementPath::MovementPath: Constructor: fields start as the Rust type's defaults.
+0x00a62b90,replaced,MovementPath::AddWaypoint: The movement path's waypoint list and follower index: the walker's path and next (walk.rs Walker).
+0x00a62fd0,replaced,MovementController::GetWaypoint: Forwards to the movement path's waypoint list: the walker's path and next (walk.rs Walker).
+0x00a62ff0,replaced,MovementController::GetNextWaypoint: Forwards to the movement path's waypoint list: the walker's path and next (walk.rs Walker).
+0x00a63020,not-needed,MovementController::~MovementController: Destructor: Rust drops it.
+0x00a632d0,not-needed,MovementController::MovementController: Constructor: fields start as the Rust type's defaults.
+0x00a63430,not-needed,MovementController::`scalar deleting destructor': Destructor: Rust drops it.
 0x00a64620,not-needed,ILodRecycler::ILodRecycler: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00a64630,not-needed,EffectsHolder::HasEffectListField (second copy): the reader is DAOLib's
 0x00a64880,not-needed,C++ constructor: the Rust type is built by its own constructor or Default. (EffectList::EffectList)

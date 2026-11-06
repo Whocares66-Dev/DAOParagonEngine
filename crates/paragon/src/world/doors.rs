@@ -781,7 +781,10 @@ mod tests {
         let scene = crate::movement::ground::Ground::read(&install, &layout).expect("scene");
         assert!(grid.clearance > 0.0, "the layout's AreaGridClearance");
         let (from, to) = (Vec2::new(-15.4, 44.5), Vec2::new(3.9, 8.0));
-        assert!(grid.find_route_on(from, to, Mover::default(), Some(&scene)).is_none());
+        assert!(
+            grid.find_route_on(from, to, Mover::default(), Some(&scene), &mut Default::default())
+                .is_none()
+        );
         // The ends are within 0.5 m of a height, so it is the line that refuses the fallback.
         let z = |p: Vec2| scene.height([p.x, p.y, grid.ground(p)]);
         assert!((z(from) - z(to)).abs() <= 0.5);
@@ -791,7 +794,9 @@ mod tests {
             Mover::default().stamp_radius(),
             grid.clearance
         ));
-        let bare = grid.find_route_on(from, to, Mover::default(), None).expect("the line");
+        let bare = grid
+            .find_route_on(from, to, Mover::default(), None, &mut Default::default())
+            .expect("the line");
         assert_eq!(bare.points.len(), 2);
     }
 
@@ -900,6 +905,7 @@ mod tests {
                     mover,
                     std::env::var("PARAGON_SURVEY_RAW").is_err(),
                     scene.as_ref(),
+                    &mut Default::default(),
                 );
                 let (class, end, length) = match &route {
                     None => ("none".to_owned(), None, 0.0),

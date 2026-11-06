@@ -346,6 +346,17 @@ pub(crate) fn carry_out(
             );
             continue;
         }
+        // A path the search is still making longer takes its next call's (the move update's RequestPath, once an update).
+        if performer.growing.is_some() {
+            let mut body = Body {
+                performer: &mut performer,
+                player: &mut player,
+                transitions: &mut transitions,
+                at: &at,
+                walker: &mut walker,
+            };
+            super::route::grow_path(&world, object.0, &mut body);
+        }
         // #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's
         // on a move under way): the same command, its way found again from where it is, run or
         // walked as it now says; none found, it fails as a move with no way does.

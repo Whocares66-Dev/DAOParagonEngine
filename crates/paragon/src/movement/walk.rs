@@ -262,7 +262,12 @@ pub fn read_grid(
         .unwrap_or_default();
     if let [x1, y1, x2, y2] = ends[..] {
         let (from, to) = (Vec2::new(x1, y1), Vec2::new(x2, y2));
-        match grid.find_path(from, to, crate::movement::ground::current().as_ref()) {
+        match grid.find_path(
+            from,
+            to,
+            crate::movement::ground::current().as_ref(),
+            &mut paragon_core::random::Randoms::default(),
+        ) {
             Some(path) => {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
                 info!("route {from:?} to {to:?}: {} waypoints, {length:.1} m", path.len());
@@ -419,6 +424,7 @@ pub(crate) fn click_route(
             at.translation.truncate(),
             hit,
             crate::movement::ground::current().as_ref(),
+            &mut world.0.random,
         ) {
             Some(path) => {
                 route.path = path.clone();
@@ -436,10 +442,12 @@ pub(crate) fn click_route(
             route.path.clear();
             info!("route from {hit:?}");
         }
-        Some(start) => match grid
-            .0
-            .find_path(start, hit, crate::movement::ground::current().as_ref())
-        {
+        Some(start) => match grid.0.find_path(
+            start,
+            hit,
+            crate::movement::ground::current().as_ref(),
+            &mut world.0.random,
+        ) {
             Some(path) => {
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
                 info!("route to {hit:?}: {} waypoints, {length:.1} m", path.len());

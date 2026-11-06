@@ -83,6 +83,8 @@ pub struct Performer {
     /// update 0x007A9130): the goal it keeps, the calls it has had and what the walk is for; asked again each update
     /// until its answer is due ([`super::route::step_search`], `Route::call`).
     pub(super) searching: Option<Searching>,
+    /// A walk's path still being made longer by the search's later calls ([`super::route::grow_path`]).
+    pub(super) growing: Option<super::route::Growing>,
     /// How long its move has stood (the move update's counter, `paragon_core::Stall`): a walker its controller holds
     /// against a wall or a creature fails its move as the engine's does (#72).
     pub(super) stall: paragon_core::Stall,
@@ -1108,6 +1110,7 @@ impl Performer {
             run: None,
             start_at: None,
             searching: None,
+            growing: None,
             stall: paragon_core::Stall::default(),
             band: None,
             turned: false,

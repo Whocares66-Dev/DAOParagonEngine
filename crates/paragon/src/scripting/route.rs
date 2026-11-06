@@ -57,7 +57,12 @@ fn find_route(
 pub(super) enum PathAnswer {
     /// A path, the start first (one point: already there), first walked on the search's `call`th call (the first
     /// leg's 3, or the straight walk's 1 on the first: [`crate::movement::walkgrid::Route::call`]).
-    Path { points: Vec<Vec3>, call: usize },
+    /// `trace` is the path as each later call grows it ([`crate::movement::walkgrid::Route::trace`]): `points` is the whole.
+    Path {
+        points: Vec<Vec3>,
+        call: usize,
+        trace: Vec<(usize, Vec<Vec3>)>,
+    },
     /// No path (the answers 5 and 8, as `complete_no_path` ends a command with -4).
     NoPath,
     /// The answer 6, a shut door on the way (the creature's PathBlocker noted), on the search's `call`th call
@@ -90,6 +95,7 @@ impl PathAnswer {
             Some(r) => PathAnswer::Path {
                 points: r.points,
                 call: r.call,
+                trace: r.trace,
             },
         }
     }
@@ -202,6 +208,8 @@ pub(super) fn step_search(
         return;
     }
     search.calls += 1;
+    // A new search replaces the walk's path, and the growth of the last.
+    body.performer.growing = None;
     // The first run of MoveToLocation (0x007A99B0 at 0x007A9B96), ApproachRanged (0x007AA200 at 0x007AA4AB) and ApproachMelee
     // (0x007AA560 at 0x007AA786) switches off the modes whose AutoCancel has bit 0, after their `SetWeaponState`; a retarget's
     // search is the same run going on.
@@ -285,8 +293,32 @@ pub(super) fn step_search(
         }
         world.0.complete_no_path(object);
     };
+    // The path the walker has on the answer is the one the search's calls made so far, a partial one while legs remain
+    // (RequestPath 0x0073EA80 answers 3 with the path object as the call left it, which the move update walks,
+    // 0x007A935F); the later calls' growth is taken each update ([`grow_path`]). A walk through several points builds
+    // on the whole path.
+    let mut growth = None;
     let points = match answer {
-        PathAnswer::Path { points, .. } => points,
+        PathAnswer::Path { points, trace, .. } if matches!(search.then, Then::Points { .. }) => {
+            drop(trace);
+            points
+        }
+        PathAnswer::Path { points, trace, .. } => {
+            let at = trace.iter().rposition(|(call, _)| *call <= search.calls);
+            match at {
+                Some(i) if i + 1 < trace.len() => {
+                    let shown = trace[i].1.clone();
+                    growth = Some(Growing {
+                        command: search.command,
+                        calls: search.calls,
+                        shown: i,
+                        trace,
+                    });
+                    shown
+                }
+                _ => points,
+            }
+        }
         PathAnswer::Barred { .. } => {
             // ApproachMelee (0x007AA560, 0x007AA7D1): a -9 whose blocker (CCCreature::PathBlocker 0x006A7E10) is the
             // target itself, not a creature, asks the spot again with the 5th argument set (it skips the first
@@ -328,6 +360,7 @@ pub(super) fn step_search(
         }
     };
     let performer = &mut *body.performer;
+    performer.growing = growth;
     let walker = &mut *body.walker;
     match search.then {
         Then::Move {
@@ -491,6 +524,65 @@ pub(super) fn step_search(
     }
 }
 
+/// A walk's path still growing: the driver's later calls (one leg or pass each, 0x00A4E1B0) make the path the walker
+/// follows longer ([`grow_path`]).
+pub(super) struct Growing {
+    command: u64,
+    /// The search's calls so far.
+    calls: usize,
+    /// The index of the trace entry the walker has.
+    shown: usize,
+    trace: Vec<(usize, Vec<Vec3>)>,
+}
+
+/// One more call of a walk's search once it has answered with a partial path: the move update calls RequestPath each update
+/// (0x007A9130), the driver runs a leg or a smoothing pass, and the path the walker has is the one that call left. The
+/// walker keeps going along it from where it is: its next point is the end of the segment nearest it. Ends with the
+/// last call that changed the path, or the walk's own end.
+pub(super) fn grow_path(world: &ScriptWorld, object: u32, body: &mut Body<'_>) {
+    let Some(mut growing) = body.performer.growing.take() else {
+        return;
+    };
+    let live = world
+        .0
+        .get(object)
+        .and_then(|o| o.current.as_ref())
+        .is_some_and(|c| c.id == growing.command);
+    if !live || !body.performer.moving || body.walker.path.len() < 2 {
+        return;
+    }
+    growing.calls += 1;
+    let Some(i) = growing.trace.iter().rposition(|(call, _)| *call <= growing.calls) else {
+        return;
+    };
+    if i != growing.shown {
+        growing.shown = i;
+        let path = growing.trace[i].1.clone();
+        body.walker.next = next_along(&path, body.at.translation);
+        body.walker.path = path;
+    }
+    if growing.shown + 1 < growing.trace.len() {
+        body.performer.growing = Some(growing);
+    }
+}
+
+/// The index of the point a walker at `at` heads for along `path`: the end of the segment nearest it (at least 1).
+fn next_along(path: &[Vec3], at: Vec3) -> usize {
+    let distance = |a: Vec3, b: Vec3| {
+        let ab = (b - a).truncate();
+        let t = if ab.length_squared() > 0.0 {
+            ((at - a).truncate().dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (a.truncate() + ab * t).distance_squared(at.truncate())
+    };
+    path.windows(2)
+        .enumerate()
+        .min_by(|(_, x), (_, y)| distance(x[0], x[1]).total_cmp(&distance(y[0], y[1])))
+        .map_or(1, |(i, _)| i + 1)
+}
+
 /// [`find_route`] with the answer 6's call kept, for a caller that asks again each update while the search answers 4.
 pub(super) fn request_path(
     world: &mut paragon_core::World,
@@ -505,11 +597,13 @@ pub(super) fn request_path(
     // RequestPath lifts the mover's own stamp before it searches and puts it back after, whatever the answer (0x0073ED63,
     // 0x0073EF7B): its search reads the grid without it, and the stamp stays as the creature's life leaves it.
     let lifted = grid.0.lifted(object);
+    let mover = mover_of(install, world, object);
     let Some(route) = lifted.as_ref().unwrap_or(&grid.0).find_route_on(
         from,
         to,
-        mover_of(install, world, object),
+        mover,
         crate::movement::ground::current().as_ref(),
+        &mut world.random,
     ) else {
         return PathAnswer::NoPath;
     };
@@ -533,6 +627,7 @@ pub(super) fn request_path(
     PathAnswer::Path {
         points: route.points,
         call: route.call,
+        trace: route.trace,
     }
 }
 

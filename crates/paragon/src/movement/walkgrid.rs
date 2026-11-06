@@ -28,6 +28,7 @@
 use crate::movement::ground::Ground;
 use bevy::prelude::*;
 use daolib_sys::{Grid, GridLevel};
+use paragon_core::random::Randoms;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -197,20 +198,20 @@ pub struct Route {
     /// each update and takes the answer once its search has had this many calls (scripting/route.rs, `request_path`). The
     /// physics line's call is taken as 1 (inferred: not read which call a search that fails gets there on).
     pub call: usize,
+    /// The path as it stands after each driver call that changed it, for a search that took several legs ([`Found::trace`]);
+    /// empty for the answers that come whole (the straight walk, the fallbacks), whose path is `points`.
+    pub trace: Vec<(usize, Vec<Vec3>)>,
 }
 
-/// The host's random source for the fan search (0x0073DF70 uses the CRT's rand, seed 0x00C36C10):
-/// SplitMix64 from the start's bits, so a start always fans the same way. Not the exe's generator:
-/// the choices are not matched, only their kind.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u32 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        ((z ^ (z >> 31)) >> 32) as u32
+impl Route {
+    /// The path the engine's path object holds after `calls` driver calls: the latest [`Route::trace`] entry made by then,
+    /// else `points` (a path that came whole, or a search asked past its end).
+    pub fn points_at(&self, calls: usize) -> &[Vec3] {
+        self.trace
+            .iter()
+            .rev()
+            .find(|(call, _)| *call <= calls)
+            .map_or(&self.points[..], |(_, points)| &points[..])
     }
 }
 
@@ -584,10 +585,9 @@ impl WalkGrid {
     /// is `rand % 60 - 45` whole degrees (0x0073E0E1 to 0x0073E0EC); the candidate angles are a = 0, inc, 2 inc, ... below
     /// 180, each `at + d rotate(dir, a + jitter)`, then, for a > 5 only, the mirror `rotate(dir, jitter - a)`: the +
     /// side first. The first free wins. The engine's test is IsLocationSafe and the ray 0x0067CFA0 from `start`;
-    /// IsFree alone here. The generator is not the exe's CRT rand (seed 0x00C36C10).
-    pub fn fan_search(&self, start: Vec2, dir: Vec2, reach: f32, m: Mover) -> Option<Vec2> {
+    /// IsFree alone here. The jitter is drawn from the engine's stream (`Randoms::symmetric`, seed 0x00C36C10), the one stream the jump's landing angle shares.
+    pub fn fan_search(&self, start: Vec2, dir: Vec2, reach: f32, m: Mover, rng: &mut Randoms) -> Option<Vec2> {
         let dir = dir.normalize_or(Vec2::X);
-        let mut rng = Rng(u64::from(start.x.to_bits()) << 32 | u64::from(start.y.to_bits()));
         let step = self.cell * 0.5;
         if step <= 0.0 {
             return None;
@@ -595,7 +595,8 @@ impl WalkGrid {
         let mut d = step.min(reach);
         while d <= reach {
             let inc = ((45.0 * step / d) as i32).clamp(5, 120);
-            let jitter = (rng.next() % 60) as i32 - 45;
+            // `rand % 60 - 45` is RandomSymmetric(30) less 15: the same draw of the stream at 0x00C36C10 (0x0073D540).
+            let jitter = rng.symmetric(30) - 15;
             let mut a = 0;
             while a < 180 {
                 for (side, angle) in [(0, jitter + a), (1, jitter - a)] {
@@ -1597,7 +1598,12 @@ impl WalkGrid {
         // legs in a row (P+0x48).
         let (mut at, mut index, mut failed, mut first_leg) = (start, 0usize, 0u32, true);
         let mut first_call = 0;
+        // The path object's points as each call leaves them (`Found::trace`).
+        let mut trace: Vec<(usize, Vec<Vec3>)> = Vec::new();
         let complete = loop {
+            if !smoother.points.is_empty() && trace.last().is_none_or(|(_, last)| *last != smoother.points) {
+                trace.push((calls, smoother.points.clone()));
+            }
             calls += 1;
             if let Some(complete) = done {
                 if smoother.is_settled() || calls > 100_000 {
@@ -1629,7 +1635,11 @@ impl WalkGrid {
                 }
                 break cell;
             };
-            let last = index + 1 >= n;
+            // The route's last node (RunLeg 0x00A4D1F0's `P+0x2C == count - 1`): a walk with no route nodes (both ends in one
+            // region) has none, so its one leg is the goal's but its failure is not the last leg's end (0x00A4D7C8 counts it
+            // a failed leg and returns 3 with the search still going).
+            let routed = n > 0;
+            let last = routed && index + 1 >= n;
             if first_leg {
                 first_call = calls;
             }
@@ -1648,6 +1658,7 @@ impl WalkGrid {
                     barred: Some(barred),
                     calls,
                     first_leg: first_call,
+                    trace: Vec::new(),
                 });
             }
             // The commit stops `cut` cells short of the leg's end where the corner is sharp (V[cut] of the engine's
@@ -1669,18 +1680,21 @@ impl WalkGrid {
             };
             let was_first = first_leg;
             first_leg = false;
-            at = path[path.len() - 1 - cut];
+            // With no route nodes the next leg starts from the walk's own start again (0x00A4D2E0 reads P+0x50), not from
+            // where the failed one stopped.
+            let stopped = path[path.len() - 1 - cut];
+            at = if routed { stopped } else { start };
             let mut ending = None;
             if !reached && !last {
                 failed += 1;
                 if failed > 1 {
                     // Gave up; the node the commit stopped at is the path's end (the engine's is the exact position).
-                    appended.push(at);
+                    appended.push(stopped);
                     ending = Some(false);
                 }
             } else {
                 failed = 0;
-                if last {
+                if last || !routed {
                     appended.push(end);
                     ending = Some(reached);
                 }
@@ -1693,7 +1707,7 @@ impl WalkGrid {
             }
             let goal_point = ends.filter(|_| ending == Some(true)).map(|e| on_ground(e.1));
             // The last leg's goal cell is never appended (cut 0, V[0]); the exact goal follows its smoothing instead.
-            let kept = appended.len() - usize::from(goal_point.is_some() && last);
+            let kept = appended.len() - usize::from(goal_point.is_some() && (last || !routed));
             new_points.extend(appended[..kept].iter().map(|&(r, c)| self.centre(r, c)));
             smoother.leg(new_points, goal_point);
             done = ending;
@@ -1705,6 +1719,7 @@ impl WalkGrid {
             barred: None,
             calls,
             first_leg: first_call,
+            trace,
         })
     }
 
@@ -1735,9 +1750,9 @@ impl WalkGrid {
     /// A path from one point of the level to another, each point on the ground; None where nothing
     /// joins them. RequestPath's order (0x0073EA80), for a mover of the default size, `scene` the level's collision for
     /// the last fallback: see [`WalkGrid::find_route_on`].
-    pub fn find_path(&self, from: Vec2, to: Vec2, scene: Option<&Ground>) -> Option<Vec<Vec3>> {
+    pub fn find_path(&self, from: Vec2, to: Vec2, scene: Option<&Ground>, rng: &mut Randoms) -> Option<Vec<Vec3>> {
         // A path barred by a door (answer 6) is no path here: the click's walk goes nowhere.
-        self.find_route_on(from, to, Mover::default(), scene)
+        self.find_route_on(from, to, Mover::default(), scene, rng)
             .filter(|r| r.barred.is_none())
             .map(|r| r.points)
     }
@@ -1762,14 +1777,21 @@ impl WalkGrid {
     ///
     /// `scene` is the level's collision, which the last fallback's physics line is cast through; none, the line is
     /// clear, as the engine's is with no physics world (0x006851D0 answers 1 when area +0x62C is null).
-    pub fn find_route_on(&self, from: Vec2, to: Vec2, m: Mover, scene: Option<&Ground>) -> Option<Route> {
-        self.find_route_with(from, to, m, true, scene)
+    pub fn find_route_on(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        scene: Option<&Ground>,
+        rng: &mut Randoms,
+    ) -> Option<Route> {
+        self.find_route_with(from, to, m, true, scene, rng)
     }
 
     /// [`WalkGrid::find_route_on`] with no level collision (the grid's own tests).
     #[cfg(test)]
     pub fn find_route(&self, from: Vec2, to: Vec2, m: Mover) -> Option<Route> {
-        self.find_route_with(from, to, m, true, None)
+        self.find_route_with(from, to, m, true, None, &mut Randoms::default())
     }
 
     /// [`WalkGrid::find_route_on`], with the engine's smoothing of the points ([`crate::movement::walksmooth`], 0x00A4C790) or, off,
@@ -1781,6 +1803,7 @@ impl WalkGrid {
         m: Mover,
         smooth: bool,
         scene: Option<&Ground>,
+        rng: &mut Randoms,
     ) -> Option<Route> {
         let (mut start, mut goal) = (from, to);
         let dir = (goal - start).normalize_or_zero();
@@ -1792,7 +1815,7 @@ impl WalkGrid {
         }
         let mut moved_start = None;
         if !self.is_free(start, m.stamp_radius()) {
-            if let Some(s) = self.fan_search(start, dir, START_REACH, m) {
+            if let Some(s) = self.fan_search(start, dir, START_REACH, m, rng) {
                 start = s;
             } else if let Some(s) = self.nearest_free(start, dir, START_REACH, m) {
                 start = s;
@@ -1808,6 +1831,7 @@ impl WalkGrid {
                 moved_start,
                 barred: None,
                 call: 1,
+                trace: Vec::new(),
             });
         }
         if self.direct(start, goal, m) {
@@ -1816,6 +1840,7 @@ impl WalkGrid {
                 moved_start,
                 barred: None,
                 call: 1,
+                trace: Vec::new(),
             });
         }
         let found = self.search_route_from(a, b, Some((start, goal)), m, smooth);
@@ -1832,12 +1857,14 @@ impl WalkGrid {
                 moved_start,
                 barred: Some(Vec2::new(at.x, at.y)),
                 call: (*calls).max(1),
+                trace: Vec::new(),
             });
         }
         let Some(Found {
             cells,
             points,
             first_leg,
+            trace,
             ..
         }) = found.filter(|f| f.complete || f.cells.len() > 1)
         else {
@@ -1848,6 +1875,7 @@ impl WalkGrid {
                 moved_start,
                 barred: None,
                 call: 1,
+                trace: Vec::new(),
             });
         };
         if cells.len() == 1 {
@@ -1857,6 +1885,7 @@ impl WalkGrid {
                 moved_start,
                 barred: None,
                 call: first_leg.max(1),
+                trace: Vec::new(),
             });
         }
         // A goal the search could not reach ends the path at the nearest cell it could (see [`WalkGrid::search_route`]).
@@ -1865,6 +1894,7 @@ impl WalkGrid {
             moved_start,
             barred: None,
             call: first_leg.max(1),
+            trace,
         })
     }
 }
@@ -2021,6 +2051,11 @@ pub struct Found {
     /// The driver's call on which the first leg ran (0 where none did): the first answer that is not 4, a path's
     /// first walk (the leg's 3, 0x00A4D1F0) or the 6 of a door on the first leg.
     pub first_leg: usize,
+    /// The path as the engine's path object holds it after each driver call that changed it (the call, the points): the
+    /// path the move update walks on answer 3 is the one the call made, so the walker has the first leg's alone (a
+    /// partial path) on the first leg's call and a longer one as each later leg commits (0x00A4D1F0, one leg a call,
+    /// with the smoothing passes of 0x00A4E1B0 between). The last entry is `points`.
+    pub trace: Vec<(usize, Vec<Vec3>)>,
 }
 
 /// An entry of the open list: its f, its g (for the tie) and the key of the node it stands for.
@@ -2255,9 +2290,11 @@ pub(crate) mod tests {
         let m = Mover::default();
         let centre = g.centre(20, 20).truncate();
         let mut seen = (f32::MAX, f32::MIN);
+        // One stream for every search, as the engine's is (0x00C36C10 is process-wide).
+        let mut rng = Randoms::default();
         for i in 0..400 {
             let start = centre + Vec2::new(i as f32 * 0.003, (i % 7) as f32 * 0.011);
-            let p = g.fan_search(start, Vec2::X, 0.1, m).expect("free ground");
+            let p = g.fan_search(start, Vec2::X, 0.1, m, &mut rng).expect("free ground");
             // d = min(step, reach): the first candidate, a = 0, is at the jitter.
             assert!((p.distance(start) - 0.1).abs() < 1e-4);
             let angle = (p - start).y.atan2((p - start).x).to_degrees().round();
@@ -2388,7 +2425,10 @@ pub(crate) mod tests {
         let blocked = g.centre(2, 2).truncate();
         // A fan search's hit changes the path's start and does not move the creature.
         let route = g.find_route(blocked, open, m).expect("a route from the blocked cell");
-        assert!(g.fan_search(blocked, open - blocked, START_REACH, m).is_some());
+        assert!(
+            g.fan_search(blocked, open - blocked, START_REACH, m, &mut Randoms::default())
+                .is_some()
+        );
         assert!(route.moved_start.is_none());
         assert!(g.is_free(route.points[0].truncate(), m.stamp_radius()));
         // NearestFree itself finds free ground toward the goal, which a caller moves a creature to.
@@ -2406,7 +2446,10 @@ pub(crate) mod tests {
         let mut lost = make(vec![9u8; 1600], 40);
         lost.set_kind(20, 20, 1);
         let at = lost.centre(20, 20).truncate();
-        assert_eq!(lost.fan_search(at, Vec2::X, START_REACH, m), None);
+        assert_eq!(
+            lost.fan_search(at, Vec2::X, START_REACH, m, &mut Randoms::default()),
+            None
+        );
         // The search finds nothing from a cell of 9; the last fallback, a straight line (here no wall stops it).
         assert!(lost.search(lost.cell_of(at), (20, 30), m).is_none());
         assert!(
@@ -2423,7 +2466,12 @@ pub(crate) mod tests {
             g.set_kind(r, 5, 8);
         }
         let path = g
-            .find_path(g.centre(8, 1).truncate(), g.centre(8, 8).truncate(), None)
+            .find_path(
+                g.centre(8, 1).truncate(),
+                g.centre(8, 8).truncate(),
+                None,
+                &mut Randoms::default(),
+            )
             .expect("round the wall");
         assert!(path.len() > 2);
         // A kind 7 cell is stepped onto only at a cost, a kind 8 not at all: a one-cell gap of 7 in a
@@ -2434,7 +2482,9 @@ pub(crate) mod tests {
         }
         let (a, b) = (door.centre(5, 1).truncate(), door.centre(5, 8).truncate());
         assert!(door.search((5, 1), (5, 8), Mover::default()).is_none());
-        let foot = door.find_path(a, b, None).expect("as near as it goes");
+        let foot = door
+            .find_path(a, b, None, &mut Randoms::default())
+            .expect("as near as it goes");
         assert_eq!(door.cell_of(foot.last().unwrap().truncate()).1, 4);
         door.set_kind(5, 5, 7);
         let cells = door.search((5, 1), (5, 8), Mover::default()).expect("through the door");
@@ -2463,7 +2513,7 @@ pub(crate) mod tests {
             clear.find_route(a, b, Mover::default()).expect("a straight walk").call,
             1
         );
-        assert!(door.find_path(a, b, None).is_none());
+        assert!(door.find_path(a, b, None, &mut Randoms::default()).is_none());
         // A kind 9 start cannot be stepped from, and none is stepped onto.
         assert!(door.search((5, 1), (5, 5), Mover::default()).is_some());
         let mut pit = make(vec![0u8; 100], 10);
@@ -2962,6 +3012,40 @@ pub(crate) mod tests {
             panic!("a route");
         };
         assert!(free.iter().any(|c| c.0 >= 4), "{free:?}");
+    }
+
+    /// A long walk is answered in pieces: RequestPath answers 3 with the path object as each call left it (the move update
+    /// walks it, 0x007A935F), so the walker has the first leg's committed cells alone on the first leg's call, and the
+    /// later legs (0x00A4D1F0, one a call, 0x00A4E1B0) lengthen it until it reaches the goal (the vanilla wolf's 6-point,
+    /// 8.3 m path that grew to 18 points over half a second, #429). `points_at` is the path a walker has after n calls.
+    #[test]
+    fn a_long_route_answers_with_a_partial_path_first_and_the_later_calls_lengthen_it_to_the_goal() {
+        let (start, goal) = ((1, 1), (1, 8 * 8 - 3));
+        let g = strip(8);
+        let (a, b) = (
+            g.centre(start.0, start.1).truncate(),
+            g.centre(goal.0, goal.1).truncate(),
+        );
+        let route = g.find_route(a, b, Mover::default()).expect("a route");
+        assert!(
+            route.trace.len() > 1,
+            "{:?}",
+            route.trace.iter().map(|t| t.0).collect::<Vec<_>>()
+        );
+        // The first answer, on the first leg's call, is a stretch of the way only.
+        let first = route.points_at(route.call);
+        assert!(first.len() >= 2 && first.len() < route.points.len());
+        assert!(first.last().unwrap().truncate().distance(b) > 4.0, "{first:?}");
+        // Before that call there is no path made yet; at the search's end the path is the whole.
+        assert!(route.trace[0].0 == route.call);
+        let last_call = route.trace.last().unwrap().0;
+        assert_eq!(route.points_at(last_call), &route.points[..]);
+        assert!(route.points.last().unwrap().truncate().distance(b) < 0.6);
+        // It only lengthens toward the goal: each later path ends no farther from the goal than the first did.
+        let from_goal = |p: &[Vec3]| p.last().unwrap().truncate().distance(b);
+        let mut ends: Vec<f32> = route.trace.iter().map(|(_, p)| from_goal(p)).collect();
+        ends.dedup();
+        assert!(ends.first() > ends.last());
     }
 
     #[test]
