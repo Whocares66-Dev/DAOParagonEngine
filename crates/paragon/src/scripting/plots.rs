@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use super::{ScriptCache, ScriptWorld, with_functions};
+use super::ScriptCache;
 use bevy::log::{info, warn};
 use paragon_core::{PlotData, PlotFlagData};
 
@@ -97,7 +97,7 @@ fn sorted(plots: &HashMap<String, Arc<PlotData>>) -> Vec<Arc<PlotData>> {
 /// answer, the script run as the hero with `owner` as the event's object 0 (paragon-core's
 /// plots.rs, after DAOLib dev/PLOTS.md).
 pub fn plot_flag(
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
@@ -105,14 +105,14 @@ pub fn plot_flag(
     flag: i32,
     owner: u32,
 ) -> bool {
-    with_functions(world, install, cache, talks, |f| f.plot_flag(plot, flag, owner, true))
+    crate::scripting::with_world_functions(world, install, cache, talks, |f| f.plot_flag(plot, flag, owner, true))
 }
 
 /// A plot's flag set as the engine sets it for a conversation's action (0x007F0560): the plot's
 /// script told first, then a stored flag kept.
 #[allow(clippy::too_many_arguments)]
 pub fn set_plot_flag(
-    world: &mut ScriptWorld,
+    world: &mut paragon_core::World,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
     talks: Option<&crate::conversation::dialogue::Talks>,
@@ -121,7 +121,7 @@ pub fn set_plot_flag(
     value: bool,
     owner: u32,
 ) {
-    with_functions(world, install, cache, talks, |f| {
+    crate::scripting::with_world_functions(world, install, cache, talks, |f| {
         f.set_plot_flag(plot, flag, value, owner, true)
     });
 }

@@ -363,13 +363,16 @@ fn gait_and_vegetation(
         let speed = moved / dt;
         let running = speed > RUN_SPEED;
         let moving = speed > 0.3;
-        v.gait = if running {
-            (v.gait + dt).min(1.0)
+        // `UpdateMovementSoundState` (0x006AD8F0) by the mover's state, here from the speed: 2 running, 1 walking, 0 still
+        // (INFERRED, as the core says: which movement each state is is unread).
+        let state = if running {
+            2
         } else if moving {
-            (v.gait - dt).max(0.0)
+            1
         } else {
-            0.0
+            0
         };
+        v.gait = paragon_core::movement_sound_gait(state, v.gait, dt);
         if !moving || at.distance(listener.at) > 40.0 {
             continue;
         }

@@ -19,6 +19,8 @@ use super::quat::{Quat, Vec3, normalize_or_zero};
 const EPS: f32 = 1e-6;
 /// A rate above this is a flag, not a speed: the record is at its goal at once (`SetRate` 0x007C1690).
 const AT_ONCE: f32 = 99.0;
+/// The attach-point event kind that marks the attacker's end of a pair (`CCCreature::OnAttachPointEvent` 0x0069E5B0).
+pub const ATTACKER_ATTACH_EVENT: i32 = 0x25;
 /// The distance within which a pose is at its goal (`StepToGoal` 0x007C1880).
 pub const GOAL_RADIUS: f32 = 0.1;
 
@@ -190,6 +192,32 @@ impl SyncAlign {
         r.a = None;
         r.reached = false;
         r.attacker = attacker;
+    }
+
+    /// `CCCreature::OnAttachPointEvent` (0x0069E5B0), the creature's handler of a synchronised clip's attach-point event (kind 0x25
+    /// the attacker's, the other the victim's; its string the rate the root is walked at): nothing for a creature bound to no
+    /// partner (+0x744 is -1) or with the handler's switch (a static, 1 in the shipped exe, 0x00C021D4) off. Else the rate is
+    /// the string read as a float (`ForScript_StringToFloat`; INFERRED: `atof`'s, so a bad string is 0), the record attached
+    /// for a rate above 0, and the rate set (`SetRate`).
+    pub fn on_attach_point_event(&mut self, event_kind: i32, rate_text: &str) -> RateEffects {
+        if self.bound.is_none() {
+            return RateEffects::default();
+        }
+        let rate = rate_text.trim().parse::<f32>().unwrap_or(0.0);
+        if rate > 0.0 {
+            self.attach_record(event_kind == ATTACKER_ATTACH_EVENT);
+        }
+        self.set_rate(rate)
+    }
+
+    /// `CCCreature::OnCommandStarted` (0x006A00B0): any command but ExecuteEffect (32) beginning lets go of the partner (a rate of
+    /// 0, `SetRate`).
+    pub fn on_command_started(&mut self, command: i32) -> RateEffects {
+        if command == crate::commands::EXECUTE_EFFECT {
+            RateEffects::default()
+        } else {
+            self.set_rate(0.0)
+        }
     }
 
     /// `StepToGoal` (0x007C1880): a pose moved toward its goal at the record's rate times `rate_scale` times `dt`, no further
@@ -417,5 +445,37 @@ mod tests {
         s.record_mut().reached = true;
         let (p, _) = s.adjust_root_motion(0.1, start, node(5.0, 0.0), node(0.0, 0.0), [0.0, 1.0, 0.0]);
         assert_eq!(p, [5.0, 0.0, 0.0]);
+    }
+
+    /// `OnAttachPointEvent` (0x0069E5B0) and `OnCommandStarted` (0x006A00B0): a rate in the event's string binds the record, a new
+    /// command (but the effect's) lets go.
+    #[test]
+    fn an_attach_point_event_sets_the_rate_and_a_new_command_lets_go() {
+        let mut s = SyncAlign::new(1);
+        assert_eq!(
+            s.on_attach_point_event(ATTACKER_ATTACH_EVENT, "3.0"),
+            RateEffects::default()
+        );
+        assert!(s.record().is_none(), "bound to no one: nothing");
+        s.bound = Some(2);
+        s.on_attach_point_event(ATTACKER_ATTACH_EVENT, "3.0");
+        assert!(
+            s.record().is_some_and(|r| r.attacker && r.rate == 0.0),
+            "attached, but the host has not set a and b"
+        );
+        // The attach empties the record's partner slots for the host to refresh; a rate set after that is taken.
+        s.on_attach_point_event(0x26, " 2.5 ");
+        assert!(s.record().is_some_and(|r| !r.attacker && r.a.is_none()));
+        s.record_mut().a = Some(1);
+        s.record_mut().b = Some(1);
+        s.set_rate(2.5);
+        assert!(s.is_rate_positive());
+        assert_eq!(
+            s.on_command_started(crate::commands::EXECUTE_EFFECT),
+            RateEffects::default()
+        );
+        assert!(s.is_rate_positive(), "an effect's command keeps the pair");
+        s.on_command_started(crate::commands::PLAY_ANIMATION);
+        assert!(!s.is_rate_positive());
     }
 }

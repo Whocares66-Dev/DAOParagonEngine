@@ -45,6 +45,24 @@ pub(super) fn facing_along(x: f32, y: f32) -> f32 {
     (-x).atan2(y).to_degrees()
 }
 
+/// The facing that SetFacingPosition and SetFacingObject (0x006556B0, 0x00655790) give an object for a 3D direction
+/// `d`: a direction within 1e-3 m of nothing is the normalize's (1, 0, 0), east; one straight above or below turns an
+/// active creature east (its controller normalizes (0, 0, 0) to (1, 0, 0)) and a placeable north (0, 1, 0); any
+/// other object keeps its facing here (it would store the vertical vector, which this facing cannot hold).
+pub(super) fn face_along(kind: ObjectType, d: [f32; 3]) -> Option<f32> {
+    if d.iter().map(|c| c * c).sum::<f32>() <= 1e-6 {
+        return Some(facing_along(1.0, 0.0));
+    }
+    if d[0] != 0.0 || d[1] != 0.0 {
+        return Some(facing_along(d[0], d[1]));
+    }
+    match kind {
+        ObjectType::Creature => Some(facing_along(1.0, 0.0)),
+        ObjectType::Placeable => Some(facing_along(0.0, 1.0)),
+        _ => None,
+    }
+}
+
 /// Whether an object at `at` with personal space `space` is in a shape at a location (`FilterOrGetObjectsInShape`,
 /// 0x00670EB0, its test at 0x00671101; DAOLib dev/script_commands/get_nearest.md, 8cc56dc): a sphere (0x004EB340, the
 /// object's slot 39 its space) or a cone (0x004EB3B0); any other shape holds nothing. Measured on the ground alone: z

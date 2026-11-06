@@ -8882,6 +8882,10 @@ dl_sv_campaign CampaignView(Arena &a, const sv::Campaign &c)
         conversations.push_back(one);
     }
     a.Set(o.conversations, o.conversation_count, std::move(conversations));
+    std::vector<dl_sv_ambient> ambient;
+    for (const auto &d : c.ambientDialogs)
+        ambient.push_back({d.owner, d.speaker, a.Str(d.resRef), d.line});
+    a.Set(o.ambient, o.ambient_count, std::move(ambient));
     std::vector<dl_sv_plot_action> actions;
     for (const auto &p : c.plotActions.list)
         actions.push_back({p.id, p.state, p.count.value_or(0), p.updated});

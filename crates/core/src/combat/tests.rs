@@ -34,7 +34,10 @@ fn creature(world: &mut World) -> u32 {
     // The hero in the same area: a creature in no AI level list is not updated (creature_update.rs).
     let hero = world.hero();
     world.get_mut(hero).unwrap().area = area;
-    world.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    // The player's group, as a template gives it (a creature with none has -1).
+    world.get_mut(c).unwrap().state.insert("group", 0);
+    c
 }
 
 use Value::{Float as F, Int as I, Object as O};

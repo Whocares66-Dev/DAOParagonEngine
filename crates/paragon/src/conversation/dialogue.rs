@@ -49,6 +49,7 @@ use crate::conversation::participants::{Participants, release_effects};
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Strings};
+use paragon_core::conversation::{self as rules, BARK_PRIORITY, Request};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -598,9 +599,6 @@ struct DialogueText;
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct RealConversation;
 
-/// How near the hero must be to a bark's speaker for its line to show (and its voice to play).
-const BARK_RANGE: f32 = 35.0;
-
 /// "(Continue.)": an empty reply's text after a line with no voice in game (AddResponse 0x00690ABC).
 #[cfg(feature = "gui")]
 const CONTINUE: u32 = 181162;
@@ -608,12 +606,13 @@ const CONTINUE: u32 = 181162;
 /// A bark under way: its text over its speaker, the line shown and when it ends.
 #[derive(Component)]
 pub(crate) struct Bark {
-    owner: u32,
+    /// Its entry in the ambient manager (`AmbientDialogEntry`, `paragon_core::conversation::BarkEntry`): the owner, the
+    /// speaker, the conversation's name, the line's text, the seconds left of the line, and whether the speaker's animation
+    /// reverts at the line's end; what a save keeps of it (list 16530).
+    entry: rules::BarkEntry,
     owner_tag: String,
-    speaker: u32,
     conversation: Conversation,
     line: u32,
-    until: f32,
     /// The line is voiced: the floaty layer shows a voiced line's text only with the subtitles above 1 (PlayLine 0x006FE4A0).
     voiced: bool,
     /// The lines spoken that show once in a conversation (Visibility 1).
@@ -630,7 +629,7 @@ impl Bark {
     }
 
     pub(crate) fn speaker(&self) -> u32 {
-        self.speaker
+        self.entry.speaker
     }
 
     pub(crate) fn voiced(&self) -> bool {
@@ -646,15 +645,89 @@ pub(crate) fn hero_female(world: &ScriptWorld) -> bool {
         .is_some_and(|h| h.state.get("gender") == Some(&2))
 }
 
-/// Whether the hero is within a bark's range of its speaker, in its area (0x006FF3CD: the controlled creature's, taken
-/// as the hero, inferred, #169).
+/// Whether the hero is within a bark's range of its speaker, in its area (`paragon_core::conversation::near_hero`).
 fn near_hero(world: &ScriptWorld, speaker: u32) -> bool {
-    match (world.0.get(speaker), world.0.get(world.0.hero())) {
-        (Some(s), Some(h)) => {
-            s.area == h.area && Vec3::from_array(s.position).distance(Vec3::from_array(h.position)) <= BARK_RANGE
-        }
-        _ => false,
+    rules::near_hero(&world.0, speaker)
+}
+
+/// A condition or action as the core's rules read it.
+struct CheckRef<'a>(&'a PlotCheck);
+
+impl rules::Check for CheckRef<'_> {
+    fn plot(&self) -> &str {
+        &self.0.plot
     }
+    fn flag(&self) -> i32 {
+        self.0.flag
+    }
+    fn test(&self) -> u8 {
+        self.0.test
+    }
+    fn script(&self) -> &str {
+        &self.0.script
+    }
+    fn parameter(&self) -> i32 {
+        self.0.parameter
+    }
+}
+
+/// A line as the core's rules read it (`paragon_core::conversation::Line`).
+struct LineRef<'a> {
+    line: &'a ConversationLine,
+    condition: CheckRef<'a>,
+    action: CheckRef<'a>,
+}
+
+impl<'a> LineRef<'a> {
+    fn new(line: &'a ConversationLine) -> Self {
+        Self {
+            line,
+            condition: CheckRef(&line.condition),
+            action: CheckRef(&line.action),
+        }
+    }
+}
+
+impl<'a> rules::Line for LineRef<'a> {
+    type Check = CheckRef<'a>;
+    fn is_player(&self) -> bool {
+        self.line.player
+    }
+    fn text(&self) -> u32 {
+        self.line.text
+    }
+    fn ambient(&self) -> bool {
+        self.line.ambient
+    }
+    fn visibility(&self) -> i32 {
+        self.line.visibility
+    }
+    fn condition(&self) -> &CheckRef<'a> {
+        &self.condition
+    }
+    fn action(&self) -> &CheckRef<'a> {
+        &self.action
+    }
+    fn children(&self) -> &[u32] {
+        &self.line.children
+    }
+    fn fast_path(&self) -> bool {
+        self.line.fast_path
+    }
+    fn skip(&self) -> bool {
+        self.line.skip
+    }
+    fn has_cutscene(&self) -> bool {
+        self.line.cutscene
+    }
+    fn switches(&self) -> &[(String, i32)] {
+        &self.line.switches
+    }
+}
+
+/// A conversation's lines as the core's rules read them, by index.
+fn lines_of(c: &Conversation) -> Vec<Option<LineRef<'_>>> {
+    c.lines.iter().map(|l| l.as_ref().map(LineRef::new)).collect()
 }
 
 /// A line's voice, unless it is the player's or marked to play without one in the game.
@@ -669,53 +742,18 @@ fn voice_of(voices: &Voices, world: &ScriptWorld, c: &Conversation, l: &Conversa
 /// (`Conversation::LineSpeaker` 0x007F0210 through the resolver 0x007F2D80: PLAYER is the party's +0x1E8, the leader,
 /// so the city gates' reserve answers for the hero they stand in for, #297).
 pub(crate) fn speaker_of(world: &ScriptWorld, owner: u32, line: &ConversationLine) -> u32 {
-    let tag = line.speaker.as_str();
-    if tag.is_empty() || tag.eq_ignore_ascii_case("OWNER") {
-        owner
-    } else if tag.eq_ignore_ascii_case("PLAYER") {
-        paragon_core::leader(&world.0)
-    } else {
-        // The tag's first active object: the engine never plays a line with an inactive speaker,
-        // so one with none falls back to the owner (lib-agent-2's reading of the lines).
-        world
-            .0
-            .tagged(tag)
-            .into_iter()
-            .find(|&id| world.0.get(id).is_some_and(|o| o.active))
-            .unwrap_or(owner)
-    }
+    rules::speaker_of(&world.0, owner, &line.speaker)
 }
 
-/// A line's switches of one time (its start, or after it): each object of the tag, inactive ones
-/// included, activated or deactivated (ConversationLineActive, DAOLib #178).
+/// A line's switches of one time, its start or after it (`paragon_core::conversation::switch`).
 fn switch(world: &mut ScriptWorld, l: &ConversationLine, at_start: bool) {
-    for (tag, value) in &l.switches {
-        let (activate, start) = match value {
-            1 => (true, true),
-            2 => (true, false),
-            3 => (false, true),
-            4 => (false, false),
-            _ => continue,
-        };
-        if start != at_start || tag.is_empty() {
-            continue;
-        }
-        if let Some(o) = world.0.by_tag(tag, 0).and_then(|id| world.0.get_mut(id)) {
-            o.active = activate;
-        }
-    }
+    rules::switch(&mut world.0, &LineRef::new(l), at_start);
 }
 
-/// Whether an NPC line is passed over: its skip set, or no text and no cutscene; an ambient line on
-/// no text alone (lib-agent-2's reading). It is not shown, but it is spoken and its action done.
+/// Whether an NPC line is passed over, by its text in the talk tables (`paragon_core::conversation::passed_over`). It is not
+/// shown, but it is spoken and its action done.
 fn passed_over(talks: &Talks, l: &ConversationLine) -> bool {
-    let empty = talks.text(l.text).is_empty();
-    !l.player
-        && if l.ambient {
-            empty
-        } else {
-            l.skip || (empty && !l.cutscene)
-        }
+    rules::passed_over(talks.text(l.text).is_empty(), &LineRef::new(l))
 }
 
 /// A conversation's end: its participants unfrozen, the controller's take (a mode asked during it, else the standing
@@ -776,7 +814,17 @@ impl Plugin for DialoguePlugin {
             .add_systems(
                 Update,
                 (
-                    talk_key, test_talk, asked, start, entry_acts, choose, voice_line, show, bark_on, bark_place,
+                    talk_key,
+                    test_talk,
+                    asked,
+                    start,
+                    restore_barks,
+                    entry_acts,
+                    choose,
+                    voice_line,
+                    show,
+                    bark_on,
+                    bark_place,
                 )
                     .chain()
                     .in_set(DialogueSystems),
@@ -826,15 +874,9 @@ fn setup_text(mut commands: Commands) {
     ));
 }
 
-/// What a conversation's conditions and actions call: the scripts and the plots, the install's (`Installed`) or a test's.
-trait ConversationScripts {
-    /// A script run at once for `owner` (OBJECT_SELF): the int it returns, if it returns one; an error where RunScript
-    /// (0x00A31E70) answers 0 (no such script, the run aborted).
-    fn run(&mut self, world: &mut ScriptWorld, name: &str, owner: u32) -> Result<Option<i32>, String>;
-    /// A plot's flag as the engine reads it, the plot's script called.
-    fn plot_flag(&mut self, world: &mut ScriptWorld, plot: &str, flag: i32, owner: u32) -> bool;
-    /// A plot's flag set as the engine sets it (SetPlotFlag 0x0075F7E0), the plot's script told.
-    fn set_plot_flag(&mut self, world: &mut ScriptWorld, plot: &str, flag: i32, value: bool, owner: u32);
+/// What a conversation's conditions and actions call: the scripts and the plots (the core's `Scripts`), the install's
+/// (`Installed`) or a test's, and the names of the speakers the journal records.
+trait ConversationScripts: rules::Scripts {
     /// The name's string reference of a creature made from this template (its LocName), 0xFFFFFFFF for none.
     fn name_strref(&self, _template: &str) -> u32 {
         u32::MAX
@@ -848,16 +890,20 @@ struct Installed<'a> {
     talks: &'a Talks,
 }
 
-impl ConversationScripts for Installed<'_> {
-    fn run(&mut self, world: &mut ScriptWorld, name: &str, owner: u32) -> Result<Option<i32>, String> {
-        crate::scripting::run_now(world, self.install, self.cache, Some(self.talks), name, owner)
+impl rules::Scripts for Installed<'_> {
+    fn run(&mut self, world: &mut paragon_core::World, name: &str, owner: u32) -> Result<Option<i32>, String> {
+        let ran = crate::scripting::run_now_in(world, self.install, self.cache, Some(self.talks), name, owner);
+        if let Err(e) = &ran {
+            warn!("conversation script {name}: {e}");
+        }
+        ran
     }
 
-    fn plot_flag(&mut self, world: &mut ScriptWorld, plot: &str, flag: i32, owner: u32) -> bool {
+    fn plot_flag(&mut self, world: &mut paragon_core::World, plot: &str, flag: i32, owner: u32) -> bool {
         crate::scripting::plots::plot_flag(world, self.install, self.cache, Some(self.talks), plot, flag, owner)
     }
 
-    fn set_plot_flag(&mut self, world: &mut ScriptWorld, plot: &str, flag: i32, value: bool, owner: u32) {
+    fn set_plot_flag(&mut self, world: &mut paragon_core::World, plot: &str, flag: i32, value: bool, owner: u32) {
         crate::scripting::plots::set_plot_flag(
             world,
             self.install,
@@ -869,7 +915,9 @@ impl ConversationScripts for Installed<'_> {
             owner,
         );
     }
+}
 
+impl ConversationScripts for Installed<'_> {
     fn name_strref(&self, template: &str) -> u32 {
         self.install
             .read(&format!("{template}.utc"))
@@ -902,108 +950,44 @@ impl Runner<'_> {
         }
     }
 
-    /// `IsLineAvailable` (0x007F0D30): the script condition (0x007F0420), the plot condition (0x007EF090), not seen in the
-    /// game for Visibility 2 (0x007F0C80), not used in this conversation for Visibility 1 (0x007F05B0) and fewer than 1000
-    /// lines passed over in a row (+0x90), all evaluated and ANDed with `&`, none skipped: a failed script still has its
-    /// plot condition asked, and its plot script run.
+    /// `IsLineAvailable` (0x007F0D30, `paragon_core::conversation::is_available`).
     fn available(&mut self, once: &HashSet<u32>, i: u32, l: &ConversationLine) -> bool {
-        let script = self.script_holds(l);
-        let plot = self.plot_holds(l);
-        let unseen = visible(self.world, once, i, l);
-        script & plot & unseen & (self.passed < 1000)
-    }
-
-    /// The line's script condition (`RunLineConditionScript` 0x007F0420; the script must run, answer an int and not 0). It
-    /// first sets the client app's +0x210 to the condition's parameter and +0x214 to the line's own ConversationLineAmbient
-    /// (12207), whether or not it has a script (stores at 0x007F0486 and 0x007F04CA). No script is true.
-    fn script_holds(&mut self, l: &ConversationLine) -> bool {
-        let check = &l.condition;
-        self.world.0.conversation_globals = paragon_core::ConversationGlobals {
-            parameter: check.parameter,
-            ambient: l.ambient,
-        };
-        if check.script.is_empty() {
-            return true;
-        }
-        match self.scripts.run(self.world, &check.script, self.owner) {
-            Ok(Some(answer)) => answer != 0,
-            Ok(None) => false,
-            Err(e) => {
-                warn!("conversation condition {}: {e}", check.script);
-                false
-            }
-        }
-    }
-
-    /// The line's plot condition (`PlotConditionHolds` 0x007EF090): no plot is true, else the flag's value (the plot's
-    /// script called, as the engine's GetPlotFlag does) is the test.
-    fn plot_holds(&mut self, l: &ConversationLine) -> bool {
-        let check = &l.condition;
-        if check.plot.is_empty() || check.flag < 0 {
-            return true;
-        }
-        let set = self.scripts.plot_flag(self.world, &check.plot, check.flag, self.owner);
-        set == (check.test != 0)
+        rules::is_available(
+            &mut self.world.0,
+            &mut *self.scripts,
+            self.owner,
+            once,
+            self.passed,
+            i,
+            &LineRef::new(l),
+        )
     }
 }
 
-/// A conversation's action (`RunAction` 0x007EEDC0: a line's, a reply's through 0x007F0560, the end's through
-/// `~Conversation`), in its order:
-/// 1. the client app's +0x210 = the action's parameter (0x007EEDF1), what GetConversationEntryParameter reads;
-/// 2. +0x214 = the conversation's ambient flag (+0x35, 0x007EEE00), what DialogIsAmbient reads; neither restored after;
-/// 3. its script, if it names one, run with the conversation's owner as OBJECT_SELF (0x007EEE1C–0x007EEE3E);
-/// 4. then, whatever the script did, a plot named has its flag set to the test (0x007EEE59, `setnz` at 0x007EEE96): the
-///    test is the value written, not a condition.
-///
-/// It answers whether the script could be run (RunScript's 1 after a balanced run, 0 for a missing script or an aborted
-/// run, 0x00A31E70), not what the script returned. The engine also answers false when a plot is named and there is no
-/// party plot manager (0x007EEEDA); Paragon's world always has its plots. The flag is not tested by the engine: a flag of
-/// -1 goes to SetPlotFlag, which finds no such flag and leaves (0x00760203; inferred there that -1 is never a flag), so
-/// here it is not passed. A run's unbalanced stack (RunScript's 0 at 0x00A32058–0x00A32087) is not told apart: Paragon's
-/// machine answers such a run as run (inferred, #169).
+/// A conversation's action (`RunAction` 0x007EEDC0, `paragon_core::conversation::run_action`): a line's, a reply's, the end's.
+/// It answers whether the script could be run. A run's unbalanced stack (RunScript's 0 at 0x00A32058..0x00A32087) is not
+/// told apart: Paragon's machine answers such a run as run (inferred, #169).
 fn run_action(run: &mut Runner<'_>, check: &PlotCheck, ambient: bool) -> bool {
-    run.world.0.conversation_globals = paragon_core::ConversationGlobals {
-        parameter: check.parameter,
+    rules::run_action(
+        &mut run.world.0,
+        &mut *run.scripts,
+        run.owner,
+        &CheckRef(check),
         ambient,
-    };
-    let mut ran = true;
-    if !check.script.is_empty()
-        && let Err(e) = run.scripts.run(run.world, &check.script, run.owner)
-    {
-        warn!("conversation action {}: {e}", check.script);
-        ran = false;
-    }
-    if !check.plot.is_empty() && check.flag >= 0 {
-        run.scripts
-            .set_plot_flag(run.world, &check.plot, check.flag, check.test != 0, run.owner);
-    }
-    ran
+    )
 }
 
 fn line(c: &Conversation, i: u32) -> Option<&ConversationLine> {
     c.lines.get(i as usize).and_then(Option::as_ref)
 }
 
-/// Whether a line's Visibility lets it be offered: not yet spoken in this conversation (1), or in
-/// this game (2).
-fn visible(world: &ScriptWorld, once: &HashSet<u32>, i: u32, l: &ConversationLine) -> bool {
-    match l.visibility {
-        1 => !once.contains(&i),
-        2 => !world.0.lines_spoken.contains(&l.text),
-        _ => true,
-    }
-}
-
-/// A line spoken, kept if its Visibility shows it once.
+/// A line spoken, kept if its Visibility shows it once (`paragon_core::conversation::spoken`).
 fn spoken(world: &mut ScriptWorld, once: &mut HashSet<u32>, i: u32, l: &ConversationLine) {
-    match l.visibility {
-        1 => _ = once.insert(i),
-        2 => _ = world.0.lines_spoken.insert(l.text),
-        _ => {}
-    }
+    rules::spoken(&mut world.0, once, i, &LineRef::new(l));
 }
 
-/// The first line of `candidates` of the kind wanted that may be offered and whose condition holds.
+/// The first line of `candidates` of the kind wanted that may be offered and whose condition holds
+/// (`FirstAvailable` 0x007F1100, `paragon_core::conversation::first_available`).
 fn first_holding(
     run: &mut Runner<'_>,
     c: &Conversation,
@@ -1011,10 +995,16 @@ fn first_holding(
     player: bool,
     once: &HashSet<u32>,
 ) -> Option<u32> {
-    candidates
-        .iter()
-        .copied()
-        .find(|&i| line(c, i).is_some_and(|l| l.player == player && run.available(once, i, l)))
+    rules::first_available(
+        &mut run.world.0,
+        &mut *run.scripts,
+        run.owner,
+        &lines_of(c),
+        candidates,
+        player,
+        once,
+        run.passed,
+    )
 }
 
 /// `Conversation::Advance` (0x007F1910) from the NPC line `cur`, by the reply taken or none (−1): the NPC line it plays
@@ -1038,26 +1028,17 @@ fn advance(
     reply: Option<u32>,
     ambient: bool,
 ) -> Option<u32> {
-    let left = line(c, cur)?.clone();
-    switch(run.world, &left, false);
-    let reply = match reply {
-        Some(reply) => reply,
-        None if !ambient => return first_holding(run, c, &left.children, false, once),
-        None => {
-            let reply = first_holding(run, c, &left.children, true, once)?;
-            switch(run.world, &left, false);
-            reply
-        }
-    };
-    let r = line(c, reply)?.clone();
-    switch(run.world, &r, true);
-    spoken(run.world, once, reply, &r);
-    let ran = run_action(run, &r.action, ambient);
-    switch(run.world, &r, false);
-    if !ran {
-        return None;
-    }
-    first_holding(run, c, &r.children, false, once)
+    rules::advance(
+        &mut run.world.0,
+        &mut *run.scripts,
+        run.owner,
+        &lines_of(c),
+        once,
+        run.passed,
+        cur,
+        reply,
+        ambient,
+    )
 }
 
 /// Shows an NPC line: its switches at its start, its action done, the replies it offers found. A
@@ -1155,49 +1136,28 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
     run_action(run, &l.action, playing.ambient);
     spoken(run.world, &mut playing.once, npc, &l);
     playing.line = npc;
-    let mut offered: Vec<u32> = l
+    let available: Vec<u32> = l
         .children
         .iter()
         .copied()
         .filter(|&i| line(&playing.conversation, i).is_some_and(|r| r.player && run.available(&playing.once, i, r)))
         .collect();
-    // As the engine offers them (lib-agent-2: OfferReplies 0x007F1A40, ShowResponses 0x00690B70):
-    // those with text, the empty "continue" only where none has; the first with FastPath moved to
-    // the top, the rest in the file's order; six at most.
-    let worded = |i: &u32| line(&playing.conversation, *i).is_some_and(|r| !run.talks.text(r.text).is_empty());
-    if offered.iter().any(worded) {
-        offered.retain(worded);
-    }
-    if let Some(at) = offered
-        .iter()
-        .position(|&i| line(&playing.conversation, i).is_some_and(|r| r.fast_path))
-    {
-        let fast = offered.remove(at);
-        offered.insert(0, fast);
-    }
-    offered.truncate(6);
-    playing.replies = offered;
+    // As the engine offers them (`paragon_core::conversation::offered_replies`): those with text, the empty "continue"
+    // only where none has, FastPath's first, six at most.
+    playing.replies = rules::offered_replies(&available, |i| {
+        line(&playing.conversation, i).map_or((false, false), |r| (!run.talks.text(r.text).is_empty(), r.fast_path))
+    });
     true
 }
 
+/// The owner told its ambient behaviour may go on (`Conversation::SendAmbientContinue` 0x007F26F0).
 fn end(world: &mut ScriptWorld, owner: u32) {
-    // EVENT_TYPE_AMBIENT_CONTINUE (1026), object 0 the creature itself.
-    let mut e = paragon_core::EventData::new(1026);
-    e.target = owner;
-    e.creator = owner;
-    e.objects = vec![owner];
-    let at = world.0.now;
-    world.0.queue(paragon_core::Queued {
-        at,
-        event: e,
-        script: None,
-    });
+    rules::send_ambient_continue(&mut world.0, owner);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn start(
     mut commands: Commands,
-    time: Res<Time>,
     mut starts: MessageReader<StartConversation>,
     install: Res<crate::world::level::Install>,
     mut world: ResMut<ScriptWorld>,
@@ -1287,6 +1247,7 @@ fn start(
             BarkStart {
                 owner: s.owner,
                 owner_tag: s.tag.clone(),
+                file: file.to_owned(),
                 conversation,
                 line: first,
                 once,
@@ -1295,7 +1256,9 @@ fn start(
             }
         } else {
             // A conversation clears its owner's barks.
-            clear_barks(&mut commands, &mut run, &barks, &mut ended, |b| b.owner == s.owner);
+            clear_barks(&mut commands, &mut run, &barks, &mut ended, |b| {
+                b.entry.owner == s.owner
+            });
             let mut playing = Playing {
                 owner: s.owner,
                 owner_tag: s.tag.clone(),
@@ -1333,6 +1296,7 @@ fn start(
                 BarkStart {
                     owner: s.owner,
                     owner_tag: s.tag.clone(),
+                    file: playing.file,
                     conversation: playing.conversation,
                     line: playing.line,
                     once: playing.once,
@@ -1387,7 +1351,6 @@ fn start(
             speak: &mut speak,
             rows: &mut rows,
             tags: &tags,
-            now: time.elapsed_secs(),
         };
         begin_bark(&mut out, &mut run, &barks, &mut ended, bark);
     }
@@ -1399,6 +1362,8 @@ fn start(
 struct BarkStart {
     owner: u32,
     owner_tag: String,
+    /// The conversation's resource name, as a save keeps the bark.
+    file: String,
     conversation: Conversation,
     line: u32,
     once: HashSet<u32>,
@@ -1413,7 +1378,6 @@ struct BarkOut<'a, 'c, 's, 'x, 'y> {
     speak: &'a mut MessageWriter<'x, Speak>,
     rows: &'a mut MessageWriter<'y, crate::scripting::performer::PlayRow>,
     tags: &'a [(String, String)],
-    now: f32,
 }
 
 /// The barks the test picks removed, each one's conversation's end action run first, ambient (the manager deletes it:
@@ -1428,55 +1392,10 @@ fn clear_barks(
 ) {
     for (entity, bark) in barks {
         if clear(bark) && ended.insert(entity) {
-            run_action(&mut run.for_owner(bark.owner), &bark.end, true);
+            run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
             commands.entity(entity).despawn();
         }
     }
-}
-
-/// A bark's priority in the ambient manager (entry +0x18, a double): where it comes from is not read, so all are equal
-/// (inferred, #169), a bark playing for its speaker then refusing another's.
-const BARK_PRIORITY: f64 = 0.0;
-
-/// What the ambient manager answers a line's request (`CAmbientDialogManager::RequestLine` 0x006FFAA0, which answers true
-/// or false; the admission 0x006FF190).
-#[derive(Debug, PartialEq, Eq)]
-enum Request {
-    /// False: PlayLine fails (0x007F209E).
-    Refused,
-    /// True, the entry not armed (0x006FF3CD): the speaker is missing, in another area or beyond 35 m, and the bark is
-    /// never played.
-    Silent,
-    /// True, armed, played once loaded (0x006FFAE4, or `Update` 0x006FF570 later).
-    Plays,
-}
-
-/// The admission (0x006FF190): refused while the speaker is in the running conversation (game mode 4 and 0x0068CC30; the
-/// reading is [I] there); refused where an active bark of the same speaker has a priority at least ours, else it is
-/// stopped (0x006FF020; the indexes into `active` returned, ascending). Then silent unless `near` (the speaker is in the
-/// hero's area and within 35.0 of it, `near_hero`). The reading's "same speaker or 0x007F0930 matches" is taken as the
-/// same speaker alone (inferred, #169: 0x007F0930 is not read).
-fn request_line(
-    in_conversation: bool,
-    speaker: u32,
-    priority: f64,
-    active: &[(u32, f64)],
-    near: bool,
-) -> (Request, Vec<usize>) {
-    if in_conversation {
-        return (Request::Refused, Vec::new());
-    }
-    let mut stopped = Vec::new();
-    for (i, &(other, theirs)) in active.iter().enumerate() {
-        if other != speaker {
-            continue;
-        }
-        if theirs >= priority {
-            return (Request::Refused, Vec::new());
-        }
-        stopped.push(i);
-    }
-    (if near { Request::Plays } else { Request::Silent }, stopped)
 }
 
 /// A bark begun (StartAmbient 0x006FF9E0, keyed by its owner): its owner's barks cleared (0x006FF8E0), its
@@ -1493,7 +1412,7 @@ fn begin_bark(
     };
     let mut once = b.once;
     let speaker = speaker_of(run.world, b.owner, &opening);
-    clear_barks(out.commands, run, barks, ended, |bark| bark.owner == b.owner);
+    clear_barks(out.commands, run, barks, ended, |bark| bark.entry.owner == b.owner);
     if b.act {
         // An opening ambient line's action sees DialogIsAmbient 1 (DAOLib dev/PLOTS.md, "How it plays": +0x214 is 1 in an
         // ambient line's script; inferred, #169, for the opening line, which the mode's enter plays, 0x007F2370).
@@ -1504,13 +1423,16 @@ fn begin_bark(
     // The ambient manager's request for the line (PlayLine 0x007F2097 -> RequestLine 0x006FFAA0). No dialogue is running
     // here (`start` takes a request only while none plays, and a conversation turned bark has released its participants).
     let live: Vec<(Entity, &Bark)> = barks.iter().filter(|(e, _)| !ended.contains(e)).collect();
-    let active: Vec<(u32, f64)> = live.iter().map(|(_, bark)| (bark.speaker, BARK_PRIORITY)).collect();
+    let active: Vec<(u32, f64)> = live
+        .iter()
+        .map(|(_, bark)| (bark.entry.speaker, BARK_PRIORITY))
+        .collect();
     let near = near_hero(run.world, speaker);
-    let (request, stopped) = request_line(false, speaker, BARK_PRIORITY, &active, near);
+    let (request, stopped) = rules::request_line(false, speaker, BARK_PRIORITY, &active, near);
     for i in stopped {
         let (entity, bark) = live[i];
         ended.insert(entity);
-        run_action(&mut run.for_owner(bark.owner), &bark.end, true);
+        run_action(&mut run.for_owner(bark.entry.owner), &bark.end, true);
         out.commands.entity(entity).despawn();
     }
     match request {
@@ -1532,12 +1454,18 @@ fn begin_bark(
     let text = plain_line(out.tags, run.world, &run.talks.text(opening.text));
     let bark = out.commands.spawn((
         Bark {
-            owner: b.owner,
+            entry: rules::BarkEntry {
+                owner: b.owner,
+                speaker,
+                conversation: b.file,
+                line_text: opening.text,
+                timer: bark_seconds(voice.as_ref().map(|v| v.seconds)),
+                pending: false,
+                revert_animation: opening.revert_animation,
+            },
             owner_tag: b.owner_tag,
-            speaker,
             conversation: b.conversation,
             line: b.line,
-            until: out.now + bark_seconds(voice.as_ref().map(|v| v.seconds)),
             voiced: voice.is_some(),
             once,
             end: b.end,
@@ -1796,11 +1724,11 @@ fn choose(
                 speak: &mut speak,
                 rows: &mut rows,
                 tags: &tags,
-                now,
             };
             let bark = BarkStart {
                 owner: playing.owner,
                 owner_tag: playing.owner_tag,
+                file: playing.file,
                 conversation: playing.conversation,
                 line: playing.line,
                 once: playing.once,
@@ -1997,16 +1925,31 @@ fn bark_on(
     mut barks: Query<(Entity, &mut Bark, &mut Text)>,
     mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
     mut tags: Local<Vec<(String, String)>>,
+    mut manager: Local<rules::AmbientManager>,
 ) {
     if tags.is_empty() {
         *tags = dialog_tags(&install.0);
     }
-    let now = time.elapsed_secs();
+    // `CAmbientDialogManager::Update` (0x006FF570): while the game is not running every timer is zeroed once, and nothing runs.
+    // Not running is taken as paused (INFERRED, #169: the mode test, slot 0x54 of app +0x114's +0x74, is unread).
+    let running = !world.0.paused();
+    let mut timers: Vec<f32> = barks.iter().map(|(_, b, _)| b.entry.timer).collect();
+    let runs = manager.update(running, &mut timers);
+    for ((_, mut bark, _), timer) in barks.iter_mut().zip(timers) {
+        bark.entry.timer = timer;
+    }
+    if !runs {
+        return;
+    }
+    let dt = time.delta_secs();
     for (entity, mut bark, mut text) in &mut barks {
-        if now < bark.until {
-            continue;
-        }
-        let owner = bark.owner;
+        // The entry's frame (`paragon_core::conversation::bark_tick`): the line's voice is read at once, so never waited
+        // for, and its length is the timer (INFERRED, #169: the speaker's voice state is not asked).
+        let revert = match rules::bark_tick(&mut bark.entry, dt, true, None) {
+            rules::BarkTick::Advance { revert } => revert,
+            rules::BarkTick::Wait | rules::BarkTick::PlayLine => continue,
+        };
+        let owner = bark.entry.owner;
         let mut scripts = Installed {
             install: &install.0,
             cache: &mut cache,
@@ -2019,9 +1962,9 @@ fn bark_on(
             owner,
             passed: 0,
         };
-        if line(&bark.conversation, bark.line).is_some_and(|l| l.revert_animation) {
+        if revert {
             rows.write(crate::scripting::performer::PlayRow {
-                object: bark.speaker,
+                object: bark.entry.speaker,
                 row: 1,
             });
         }
@@ -2039,23 +1982,25 @@ fn bark_on(
                 switch(run.world, &l, true);
                 run_action(&mut run, &l.action, true);
                 spoken(run.world, &mut bark.once, n, &l);
-                bark.speaker = speaker_of(run.world, owner, &l);
+                bark.entry.speaker = speaker_of(run.world, owner, &l);
+                bark.entry.line_text = l.text;
+                bark.entry.revert_animation = l.revert_animation;
                 bark.line = n;
-                let voice = near_hero(run.world, bark.speaker)
+                let voice = near_hero(run.world, bark.entry.speaker)
                     .then(|| voice_of(&voices, run.world, &bark.conversation, &l))
                     .flatten();
-                bark.until = now + bark_seconds(voice.as_ref().map(|v| v.seconds));
+                bark.entry.timer = bark_seconds(voice.as_ref().map(|v| v.seconds));
                 bark.voiced = voice.is_some();
                 if let Some(clip) = voice {
                     speak.write(Speak {
                         after: 0.0,
                         slot: VoiceSlot::Bark(entity),
                         clip,
-                        speaker: Some(bark.speaker),
+                        speaker: Some(bark.entry.speaker),
                     });
                 }
                 text.0 = plain_line(&tags, run.world, &talks.text(l.text));
-                bark_gesture(&mut rows, bark.speaker, &l);
+                bark_gesture(&mut rows, bark.entry.speaker, &l);
             }
             None => {
                 // The bark ends where Advance fails or the next line is not ambient: the manager deletes the conversation
@@ -2066,6 +2011,123 @@ fn bark_on(
                 debug!("bark of {} ends", bark.owner_tag);
             }
         }
+    }
+}
+
+/// The barks under way as a save keeps them (`CAmbientDialogManager::WriteToSave` 0x006FE900, list 16530): each entry's
+/// owner, speaker, conversation and line, in the order they began (INFERRED, #169: the manager's own order is its entry
+/// array's, taken as the order of making).
+pub(crate) fn saved_barks(world: &bevy::ecs::world::World) -> Vec<daolib_sys::save::SavedBark> {
+    let Some(mut query) = world.try_query::<(Entity, &Bark)>() else {
+        return Vec::new();
+    };
+    let mut barks: Vec<(Entity, &Bark)> = query.iter(world).collect();
+    barks.sort_by_key(|(e, _)| *e);
+    let entries: Vec<rules::BarkEntry> = barks.iter().map(|(_, b)| b.entry.clone()).collect();
+    rules::write_barks(&entries)
+        .into_iter()
+        .map(|b| daolib_sys::save::SavedBark {
+            owner: b.owner,
+            speaker: b.speaker,
+            conversation: b.conversation,
+            line: b.line_text,
+        })
+        .collect()
+}
+
+/// The barks a loaded save had under way, made again (`CAmbientDialogManager::ReadFromSave` 0x006FED90 queues them, and the
+/// manager's next running `Update` 0x006FF570 takes them in `restore_order`): each its conversation opened for the saved
+/// owner, started at the line of the saved text (`Start` with the start strref, then `PlayStartLine`), as a bark. A load
+/// lets the barks under way go (the world they ran in is gone). INFERRED (#169): the line is the conversation's first NPC
+/// line of that text, and the speaker is the line's own (the saved one is not given to the line).
+#[allow(clippy::too_many_arguments)]
+fn restore_barks(
+    mut commands: Commands,
+    loaded: Option<Res<crate::save::savegame::LoadedGame>>,
+    install: Res<crate::world::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<ScriptCache>,
+    talks: Res<Talks>,
+    voices: Res<Voices>,
+    mut speak: MessageWriter<Speak>,
+    barks: Query<(Entity, &Bark)>,
+    mut rows: MessageWriter<crate::scripting::performer::PlayRow>,
+    mut queue: Local<Vec<daolib_sys::save::SavedBark>>,
+    mut tags: Local<Vec<(String, String)>>,
+) {
+    if let Some(loaded) = loaded.filter(|l| l.is_changed()) {
+        for (entity, _) in &barks {
+            commands.entity(entity).despawn();
+        }
+        let saved = &loaded.save.campaign.ambient_dialogs;
+        *queue = rules::restore_order(saved.len())
+            .into_iter()
+            .map(|i| saved[i].clone())
+            .collect();
+        return;
+    }
+    if queue.is_empty() || world.0.paused() || queue.iter().any(|b| world.0.get(b.owner).is_none()) {
+        return;
+    }
+    if tags.is_empty() {
+        *tags = dialog_tags(&install.0);
+    }
+    let mut ended = HashSet::new();
+    for saved in std::mem::take(&mut *queue) {
+        let (owner, _speaker, file, text) = rules::restored_start(&rules::BarkSave {
+            owner: saved.owner,
+            speaker: saved.speaker,
+            conversation: saved.conversation.clone(),
+            line_text: saved.line,
+        });
+        let Some(conversation) = file
+            .as_deref()
+            .and_then(|f| install.0.read(f).ok())
+            .and_then(|b| Conversation::parse(&b).ok())
+        else {
+            warn!("saved bark {}: no conversation", saved.conversation);
+            continue;
+        };
+        let Some(at) = conversation
+            .lines
+            .iter()
+            .position(|l| l.as_ref().is_some_and(|l| !l.player && l.text == text))
+        else {
+            warn!("saved bark {}: no line {text}", saved.conversation);
+            continue;
+        };
+        let mut scripts = Installed {
+            install: &install.0,
+            cache: &mut cache,
+            talks: &talks,
+        };
+        let mut run = Runner {
+            world: &mut world,
+            scripts: &mut scripts,
+            talks: &talks,
+            owner,
+            passed: 0,
+        };
+        let owner_tag = run.world.0.get(owner).map(|o| o.tag.clone()).unwrap_or_default();
+        let mut out = BarkOut {
+            commands: &mut commands,
+            voices: &voices,
+            speak: &mut speak,
+            rows: &mut rows,
+            tags: &tags,
+        };
+        let end = end_action(&conversation);
+        let bark = BarkStart {
+            owner,
+            owner_tag,
+            file: saved.conversation.trim_end_matches(".dlg").to_owned(),
+            conversation,
+            line: at as u32,
+            once: HashSet::new(),
+            end,
+            act: true,
+        };
+        begin_bark(&mut out, &mut run, &barks, &mut ended, bark);
     }
 }
 
@@ -2086,11 +2148,11 @@ fn bark_place(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
-        let near = near_hero(&world, bark.speaker);
+        let near = near_hero(&world, bark.entry.speaker);
         // Over the head: the speaker's place two metres up, in Bevy's axes.
         let head = speakers
             .iter()
-            .find(|(o, _)| o.0 == bark.speaker)
+            .find(|(o, _)| o.0 == bark.entry.speaker)
             .map(|(_, at)| at.translation() + Vec3::Y * 2.1);
         let shown = near
             .then_some(head)
@@ -2194,31 +2256,6 @@ mod tests {
         assert_eq!(plain_line(&tags, &world, "no markup"), "no markup");
     }
 
-    #[test]
-    fn a_line_shown_once_is_passed_over_after() {
-        let mut world = ScriptWorld(paragon_core::World::default());
-        let line = |visibility, text| ConversationLine {
-            text,
-            visibility,
-            ..Default::default()
-        };
-        let (always, conversation, game) = (line(0, 10), line(1, 11), line(2, 12));
-        let mut once = HashSet::new();
-        for (i, l) in [(0, &always), (1, &conversation), (2, &game)] {
-            assert!(visible(&world, &once, i, l));
-            spoken(&mut world, &mut once, i, l);
-        }
-        assert!(visible(&world, &once, 0, &always));
-        assert!(!visible(&world, &once, 1, &conversation));
-        assert!(!visible(&world, &once, 2, &game));
-        // Another conversation: the once-in-a-conversation line comes back, the once-in-a-game
-        // line (kept by its text) does not, in this conversation or any other.
-        let fresh = HashSet::new();
-        assert!(visible(&world, &fresh, 1, &conversation));
-        assert!(!visible(&world, &fresh, 7, &game));
-        assert_eq!(world.0.lines_spoken, HashSet::from([12]));
-    }
-
     /// #245: a request waiting behind a cutscene (Jowan's wake-up, behind the tower's opening cutscene) is let go with the
     /// world it was asked in, not taken in the world a save brings.
     #[test]
@@ -2257,9 +2294,11 @@ mod tests {
         returns: std::collections::HashMap<String, i32>,
     }
 
-    impl ConversationScripts for Mock {
-        fn run(&mut self, world: &mut ScriptWorld, name: &str, owner: u32) -> Result<Option<i32>, String> {
-            let g = world.0.conversation_globals;
+    impl ConversationScripts for Mock {}
+
+    impl rules::Scripts for Mock {
+        fn run(&mut self, world: &mut paragon_core::World, name: &str, owner: u32) -> Result<Option<i32>, String> {
+            let g = world.conversation_globals;
             self.log.push(format!(
                 "run {name} owner={owner} parameter={} ambient={}",
                 g.parameter, g.ambient
@@ -2270,12 +2309,12 @@ mod tests {
             Ok(self.returns.get(name).copied())
         }
 
-        fn plot_flag(&mut self, _: &mut ScriptWorld, plot: &str, flag: i32, _: u32) -> bool {
+        fn plot_flag(&mut self, _: &mut paragon_core::World, plot: &str, flag: i32, _: u32) -> bool {
             self.log.push(format!("get {plot} {flag}"));
             false
         }
 
-        fn set_plot_flag(&mut self, _: &mut ScriptWorld, plot: &str, flag: i32, value: bool, _: u32) {
+        fn set_plot_flag(&mut self, _: &mut paragon_core::World, plot: &str, flag: i32, value: bool, _: u32) {
             self.log.push(format!("set {plot} {flag} {value}"));
         }
     }
@@ -2288,40 +2327,6 @@ mod tests {
             script: script.into(),
             parameter,
         }
-    }
-
-    /// 0x007EEDC0: the parameter and the ambient flag are set, then the script run for the owner, then the plot's flag
-    /// set to the test (the value written, not a condition), whatever the script did.
-    #[test]
-    fn an_action_sets_globals_runs_then_writes_the_plot_test() {
-        let mut world = ScriptWorld(paragon_core::World::default());
-        let talks = Talks::default();
-        let mut mock = Mock::default();
-        mock.fails.insert("bad".into());
-        let mut run = Runner {
-            world: &mut world,
-            scripts: &mut mock,
-            talks: &talks,
-            owner: 9,
-            passed: 0,
-        };
-        assert!(run_action(&mut run, &check("s", 5, "p", 3, 0), true));
-        assert_eq!(run.world.0.conversation_globals.parameter, 5);
-        assert!(run.world.0.conversation_globals.ambient);
-        // The default test is true, written as the value.
-        assert!(run_action(&mut run, &check("", 0, "p", 4, 1), false));
-        // A script that cannot be run: the answer is false, the plot still written.
-        assert!(!run_action(&mut run, &check("bad", 1, "p", 5, 1), false));
-        assert_eq!(
-            mock.log,
-            [
-                "run s owner=9 parameter=5 ambient=true",
-                "set p 3 false",
-                "set p 4 true",
-                "run bad owner=9 parameter=1 ambient=false",
-                "set p 5 true",
-            ]
-        );
     }
 
     /// A conversation's end action runs as a line's does, its test written as the value.
@@ -2343,43 +2348,6 @@ mod tests {
         };
         assert!(run_action(&mut run, &end_action(&c), true));
         assert_eq!(mock.log, ["run done owner=4 parameter=7 ambient=true", "set p 2 true"]);
-    }
-
-    /// IsLineAvailable (0x007F0D30): every term is evaluated, none skipped (a failed script still has its plot asked), a
-    /// spoken line's script is run, and 1000 lines passed over in a row fail it.
-    #[test]
-    fn a_spoken_lines_condition_is_still_run() {
-        let mut world = ScriptWorld(paragon_core::World::default());
-        let talks = Talks::default();
-        let mut mock = Mock::default();
-        mock.returns.insert("yes".into(), 1);
-        let mut run = Runner {
-            world: &mut world,
-            scripts: &mut mock,
-            talks: &talks,
-            owner: 3,
-            passed: 0,
-        };
-        let once_only = ConversationLine {
-            visibility: 1,
-            condition: check("yes", 2, "", -1, 1),
-            ..Default::default()
-        };
-        let mut once = HashSet::new();
-        assert!(run.available(&once, 0, &once_only));
-        once.insert(0);
-        assert!(!run.available(&once, 0, &once_only));
-        // A script that fails still has the plot condition asked.
-        let failing = ConversationLine {
-            condition: check("no", 0, "p", 4, 0),
-            ..once_only.clone()
-        };
-        assert!(!run.available(&once, 1, &failing));
-        run.passed = 1000;
-        assert!(!run.available(&HashSet::new(), 2, &once_only));
-        run.passed = 999;
-        assert!(run.available(&HashSet::new(), 2, &once_only));
-        assert_eq!(mock.log[2..4], ["run no owner=3 parameter=0 ambient=false", "get p 4"]);
     }
 
     fn two_replies() -> Conversation {
@@ -2488,44 +2456,5 @@ mod tests {
         assert!(playing.ambient && !playing.bound);
         assert!(run.world.0.frozen.is_empty());
         assert_eq!(mock.log, ["run s owner=9 parameter=2 ambient=true"]);
-    }
-
-    /// RequestLine's admission (0x006FF190): refused in the speaker's running conversation or by a bark of its speaker of
-    /// equal or higher priority, a lower one stopped; true but silent beyond 35 m or in another area.
-    #[test]
-    fn a_line_request_is_refused_stopped_or_silent() {
-        assert_eq!(request_line(true, 1, 0.0, &[], true).0, Request::Refused);
-        assert_eq!(request_line(false, 1, 0.0, &[(1, 0.0)], true).0, Request::Refused);
-        assert_eq!(request_line(false, 1, 0.0, &[(1, 1.0)], true).0, Request::Refused);
-        assert_eq!(
-            request_line(false, 1, 1.0, &[(2, 5.0), (1, 0.0)], true),
-            (Request::Plays, vec![1])
-        );
-        assert_eq!(request_line(false, 1, 0.0, &[(2, 5.0)], true), (Request::Plays, vec![]));
-        assert_eq!(request_line(false, 1, 0.0, &[], false), (Request::Silent, vec![]));
-    }
-
-    #[test]
-    fn the_range_of_a_bark_is_35_m_in_the_same_area() {
-        let mut world = ScriptWorld(paragon_core::World::default());
-        let module = world.0.module();
-        let hero = world.0.hero();
-        let a = world.0.add(paragon_core::ObjectType::Area, "a", "a", module, [0.0; 3]);
-        let b = world.0.add(paragon_core::ObjectType::Area, "b", "b", module, [0.0; 3]);
-        let mut at = |tag: &str, area: u32, x: f32| {
-            world
-                .0
-                .add(paragon_core::ObjectType::Creature, tag, tag, area, [x, 0.0, 0.0])
-        };
-        let near = at("near", a, 35.0);
-        let far = at("far", a, 35.5);
-        let other = at("other", b, 1.0);
-        if let Some(h) = world.0.get_mut(hero) {
-            h.area = a;
-            h.position = [0.0; 3];
-        }
-        assert!(near_hero(&world, near));
-        assert!(!near_hero(&world, far));
-        assert!(!near_hero(&world, other));
     }
 }

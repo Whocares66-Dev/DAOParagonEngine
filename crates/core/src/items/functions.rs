@@ -45,6 +45,7 @@ impl Functions<'_> {
                 self.add_item_visual_effect(item, vfx);
                 return Ok(());
             }
+            // GetItemPropertyPower 0x00665570: handler (DAOLib dev/script_commands)
             303 | 304 | 784 | 316 => {
                 return self.item_property_function(m, command);
             }
@@ -66,6 +67,7 @@ impl Functions<'_> {
                         Some(i) if command == 300 => i.stack,
                         Some(_) => self.max_stack(item),
                     }
+                // GetItemEquipSlot 0x00665410 (the wearer's Equipment, active slots then every weapon set; 255 when not worn).
                 } else if command == 358 {
                     let o = self.item(item).map(|i| i.owner);
                     o.and_then(|o| self.world.get(o))
@@ -73,17 +75,24 @@ impl Functions<'_> {
                         .unwrap_or(SLOT_INVALID)
                 } else {
                     self.item(item).map_or(0, |i| match command {
+                        // GetBaseItemType 0x0065E2C0: handler (DAOLib dev/script_commands)
                         135 => i.base_item,
+                        // IsItemIndestructible 0x0066BDE0: handler (DAOLib dev/script_commands)
                         378 => i.indestructible.into(),
+                        // GetItemMaterialType 0x00669F20: handler (DAOLib dev/script_commands)
                         136 => i.material,
                         // GetItemValue: the item's Cost (+0x5A8), counted by `recalculate_cost`.
+                        // GetItemValue 0x0066BD00: handler (DAOLib dev/script_commands)
                         291 => i.value,
                         368 => i.unique.into(),
                         641 => i.stealable.into(),
                         190 => i.ability,
+                        // GetItemMaterialProgression 0x0066A060: handler (DAOLib dev/script_commands)
                         369 => i.material_progress,
                         295 => i.droppable.into(),
+                        // GetItemHeraldry 0x0065D770: handler (DAOLib dev/script_commands)
                         171 => i.heraldry,
+                        // IsItemIrremovable 0x0066BD70: handler (DAOLib dev/script_commands)
                         376 => i.irremovable.into(),
                         _ => i.damaged.into(),
                     })
@@ -93,6 +102,7 @@ impl Functions<'_> {
             c if SETTERS.contains(&c) => {
                 let item = m.pop_object()?;
                 let v = m.pop_int()?;
+                // SetItemMaterialType 0x00669F90.
                 if command == 137 {
                     // SetItemMaterialType's handler does nothing while any rune slot is filled (0x0066A013-0x0066A048,
                     // DAOLib dev/script_commands/items.md).
@@ -115,6 +125,7 @@ impl Functions<'_> {
                             self.remove_and_destroy(item);
                         }
                     }
+                // SetItemHeraldry 0x0065D7D0.
                 } else if command == 172 {
                     // SetItemHeraldry (DAOLib dev/script_commands/bio_appearance.md): the low byte stored (item +0x46C),
                     // then, for a worn item, the model's part reloaded (`0x006C1400`).
@@ -130,7 +141,9 @@ impl Functions<'_> {
                     if let Some(i) = self.item_mut(item) {
                         match command {
                             296 => i.droppable = v != 0,
+                            // SetItemIrremovable 0x006654B0: handler (DAOLib dev/script_commands)
                             375 => i.irremovable = v != 0,
+                            // SetItemIndestructible 0x00665510: handler (DAOLib dev/script_commands)
                             377 => i.indestructible = v != 0,
                             _ if worn => {}
                             _ => i.damaged = v != 0,
@@ -147,6 +160,7 @@ impl Functions<'_> {
                 let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
                 m.push(Value::Int(if creature { self.world.max_slots(o) } else { -1 }));
             }
+            // SetMaxInventorySize 0x0066C340: handler (DAOLib dev/script_commands)
             405 => {
                 // SetMaxInventorySize (0x007CA4F0): 1 to 125; OBJECT_INVALID the player, anything
                 // not a creature nothing. Nothing is dropped when the size falls below the count.
@@ -182,6 +196,7 @@ impl Functions<'_> {
                     .collect();
                 m.push(Value::Array(0x43, items));
             }
+            // EquipItem 0x0065CDA0: handler (DAOLib dev/script_commands)
             392 => {
                 let creature = m.pop_object()?;
                 let item = m.pop_object()?;
@@ -264,6 +279,7 @@ impl Functions<'_> {
                     .next();
                 m.push(Value::Object(first.unwrap_or(OBJECT_INVALID)));
             }
+            // MoveItem 0x00665EF0: handler (DAOLib dev/script_commands)
             349 => {
                 // MoveItem (0x007633F0, inventory.md): the source and target must be possessors and
                 // the item an item; the whole stack is taken from wherever it is, the source only
@@ -275,6 +291,7 @@ impl Functions<'_> {
                     self.move_into(item, to);
                 }
             }
+            // SetItemAbilityId 0x0065E330: handler (DAOLib dev/script_commands)
             191 => {
                 // SetItemAbilityId (0x00752D80, items.md): the item's ability. The exe pops only the
                 // item and nAbilityId, leaving nPower on the stack, as here (no shipped script calls it).
@@ -286,6 +303,7 @@ impl Functions<'_> {
                     i.ability = ability;
                 }
             }
+            // StorePartyInventory 0x00665CF0: handler (DAOLib dev/script_commands)
             345 => {
                 // StorePartyInventory (0x00638D10, inventory.md): the party's backpack into a
                 // placeable, each item noted as the party's; plot items, money and what is worn
@@ -312,6 +330,7 @@ impl Functions<'_> {
                 }
                 self.set_interactive(chest);
             }
+            // StoreFollowerInventory 0x00665D50: handler (DAOLib dev/script_commands)
             346 => {
                 // StoreFollowerInventory (0x00638EB0, inventory.md): a follower's equipment, every
                 // set's, into a placeable, each item noted with the follower, its slot and set; its
@@ -345,6 +364,7 @@ impl Functions<'_> {
                 }
                 self.set_interactive(chest);
             }
+            // RestorePartyInventory 0x00665DF0: handler (DAOLib dev/script_commands)
             347 => {
                 // RestorePartyInventory (0x00639070, inventory.md): the placeable's items noted
                 // as the party's back into its backpack; what the player added,
@@ -358,6 +378,7 @@ impl Functions<'_> {
                     self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, party));
                 }
             }
+            // RestoreFollowerInventory 0x00665E50: handler (DAOLib dev/script_commands)
             348 => {
                 // RestoreFollowerInventory (0x00639290, inventory.md): the placeable's items noted
                 // with the follower back to their slot and set; one the slot refuses stays.
@@ -373,6 +394,7 @@ impl Functions<'_> {
                     }
                 }
             }
+            // MoveAllItems 0x00666020: handler (DAOLib dev/script_commands)
             350 => {
                 // MoveAllItems (0x00763570): the source's backpack only, the list at +0xBF0 (+0x678 for a
                 // placeable); what is equipped is a separate location (+0xBE0) and stays.
@@ -384,6 +406,7 @@ impl Functions<'_> {
                     }
                 }
             }
+            // GetItemStat 0x00665670 (over ForScript_GetItemStat).
             305 => {
                 let item = m.pop_object()?;
                 let stat = m.pop_int()?;

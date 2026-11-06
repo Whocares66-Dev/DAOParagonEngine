@@ -745,12 +745,14 @@ impl Functions<'_> {
     /// nothing, as the exe's handlers.
     pub(crate) fn world_map_command(&mut self, command: u16, m: &mut Machine) -> Result<bool, String> {
         match command {
+            // SetWorldMapLocationStatus 0x0066DC90 (over 0x0066DA00): the status, and the flash only the first time a pin becomes active.
             753 => {
                 let pin = m.pop_object()?;
                 let status = m.pop_int()?;
                 let suppress = m.pop_int()? != 0;
                 self.world.set_world_map_location_status(pin, status, suppress);
             }
+            // SetWorldMapPlayerLocation 0x00664EF0: only a pin in that map's own pin list becomes its player pin.
             754 => {
                 let map = m.pop_object()?;
                 let pin = m.pop_object()?;
@@ -759,6 +761,7 @@ impl Functions<'_> {
                     wm.maps.get_mut(&map).expect("checked").player = pin;
                 }
             }
+            // SetWorldMapPrimary 0x00664F50 and SetWorldMapSecondary 0x00664F90: the map by id (null when it is not a map), then the pins' refresh (0x00700A90).
             755 | 756 => {
                 let map = m.pop_object()?;
                 let wm = &mut self.world.interface.world_map;
@@ -774,9 +777,13 @@ impl Functions<'_> {
                 }
                 self.world.refresh_player_pins();
             }
+            // SetWorldMapGuiStatus 0x00664EB0: WorldMap +0x98 stored as given, no range check.
             752 => self.world.interface.world_map.gui_status = m.pop_int()?,
+            // OpenPrimaryWorldMap 0x00664FD0 (over 0x006FFF40): the full-screen GUI message for the WorldMap scene; no check of a primary map.
             757 => self.world.interface.world_map.open = true,
+            // ClosePrimaryWorldMap 0x00664FF0: HideGUIScreenMessage("WorldMap").
             387 => self.world.interface.world_map.open = false,
+            // SetWorldMapLocationLocName 0x006651C0: the pin's name attribute set to the string id, unchecked against the talk table.
             600 => {
                 let pin = m.pop_object()?;
                 let id = m.pop_int()?;
@@ -798,6 +805,7 @@ impl Functions<'_> {
                 self.world.interface.world_map.open = true;
                 self.world.build_route(encounter, source_override);
             }
+            // WorldMapCompleteRandomEncounter 0x006651A0 (handler; the travel state 2 and OpenPrimaryWorldMap).
             697 => {
                 let wm = &mut self.world.interface.world_map;
                 wm.travel.state = 2;

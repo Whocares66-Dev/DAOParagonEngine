@@ -9,6 +9,41 @@
 //! (script.ldf's DIRECTION_*: south 0, west 90, north 180, east 270) is 180 minus it, which `GetFacing`, `SetFacing`,
 //! `Location` and their kin map at the boundary ([`crate::commands::mirror_facing`], DAOLib
 //! dev/script_commands/posorient.md).
+//!
+//! `CCObject`, the base of every object, is held as [`crate::world::Object`] and these modules; its functions by address:
+//! - `GetNameText` 0x00640310: Object.strings["name"] (SetName/GetName).
+//! - `SetOrientation` 0x00694CE0: Object.facing in degrees, vector (-sin, cos) (objects.rs head, commands/interact.rs).
+//! - `CreateAnimBase` 0x00694DB0: host model/animation set; cited combat/functions.rs.
+//! - `OnAnimationEvent` 0x00694EE0: the clip-event ids dispatch (9, 10, 11, 13, 16, 33, 38): the host raises them, core consumes by id (swing.rs, cast.rs, end_shared.rs, anim_event_vfx_instant).
+//! - `GetAppliedFade` 0x00695140: party::scene_alpha.
+//! - `GetObjectById` 0x00695C80: World::get.
+//! - `GetArea` 0x00695CD0: Object.area.
+//! - `ApplyScreenFade` 0x00695FE0: a camera shake in the exe (Camera::StartShake); core hands the host the shake (world.rs ApplyCameraShake).
+//! - `ReplayEffectAnimation` 0x006964D0: effects/animation.rs: the top effect's row, TransitionTo up to five times to a loop.
+//! - `MoveLinkedObjects` 0x006969F0: aoe.rs carry_attached.
+//! - `RunScriptWithEvent` 0x00697310: vm/events.rs dispatch: the event parked while the script runs.
+//! - `FindEventEntry` 0x00697350: World::listen/unlisten (a flat list in registration order).
+//! - `OnPositionChanged` 0x00697AE0: MoveLinkedObjects done; ResortObjectByX is CCArea's (the World batch); the model position is the host's.
+//! - `UnregisterEventListener` 0x006983A0: World::unlisten.
+//! - `RemoveAttachedObject` 0x006983D0: the AoE's owner link is its only attachment (aoe.rs); the list is derived.
+//! - `GetProjectileQueue` 0x006984F0: end_shared.rs LoadedShots (the creature's projectile queue).
+//! - `AddAttachedObject` 0x00698C70: aoe.rs (AoeData.owner, attach 0x007E64D0).
+//! - `SetSceneControlled` 0x00698E50: party.rs active_changed: a creature or placeable is scene-controlled.
+//! - `CCObject (ctor)` 0x00699670: Object defaults (facing 0, active, interactive 1, destroyable, team -1, interaction radius 0); the group id default -1 is not kept (see report).
+//! - `SetFacingAngle` 0x00699EB0: Object.facing in degrees; the vector (sin(-a), cos(-a), 0).
+//! - `ForScript_SetLocName` 0x00699F80: Object.strings["name"].
+//! - `SetAILevel` 0x00699FC0: state "ai_level" (party::update_ai_level).
+//! - `ForScript_SetPlot` 0x00699FD0: state "plot" (world/creature.rs STATES).
+//! - `ForScript_Engine_SetImmortal` 0x00699FE0: state "immortal".
+//! - `ForScript_SetGroupId` 0x00699FF0: state "group".
+//! - `GetObjectInteractive` 0x0069A020: state "interactive", default 1 (world/creature.rs STATES).
+//! - `GetStrikePoint` 0x0069A090: Object.position (base: the position).
+//! - `MeleeRingSpot` 0x0069A0E0: Object.position (base: the position, w from +0x130).
+//! - `DispatchAnimationEvents` 0x0069A600: party.rs Scene / swing.rs (cited).
+//! - `GetPreviousCommand` 0x0073C5E0: Object.previous (commands/queue.rs).
+//! - `GetCommandByIndex` 0x0073C6D0: commands/functions.rs 536 over the queue.
+//! - `ForScript_RemoveCommandByIndex` 0x0073CA90: commands/functions.rs 535.
+//! - `SetCurrentCommand` 0x0073CB20: Object.previous set by the command's end (commands/queue.rs).
 
 mod create;
 pub(crate) mod functions;

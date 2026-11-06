@@ -1,4 +1,4 @@
-//! A clip's events that hide and show a node of the creature's model (#353).
+//! A clip's events that hide and show a node of the creature's model (#353), and its "VFXInstant" event (38).
 //!
 //! `CCCreature::OnHideShowNodeEvent` (0x006A05C0), run for the clip events 0x27 (hide) and 0x28 (show): the event's text
 //! names a node of the creature's model; it is looked up in the model's node tree, and its renderable flag 0x400 ("hidden")
@@ -17,6 +17,8 @@ use daolib_sys::ClipEvent;
 /// The clip event ids (events.gda): hide a node, show a node.
 pub const HIDE_NODE: u32 = 0x27;
 pub const SHOW_NODE: u32 = 0x28;
+/// "VFXInstant" (events.gda 38): a visual effect played once, its row the event's text.
+pub const VFX_INSTANT: u32 = 0x26;
 
 /// A clip's event 0x27 or 0x28, reached: the node of `entity`'s figure it names is hidden or shown.
 #[derive(Message, Clone, Debug)]
@@ -26,11 +28,20 @@ pub struct HideShowNode {
     pub node: String,
 }
 
+/// A clip's event 38 reached on `entity`, with its text.
+#[derive(Message, Clone, Debug)]
+pub struct VfxInstant {
+    pub entity: Entity,
+    pub text: String,
+}
+
 pub struct NodeEventsPlugin;
 
 impl Plugin for NodeEventsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<HideShowNode>().add_systems(Update, hide_show_nodes);
+        app.add_message::<HideShowNode>()
+            .add_message::<VfxInstant>()
+            .add_systems(Update, (hide_show_nodes, vfx_instants));
     }
 }
 
@@ -44,6 +55,39 @@ pub fn add_events(events: &[ClipEvent], clip: &mut AnimationClip) {
                 show,
                 node: node.clone(),
             });
+        });
+    }
+    for e in events.iter().filter(|e| e.id == VFX_INSTANT) {
+        let text = e.text.clone();
+        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
+            commands.write_message(VfxInstant {
+                entity,
+                text: text.clone(),
+            });
+        });
+    }
+}
+
+/// Each event 38 handed to its object (`CCObject::OnAnimEventVFXInstant` 0x00696DE0, `Functions::anim_event_vfx_instant`): the
+/// model's level of detail is the one its band draws (`Lod::IsModelLevelAtMost2`); the effect goes to the world's instant
+/// visuals, which render/vfx plays.
+fn vfx_instants(
+    mut events: MessageReader<VfxInstant>,
+    install: Option<Res<crate::world::level::Install>>,
+    world: Option<ResMut<crate::scripting::ScriptWorld>>,
+    objects: Query<&crate::scripting::ScriptObject>,
+) {
+    let (Some(install), Some(mut world)) = (install, world) else {
+        events.clear();
+        return;
+    };
+    for event in events.read() {
+        let Ok(object) = objects.get(event.entity).map(|o| o.0) else {
+            continue;
+        };
+        let lod = crate::creature::model_lod::lod_of_band(paragon_core::band(&world.0, object));
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+            f.anim_event_vfx_instant(object, &event.text, lod <= 2)
         });
     }
 }

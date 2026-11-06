@@ -605,6 +605,17 @@ fn campaign(a: &mut Arena, c: &super::SavedCampaign) -> sys::dl_sv_campaign {
     o.plot_actions_set = c.plot_actions_set.unwrap_or(0);
     o.world_map = a.s(&c.world_map);
     o.world_map_secondary = a.s(&c.world_map_secondary);
+    let list = c
+        .ambient_dialogs
+        .iter()
+        .map(|d| sys::dl_sv_ambient {
+            owner: d.owner,
+            speaker: d.speaker,
+            conversation: a.s(&d.conversation),
+            line: d.line,
+        })
+        .collect();
+    (o.ambient, o.ambient_count) = a.v(list);
     o.world_map_gui = c.world_map_gui;
     let list = c
         .world_map_pins

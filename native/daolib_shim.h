@@ -1820,6 +1820,16 @@ extern "C"
         uint32_t line_count;
     } dl_sv_conversation;
 
+    // A bark the ambient dialogue manager had under way (SavegameAmbientDialog*, 16530; CAmbientDialogManager::WriteToSave
+    // 0x006FE900): its owner, its speaker, the conversation's resource and the strref of the line it is at.
+    typedef struct dl_sv_ambient
+    {
+        uint32_t owner;
+        uint32_t speaker;
+        const char *conversation;
+        uint32_t line;
+    } dl_sv_ambient;
+
     typedef struct dl_sv_campaign
     {
         uint32_t id;
@@ -1855,6 +1865,8 @@ extern "C"
         const dl_sv_wm_map *maps; // each map's player pin and route (MapObject's saver 0x007C61B0, loader 0x007C7DD0)
         uint32_t map_count;
         const char *world_map_secondary; // the secondary map (SavegameWorldmapSecondaryMap 16782), "" for none
+        const struct dl_sv_ambient *ambient; // the ambient dialogue manager's barks (16530)
+        uint32_t ambient_count;
     } dl_sv_campaign;
 
     typedef struct dl_sv_plot

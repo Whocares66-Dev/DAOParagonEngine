@@ -204,22 +204,48 @@ pub fn top_effect(
     object: u32,
     data: &dyn crate::world::game::Data,
 ) -> Option<(i32, i32, i32, u32, u32)> {
-    let o = world.get(object)?;
-    o.effects
+    let e = top_shown(world, object, data)?;
+    let partner = e.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
+    let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
+    Some((e.kind, animation, e.ability, partner, e.creator))
+}
+
+/// The effect [`top_effect`] describes.
+fn top_shown<'a>(world: &'a World, object: u32, data: &dyn crate::world::game::Data) -> Option<&'a EffectData> {
+    world
+        .get(object)?
+        .effects
         .iter()
         .filter(|e| !e.invalid && !DEATH_EFFECTS.contains(&e.kind))
         .filter_map(|e| {
-            let partner = e.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
             // The same rank the queuing compares by (`CGameEffect::GetAnimationPriority` 0x00A65380).
             let priority = animation_priority(Some(data), e);
-            if priority <= 0 {
-                return None;
-            }
-            let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
-            Some((priority, e.kind, animation, e.ability, partner, e.creator))
+            (priority > 0).then_some((priority, e))
         })
-        .max_by_key(|(priority, ..)| *priority)
-        .map(|(_, kind, animation, ability, partner, creator)| (kind, animation, ability, partner, creator))
+        .max_by_key(|(priority, _)| *priority)
+        .map(|(_, e)| e)
+}
+
+/// The row sub-action 51 starts the top effect's pose with (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, at 0x007AACFD;
+/// DAOLib dev/ANIMATION.md, "The clip played"): the effect's animation, which, where the effect's flag 0 is 0, goes through
+/// `SkipToStateLoop` (0x00696060, [`crate::animation::skip_to_state_loop`]) from the creature's current row `current`, so a
+/// creature already in the row's state goes straight to its loop. None where no effect is shown.
+pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::game::Data, current: i32) -> Option<i32> {
+    use crate::performing::{row_loops, row_transition};
+    let e = top_shown(world, object, data)?;
+    let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
+    if e.marks.first().copied().unwrap_or(0) != 0 {
+        return Some(animation);
+    }
+    let rows = crate::animation::StateRows {
+        state: &|r| {
+            data.m2da_int(crate::commands::animation::TABLE_ANIMATIONS, "State", r, "")
+                .unwrap_or(0)
+        },
+        loops: &|r| row_loops(data, r),
+        transition_to: &|r| row_transition(data, r),
+    };
+    Some(crate::animation::skip_to_state_loop(&rows, current, animation))
 }
 
 /// The row a pose goes on to when its effect is gone (the effect's animation `row` as shown): its TransitionTo, once more past a

@@ -1,6 +1,6 @@
 //! Tests of objects: their script functions, place and shapes, creating them, placeables and plot actions.
 
-use super::functions::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH};
+use super::functions::{ITEM_PROPERTY, OBJECTS, PLAYER, SAFE_POSITION_REACH, plot_summary};
 use super::plot_actions::PlotActions;
 use super::shapes::in_shape;
 use super::shapes::{SHAPE_CONE, SHAPE_SPHERE};
@@ -1681,6 +1681,7 @@ fn the_cluster_of_enemies_an_area_takes() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
     let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    world.get_mut(me).unwrap().state.insert("group", 0);
     let mut add = |at: [f32; 3], group: i32| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", group);
@@ -1719,6 +1720,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
     let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    world.get_mut(me).unwrap().state.insert("group", 0);
     for at in [[5.0, 0.0, 0.0], [5.0, 20.0, 0.0], [5.0, 21.0, 0.0], [6.0, 20.5, 0.0]] {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", 1);
@@ -1745,6 +1747,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
     let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+    world.get_mut(me).unwrap().state.insert("group", 0);
     let enemy = |world: &mut World, at: [f32; 3]| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", 1);
@@ -1777,6 +1780,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
         let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+        world.get_mut(me).unwrap().state.insert("group", 0);
         for at in [at, [at[0] + 0.5, at[1], at[2]]] {
             let o = world.add(ObjectType::Creature, "c", "c", area, at);
             let state = &mut world.get_mut(o).unwrap().state;
@@ -2052,4 +2056,106 @@ fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
     assert!(partway > 0.0 && partway < 1.0, "fading in, not shown at once");
     crate::party::tick_scene(&mut w, 1.0, 1.0);
     assert_eq!(crate::party::scene_alpha(&w, id), 1.0);
+}
+
+/// A queued jump (`CCObject::QueueJumpToLocation` 0x0073D080) is a JumpToLocation to the place in the area, asking the safe
+/// spot reachable, turned as the object is, at the front ahead of what waits, or the back.
+#[test]
+fn a_queued_jump_goes_to_the_place_reachable_and_in_front() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    world.get_mut(c).unwrap().facing = 40.0;
+    let wait = crate::commands::CommandData {
+        kind: crate::commands::WAIT,
+        ..Default::default()
+    };
+    world.add_command(c, wait);
+    assert!(world.queue_jump_to_location(c, [3.0, 4.0, 0.0], area, true, true));
+    assert!(world.queue_jump_to_location(c, [5.0, 6.0, 0.0], area, false, false));
+    let queue = &world.get(c).unwrap().commands;
+    assert_eq!(queue.len(), 3);
+    let first = &queue[0];
+    assert_eq!(first.kind, crate::commands::JUMP_TO_LOCATION);
+    assert!(first.flag(0));
+    let at = first.location.unwrap();
+    assert_eq!((at.area, at.position, at.facing), (area, [3.0, 4.0, 0.0], 40.0));
+    assert_eq!(queue[1].kind, crate::commands::WAIT);
+    assert!(!queue[2].flag(0), "the flag is the caller's");
+    assert!(!world.queue_jump_to_location(OBJECT_INVALID, [0.0; 3], area, true, true));
+}
+
+/// `EnablevEvent` (`CCObject::SetEventEnabled` 0x00698C00) switches one event type off and on for one object; the others pass.
+#[test]
+fn an_event_type_switched_off_stays_off_for_that_object_alone() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
+    let b = world.add(ObjectType::Creature, "b", "b", area, [0.0; 3]);
+    world.set_event_enabled(a, 7, false);
+    assert!(world.get(a).unwrap().disabled_events.contains(&7));
+    assert!(world.get(b).unwrap().disabled_events.is_empty());
+    assert!(world.get(a).unwrap().disabled_events.len() == 1);
+    world.set_event_enabled(a, 7, true);
+    assert!(world.get(a).unwrap().disabled_events.is_empty());
+    world.set_event_enabled(OBJECT_INVALID, 7, false);
+}
+
+/// An object that is destroyed leaves nothing attached to it: an area of effect it owned has no owner afterwards
+/// (`~CCObject` 0x0069A140 sets each attached object's owner link, +0x118, to -1).
+#[test]
+fn what_was_attached_to_a_destroyed_object_loses_its_owner() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let owner = world.add(ObjectType::Creature, "o", "o", area, [0.0; 3]);
+    let aoe = world.add(ObjectType::AreaOfEffect, "a", "", area, [0.0; 3]);
+    world.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = owner;
+    world.destroy(owner);
+    assert_eq!(world.get(aoe).unwrap().aoe.as_ref().unwrap().owner, OBJECT_INVALID);
+}
+
+/// The animation event "VFXInstant" (`CCObject::OnAnimEventVFXInstant` 0x00696DE0) plays a visual effect once, the row in the
+/// event's string, and keeps none on the object; a row of 0 and a model of low detail (the host says) play nothing.
+#[test]
+fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+    {
+        let mut f = Functions::new(&mut world);
+        f.anim_event_vfx_instant(c, "0", true);
+        f.anim_event_vfx_instant(c, "1514", false);
+        assert!(f.world.instant_visuals.is_empty());
+        f.anim_event_vfx_instant(c, "1514", true);
+    }
+    assert_eq!(world.instant_visuals.len(), 1);
+    let (target, e) = &world.instant_visuals[0];
+    assert_eq!((*target, e.ints.as_slice(), e.creator), (c, &[1514][..], c));
+    assert!(world.get(c).unwrap().effects.is_empty());
+}
+
+/// An object with no group of its own has none: -1, the constructor's (`CCObject::CCObject` 0x00699670, +0x3C0, kept where
+/// `ReadFields` 0x0069AAD0 finds no GroupId), not GROUP_PC (0). The hostility matrix has no row for it, so it is hostile to
+/// no group and none to it.
+#[test]
+fn an_object_without_a_group_has_the_constructors_minus_one() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let item = world.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+    let loner = world.add(ObjectType::Creature, "l", "l", area, [0.0; 3]);
+    let foe = world.add(ObjectType::Creature, "f", "f", area, [1.0, 0.0, 0.0]);
+    world.get_mut(foe).unwrap().state.insert("group", 1);
+    assert_eq!(crate::combat::perception::group(&world, item), -1);
+    assert_eq!(crate::combat::perception::group(&world, loner), -1);
+    assert!(!crate::combat::hostile_to(&world, loner, foe) && !crate::combat::hostile_to(&world, foe, loner));
+    assert!(!crate::combat::hostile_to_group(&world, 1, loner));
+}
+
+/// GetPlotSummary (0x006640B0) answers only what lies between the summary markers of the flag's text, and "" when either
+/// marker is missing.
+#[test]
+fn a_plot_summary_is_the_text_between_its_markers() {
+    assert_eq!(plot_summary("Intro <summary>The gist.</summary> more"), "The gist.");
+    assert_eq!(plot_summary("no markers"), "");
+    assert_eq!(plot_summary("<summary>unclosed"), "");
 }

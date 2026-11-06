@@ -264,6 +264,11 @@ pub(in crate::scripting) fn effect_poses(
             (Some((kind, ..)), Some((shown, _, _, None))) if kind == shown => {}
             // An effect tops that is not shown: its start.
             (Some((kind, animation, ability, partner, creator)), shown) => {
+                // The row sub-action 51 starts with: through SkipToStateLoop from the row shown now where the effect's flag 0
+                // is 0 (0x007AACFD).
+                let animation =
+                    paragon_core::effect_start_row(&world.0, object.0, &data, transitions.row().unwrap_or(0))
+                        .unwrap_or(animation);
                 if shown.is_some_and(|p| p.0 == EFFECT_PARALYZE) {
                     player.resume_all();
                 }

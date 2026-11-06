@@ -8,6 +8,15 @@
 //! and ambient timers; the effects' ageing; corpse decay; **if `Combatant` (+0xBD4) is 0**: `UpdatePerception`, and
 //! **if the statue byte (+0xC94) is 0**: the threat table, the approach timer, `CheckRoamDistance`, regeneration, the
 //! melee rings and the party's update; then, outside both, the heartbeat; then the commands' step.
+//!
+//! The creature's other per-frame function, vtable slot 0x160 (`CCCreature` 0x006BD4D0, which the address library names
+//! `RefreshIsInParty`), runs in the same frames: the throttle, then (outside the Combatant block) the in-party attribute
+//! (+0x4F8, from `CCParty::IsInParty`: [`crate::party::in_party`]), the movement-sound state ([`movement_sound_gait`]),
+//! the animation events, the body tilt and look-at ([`crate::animation::tilt`], [`crate::animation::look_at`]), the corpse decay
+//! ([`crate::combat::decay`]), the melee rings' centres ([`crate::combat::melee_ring`]), and, for a Combatant of 0, the combat
+//! attribute (+0x508), the target (+0x518), the stats' cooldowns (`TickCooldowns`, properties.rs), the quickbar, the selection
+//! ring, the pool member's state ([`effect_input_groups`] is its controlled-creature part) and the hand items' stealth; and
+//! last the fade and the controller's extents. The attribute reads are the world's own state here; the rest are the host's.
 
 use crate::commands::Location;
 use crate::vm::events::{EventData, Queued};
@@ -121,6 +130,7 @@ pub fn raise_update_events(world: &mut World, ms: f32) {
 /// script events_h's `EVENT_TYPE_AMBIENT_CONTINUE`, and sys_ambient_h's state bits.
 const AMBIENT_CONTINUE: i32 = 1026;
 const AMBIENT_ENABLED: i32 = 0x01;
+const AMBIENT_SPAWNSTART: i32 = 0x02;
 const AMBIENT_RUNNING: i32 = 0x40;
 
 /// The engine's `EVENT_TYPE_AMBIENT_CONTINUE`'s clock, as lib-agent-2 read it (CCCreature::Update, the event at 0x006BE68E): each
@@ -156,6 +166,67 @@ pub fn ambient_continue(world: &mut World, object: u32, hero: u32, party: [f32; 
         event,
         script: None,
     });
+}
+
+/// The input groups a creature's effects switch on while it is the controlled one (`CCCreature::RefreshInputEffectGroups`
+/// 0x0069F200, run from `RefreshPoolMemberState` 0x006BBCB0 whenever the creature's effects changed): it takes
+/// `Effect_DisableInput` and `Effect_DisableMovement` off the input modes, then puts back
+/// `Effect_DisableInput` for the effects' flag 0x80 and `Effect_DisableMovement` for flag 0x01 (`GetEffectsFlags`, 0x00A64740:
+/// [`crate::effects::effects_flags`]). Answers (disable input, disable movement); the host sets the two groups to these, and
+/// both off when another creature is controlled.
+pub fn effect_input_groups(flags: i32) -> (bool, bool) {
+    (flags & 0x80 != 0, flags & 0x01 != 0)
+}
+
+/// The movement-sound state's gait, +0x954 (`CCCreature::UpdateMovementSoundState` 0x006AD8F0, after `UpdateSoundEmitters`): by the
+/// mover's state byte (+0xB20, copied to +0x958) it is 0 for states 0 and 3, runs down by the frame's seconds to 0 for states
+/// 1 and 4, and builds up by them to 1 for state 2; any other state leaves it. The footstep key (`BuildFootDownSoundKey`
+/// 0x006AAAA0) plays none for the controlled creature of appearance 12 while it is above 0. Which movement each state is, is not
+/// read (INFERRED: 2 is running).
+pub fn movement_sound_gait(state: u8, gait: f32, dt: f32) -> f32 {
+    match state {
+        0 | 3 => 0.0,
+        1 | 4 => (gait - dt).max(0.0),
+        2 => (gait + dt).min(1.0),
+        _ => gait,
+    }
+}
+
+/// `CCCreature::ChooseAmbientIdle` (0x006A26D0), run at the end of a creature's instance being read (`ReadFields` 0x006C06F0, at
+/// 0x006C0BB1, after `ApplySpawnDead` and only for the template's own pass, flag 2): a creature whose AMBIENT_SYSTEM_STATE
+/// local has both ENABLED and SPAWNSTART stands in the first pose of its AMBIENT_ANIM_PATTERN, the row
+/// ambient_anim_patterns (table 170) gives as `Action0`, as its idle: the row (truncated to an int, 0 or more) followed along
+/// TransitionTo to the first looping row, five steps at most, as `CCObject::SetNextAnimation` is then given it, unless that is 0.
+/// The pattern must be above 0. Answers the row to set, none where the creature does not. `loops` is
+/// `CCObject::IsAnimationLooping` for the creature; `transition_to` is anim_base's TransitionTo.
+pub fn ambient_idle_row(
+    world: &World,
+    data: &dyn crate::world::game::Data,
+    creature: u32,
+    loops: &dyn Fn(i32) -> bool,
+    transition_to: &dyn Fn(i32) -> i32,
+) -> Option<i32> {
+    const TABLE_AMBIENT: i32 = 170;
+    let o = world.get(creature).filter(|o| o.kind == ObjectType::Creature)?;
+    let state = o.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
+    if state & AMBIENT_ENABLED == 0 || state & AMBIENT_SPAWNSTART == 0 {
+        return None;
+    }
+    let pattern = o.locals.ints.get("AMBIENT_ANIM_PATTERN").copied().unwrap_or(0);
+    if pattern <= 0 {
+        return None;
+    }
+    let row = data.m2da_float(TABLE_AMBIENT, "Action0", pattern, "")? as i32;
+    if row < 0 {
+        return None;
+    }
+    let rows = crate::animation::StateRows {
+        state: &|_| 0,
+        loops,
+        transition_to,
+    };
+    let row = crate::animation::first_looping_row(&rows, row);
+    (row != 0).then_some(row)
 }
 
 #[cfg(test)]
@@ -229,5 +300,65 @@ mod tests {
         assert!(updates_combatant(&w, c) && !updates_free(&w, c));
         w.get_mut(c).unwrap().state.insert("combatant", 1);
         assert!(updates(&w, c) && !updates_combatant(&w, c));
+    }
+
+    #[test]
+    fn the_effects_that_bar_the_controlled_creatures_input() {
+        // 0x0069F200: flag 0x80 is the input group, 0x01 the movement group.
+        assert_eq!(effect_input_groups(0), (false, false));
+        assert_eq!(effect_input_groups(0x80), (true, false));
+        assert_eq!(effect_input_groups(0x01), (false, true));
+        assert_eq!(effect_input_groups(0xFF), (true, true));
+    }
+
+    #[test]
+    fn the_movement_sound_gait_builds_and_runs_down_within_zero_to_one() {
+        // 0x006AD8F0.
+        assert_eq!(movement_sound_gait(0, 0.7, 0.1), 0.0);
+        assert_eq!(movement_sound_gait(3, 0.7, 0.1), 0.0);
+        assert!((movement_sound_gait(1, 0.7, 0.1) - 0.6).abs() < 1e-6);
+        assert_eq!(movement_sound_gait(4, 0.05, 0.1), 0.0, "it never goes below 0");
+        assert!((movement_sound_gait(2, 0.5, 0.25) - 0.75).abs() < 1e-6);
+        assert_eq!(movement_sound_gait(2, 0.95, 0.25), 1.0, "nor above 1");
+        assert_eq!(movement_sound_gait(7, 0.4, 0.25), 0.4, "an unknown state leaves it");
+    }
+
+    /// `ChooseAmbientIdle` (0x006A26D0): only a creature with the system enabled and a spawn start takes the pattern's first pose,
+    /// which is followed to the idle loop.
+    #[test]
+    fn a_spawned_ambient_creature_stands_in_its_patterns_first_pose() {
+        struct Rows;
+        impl crate::world::game::Data for Rows {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                (table == 170 && column == "Action0" && row == 5).then_some(800.0)
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let (mut w, c) = setup();
+        let loops = |r: i32| r == 802;
+        let next = |r: i32| r + 1;
+        let ask = |w: &World| ambient_idle_row(w, &Rows, c, &loops, &next);
+        assert_eq!(ask(&w), None, "no ambient system");
+        let o = w.get_mut(c).unwrap();
+        o.locals.ints.insert("AMBIENT_SYSTEM_STATE".into(), AMBIENT_ENABLED);
+        o.locals.ints.insert("AMBIENT_ANIM_PATTERN".into(), 5);
+        assert_eq!(ask(&w), None, "enabled alone is not a spawn start");
+        w.get_mut(c)
+            .unwrap()
+            .locals
+            .ints
+            .insert("AMBIENT_SYSTEM_STATE".into(), AMBIENT_ENABLED | AMBIENT_SPAWNSTART);
+        assert_eq!(ask(&w), Some(802), "800 goes on to the loop at 802");
+        w.get_mut(c)
+            .unwrap()
+            .locals
+            .ints
+            .insert("AMBIENT_ANIM_PATTERN".into(), 6);
+        assert_eq!(ask(&w), None, "a pattern with no row");
     }
 }

@@ -364,9 +364,9 @@ fn send_appear(world: &mut World, perceiver: u32, other: u32, ints: Vec<i32>) {
     send(world, APPEAR, perceiver, other, ints);
 }
 
-/// An object's group (`GetGroupId`): 0 where none is given.
+/// An object's group (`GetGroupId`): -1 where none is given (`CCObject` constructor 0x00699670, +0x3C0).
 pub(crate) fn group(world: &World, id: u32) -> i32 {
-    world.get(id).and_then(|o| o.state.get("group")).copied().unwrap_or(0)
+    world.get(id).and_then(|o| o.state.get("group")).copied().unwrap_or(-1)
 }
 
 /// Queues `other` on `perceiver`'s pending list, once.
@@ -799,6 +799,7 @@ mod tests {
         w.get_mut(hero).unwrap().area = area;
         w.get_mut(hero).unwrap().active = false;
         let me = w.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+        w.get_mut(me).unwrap().state.insert("group", 0);
         let other = w.add(ObjectType::Creature, "o", "o", area, at);
         w.get_mut(other).unwrap().state.insert("group", group);
         (w, area, me, other)
@@ -1452,6 +1453,7 @@ mod tests {
         let (mut w, hero, foe) = tracking_world([20.0, 0.0, 0.0], 8.0);
         let area = w.get(hero).unwrap().area;
         let follower = w.add(ObjectType::Creature, "f", "f", area, [0.0; 3]);
+        w.get_mut(follower).unwrap().state.insert("group", 0);
         hero_has(&mut w, 10.0, &[100_054]);
         perceive(&mut w, BLIND);
         assert!(tracked_by_party(&w, foe) && !perceives(&w, hero, foe));
@@ -1471,6 +1473,7 @@ mod tests {
         let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], 8.0);
         let area = w.get(hero).unwrap().area;
         let follower = w.add(ObjectType::Creature, "f", "f", area, [0.0; 3]);
+        w.get_mut(follower).unwrap().state.insert("group", 0);
         hero_has(&mut w, 10.0, &[100_054]);
         perceive(&mut w, SEE);
         assert!(tracked_by_party(&w, foe) && !perceives(&w, hero, foe));

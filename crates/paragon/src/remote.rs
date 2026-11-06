@@ -1896,7 +1896,7 @@ fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 "stamina": depletable(o.id, 8),
                 "dead": script.is_dead(o.id),
                 "active": o.is_active(),
-                "group": o.state.get("group").copied().unwrap_or(0),
+                "group": o.state.get("group").copied().unwrap_or(-1),
                 "combatState": o.state.get("combat_state").copied().unwrap_or(0),
                 "attackTarget": o.creature.attack_target.map_or(Value::Null, key_of),
                 "command": o.current.as_ref().map(|c| c.kind),
@@ -2300,7 +2300,7 @@ fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             match value {
                 Some(value) => {
                     crate::scripting::plots::set_plot_flag(
-                        &mut script,
+                        &mut script.0,
                         &install,
                         &mut cache,
                         Some(&talks),
@@ -2312,7 +2312,7 @@ fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     value
                 }
                 None => crate::scripting::plots::plot_flag(
-                    &mut script,
+                    &mut script.0,
                     &install,
                     &mut cache,
                     Some(&talks),

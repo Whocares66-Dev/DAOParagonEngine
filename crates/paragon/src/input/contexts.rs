@@ -194,6 +194,36 @@ pub fn game_mode(
     }
 }
 
+/// The controlled creature's effects' groups (`CCCreature::RefreshInputEffectGroups` 0x0069F200, run from
+/// `RefreshPoolMemberState` 0x006BBCB0 whenever its effects change; here each frame): `Effect_DisableInput` on for the
+/// effects' flag 0x80, `Effect_DisableMovement` for 0x01 (`paragon_core::effect_input_groups`), both off otherwise.
+pub fn effect_groups(
+    world: Res<ScriptWorld>,
+    install: Option<Res<crate::world::level::Install>>,
+    mut modes: ResMut<InputModes>,
+) {
+    let w = &world.0;
+    let data = install
+        .as_ref()
+        .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
+    let flags = paragon_core::effects_flags(
+        w,
+        data.as_ref().map(|d| d as &dyn paragon_core::Data),
+        paragon_core::controlled(w),
+    );
+    let (input, movement) = paragon_core::effect_input_groups(flags);
+    for (group, on) in [
+        (Group::EffectDisableInput, input),
+        (Group::EffectDisableMovement, movement),
+    ] {
+        if on {
+            modes.push(group);
+        } else {
+            modes.pop(group);
+        }
+    }
+}
+
 /// The cursor's group each frame (`UpdateInputContext` 0x00710120 in the explore and combat modes, 0x00694730 in the
 /// others).
 ///

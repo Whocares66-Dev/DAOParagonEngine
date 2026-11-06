@@ -1439,3 +1439,84 @@ fn a_training_session_begins_pauses_and_is_completed_on_leaving() {
     set(&mut world, 3);
     assert_eq!(world.interface.training_mode, 0);
 }
+
+/// The scoreboards, the training step and the highlights are the exe's: a bracket id past its slots is dropped (unsigned),
+/// a training step waits for its event until a step or mode change, and a highlight is never turned off by itself
+/// (0x00663380, 0x006634B0, 0x00663760, 0x00663D30). Arguments are pushed last first, as the compiler does.
+#[test]
+fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
+    let mut w = World::default();
+    let bracket = |id: i32, name: &str, command: u16| {
+        vec![
+            int(0),
+            int(1),
+            s(name),
+            int(id),
+            Op::Action { command, args: 4 },
+            Op::Retn,
+        ]
+    };
+    run(&mut w, bracket(30, "Champ", 792));
+    run(&mut w, bracket(31, "Out", 792));
+    run(&mut w, bracket(-1, "Neg", 793));
+    assert_eq!(w.interface.championship_scoreboard[30].name, "Champ");
+    assert_eq!(
+        w.interface
+            .championship_scoreboard
+            .iter()
+            .filter(|e| !e.name.is_empty())
+            .count(),
+        1
+    );
+    assert!(w.interface.tournament_scoreboard.iter().all(|e| e.name.is_empty()));
+    run(
+        &mut w,
+        vec![int(7), int(3), Op::Action { command: 848, args: 2 }, Op::Retn],
+    );
+    run(
+        &mut w,
+        vec![int(1), int(8), Op::Action { command: 848, args: 2 }, Op::Retn],
+    );
+    assert_eq!(w.interface.gui_highlights[3], Some(7));
+    run(
+        &mut w,
+        vec![
+            int(0),
+            int(1050),
+            int(2),
+            Op::Action { command: 843, args: 3 },
+            Op::Retn,
+        ],
+    );
+    assert!(w.interface.gui_highlights.iter().all(Option::is_none));
+    assert_eq!(w.interface.tutorials.send_event(1050, None), Some(2));
+}
+
+/// SetAtmosphere fails the script for a colour id or one past the block (0x00664A10 returns -640), and ResetAtmosphere
+/// undoes every set (0x00664E80).
+#[test]
+fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
+    let mut w = World::default();
+    let hero = w.add(ObjectType::Creature, "hero", "hero", 5, [0.0; 3]);
+    w.party_state.selection.push(hero);
+    let set = |param: i32| {
+        vec![
+            Op::Const(Value::Float(0.5)),
+            int(param),
+            Op::Action { command: 800, args: 2 },
+            Op::Retn,
+        ]
+    };
+    for bad in [8, 20, 30, -1] {
+        let script = Arc::new(Script::assemble("test", set(bad)));
+        let mut machine = Machine::default();
+        assert!(
+            machine.run(&script, &mut Functions::new(&mut w)).is_err(),
+            "parameter {bad}"
+        );
+    }
+    run(&mut w, set(3));
+    assert_eq!(w.interface.atmosphere.len(), 1);
+    run(&mut w, vec![Op::Action { command: 802, args: 0 }, Op::Retn]);
+    assert!(w.interface.atmosphere.is_empty());
+}

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
-use crate::vm::value::Value;
+use crate::vm::value::{OBJECT_INVALID, Value};
 
 fn text(s: impl Into<Arc<str>>) -> Value {
     Value::String(s.into())
@@ -180,41 +180,71 @@ pub(crate) fn wcstod_f32(s: &str) -> f32 {
 /// The type byte of a string array.
 const STRINGS: u8 = 0x42;
 
-/// A vector from "x y z" (spaces between, as many as there are); none unless it is three floats.
-fn string_vector(s: &str) -> Option<[f32; 3]> {
-    let mut parts = s.split_whitespace().map(|p| p.parse::<f32>().ok());
-    let v = [parts.next()??, parts.next()??, parts.next()??];
-    parts.next().is_none().then_some(v)
+/// The exe's pi/180 (double 0x00AF14C0, a little short of the true value) and 180/pi (0x00AF0E50).
+const DEGREE: u64 = 0x3F91_DF45_C000_0000;
+const RADIAN: u64 = 0x404C_A5DD_A000_0000;
+
+/// `Vector3::Normalize` (0x00451A30): a vector of squared length 1e-6 or less becomes (1, 0, 0).
+fn normalize(v: [f32; 3]) -> [f32; 3] {
+    let sq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if sq <= 1e-6 {
+        return [1.0, 0.0, 0.0];
+    }
+    let l = sq.sqrt();
+    v.map(|c| c / l)
 }
 
 impl Functions<'_> {
     pub(crate) fn string_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
+            // abs 0x0064EB80: (x ^ x>>31) - x>>31, so abs(i32::MIN) wraps.
             26 => {
                 let i = m.pop_int()?;
                 m.push(Value::Int(i.wrapping_abs()));
             }
             27..=34 | 36 | 61 | 62 => {
                 let f = m.pop_float()?;
+                // fabs 0x0064EBD0, cos 0x0064EC30, sin 0x0064EC90, tan 0x0064ECF0, acos 0x0064ED50 (radians, no
+                // conversion); asin 0x0064EDB0 and atan 0x0064EE20 take the argument times pi/180 (k, 0x00AF14C0, though
+                // script.ldf says radians), their results in radians; log 0x0064EE90 and sqrt 0x0064EFA0 answer 0.0 unless
+                // the argument is greater than 0 (a NaN too). The x87 works in double and the result is stored as a float.
+                let d = f64::from(f);
+                let (k, positive) = (f64::from_bits(DEGREE), f > 0.0);
                 m.push(Value::Float(match command {
                     27 => f.abs(),
                     28 => f.cos(),
                     29 => f.sin(),
                     30 => f.tan(),
                     31 => f.acos(),
-                    32 => f.asin(),
-                    33 => f.atan(),
-                    34 => f.ln(),
-                    36 => f.sqrt(),
+                    32 => (f64::from((d * k) as f32)).asin() as f32,
+                    33 => (f64::from((d * k) as f32)).atan() as f32,
+                    34 => {
+                        if positive {
+                            f.ln()
+                        } else {
+                            0.0
+                        }
+                    }
+                    36 => {
+                        if positive {
+                            f.sqrt()
+                        } else {
+                            0.0
+                        }
+                    }
+                    // FeetToMeters 0x0064FD70 (0.3048 as a float) and YardsToMeters 0x0064FDD0, whose factor is 0.9114: the
+                    // exe's error, as script.ldf's.
                     61 => f * 0.3048,
-                    _ => f * 0.9144,
+                    _ => f * 0.9114,
                 }));
             }
             35 => {
                 let f = m.pop_float()?;
                 let e = m.pop_float()?;
-                m.push(Value::Float(f.powf(e)));
+                // pow 0x0064EF00: a zero base to a negative exponent is 0.0, not infinity; the rest is the CRT's.
+                m.push(Value::Float(if f == 0.0 && e < 0.0 { 0.0 } else { f.powf(e) }));
             }
+            // GetDistanceBetweenLocations 0x00655B70: the 3D distance when both areas' ids are equal, else -1.0.
             38 => {
                 let a = self.pop_location(m)?;
                 let b = self.pop_location(m)?;
@@ -224,44 +254,56 @@ impl Functions<'_> {
                     .sqrt();
                 m.push(Value::Float(if a.area == b.area { d } else { -1.0 }));
             }
+            // IsVectorEmpty 0x0064F010: each component exactly 0.0, no tolerance.
             40 => {
                 let v = m.pop_vector()?;
                 m.push(Value::Int((v == [0.0; 3]).into()));
             }
+            // GetVectorMagnitude 0x0064F120.
             42 => {
                 let v = m.pop_vector()?;
                 m.push(Value::Float(v.iter().map(|c| c * c).sum::<f32>().sqrt()));
             }
             43 => {
                 let v = m.pop_vector()?;
-                let l = v.iter().map(|c| c * c).sum::<f32>().sqrt();
-                m.push_vector(if l > 0.0 { v.map(|c| c / l) } else { v });
+                // GetVectorNormalize 0x0064F1B0 normalizes only when x, y and z are ALL non-zero (the exe's test is
+                // `!= 0` on each, so (3, 4, 0) answers the zero vector); the normalize is 0x00451A30.
+                m.push_vector(if v.contains(&0.0) { [0.0; 3] } else { normalize(v) });
             }
             44 => {
-                let a = m.pop_float()?.to_radians();
-                m.push_vector([a.cos(), a.sin(), 0.0]);
+                // AngleToVector 0x0064F260: a' = -angle * k (degrees), the vector (sin a', cos a', 0): 0 degrees is +Y
+                // and 90 is -X, counter-clockwise.
+                let a = -f64::from(m.pop_float()?) * f64::from_bits(DEGREE);
+                m.push_vector([a.sin() as f32, a.cos() as f32, 0.0]);
             }
             45 => {
                 let v = m.pop_vector()?;
-                m.push(Value::Float(v[1].atan2(v[0]).to_degrees().rem_euclid(360.0)));
+                // VectorToAngle 0x0064F310: the normalized vector's atan2(-x, y) in degrees (times 57.295826,
+                // 0x00AF0E50), 0 degrees being +Y; the range is (-180, 180], not 0..360.
+                let n = normalize(v);
+                let a = f64::from(-n[0]).atan2(f64::from(n[1]));
+                m.push(Value::Float((a * f64::from_bits(RADIAN)) as f32));
             }
+            // StringToFloat 0x0064F7C0: handler (DAOLib dev/script_commands)
             53 => {
                 let s = m.pop_string()?;
                 m.push(Value::Float(wcstod_f32(&s)));
             }
             54 => {
+                // ObjectToString 0x0064F890: "%d" of the raw id, the object not looked up (OBJECT_INVALID is -1).
                 let o = m.pop_object()?;
-                m.push(text(format!("{o:x}")));
+                m.push(text(if o == OBJECT_INVALID { -1 } else { o as i32 }.to_string()));
             }
             55 => {
+                // VectorToString 0x0064F9D0: "%f %f %f", six decimals each.
                 let v = m.pop_vector()?;
-                m.push(text(format!("{:.3} {:.3} {:.3}", v[0], v[1], v[2])));
+                m.push(text(format!("{:.6} {:.6} {:.6}", v[0], v[1], v[2])));
             }
             56 => {
-                // StringToVector: "x y z", as VectorToString writes it; an empty vector where the
-                // string is not three floats.
-                let s = m.pop_string()?;
-                m.push_vector(string_vector(&s).unwrap_or([0.0; 3]));
+                // StringToVector 0x0064FAD0 always pushes (0, 0, 0): the exe's handler formats into the popped string with
+                // printf where it meant scanf, and pushes its untouched zero vector (DAOLib conversions.md). Kept.
+                m.pop_string()?;
+                m.push_vector([0.0; 3]);
             }
             383 => {
                 // ECSplitString: split at every comma, script.ldf's hard-coded delimiter; the
@@ -274,6 +316,7 @@ impl Functions<'_> {
                 };
                 m.push(Value::Array(STRINGS, pieces));
             }
+            // IntToHexString 0x0064FBC0: handler (DAOLib dev/script_commands)
             57 => {
                 let i = m.pop_int()?;
                 m.push(text(format!("0x{:08x}", i as u32)));
@@ -286,12 +329,16 @@ impl Functions<'_> {
             }
             59 => {
                 let s = m.pop_string()?;
-                m.push(Value::Int(s.chars().next().map_or(0, |c| c as i32)));
+                // CharToInt 0x006692A0: the first UTF-16 unit, zero-extended (0 for the empty string).
+                m.push(Value::Int(s.encode_utf16().next().map_or(0, i32::from)));
             }
             60 => {
                 let i = m.pop_int()?;
-                m.push(text(char::from_u32(i as u32).map(String::from).unwrap_or_default()));
+                // IntToChar 0x0064FCA0: the DECIMAL text of the int's low byte, sign-extended ("%ld" of a char), not a
+                // character: IntToChar(65) is "65", (200) is "-56".
+                m.push(text((i as i8).to_string()));
             }
+            // StringUpperCase 0x0064FE30, StringLowerCase 0x0064FF30: handler (DAOLib dev/script_commands)
             97 | 98 => {
                 // ForScript_StringUpperCase (0x004C38E0) and LowerCase (0x004C3A50): the ASCII letters only, unit by
                 // unit; no locale (strings.md).
@@ -311,6 +358,7 @@ impl Functions<'_> {
                     string_right(&s, n)
                 }));
             }
+            // InsertString 0x006502B0: handler (DAOLib dev/script_commands)
             101 => {
                 let dest = m.pop_string()?;
                 let s = m.pop_string()?;
@@ -329,10 +377,12 @@ impl Functions<'_> {
                 let start = m.pop_int()?;
                 m.push(Value::Int(find_sub_string(&s, &sub, start)));
             }
+            // ResourceToString 0x00655E90: handler (DAOLib dev/script_commands)
             732 => {
                 let r = m.pop_string()?;
                 m.push(text(r));
             }
+            // PrintResource 0x00653650: handler (DAOLib dev/script_commands)
             733 => {
                 let r = m.pop_string()?;
                 m.pop_int()?;
@@ -373,30 +423,93 @@ mod tests {
         Op::Const(text(t))
     }
 
+    /// The math commands keep the exe's quirks scripts were written against: sqrt and log answer 0.0 off their
+    /// domain, a zero base to a negative power is 0.0, and the angle commands run counter-clockwise from +Y
+    /// (AngleToVector 0x0064F260, VectorToAngle 0x0064F310).
     #[test]
-    fn a_vector_through_a_string_and_back() {
-        assert_eq!(string_vector("1.500 -2.000 3.250"), Some([1.5, -2.0, 3.25]));
-        assert_eq!(string_vector("  1 2   3 "), Some([1.0, 2.0, 3.0]));
-        assert_eq!(string_vector("1 2"), None);
-        assert_eq!(string_vector("1 2 3 4"), None);
-        assert_eq!(string_vector("1 x 3"), None);
-        // VectorToString(StringToVector("1 2.5 -3")), and StringToVector of nonsense.
+    fn math_commands_follow_the_exe_not_script_ldf() {
+        let f = |c: u16, x: f32| match run(vec![
+            Op::Const(Value::Float(x)),
+            Op::Action { command: c, args: 1 },
+            Op::Retn,
+        ])[..]
+        {
+            [Value::Float(r)] => r,
+            _ => panic!(),
+        };
+        assert_eq!(f(36, -4.0), 0.0);
+        assert_eq!(f(36, 9.0), 3.0);
+        assert_eq!(f(34, 0.0), 0.0);
+        // asin multiplies by pi/180 first.
+        assert!((f(32, 1.0) - 0.017_454_2).abs() < 1e-6);
+        let v = run(vec![
+            Op::Const(Value::Float(90.0)),
+            Op::Action { command: 44, args: 1 },
+            Op::Retn,
+        ]);
+        let Value::Float(x) = v[0] else { panic!() };
+        assert!((x + 1.0).abs() < 1e-6, "90 degrees points along -X: {v:?}");
+        let g = |x: f32, y: f32| {
+            let stack = run(vec![
+                Op::Const(Value::Float(x)),
+                Op::Const(Value::Float(y)),
+                Op::Const(Value::Float(0.0)),
+                Op::Action { command: 45, args: 1 },
+                Op::Retn,
+            ]);
+            match stack.last() {
+                Some(Value::Float(a)) => *a,
+                _ => panic!("{stack:?}"),
+            }
+        };
+        assert!((g(-1.0, 0.0) - 90.0).abs() < 1e-3);
+        assert!((g(0.0, -1.0).abs() - 180.0).abs() < 1e-3);
+    }
+
+    /// StringToVector (0x0064FAD0) answers the zero vector whatever the string (a bug of the exe's, kept), and
+    /// VectorToString (0x0064F9D0) writes six decimals.
+    #[test]
+    fn string_to_vector_is_always_zero_and_vector_to_string_has_six_decimals() {
         let stack = run(vec![
             s("1 2.5 -3"),
             Op::Action { command: 56, args: 1 },
             Op::Action { command: 55, args: 1 },
-            s("nonsense"),
-            Op::Action { command: 56, args: 1 },
             Op::Retn,
         ]);
+        assert_eq!(stack, [text("0.000000 0.000000 0.000000")]);
+    }
+
+    /// The conversions keep the exe's results (IntToChar 0x0064FCA0 writes the number, FloatToInt 0x0064F3F0 gives the x87
+    /// indefinite out of range, ObjectToString 0x0064F890 the signed id, ToString 0x00668F30 a string's refusal).
+    #[test]
+    fn conversions_answer_as_the_exe_does_not_as_script_ldf_says() {
+        let one = |ops: Vec<Op>| run(ops).pop().unwrap();
+        let act = |c: u16| Op::Action { command: c, args: 1 };
+        assert_eq!(one(vec![Op::Const(Value::Int(65)), act(60), Op::Retn]), text("65"));
+        assert_eq!(one(vec![Op::Const(Value::Int(200)), act(60), Op::Retn]), text("-56"));
         assert_eq!(
-            stack,
-            [
-                text("1.000 2.500 -3.000"),
-                Value::Float(0.0),
-                Value::Float(0.0),
-                Value::Float(0.0)
-            ]
+            one(vec![Op::Const(Value::Float(f32::NAN)), act(49), Op::Retn]),
+            Value::Int(i32::MIN)
+        );
+        assert_eq!(
+            one(vec![Op::Const(Value::Float(-2.9)), act(49), Op::Retn]),
+            Value::Int(-2)
+        );
+        assert_eq!(
+            one(vec![Op::Const(Value::Object(OBJECT_INVALID)), act(54), Op::Retn]),
+            text("-1")
+        );
+        assert_eq!(
+            one(vec![s("x"), act(149), Op::Retn]),
+            text("(can not cast variable to string)")
+        );
+        assert_eq!(
+            one(vec![Op::Const(Value::Float(1.5)), act(149), Op::Retn]),
+            text("1.500000")
+        );
+        assert_eq!(
+            one(vec![Op::Const(Value::Float(3.0)), act(62), Op::Retn]),
+            Value::Float(3.0 * 0.9114)
         );
     }
 

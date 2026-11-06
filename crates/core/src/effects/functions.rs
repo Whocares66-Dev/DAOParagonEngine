@@ -79,6 +79,7 @@ impl Functions<'_> {
 
     pub(crate) fn effect_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
+            // Effect 0x0065C460: handler (DAOLib dev/script_commands)
             19 => {
                 let kind = m.pop_int()?;
                 let e = self.new_effect(kind, m.caller);
@@ -133,6 +134,7 @@ impl Functions<'_> {
                 let v = self.keep_effect(e);
                 m.push(v);
             }
+            // GetEffectInteger 0x00651270: handler (DAOLib dev/script_commands)
             683 | 685 | 687 | 689 => {
                 // GetEffectInteger, Float, Object, String: a null effect gives -1, -1.0, OBJECT_INVALID and the empty
                 // string (effect_access.md).
@@ -154,6 +156,7 @@ impl Functions<'_> {
                     _ => Value::String(e.strings.get(i).cloned().unwrap_or_default().into()),
                 });
             }
+            // SetEffectInteger 0x00651430, SetEffectEngineInteger 0x00660650: handler (DAOLib dev/script_commands)
             684 | 686 | 688 | 690 | 655 | 761 | 762 => {
                 // SetEffectInteger, Float, Object, String on the script's arguments;
                 // SetEffectEngineInteger, Float, Object on the engine's, apart (effect+0x54,
@@ -418,6 +421,7 @@ impl Functions<'_> {
                 e.ints = vec![vfx];
                 self.hold_effect(target, e);
             }
+            // GetLocalEffect 0x00657670: handler (DAOLib dev/script_commands)
             90 => {
                 // GetLocalEffect (`ScriptBackend::ForScript_GetLocalEffect` 0x00703210).
                 let object = m.pop_object()?;
@@ -431,15 +435,19 @@ impl Functions<'_> {
                 let v = self.keep_effect(e);
                 m.push(v);
             }
+            // SetLocalEffect 0x00657800: handler (DAOLib dev/script_commands)
             91 => {
                 // SetLocalEffect (`ScriptBackend::ForScript_SetLocalEffect` 0x007040C0).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let e = self.pop_effect(m)?;
+                // ForScript_SetLocalEffect (0x007040C0): a declared name only, as the other setters.
+                let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 if let Some(o) = self.world.get_mut(object) {
-                    o.locals.effects.insert(name, e);
+                    crate::vm::functions::store(&mut o.locals.effects, name, e, declared_first);
                 }
             }
+            // GetCurrentEffect 0x006604D0: handler (DAOLib dev/script_commands)
             681 => {
                 // GetCurrentEffect: the running APPLY_EFFECT or REMOVE_EFFECT event's effect 0;
                 // with no event, or in any other, the null effect (the `edi = 0` default pushed through structure 3;
@@ -450,6 +458,7 @@ impl Functions<'_> {
                 };
                 m.push(v);
             }
+            // SetIsCurrentEffectValid 0x00660580: handler (DAOLib dev/script_commands)
             682 => {
                 // SetIsCurrentEffectValid: in an APPLY_EFFECT or REMOVE_EFFECT event alone, read
                 // by the code that raised it once the event is done (`Running`). The exe writes
@@ -463,6 +472,7 @@ impl Functions<'_> {
                     }
                 }
             }
+            // EffectDamage 0x00662870: handler (DAOLib dev/script_commands)
             833 => {
                 // EffectDamage: the amount in float 0, the damage type, flags and impact effect in
                 // ints 0 to 2 (effect_damage_h reads them so; the exe sets them so).
@@ -518,6 +528,7 @@ impl Functions<'_> {
                 let v = self.keep_effect(e);
                 m.push(v);
             }
+            // EffectAreaOfEffect 0x00662610: handler (DAOLib dev/script_commands)
             634 => {
                 // EffectAreaOfEffect (effect_access.md): its id in int 0, its script in string 0 with the
                 // first ".ncs" REMOVED (0x00662765 calls the replace 0x004C2FC0 on the script with the pattern

@@ -2,6 +2,16 @@
 //! combat state, rank, plot flag, AI level, weapon set, interactivity, its template's gender,
 //! race and packages; distances, group hostility, roaming, `RandomFloat`. Each value is the
 //! template's where it has one (the host sets them), else as scripts set it, else its default.
+//!
+//! `CCCreature` methods whose rule the core keeps in another module (each checked against its function, 2026-11):
+//! `ConsumeAmmunition` 0x006A6740 is `shot_fired` (items/equipment.rs); `GetWeaponCombatRating` 0x006A8680, `GetWeaponBaseDamage`
+//! 0x006A86F0 and `GetHandWeaponArmourPenetration` 0x006A87E0 are `weapon_column` (the same file), `GetHandItems` 0x006A2B40 its
+//! `hands`; `FindItemByTag` 0x006A2E60, `CountItemsByTag` 0x006A2EA0 and `TakeItemsByTag` 0x006B3410 are the arms 675, 380 and 379
+//! (items/functions.rs); `ForScript_EndHeartbeat` 0x0069F460 is the arm 343 (party.rs); `GetHealth` 0x006AB4B0 is
+//! [`crate::world::properties::health_of`] and `SetCurrentHealth` 0x006A7DD0 `World::set_property` of the current health (the
+//! spawn-dead creature's death, effects/death.rs); `AddAbility` 0x006A8A70 and `RemoveAbility` 0x006A8A40, the party's per-member
+//! item-ability instances, are party/item_abilities.rs (called from 0x0062FB25, 0x0062FC4F, 0x0062FCAC);
+//! `ForScript_GetClassRank` 0x006B1560 and `ForScript_SetClassRank` 0x006B6120 are the arms 623 and 325 below.
 
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -11,21 +21,33 @@ use crate::world::ObjectType;
 /// A state's getter and setter by their script.ldf numbers (0 for none), its key in the
 /// object's state and its default.
 const STATES: &[(u16, u16, &str, i32)] = &[
+    // GetActiveWeaponSet 0x0065CD20.
     (167, 0, "weapon_set", 0),
-    (469, 470, "group", 0),
+    // The constructor's -1 (0x00699670: +0x3C0); ReadFields 0x0069AAD0 reads GroupId over it, so an object with no group
+    // field (an item, a trigger, the one template without) keeps it.
+    (469, 470, "group", -1),
+    // GetTeamId 0x0065BCD0 (SetTeamID 0x0065BC30 is the setter).
     (807, 806, "team", -1),
+    // GetCombatState 0x0065DDD0, SetCombatState 0x0065DD60.
     (526, 525, "combat_state", 0),
     (677, 676, "interactive", 1),
+    // GetCreatureRank 0x0066BB30, SetCreatureRank 0x00664520.
     (183, 766, "rank", 0),
     (221, 222, "ai_level", 0),
+    // IsPlot 0x00659B10 (byte +0x2C4).
     (217, 218, "plot", 0),
     (263, 264, "gender", 1),
+    // The racial type (`CCCreature::GetRacialType` 0x006A7D90, `SetRacialType` 0x006A7D50): the stats' value, which the setter also
+    // writes into the appearance record; a creature with neither answers -1 in the exe, the template's race here.
     (269, 270, "race", 0),
+    // GetPackage 0x00661430 (creature +0x7E8), GetPackageAI 0x00661490 (+0x7EC).
     (317, 0, "package", 0),
     (318, 0, "package_ai", 0),
+    // GetCombatantType 0x00664640.
     (763, 0, "combatant", 0), // CREATURE_TYPE_COMBATANT unless the template says otherwise
     // Immortal: read and set by is_immortal and set_immortal; a creature's health kept from
     // falling below 1 (properties.rs).
+    // IsImmortal 0x00659BE0, Engine_SetImmortal 0x00659C50 (is_immortal / set_immortal below).
     (219, 220, "immortal", 0),
     // IsHumanoid (0x00666450): apr_base's CombatModelTree contains "combat_humanoid"; the host says.
     (363, 0, "humanoid", 0),
@@ -36,14 +58,18 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     // and sheathes both hands together (the host's Sheathing command writes it), so one state answers for both.
     (160, 0, "weapons_unsheathed", 0),
     // The template's TreasureCategory, where the host gives it.
+    // GetCreatureTreasureCategory 0x0065F430 (creature +0xBD0).
     (315, 0, "treasure_category", 0),
     // Frozen as a statue (+0xC94: the update's statue block, creature_update.rs, is skipped); a ghost; what an item's
     // usability test answered: kept, nothing reads the last two yet.
+    // SetCreatureIsStatue (`CCCreature::SetIsStatue` 0x0069F4A0, `InPartyByte` 0x0069F140's neighbour +0xC94): the byte is `value != 0`,
+    // and on it ends everything the creature is doing ([`set_statue`]).
     (0, 642, "statue", 0),
     (0, 643, "ghost", 0),
     (0, 813, "can_use_item", 0),
     // Hostile (1) or not (0) whatever its group (combat.rs's hostile_to); ResetReaction (669)
     // removes it.
+    // SetReactionOverride 0x0065BB70 (+0x3B8 = 1, +0x3BC = bHostile; no notification).
     (0, 471, "reaction_override", 0),
     // Whether the Survival skill can track it: a creature can until a script says otherwise.
     (765, 764, "can_be_tracked", 1),
@@ -52,7 +78,7 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     (0, 187, "always_visible", 0),
     // Whether the player may change its equipment: kept for the interface, which has none yet.
     (0, 391, "can_change_equipment", 1),
-    // background_defaults' row for chargen: the host's where it gives it, else the first row.
+    // GetBackgroundDefaultsIndex (637) is computed in creature_function; its row here gives the arity.
     (637, 0, "background_defaults_index", 0),
     // ShowAsAllyOnMap (0x006665C0): the creature's +0xCB4, which the map lists a perceived creature by (map.rs).
     (0, 364, "show_as_ally_on_map", 0),
@@ -174,7 +200,8 @@ pub fn sound_set(world: &crate::world::World, creature: u32) -> &str {
         .map_or("", String::as_str)
 }
 
-/// What a GetNearestObject* asks for besides the type and the flags: a tag (435; empty for the
+/// What a GetNearestObject* asks for (the shared handler ScriptCommand::GetNearestObjects 0x00671510 serves 127 and 433
+/// to 436) besides the type and the flags: a tag (435; empty for the
 /// rest), a group (436; -1, any, for the rest) and whether only hostile objects count (127, an
 /// on/off switch; off for the rest). The handler never sets the group and hostility slots for
 /// 433, 435 and 436 (lib-agent-2-nearest.md): -1 and off are the evident intent.
@@ -240,7 +267,7 @@ impl Functions<'_> {
             .filter(|o| o.is_active() || !what.tag.is_empty())
             .filter(|o| kind == -1 || o.kind.bit() & kind != 0)
             .filter(|o| what.tag.is_empty() || o.tag == what.tag)
-            .filter(|o| what.group == -1 || o.state.get("group").copied().unwrap_or(0) == what.group)
+            .filter(|o| what.group == -1 || o.state.get("group").copied().unwrap_or(-1) == what.group)
             .filter(|o| !what.hostile || crate::combat::hostile_to(self.world, o.id, from))
             .filter(|o| !living || crate::world::properties::health_of(self.world, o.id) > 0)
             .filter(|o| !perceived || seen.contains(&o.id))
@@ -275,6 +302,18 @@ impl Functions<'_> {
                     o.state.get(key).copied().unwrap_or(if command == 263 { 1 } else { 0 })
                 }
                 _ => -1,
+            };
+            m.push(Value::Int(v));
+            return Ok(());
+        }
+        if command == 637 {
+            // GetBackgroundDefaultsIndex (0x0066C500 over 0x0071BE90): race * 1000 + class * 100 + background, as the
+            // party's hero set-up computes it (party/names.rs); -1 for anything not a creature.
+            let o = m.pop_object()?;
+            let v = if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+                crate::party::names::background_defaults_index(self.world, o)
+            } else {
+                -1
             };
             m.push(Value::Int(v));
             return Ok(());
@@ -354,7 +393,7 @@ impl Functions<'_> {
             let v = m.pop_int()?;
             // SetCanChangeEquipment, SetObjectAlwaysVisible (0x00661C00) and SetPlot (0x00659B70)
             // keep the int as a flag.
-            let v = if matches!(command, 391 | 187 | 218) {
+            let v = if matches!(command, 391 | 187 | 218 | 642) {
                 i32::from(v != 0)
             } else {
                 v
@@ -407,6 +446,9 @@ impl Functions<'_> {
                     _ => self.ghost_changed(o, v != 0),
                 }
             }
+            if command == 642 {
+                set_statue(self.world, o, v != 0);
+            }
             // SetCombatState (0x006AE0A0) runs UpdateAILevel.
             if command == 525 {
                 crate::party::update_ai_level(self.world, o);
@@ -422,6 +464,7 @@ impl Functions<'_> {
             return Ok(());
         }
         match command {
+            // IsControlled 0x00660C90: handler (DAOLib dev/script_commands)
             714 => {
                 // #34: IsControlled (0x006316D0): in the party's selection, the controlled
                 // creature or any other the player has selected with it (party.rs).
@@ -442,6 +485,7 @@ impl Functions<'_> {
                 };
                 m.push(Value::Float(d));
             }
+            // GetGroupHostility 0x0065B920: handler (DAOLib dev/script_commands)
             466 => {
                 // GetGroupHostility (0x0064B9A0, reaction.md): the matrix alone, overrides not
                 // read; a group is never hostile to itself.
@@ -449,6 +493,7 @@ impl Functions<'_> {
                 let b = m.pop_int()?;
                 m.push(Value::Int(self.world.hostile(a, b).into()));
             }
+            // SetGroupHostility 0x0065B9A0: handler (DAOLib dev/script_commands)
             467 => {
                 // SetGroupHostility (0x0064C060, reaction.md): nothing for a group with itself or where the value
                 // is the hostility held (0 or 1, compared as the raw int); else 1 makes them hostile and any
@@ -470,6 +515,7 @@ impl Functions<'_> {
                 let has = self.world.get(o).is_some_and(|o| o.abilities.contains(&ability));
                 m.push(Value::Int(has.into()));
             }
+            // Engine_SetModalAbilityGUI 0x00669E80: handler (DAOLib dev/script_commands)
             725 => {
                 // Engine_SetModalAbilityGUI: the modal ability switched on or off, as the upkeep
                 // effect's apply and removal (effect_upkeep_h) say (0x0071DA90, modal.rs).
@@ -478,6 +524,7 @@ impl Functions<'_> {
                 let on = m.pop_int()? != 0;
                 self.set_modal_ability(o, ability, on);
             }
+            // IsModalAbilityActive 0x0066DD80: handler (DAOLib dev/script_commands)
             726 => {
                 // IsModalAbilityActive: as Engine_SetModalAbilityGUI set it. Without it the AI
                 // switches a modal ability on again each time it may (the Rage demon's
@@ -521,6 +568,7 @@ impl Functions<'_> {
                     self.refresh_survival();
                 }
             }
+            // GetItemInEquipSlot 0x00669C70: handler (DAOLib dev/script_commands)
             401 => {
                 // GetItemInEquipSlot (items.rs): the set -1, the active one.
                 let slot = m.pop_int()?;
@@ -588,7 +636,7 @@ impl Functions<'_> {
                 }
             }
             325 => {
-                // SetClassRank (0x0065F490, DAOLib dev/script_commands/placeables.md): a creature's
+                // SetClassRank (0x0065F490 into `CCCreature::ForScript_SetClassRank` 0x006B6120, DAOLib dev/script_commands/placeables.md): a creature's
                 // class list (combat.rs's CreatureData), by class: a rank of 0 takes the class off
                 // (and does nothing for one not there), any other is set or added, unchecked.
                 // Nothing is recomputed and no event sent. Anything not a creature: nothing.
@@ -604,7 +652,7 @@ impl Functions<'_> {
                 }
             }
             623 => {
-                // GetClassRank (0x0065F510): the class's rank in a creature's list, else 0; as set
+                // GetClassRank (0x0065F510 into `CCCreature::ForScript_GetClassRank` 0x006B1560): the class's rank in a creature's list, else 0; as set
                 // (the template's class list, SavegameCreatureClassRankList's, is not given it).
                 let o = m.pop_object()?;
                 let class = m.pop_int()?;
@@ -616,10 +664,12 @@ impl Functions<'_> {
                     .unwrap_or(0);
                 m.push(Value::Int(rank));
             }
+            // RandomFloat 0x0064EB20 (random.rs unit: MSVC rand on its own state, 0 to 1 inclusive).
             767 => {
                 let n = self.random_unit();
                 m.push(Value::Float(n));
             }
+            // SetRoamRadius 0x00666AB0: handler (DAOLib dev/script_commands)
             825 => {
                 let o = m.pop_object()?;
                 let r = m.pop_float()?;
@@ -627,6 +677,7 @@ impl Functions<'_> {
                     o.roam_radius = r;
                 }
             }
+            // SetRoamLocation 0x00666A10: handler (DAOLib dev/script_commands)
             824 => {
                 let o = m.pop_object()?;
                 let l = self.pop_location(m)?;
@@ -634,6 +685,7 @@ impl Functions<'_> {
                     o.roam = Some(l);
                 }
             }
+            // GetRoamLocation 0x006668D0: handler (DAOLib dev/script_commands)
             826 => {
                 let o = m.pop_object()?;
                 let l = self.world.get(o).and_then(|o| o.roam).unwrap_or_default();
@@ -678,6 +730,101 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         325 => 3,       // SetClassRank
         _ => return None,
     })
+}
+
+/// `CCCreature::SetIsStatue` (0x0069F4A0, from SetCreatureIsStatue 0x0066BE50): a creature made a statue has everything it was
+/// doing ended, `ClearAllCommands(1, 1)` (the hard clear: what is not static dropped, the command under way ended as cleared).
+/// Its animation is then paused and its speed set to 0, and back to 1 when it is made a creature again; that is the host's
+/// (the creature's `statue` state is what it reads). The update's statue block, which a statue skips, is
+/// [`crate::creature_update::updates_free`]. Nothing for a thing that is not a creature.
+pub fn set_statue(world: &mut crate::world::World, o: u32, statue: bool) {
+    if statue && world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+        world.clear_all_commands_hard(o);
+    }
+}
+
+/// `CCCreature::GetMinimapFlags` (0x006A4270), the word the map movies draw a creature's dot by: 1 the hostile byte (+0x4E8), 2 in
+/// the party (+0x4F8, which the creature's update sets from `CCParty::IsInParty`, 0x006BD4D0), 4 shown as an ally on the map
+/// (+0xCB4, ShowAsAllyOnMap), 8 the controlled creature itself (`CClientExoApp::GetControlledCreatureId`). `hostile` is the
+/// byte +0x4E8 as the caller reads it (INFERRED: its writer is not read, the app takes it as hostility to the controlled
+/// creature, as the cursor's does). `0` for a creature that is not there.
+pub fn minimap_flags(world: &crate::world::World, creature: u32, controlled: u32, hostile: bool) -> i32 {
+    let Some(o) = world.get(creature) else { return 0 };
+    let ally = o.state.get("show_as_ally_on_map").is_some_and(|v| *v != 0);
+    i32::from(hostile)
+        | (i32::from(crate::party::in_party(world, creature)) << 1)
+        | (i32::from(ally) << 2)
+        | (i32::from(creature == controlled) << 3)
+}
+
+/// Whether a holder's removal of an item tells the holder INVENTORY_REMOVED. `CCCreature::OnItemRemoved` (0x006A2FA0, the
+/// holder's override of `ItemPossessor::OnItemRemoved` 0x007633C0, which `ItemLocation::Remove` 0x007619E0 calls on the owner
+/// and which raises the event, 0x00763240) sets the item flag 0x2 (no inventory events) for the base call when the party
+/// exists and the creature is not in it: a creature outside the active party, a companion left at camp too, is told nothing
+/// of what leaves its equipment or pack. Any other holder (the party's pack, a placeable, a store) raises it as before.
+pub(crate) fn raises_item_removed(world: &crate::world::World, holder: u32) -> bool {
+    !world.get(holder).is_some_and(|h| h.kind == ObjectType::Creature) || crate::party::in_party(world, holder)
+}
+
+/// `CCCreature::GetShownInRoom` (0x006A0E70, vtable +0x138): whether the creature is drawn and selectable. The object's room flag
+/// (`CCObject::GetShownInRoom`, +0x23C: its room is lit and in view, which the host knows) and, besides, either it is in
+/// the party (+0x4F8) or its stealth word (+0x7F0) is 0: a stealthed creature outside the party is not shown even in a room
+/// in view.
+pub fn shown_in_room(world: &crate::world::World, creature: u32, room_shows: bool) -> bool {
+    room_shows
+        && world.get(creature).is_some_and(|o| {
+            crate::party::in_party(world, creature) || o.state.get("stealth").copied().unwrap_or(0) == 0
+        })
+}
+
+/// `CCCreature::IsWithinCameraRange` (0x006A3E80): the object's own test (`CCObject::IsWithinCameraRange`, the camera's, which the
+/// host answers as `object_in_range`) and the party's, here the byte +0xB80 ([`crate::combat::CreatureData::seen_by_party`]).
+pub fn within_camera_range(world: &crate::world::World, creature: u32, object_in_range: bool) -> bool {
+    object_in_range && world.get(creature).is_some_and(|o| o.creature.seen_by_party)
+}
+
+/// `CCCreature::ShouldShowInteractiveEffect` (0x006BA840): a dead creature (slot 0x1D0 answers 1) that is interactive (+0x42C) and has
+/// something to loot (`HasLootableItems` 0x006A90D0, [`crate::combat::body_bag`]) shows the interactive sparkle.
+pub fn shows_creature_interactive_effect(world: &crate::world::World, creature: u32) -> bool {
+    let Some(o) = world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+        return false;
+    };
+    world.creature_dead(creature)
+        && o.state.get("interactive").copied().unwrap_or(1) != 0
+        && crate::combat::body_bag::has_loot(world, o)
+}
+
+/// `CCCreature::HasParalyzeEffect` (0x006B9050): an effect of type 8 (EFFECT_TYPE_PARALYZE) held; the portrait's paralysis mark,
+/// kept by `RefreshPoolMemberState` (0x006BBCB0) for a member of the pool.
+pub fn has_paralyze_effect(world: &crate::world::World, creature: u32) -> bool {
+    holds_effect_of_type(world, creature, 8)
+}
+
+/// `CCCreature::HasPoisonEffect` (0x006B90E0): an effect of type 0x401 (1025) held; the portrait's poison mark.
+pub fn has_poison_effect(world: &crate::world::World, creature: u32) -> bool {
+    holds_effect_of_type(world, creature, 0x401)
+}
+
+fn holds_effect_of_type(world: &crate::world::World, creature: u32, kind: i32) -> bool {
+    world
+        .get(creature)
+        .is_some_and(|o| crate::effects::holder::has_effect_of_type(&o.effects, kind))
+}
+
+/// `CCCreature::CanBleed` (0x006A3A30): apr_base's `BCanBleed` of the appearance (hash 0x423AD260, 1 where the cell is not read);
+/// the decapitation's blood (`OnAnimEventDecapitateVFX` 0x006A5C10) and the second caller 0x006A6327 ask it.
+pub fn can_bleed(data: &dyn crate::world::game::Data, appearance: i32) -> bool {
+    data.m2da_int(crate::tables::TABLE_APPEARANCE, "BCanBleed", appearance, "")
+        .unwrap_or(1)
+        != 0
+}
+
+/// `CCCreature::GetAppearanceHasTurnAttacks` (0x006A8AA0): apr_base's `HasTurnAttacks` (hash 0xB0EAC96B), which `AttackPrepare`
+/// (0x007A6150, at 0x007A62C4) tests before it turns a creature toward a target well off its facing. Its caller is not ported.
+pub fn appearance_has_turn_attacks(data: &dyn crate::world::game::Data, appearance: i32) -> bool {
+    data.m2da_int(crate::tables::TABLE_APPEARANCE, "HasTurnAttacks", appearance, "")
+        .unwrap_or(0)
+        != 0
 }
 
 #[cfg(test)]
@@ -894,5 +1041,87 @@ mod tests {
             &[O(me), I(-1), I(CREATURE), I(5), I(0), I(0), I(0)],
         ));
         assert_eq!(by_group.len(), 3);
+    }
+
+    /// SetCreatureIsStatue (`SetIsStatue` 0x0069F4A0): a creature made a statue stops what it is doing, and the byte is a flag.
+    #[test]
+    fn a_statue_ends_what_the_creature_was_doing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        w.get_mut(c).unwrap().current = Some(crate::commands::CommandData {
+            kind: crate::commands::PLAY_ANIMATION,
+            ..Default::default()
+        });
+        call(&mut w, c, 642, &[O(c), I(7)]);
+        assert!(w.get(c).unwrap().current.is_none(), "the command under way is ended");
+        assert_eq!(
+            w.get(c).unwrap().state.get("statue"),
+            Some(&1),
+            "the byte is value != 0"
+        );
+        w.get_mut(c).unwrap().current = Some(crate::commands::CommandData::default());
+        call(&mut w, c, 642, &[O(c), I(0)]);
+        assert!(
+            w.get(c).unwrap().current.is_some(),
+            "being made a creature again clears nothing"
+        );
+    }
+
+    /// `GetMinimapFlags` (0x006A4270): hostile 1, party 2, shown as an ally 4, the controlled creature 8.
+    #[test]
+    fn the_minimap_flags_say_what_the_dot_is() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
+        assert_eq!(super::minimap_flags(&w, hero, hero, false), 2 | 8);
+        assert_eq!(super::minimap_flags(&w, other, hero, true), 1);
+        w.get_mut(other).unwrap().state.insert("show_as_ally_on_map", 1);
+        assert_eq!(super::minimap_flags(&w, other, hero, false), 4);
+        assert_eq!(super::minimap_flags(&w, 99_999, hero, true), 0);
+    }
+
+    /// `CCCreature::OnItemRemoved` (0x006A2FA0): only the active party's members, and holders that are no creature, are told of
+    /// an item leaving them.
+    #[test]
+    fn a_creature_outside_the_party_is_not_told_of_a_removal() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), [0.0; 3]);
+        let chest = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        assert!(super::raises_item_removed(&w, hero));
+        assert!(!super::raises_item_removed(&w, stranger));
+        assert!(super::raises_item_removed(&w, chest));
+    }
+
+    /// `GetShownInRoom` (0x006A0E70), `IsWithinCameraRange` (0x006A3E80) and `ShouldShowInteractiveEffect` (0x006BA840).
+    #[test]
+    fn what_a_creature_shows_and_when() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
+        // A stealthed creature is hidden unless it is in the party, in a room in view.
+        w.get_mut(other).unwrap().state.insert("stealth", 1);
+        w.get_mut(hero).unwrap().state.insert("stealth", 1);
+        assert!(!super::shown_in_room(&w, other, true));
+        assert!(super::shown_in_room(&w, hero, true));
+        w.get_mut(other).unwrap().state.insert("stealth", 0);
+        assert!(super::shown_in_room(&w, other, true));
+        assert!(
+            !super::shown_in_room(&w, other, false),
+            "a room out of view hides anyone"
+        );
+        // Within the camera's range only once the party has seen it.
+        assert!(!super::within_camera_range(&w, other, true));
+        w.get_mut(other).unwrap().creature.seen_by_party = true;
+        assert!(super::within_camera_range(&w, other, true));
+        assert!(!super::within_camera_range(&w, other, false));
+        // Only a dead creature with something to loot sparkles, while it is interactive.
+        assert!(!super::shows_creature_interactive_effect(&w, other));
+        w.set_dead_for_test(other, true);
+        assert!(!super::shows_creature_interactive_effect(&w, other), "nothing to loot");
+        w.set_money(other, 5);
+        assert!(super::shows_creature_interactive_effect(&w, other));
+        w.get_mut(other).unwrap().state.insert("interactive", 0);
+        assert!(!super::shows_creature_interactive_effect(&w, other));
     }
 }

@@ -1,7 +1,9 @@
 //! The script functions of the interface, by their numbers in script.ldf.
 
 use super::sound::SOUNDS;
-use super::{FloatyRequest, GameMode, PHYSICS_DISABLED, Popup, may_autosave};
+use super::{
+    BracketEntry, FloatyRequest, GUI_HIGHLIGHTS, GameMode, PHYSICS_DISABLED, Popup, ScoreboardEntry, may_autosave,
+};
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
@@ -9,39 +11,37 @@ use crate::world::ObjectType;
 use std::sync::Arc;
 
 const NOTHING_YET: &[(u16, u8)] = &[
+    // TakeScreenshot 0x00653700: needs both strrefs in a talk table and the AutoScreenshots option, then hands a message to the game mode controller; the host writes the file (no game state).
     (599, 5), // TakeScreenshot: the achievement screenshots
-    (820, 3), // Screenshot
-    (837, 1), // LogStoryEvent: the game's telemetry
+    (820, 3), // Screenshot (0x0064E7B0): pops its arguments, takes none
     (174, 1), // SendToRunDatabase: the game's telemetry
+    // SaveGamePostCampaign 0x00660BE0: the exe handler pops nothing and writes nothing observed (DAOLib item_prop.md has no body for it).
     (832, 0), // SaveGamePostCampaign
     (322, 2), // SetLoadHint: kept in `load_hint` (the arguments are popped there, before this list)
     // PlayMusic and StopMusic: one handler (0x0065CFD0) that pops the name and does nothing
     // (sounds.md); music is the area's and its music-volume triggers'.
     (484, 1), // PlayMusic
-    (332, 0), // RevealCurrentMap: no area map yet
-    (803, 3), // FB_SetEffectResource: no post effects driven by scripts yet
-    (804, 2), // FB_SetEffectEnabled
-    (800, 2), // SetAtmosphere: the atmosphere is the area's alone yet
     (801, 4), // SetAtmosphereRGB: its parameter checked (interface_function)
-    (802, 0), // ResetAtmosphere
+    // PreloadCharGen 0x00651770: calls the backend preload (0x007C0480) and pops nothing; a resource warm-up, no state.
     (390, 0), // PreloadCharGen: no character generation yet
     (320, 2), // CharGen_ClearAbilityList: done in interface_function
-    (846, 1), // CloseQuestGroup: no journal yet
-    (843, 3), // BeginTrainingStep: no tutorial GUI
-    (848, 2), // HighlightGuiElement
     (485, 1), // StopMusic
     (361, 1), // SetLoadImage: no loading screen
+    // ShowAllCodexEntries 0x006658B0: a debug command (no shipped script calls it) that sets every codex plot flag; not ported.
     (619, 0), // ShowAllCodexEntries: no codex yet
-    (850, 1), // RemoveQuest: no journal yet
+    // SendOnlineTelemetry 0x00652170: gated on the online service being signed in; nothing in a GOG install.
     (630, 3), // SendOnlineTelemetry: no online services
+    // UploadScreenshot 0x0066C580: uploads only when signed in to the online service; nothing in a GOG install.
     (631, 3), // SendOnlineScreenShot
+    // UpdateStat 0x00651EC0: hands a stat record to the online service when signed in; nothing in a GOG install.
     (639, 5), // UpdateOnlineStatistic
+    // OpenJournalPRCTab 0x00666CB0: opens the DLC store tab of the journal GUI; no store (no shipped script calls it).
     (852, 1), // OpenJournalPRCTab: no DLC store
-    (791, 6), // AddGeneralScoreboardEntry: the scoreboards are shown by no GUI, read by no getter
-    (792, 4), // SetChampionshipScoreboardEntry
-    (793, 4), // SetTournamentScoreboardEntry
-    (16, 0),  // DebugSpawnScriptDebugger: no script debugger
+    // DEBUG_SpawnDebugger 0x00654D10: sets the VM debugger request only when the module is a toolset run.
+    (16, 0), // DebugSpawnScriptDebugger: no script debugger
+    // DEBUG_SendRawInputEvent 0x00651AD0: a no-op in the exe after its two pops.
     (338, 2), // DEBUG_SendRawInputEvent: no input is faked
+    // DEBUG_SetCursorPosition 0x00651B90: a no-op in the exe after its two pops.
     (339, 2), // DEBUG_SetCursorPosition
 ];
 
@@ -49,17 +49,22 @@ const NOTHING_YET: &[(u16, u8)] = &[
 /// named in the log (the screens are the host's, which shows them and tells `gui_opened`; ShowChantersGUI also builds
 /// the board, chanters.rs).
 const GUIS: &[(u16, u8, &str)] = &[
-    (410, 3, "inventory"),               // OpenInventory
-    (779, 1, "chanter's board"),         // ShowChantersGUI
-    (355, 1, "crafting"),                // ShowCraftingGUI
-    (636, 0, "item upgrade"),            // OpenItemUpgradeGUI
-    (362, 1, "start menu"),              // ShowStartMenu
-    (173, 1, "movie"),                   // PlayMovie
-    (632, 1, "slideshow"),               // BeginSlideshow
-    (647, 6, "cutscene"),                // LoadCutscene
-    (722, 1, "specialization"),          // ShowSpecUnlockedNotification
-    (723, 2, "area unlocked"),           // ShowAreaUnlockedNotification
-    (648, 1, "cutscene played"),         // PlayCutscene
+    (410, 3, "inventory"),       // OpenInventory
+    (779, 1, "chanter's board"), // ShowChantersGUI
+    (355, 1, "crafting"),        // ShowCraftingGUI
+    (636, 0, "item upgrade"),    // OpenItemUpgradeGUI
+    (362, 1, "start menu"),      // ShowStartMenu
+    (173, 1, "movie"),           // PlayMovie
+    (632, 1, "slideshow"),       // BeginSlideshow
+    // LoadCutscene 0x0066D230 (the GUI table pops its six arguments; the cutscene itself is cutscene.rs and the host).
+    (647, 6, "cutscene"), // LoadCutscene
+    // ShowSpecUnlockedNotification 0x00663B80: a type-11 notification (class row NameStrRef and Icon) on the party list; the host shows the named popup.
+    (722, 1, "specialization"), // ShowSpecUnlockedNotification
+    // ShowAreaUnlockedNotification 0x00663BD0: a type-10 notification (area name, image) on the party list; the host shows it.
+    (723, 2, "area unlocked"), // ShowAreaUnlockedNotification
+    // PlayCutscene 0x00651240: pops one object and does nothing else.
+    (648, 1, "cutscene played"), // PlayCutscene
+    // ShowGeneralScoreboardGUI 0x00663030 (scene 0x18), 0x006630D0 championship (0x19), 0x00663170 tournament (0x1A): GUI mode 3, paused, GUI_OPENED.
     (788, 0, "general scoreboard"),      // ShowGeneralScoreboardGUI
     (789, 0, "championship scoreboard"), // ShowChampionshipScoreboardGUI
     (790, 0, "tournament scoreboard"),   // ShowTournamentScoreboardGUI
@@ -119,6 +124,9 @@ impl Functions<'_> {
         if mode == ui.training_mode {
             return Ok(());
         }
+        // A change resets the step and the event waited for, and clears every GUI highlight (0x0069307B, 0x0060EAE0).
+        ui.tutorials.waiting = None;
+        ui.gui_highlights = [None; GUI_HIGHLIGHTS];
         let old = ui.training_mode;
         if old != 0 {
             ui.completed_training |= 1u32 << (old - 1);
@@ -140,6 +148,20 @@ impl Functions<'_> {
         Ok(())
     }
 
+    /// A sky parameter set on the controlled creature's area (SetAtmosphere, SetAtmosphereRGB): kept for the host to apply
+    /// over the area's sky; the last value of a parameter wins. Nothing where no area is controlled.
+    fn set_atmosphere(&mut self, param: i32, value: [f32; 3]) {
+        let controlled = crate::party::controlled(self.world);
+        if self.world.get(controlled).is_none() {
+            return;
+        }
+        let sky = &mut self.world.interface.atmosphere;
+        match sky.iter_mut().find(|(p, _)| *p == param) {
+            Some(entry) => entry.1 = value,
+            None => sky.push((param, value)),
+        }
+    }
+
     pub(crate) fn interface_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         if command == 801 {
             // SetAtmosphereRGB (0x00664D60, DAOLib dev/script_commands/Party.md): the sun's (20),
@@ -147,14 +169,134 @@ impl Functions<'_> {
             // the atmosphere here does not take yet; any other parameter fails the script (the
             // handler returns -640).
             let param = m.pop_int()?;
-            for _ in 0..3 {
-                m.pop_float()?;
+            let mut rgb = [0.0; 3];
+            for c in &mut rgb {
+                *c = m.pop_float()?;
             }
             if !matches!(param, 20 | 21 | 23) {
                 return Err(format!("SetAtmosphereRGB: parameter {param} is not a colour"));
             }
+            self.set_atmosphere(param, rgb);
             return Ok(());
         }
+        if command == 791 {
+            // AddGeneralScoreboardEntry (0x00663210): an entry appended to the scoreboard scene's list, no cap.
+            let name = m.pop_string()?.to_string();
+            let (victories, defeats, fatalities) = (m.pop_int()?, m.pop_int()?, m.pop_int()?);
+            let (qualified, dead) = (m.pop_int()? != 0, m.pop_int()? != 0);
+            let entry = ScoreboardEntry {
+                name,
+                victories,
+                defeats,
+                fatalities,
+                qualified,
+                dead,
+            };
+            self.world.interface.general_scoreboard.push(entry);
+            return Ok(());
+        }
+        if matches!(command, 792 | 793) {
+            // SetChampionshipScoreboardEntry (0x00663380, ids 0 to 30) and SetTournamentScoreboardEntry (0x006634B0, ids 0 to
+            // 14): the fixed slot's name, winner (or defeated) and is-player flags; an id out of range (compared unsigned) is
+            // dropped.
+            let id = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
+            let name = m.pop_string()?.to_string();
+            let (flag, is_player) = (m.pop_int()? != 0, m.pop_int()? != 0);
+            let ui = &mut self.world.interface;
+            let slots = if command == 792 {
+                &mut ui.championship_scoreboard
+            } else {
+                &mut ui.tournament_scoreboard
+            };
+            if let Some(slot) = slots.get_mut(id) {
+                *slot = BracketEntry { name, flag, is_player };
+            }
+            return Ok(());
+        }
+        // RevealCurrentMap 0x00665030 (the interface records the area; the host fills the bitmap).
+        if command == 332 {
+            // RevealCurrentMap (0x00665030): the explored-map bitmap of the controlled creature's area filled with 0xFF; nothing
+            // without a controlled creature (the host owns the bitmap and the minimap refresh 0x007C9D70).
+            let controlled = crate::party::controlled(self.world);
+            if let Some(area) = self.world.get(controlled).map(|c| c.area)
+                && !self.world.interface.revealed_maps.contains(&area)
+            {
+                self.world.interface.revealed_maps.push(area);
+            }
+            return Ok(());
+        }
+        if command == 837 {
+            // LogStoryEvent (0x00666DA0 over 0x00643BF0): an id above 0 is appended to the save record's story-so-far events
+            // with the play time; no dedup.
+            let id = m.pop_int()?;
+            if id > 0 {
+                let at = self.world.play_time();
+                self.world.interface.story_events.push((id, at));
+            }
+            return Ok(());
+        }
+        if command == 803 {
+            // FB_SetEffectResource (0x00651880): the effect, its float resource and the value, for the renderer, which ignores
+            // an unknown effect or a resource that is not a float.
+            let effect = m.pop_string()?.to_string();
+            let resource = m.pop_string()?.to_string();
+            let value = m.pop_float()?;
+            self.world.interface.fb_effect_resources.push((effect, resource, value));
+            return Ok(());
+        }
+        if command == 804 {
+            // FB_SetEffectEnabled (0x006519B0): the effect switched on (any non-zero) or off.
+            let effect = m.pop_string()?.to_string();
+            let on = m.pop_int()? != 0;
+            self.world.interface.fb_effect_enabled.push((effect, on));
+            return Ok(());
+        }
+        if command == 843 {
+            // BeginTrainingStep (0x00663760 over 0x00693190): the step, the event the tutorial waits for and its argument
+            // (0 for any), kept where TutorialControl::send_event reads them (0x00693290: an event of the type, and the argument
+            // 0 or equal), then every GUI highlight cleared (0x0060EAE0).
+            let step = m.pop_int()?;
+            let kind = m.pop_int()?;
+            let arg = m.pop_int()?;
+            let ui = &mut self.world.interface;
+            ui.tutorials.waiting = Some(crate::tutorials::Waiting {
+                step,
+                kind,
+                event: (arg != 0).then_some(arg as u64),
+            });
+            ui.gui_highlights = [None; GUI_HIGHLIGHTS];
+            return Ok(());
+        }
+        if command == 848 {
+            // HighlightGuiElement (0x00663D30 over 0x0060EA60): the element's on flag and argument, for an element below the
+            // array's count (unsigned); never turned off by this command.
+            let element = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
+            let arg = m.pop_int()?;
+            if let Some(slot) = self.world.interface.gui_highlights.get_mut(element) {
+                *slot = Some(arg);
+            }
+            return Ok(());
+        }
+        if command == 800 {
+            // SetAtmosphere (0x00664A10): one float into the live sky block by parameter id (30 cases; the colour ids 8, 19, 20,
+            // 21 and 23, and any above 29, return -640 and fail the script). Id 29 writes block +0x7C. Nothing without a
+            // controlled area.
+            let param = m.pop_int()?;
+            let value = m.pop_float()?;
+            if !(0..=29).contains(&param) || matches!(param, 8 | 19 | 20 | 21 | 23) {
+                return Err(format!(
+                    "SetAtmosphere: parameter {param} has no float in the sky block (-640)"
+                ));
+            }
+            self.set_atmosphere(param, [value, 0.0, 0.0]);
+            return Ok(());
+        }
+        if command == 802 {
+            // ResetAtmosphere (0x00664E80): the live sky restored from the area's own block, undoing every set.
+            self.world.interface.atmosphere.clear();
+            return Ok(());
+        }
+        // SetAutoLevelUp 0x0066B900.
         if command == 385 {
             // SetAutoLevelUp (0x00719B10, DAOLib dev/script_commands/inventory.md): the int as
             // given on the creature's party data, which only a member of the party pool has: the pool join
@@ -183,12 +325,14 @@ impl Functions<'_> {
             m.push(Value::Int(level.unwrap_or(self.world.interface.max_level)));
             return Ok(());
         }
+        // SetGameCompletionPercentage 0x00663CD0.
         if command == 844 {
             // SetGameCompletionPercentage (0x0073BF80, inventory.md): clamped to 0..100, NaN 100.
             let p = m.pop_float()?;
             self.world.interface.completion = if p.is_nan() { 100.0 } else { p.clamp(0.0, 100.0) };
             return Ok(());
         }
+        // CharGen_ClearAbilityList 0x0066A0D0.
         if command == 320 {
             // CharGen_ClearAbilityList (0x0071F160, DAOLib dev/script_commands/spells_combat.md):
             // a creature's abilities of a type removed, by abi_base's AbilityType: 0 for talents,
@@ -210,6 +354,7 @@ impl Functions<'_> {
             }
             return Ok(());
         }
+        // EnableWeaponTrail 0x0065E420 (the creature's +0xB6D byte).
         if command == 185 {
             // EnableWeaponTrail (0x006A01B0): the flag kept on a creature with a model; the host switches its weapons'
             // trails by it.
@@ -263,6 +408,25 @@ impl Functions<'_> {
             let hint = m.pop_int()?;
             let table = m.pop_int()?;
             self.world.interface.load_hint = Some((hint, table));
+            return Ok(());
+        }
+        if matches!(command, 846 | 850) {
+            // CloseQuestGroup (0x00663F00) and RemoveQuest (0x00663FE0): a name in the journal's plot groups
+            // (Journal::IsInPlotGroups 0x006EBAC0: the groups list, and every plot of entry type 14 that the plot manager's
+            // load adds to it) is a group: CloseQuestGroup completes its entries (CompletePlotGroup 0x006F5DA0, no event) and
+            // RemoveQuest does nothing; any other name is one plot, which CloseQuestGroup completes (CompletePlot 0x006F5380,
+            // no event) and RemoveQuest takes out of the journal's lists (RemovePlot 0x006EF5E0).
+            let name = m.pop_string()?;
+            let group = self.world.journal.groups.iter().any(|g| g.eq_ignore_ascii_case(&name))
+                || self.plot(&name).is_some_and(|p| p.entry_type == 14);
+            match (command, group) {
+                (846, true) => self.complete_plot_group(&name, false),
+                (846, false) => self.complete_plot(&name, false),
+                (_, false) => {
+                    self.world.journal.remove_plot(&name);
+                }
+                _ => {}
+            }
             return Ok(());
         }
         if command == 849 {
@@ -578,6 +742,7 @@ impl Functions<'_> {
         }
         let ui = &mut self.world.interface;
         match command {
+            // GetStringByStringId 0x00650680: handler (DAOLib dev/script_commands)
             179 => {
                 let id = m.pop_int()?;
                 let s = self.data.and_then(|d| d.string(id)).unwrap_or_default();
@@ -601,6 +766,7 @@ impl Functions<'_> {
                     duration,
                 });
             }
+            // DisplayPortraitMessage 0x00661F40: handler (DAOLib dev/script_commands)
             770 => {
                 // DisplayPortraitMessage (oPlayerCreature, sMessage, nColour).
                 m.pop_object()?;
@@ -642,26 +808,32 @@ impl Functions<'_> {
                     });
                 }
             }
+            // ReadIniEntry 0x00674E90: handler (DAOLib dev/script_commands)
             809 => {
                 // ReadIniEntry: DragonAge.ini is not read; every entry is empty.
                 m.pop_string()?;
                 m.pop_string()?;
                 m.push(Value::String(Arc::from("")));
             }
+            // SetTrainingMode 0x006636F0: handler (DAOLib dev/script_commands)
             842 => {
                 let mode = m.pop_int()?;
                 self.set_training_mode(mode)?;
             }
+            // GetCanLevelUp 0x0066B8A0: handler (DAOLib dev/script_commands)
             633 => {
                 let o = m.pop_object()?;
                 m.push(Value::Int(ui.can_level_up.contains(&o).into()));
             }
+            // GetAutoLevelUp 0x0066B980: handler (DAOLib dev/script_commands)
             384 => {
                 // GetAutoLevelUp: the party data's attribute (`CCCreatureStats::GetAutoLevelUp` 0x0071A1F0, 0 without party data).
                 let o = m.pop_object()?;
                 m.push(Value::Int(ui.auto_level_up.get(&o).copied().unwrap_or(0)));
             }
+            // SetPartyPickerGUIStatus 0x00663660: handler (DAOLib dev/script_commands)
             311 => ui.party_picker = m.pop_int()?,
+            // GetPartyPickerGUIStatus 0x006636B0: handler (DAOLib dev/script_commands)
             312 => m.push(Value::Int(ui.party_picker)),
             652 => {
                 // SetMapPinState (0x0065ED90, `CCWayPoint::ForScript_SetMapPinState` 0x007C4930, DAOLib dev/script_commands/waypatches.md): a
@@ -694,6 +866,7 @@ impl Functions<'_> {
                 let id = m.pop_int()?;
                 m.push(Value::Int(ui.achievements.contains(&id).into()));
             }
+            // IncrementAchievementCountByID 0x00651E20: handler (DAOLib dev/script_commands)
             617 => {
                 // The count is kept; the thresholds are the platform's and not read, so an
                 // increment never unlocks one.
@@ -702,6 +875,7 @@ impl Functions<'_> {
                 *ui.achievement_counts.entry(id).or_default() += by;
                 m.push(Value::Int(0));
             }
+            // UnlockAchievement 0x00651BE0: handler (DAOLib dev/script_commands)
             638 => {
                 let name = m.pop_string()?;
                 ui.achievement_names.insert(name.to_string());
@@ -710,12 +884,16 @@ impl Functions<'_> {
                 let name = m.pop_string()?;
                 m.push(Value::Int(ui.achievement_names.contains(&*name).into()));
             }
+            // SetCheatUsedFlag 0x00665890: handler (DAOLib dev/script_commands)
             627 => ui.cheat_used = true,
+            // ToggleGamePause 0x0066A7A0: handler (DAOLib dev/script_commands)
             188 => ui.paused = m.pop_int()? != 0,
             // GetTime: the timer's running total in seconds (the scripts' AI timers count seconds). A load leaves it
             // alone (`WorldTimer::Load` sets the day and ms offsets, not the total: DAOLib dev/SAVES.md).
+            // GetTime 0x00653C50: handler (DAOLib dev/script_commands)
             705 => m.push(Value::Int(self.world.now as i32)),
             // GetPlayTime: this playthrough's seconds, from the save's time played.
+            // GetPlayTime 0x00666B40: handler (DAOLib dev/script_commands)
             830 => m.push(Value::Int(self.world.play_time() as i32)),
             // GetPRCEnabled (0x0066D6D0, DAOLib dev/script_commands/item_prop.md): the add-in of that UID
             // (exactly as given) installed, enabled and authorised. Here: installed, enabled in AddIns.xml and its
@@ -728,6 +906,7 @@ impl Functions<'_> {
             }
             // LinkAreaMiniMaps (`CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0): the pair is kept, as the module keeps
             // it (+0x340), for the explored ground to be shared (the host reads the pairs as an area loads); FALSE.
+            // LinkAreaMiniMaps 0x0065F7C0: handler (DAOLib dev/script_commands)
             357 => {
                 let a = m.pop_string()?.to_ascii_lowercase();
                 let b = m.pop_string()?.to_ascii_lowercase();
@@ -747,6 +926,7 @@ impl Functions<'_> {
                 let made = self.create_pool(area, &template, size);
                 m.push(Value::Int(made.into()));
             }
+            // ShowTutorial 0x00651780: handler (DAOLib dev/script_commands)
             310 => {
                 let id = m.pop_int()?;
                 self.log.push(format!("tutorial: {id}"));
@@ -770,23 +950,28 @@ impl Functions<'_> {
                 let found = usize::try_from(nth).ok().and_then(|n| self.world.by_tag(&tag, n));
                 m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
             }
+            // GetAchievementCountByID 0x00666810: handler (DAOLib dev/script_commands)
             618 => {
                 let id = m.pop_int()?;
                 m.push(Value::Int(ui.achievement_counts.get(&id).copied().unwrap_or(0)));
             }
             // GetPlatform: PLATFORM_PC.
+            // GetPlatform 0x00651AB0: handler (DAOLib dev/script_commands)
             694 => m.push(Value::Int(1)),
             // GetOnlineStatistic: no online services; nothing counted.
+            // GetOnlineStatistic 0x00652050: handler (DAOLib dev/script_commands)
             640 => {
                 m.pop_string()?;
                 m.pop_int()?;
                 m.push(Value::Float(0.0));
             }
             // BuyDownload, IsPRC: no DLC store to send to, no add-in loaded; FALSE.
+            // BuyDownload 0x00666B80: handler (DAOLib dev/script_commands)
             831 => {
                 m.pop_string()?;
                 m.push(Value::Int(0));
             }
+            // IsPRC 0x00652260: handler (DAOLib dev/script_commands)
             857 => {
                 m.pop_string()?;
                 m.pop_int()?;
@@ -794,9 +979,13 @@ impl Functions<'_> {
             }
             // GetGraphicsDetailLevel: the host's option.
             851 => m.push(Value::Int(self.world.interface.graphics_detail_level)),
-            // The options, not kept: debug helpers off, auto-pause off, special move floaties not shown, plot assist off
-            // (GAME_PLOT_ASSIST_OFF); no DLC store (IsPRCAvailable).
-            331 | 189 | 601 | 602 | 836 => m.push(Value::Int(0)),
+            // The options the host sets (DragonAge.ini): GetAutoPauseCombatStatus 0x0065E520, GetShowSpecialMoveFloaties
+            // 0x00666340 and GetGamePlotAssist 0x00666B10 read them from ClientOptions.
+            189 => m.push(Value::Int(self.world.interface.auto_pause_combat.into())),
+            601 => m.push(Value::Int(self.world.interface.show_special_move_floaties.into())),
+            602 => m.push(Value::Int(self.world.interface.plot_assist)),
+            // Debug helpers off (GetDebugHelpersEnabled 0x00653C30: always 0); no DLC store (IsPRCAvailable 0x0066D930).
+            331 | 836 => m.push(Value::Int(0)),
             _ => unreachable!("arity() lists only these"),
         }
         Ok(())
@@ -812,7 +1001,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         return Some(args);
     }
     Some(match command {
-        840 | 312 | 513 | 794 | 757 | 309 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
+        840 | 312 | 513 | 794 | 757 | 309 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694
+        | 802 | 332 => 0,
         // StartCharGen
         746 => 3,
         // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity, SetZoomLevel
@@ -822,13 +1012,14 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         182 => 2, // SetSoundSet
         479 => 3, // PlaySoundSet
         179 | 704 | 530 | 842 | 750 | 633 | 384 | 311 | 653 | 755 | 756 | 752 | 616 | 603 | 638 | 629 | 844 | 188
-        | 828 | 310 | 650 | 618 | 831 => 1,
+        | 828 | 310 | 650 | 618 | 831 | 846 | 850 | 837 => 1,
         185 | 809 | 747 | 760 | 385 | 652 | 754 | 617 | 307 | 487 | 357 | 213 | 330 | 649 | 600 | 640 | 857 | 328
-        | 329 | 839 | 805 => 2,
-        770 | 753 | 651 | 654 | 696 => 3,
-        748 => 4,
+        | 329 | 839 | 805 | 800 | 848 | 804 => 2,
+        770 | 753 | 651 | 654 | 696 | 843 | 803 => 3,
+        748 | 792 | 793 => 4,
         749 => 2, // ShowFloatyIcon
         744 | 323 => 5,
+        791 => 6,
         _ => return None,
     })
 }

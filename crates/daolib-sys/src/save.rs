@@ -477,6 +477,14 @@ mod sys {
     }
 
     #[repr(C)]
+    pub struct dl_sv_ambient {
+        pub owner: u32,
+        pub speaker: u32,
+        pub conversation: *const c_char,
+        pub line: u32,
+    }
+
+    #[repr(C)]
     pub struct dl_sv_campaign {
         pub id: u32,
         pub resource: *const c_char,
@@ -511,6 +519,8 @@ mod sys {
         pub maps: *const dl_sv_wm_map,
         pub map_count: u32,
         pub world_map_secondary: *const c_char,
+        pub ambient: *const dl_sv_ambient,
+        pub ambient_count: u32,
     }
 
     #[repr(C)]
@@ -1340,6 +1350,20 @@ pub struct SavedCampaign {
     /// for none (DAOLib dev/SAVES.md).
     #[serde(default)]
     pub journal_marked: String,
+    /// The barks the ambient dialogue manager had under way (`SavegameAmbientDialog*` 16530, 0x4093 to 0x4096;
+    /// `CAmbientDialogManager::WriteToSave` 0x006FE900, `ReadFromSave` 0x006FED90): each its owner, its speaker, its
+    /// conversation's resource and the strref of the line it is at. None in a Paragon save from before they were kept.
+    #[serde(default)]
+    pub ambient_dialogs: Vec<SavedBark>,
+}
+
+/// A bark of the campaign's ambient dialogue manager, as a save keeps it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SavedBark {
+    pub owner: u32,
+    pub speaker: u32,
+    pub conversation: String,
+    pub line: u32,
 }
 
 // -- The views copied into the model
@@ -1773,6 +1797,15 @@ fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
         plot_actions_set: Some(c.plot_actions_set),
         world_map: cs(c.world_map),
         world_map_secondary: cs(c.world_map_secondary),
+        ambient_dialogs: list(c.ambient, c.ambient_count)
+            .iter()
+            .map(|d| SavedBark {
+                owner: d.owner,
+                speaker: d.speaker,
+                conversation: cs(d.conversation),
+                line: d.line,
+            })
+            .collect(),
         world_map_gui: c.world_map_gui,
         world_map_pins: list(c.pins, c.pin_count)
             .iter()

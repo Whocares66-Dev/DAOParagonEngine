@@ -42,7 +42,8 @@ pub fn countdown_ms(base: i32, rand: u32, initial: i32) -> i32 {
     }
 }
 
-/// The `initial` of a creature's load (0x006C2118): `rand() % 5000` for one not hostile to the controlled creature, so
+/// The `initial` of a creature's load (`CCCreature::OnCreated` 0x006C2010, at 0x006C2118; its other parts, the physics-disabled
+/// local's controller count, the mover's appearance type and the tag registry, are the host's): `rand() % 5000` for one not hostile to the controlled creature, so
 /// the friendlies of an area do not twitch together; the hostile row's value, negated (-6000), for a hostile, so a
 /// spawned hostile twitches within 0 to 3 s.
 pub fn load_offset_ms(hostile_to_controlled: bool, rand: u32) -> i32 {

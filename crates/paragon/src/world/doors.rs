@@ -390,7 +390,7 @@ fn placeable_patches(
 
 /// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::use_spot`, 0x0074F240 over 0x0074DFB0,
 /// DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing turned as the stamp is, the user's
-/// PersonalSpace, the template's InteractRadius and, for a door, its extra and its line of sight to each spot (the
+/// PersonalSpace, its InteractRadius and, for a door, its extra and its line of sight to each spot (the
 /// level's collision `ground`, `Ground::placeable_clear`; none where the area has no collision). A placeable with no patch
 /// for its state has a circle of 4 times the user's PersonalSpace for the rectangle (read at 0x0074F240: the user
 /// within that radius stays, else the spot is on the line from the centre to the user at that radius), the one spot
@@ -406,9 +406,9 @@ pub fn use_spot(
     personal_space: f32,
     retry: bool,
 ) -> Option<Vec2> {
-    // The template's InteractRadius: in no .utp of the install (core's Placeable schema has no field for it, and
-    // crates/daolib-sys/tests/templates.rs finds none), so 0.
-    let interact = 0.0;
+    // Its InteractRadius (`GetInteractionRadius` 0x006953D0, +0x3CC): the .are instance's where it has one (no .utp has the
+    // field), else the constructor's 0.
+    let interact = target.interaction_radius;
     // placeable_types.BaseType 1 is a door.
     let door = install
         .table_number("placeable_types.gda", target.appearance, "BaseType")

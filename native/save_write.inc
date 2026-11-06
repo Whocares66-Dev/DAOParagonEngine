@@ -1189,6 +1189,18 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
         for (const auto &l : Span(conv.lines, conv.line_count))
             lines.push_back({l.speaker, l.text, l.reply});
     }
+    // The barks in the order given, each keeping where a read found the one in its place (for the writer's order).
+    std::vector<sv::AmbientDialog> ambient;
+    for (const auto &d : Span(v.ambient, v.ambient_count))
+    {
+        sv::AmbientDialog one = ambient.size() < c.ambientDialogs.size() ? c.ambientDialogs[ambient.size()] : sv::AmbientDialog{};
+        one.owner = d.owner;
+        one.speaker = d.speaker;
+        one.resRef = Wide(d.conversation);
+        one.line = d.line;
+        ambient.push_back(std::move(one));
+    }
+    c.ambientDialogs = std::move(ambient);
     for (const auto &p : Span(v.plot_actions, v.plot_action_count))
     {
         auto at = std::find_if(c.plotActions.list.begin(), c.plotActions.list.end(),

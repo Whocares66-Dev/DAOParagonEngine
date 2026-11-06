@@ -514,6 +514,10 @@ pub struct Scene {
     /// (`CCObject::UpdateFade` 0x00695A90 -> `UnregisterObject`, also `SetVisible`'s immediate hide). Kept by
     /// [`World::track_visible`], which keeps the list's order.
     listed: bool,
+    /// A hidden object whose fade has ended (`UpdateFade`'s else branch: the target alpha is not below the alpha, so the
+    /// alpha is set to the target, the object unregistered and taken out of the scene) and is not shown again. Usually at
+    /// alpha 0; at 1 for a creature hidden while nobody is controlled ([`fade_target`]), which then stays drawn but unlisted.
+    settled: bool,
 }
 
 impl Default for Scene {
@@ -523,6 +527,7 @@ impl Default for Scene {
             alpha: 1.0,
             away: 0.0,
             listed: true,
+            settled: false,
         }
     }
 }
@@ -536,12 +541,13 @@ impl Scene {
             alpha: 0.0,
             away: 0.0,
             listed: false,
+            settled: true,
         }
     }
 
     /// Brings [`Scene::listed`] to what the scene asks (shown, or hidden and not yet faded out); whether it changed.
     pub(crate) fn relist(&mut self) -> Option<bool> {
-        let on = self.shown || self.alpha > 0.0;
+        let on = self.shown || (self.alpha > 0.0 && !self.settled);
         (std::mem::replace(&mut self.listed, on) != on).then_some(on)
     }
 
@@ -621,16 +627,19 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
         return;
     }
     let fades = matches!(world.interface.game_mode, GameMode::Explore | GameMode::Combat);
+    let target = fade_target_of(world, o, shown);
     let Some(c) = world.get_mut(o) else { return };
     let scene = &mut c.scene;
     if scene.shown == shown {
         return;
     }
     scene.shown = shown;
+    scene.settled = false;
     if fades {
-        step_fade(scene, dt, game_dt);
+        step_fade(scene, dt, game_dt, target);
     } else {
         scene.alpha = if shown { 1.0 } else { 0.0 };
+        scene.settled = !shown;
     }
     world.track_visible(o);
 }
@@ -672,17 +681,54 @@ const FADE_SECONDS: f32 = 0.5;
 /// `GetDeltaMilliseconds` 0x004CB240: `EclipseGame` +0xB8, a plain `ITimer` on the wall clock, updated once a frame by
 /// `UpdateRenderTimer` 0x00402690), toward 1 shown and toward 0 hidden. The part of the frame past the fade's end is
 /// spent out of the scene, and `game_dt` of it is counted for [`Scene::away`].
-fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32) {
+fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32, target: f32) {
     let dt = (dt * 1000.0).trunc() / 1000.0;
     if dt <= 0.0 {
         return;
     }
+    if scene.settled {
+        // Out of the scene: the object's clock does not run there (Paragon's own count, [`Scene::away`]).
+        if scene.alpha <= 0.0 {
+            scene.away += f64::from(game_dt);
+        }
+        return;
+    }
     if scene.shown {
-        scene.alpha = (scene.alpha + dt / FADE_SECONDS).min(1.0);
-    } else {
-        let fading = scene.alpha * FADE_SECONDS;
-        scene.alpha = (scene.alpha - dt / FADE_SECONDS).max(0.0);
+        // Toward the target while it is above the alpha, else the alpha is the target (UpdateFade's shown branch).
+        scene.alpha = if target > scene.alpha {
+            (scene.alpha + dt / FADE_SECONDS).min(1.0)
+        } else {
+            target
+        };
+    } else if target < scene.alpha {
+        let fading = (scene.alpha - target) * FADE_SECONDS;
+        scene.alpha = (scene.alpha - dt / FADE_SECONDS).max(target);
         scene.away += f64::from(game_dt * (dt - fading).max(0.0) / dt);
+    } else {
+        // The hidden branch's end: the alpha is the target, and the object is unregistered and out of the scene
+        // (0x00695A90, `UnregisterObject` and slot 67). Only a target above the alpha reaches it before the alpha is 0.
+        scene.alpha = target;
+        scene.settled = true;
+        if target <= 0.0 {
+            scene.away += f64::from(game_dt);
+        }
+    }
+}
+
+/// `CCObject::GetFadeTargetAlpha` (0x00695A60): the alpha a fade goes toward. A creature, with nobody controlled
+/// (`CClientExoApp::GetControlledCreature` null: before the hero joins, between games), is wholly there whatever was asked, 1;
+/// else 1 for the object asked shown (the byte +0x18D, [`Scene::shown`]) and 0 for one asked hidden. `UpdateFade` 0x00695A90
+/// reads it for each step. (The exe asks the object's creature cast, slot 0x10, which only a creature answers.)
+pub fn fade_target(world: &World, o: u32) -> f32 {
+    world.get(o).map_or(1.0, |c| fade_target_of(world, o, c.scene.shown))
+}
+
+fn fade_target_of(world: &World, o: u32, shown: bool) -> f32 {
+    let creature = world.get(o).is_some_and(|c| c.kind == ObjectType::Creature);
+    if (creature && world.get(controlled(world)).is_none()) || shown {
+        1.0
+    } else {
+        0.0
     }
 }
 
@@ -694,8 +740,9 @@ fn step_fade(scene: &mut Scene, dt: f32, game_dt: f32) {
 /// `game_dt` is the frame's game seconds, which the time away is counted in (a pause spends none out of the scene).
 pub fn tick_scene(world: &mut World, dt: f32, game_dt: f32) {
     for id in world.ids() {
+        let target = fade_target(world, id);
         if let Some(c) = world.object_mut(id) {
-            step_fade(&mut c.scene, dt, game_dt);
+            step_fade(&mut c.scene, dt, game_dt, target);
         }
         world.track_visible(id);
     }
@@ -707,8 +754,8 @@ pub fn in_scene(world: &World, o: u32) -> bool {
     world.get(o).is_none_or(|c| c.scene.shown || c.scene.alpha > 0.0)
 }
 
-/// An object's fade alpha, what its model is drawn at (`CCObject::UpdateFade` 0x00695A90): 1 in the scene and shown, 0 out
-/// of it.
+/// An object's fade alpha, what its model is drawn at (`CCObject::UpdateFade` 0x00695A90; `CCObject::GetAppliedFade`
+/// 0x00695140 reads it back): 1 in the scene and shown, 0 out of it.
 pub fn scene_alpha(world: &World, o: u32) -> f32 {
     world.get(o).map_or(1.0, |c| c.scene.alpha)
 }
@@ -1203,6 +1250,7 @@ impl Functions<'_> {
                     self.world.set_money(o, coppers);
                 }
             }
+            // AddCreatureMoney 0x0066AB30: handler (DAOLib dev/script_commands)
             406 => {
                 // AddCreatureMoney: not read in the exe; added, never below 0.
                 let coppers = m.pop_int()?;
@@ -1215,6 +1263,7 @@ impl Functions<'_> {
             }
 
             // Control and leadership.
+            // GetMainControlled 0x00660AE0: handler (DAOLib dev/script_commands)
             168 => m.push(Value::Object(controlled(self.world))),
             815 => {
                 // SetPrimaryControlled (0x00661050, DAOLib dev/script_commands/spells_combat.md):
@@ -1232,6 +1281,7 @@ impl Functions<'_> {
                     }
                 }
             }
+            // SetPartyLeader 0x00661320: handler (DAOLib dev/script_commands)
             625 => {
                 // SetPartyLeader (0x00636180, Party.md): the leader is any creature found, in the
                 // active party or not; who the player controls does not change. Its move to the
@@ -1242,6 +1292,7 @@ impl Functions<'_> {
                     self.world.party_state.leader = o;
                 }
             }
+            // SetControllable 0x00660FF0: handler (DAOLib dev/script_commands)
             814 => {
                 // SetControllable (0x006A5F40, spells_combat.md): the flag on a creature alone. Made
                 // uncontrollable, it is deselected (Deselect 0x00639DB0, as a death's: a sole
@@ -1267,6 +1318,7 @@ impl Functions<'_> {
                     }
                 }
             }
+            // GetAutoLevelFollowers 0x00666300: handler (DAOLib dev/script_commands)
             341 => {
                 // GetAutoLevelFollowers: the game's option, not kept yet; off.
                 m.push(Value::Int(0));
@@ -1278,6 +1330,7 @@ impl Functions<'_> {
                 let state = m.pop_int()?;
                 self.set_follower_state(o, state);
             }
+            // GetFollowerSubState 0x0065E9E0, IsFollowerLocked 0x0065EAD0: handler (DAOLib dev/script_commands)
             400 | 146 => {
                 // GetFollowerSubState, IsFollowerLocked (0x006328E0, 0x006329B0, Party.md): the
                 // follower map's entry +4 and +8; 0 for a creature with no entry (not in the pool,
@@ -1295,6 +1348,7 @@ impl Functions<'_> {
                 };
                 m.push(Value::Int(v));
             }
+            // SetFollowerSubState 0x0065EA50, SetFollowerLocked 0x0065EB40: handler (DAOLib dev/script_commands)
             144 | 147 => {
                 // SetFollowerSubState (any int, as given), SetFollowerLocked (non-zero is 1)
                 // (0x00632880, 0x00632950, Party.md): written to the follower map's entry, with no
@@ -1311,6 +1365,7 @@ impl Functions<'_> {
                     }
                 }
             }
+            // GetFollowPartyLeader 0x0065EBC0: handler (DAOLib dev/script_commands)
             768 => {
                 // GetFollowPartyLeader (0x00632A80, Party.md): the follower map's entry +9; TRUE
                 // for a creature with no entry (the backend's default). #34: a new entry is made
@@ -1323,6 +1378,7 @@ impl Functions<'_> {
                 };
                 m.push(Value::Int(v));
             }
+            // SetFollowPartyLeader 0x0065EC30: handler (DAOLib dev/script_commands)
             769 => {
                 // SetFollowPartyLeader (0x00632A20, Party.md): non-zero is 1, written to the
                 // follower map's entry, none given to a creature without one. Following itself is
@@ -1333,10 +1389,12 @@ impl Functions<'_> {
                     self.set_state(o, "follow_party_leader", follow.into());
                 }
             }
+            // GetFollowerApproval 0x00661190: handler (DAOLib dev/script_commands)
             622 => {
                 let o = m.pop_object()?;
                 m.push(Value::Int(self.state(o, "approval", 0)));
             }
+            // AdjustFollowerApproval 0x006610D0: handler (DAOLib dev/script_commands)
             324 => {
                 // Only where approval is enabled (SetFollowerApprovalEnabled made its record),
                 // within -100..100 (0x006311A0, Party.md). bNotify queues the floating approval
@@ -1352,6 +1410,7 @@ impl Functions<'_> {
                     queue_approval_notice(self.world, o, amount);
                 }
             }
+            // SetFollowerApprovalEnabled 0x006611F0: handler (DAOLib dev/script_commands)
             382 => {
                 // Enabled with no record makes one, approval 0 and no description; disabled with
                 // one deletes it, its approval and description lost (0x00635960, Party.md).
@@ -1368,6 +1427,7 @@ impl Functions<'_> {
                     }
                 }
             }
+            // SetFollowerApprovalDescription 0x00661250: handler (DAOLib dev/script_commands)
             829 => {
                 // Does nothing while approval is disabled (its doc comment).
                 let o = m.pop_object()?;
@@ -1376,6 +1436,7 @@ impl Functions<'_> {
                     self.set_state(o, "approval_description", strref);
                 }
             }
+            // AddNonPartyFollower 0x00661370: handler (DAOLib dev/script_commands)
             351 => {
                 // AddNonPartyFollower (0x006342E0, Party.md): a creature in neither the list nor
                 // the party pool is added and made active if it was not; TRUE. Else FALSE. What its
@@ -1393,6 +1454,7 @@ impl Functions<'_> {
                 }
                 m.push(Value::Int(added.into()));
             }
+            // RemoveNonPartyFollower 0x006613E0: handler (DAOLib dev/script_commands)
             352 => {
                 // RemoveNonPartyFollower (0x00631E00): out of the list; not made inactive.
                 let o = m.pop_object()?;
@@ -1412,6 +1474,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 self.set_follower_state(o, 0);
             }
+            // GetFollowerWouldBeLocation 0x00666650: handler (DAOLib dev/script_commands)
             728 => {
                 // #34: GetFollowerWouldBeLocation (0x00632640 to 0x00760810(..., arrival 0), DAOLib
                 // dev/PARTY.md): its slot of the walking formation about the controlled creature
@@ -1444,6 +1507,7 @@ impl Functions<'_> {
             }
 
             // The heartbeat: kept on the creature; the host raises its events.
+            // InitHeartbeat 0x00666380: handler (DAOLib dev/script_commands)
             342 => {
                 let o = m.pop_object()?;
                 let interval = m.pop_float()?;
@@ -1453,6 +1517,7 @@ impl Functions<'_> {
                     o.creature.timers.heartbeat_s = 0.0;
                 }
             }
+            // EndHeartbeat 0x00666400: handler (DAOLib dev/script_commands)
             343 => {
                 let o = m.pop_object()?;
                 if let Some(o) = self.world.get_mut(o) {
@@ -1769,6 +1834,33 @@ mod tests {
         set_visible(&mut w, b, shown, 0.0, 0.0);
         tick_scene(&mut w, 0.6, 0.6);
         assert!(!in_scene(&w, b) && away(&w, b) > 0.0);
+    }
+
+    /// An object hidden fades down to nothing, except a creature hidden while nobody is controlled, which `UpdateFade`'s target
+    /// (`GetFadeTargetAlpha` 0x00695A60) keeps wholly there: its fade ends at once at 1, unlisted from the AI master, still
+    /// drawn. Any other object's target is 0 whoever is controlled.
+    #[test]
+    fn a_creature_hidden_with_nobody_controlled_is_not_faded_out() {
+        let mut w = World::default();
+        w.interface.game_mode = crate::interface::GameMode::Explore;
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "", here, [0.0; 3]);
+        assert_eq!(fade_target(&w, a), 1.0);
+        set_visible(&mut w, a, false, 0.0, 0.0);
+        assert_eq!(fade_target(&w, a), 0.0, "controlled: a hidden creature goes to nothing");
+        tick_scene(&mut w, 0.6, 0.6);
+        assert!(!in_scene(&w, a));
+        w.party_state.selection.clear();
+        assert_eq!(fade_target(&w, a), 1.0);
+        let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
+        set_visible(&mut w, b, false, 0.0, 0.0);
+        set_visible(&mut w, p, false, 0.0, 0.0);
+        tick_scene(&mut w, 0.6, 0.6);
+        assert_eq!(scene_alpha(&w, b), 1.0, "nobody controlled: the creature stays there");
+        assert!(!w.visible_order().contains(&b), "but is off the AI master's list");
+        assert!(!in_scene(&w, p), "a placeable's target is 0 whoever is controlled");
     }
 
     /// A deactivated object leaves the scene through the same fade as the pass's hides, and is drawn until it has; one

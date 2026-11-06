@@ -42,7 +42,7 @@ use performer::effects::effect_poses;
 use performer::{
     PlayRow, additive_animations, appear_clips, apply_mode_trees, bound_to_cut, deathblow, evade, fetch_clips,
     idle_twitch, lod_bands, mark_named_nodes, move_weapons, place_early, places_to_world, play_rows, scene_fades,
-    trace_clips,
+    start_rows, trace_clips,
 };
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -166,13 +166,33 @@ fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
     );
 }
 
-/// The graphics detail option into the script world (`GetGraphicsDetailLevel`, 0x00654CE0): the player's DragonAge.ini
-/// with Paragon's kept changes over it (options.rs), read once; set again whenever the world is a new one (a load).
-fn graphics_detail(mut world: ResMut<ScriptWorld>, mut level: Local<Option<i32>>) {
-    let level =
-        *level.get_or_insert_with(|| crate::ui::options::load().number("VideoOptions.GraphicsDetailLevel") as i32);
-    if world.0.interface.graphics_detail_level != level {
-        world.0.interface.graphics_detail_level = level;
+/// The client options the scripts read into the script world: the graphics detail (`GetGraphicsDetailLevel`, 0x00654CE0),
+/// AutoPauseCombat (+0xB8), ShowSpecialMoveFloaties (+0xF8) and PlotAssist (+0xA8) of `ClientOptions` (0x00C32938): the
+/// player's DragonAge.ini with Paragon's kept changes over it (options.rs), read once; set again whenever the world is a new
+/// one (a load).
+fn client_options(mut world: ResMut<ScriptWorld>, mut read: Local<Option<(i32, bool, bool, i32)>>) {
+    let (level, auto_pause, floaties, plot_assist) = *read.get_or_insert_with(|| {
+        let o = crate::ui::options::load();
+        (
+            o.number("VideoOptions.GraphicsDetailLevel") as i32,
+            o.number("GameOptions.AutoPauseCombat") != 0.0,
+            o.number("GameOptions.ShowSpecialMoveFloaties") != 0.0,
+            o.number("GameOptions.PlotAssist") as i32,
+        )
+    });
+    let i = &world.0.interface;
+    if (
+        i.graphics_detail_level,
+        i.auto_pause_combat,
+        i.show_special_move_floaties,
+        i.plot_assist,
+    ) != (level, auto_pause, floaties, plot_assist)
+    {
+        let i = &mut world.0.interface;
+        i.graphics_detail_level = level;
+        i.auto_pause_combat = auto_pause;
+        i.show_special_move_floaties = floaties;
+        i.plot_assist = plot_assist;
     }
 }
 
@@ -222,6 +242,18 @@ pub fn run_now(
     name: &str,
     caller: u32,
 ) -> Result<Option<i32>, String> {
+    run_now_in(&mut world.0, install, cache, talks, name, caller)
+}
+
+/// [`run_now`] over a bare world (a conversation's conditions and actions, through the core's rules).
+pub(crate) fn run_now_in(
+    world: &mut World,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::conversation::dialogue::Talks>,
+    name: &str,
+    caller: u32,
+) -> Result<Option<i32>, String> {
     use paragon_core::Scripts as _;
     let stem = name.strip_suffix(".ncs").unwrap_or(name);
     let mut scripts = InstallScripts {
@@ -230,7 +262,7 @@ pub fn run_now(
     };
     let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
     let data = InstallData::new(install, talks);
-    let mut functions = paragon_core::Functions::new(&mut world.0);
+    let mut functions = paragon_core::Functions::new(world);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
     let mut machine = paragon_core::Machine::default();
@@ -361,7 +393,7 @@ impl Plugin for ScriptPlugin {
             .add_systems(
                 Update,
                 (
-                    graphics_detail,
+                    client_options,
                     ambient_continue,
                     run_scripts,
                     place_early,
@@ -385,6 +417,7 @@ impl Plugin for ScriptPlugin {
                     .chain(),
             )
             .add_systems(Update, mark_named_nodes.before(places_to_world))
+            .add_systems(Update, start_rows.before(play_rows).after(appear_clips))
             // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the physics let go.
             .add_systems(Update, (apply_mode_trees, death_hooks).after(die))
             // The combat trees switch where the combat state changes (`SetCombatState`'s enter calls `SetCombatTrees` 0x006A7F30

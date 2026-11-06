@@ -1,6 +1,6 @@
 //! Tests of effects: their script functions, applying and removing them, their animations, death and projectiles.
 
-use super::animation::{TYPE_PARALYZE, animation_priority, update_execute_effect};
+use super::animation::{TYPE_PARALYZE, animation_priority, effect_start_row, update_execute_effect};
 use super::apply::{ALL_ATTRIBUTES, EVENT_APPLY, EVENT_REMOVE};
 use super::death::{SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH, death_shown, play_death};
 use super::functions::null_effect;
@@ -2155,4 +2155,51 @@ fn the_walk_matches_all_its_matchers_and_a_quiet_drop_empties_the_holder() {
     Functions::new(&mut world).remove_all_effects_keep(c);
     assert_eq!(ids(&world), vec![4]);
     assert!(!world.get(c).unwrap().effects[0].invalid);
+}
+
+/// Sub-action 51's start row (`CSSubActionHandler::ExecuteEffect` 0x007AAC10 at 0x007AACFD, `SkipToStateLoop` 0x00696060): a
+/// creature already in the effect's animation state goes straight to its loop, unless the effect's flag 0 asks for the clip
+/// itself; one in another state plays the clip from its start.
+#[test]
+fn an_effect_shown_in_its_own_state_starts_at_its_loop() {
+    struct Rows;
+    impl crate::world::game::Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (column, row) {
+                ("State", 2019 | 2020 | 2053) => Some(2),
+                ("TransitionTo", 2019) => Some(2020),
+                ("Type", 2020) => Some(1),
+                _ => OverwhelmRows.m2da_int(table, column, row, ""),
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+    let mut world = World::default();
+    let c = creature(&mut world, "c");
+    world.get_mut(c).unwrap().effects.push(EffectData {
+        kind: OVERWHELMING,
+        animation: 2019,
+        ..Default::default()
+    });
+    assert_eq!(
+        effect_start_row(&world, c, &Rows, 2053),
+        Some(2020),
+        "same state: its loop"
+    );
+    assert_eq!(
+        effect_start_row(&world, c, &Rows, 1),
+        Some(2019),
+        "another state: the clip"
+    );
+    world.get_mut(c).unwrap().effects[0].marks = vec![1];
+    assert_eq!(
+        effect_start_row(&world, c, &Rows, 2053),
+        Some(2019),
+        "flag 0 set: the clip itself"
+    );
 }

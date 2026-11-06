@@ -45,6 +45,8 @@ pub mod performing;
 pub mod random;
 pub use items::clear_newly_acquired;
 pub use items::runes;
+pub mod conversation;
+pub mod cutscene;
 pub mod scene_object;
 pub mod screens;
 pub mod sound_set;
@@ -115,10 +117,12 @@ pub use commands::{
     mirror_facing,
 };
 pub use creature_update::{HEARTBEAT2, ROAM_DIST_EXCEEDED, raise_update_events};
-pub use creature_update::{ambient_clock_due, ambient_continue};
+pub use creature_update::{
+    ambient_clock_due, ambient_continue, ambient_idle_row, effect_input_groups, movement_sound_gait,
+};
 pub use effects::animation::{
-    DEATH_EFFECTS, EFFECT_KNOCKDOWN, EFFECT_PARALYZE, PoseClip, end_execute_effect, execute_effect_subaction,
-    executing_effect, pose_end_row, shows_an_effect, start_execute_effect, top_effect,
+    DEATH_EFFECTS, EFFECT_KNOCKDOWN, EFFECT_PARALYZE, PoseClip, effect_start_row, end_execute_effect,
+    execute_effect_subaction, executing_effect, pose_end_row, shows_an_effect, start_execute_effect, top_effect,
 };
 pub use effects::animation::{animation_priority, top_animation_effect, update_execute_effect};
 pub use effects::death::plays_dead;
@@ -127,7 +131,7 @@ pub use effects::holder::{has_effect_of_type, saved_effects};
 pub use effects::projectiles::{Projectile, fly_projectiles};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData, EngineArguments, TYPE_VISUAL_EFFECT,
-    apply_visual_effect, effect_counter, expire_effects, remove_visual_effects, restore_effect_counter,
+    apply_visual_effect, effect_counter, effects_flags, expire_effects, remove_visual_effects, restore_effect_counter,
 };
 pub use end_shared::{CommandEnd, LoadedShots, RootHold};
 pub use interface::chains::{ChainEntry, ability_chains};
@@ -212,6 +216,10 @@ pub use interface::mode_effects;
 pub use world::codex::{CODEX_UPDATED_EVENT, Codex, CodexAlert, CodexUpdate};
 pub use world::creature::{
     DEFAULT_SOUND_SET, SOUND_SET, load_sound_set, restore_immortal, set_immortal, set_sound_set, sound_set, state_key,
+};
+pub use world::creature::{
+    appearance_has_turn_attacks, can_bleed, has_paralyze_effect, has_poison_effect, minimap_flags, set_statue,
+    shown_in_room, shows_creature_interactive_effect, within_camera_range,
 };
 pub use world::doors;
 pub use world::game::{Data, ObjectTemplate};

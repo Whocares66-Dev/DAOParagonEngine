@@ -251,6 +251,11 @@ pub struct Object {
     /// The alpha scale its alpha effects make (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94): 1.0 until one applies (inferred:
     /// the constructor is unread, and an alpha effect's removal restores 1.0).
     pub fade_scale: f32,
+    /// How far from its edge a user stands to use it, metres: `CCObject` +0x3CC, `GetInteractionRadius` 0x006953D0 (the
+    /// constructor's 0, `ReadFields` 0x0069AAD0 over the instance's or the template's `InteractRadius`, saved as
+    /// `SavegameInteractionRadius` 16262). A placeable's approach adds it to the user's PersonalSpace
+    /// ([`crate::world::doors::no_patch_centre_reach`]).
+    pub interaction_radius: f32,
     /// The abilities it has, in the order given (abilities.rs: the exe's per-type vectors).
     pub abilities: crate::combat::abilities::Abilities,
     /// The event types its script is not sent (EnablevEvent).
@@ -800,6 +805,8 @@ impl Default for World {
             crate::combat::tactics::fresh_tactics(&mut h.creature);
             // The hero maker's CharType 1 (0x0069D910, `push 1; call 0x0069E480` at 0x0069DA05).
             h.state.insert(CHAR_TYPE, 1);
+            // The player's own group, GROUP_PC (0): the template's GroupId, which `ReadFields` reads over the constructor's -1.
+            h.state.insert("group", 0);
         }
         // Stand-in for a load (a level or an area started directly, no chargen): the load restores
         // the saved selected character (0x00638560) and leader, here the hero's both. A new game's
@@ -875,6 +882,7 @@ impl World {
                 roam_radius: 0.0,
                 gore: 0.0,
                 fade_scale: 1.0,
+                interaction_radius: 0.0,
                 abilities: Default::default(),
                 effects: Vec::new(),
                 disabled_events: Default::default(),
@@ -1181,14 +1189,32 @@ impl World {
         to
     }
 
+    /// `CCObject::SetEventEnabled` (0x00698C00, EnablevEvent's body): the event type is put in the object's switched-off set
+    /// (+0x28C, a set insert, 0x00600E40) when `enable` is false and taken out of it (0x006010C0) when true; no range check
+    /// on the type, nothing for an object that is not there. The set starts empty, so every event passes until a script
+    /// switches one off ([`Object::disabled_events`], read at each delivery by `CCObject::HandleEvent`'s gate 0x00698490).
+    pub fn set_event_enabled(&mut self, object: u32, kind: i32, enable: bool) {
+        if let Some(o) = self.get_mut(object) {
+            if enable {
+                o.disabled_events.remove(&kind);
+            } else {
+                o.disabled_events.insert(kind);
+            }
+        }
+    }
+
     /// An object listens to another's events of a type (RegisterEventListener): appended, with no
     /// check for one already there, so registering twice hears twice (0x0069B270, DAOLib
-    /// dev/script_commands/events.md).
+    /// dev/script_commands/events.md). The exe keeps one record per type in the target (`FindEventEntry` 0x00697350, sorted
+    /// by type) with the listeners' ids in order; one list of (target, listener, type) in registration order is the same
+    /// delivery order.
     pub fn listen(&mut self, target: u32, listener: u32, kind: i32) {
         self.listeners.push((target, listener, kind));
     }
 
-    /// Every registration of the listener for the type taken off (UnregisterEventListener).
+    /// Every registration of the listener for the type taken off (`CCObject::UnregisterEventListener` 0x006983A0: the type's
+    /// record found by `FindEventEntry` 0x00697350 and every copy of the id removed from it; no record or no such listener
+    /// does nothing, and an emptied record stays, which a flat list does not need).
     pub fn unlisten(&mut self, target: u32, listener: u32, kind: i32) {
         self.listeners.retain(|l| *l != (target, listener, kind));
     }
@@ -1890,6 +1916,14 @@ impl World {
         let o = self.objects.remove(&id)?;
         self.destroyed.push(id);
         self.visible_order.retain(|&v| v != id);
+        // ~CCObject (0x0069A140): each object attached to it (the +0x108 list, an area of effect an effect of another made)
+        // has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived from the
+        // links here (`carry_attached`) and so needs no step.
+        for x in self.objects.values_mut() {
+            if let Some(a) = x.aoe.as_mut().filter(|a| a.owner == id) {
+                a.owner = OBJECT_INVALID;
+            }
+        }
         // An area of effect gone leaves no creature listed in it (the engine's creature drops the id at its next
         // crossing, GetObjectById answering none).
         if o.kind == ObjectType::AreaOfEffect {

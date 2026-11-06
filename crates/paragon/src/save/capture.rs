@@ -308,7 +308,8 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         name: o.strings.get("name").cloned(),
         immortal: state("immortal").unwrap_or(0) != 0,
         plot: state("plot").unwrap_or(0) != 0,
-        group: state("group").unwrap_or(0),
+        // A group not given is the constructor's -1 (0x00699670, +0x3C0), as the core reads it.
+        group: state("group").unwrap_or(-1),
         team: state("team").unwrap_or(-1),
         race: state("race").unwrap_or(0),
         rank: state("rank").unwrap_or(0),
@@ -675,6 +676,8 @@ pub fn capture(
         plot_destinations: world.interface.plot_destinations.clone(),
         journal_marked: world.journal.marked.clone(),
         journal_conversations: world.journal.conversations.clone(),
+        // The barks are the dialogue's (`capture_any` fills them).
+        ambient_dialogs: Vec::new(),
         // Every pin by its map's tag and its own, with its status.
         world_map_pins: {
             let wm = &world.interface.world_map;
@@ -1078,6 +1081,8 @@ pub fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std:
     let tree = world.get_resource::<savegame::SaveTree>().cloned().unwrap_or_default();
     let live = crate::scripting::commands::live_of(world);
     let mut save = capture(&script.0, base.as_deref(), &tree, &outline, &live)?;
+    // The ambient dialogue manager's barks (list 16530), which live with the dialogue's entities.
+    save.campaign.ambient_dialogs = crate::conversation::dialogue::saved_barks(world);
     if let Some(install) = world.get_resource::<crate::world::level::Install>() {
         split_save_abilities(&mut save, &install.0);
     }

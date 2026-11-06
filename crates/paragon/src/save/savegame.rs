@@ -2002,7 +2002,7 @@ mod tests {
             let mut cache = crate::scripting::ScriptCache::default();
             let hero = world.0.hero();
             crate::scripting::plots::set_plot_flag(
-                &mut world,
+                &mut world.0,
                 &install,
                 &mut cache,
                 Some(&talks),

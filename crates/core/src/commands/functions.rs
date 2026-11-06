@@ -111,16 +111,19 @@ impl Functions<'_> {
                 }
                 self.world.place(object);
             }
+            // GetPosition 0x00655400: handler (DAOLib dev/script_commands)
             21 => {
                 let object = m.pop_object()?;
                 m.push_vector(self.world.get(object).map_or([0.0; 3], |o| o.position));
             }
+            // Vector 0x0064F0A0: pops x, y, z and pushes them as they are.
             41 => {
                 let x = m.pop_float()?;
                 let y = m.pop_float()?;
                 let z = m.pop_float()?;
                 m.push_vector([x, y, z]);
             }
+            // Location 0x0065ACE0: handler (DAOLib dev/script_commands)
             454 => {
                 let area = m.pop_object()?;
                 let position = m.pop_vector()?;
@@ -146,6 +149,7 @@ impl Functions<'_> {
                 let valid = !empty && self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
                 m.push(Value::Int(valid.into()));
             }
+            // GetLocation 0x0065B2A0: handler (DAOLib dev/script_commands)
             457 => {
                 let object = m.pop_object()?;
                 let l = self.world.get(object).map_or(
@@ -188,10 +192,12 @@ impl Functions<'_> {
                     self.carry_attached(object);
                 }
             }
+            // GetPositionFromLocation 0x0065B4D0: handler (DAOLib dev/script_commands)
             459 => {
                 let l = self.pop_location(m)?;
                 m.push_vector(l.position);
             }
+            // GetAreaFromLocation 0x00650F90: handler (DAOLib dev/script_commands)
             461 => {
                 let l = self.pop_location(m)?;
                 m.push(Value::Object(l.area));
@@ -203,6 +209,7 @@ impl Functions<'_> {
                 m.push(Value::Float(mirror_facing(l.facing)));
             }
             // The queue.
+            // AddCommand 0x0066E0E0: handler (DAOLib dev/script_commands)
             533 => {
                 let object = m.pop_object()?;
                 let mut c = self.pop_command(m)?;
@@ -260,18 +267,21 @@ impl Functions<'_> {
                     o.commands.remove(i);
                 }
             }
+            // ClearAllCommands 0x0065BDE0: handler (DAOLib dev/script_commands)
             538 => {
                 let object = m.pop_object()?;
                 let hard = m.pop_int()? != 0;
                 let had = self.clear(object, hard);
                 m.push(Value::Int(had.into()));
             }
+            // GetCommandQueueSize 0x0066D1C0: handler (DAOLib dev/script_commands)
             724 => {
                 let object = m.pop_object()?;
                 m.push(Value::Int(
                     self.world.get(object).map_or(0, |o| o.commands.len() as i32),
                 ));
             }
+            // GetCurrentCommand 0x0065BEF0: handler (DAOLib dev/script_commands)
             539 | 536 => {
                 // GetCurrentCommand; GetCommandByIndex (0x0065BFA0, commands.md): the queue alone,
                 // index 0 the next waiting, read as its low 16 bits unsigned; a null command past
@@ -285,10 +295,12 @@ impl Functions<'_> {
                 let v = self.keep_command(c.unwrap_or_default());
                 m.push(v);
             }
+            // GetCommandType 0x0066EBA0: handler (DAOLib dev/script_commands)
             541 => {
                 let c = self.pop_command(m)?;
                 m.push(Value::Int(c.kind));
             }
+            // GetCommandInt 0x0066EC70, GetCommandFloat 0x0066EDB0: handler (DAOLib dev/script_commands)
             544 | 546 | 550 => {
                 let c = self.pop_command(m)?;
                 let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
@@ -298,6 +310,7 @@ impl Functions<'_> {
                     _ => Value::Object(c.objects.get(index).copied().unwrap_or(OBJECT_INVALID)),
                 });
             }
+            // SetCommandResult 0x0065C0B0: handler (DAOLib dev/script_commands)
             716 => {
                 let object = m.pop_object()?;
                 let result = m.pop_int()?;
@@ -373,6 +386,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
+            // CommandJumpToObject 0x0066FEF0: handler (DAOLib dev/script_commands)
             580 => {
                 let target = m.pop_object()?;
                 let v = self.keep_command(CommandData {
@@ -461,6 +475,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
+            // CommandUseAbility 0x006701B0: handler (DAOLib dev/script_commands)
             582 => {
                 let ability = m.pop_int()?;
                 let target = m.pop_object()?;
@@ -482,6 +497,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
+            // CommandUseObject 0x0066F770: handler (DAOLib dev/script_commands)
             586 => {
                 let target = m.pop_object()?;
                 let action = m.pop_int()?;
@@ -526,6 +542,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
+            // CommandSwitchWeaponSet 0x0066FA20: handler (DAOLib dev/script_commands)
             162 => {
                 let set = m.pop_int()?;
                 let v = self.keep_command(CommandData {
@@ -544,6 +561,7 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
+            // CommandDeathBlow 0x0066E860: handler (DAOLib dev/script_commands)
             246 => {
                 let target = m.pop_object()?;
                 let death = m.pop_int()?;
@@ -589,6 +607,7 @@ impl Functions<'_> {
                     }
                 }
             }
+            // GetPreviousCommand 0x0065BE80: handler (DAOLib dev/script_commands)
             20 => {
                 let object = m.pop_object()?;
                 let c = self
@@ -610,6 +629,7 @@ impl Functions<'_> {
                     o.commands.remove(index);
                 }
             }
+            // ClearCurrentCommand 0x0065BF50: handler (DAOLib dev/script_commands)
             540 => {
                 // The command under way ends as cleared (COMMAND_FAILED_COMMAND_CLEARED).
                 let object = m.pop_object()?;
@@ -618,6 +638,7 @@ impl Functions<'_> {
                     self.world.command_ended(object, &c, CLEARED, false);
                 }
             }
+            // CommandEquipItem 0x00651150, CommandEquipItem 0x0066F8B0: handler (DAOLib dev/script_commands)
             562 | 563 => {
                 let item = m.pop_object()?;
                 let (kind, ints) = if command == 562 {
@@ -639,6 +660,7 @@ impl Functions<'_> {
                 self.pop_command(m)?;
                 m.push(Value::Int(0));
             }
+            // GetLocalCommand 0x00657500: handler (DAOLib dev/script_commands)
             87 => {
                 // GetLocalCommand (`ScriptBackend::ForScript_GetLocalCommand` 0x00703170).
                 let object = m.pop_object()?;
@@ -652,28 +674,26 @@ impl Functions<'_> {
                 let v = self.keep_command(c);
                 m.push(v);
             }
+            // SetLocalCommand 0x0066E3F0: handler (DAOLib dev/script_commands)
             88 => {
                 // SetLocalCommand (`ScriptBackend::ForScript_SetLocalCommand` 0x00704020).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let c = self.pop_command(m)?;
+                // ForScript_SetLocalCommand (0x00704020): a declared name only, as the other setters.
+                let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 if let Some(o) = self.world.get_mut(object) {
-                    o.locals.commands.insert(name, c);
+                    crate::vm::functions::store(&mut o.locals.commands, name, c, declared_first);
                 }
             }
+            // EnablevEvent 0x00658CC0: handler (DAOLib dev/script_commands)
             123 => {
                 // EnablevEvent: the object's set (0x00698C00), the module's (`CCModule::SetEventEnabled` 0x00601610, tested by
                 // `IsEventEnabled` 0x005FFE90) insert the type when bEnable is 0 and erase it otherwise (the area's, 0x00681750, not read: the same).
                 let object = m.pop_object()?;
                 let enable = m.pop_int()? != 0;
                 let kind = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(object) {
-                    if enable {
-                        o.disabled_events.remove(&kind);
-                    } else {
-                        o.disabled_events.insert(kind);
-                    }
-                }
+                self.world.set_event_enabled(object, kind, enable);
             }
             124 | 125 => {
                 // RegisterEventListener (0x00658DB0, DAOLib dev/script_commands/events.md; the area's 0x00682930 and the module's
@@ -716,7 +736,9 @@ impl Functions<'_> {
                 self.hand_on(caller, e, &name)?;
             }
             // The running script: its name, and as a resource with its extension.
+            // GetCurrentScriptName 0x00654D40: handler (DAOLib dev/script_commands)
             145 => m.push(Value::String(m.script.clone().into())),
+            // GetCurrentScriptResource 0x00654D70: handler (DAOLib dev/script_commands)
             308 => m.push(Value::Resource(format!("{}.ncs", m.script).into())),
             // Events' locations and resources.
             131 | 735 => {

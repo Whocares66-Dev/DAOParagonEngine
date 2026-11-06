@@ -97,6 +97,7 @@ impl Functions<'_> {
                 let kind = m.pop_int()?;
                 self.update_property_flagged(o, p, kind, delta, true);
             }
+            // GetCreatureAttribute 0x0066D0E0: handler (DAOLib dev/script_commands)
             248 => {
                 // GetCreatureAttribute (0x0066D0A0 over GetCreatureProperty's helper 0x0066CF60,
                 // stats.md): the value truncated; -1 for anything not a creature or a value type
@@ -126,11 +127,13 @@ impl Functions<'_> {
             }
 
             // The threat table.
+            // GetThreatTableSize 0x0066CBA0: handler (DAOLib dev/script_commands)
             201 => {
                 let o = m.pop_object()?;
                 let n = self.creature_data(o).map_or(0, |c| c.threat.len());
                 m.push(Value::Int(n as i32));
             }
+            // GetThreatEnemy 0x0065A000: handler (DAOLib dev/script_commands)
             200 | 199 => {
                 // GetThreatEnemy (200) and GetThreatValueByIndex (199, 0x0065A0A0 -> 0x00740D10): an index out of range
                 // (unsigned, so a negative one too) reads the shared default entry 0x00C0CA74, {-1, 0.0, 0.0} in the
@@ -143,6 +146,7 @@ impl Functions<'_> {
                     _ => Value::Float(entry.map_or(0.0, |e| threat_total(&e))),
                 });
             }
+            // GetThreatValueByObjectID 0x0065A140: handler (DAOLib dev/script_commands)
             198 => {
                 let o = m.pop_object()?;
                 let enemy = m.pop_object()?;
@@ -152,6 +156,7 @@ impl Functions<'_> {
                     .map_or(0.0, threat_total);
                 m.push(Value::Float(v));
             }
+            // UpdateThreatTable 0x00659EE0: handler (DAOLib dev/script_commands)
             204 => {
                 // UpdateThreatTable (0x00741D80, DAOLib dev/script_commands/threatsystem.md), on a
                 // creature alone; the enemy is not checked (an invalid one is an entry too).
@@ -169,6 +174,7 @@ impl Functions<'_> {
                     c.threat.clear();
                 }
             }
+            // ClearEnemyThreat 0x00659F80: handler (DAOLib dev/script_commands)
             203 => {
                 // ClearEnemyThreat (0x00741900): the enemy's entry erased; the rest not sorted again.
                 let o = m.pop_object()?;
@@ -264,6 +270,7 @@ impl Functions<'_> {
                     .collect();
                 m.push(Value::Array(OBJECTS, found));
             }
+            // ClearPerceptionList 0x0065A870: handler (DAOLib dev/script_commands)
             446 => {
                 let o = m.pop_object()?;
                 self.clear_perception_list(o);
@@ -292,6 +299,7 @@ impl Functions<'_> {
             }
 
             // Cooldowns, against the world's clock.
+            // GetRemainingCooldown 0x0066A280: handler (DAOLib dev/script_commands)
             195 => {
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
@@ -303,6 +311,7 @@ impl Functions<'_> {
                     .map_or(0.0, |&end| (end - now).max(0.0));
                 m.push(Value::Float(left as f32));
             }
+            // SetCooldown 0x0066A150: handler (DAOLib dev/script_commands)
             194 => {
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
@@ -487,6 +496,7 @@ impl Functions<'_> {
                     }
                 }
             }
+            // AddTacticPresetID 0x00651710: handler (DAOLib dev/script_commands)
             367 => {
                 // AddTacticPresetID (0x007AF4E0): any id, once, on a creature.
                 let o = m.pop_object()?;
@@ -497,6 +507,7 @@ impl Functions<'_> {
                     c.tactic_presets.push(preset);
                 }
             }
+            // SetTacticPresetID 0x006516B0: handler (DAOLib dev/script_commands)
             366 => {
                 // SetTacticPresetID (0x007ADB40, Party.md): only a preset AddTacticPresetID added.
                 // Every tactic is reset (enabled, the rest 0), EVENT_TYPE_LOAD_TACTICS_PRESET (83)
@@ -526,6 +537,7 @@ impl Functions<'_> {
                     c.tactic_dirty = false;
                 }
             }
+            // GetTacticTargetType..GetTacticCommandParam: GetTacticCommandParam 0x0066B050 (entry +0xB8).
             774..=778 => {
                 let o = m.pop_object()?;
                 let index = m.pop_int()?;
@@ -534,12 +546,16 @@ impl Functions<'_> {
                     // #34: IsTacticEnabled (0x0066ACC0): on, and a target, a condition and a
                     // command all set; the party AI switch not read.
                     774 => (t.enabled && t.target_type != 0 && t.condition != 0 && t.command != 0).into(),
+                    // GetTacticTargetType 0x0066AD80: handler (DAOLib dev/script_commands)
                     775 => t.target_type,
+                    // GetTacticCondition 0x0066AEA0: handler (DAOLib dev/script_commands)
                     776 => t.condition,
+                    // GetTacticCommand 0x0066AFC0: handler (DAOLib dev/script_commands)
                     777 => t.command,
                     _ => t.param,
                 }));
             }
+            // GetTacticTargetObject 0x0066AE10, GetTacticConditionObject 0x0066AF30: handler (DAOLib dev/script_commands)
             372 | 373 => {
                 // GetTacticTargetObject, GetTacticConditionObject (Party.md): the objects a
                 // per-follower tactic names, which SetTacticEntry sets none of: a row none was given
@@ -639,6 +655,7 @@ impl Functions<'_> {
                 }
                 m.push(Value::Float(WEAPON_DEFAULT));
             }
+            // SwitchWeaponSet 0x0065CCC0: handler (DAOLib dev/script_commands)
             273 => {
                 // To the set asked, or the other of the two for INVALID_WEAPON_SET (-1); the
                 // weapons change hands (items.rs).
@@ -716,6 +733,7 @@ impl Functions<'_> {
                     }
                 }
             }
+            // IsMoving 0x00666550: handler (DAOLib dev/script_commands)
             388 => {
                 // Moving while a move command is under way.
                 let o = m.pop_object()?;
@@ -739,11 +757,13 @@ impl Functions<'_> {
                         .is_some_and(|o| o.state.get("no_perm_death").copied().unwrap_or(0) == 0);
                 m.push(Value::Int(can.into()));
             }
+            // GetCreatureBodyBag 0x0065F3D0: handler (DAOLib dev/script_commands)
             827 => {
                 // The body bag SpawnBodyBag left it (the exe's CCCreature +0x790), else none.
                 let o = m.pop_object()?;
                 m.push(Value::Object(body_bag(self.world, o)));
             }
+            // SpawnBodyBag 0x0065E3A0: handler (DAOLib dev/script_commands)
             672 => {
                 let o = m.pop_object()?;
                 let force = m.pop_int()? != 0;

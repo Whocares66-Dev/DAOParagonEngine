@@ -106,6 +106,33 @@ pub enum FloatyRequest {
     Status { text: String, colour: u32 },
 }
 
+/// A row of the general scoreboard (`AddGeneralScoreboardEntry` 0x00663210, scene 0x18's entry of 0xD0 bytes).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScoreboardEntry {
+    pub name: String,
+    pub victories: i32,
+    pub defeats: i32,
+    pub fatalities: i32,
+    pub qualified: bool,
+    pub dead: bool,
+}
+
+/// A slot of the championship or tournament bracket (`SetChampionshipScoreboardEntry` 0x00663380,
+/// `SetTournamentScoreboardEntry` 0x006634B0): the name, whether it won (championship) or was defeated (tournament), and
+/// whether it is the player.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BracketEntry {
+    pub name: String,
+    pub flag: bool,
+    pub is_player: bool,
+}
+
+/// How many GUI elements `HighlightGuiElement` can mark (GUI_HIGHLIGHT_* 0 to 7, the gui's array at +0x1B4).
+pub const GUI_HIGHLIGHTS: usize = 8;
+/// The championship bracket's slots (ids 0 to 30) and the tournament's (0 to 14).
+pub const CHAMPIONSHIP_SLOTS: usize = 31;
+pub const TOURNAMENT_SLOTS: usize = 15;
+
 /// What the interface and the game's meta functions keep, in the world.
 #[derive(Clone, Debug)]
 pub struct Interface {
@@ -161,6 +188,31 @@ pub struct Interface {
     /// Whether a cheat was used, the game's completion (0 to 100) and whether it is paused.
     pub cheat_used: bool,
     pub completion: f32,
+    /// The sky parameters scripts set on the controlled creature's area (`SetAtmosphere` 0x00664A10 by parameter id,
+    /// `SetAtmosphereRGB` 0x00664D60 by colour id), in the order first set; `ResetAtmosphere` (0x00664E80) empties it. The host
+    /// writes them over the area's live sky block (`Sky.h` offsets, the block's changed flag at +0x84).
+    pub atmosphere: Vec<(i32, [f32; 3])>,
+    /// The scoreboards the scripts fill for the host's screens: the general list (appended), the championship and the
+    /// tournament brackets (fixed slots).
+    pub general_scoreboard: Vec<ScoreboardEntry>,
+    pub championship_scoreboard: Vec<BracketEntry>,
+    pub tournament_scoreboard: Vec<BracketEntry>,
+    /// The GUI elements `HighlightGuiElement` marked, with its argument; only a training step or mode change clears them.
+    pub gui_highlights: [Option<i32>; GUI_HIGHLIGHTS],
+    /// The story-so-far events `LogStoryEvent` (0x00666DA0) appended to the save record's `SavegameStorySoFarEventList`
+    /// (16970), in order, as (event id, play-time seconds); the host adds the UTC time and the screenshot as it writes a save.
+    pub story_events: Vec<(i32, f64)>,
+    /// The areas whose explored map `RevealCurrentMap` (0x00665030) filled; the host fills the bitmap (every byte 0xFF).
+    pub revealed_maps: Vec<u32>,
+    /// The post-processing effects scripts drive (`FB_SetEffectResource` 0x00651880: effect, resource, value;
+    /// `FB_SetEffectEnabled` 0x006519B0: effect, on), in order, for the renderer to apply and take.
+    pub fb_effect_resources: Vec<(String, String, f32)>,
+    pub fb_effect_enabled: Vec<(String, bool)>,
+    /// The client options the getters read (`ClientOptions` 0x00C32938; the host sets them from DragonAge.ini): AutoPauseCombat
+    /// (+0xB8), ShowSpecialMoveFloaties (+0xF8) and the plot assist level (+0xA8, GAME_PLOT_ASSIST_*).
+    pub auto_pause_combat: bool,
+    pub show_special_move_floaties: bool,
+    pub plot_assist: i32,
     pub paused: bool,
     /// The sound functions' requests to the host's audio, in order, until the host takes them.
     /// A soundset line (`SoundRequest::SoundSet`) is chosen by the host as the exe's backend does
@@ -312,6 +364,18 @@ impl Default for Interface {
             names: HashMap::new(),
             cheat_used: false,
             completion: 0.0,
+            atmosphere: Vec::new(),
+            general_scoreboard: Vec::new(),
+            championship_scoreboard: vec![BracketEntry::default(); CHAMPIONSHIP_SLOTS],
+            tournament_scoreboard: vec![BracketEntry::default(); TOURNAMENT_SLOTS],
+            gui_highlights: [None; GUI_HIGHLIGHTS],
+            story_events: Vec::new(),
+            revealed_maps: Vec::new(),
+            fb_effect_resources: Vec::new(),
+            fb_effect_enabled: Vec::new(),
+            auto_pause_combat: false,
+            show_special_move_floaties: false,
+            plot_assist: 0,
             paused: false,
             sounds: Vec::new(),
             floaties: Vec::new(),

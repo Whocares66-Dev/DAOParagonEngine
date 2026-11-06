@@ -54,7 +54,8 @@ const RING_ABILITY: i32 = 0x15;
 /// those two, so read here from the groups as they are. A creature or leader that is not there is not hostile (0x006A8BF1).
 /// A reaction override (SetReactionOverride) is the object-to-object test's (0x0064B900), not this one's.
 fn hostile_to_leader(w: &paragon_core::World, id: u32) -> bool {
-    let group = |o: u32| w.get(o).map(|o| o.state.get("group").copied().unwrap_or(0));
+    // A group not given is the constructor's -1 (0x00699670), hostile to nothing.
+    let group = |o: u32| w.get(o).map(|o| o.state.get("group").copied().unwrap_or(-1));
     match (group(id), group(paragon_core::leader(w))) {
         (Some(creature), Some(leader)) => w.hostile(creature, leader),
         _ => false,

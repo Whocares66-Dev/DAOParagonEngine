@@ -43,7 +43,7 @@
 
 use crate::combat::attack::per_space;
 use crate::commands::{
-    ATTACK, CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
+    ATTACK, CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
 };
 use crate::party::{controlled, members_in_order, pool};
 use crate::vm::functions::Functions;
@@ -486,19 +486,9 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
         if let Some(o) = f.world.get_mut(follower) {
             o.facing = facing;
         }
-        f.world.add_command(
-            follower,
-            CommandData {
-                kind: JUMP_TO_LOCATION,
-                location: Some(Location {
-                    area,
-                    position: spot,
-                    facing,
-                    orientation: None,
-                }),
-                ..CommandData::default()
-            },
-        );
+        // `QueueJumpToLocation` (0x0073D080) with (spot, area, 1, 1, 0): reachable, in front, the follower's own facing the
+        // jump's second vector.
+        f.world.queue_jump_to_location(follower, spot, area, true, true);
     }
 }
 
@@ -665,6 +655,7 @@ pub fn party_after_conversation(world: &mut World, ground: Option<Ground>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::JUMP_TO_LOCATION;
     use crate::interface::GameMode;
     use crate::party::set_selection;
 
@@ -948,6 +939,10 @@ mod tests {
         assert_eq!(o.facing, 30.0);
         let c = o.commands.front().unwrap();
         assert_eq!(c.kind, JUMP_TO_LOCATION);
+        assert!(
+            c.flag(0),
+            "the jump asks its safe spot reachable (QueueJumpToLocation's flag)"
+        );
         let expected = would_be(&w, hero, 0, true, None).unwrap();
         assert!(near(c.location.unwrap().position, expected));
     }

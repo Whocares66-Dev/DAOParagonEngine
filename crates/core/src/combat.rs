@@ -366,7 +366,7 @@ pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
     if x.kind != ObjectType::Creature || y.kind != ObjectType::Creature {
         return false;
     }
-    let group = |o: &crate::world::Object| o.state.get("group").copied().unwrap_or(0);
+    let group = |o: &crate::world::Object| o.state.get("group").copied().unwrap_or(-1);
     let over = |o: &crate::world::Object| o.state.get("reaction_override").copied();
     let (gx, gy) = (group(x), group(y));
     if gx != gy && (over(x).is_some() || over(y).is_some()) {
@@ -381,7 +381,7 @@ pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
 /// `CCCreature::QueuePerceivedOfGroup` (0x006B8470's tail), writes the creature's cached IsHostile with it.
 pub fn hostile_to_group(world: &World, group: i32, creature: u32) -> bool {
     let Some(c) = world.get(creature) else { return false };
-    let own = c.state.get("group").copied().unwrap_or(0);
+    let own = c.state.get("group").copied().unwrap_or(-1);
     if group == own {
         return false;
     }

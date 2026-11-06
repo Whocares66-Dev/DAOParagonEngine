@@ -65,6 +65,51 @@ pub fn animation_step_length(rows: &StepRows, row: i32) -> i32 {
     sum
 }
 
+/// The state of an animation row (`GdaTables::GetAnimState`, anim_base's `State`), and a row's looping and TransitionTo, as
+/// the transition walks below read them.
+pub struct StateRows<'a> {
+    /// anim_base's `State` of the row; 0 for none.
+    pub state: &'a dyn Fn(i32) -> i32,
+    pub loops: &'a dyn Fn(i32) -> bool,
+    pub transition_to: &'a dyn Fn(i32) -> i32,
+}
+
+/// The first looping row along TransitionTo from `row`, five steps at most; `row` itself where it loops, and the row reached
+/// after the five where none does (`CCCreature::ChooseAmbientIdle` 0x006A26D0 walks it so, 0x006A2750).
+pub fn first_looping_row(rows: &StateRows, row: i32) -> i32 {
+    let mut at = row;
+    if (rows.loops)(at) {
+        return at;
+    }
+    for _ in 0..5 {
+        at = (rows.transition_to)(at);
+        if (rows.loops)(at) {
+            break;
+        }
+    }
+    at
+}
+
+/// `CCCreature::SkipToStateLoop` (0x00696060), which `ExecuteEffect` (0x007AAC10, at 0x007AACFD) runs on the effect's row
+/// when the effect's flag asks for no skip, with the creature's next animation (`CCObject::GetNextAnimation`) as `current`:
+/// where the effect's row `effect` is not looping and shares the non-zero state of `current`, the loop of that state: the
+/// first looping row along TransitionTo, at most five steps, and the row reached after the fifth where none loops. Else
+/// `effect` itself.
+pub fn skip_to_state_loop(rows: &StateRows, current: i32, effect: i32) -> i32 {
+    let state = (rows.state)(current);
+    if state != (rows.state)(effect) || state == 0 || (rows.loops)(effect) {
+        return effect;
+    }
+    let mut at = effect;
+    for _ in 0..5 {
+        at = (rows.transition_to)(at);
+        if (rows.loops)(at) {
+            return at;
+        }
+    }
+    at
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +150,36 @@ mod tests {
         assert_eq!(animation_step_length(&rows, 90), 2200);
         let alone = StepRows { killer: None, ..rows };
         assert_eq!(animation_step_length(&alone, 90), 1500);
+    }
+
+    /// `SkipToStateLoop` (0x00696060): a one-shot of the effect's state is skipped to its state's loop, a loop or another
+    /// state's row is left as it is, and a chain that never loops ends after five steps.
+    #[test]
+    fn an_effect_row_skips_to_its_states_loop() {
+        let state = |r: i32| match r {
+            10..=12 => 4,
+            20 => 5,
+            _ => 0,
+        };
+        let loops = |r: i32| r == 12;
+        let transition = |r: i32| if r < 100 { r + 1 } else { r };
+        let rows = StateRows {
+            state: &state,
+            loops: &loops,
+            transition_to: &transition,
+        };
+        assert_eq!(
+            skip_to_state_loop(&rows, 10, 10),
+            12,
+            "the one-shot goes on to the loop"
+        );
+        assert_eq!(skip_to_state_loop(&rows, 10, 12), 12, "a loop stays");
+        assert_eq!(skip_to_state_loop(&rows, 10, 20), 20, "another state stays");
+        assert_eq!(skip_to_state_loop(&rows, 30, 31), 31, "no state, no skip");
+        // A chain with no loop ends at the fifth step.
+        let never = |_: i32| false;
+        let rows = StateRows { loops: &never, ..rows };
+        assert_eq!(skip_to_state_loop(&rows, 10, 10), 15);
+        assert_eq!(first_looping_row(&rows, 10), 15);
     }
 }

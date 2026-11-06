@@ -1,0 +1,1141 @@
+//! A cutscene's rules, as `CutscenePlayer` and `EC::Cutscene::Actor` decide them (DAOLib dev/CUTSCENES.md): the 27 kinds of
+//! action the file can hold, when an action is live, the steps' times, a curve's slope, and how a cut's tags name the party.
+//! No engine in it; the app (crates/paragon/src/conversation/cutscene.rs) keeps the actors' models, the camera and the
+//! systems, and should call these in place of its own copies (the wiring is in the batch report).
+
+// Ledger: the exe functions ported or covered by this module, by address (the doc comments cite them where they are used).
+// 0x007ccf90 Bezier::DerivativeAt
+// 0x007cd0a0 CutscenePlayer::ResolveTag
+// 0x007cd0f0 CutscenePlayer::Skip
+// 0x007cd310 EC::Cutscene::Actor::ActionHeadtracking::WantsSubsteps
+// 0x007cf2d0 EC::Cutscene::Curve::GetVertexCount
+// 0x007d02c0 EC::Cutscene::Curve::GetVertexTime
+// 0x007d0310 EC::Cutscene::Curve::GetVertexValue
+// 0x007d0360 CutscenePlayer::FindActorJumpedToPlaceAt
+// 0x007d0470 CutscenePlayer::FindActorById
+// 0x007d0510 CutscenePlayer::FindActorByTag
+// 0x007d05b0 CutscenePlayer::IsObjectBound
+// 0x007d09c0 EC::Cutscene::Actor::HasHeadtrackingAction
+// 0x007d0a50 EC::Cutscene::Actor::HasRealignContAt
+// 0x007d2170 Stage::GetBounds
+// 0x007d2ca0 CutscenePlayer::GetStageBounds
+// 0x007d7180 EC::Cutscene::Actor::CollectDependencies
+// 0x007d7210 EC::Cutscene::Actor::ActionLinkToActor::CollectDependencies
+// 0x007d7e00 CutscenePlayer::MoveHenchmanActorsToEnd
+// 0x007d80a0 CutscenePlayer::MoveCrustActorsToEnd
+// 0x007d81e0 EC::Cutscene::Actor::AddExtendedGad
+// 0x007da0f0 CutscenePlayer::CollectStepTimes
+// 0x007ddaa0 EC::Cutscene::Actor::CreateAction
+// 0x007e2d70 CutscenePlayer::SortActors
+// 0x00691e70 GameModeCutscene::SetLodBandEdges
+// 0x007cd010 CutscenePlayer::SetBlockingLoad
+// 0x007cd3c0 EC::Cutscene::Actor::ActionJumpToPlace::OnBind
+// 0x007ce6b0 EC::Cutscene::Actor::ActionSpeakLine::SetPaused
+// 0x007ce740 EC::Cutscene::Actor::ActionPlayMovie::Update
+// 0x007cf640 EC::Cutscene::Actor::GetStageLocalPosition
+// 0x007cf6f0 EC::Cutscene::Actor::GetStageLocalOrientation
+// 0x007d10b0 EC::Cutscene::Actor::ActionPlayAnimation::UndoAppliedGad
+// 0x007d11e0 EC::Cutscene::Actor::ActionMakeActiveCamera::Update
+// 0x007d8eb0 EC::Cutscene::Actor::TraceGroundHeight
+// 0x007dcd50 EC::Cutscene::Actor::ActionSnapToWalkmesh::Update
+// 0x007df120 CutscenePlayer::ApplyHenchmanActions
+// 0x007ce560 EC::Cutscene::Actor::DispatchMappedCreatureAnimationSounds
+// 0x007ce920 EC::Cutscene::Actor::ActionPlayMovie::Reset
+// 0x007ce990 EC::Cutscene::Actor::ActionAnimateFace::SetPaused
+// 0x007cfdb0 EC::Cutscene::Actor::ActionDrawWeapon::AttachSlot
+// 0x007d6140 EC::Cutscene::Actor::UpdateFollowerAniHack
+// 0x007e0d20 CutscenePlayer::AddActor
+// 0x007e26e0 CutscenePlayer::CutscenePlayer
+// 0x007e2a70 CutscenePlayer::CutscenePlayer
+// 0x007e36b0 EC::Cutscene::Actor::Bind
+
+use crate::animation::quat::{Quat, Vec3};
+
+/// An action is live this far past its interval (0x00B10B98).
+pub const NEAR: f32 = 1e-4;
+/// The frames a second of a file with none (`CutsceneFPS` default, 0x007E1910).
+pub const DEFAULT_FPS: u32 = 30;
+
+/// The kinds of action an actor's list holds (`Actor::CreateAction` 0x007DDAA0 switches on the field 5300 byte; any other value
+/// makes no action). The number is the file's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ActionKind {
+    PlayAnimation = 4,
+    MakeActiveCamera = 11,
+    CameraFov = 13,
+    MoveSpline = 17,
+    Rotate = 18,
+    FrameBufferEffect = 19,
+    Shake = 20,
+    SpeakLine = 23,
+    JumpToCamera = 24,
+    JumpToPlace = 25,
+    LinkToActor = 27,
+    Headtracking = 28,
+    Sound = 31,
+    ChangeVisibility = 32,
+    LightRadius = 33,
+    LightIntensity = 34,
+    LightColor = 35,
+    TogglePhysics = 36,
+    SnapToWalkmesh = 38,
+    OrientationFollowsCurve = 39,
+    DrawWeapon = 41,
+    PlayMovie = 42,
+    AutoAdjustHeight = 43,
+    AnimateFace = 44,
+    SetGore = 45,
+    SetFog = 46,
+    SkipMarker = 47,
+}
+
+impl ActionKind {
+    /// Every kind, in the file's number order.
+    pub const ALL: [ActionKind; 27] = [
+        Self::PlayAnimation,
+        Self::MakeActiveCamera,
+        Self::CameraFov,
+        Self::MoveSpline,
+        Self::Rotate,
+        Self::FrameBufferEffect,
+        Self::Shake,
+        Self::SpeakLine,
+        Self::JumpToCamera,
+        Self::JumpToPlace,
+        Self::LinkToActor,
+        Self::Headtracking,
+        Self::Sound,
+        Self::ChangeVisibility,
+        Self::LightRadius,
+        Self::LightIntensity,
+        Self::LightColor,
+        Self::TogglePhysics,
+        Self::SnapToWalkmesh,
+        Self::OrientationFollowsCurve,
+        Self::DrawWeapon,
+        Self::PlayMovie,
+        Self::AutoAdjustHeight,
+        Self::AnimateFace,
+        Self::SetGore,
+        Self::SetFog,
+        Self::SkipMarker,
+    ];
+
+    /// The kind a number names, none for one `CreateAction` makes no action of.
+    pub fn from_number(n: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| *k as u8 == n)
+    }
+}
+
+/// The time the clock shows after some seconds: the nearest of the cut's frames.
+pub fn frame_time(seconds: f32, fps: f32) -> f32 {
+    (seconds * fps + 0.5).floor() / fps
+}
+
+/// Whether an action is live at a time: within [`NEAR`] of its interval.
+pub fn live(start: f32, stop: f32, t: f32) -> bool {
+    start - NEAR <= t && t <= stop + NEAR
+}
+
+/// Whether an actor's recorded clip is live at a time: from its start up to, not including, its end. The actor drops each clip
+/// with `time < start || end <= time` (`RemoveAnimationsNotCovering` 0x007D6080).
+pub fn covers(start: f32, stop: f32, t: f32) -> bool {
+    start <= t && t < stop
+}
+
+/// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0 over `Actor::CollectStepTimes` 0x007D8B00):
+/// each action's start and stop that lies in (`before`, `t`], once each in the order met, then the `extra` times (an actor's
+/// look-at blend ending, `+0x4D8 + +0x4D0` while it has a pose and a positive blend: INFERRED which), the whole sorted
+/// ascending, and `t` itself added when there is none or the last is more than 1e-4 below it. `intervals` are the actions'
+/// (start, stop). Not ported: the 1/30 s substeps a head-tracking action gets while the player is seeking (state 5).
+pub fn step_times(
+    intervals: impl IntoIterator<Item = (f32, f32)>,
+    extra: impl IntoIterator<Item = f32>,
+    before: f32,
+    t: f32,
+) -> Vec<f32> {
+    let mut times: Vec<f32> = Vec::new();
+    let mut add = |x: f32| {
+        if x > before && x <= t && !times.contains(&x) {
+            times.push(x);
+        }
+    };
+    for (start, stop) in intervals {
+        add(start);
+        add(stop);
+    }
+    extra.into_iter().for_each(&mut add);
+    times.sort_by(f32::total_cmp);
+    if times.last().is_none_or(|&last| last + 0.0001 < t) {
+        times.push(t);
+    }
+    times
+}
+
+/// `CutscenePlayer::FindActorById` (0x007D0470): the first actor whose id is `id`.
+pub fn find_actor_by_id(ids: &[i32], id: i32) -> Option<usize> {
+    ids.iter().position(|&a| a == id)
+}
+
+/// `CutscenePlayer::FindActorByTag` (0x007D0510): the first actor whose tag is `tag` (exact).
+pub fn find_actor_by_tag(tags: &[&str], tag: &str) -> Option<usize> {
+    tags.iter().position(|&a| a == tag)
+}
+
+/// `CutscenePlayer::FindActorJumpedToPlaceAt` (0x007D0360): of the actors' JumpToPlace (25) actions with this tag that began by
+/// `time` (start <= time), the actor whose action ends the latest (its stop at or past the best so far, from 0, so a later actor
+/// wins a tie). `jumps[a]` are actor `a`'s (tag, start, stop).
+pub fn find_actor_jumped_to_place_at(jumps: &[Vec<(&str, f32, f32)>], tag: &str, time: f32) -> Option<usize> {
+    let (mut best, mut found) = (0.0f32, None);
+    for (a, actor) in jumps.iter().enumerate() {
+        for &(t, start, stop) in actor {
+            if t == tag && start <= time && best <= stop {
+                best = stop;
+                found = Some(a);
+            }
+        }
+    }
+    found
+}
+
+/// `CutscenePlayer::IsObjectBound` (0x007D05B0): whether a bind record (0x4C bytes, the object's id first) holds the object.
+pub fn is_object_bound(records: &[i32], object: i32) -> bool {
+    records.contains(&object)
+}
+
+/// `CutscenePlayer::MoveHenchmanActorsToEnd` (0x007D7E00): the actors whose tag starts `HENCHMAN ` go to the end of the list in
+/// their order, and those moved are then put in ascending order of the tenth character of the tag (the number; 0 for a tag no
+/// longer than nine characters), a smaller one swapped to the front of the rest as the exe's double loop does.
+pub fn move_henchmen_to_end(tags: &[String]) -> Vec<usize> {
+    let key = |i: usize| tags[i].encode_utf16().nth(9).unwrap_or(0);
+    let (mut order, mut henchmen): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
+    for (i, tag) in tags.iter().enumerate() {
+        if tag.starts_with("HENCHMAN ") {
+            henchmen.push(i);
+        } else {
+            order.push(i);
+        }
+    }
+    for i in 0..henchmen.len() {
+        for j in i + 1..henchmen.len() {
+            if key(henchmen[j]) < key(henchmen[i]) {
+                henchmen.swap(i, j);
+            }
+        }
+    }
+    order.extend(henchmen);
+    order
+}
+
+/// `CutscenePlayer::MoveCrustActorsToEnd` (0x007D80A0): the actors with a crust parent (+0x508 not -1) go to the end of the list
+/// in their order.
+pub fn move_crust_to_end(has_crust: &[bool]) -> Vec<usize> {
+    let (mut order, crust): (Vec<usize>, Vec<usize>) = (0..has_crust.len()).partition(|&i| !has_crust[i]);
+    order.extend(crust);
+    order
+}
+
+/// `CutscenePlayer::SortActors` (0x007E2D70): the actors in an order where each follows the actors it depends on
+/// (`Actor::CollectDependencies` 0x007D7180: a LinkToActor's target; `deps[a]` are the indices actor `a` waits for), each
+/// round taking the first actor with none left and removing it from the rest's lists; then the first actor with the flag at
+/// +0x24 is moved to the front. The exe walks a map keyed by the actors' addresses, so the order of independent actors is
+/// INFERRED as the list's; a cycle takes the first remaining actor (0x007E2ECB).
+pub fn sort_actors(deps: &[Vec<usize>], first_flag: &[bool]) -> Vec<usize> {
+    let mut left: Vec<usize> = (0..deps.len()).collect();
+    let mut waiting: Vec<Vec<usize>> = deps.to_vec();
+    let mut order = Vec::with_capacity(deps.len());
+    while !left.is_empty() {
+        let at = left.iter().position(|&a| waiting[a].is_empty()).unwrap_or(0);
+        let a = left.remove(at);
+        order.push(a);
+        for w in &mut waiting {
+            w.retain(|&d| d != a);
+        }
+    }
+    if let Some(at) = order.iter().position(|&a| first_flag[a]) {
+        let a = order.remove(at);
+        order.insert(0, a);
+    }
+    order
+}
+
+/// `Actor::HasHeadtrackingAction` (0x007D09C0): whether any of its actions is a head-tracking (28) one.
+pub fn has_headtracking_action(kinds: &[u8]) -> bool {
+    kinds.contains(&(ActionKind::Headtracking as u8))
+}
+
+/// `Actor::HasRealignContAt` (0x007D0A50): whether any head-tracking action with RealignCont (+0x31) holds the time, from
+/// `start <= time + 1e-4` to `time - 1e-4 <= stop`. `tracks` are those actions' (realign, start, stop).
+pub fn has_realign_cont_at(tracks: &[(bool, f32, f32)], time: f32) -> bool {
+    tracks
+        .iter()
+        .any(|&(realign, start, stop)| realign && start <= time + 0.0001 && time - 0.0001 <= stop)
+}
+
+/// A cutscene player's state numbers (`CutscenePlayer` +0x94): 3 playing, 5 seeking fast, 6 failed to load, 7 ending.
+pub const STATE_PLAYING: u32 = 3;
+pub const STATE_SEEKING: u32 = 5;
+pub const STATE_FAILED: u32 = 6;
+pub const STATE_ENDING: u32 = 7;
+
+/// What `CutscenePlayer::Skip` (0x007CD0F0) writes: bit 1 of the flags byte (+0x99) cleared, the state set to ending (7), and
+/// the skipped flag (+0x119) set when the cut's start (+8) is at or before its time (+0xC).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SkipEffect {
+    pub clear_flag_bit_1: bool,
+    pub state: u32,
+    pub set_skipped: bool,
+}
+
+pub fn skip(start: f32, now: f32) -> SkipEffect {
+    SkipEffect {
+        clear_flag_bit_1: true,
+        state: STATE_ENDING,
+        set_skipped: start <= now,
+    }
+}
+
+/// How an animation action the follower animation hack strips is decided (`ApplyFollowerAniHack` 0x007E33C0): the actor has
+/// a pose (+0x450), `CutsceneActorPoseHumanoid` (+0x451) and an appearance (+0x3E0) whose `PlayHumanoidAnimations` is clear.
+pub fn strips_with_no_entry(has_pose: bool, pose_humanoid: bool, plays_humanoid: Option<bool>) -> bool {
+    has_pose && pose_humanoid && plays_humanoid == Some(false)
+}
+
+/// A vertex of a curve (`EC::Cutscene::Curve`, `GetVertexTime`/`GetVertexValue` 0x007D02C0/0x007D0310): its time and value,
+/// the transition to the next (0 bezier, 1 linear, 2 step) and the bezier's two controls as (time, value).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Vertex {
+    pub time: f32,
+    pub value: f32,
+    pub transition: u8,
+    pub control1: [f32; 2],
+    pub control2: [f32; 2],
+}
+
+/// A curve's slope at a time (`Curve::SlopeAt` 0x007D2760): 0 under two vertices; the time clamped to the curve's span; the
+/// segment the first whose end is not before it; 0 where the segment is no longer than 1e-6 s or its transition is a step (2)
+/// or unknown. Linear: the rise over the span. Bezier: dV/ds of the segment's value curve at the s where its time curve
+/// reaches the time (`Bezier::DerivativeAt`, bisection 0x007CCDF0), divided by the span, not by dT/ds (so true only for evenly
+/// spaced controls).
+pub fn slope_at(v: &[Vertex], time: f32) -> f32 {
+    if v.len() < 2 {
+        return 0.0;
+    }
+    let t = time.clamp(v[0].time, v[v.len() - 1].time);
+    let Some(k) = (0..v.len() - 1).find(|&k| v[k + 1].time >= t) else {
+        return 0.0;
+    };
+    let (a, b) = (&v[k], &v[k + 1]);
+    let span = b.time - a.time;
+    if span <= 1e-6 {
+        return 0.0;
+    }
+    match a.transition {
+        1 => (b.value - a.value) / span,
+        0 => {
+            let x = |s: f32| {
+                let u = 1.0 - s;
+                u * u * u * a.time
+                    + 3.0 * u * u * s * a.control1[0]
+                    + 3.0 * u * s * s * a.control2[0]
+                    + s * s * s * b.time
+            };
+            // 0x007CCDF0: bisection on [0, 1], at most 20 steps, until |x(s) - t| <= 1e-5.
+            let (mut lo, mut hi) = (0.0f32, 1.0f32);
+            let mut s = 0.5;
+            for _ in 0..20 {
+                s = 0.5 * (lo + hi);
+                let off = x(s) - t;
+                if off.abs() <= 1e-5 {
+                    break;
+                }
+                if off < 0.0 {
+                    lo = s;
+                } else {
+                    hi = s;
+                }
+            }
+            let dv = a.value * (-3.0 + 6.0 * s - 3.0 * s * s)
+                + a.control1[1] * (3.0 - 12.0 * s + 9.0 * s * s)
+                + a.control2[1] * (6.0 * s - 9.0 * s * s)
+                + b.value * 3.0 * s * s;
+            dv / span
+        }
+        _ => 0.0,
+    }
+}
+
+/// The heading a velocity gives (`Vector::ToAngle` 0x004EE570: degrees, 0 along +y, counter-clockwise), which
+/// `ActionOrientationFollowsCurve` (0x007CFD60) turns its actor to.
+pub fn heading_degrees(velocity: [f32; 2]) -> f32 {
+    (-velocity[0]).atan2(velocity[1]).to_degrees()
+}
+
+/// C's `wcstol(s, 0, 0)`, which `ForScript_StringToInt` (0x004C0950) is: leading blanks, a sign, then a number in the base its
+/// prefix says (`0x` hex, `0` octal, else decimal), read as far as it goes, 0 where it does not start, and the type's end where
+/// it overflows.
+pub fn string_to_int(s: &str) -> i32 {
+    let s = s.trim_start_matches(|c: char| c.is_whitespace());
+    let (negative, s) = match s.chars().next() {
+        Some('-') => (true, &s[1..]),
+        Some('+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let (radix, digits) = match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(rest) if rest.starts_with(|c: char| c.is_ascii_hexdigit()) => (16, rest),
+        _ if s.starts_with('0') => (8, s),
+        _ => (10, s),
+    };
+    let mut value: i64 = 0;
+    for digit in digits.chars().map_while(|c| c.to_digit(radix)) {
+        value = (value * i64::from(radix) + i64::from(digit)).min(i64::from(i32::MAX) + 1);
+    }
+    let value = if negative { -value } else { value };
+    value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+/// A party member named by a mapping tag (`Conversation::ResolveObjectTag` 0x007F2D80): tags of ten UTF-16 units or more that
+/// begin `HENCH` (exact in case), `HENCH:<tag>` the member of `party` after its first whose tag is the rest (`tag_of` gives a
+/// member's tag), none if no such member; any other `HENCH...` the member at `index` of `party`, which is the digits from the
+/// tenth character read by [`string_to_int`] when no `index` is given (0), none where it is past the end (a negative one is a
+/// huge unsigned one) or the member is `owner` (0x007F2F66, which answers -1). `Some(None)` for a tag of this kind that names no
+/// one, `None` for any other tag.
+pub fn party_member_of(
+    party: &[u32],
+    tag_of: impl Fn(u32) -> Option<String>,
+    tag: &str,
+    owner: Option<u32>,
+    index: usize,
+) -> Option<Option<u32>> {
+    if tag.encode_utf16().count() < 10 || !tag.starts_with("HENCH") {
+        return None;
+    }
+    if let Some(name) = tag[5..].strip_prefix(':') {
+        return Some(
+            party
+                .iter()
+                .skip(1)
+                .copied()
+                .find(|&m| tag_of(m).is_some_and(|t| t == name)),
+        );
+    }
+    let index = if index == 0 {
+        let digits: String = tag.chars().skip(9).collect();
+        string_to_int(&digits) as u32 as usize
+    } else {
+        index
+    };
+    Some(party.get(index).copied().filter(|m| Some(*m) != owner))
+}
+
+/// The seconds the conversation's camera offset fades over at the start of a line's cut (`UpdateBetweenCategories`
+/// 0x007D8816..0x007D8904: `1 - t / 3` while `t <= 3`).
+pub const OFFSET_FADE: f32 = 3.0;
+
+/// The conversation camera's incoming offset still left at the cut's time `t` (category 50's crossing, once per step): the
+/// offset the cut began with faded by `1 - t / 3` while `t <= 3`, zero past it.
+pub fn faded_offset(incoming: Vec3, t: f32) -> Vec3 {
+    if t <= OFFSET_FADE {
+        let k = 1.0 - t / OFFSET_FADE;
+        [incoming[0] * k, incoming[1] * k, incoming[2] * k]
+    } else {
+        [0.0; 3]
+    }
+}
+
+/// A turn of a yaw about z, a pitch about x and a roll about y, in degrees, in that order (`FromYawPitchRoll` 0x004EE200).
+pub fn euler(yaw: f32, pitch: f32, roll: f32) -> Quat {
+    Quat::from_rotation_z(yaw.to_radians())
+        * Quat::from_rotation_x(pitch.to_radians())
+        * Quat::from_rotation_y(roll.to_radians())
+}
+
+/// A clip's travel kept on an actor's extended list at its end (`AddExtendedGadAtEnd` 0x007D9450), applied each step after the
+/// live clips: its stage-local `position`, its `orientation`, a blend `weight` (none for a direct entry, a negative word in
+/// the exe) and whether it sets ApplyFutureGads (+0x20).
+#[derive(Clone, Copy, Debug)]
+pub struct Extended {
+    pub position: Vec3,
+    pub orientation: Quat,
+    pub weight: Option<f32>,
+    pub future: bool,
+}
+
+/// `GetExtendedGadOrientation` (0x007D3A90): the product of the extended entries that are direct (a negative word) and set
+/// ApplyFutureGads (+0x20, 0x007D3B65), each new one on the left: `entry x product` (0x007D3B80). An entry that does not set it
+/// still turns the actor itself (`ApplyExtendedGads`), but not the clips after it.
+pub fn extended_orientation(extended: &[Extended]) -> Quat {
+    extended
+        .iter()
+        .filter(|e| e.weight.is_none() && e.future)
+        .fold(Quat::IDENTITY, |product, e| e.orientation * product)
+}
+
+/// An actor's place and turn while its clips are applied.
+#[derive(Clone, Copy, Debug)]
+pub struct Placed {
+    pub position: Vec3,
+    pub orientation: Quat,
+}
+
+/// The crossing of category 20 (`UpdateBetweenCategories` 0x007D8610 -> `ApplyExtendedGads` 0x007D84A0 at 0x007D8642, then
+/// `ApplyBlendGads` 0x007D8240 at 0x007D8649). Each extended entry in the order they were made: a stored weight of 0 or more
+/// goes on the blend list (0x007D8557..0x007D85F4), a negative one is added directly, its position as stored (turned by the
+/// stage's `stage_turn`) and its orientation `ext x cur` (0x007D85B9). Then the blend list `blend` (weight, position,
+/// orientation): with the weights' sum W above 1e-6, each entry in order has `s = w / W`, the place `+= pos x s` and the
+/// orientation `slerp(identity, quat, s) x cur` (0x007D8469); the list is cleared whether or not (0x007D8481). Alone, a clip
+/// applies whole at any weight above 1e-6; one of weight 0 changes nothing. The extended entries follow the live clips on the
+/// list, in the order they were made, which is by stop (INFERRED, #169: ties by action order). `placed` is none for an actor
+/// not placed yet, which the blends then leave be.
+pub fn cross_twenty(
+    placed: &mut Option<Placed>,
+    stage_turn: Quat,
+    extended: &[Extended],
+    blend: &mut Vec<(f32, Vec3, Quat)>,
+) {
+    let turned = |p: Vec3, scale: f32| {
+        let v = stage_turn.rotate(p);
+        [v[0] * scale, v[1] * scale, v[2] * scale]
+    };
+    let add = |a: Vec3, b: Vec3| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+    for e in extended {
+        match e.weight {
+            None => {
+                if let Some(p) = placed.as_mut() {
+                    p.position = add(p.position, turned(e.position, 1.0));
+                    p.orientation = e.orientation * p.orientation;
+                }
+            }
+            Some(w) => blend.push((w, e.position, e.orientation)),
+        }
+    }
+    let list = std::mem::take(blend);
+    let total: f32 = list.iter().map(|b| b.0).sum();
+    if total > 1e-6 {
+        for (w, position, orientation) in list {
+            let s = w / total;
+            if let Some(p) = placed.as_mut() {
+                p.position = add(p.position, turned(position, s));
+                p.orientation = Quat::IDENTITY.slerp(orientation, s) * p.orientation;
+            }
+        }
+    }
+}
+
+/// The dialogue mode's box in xy that walkers are kept out of (`GameModeDialog` +0x2D0..+0x2E4, tested by `IsPointInBounds`
+/// 0x0068CCF0; a label of the database says it is the no-cut participants' box or the cutscene's stage bounds, INFERRED, #169,
+/// for the first), and the creatures it has held (`AddKeptCreature` 0x0068F820, the mode's vector at +0x2F0).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeepOut {
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+    pub kept: Vec<u32>,
+}
+
+/// What the walker's movement record is set to when it is held: state 4 with a timer of `i32::MAX` (0x7FFFFFFF).
+pub const KEPT_STATE: i32 = 4;
+pub const KEPT_TIMER: i32 = i32::MAX;
+
+impl KeepOut {
+    /// `IsPointInBounds` (0x0068CCF0): strictly inside the box in xy.
+    pub fn contains(&self, xy: [f32; 2]) -> bool {
+        self.min[0] < xy[0] && xy[0] < self.max[0] && self.min[1] < xy[1] && xy[1] < self.max[1]
+    }
+
+    /// `CSSubActionHandler::KeepWalkerOutOfConversation` (0x007A3B90, called at 0x007A961A on every walking update): only in
+    /// game mode 4 (`dialogue`), for a creature with a movement record not already in state 4 (`movement_state`); the point
+    /// `2 x personal_space` ahead of the walker along its `direction` is looked at, and a walker outside the box with that
+    /// point inside it is held (state 4, timer 0x7FFFFFFF) and kept. Answers whether it was held.
+    pub fn keep_walker_out(
+        &mut self,
+        dialogue: bool,
+        movement_state: Option<i32>,
+        id: u32,
+        at: [f32; 2],
+        direction: [f32; 2],
+        personal_space: f32,
+    ) -> bool {
+        if !dialogue || movement_state.is_none_or(|s| s == KEPT_STATE) {
+            return false;
+        }
+        let reach = personal_space + personal_space;
+        let ahead = [at[0] + reach * direction[0], at[1] + reach * direction[1]];
+        if self.contains(at) || !self.contains(ahead) {
+            return false;
+        }
+        self.kept.push(id);
+        true
+    }
+}
+
+/// A stage's bounds (`Stage::GetBounds` 0x007D2170, `CutscenePlayer::GetStageBounds` 0x007D2CA0 for a stage file whose header
+/// reads `GFF V4.0`): the minimum and maximum of every place's and camera's position turned by the stage's orientation and
+/// moved by its position, widened by 1.0 on each axis; none for a stage with no place or camera. The initial box is
+/// +-65505.
+pub fn stage_bounds(
+    points: &[Vec3],
+    stage_position: Vec3,
+    stage_orientation: crate::animation::quat::Quat,
+) -> Option<(Vec3, Vec3)> {
+    if points.is_empty() {
+        return None;
+    }
+    let (mut min, mut max) = ([65505.0f32; 3], [-65505.0f32; 3]);
+    for p in points {
+        let r = stage_orientation.rotate(*p);
+        for i in 0..3 {
+            let v = r[i] + stage_position[i];
+            min[i] = min[i].min(v);
+            max[i] = max[i].max(v);
+        }
+    }
+    Some((min.map(|v| v - 1.0), max.map(|v| v + 1.0)))
+}
+
+/// The distances of a cutscene's level-of-detail bands in metres (`GameModeCutscene::SetLodBandEdges` 0x00691E70: 19 and 39,
+/// DAOLib PARTY.md); the explore mode's are 10 and 29. The renderer's LOD choice is the host's.
+pub const LOD_EDGES: [f32; 2] = [19.0, 39.0];
+
+/// `ActionJumpToPlace::OnBind` (0x007CD3C0): once per action after its actor is bound, the jump is made at once (`Update(0, 0)`) when
+/// the action starts at or before 0, so the actor stands there before the first step.
+pub fn jump_applies_at_bind(start: f32) -> bool {
+    start <= 0.0
+}
+
+/// An animation action's applied travel (`ActionPlayAnimation` +0x68 applied, +0x69 and +0x6A two flags set where a clip is
+/// blended or extended, INFERRED which, +0x78 the position delta added, +0x88 the orientation multiplied in).
+#[derive(Clone, Copy, Debug)]
+pub struct AppliedGad {
+    pub applied: bool,
+    pub flag_a: bool,
+    pub flag_b: bool,
+    pub position: Vec3,
+    pub orientation: Quat,
+}
+
+/// `ActionPlayAnimation::UndoAppliedGad` (0x007D10B0): a clip applied directly (neither flag) gives back its travel: the actor's
+/// stage-local place less the delta it added, its stage-local orientation times the conjugate of the one it multiplied in
+/// (`cur x conj(applied)`); then the record is reset (`ResetAppliedGad` 0x007CD360). None where there is nothing to undo.
+pub fn undo_applied_gad(g: &AppliedGad, local_position: Vec3, local_orientation: Quat) -> Option<(Vec3, Quat)> {
+    if !g.applied || g.flag_a || g.flag_b {
+        return None;
+    }
+    let p = [
+        local_position[0] - g.position[0],
+        local_position[1] - g.position[1],
+        local_position[2] - g.position[2],
+    ];
+    Some((p, local_orientation * g.orientation.conjugate()))
+}
+
+/// `ActionMakeActiveCamera::Update` (0x007D11E0): an id of -1 leaves the player's active camera as it is; any other id sets it to
+/// the actor of that id (`FindActorById`), which clears it if there is none. `ids` are the actors' ids; the result is an index.
+pub fn make_active_camera(current: Option<usize>, ids: &[i32], id: i32) -> Option<usize> {
+    if id == -1 { current } else { find_actor_by_id(ids, id) }
+}
+
+/// `Actor::TraceGroundHeight` (0x007D8EB0): a ray from `range` above the point straight down (to -100000), the highest hit that
+/// does not carry the ignore flag (bit 24 of the hit's flags) gives the height; none where nothing qualifies, and the point is
+/// left. `hits` are the ray's hits as (height, ignored). The two ranges the exe tries (2.0, then 100000.0, from the snap, INFERRED
+/// here) are the caller's.
+pub fn trace_ground_height(hits: &[(f32, bool)]) -> Option<f32> {
+    hits.iter().filter(|h| !h.1).map(|h| h.0).reduce(f32::max)
+}
+
+/// `ActionSnapToWalkmesh::Update` (0x007DCD50): where the actor's world position, snapped to the walkmesh, differs from where it
+/// is, both its base place (+0x90) and its current stage-local place move by that difference. `snapped` is the snapped world
+/// position or none where the snap failed; answers the new (base, local) places.
+pub fn snap_to_walkmesh(world: Vec3, snapped: Option<Vec3>, base: Vec3, local: Vec3) -> Option<(Vec3, Vec3)> {
+    let s = snapped?;
+    let d = [s[0] - world[0], s[1] - world[1], s[2] - world[2]];
+    Some((
+        [base[0] + d[0], base[1] + d[1], base[2] + d[2]],
+        [local[0] + d[0], local[1] + d[1], local[2] + d[2]],
+    ))
+}
+
+/// `Actor::GetStageLocalPosition` (0x007CF640): the world position less the stage's, turned back by the stage's orientation.
+pub fn to_stage_local_position(world: Vec3, stage_position: Vec3, stage_orientation: Quat) -> Vec3 {
+    let d = [
+        world[0] - stage_position[0],
+        world[1] - stage_position[1],
+        world[2] - stage_position[2],
+    ];
+    stage_orientation.conjugate().rotate(d)
+}
+
+/// `Actor::GetStageLocalOrientation` (0x007CF6F0): `conj(stage orientation) x world orientation`.
+pub fn to_stage_local_orientation(world: Quat, stage_orientation: Quat) -> Quat {
+    stage_orientation.conjugate() * world
+}
+
+/// What `ActionPlayMovie::Update` (0x007CE740) does in a step: nothing while the player seeks (state 5); the first step at or
+/// before `dt` into the action (`tLocal < 0.001` and `tLocal - dt <= 0`) starts the movie and the OnMovie ducking sound; once
+/// started, a step at or past the action's length (`stop - start <= tLocal`) stops it and goes no further; every other step
+/// moves the movie on to `tLocal`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MovieStep {
+    Nothing,
+    Start,
+    StartAndAdvance,
+    Stop,
+    Advance,
+}
+
+pub fn movie_step(seeking: bool, started: bool, t_local: f32, dt: f32, length: f32) -> MovieStep {
+    if seeking {
+        return MovieStep::Nothing;
+    }
+    if !started {
+        return if t_local < 0.001 && t_local - dt <= 0.0 {
+            MovieStep::StartAndAdvance
+        } else {
+            MovieStep::Advance
+        };
+    }
+    if length <= t_local {
+        MovieStep::Stop
+    } else {
+        MovieStep::Advance
+    }
+}
+
+/// `ActionSpeakLine::SetPaused` (0x007CE6B0): the line's sound is paused or resumed only when the actor has no facial animation
+/// player and the sound is playing; a face player carries the pause itself. Answers the change to make, `Some(true)` pause.
+pub fn speak_line_pause(has_face_player: bool, sound_playing: bool, paused: bool) -> Option<bool> {
+    (!has_face_player && sound_playing).then_some(paused)
+}
+
+/// The target id that marks a head-tracking action as aimed at the cutscene's henchman (`ApplyHenchmanActions` 0x007DF120, -0x1194D800).
+pub const HENCHMAN_TARGET: i32 = -0x1194_d800;
+
+/// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120), the henchman actor's own actions: each animation action (4) after the
+/// first in its list is removed (the loop runs from the last down to index 1), the template's actions are then added by the
+/// caller, and the actors' head-tracking (28) actions whose target is [`HENCHMAN_TARGET`] are taken off the henchman actor and
+/// aimed at the henchman's id on every other. `kinds` is the henchman actor's list of action kinds.
+pub fn strip_henchman_animations(kinds: &mut Vec<u8>) {
+    for i in (1..kinds.len()).rev() {
+        if kinds[i] == ActionKind::PlayAnimation as u8 {
+            kinds.remove(i);
+        }
+    }
+}
+
+/// The head-tracking retarget of `ApplyHenchmanActions`: for each actor's head-tracking targets (`targets[a]`), a target of
+/// [`HENCHMAN_TARGET`] is removed from the henchman actor's list and set to `henchman_id` on the others.
+pub fn retarget_headtracking(targets: &mut [Vec<i32>], henchman: usize, henchman_id: i32) {
+    for (a, list) in targets.iter_mut().enumerate() {
+        if a == henchman {
+            list.retain(|&t| t != HENCHMAN_TARGET);
+        } else {
+            for t in list.iter_mut().filter(|t| **t == HENCHMAN_TARGET) {
+                *t = henchman_id;
+            }
+        }
+    }
+}
+
+/// `CutscenePlayer::SetBlockingLoad` (0x007CD010), as the exe computes it: a true value ANDs the flags byte (+0x99) with 1 (it
+/// never sets bit 0 itself, and clears the rest), a false one clears bit 0. Bit 0 is read by `AreResourcesLoaded` (0x007D7D50).
+/// Paragon loads a cut's resources at once, so nothing waits on it.
+pub fn set_blocking_load(flags: u8, value: bool) -> u8 {
+    if value { flags & 1 } else { flags & 0xFE }
+}
+
+/// Whether `BindObjectToActor` is told to put the creature back when the cut lets go (`Actor::Bind` 0x007E36B0, at 0x007E3815..
+/// 0x007E3832): always when the cut has no conversation (+0x23C); in a conversation's line cut only for the party leader and only
+/// when the cut's flag at +0x11D is set. The party leader is `PartyLeader` (+0x1E8 of the party).
+pub fn bind_put_back(has_conversation: bool, leader_flag: bool, leader: u32, object: u32) -> bool {
+    !has_conversation || (leader_flag && leader == object)
+}
+
+/// `CutscenePlayer::AddActor` (0x007E0D20): an actor whose id (+0x1C) is -1 is dropped at once (destroyed, none answered), any
+/// other is kept in the list.
+pub fn actor_kept(id: i32) -> bool {
+    id != -1
+}
+
+/// A new `CutscenePlayer`'s starting values (the two constructors 0x007E26E0 and 0x007E2A70, which differ only in where the file
+/// is read from): the field of view its view starts at, 45 degrees (+0x90), its state 2 (+0x94), the frame rate 30 (+4), and the
+/// flag at +0x11B on (the mapped creatures' animation sounds are dispatched). The game's own override of the frame rate
+/// (`EclipseGame` +0x254) replaces 30 when it is not 0.
+pub const PLAYER_DEFAULT_FOV: f32 = 45.0;
+pub const PLAYER_DEFAULT_STATE: u32 = 2;
+pub fn initial_fps(game_override: f32) -> f32 {
+    if game_override != 0.0 { game_override } else { 30.0 }
+}
+
+/// What a cut resource must be to load (`CutscenePlayer` constructor 0x007E26E0): longer than 0x1C bytes and headed `GFF V4.0`;
+/// anything else leaves the player in state 6 (failed).
+pub fn is_cut_header(data: &[u8]) -> bool {
+    data.len() > 0x1C && &data[0..4] == b"GFF " && &data[4..8] == b"V4.0"
+}
+
+/// `Actor::DispatchMappedCreatureAnimationSounds` (0x007CE560): a mapped creature's clip events are dispatched, sounds only,
+/// while the player's flag +0x11B is set (it is, from the constructor).
+pub fn dispatch_mapped_sounds(mapped: bool, player_flag: bool) -> bool {
+    mapped && player_flag
+}
+
+/// `ActionPlayMovie::Reset` (0x007CE920): outside the seeking state the movie is stopped (its own Stop) and the graphics' movie
+/// player released.
+pub fn movie_reset_acts(seeking: bool) -> bool {
+    !seeking
+}
+
+/// Pausing a cut pauses its sound but never a face: `ActionAnimateFace::SetPaused` (0x007CE990) only fetches the facial player
+/// and does nothing with it, and `ActionSpeakLine::SetPaused` leaves the sound alone when there is one.
+pub const ANIMATE_FACE_PAUSES: bool = false;
+
+/// The table-6 column a weapon's node is read from, by slot and whether it is drawn (`ActionDrawWeapon::Update` 0x007D1210 into
+/// `AttachSlot` 0x007CFDB0): slot 3 (main) 0x48859B70 drawn or 0x7083F7D4 sheathed, slot 4 (off) 0x9CC4A4AF or 0xA4C2C80B. A
+/// weapon whose base item has no such cell is left where it hangs (the attach is not made).
+pub fn weapon_node_column(main_hand: bool, drawn: bool) -> u32 {
+    match (main_hand, drawn) {
+        (true, true) => 0x4885_9B70,
+        (true, false) => 0x7083_F7D4,
+        (false, true) => 0x9CC4_A4AF,
+        (false, false) => 0xA4C2_C80B,
+    }
+}
+
+/// What the follower animation hack's idle pose plays in a frame (`Actor::UpdateFollowerAniHack` 0x007D6140, for an actor with
+/// a pose): the clip(s) and their weights and times.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PoseStep {
+    /// Before the pose begins (an entering clip is set and `t < start`): the entering clip `(weight, time)`.
+    Before { enter: (f32, f32) },
+    /// The first half second after it begins and while its clip runs: the entering clip fading out (none once past 0.5 s) and the
+    /// pose's clip fading in, each `(weight, time)`.
+    Crossfade {
+        enter: Option<(f32, f32)>,
+        pose: (f32, f32),
+    },
+    /// The clip has run its length (or there is none): the idle loop `(weight, time)`.
+    Idle { idle: (f32, f32) },
+}
+
+/// The pose rule. `blend` (+0x4E4) is the share of the pose taken by other animation (its weights are `1 - blend`); `start`
+/// (+0x4D8), `length` (+0x4D0), `rate` (+0x4D4) and `offset` (+0x4CC) the pose's timing; `has_enter` (+0x4A8) whether an
+/// entering clip is set, which also zeroes `offset`; `has_clip` (+0x4C4) whether the pose has its clip. Weights are clamped at 0.
+#[allow(clippy::too_many_arguments)]
+pub fn follower_pose_step(
+    t: f32,
+    start: f32,
+    length: f32,
+    rate: f32,
+    offset: f32,
+    blend: f32,
+    has_enter: bool,
+    has_clip: bool,
+) -> PoseStep {
+    let rest = (1.0 - blend).max(0.0);
+    if has_enter && start > t {
+        return PoseStep::Before {
+            enter: (rest, t + offset),
+        };
+    }
+    if start + length <= t || !has_clip {
+        let offset = if has_enter { 0.0 } else { offset };
+        return PoseStep::Idle {
+            idle: (rest, (t - length - start) * rate + offset),
+        };
+    }
+    let d = t - start;
+    let (enter, fade) = if d > 0.5 {
+        (None, 1.0)
+    } else {
+        let fade = d + d;
+        (Some((((1.0 - blend) * (1.0 - fade)).max(0.0), t + offset)), fade)
+    };
+    PoseStep::Crossfade {
+        enter,
+        pose: (((1.0 - blend) * fade).max(0.0), d),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The file's 27 action kinds are told apart by number, and a number outside them makes no action (`CreateAction`).
+    #[test]
+    fn the_twenty_seven_kinds_round_trip_and_others_make_nothing() {
+        assert_eq!(ActionKind::ALL.len(), 27);
+        for k in ActionKind::ALL {
+            assert_eq!(ActionKind::from_number(k as u8), Some(k));
+        }
+        for n in [0u8, 5, 12, 26, 29, 37, 40, 48, 255] {
+            assert_eq!(ActionKind::from_number(n), None, "{n}");
+        }
+    }
+
+    /// An action is live a hair beyond its interval, a clip only from its start to before its end, and a step goes through
+    /// every start and stop inside (before, t] once each.
+    #[test]
+    fn intervals_and_steps() {
+        assert!(live(1.0, 2.0, 2.00005) && !live(1.0, 2.0, 2.01));
+        assert!(covers(1.0, 2.0, 1.0) && !covers(1.0, 2.0, 2.0));
+        let times = step_times([(0.0, 1.0), (1.0, 1.0), (0.5, 3.0)], [], 0.0, 1.0);
+        assert_eq!(
+            times,
+            [0.5, 1.0],
+            "a start equal to a stop is once; the time itself ends the list"
+        );
+        assert_eq!(
+            step_times([], [], 0.0, 0.2),
+            [0.2],
+            "a step with nothing in it still lands on its time"
+        );
+        assert_eq!(step_times([(0.1, 0.5)], [], 0.0, 0.3), [0.1, 0.3]);
+        assert_eq!(frame_time(0.02, 30.0), 1.0 / 30.0);
+    }
+
+    /// A linear curve's slope is its rise over its span, a step's is zero, and a curve is flat outside its span's ends.
+    #[test]
+    fn a_curves_slope_follows_its_segments() {
+        let v = |time, value, transition| Vertex {
+            time,
+            value,
+            transition,
+            ..Vertex::default()
+        };
+        let linear = [v(0.0, 0.0, 1), v(2.0, 4.0, 1), v(3.0, 4.0, 2), v(4.0, 9.0, 1)];
+        assert_eq!(slope_at(&linear, 1.0), 2.0);
+        assert_eq!(slope_at(&linear, 2.5), 0.0);
+        assert_eq!(slope_at(&linear[..1], 1.0), 0.0);
+        // A bezier with controls at thirds is a line: its slope is the line's.
+        let line = [
+            Vertex {
+                control1: [1.0, 1.0],
+                control2: [2.0, 2.0],
+                ..v(0.0, 0.0, 0)
+            },
+            v(3.0, 3.0, 1),
+        ];
+        assert!((slope_at(&line, 1.5) - 1.0).abs() < 1e-3);
+    }
+
+    /// `HENCH:<tag>` names the member after the hero by tag; `HENCH...N` the Nth of the party but never the owner.
+    #[test]
+    fn henchman_tags_name_party_members() {
+        let party = [10, 11, 12];
+        let tags = |m: u32| Some(format!("member{m}"));
+        assert_eq!(party_member_of(&party, tags, "OTHER", None, 0), None);
+        assert_eq!(party_member_of(&party, tags, "HENCH:member12", None, 0), Some(Some(12)));
+        assert_eq!(
+            party_member_of(&party, tags, "HENCH:member10", None, 0),
+            Some(None),
+            "the hero's place is skipped"
+        );
+        assert_eq!(party_member_of(&party, tags, "HENCHMAN_1", None, 0), Some(Some(11)));
+        assert_eq!(party_member_of(&party, tags, "HENCHMAN_1", Some(11), 0), Some(None));
+        assert_eq!(party_member_of(&party, tags, "HENCHMAN_9", None, 0), Some(None));
+        assert_eq!(string_to_int("0x1F"), 31);
+        assert_eq!(string_to_int(" 010"), 8);
+        assert_eq!(string_to_int("-5x"), -5);
+    }
+
+    /// Clips that blend share the actor's turn by their weights, and a lone one applies whole (ApplyBlendGads 0x007D8240); a
+    /// direct extended entry turns the actor at once and leaves the blend list empty.
+    #[test]
+    fn blended_clips_share_the_move_by_weight() {
+        let at = |x: f32| {
+            Some(Placed {
+                position: [x, 0.0, 0.0],
+                orientation: Quat::IDENTITY,
+            })
+        };
+        let mut placed = at(0.0);
+        let mut blend = vec![
+            (1.0, [4.0, 0.0, 0.0], Quat::IDENTITY),
+            (3.0, [4.0, 0.0, 0.0], Quat::IDENTITY),
+        ];
+        cross_twenty(&mut placed, Quat::IDENTITY, &[], &mut blend);
+        assert!(
+            (placed.unwrap().position[0] - 4.0).abs() < 1e-5,
+            "the shares add to one whole move"
+        );
+        assert!(blend.is_empty());
+        let mut placed = at(0.0);
+        let mut blend = vec![(0.0, [9.0, 0.0, 0.0], Quat::IDENTITY)];
+        cross_twenty(&mut placed, Quat::IDENTITY, &[], &mut blend);
+        assert_eq!(placed.unwrap().position, [0.0; 3], "a weight of nothing moves nothing");
+        let direct = Extended {
+            position: [1.0, 0.0, 0.0],
+            orientation: Quat::IDENTITY,
+            weight: None,
+            future: true,
+        };
+        let mut placed = at(0.0);
+        cross_twenty(&mut placed, Quat::IDENTITY, &[direct], &mut Vec::new());
+        assert_eq!(placed.unwrap().position, [1.0, 0.0, 0.0]);
+        assert_eq!(extended_orientation(&[direct]), Quat::IDENTITY);
+    }
+
+    /// The conversation camera's incoming offset fades out over the cut's first three seconds.
+    #[test]
+    fn the_incoming_offset_fades_over_three_seconds() {
+        assert_eq!(faded_offset([3.0, 0.0, 0.0], 0.0), [3.0, 0.0, 0.0]);
+        assert_eq!(faded_offset([3.0, 0.0, 0.0], 1.5), [1.5, 0.0, 0.0]);
+        assert_eq!(faded_offset([3.0, 0.0, 0.0], 3.1), [0.0; 3]);
+    }
+
+    /// A walker about to step into a conversation's box from outside is held there, once; one already inside, or heading elsewhere,
+    /// or in another mode, is not (KeepWalkerOutOfConversation 0x007A3B90). A stage's box is its points' extent plus a metre.
+    #[test]
+    fn a_walker_is_kept_out_of_the_conversations_box() {
+        let mut keep = KeepOut {
+            min: [0.0, 0.0],
+            max: [10.0, 10.0],
+            kept: vec![],
+        };
+        let toward = [1.0, 0.0];
+        assert!(
+            !keep.keep_walker_out(false, Some(0), 1, [-1.0, 5.0], toward, 1.0),
+            "only in dialogue mode"
+        );
+        assert!(
+            !keep.keep_walker_out(true, Some(4), 1, [-1.0, 5.0], toward, 1.0),
+            "already waiting"
+        );
+        assert!(
+            !keep.keep_walker_out(true, Some(0), 1, [-5.0, 5.0], toward, 1.0),
+            "the point ahead is still outside"
+        );
+        assert!(
+            !keep.keep_walker_out(true, Some(0), 1, [5.0, 5.0], toward, 1.0),
+            "already inside"
+        );
+        assert!(keep.keep_walker_out(true, Some(0), 7, [-1.5, 5.0], toward, 1.0));
+        assert_eq!(keep.kept, [7]);
+        let (min, max) = stage_bounds(&[[0.0, 0.0, 0.0], [4.0, 2.0, 1.0]], [10.0, 0.0, 0.0], Quat::IDENTITY).unwrap();
+        assert_eq!((min, max), ([9.0, -1.0, -1.0], [15.0, 3.0, 2.0]));
+        assert_eq!(stage_bounds(&[], [0.0; 3], Quat::IDENTITY), None);
+    }
+
+    /// The actor lists: lookups find the first match, the henchmen and the crust-parented go last in their order, a dependent
+    /// follows what it waits for, and a skip ends the cut.
+    #[test]
+    fn actors_are_found_ordered_and_skipped_as_the_player_does() {
+        assert_eq!(find_actor_by_id(&[5, 7, 7], 7), Some(1));
+        assert_eq!(find_actor_by_tag(&["a", "b"], "b"), Some(1));
+        let jumps = vec![
+            vec![("p", 0.0, 4.0)],
+            vec![("p", 1.0, 2.0)],
+            vec![("p", 3.0, 6.0), ("q", 0.0, 9.0)],
+        ];
+        assert_eq!(
+            find_actor_jumped_to_place_at(&jumps, "p", 2.0),
+            Some(0),
+            "the one that began by then and ends last"
+        );
+        assert_eq!(find_actor_jumped_to_place_at(&jumps, "p", 3.5), Some(2));
+        assert_eq!(find_actor_jumped_to_place_at(&jumps, "z", 9.0), None);
+        assert!(is_object_bound(&[3, 9], 9) && !is_object_bound(&[3, 9], 4));
+        let tags: Vec<String> = ["HENCHMAN 2", "cam", "HENCHMAN 1", "pc"].map(String::from).to_vec();
+        assert_eq!(move_henchmen_to_end(&tags), [1, 3, 2, 0], "the lower number first");
+        assert_eq!(move_crust_to_end(&[true, false, true, false]), [1, 3, 0, 2]);
+        assert_eq!(
+            sort_actors(&[vec![1], vec![], vec![0]], &[false; 3]),
+            [1, 0, 2],
+            "a link follows its target"
+        );
+        assert_eq!(
+            sort_actors(&[vec![], vec![], vec![]], &[false, false, true]),
+            [2, 0, 1],
+            "the flagged actor first"
+        );
+        assert!(has_headtracking_action(&[4, 28]) && !has_headtracking_action(&[4]));
+        assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 2.00005) && !has_realign_cont_at(&[(false, 1.0, 2.0)], 1.5));
+        assert_eq!(skip(0.0, 1.0).state, STATE_ENDING);
+        assert!(!skip(2.0, 1.0).set_skipped);
+    }
+
+    /// The exe's rules for what a cut does to its actors: a jump made at bind only from a start at or before 0; the active camera kept
+    /// by id -1; a snap moving both places by the same difference; a clip's applied travel given back only when applied directly;
+    /// the movie started once, stopped at its length; the henchman's animations stripped after the first.
+    #[test]
+    fn actor_actions_follow_the_exes_rules() {
+        assert!(jump_applies_at_bind(0.0) && !jump_applies_at_bind(0.5));
+        assert_eq!(make_active_camera(Some(1), &[10, 11], -1), Some(1));
+        assert_eq!(make_active_camera(Some(1), &[10, 11], 10), Some(0));
+        assert_eq!(make_active_camera(Some(1), &[10, 11], 99), None);
+        assert_eq!(
+            trace_ground_height(&[(1.0, false), (5.0, true), (3.0, false)]),
+            Some(3.0)
+        );
+        assert_eq!(trace_ground_height(&[(5.0, true)]), None);
+        let (base, local) =
+            snap_to_walkmesh([0.0, 0.0, 5.0], Some([0.0, 0.0, 2.0]), [1.0, 1.0, 5.0], [0.0, 0.0, 5.0]).unwrap();
+        assert_eq!((base, local), ([1.0, 1.0, 2.0], [0.0, 0.0, 2.0]));
+        assert!(snap_to_walkmesh([0.0; 3], None, [0.0; 3], [0.0; 3]).is_none());
+        let g = AppliedGad {
+            applied: true,
+            flag_a: false,
+            flag_b: false,
+            position: [1.0, 0.0, 0.0],
+            orientation: Quat::IDENTITY,
+        };
+        assert_eq!(
+            undo_applied_gad(&g, [3.0, 0.0, 0.0], Quat::IDENTITY).unwrap().0,
+            [2.0, 0.0, 0.0]
+        );
+        assert!(undo_applied_gad(&AppliedGad { flag_a: true, ..g }, [3.0; 3], Quat::IDENTITY).is_none());
+        let local = to_stage_local_position([5.0, 0.0, 0.0], [1.0, 0.0, 0.0], Quat::IDENTITY);
+        assert_eq!(local, [4.0, 0.0, 0.0]);
+        assert_eq!(movie_step(true, false, 0.0, 0.1, 5.0), MovieStep::Nothing);
+        assert_eq!(movie_step(false, false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
+        assert_eq!(movie_step(false, true, 5.0, 0.1, 5.0), MovieStep::Stop);
+        assert_eq!(movie_step(false, true, 2.0, 0.1, 5.0), MovieStep::Advance);
+        assert_eq!(speak_line_pause(false, true, true), Some(true));
+        assert_eq!(speak_line_pause(true, true, true), None);
+        let mut kinds = vec![4, 23, 4, 4];
+        strip_henchman_animations(&mut kinds);
+        assert_eq!(kinds, [4, 23], "the first stays, later animations go");
+        let mut targets = vec![vec![HENCHMAN_TARGET, 3], vec![HENCHMAN_TARGET]];
+        retarget_headtracking(&mut targets, 0, 77);
+        assert_eq!(targets, [vec![3], vec![77]]);
+        assert_eq!(set_blocking_load(0b11, true), 1);
+        assert_eq!(set_blocking_load(0b11, false), 0b10);
+    }
+
+    /// A cut's actors bind and start as the exe's do: put back unless it is a line cut (except the leader when flagged), the
+    /// pose's idle clip crossfades over the first half second and loops after its length, and the player starts at 45 degrees.
+    #[test]
+    fn binding_and_the_followers_pose_follow_the_exe() {
+        assert!(
+            bind_put_back(false, false, 1, 2) && !bind_put_back(true, true, 1, 2) && bind_put_back(true, true, 2, 2)
+        );
+        assert!(actor_kept(3) && !actor_kept(-1));
+        assert_eq!(
+            (PLAYER_DEFAULT_FOV, initial_fps(0.0), initial_fps(24.0)),
+            (45.0, 30.0, 24.0)
+        );
+        assert!(is_cut_header(&[b"GFF V4.0".as_slice(), &[0u8; 24]].concat()) && !is_cut_header(b"GFF V3.2"));
+        assert!(dispatch_mapped_sounds(true, true) && !dispatch_mapped_sounds(false, true));
+        assert!(!movie_reset_acts(true) && !ANIMATE_FACE_PAUSES);
+        assert_ne!(weapon_node_column(true, true), weapon_node_column(true, false));
+        match follower_pose_step(0.25, 0.0, 2.0, 1.0, 0.0, 0.0, false, true) {
+            PoseStep::Crossfade {
+                enter: Some((w, _)),
+                pose: (p, _),
+            } => assert!((w - 0.5).abs() < 1e-6 && (p - 0.5).abs() < 1e-6),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            follower_pose_step(1.0, 0.0, 2.0, 1.0, 0.0, 0.0, false, true),
+            PoseStep::Crossfade { enter: None, .. }
+        ));
+        assert_eq!(
+            follower_pose_step(5.0, 1.0, 2.0, 2.0, 7.0, 0.25, true, true),
+            PoseStep::Idle { idle: (0.75, 4.0) },
+            "(t - length - start) * rate, the entering clip zeroing the offset"
+        );
+        assert!(matches!(
+            follower_pose_step(0.5, 1.0, 2.0, 1.0, 0.0, 0.0, true, true),
+            PoseStep::Before { .. }
+        ));
+    }
+}

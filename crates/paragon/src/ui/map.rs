@@ -218,7 +218,8 @@ fn build_batch(
             w.paused(),
         );
         let (x, y) = map.to_map(at.0, at.1);
-        let base = i32::from(hostile) | (i32::from(in_party) << 1) | (i32::from(id == controlled) << 3);
+        // `GetMinimapFlags` (0x006A4270): hostile, in the party, shown as an ally (ShowAsAllyOnMap), the controlled one.
+        let base = paragon_core::minimap_flags(w, id, controlled, hostile);
         // The full map has no rim (radius 0): everything is inside.
         let ((fx, fy, fh), _) = rim((x, y), (px, py), scale, 0.0);
         b.ids.push(id as i32);
@@ -291,8 +292,18 @@ pub fn map_view(
             w.get(paragon_core::controlled(w))
                 .map(|c| (c.position[0], c.position[1]))
         };
+        // RevealCurrentMap (0x00665030) asked for the area: every byte of its grid 0xFF.
+        let area = world.0.get(world.0.hero()).map(|h| h.area);
+        let revealed = area.is_some_and(|a| world.0.interface.revealed_maps.contains(&a));
+        if revealed {
+            world.0.interface.revealed_maps.retain(|a| Some(*a) != area);
+            grid.set_all(true);
+        }
         // The cell the creature stands in as the area becomes the current one, and as it changes.
-        if place.is_some_and(|(x, y)| grid.mark(x, y)) || !world.0.interface.explored.contains_key(&tag) && grid.any() {
+        if revealed
+            || place.is_some_and(|(x, y)| grid.mark(x, y))
+            || !world.0.interface.explored.contains_key(&tag) && grid.any()
+        {
             world.0.interface.explored.insert(tag.clone(), grid.bytes().to_vec());
             fog.version += 1;
         }

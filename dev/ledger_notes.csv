@@ -4936,8 +4936,10 @@ gog,decision,note
 0x005b64c0,replaced,"SoundManager::SetListenerOrientationFromQuat: audio/mixer.rs places the listener between the controlled creature and the camera (0.17 of the way, sound_settings row 17) and reads sound_settings."
 0x005b6530,not-needed,"SoundEventInstance::ApplyEventProperties: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b6580,not-needed,"SoundEventInstance::IsValid: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
+0x005b65a0,replaced,audio batch: Kira/the audio system replaces the FMOD event objects; the voice name rule is in dialogue.rs voice_of
 0x005b65c0,replaced,the voice's playback position: audio's voice position feeds creature/face.rs clock (face_time in core animation/face.rs)
 0x005b65e0,not-needed,"SoundEventInstance::GetInfo: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
+0x005b6600,replaced,audio batch: Kira/the audio system replaces the FMOD event objects; the voice name rule is in dialogue.rs voice_of
 0x005b6630,not-needed,"SoundEventInstance::ApplyVolumeAndPitch: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b6650,not-needed,"SoundEventInstance::GetLengthMs: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b6670,not-needed,"SoundEventInstance::Pause: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
@@ -4946,11 +4948,13 @@ gog,decision,note
 0x005b66e0,not-needed,"SoundEventInstance::GetParameterIndex: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b6700,not-needed,"SoundEventInstance::GetProperty: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b6720,not-needed,"SoundEventInstance::GetParameterInfoByIndex: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
+0x005b6740,replaced,audio batch: Kira/the audio system replaces the FMOD event objects; the voice name rule is in dialogue.rs voice_of
 0x005b6760,not-needed,"SoundEventInstance::GetGroupName: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b6780,not-needed,"SoundEventInstance::Set3DVelocity: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b67a0,not-needed,"SoundEventInstance::GetPosition: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b67d0,not-needed,"SoundEventInstance::Set3DPosition: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b67f0,not-needed,"SoundEventInstance::Set3DOrientation: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
+0x005b6810,replaced,audio batch: Kira/the audio system replaces the FMOD event objects; the voice name rule is in dialogue.rs voice_of
 0x005b6860,not-needed,"SoundEventInstance::GetProjectName: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b6980,not-needed,"SoundEventInstance::SetPitchOffset: Thin wrapper over an FMOD event instance (parameters, 3D attributes, pitch, volume, properties); audio/mixer.rs holds a voice's gain, pitch, position and parameters itself."
 0x005b69f0,replaced,SoundEventInstance::GetOcclusion: audio/occlusion.rs smooths and applies the occlusion of a voice.
@@ -4998,6 +5002,7 @@ gog,decision,note
 0x005ba240,not-needed,"SoundEventInstance::SoundEventInstance: FMOD instance and project bookkeeping (memory statistics, shutdown, emitters, content objects); the mixer owns its voices."
 0x005ba350,not-needed,"SoundEventInstance::~SoundEventInstance: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x005ba530,replaced,SoundEventInstance::Resolve: audio/gamesound.rs and creature_sound.rs resolve an event to voices and start them; stopping fades by the event's fade-out through the mixer.
+0x005bbbd0,replaced,audio batch: Kira/the audio system replaces the FMOD event objects; the voice name rule is in dialogue.rs voice_of
 0x005bbf60,not-needed,"SoundManager::Shutdown: FMOD instance and project bookkeeping (memory statistics, shutdown, emitters, content objects); the mixer owns its voices."
 0x005bcf60,replaced,"SoundManager::LoadCategoryDuckingEvents: audio/ducking.rs does the categories' ducking (the duck events' fades, ended with the instance)."
 0x005bd660,replaced,SoundManager::Initialize: SoundManager::Initialize (the sound middleware's start-up and its settings): Bevy audio with audio/audio_device.rs.
@@ -6563,6 +6568,11 @@ gog,decision,note
 0x00650e00,not-needed,"TakeScreenshotMessage::Read: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00650e50,not-needed,"TakeScreenshotMessage::TakeScreenshotMessage_copy: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00650ef0,not-needed,"TakeScreenshotMessage::~TakeScreenshotMessage: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00651770,not-needed,ScriptCommand::PreloadCharGen: a resource warm-up call with no state.
+0x00651ad0,not-needed,ScriptCommand::DEBUG_SendRawInputEvent: a no-op after its two pops.
+0x00651b90,not-needed,ScriptCommand::DEBUG_SetCursorPosition: a no-op after its two pops.
+0x00651ec0,not-needed,"ScriptCommand::UpdateOnlineStatistic: gated on the online service being signed in, which a GOG install never is."
+0x00652170,not-needed,"ScriptCommand::SendOnlineTelemetry: gated on the online service being signed in, which a GOG install never is."
 0x00652340,not-needed,"EquipSlotKey::EquipSlotKey: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00652430,replaced,"ECBase::ECDynArray<?>::Resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00652550,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -6573,6 +6583,8 @@ gog,decision,note
 0x006527f0,not-needed,OpenStoreMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x006533d0,not-needed,ShowPartyPickerMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00653520,not-needed,ShowPartyPickerMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00653700,not-needed,"ScriptCommand::TakeScreenshot: the AutoScreenshots file output is the host's (a message to the game mode controller), with no game state."
+0x00654d10,not-needed,ScriptCommand::DEBUG_SpawnDebugger: sets the VM debugger request only for a toolset run.
 0x00655d90,not-needed,DisplayFloatyMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00655e00,not-needed,DisplayFloatyMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x00655e70,not-needed,DisplayFloatyMessage::`scalar deleting destructor': destructor plumbing; Rust drops it.
@@ -6580,8 +6592,14 @@ gog,decision,note
 0x00658eb0,not-needed,"TakeScreenshotMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00659010,not-needed,"TakeScreenshotMessage::`scalar deleting destructor': Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x0065c7d0,replaced,IsObjectInArea: APPLYEFFECTATLOCATION's area check: effects/functions.rs compares the object's area with the location's.
+0x00660be0,not-needed,ScriptCommand::SaveGamePostCampaign: the handler pops nothing and writes nothing observed.
+0x006658b0,not-needed,ScriptCommand::ShowAllCodexEntries: a debug command no shipped script calls.
+0x00666cb0,not-needed,ScriptCommand::OpenJournalPRCTab: opens the DLC store tab; there is no store and no shipped script calls it.
 0x00666e70,replaced,"ByteArray::Resize: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x00666ee0,replaced,"ECBase::ECDynArray<Command*>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
+0x0066c580,not-needed,"ScriptCommand::UploadScreenshot: gated on the online service being signed in, which a GOG install never is."
+0x0066dd20,replaced,ScriptCommand::VectorFrontOrNull: a std::vector accessor template; Rust slices replace it.
+0x0066df50,replaced,ScriptCommand::VectorBackOrDefault: a std::vector accessor template; Rust slices replace it.
 0x0067a050,replaced,"CCArea::UpdateTimerAndEffects: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067a080,replaced,CCArea::ApplyReverbPreset: audio/ambience.rs reverb_preset_at gives the region's preset to the mixer; the engine's SoundManager call is the host's
 0x0067a0b0,not-needed,AreaEntry::AreaEntry: object construction or destruction plumbing; Rust values own their fields
@@ -6700,8 +6718,18 @@ gog,decision,note
 0x0068cac0,not-needed,CCArea::Clone: copy of the engine structure (the shared character stage's clone)
 0x0068cae0,not-needed,"Stub::GetString_0x0: Entry point, folded stub or thunk."
 0x0068cb00,replaced,"Quaternion::Normalize: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
+0x0068cbd0,replaced,dialogue-mode screen plumbing: the GUI host and dialogue.rs systems replace it
 0x0068cc00,not-needed,"GameModeDialogData::FreeContents: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068cd60,replaced,"EclipseGame::IsCapturingMovie: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x0068ced0,replaced,a thunk to ConversationData::SetTextAndHasVO (the GUI's data)
+0x0068cfd0,replaced,a field read (ConversationVOBank): DAOLib's voice_bank
+0x0068d2a0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x0068d3f0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x0068d400,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x0068d410,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x0068d420,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x0068d490,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x0068d8a0,replaced,a field read (NoVOIngame): DAOLib's no_vo_in_game
 0x0068ecc0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0068ed30,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0068ed40,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<Response*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -6709,6 +6737,7 @@ gog,decision,note
 0x0068ede0,replaced,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0068ee10,replaced,SmartData::PointerArrayMemberIteratorImpl<ECBase::ECDynArray<Response*>>::GetValue: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x0068ee50,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0068ee70,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x0068ef10,not-needed,"GameModeDialog::~GameModeDialog: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068f090,not-needed,"GameModeDialog::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068f0a0,not-needed,"GameModeDialog::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -6722,12 +6751,29 @@ gog,decision,note
 0x0068f950,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0068f9d0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<Response*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0068fa50,not-needed,"GameModeDialog::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0068ff10,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x00690270,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x00690280,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x00690290,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x006902a0,not-needed,engine class registration and message dispatch plumbing: Bevy messages replace it
+0x00690300,not-needed,engine class registration and message dispatch plumbing: Bevy messages replace it
+0x00690390,not-needed,engine class registration and message dispatch plumbing: Bevy messages replace it
+0x006903a0,not-needed,engine class registration and message dispatch plumbing: Bevy messages replace it
+0x006903d0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x006903f0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x00690670,replaced,dialogue-mode screen plumbing: the GUI host and dialogue.rs systems replace it
+0x00690700,replaced,dialogue-mode screen plumbing: the GUI host and dialogue.rs systems replace it
 0x00690730,not-needed,"stdext::_Hash::_Hash_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x006907a0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x00690e70,not-needed,"GameModeDialog::GameModeDialog: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006918f0,not-needed,"GameModeDialog::GameModeDialog_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00691c80,not-needed,"GameModeDialog::Clone: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00691cf0,replaced,"cutscene player plumbing (load, resource wait, sound project, view): cutscene.rs and Bevy assets replace it"
+0x00691d20,replaced,"mode data plumbing and per-frame update: Bevy systems and resources replace it (cutscene.rs advance, dialogue.rs systems)"
 0x00691e70,not-needed,"GameModeCutscene::SetLodBandEdges: Sets the LodManager's band edges for animation level of detail: a performance schedule, not a rule; Paragon updates every creature in view."
+0x00691ee0,replaced,"mode data plumbing and per-frame update: Bevy systems and resources replace it (cutscene.rs advance, dialogue.rs systems)"
 0x00691f10,not-needed,"GameModeCutsceneData::FreeContents: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00692150,replaced,"mode data plumbing and per-frame update: Bevy systems and resources replace it (cutscene.rs advance, dialogue.rs systems)"
 0x00692200,not-needed,"GameModeDialog::ShouldUpdateLod: Whether the dialog mode updates animation level of detail: a performance schedule, not a rule."
 0x00692230,not-needed,GameModeData::`scalar deleting destructor': Scalar-deleting destructor.
 0x00692250,not-needed,"GameModeCutscene::~GameModeCutscene: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
@@ -6740,6 +6786,7 @@ gog,decision,note
 0x006927b0,not-needed,"GameModeCutscene::Clone: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00692820,not-needed,"GameModeCutscene::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00692840,not-needed,"GameModeCutscene::GameModeCutscene: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00692c60,replaced,"mode data plumbing and per-frame update: Bevy systems and resources replace it (cutscene.rs advance, dialogue.rs systems)"
 0x00692d90,not-needed,"GameModeCutscene::RegisterMessageHandlers: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00692da0,not-needed,"GameModeCutscene::RegisterClass: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00692df0,replaced,"Messages::MessageReceiver::CallInitMessageReceiver: observer/receiver registration, handler-table lookup (class-chain walk over a registry row) or posted-queue delivery; Bevy Messages/Events with systems and observers do this (messages written in one system, read in another; scripts' events in scripting.rs)."
@@ -6765,6 +6812,37 @@ gog,decision,note
 0x006949e0,not-needed,"GameMode::RegisterHandler_NextPageMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00694a60,not-needed,"GameMode::RegisterHandler_PrevPageMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00694c20,not-needed,GameMode::RegisterMessageHandlers: Registers NextPage and PrevPage; the screens handle them.
+0x00694cd0,not-needed,`CCObject::SetId`: a one-instruction virtual thunk; ids are World's keys.
+0x00694d10,not-needed,`CCObject::GetDebugString`: debug text only.
+0x00694e10,not-needed,"`CCObject::SetHighlighted`: a byte (+0x429) for the cursor's highlight, read by the host's picking only."
+0x00694e20,not-needed,"`CCObject::IsAnimationActive`: reads the animation set's weights for rows 100/101/108/109, the host's (ANIMATION.md)."
+0x006951a0,not-needed,`CCObject::SetModelRoom`: hands the room to the model (AnimBase vslot 0x3C): the host's.
+0x006951c0,not-needed,"`CCObject::GetShownInRoom`: returns the byte at +0x23C, the shown-in-room flag that the effects' visuals follow; the host draws the visuals and no rule in core reads it."
+0x006951d0,not-needed,`CCObject::ResetFade`: sets fade state 1/1 and alpha 1.0: the renderer clones of chargen/GUI only (CHARGEN.md); no Object in core.
+0x00695200,not-needed,"`CCObject::SetModelLodMask`: AnimBase::SetRequestedLods: model LOD loading, the host's."
+0x00695240,not-needed,`CCObject::GetUnavailableLevels`: AnimBase LOD query: the host's.
+0x00695260,not-needed,"`CCObject::UpdateModelLoads`: AnimBase vslot 0x40: model streaming, the host's."
+0x00695280,not-needed,`CCObject::SaveSchema_ScriptVarTable`: declares the GFF4 script variable templates: DAOLib reads the format.
+0x00695290,not-needed,`CCObject::SaveSchema_EffectList`: declares the GFF4 effect list field: DAOLib reads the format.
+0x006952a0,not-needed,`CCObject::SaveLodState`: keeps the model LOD state across a dialogue binding: the host's.
+0x006952c0,not-needed,`CCObject::RestoreLodState`: puts it back: the host's.
+0x00695360,not-needed,`CCObject::RemoveVfx`: VfxManager::Remove: the host's.
+0x00695380,not-needed,`CCObject::SetAnimationPaused`: AnimBase pause: the host's.
+0x006955c0,not-needed,`CCObject::OnOrientationChanged`: hands the vector to the model (yaw by Vector::ToAngle): the host's.
+0x00695620,not-needed,`CCObject::DebugTraceByTag`: debug only.
+0x00695670,not-needed,`CCObject::IsRootMotionClipHeld`: reads the animation set's +0xC0: the host's root motion.
+0x00695690,not-needed,`CCObject::GetAnimBaseField_0xBC`: an AnimBase field getter: the host's.
+0x006956d0,not-needed,`CCObject::SetNextAnimation`: AnimBase +0x140 the idle after a one-shot: the host's animation set (effects/animation.rs picks the row).
+0x00695700,not-needed,`CCObject::GetNextAnimation`: the same field read back: the host's.
+0x00695780,replaced,"CCCreature::SetRootMotionEndTime: the root motion record is the app's (creature/root_motion.rs, paragon-agent's)"
+0x006958a0,not-needed,`CCObject::OnAnimEventDetonateEmitter`: a particle emitter call on the model: the host's.
+0x006958f0,not-needed,`CCObject::PlayOnAnimBase`: AnimBase play (and RootMotion::Init): the host's.
+0x00695970,not-needed,`CCObject::ClearByte_0x250`: clears a byte (+0x250) with no reader in the rules.
+0x00695980,not-needed,"`CCObject::ApplyRootMotion`: a clip's root motion moves the object: creature/root_motion.rs in the app (RootMotionSet), none in core."
+0x00695c90,not-needed,`CCObject::SetModelFlag0x80`: a model flag: the host's.
+0x00695d10,replaced,`CCObject::SetRoom`: the party's rooms are the app's (world/rooms.rs) from the level's geometry; core has no room per object.
+0x00695de0,not-needed,`CCObject::GetModelLodLevel`: reads the model's LOD: the host's.
+0x00695e70,not-needed,`CCObject::StartEffectVfx`: starts the effect's visual (vfunction17 with GetVisualParams): the host's (vfx.rs).
 0x00696730,replaced,"SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::ExternalStorage,SmartData::ObserverNotification>::Set: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00696760,replaced,"SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::ExternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00696800,replaced,"SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::ExternalStorage,SmartData::ObserverNotification>::GetTextInto: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
@@ -6774,10 +6852,44 @@ gog,decision,note
 0x00696950,not-needed,"SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::ExternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006969b0,not-needed,"SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::ExternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006969d0,replaced,"Gff4::Block::ReadQuaternion: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x00696ab0,not-needed,`CCObject::ClearModelStateMasks`: six model state masks cleared: the host's.
+0x00696bd0,not-needed,`CCObject::OnAnimEventBlendStart`: sets a state-1/2 clip's weight to 1e-6 at rate 3 on the animation set: the host's.
+0x00696d20,not-needed,"`CCObject::OnAnimEventGameSpeed`: SetTimeScale from the event's string: the app's game speed (Time relative_speed), wiring listed."
+0x00696f00,not-needed,`CCObject::AddToScene`: puts the model in the scene instance (AnimBase vslot 2) and updates the room: the host's.
+0x006978c0,not-needed,`CCObject::RemoveVisualEffects`: StopAllEffectVisuals and VfxManager::RemoveEffectsOfObject: the host's.
+0x00697930,not-needed,`CCObject::UpdateControlledRoom`: sets the area's focus object to the controlled creature's room: the app's world/rooms.rs.
+0x00697970,replaced,"`CCObject::SetMapNoteVisible`: the map panel computes MapNoteVisible when read (interface/panels/map.rs, fog.rs)."
+0x00697b50,not-needed,`CCObject::LoadPlacementFromStruct`: reads Position/Orientation from a GFF4 struct: DAOLib reads the format.
+0x00697c90,not-needed,`CCObject::UpdateMovement`: plays the queued animation requests when the model is ready: the host's.
+0x00698460,not-needed,`CCObject::ListPopFront<uint>`: std::list pop: container plumbing.
 0x00699560,replaced,"ECBase::ECDynArray<unk_ptr>::DeleteAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00699f20,not-needed,SEffectsHolder::CallAttributeVfunction15 is a tail jump into the attribute table's slot; no data of its own
 0x00699f30,replaced,SEffectsHolder::PlayAnimation forwards to the object's play-animation slot; Paragon's animation commands in crates/paragon/src/creature/anim.rs
 0x00699f60,replaced,SEffectsHolder::SetFadeScale stores the object's fade scale; the decay fade in crates/core/src/combat/decay.rs
+0x0069a000,not-needed,`CCObject::GetAnimation`: returns the animation set pointer: the host's.
+0x0069a010,not-needed,`CCObject::EndManualPlacement`: clears the toolset's manual placement byte (+0x420).
+0x0069a030,not-needed,`CCObject::GetHeight`: returns 0.0 for every kind but creatures.
+0x0069a040,not-needed,`CCObject::dtor adjustor{112}`: a this-adjusting thunk to the scalar deleting destructor.
+0x0069a050,not-needed,`CCObject::dtor adjustor{52}`: the same thunk.
+0x0069a060,not-needed,`CCObject::dtor adjustor{24}`: the same thunk.
+0x0069a070,not-needed,`CCObject::dtor adjustor{56}`: the same thunk.
+0x0069a080,not-needed,`CCObject::dtor adjustor{32}`: the same thunk.
+0x0069a0c0,not-needed,`CCObject::GetObjectTimer`: returns the pointer +0x248 (null in the constructor); no rule.
+0x0069a100,not-needed,`CCObject::GetModelObject`: the model object pointer: the host's.
+0x0069a6e0,not-needed,`CCObject::QueueAnimationRequest(uint)`: defers an animation until the model is ready: the host's.
+0x0069a740,not-needed,`CCObject::QueueAnimationRequest(int)`: the same for the other queue: the host's.
+0x0069a7a0,not-needed,`CCObject::ApplyShownInRoomFlag`: shows or hides each effect visual by the shown-in-room flag: the host's.
+0x0069a920,not-needed,`CCObject::AppendModelObjects`: collects the model object for the scene: the host's.
+0x0069b3b0,not-needed,`CCObject::scalar deleting destructor`: ~CCObject then delete: memory.
+0x0069b640,not-needed,`CCObject::SetShownInRoom`: writes the shown-in-room byte at +0x23C and applies it to the effect visuals: the host's.
+0x0069b660,not-needed,`CCObject::SaveSchema_IdTagPosition`: GFF4 field declaration: DAOLib reads the format.
+0x0069b6a0,not-needed,`CCObject::SaveSchema_TemplateResRef`: GFF4 field declaration.
+0x0069b6c0,not-needed,`CCObject::SaveSchema_Orientation`: GFF4 field declaration.
+0x0069b6e0,not-needed,`CCObject::SaveSchema_Active`: GFF4 field declaration.
+0x0069b700,not-needed,`CCObject::SaveSchema_InteractionRadius`: GFF4 field declaration.
+0x0069b720,not-needed,`CCObject::SaveSchema_Immortal`: GFF4 field declaration.
+0x0069b740,not-needed,`CCObject::SaveSchema_Plot`: GFF4 field declaration.
+0x0069b760,not-needed,`CCObject::SaveSchema_IsPlotGiver`: GFF4 field declaration.
 0x0069bd60,replaced,"ECBase::ECDynArray<std::wstring>::GetOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0069bde0,replaced,"Gff4::BlockRef::GetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0069be50,replaced,"Gff4::BlockRef::SetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -6801,26 +6913,69 @@ gog,decision,note
 0x0069e3e0,not-needed,SwitchWeaponSetMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0069e420,not-needed,SwitchWeaponSetMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0069e550,replaced,"SetLightSubsetIndex stores the index if the visual accepts it, on each position change; figure_light.rs queries the grid each frame (no cache)."
+0x0069e720,replaced,"CCCreature::EventStringHasPlayHit: a string find for ""|PlayHit"" on a clip event; the app's audio reads its events (audio/creature_sound.rs)"
+0x0069e7b0,replaced,CCCreature::GetHandWeaponSoundMaterial: the hand weapon's sound material: audio/creature_sound.rs materials() reads the same tables
+0x0069e7f0,replaced,CCCreature::BuildMovementSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
+0x0069e8e0,replaced,CCCreature::BuildProjectileLoadSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
+0x0069e910,replaced,CCCreature::BuildProjectileFireSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
+0x0069e940,replaced,CCCreature::BuildSwishSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
+0x0069e970,replaced,CCCreature::BuildEquipSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
+0x0069e9a0,replaced,CCCreature::BuildUnequipSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
+0x0069ea50,replaced,"CCCreature::SetLookAtEnabled: the look-at's switch is the app's (world.rs look-at requests, creature/lookat.rs); on turning it off the look-at goes back to neutral (proposal)"
+0x0069eaf0,replaced,CCCreature::UpdateLookAt: the look-at's per-frame update is the app's (creature/lookat.rs)
+0x0069ebd0,not-needed,CCCreature::RefreshControllerInteraction: applies the controller interaction count to the PhysX controller; physics is the host's
+0x0069ed50,not-needed,CCCreature::RenderPortrait: renders the portrait; GUI host
 0x0069ed70,not-needed,HideAbilityHeaderMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0069edb0,not-needed,"Plumbing, destructor of the controller wrapper or its descriptor; PhysX 5: PxCapsuleController/PxControllerDesc, PxUserControllerHitReport; ControllerScene::Controller, native/physx_queries.cpp"
 0x0069edc0,replaced,"PhysX 5: PxController::release; ControllerScene::Impl::~Impl; the creature's controller is built per move (Collision::move_controller), daolib-sys collision.rs"
+0x0069ee60,not-needed,CCCreature::MarkPlacementDirty: sets the placement-dirty flags the controller update reads; Bevy transforms replace them
+0x0069f150,replaced,CCCreature::UpdateApproachTimeout: the approach timeout is counted by the clock in the app's Approach (approach.rs approach_timeout); same end: -10 once the timer is below 1
+0x0069f170,not-needed,`CCObject::UpdateModelLoads`: a second copy of 0x00695260.
+0x0069f1d0,not-needed,`CCObject::SetModelLodMask`: a second copy of 0x00695200.
+0x0069f1e0,replaced,"`CCObject::SetPlotDestination`: core keeps the destination tags (interface.plot_destinations, plots.rs) and the host derives the flag."
+0x0069f470,not-needed,CCCreature::ReleasePortrait: frees the portrait renderer
 0x0069f5c0,not-needed,SoundPlayParams::SoundPlayParams: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x0069f5e0,replaced,an emitter's position and its dirty flag: the sound's world position is the entity's Transform under Bevy's spatial audio (audio/creature_sound.rs)
 0x0069f620,replaced,SetWeightRequest: the weight a slot asks of a clip is creature/clipset.rs's share_weight and override_weight into the graph
 0x0069f740,not-needed,"Math::CollisionOutputParameter::~CollisionOutputParameter: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 0x0069f780,not-needed,"StringHandlePair::~StringHandlePair: Container, registry or hash helper; Rust's std collections replace it."
 0x0069f8d0,replaced,ClampedUnitFloat::SetValue: A progress value clamped to 0..1: cast.rs holds the cast progress as an f32 clamped where the exe sets it.
+0x0069f930,not-needed,CCCreature::StaticClassInfo: class info registration (reflection)
 0x0069fab0,not-needed,"StringHandlePair::StringHandlePair(const StringHandlePair&): Container, registry or hash helper; Rust's std collections replace it."
 0x0069fb40,not-needed,"SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0069fc90,not-needed,PartLookAtController::~PartLookAtController: destructor of engine plumbing: Rust drops what it owns
 0x0069fca0,not-needed,"PartLookAtController::`scalar deleting destructor': scalar or vector deleting destructor: delete plumbing, Rust drops"
 0x0069fd40,not-needed,SwitchWeaponSetMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0069fdb0,not-needed,SwitchWeaponSetMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0069ffb0,not-needed,CCCreature::SetHighlighted: selection highlight of the model and its placeable; the renderer's
+0x006a0190,not-needed,CCCreature::OnOrientationChanged: orientation changed: marks the placement dirty (0x0069EE60)
+0x006a04a0,replaced,CCCreature::BuildAttackImpactSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
+0x006a0590,not-needed,CCCreature::GetSurfaceSoundRow: a nibble of the cell sound byte (+0xB6C); the app reads the surface byte itself (audio/creature_sound.rs surface_byte)
+0x006a05a0,not-needed,CCCreature::GetVegetationSoundRow: a nibble of the cell sound byte (+0xB6C); the app's
+0x006a05b0,not-needed,CCCreature::ForwardAnimationEventToMovementController: forwards a clip event to the mover; movement is paragon-agent's
+0x006a05c0,replaced,"CCCreature::OnHideShowNodeEvent: hides or shows a model node by clip event (0x27, 0x28); the app's model (proposal: honour the events)"
+0x006a06b0,not-needed,CCCreature::ReleaseAnimationState: releases the animation state
+0x006a0710,not-needed,CCCreature::ReloadHeldItemModels: unloads the held weapons' models
+0x006a0730,not-needed,CCCreature::ReloadHeldItemModel: resets a held weapon's LODs
 0x006a0ce0,replaced,CCCreature::ReserveAreaSlot: a move order's marker takes a slot of the area's pooled visuals; core move_marker.rs AreaSlots holds a serial per creature and the host draws vfx 30000 by it (render/vfx/start.rs).
 0x006a0d40,replaced,CCCreature::ReleaseAreaSlot: releasing the pooled marker is dropping the slot from core move_marker.rs AreaSlots; the host's visual is stopped when its key is no longer wanted.
+0x006a0e10,not-needed,CCCreature::EnableControllerCollision: sets the controller interaction count to 1; the host's
+0x006a0ea0,not-needed,CCCreature::SetShownInRoom: sets the room flag and the fade timer; the renderer's (shown_in_room is the predicate)
+0x006a0ed0,not-needed,CCCreature::ForEachHandSlotItem: the iteration over the three hand slots; an iterator replaces it
 0x006a1180,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
 0x006a1240,replaced,"loading a weapon into a hand's slot and tinting it: level.rs spawns the held items with the creature (creature/character.rs weapon parts, drive_weapons in conversation/cutscene.rs for cuts)"
 0x006a1470,replaced,Loading a creature's models and appearance tree: creature/character.rs builds the model from core's character::Resolve
+0x006a19e0,not-needed,CCCreature::FindCoarseSelectionActor: finds the model's coarse selection actor; physics/selection host
+0x006a1ef0,replaced,"CCCreature::HeadTransform: the head node's transform: the host poses it (CreatureData::head, prop01 hold the answers the rules need)"
+0x006a2150,replaced,CCCreature::ResetRootMotion: root motion reset: the app's root motion
+0x006a2170,not-needed,CCCreature::SetTag: writes the tag and notifies the attribute observers; the tag is World's
+0x006a21c0,replaced,CCCreature::QueueDriveCommand: queues the drive command (type 0x21) of the keys' movement; movement is paragon-agent's (proposal)
+0x006a2400,replaced,"CCCreature::SetStealthEnabled: the stealth state is ""stealth"" (759/758); the rest (the hand items' stealth effect 0x186EB, the footstep volume, the fade) is the effects manager's and the audio (proposal)"
+0x006a2570,not-needed,CCCreature::Movement: getter of the mover
+0x006a2cc0,not-needed,CCCreature::GetParty: getter of the party object (World::party)
+0x006a2d10,replaced,CCCreature::TickApproachTimer: the approach timer's tick: the app's Approach counts by the clock (approach.rs)
+0x006a3c50,not-needed,CCCreature::StartRootMotionLunge: starts the root-motion lunge record; the app's root motion
+0x006a3cb0,not-needed,CCCreature::IsRootMotionLunging: reads the root-motion lunge flag; the app's root motion
 0x006a43f0,not-needed,"Plumbing, constructor of an engine record; PhysX 5: PxActor::userData / PxController hit report; Rust owns it (HitInfo in daolib-sys collision.rs)"
 0x006a4520,not-needed,"SmartData::Attribute<PortraitProperties*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006a4550,replaced,"SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::HasMember: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
@@ -6863,6 +7018,14 @@ gog,decision,note
 0x006a4d30,not-needed,Messages::Private::MessageHandler::`scalar deleting destructor': destructor plumbing; Rust drops it.
 0x006a4d50,replaced,"Gff4::Block::ReadUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x006a5490,replaced,UpdateLightSubsetIndex reads the cell's light subset at the creature and stores it; figure_light.rs reads the grid cell under the figure when it lights it.
+0x006a5ad0,replaced,CCCreature::MakeBodyfallSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
+0x006a5b00,replaced,CCCreature::MakeAbilityCastSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
+0x006a5b70,not-needed,"CCCreature::OnAnimEventWeaponBlocked: plays the weapon-blocked effect (vfx 8) at a clip event; effects, the app's"
+0x006a5c10,not-needed,"CCCreature::OnAnimEventDecapitateVFX: plays the decapitation blood effect (vfx 0x402) when CanBleed; effects, the app's"
+0x006a5de0,replaced,CCCreature::SnapToGround: snaps a place to the ground by a walk-mesh ray; Data::ground_height and snap_location replace it
+0x006a68c0,replaced,CCCreature::SetGender: sets the appearance's gender and the talk table's gender for the controlled hero; the core passes the gender per string (Data::string_of_gender)
+0x006a9030,replaced,"CCCreature::EnsurePartyTactics: makes the creature's PartyTactics lazily (AddToPool 0x0063A020, LoadFromStruct 0x006BE980); CreatureData::tactics exists for every creature"
+0x006a9460,not-needed,CCCreature::RemoveVisualEffects: removes the selection effect and the visual effects; the effects manager's
 0x006a99f0,not-needed,"EffectGUIInfo::EffectGUIInfo: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x006a9c30,not-needed,"EffectGUIInfo::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x006a9c40,not-needed,"EffectGUIInfo::`scalar deleting destructor'`adjustor{32}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
@@ -6879,12 +7042,22 @@ gog,decision,note
 0x006aa030,not-needed,PortraitProperties::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
 0x006aa040,not-needed,PortraitProperties::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x006aa050,not-needed,PortraitProperties::~PortraitProperties: Destructor thunk; Rust Drop replaces it
+0x006aa4d0,not-needed,"CCCreature::UpdateSoundEmitters: positions the sound emitters, reads the cell sound byte and picks a reverb preset; audio host"
+0x006aaaa0,replaced,CCCreature::BuildFootDownSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
+0x006aabb0,replaced,CCCreature::OnDeathblowAttackEvent: the deathblow clip event plays the killer's attack row; the app raises the clip events (the row choice is animation.rs StepRows.killer)
+0x006ab040,replaced,"CCCreature::OnAttackImpactReactionEvent: a clip event picks the hand's attack record (""Left"" the off hand) for the miss/evade reaction; the app's clip event carries the hand"
+0x006ab3c0,replaced,CCCreature::HandleMessage_SwitchWeaponSetNowMessage: a message handler for the immediate weapon-set switch; messages are the host's routing to switch_weapon_set
+0x006abdc0,not-needed,"CCCreature::Load: the creature loader (template, then save): the host's loaders (level.rs, savegame.rs) and objects/create.rs replace it"
 0x006ad320,not-needed,"ClassRank::`scalar deleting destructor': BioWare's online services (Nucleus login, social site, achievements, locker, HTTP queue, telemetry): not part of a local game."
 0x006ad340,not-needed,PortraitProperties::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x006ad400,replaced,"ECBase::ECList<?>::GetPrev: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006ad480,replaced,"DefaultSet<?>::Begin: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x006ad4d0,replaced,"DefaultSet<?>::Next: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x006ad530,replaced,"Gff4::BlockRef::GetUInt16: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x006ad9a0,replaced,"CCCreature::GetMoveToLocationTarget: the player's MoveToLocation destination for the marker (command stack search, flag 6 the player's); presentation (proposal)"
+0x006ada50,not-needed,CCCreature::ApplySavedPortraitSettings: copies the saved hero's portrait settings (GFF4 0x3FCC to 0x3FD2) into the portrait; GUI host (proposal: the save reader)
+0x006ae550,not-needed,CCCreature::RefreshCommandDisplayStrings: the display name and icon of the current and next command for the GUI; interface host
+0x006ae780,replaced,CCCreature::UpdatePartyAreaSlot: the controlled member's destination marker (reserve or release the effect slot); presentation (proposal: paragon-agent)
 0x006aec30,not-needed,"SwapRemoveList::Remove: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006aed50,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CCreatureAttribute*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006aedc0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CCreatureAttribute*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -6922,6 +7095,7 @@ gog,decision,note
 0x006b0fb0,replaced,"stdext::hash_map<std::wstring,Resources>::hash_map: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006b1030,replaced,"ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006b1090,replaced,"ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator=: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006b11d0,not-needed,CCCreature::UpdateControllerExtents: resizes the capsule toward the target extents; physics is the host's
 0x006b3c80,not-needed,"SmartData::Attribute<ECBase::ECDynArray<CCreatureAttribute*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006b3d00,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ClassRank*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006b3d80,not-needed,"SmartData::Attribute<ECBase::ECDynArray<EffectGUIInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -6930,18 +7104,48 @@ gog,decision,note
 0x006b3f00,replaced,"ECBase::ECDynArray<?>::ECDynArray: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x006b3f80,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Set: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006b3fc0,not-needed,"ChunkPool<8>::Grow: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
+0x006b5d00,not-needed,CCCreature::RemoveTemporaryAnimationTrees: removes the temporary animation trees; the animation host
+0x006b7330,not-needed,CCCreature::AppendModelObjects: collects the model objects; the renderer
 0x006b7530,replaced,"PhysX 5: PxControllerManager::createController + PxController::setPosition; ControllerScene::Move sets the position each move, native/physx_queries.cpp; create 0x006B1ED0 is ported"
+0x006b7590,not-needed,CCCreature::HandleMessage_PlaySoundSetEntryMessage: a message handler for PlaySoundSet; the host routes messages
 0x006b7cf0,replaced,"SaveSchema::AddPartyCreatureFields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b7e70,replaced,"SaveSchema::AddCRE1Fields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b7f50,replaced,"SaveSchema::MakeCRE1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x006b7fe0,replaced,"SaveSchema::AddCRL1Fields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b80b0,replaced,"SaveSchema::AddCRP1Fields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b81c0,replaced,"SaveSchema::MakeCRP1Template: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
+0x006b8e70,not-needed,CCCreature::AddWeaponAnimationTrees: adds the weapon animation trees; the animation host
 0x006b9c40,replaced,"ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006b9d40,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x006b9ed0,not-needed,CCCreature::CCCreature: constructor; CreatureData::default and Object replace it
+0x006ba780,not-needed,CCCreature::GetClassInfo: class info getter
+0x006ba790,not-needed,CCCreature::SetControllerInteractionCount: sets the controller interaction count; the host's (movement.rs holds the count's rule)
+0x006ba7a0,not-needed,CCCreature::`scalar deleting destructor'`adjustor{52}': scalar deleting destructor (or its adjustor thunk); Rust drops
+0x006ba7b0,not-needed,CCCreature::`scalar deleting destructor'`adjustor{24}': scalar deleting destructor (or its adjustor thunk); Rust drops
+0x006ba7c0,not-needed,CCCreature::`scalar deleting destructor'`adjustor{56}': scalar deleting destructor (or its adjustor thunk); Rust drops
+0x006ba7d0,not-needed,CCCreature::`scalar deleting destructor'`adjustor{32}': scalar deleting destructor (or its adjustor thunk); Rust drops
+0x006ba7e0,not-needed,CCCreature::`scalar deleting destructor'`adjustor{1088}': scalar deleting destructor (or its adjustor thunk); Rust drops
+0x006ba7f0,not-needed,CCCreature::`scalar deleting destructor'`adjustor{112}': scalar deleting destructor (or its adjustor thunk); Rust drops
+0x006ba800,not-needed,CCCreature::GetItemLocation: getter of the item location
+0x006ba890,not-needed,CCCreature::CCCreature_Clone: the clone's constructor
+0x006bbb70,replaced,"CCCreature::MoveTo: the creature's MoveTo (path advance, UpdateController): movement is paragon-agent's (proposal; root_motion.rs cites it)"
+0x006bbf10,not-needed,CCCreature::RemoveItemGhostEffect: removes the ghost effect from a hand item; the effects manager's
+0x006bbfc0,replaced,"CCCreature::SetGhost: SetGhost: ""ghost"" is kept (643); the item effect (vfx 3007), the pathfinder's ghost flag and the obstacle are movement's and effects' (proposal)"
+0x006bc290,not-needed,CCCreature::RemoveItemStealthEffect: removes the stealth effect from a hand item; the effects manager's
+0x006bc340,not-needed,CCCreature::ClearHandItemStealth: clears the hand item's stealth effect; as above
+0x006bc360,not-needed,"CCCreature::ApplyHandItemStealth: applies the hand item's stealth effect (type 4, 0x186EB); as above"
+0x006bc420,not-needed,CCCreature::RefreshHandItemStealth: refreshes the hand items' stealth effect from the dirty flag; as above
+0x006bd3b0,not-needed,CCCreature::CloneObject: CloneObject
+0x006bd4a0,not-needed,CCCreature::Clone: Clone
+0x006bd4b0,not-needed,CCCreature::`scalar deleting destructor': scalar deleting destructor (or its adjustor thunk); Rust drops
+0x006bd700,not-needed,CCCreature::ApplyHeadMorph: applies the head morph; the faces' bakes (paragon-convert) replace it
 0x006bf9f0,replaced,"ECBase::ECString::AssignInt: String helper; Rust's str/String, parse and format replace it."
 0x006bfae0,replaced,"SmartData::Attribute<GUI::DragData*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetTextInto: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006bfb00,replaced,"SmartData::Attribute<GUI::DragData*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x006bfc80,replaced,CCCreature::OnAnimEventDeathblowDieMerge: the die-merge clip event plays the killer's death row; as above
+0x006c1310,not-needed,CCCreature::RegisterMessageHandlers: message handler registration; the host routes messages
+0x006c13e0,not-needed,CCCreature::RegisterClass: class registration
+0x006c1e00,not-needed,"CCCreature::LoadAppearance: SetAppearance(a, b, c, d) wrapper; objects appearance_changed"
 0x006c2320,replaced,CameraRig::GetCutsceneCameraView: The cutscene's camera view copied into the rig: conversation/cutscene.rs places the camera from the cutscene player each frame.
 0x006c2360,replaced,"CameraRig::GetOrbitRadius: The explore camera's orbit (radius, centre, direction, offsets, collision mode) is camera.rs's data and rules, not a rig record."
 0x006c2520,replaced,CameraRig::SetObjectFade: The near fade of objects touching the camera: camera/near_fade.rs sets and reads the fade per creature.
@@ -7070,6 +7274,13 @@ gog,decision,note
 0x006eb320,not-needed,SetActiveQuestMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x006eb390,not-needed,"SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006eb450,not-needed,SetActiveQuestMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x006eb600,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x006eb690,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x006eb6a0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x006eb6b0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x006ecfe0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x006ed1a0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x006ed1c0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x006ed4b0,replaced,"SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::operator=: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006eeb10,not-needed,"Vector_RemoveValue: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
 0x006eeb80,not-needed,"SmartData::Attribute<ECBase::ECDynArray<JournalEntry*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -7168,8 +7379,14 @@ gog,decision,note
 0x006f1a90,not-needed,"SmartData::Attribute<ECBase::ECDynArray<PlotTip*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f1b10,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ConversationRecord*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006f1b90,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006f3530,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x006f3620,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x006f3630,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x006f3640,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x006f3650,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x006f39d0,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x006f4150,replaced,Journal::AddCodexEntry: Codex::add_entry (world/codex.rs).
+0x006f4b40,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x006f4cd0,replaced,"Messages::RegisterText<SetActiveQuestMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x006f4d90,replaced,"Convert::StringToUint16: String helper; Rust's str/String, parse and format replace it."
 0x006f4e40,replaced,"Convert::Uint16ToString: String helper; Rust's str/String, parse and format replace it."
@@ -7208,7 +7425,13 @@ gog,decision,note
 0x006fd500,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ArmyInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006fd8e0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<ArmyInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x006fdee0,replaced,"SmartData::Attribute<ECBase::ECDynArray<GUI::HighlightInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x006fe200,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x006fe290,replaced,record or file field storage: DAOLib's reader and the journal in the core hold it
 0x006fe370,replaced,"stdext::hash_map<unsigned int,?>::lower_bound: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006feab0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x006feca0,not-needed,save-schema declaration: DAOLib reads and writes the save format
+0x006fef20,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x006fefa0,replaced,the manager singleton: the Bark entities and the ambient systems replace it
 0x006ffb30,not-needed,HideGUIScreenMessage::HideGUIScreenMessage_FromName: message constructor (stores arguments into fields); plumbing.
 0x006ffb90,not-needed,HideGUIScreenMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x006ffbd0,not-needed,HideGUIScreenMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -8334,6 +8557,8 @@ gog,decision,note
 0x007510d0,not-needed,"SmartData::Attribute::Get`adjustor{568}': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007510e0,not-needed,"SmartData::Attribute<ECBase::ECString,SmartData::NoMemberLookup,SmartData::ExternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00751110,not-needed,"SmartData::Attribute<ItemRepository*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x007515d0,not-needed,`CCObject::CCObject_copy`: a copy constructor (the renderer's clones).
+0x00752b80,not-needed,`CCObject::ReleaseAnimation`: releases the animation set: the host's.
 0x00759fe0,replaced,"SmartData::Attribute<AbilityInstance*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0075a000,not-needed,"SmartData::Attribute<Ability*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0075a010,not-needed,"SmartData::Attribute<Ability*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -9674,32 +9899,126 @@ gog,decision,note
 0x007ccc20,not-needed,"MeleeRings::DestroyRings (the second entry of the same code, an adjustor): Clear(true); Rust drops the rings."
 0x007ccc30,replaced,"MeleeRings::At: makes rings up to an index on first use; Rings in combat/melee_ring.rs makes a target's rings (ring_geoms, the appearance's and the meleering tables') when it is first claimed, and a ring that does not exist answers nothing (creatures_in_ring)."
 0x007ccd20,not-needed,MeleeRings::~MeleeRings: DestroyRings then the vector's storage; Rust drops the rings.
+0x007ccd70,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007cd050,replaced,field store of the view (+0x70..+0x90); the camera drive is Bevy's
+0x007cd120,replaced,delegates to Conversation::FindParticipant
+0x007cd140,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007cd160,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007cd250,replaced,delegates to the player's FindConversationParticipant
+0x007cd270,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007cd340,replaced,a field store (the look-at applies at once on the next update): the host's look-at
+0x007cd360,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007cd400,replaced,"a facing's forward vector from a quaternion with a dirty flag: the entity's Transform, whose forward Bevy derives"
 0x007cd750,not-needed,"WStringArray::WStringArray: Container, registry or hash helper; Rust's std collections replace it."
+0x007cd7f0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007cd860,replaced,GetDoubleAtOffset: a field read at an offset of a record; a Rust struct field.
+0x007cdc40,replaced,field store of the stage place and turn (+0xA0..+0xBC) when a stage is set
+0x007cdd10,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007cdd30,replaced,"picks the position source (scene object, animation base or mapped creature): Bevy transforms replace it"
+0x007cdde0,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007cdea0,replaced,"as GetPosition, for the turn"
+0x007cdf30,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007ce0d0,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007ce1b0,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007ce290,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007ce330,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007ce3a0,replaced,"picks the facial player from the mapped creature, the scene object or the animation base: Bevy entities replace it"
+0x007ce410,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007ce490,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007ce600,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007ce960,replaced,"stops the facial player (1, 1) and clears +0x48: the face player's stop at release (face.rs)"
 0x007cec90,replaced,"Gff4::StructReader::ReadDouble: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x007cece0,not-needed,"WStringArray::Clear: Container, registry or hash helper; Rust's std collections replace it."
 0x007ced20,not-needed,"WStringArray::Resize: Container, registry or hash helper; Rust's std collections replace it."
 0x007cee30,replaced,"ECBase::ECDynArray<EC::Cutscene::Actor::Action*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x007cee60,replaced,container helper: Vec and slices replace it
+0x007cf410,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007cf730,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007cf800,replaced,PhysX 5: none (the legacy PxCloth was removed in 5.0; PxDeformableSurface is GPU-only); render/cloth.rs simulates the cloth itself (#363)
 0x007cfe70,replaced,"an event key's string (field 3): daolib-sys ClipEvent.text, put into the Bevy clip by creature/node_events.rs add_events and anim.rs"
+0x007d0640,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007d06c0,replaced,tells the entity its room from the area's RoomAt and keeps the room id: the host's room tracking
+0x007d0750,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007d0b20,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007d18a0,replaced,Stage::GetPlaceCount: DAOLib's core reads the stage file's places and cameras (daolib_shim); staging.rs and the cutscene player look them up by tag.
 0x007d1900,replaced,Stage::GetPlaceAt: DAOLib's core reads the stage file's places and cameras (daolib_shim); staging.rs and the cutscene player look them up by tag.
 0x007d19a0,replaced,Stage::FindPlaceByTag: DAOLib's core reads the stage file's places and cameras (daolib_shim); staging.rs and the cutscene player look them up by tag.
 0x007d1af0,replaced,Stage::GetCameraCount: DAOLib's core reads the stage file's places and cameras (daolib_shim); staging.rs and the cutscene player look them up by tag.
 0x007d1b50,replaced,Stage::GetCameraAt: DAOLib's core reads the stage file's places and cameras (daolib_shim); staging.rs and the cutscene player look them up by tag.
 0x007d1bf0,replaced,Stage::FindCameraByTag: DAOLib's core reads the stage file's places and cameras (daolib_shim); staging.rs and the cutscene player look them up by tag.
+0x007d1d40,replaced,"reads a stage place by tag (position field 4, orientation 5, default 0,0,0,1; false if absent): DAOLib's Stage reader"
+0x007d1ea0,replaced,"reads a stage camera by tag (position, orientation, fov default 0, look type, tags): DAOLib's Stage reader"
+0x007d2350,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007d2e70,replaced,"EC::Cutscene::ReadAreaTagAndLodPosition: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x007d3600,replaced,"a stage place's raw position by tag, zeroed if absent: DAOLib's Stage reader"
+0x007d3830,replaced,container helper: Vec and slices replace it
+0x007d38b0,replaced,container helper: Vec and slices replace it
+0x007d3910,replaced,container helper: Vec and slices replace it
+0x007d3bc0,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007d4410,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
 0x007d55f0,replaced,"ECBase::ECDynArray<EC::Cutscene::Actor::ClipRecord>::RemoveAt: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
+0x007d67e0,replaced,container helper: Vec and slices replace it
 0x007d7080,not-needed,"CutscenePlayer::BindRecord::BindRecord: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007d7100,not-needed,"CutscenePlayer::BindRecord::operator=: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x007d7640,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007d7ac0,replaced,"ECBase::ECDynArray<Resources>::SwapRemoveAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007d7b80,not-needed,"Elem16::Elem16: Container, registry or hash helper; Rust's std collections replace it."
+0x007d7ce0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007d7d50,replaced,"cutscene player plumbing (load, resource wait, sound project, view): cutscene.rs and Bevy assets replace it"
+0x007d8140,replaced,"cutscene player plumbing (load, resource wait, sound project, view): cutscene.rs and Bevy assets replace it"
+0x007d9040,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007d90a0,replaced,loads an action's curves from the .cut: DAOLib's Cutscene reader holds them
+0x007d9270,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007d95c0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007d9660,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007d96d0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007d9760,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007d99b0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007d9a80,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007da530,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007da800,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007da950,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007da970,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007dac80,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007daca0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007dacc0,not-needed,ActionLightRadius constructor.
 0x007dace0,not-needed,ActionLightIntensity constructor.
 0x007dad00,not-needed,ActionLightColor constructor.
+0x007dad20,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007db3e0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007db900,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007dba30,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dba50,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007dbb40,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dbb60,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007dc0b0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dc430,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dc580,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007dc690,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dc700,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dc940,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007dc9d0,replaced,"PhysX 5: PxActor::setActorFlag(eDISABLE_SIMULATION) / cloth enable; creature/cutscene toggle, conversation/cutscene.rs"
+0x007dca60,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007dcaf0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007dcc60,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007dcd30,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007dce10,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007dce30,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dce50,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007dd050,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dd0b0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dd380,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dd8d0,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007dda00,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007de460,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007de970,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007deac0,replaced,"actor model, skeleton and animation-tree plumbing: Bevy entities and creature/anim.rs replace it"
+0x007decb0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007df4a0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
+0x007df530,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
+0x007dfc60,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007e04e0,not-needed,"EC::Cutscene::Actor::~Actor: teardown of the cutscene actor; its one rule (slot 1 of the body overlay set to 0 for race 1000) belongs to paragon_core::animation::body_overlay, which nothing in the app plays yet."
+0x007e3330,replaced,"a wrapper: -1 or no object binds none, else BindObjectToActor; cutscene.rs bind"
 0x007e45e0,not-needed,CCAreaOfEffectObject::FreeStateBuffers frees the state-animation buffers; Paragon keeps no per-state animation buffers
 0x007e4680,not-needed,"CCAreaOfEffectObject::SetStateAnimation sets a state's anim_NN visual; the area's visual is the effect's crust row, drawn by the host"
 0x007e4780,not-needed,CCAreaOfEffectObject::AIUpdate only moves the state-animation flags (state 1 to 2) and a visual-ready flag; no rule
@@ -9763,6 +10082,22 @@ gog,decision,note
 0x007ee8f0,replaced,"GetCameraPlace feeds the position blend's target, absent in explore: the camera is placed from the orbit, camera/explore.rs place"
 0x007eea40,not-needed,destructor
 0x007eea50,not-needed,scalar deleting destructor
+0x007eef00,replaced,container helper: Vec and slices replace it
+0x007ef400,replaced,a linear search of the participant records by id: participants.rs holds it
+0x007ef4c0,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
+0x007ef520,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
+0x007efcc0,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
+0x007efd80,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
+0x007efe40,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
+0x007f0010,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
+0x007f0050,replaced,record or file field storage: DAOLib's reader and the journal in the core hold it
+0x007f00a0,replaced,record or file field storage: DAOLib's reader and the journal in the core hold it
+0x007f00f0,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
+0x007f0120,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
+0x007f0170,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
+0x007f01c0,replaced,a field read of the .dlg: DAOLib's ConversationLine holds it
+0x007f27d0,replaced,resolves the creature from the object id and calls BindLookAt: participants.rs bind
+0x007f2d50,replaced,resolves the creature from the object id and calls ReleaseLookAt: participants.rs release
 0x007f3120,replaced,"PortraitRenderer::UpdateGraphicsObject: The portrait's render target and scene are Bevy entities, made and despawned with the portrait (ui/portrait.rs); the queued-screenshot flush is its readback"
 0x007f3950,replaced,"PortraitRenderer::Release: The portrait's render target and scene are Bevy entities, made and despawned with the portrait (ui/portrait.rs); the queued-screenshot flush is its readback"
 0x007f3d00,not-needed,PortraitRenderer::~PortraitRenderer: Destructor thunk; Rust Drop replaces it

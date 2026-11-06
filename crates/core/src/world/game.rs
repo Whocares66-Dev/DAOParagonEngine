@@ -252,10 +252,12 @@ impl Functions<'_> {
             return Ok(());
         }
         match command {
+            // GetHero 0x00660AA0: handler (DAOLib dev/script_commands)
             502 => m.push(Value::Object(self.world.hero())),
             // SetCreaturesGlobalMaxTimeBeforeDecay (0x00665630): the engine's global, stored as given (decay.rs).
             702 => self.world.decay.total_ms = f64::from(m.pop_int()?),
             // #34: GetPartyLeader: the leader (+0x1E8), apart from control (party.rs).
+            // GetPartyLeader 0x0066AC20: handler (DAOLib dev/script_commands)
             624 => m.push(Value::Object(crate::party::leader(self.world))),
             150 => {
                 // GetAppearanceType (0x0065D6D0, DAOLib dev/script_commands/bio_appearance.md): a
@@ -268,6 +270,7 @@ impl Functions<'_> {
                 });
                 m.push(Value::Int(v));
             }
+            // GetName 0x0066BBA0: handler (DAOLib dev/script_commands)
             275 => {
                 // The object's name: as `SetName` gave it, else its tag until names are read
                 // from the talk table.
@@ -284,12 +287,14 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 m.push(Value::Int(self.world.is_hero(o).into()));
             }
+            // IsFollower 0x00660CF0: handler (DAOLib dev/script_commands)
             129 => {
                 // A member of the player's party, the hero too (core_h's IsPartyMember is this):
                 // party.rs.
                 let o = m.pop_object()?;
                 m.push(Value::Int(crate::party::in_party(self.world, o).into()));
             }
+            // GetFollowerState 0x0065E670: handler (DAOLib dev/script_commands)
             399 => {
                 // As SetFollowerState set it; FOLLOWER_STATE_INVALID until then, but for the hero,
                 // FOLLOWER_STATE_ACTIVE (1): read, chargen's end (0x0069DF10) creates the hero and calls
@@ -302,8 +307,10 @@ impl Functions<'_> {
                 m.push(Value::Int(state.unwrap_or(if hero { 1 } else { 0 })));
             }
             83 => {
+                // GetParty (0x00651610) is a stub: it pops its argument and pushes OBJECT_INVALID, whatever it is given
+                // (DAOLib dev/script_commands/plotman.md; `GetPartyLeader` and `GetPartyPoolList` are the working ones).
                 m.pop_object()?;
-                m.push(Value::Object(self.world.party()));
+                m.push(Value::Object(OBJECT_INVALID));
             }
             504 => {
                 // The player's party (party.rs), whichever creature is asked about.
@@ -315,27 +322,31 @@ impl Functions<'_> {
                 m.push(Value::Array(0x43, party));
             }
             // GetPartyPoolList: the party and every follower in its pool (party.rs).
+            // GetPartyPoolList 0x00672AC0.
             395 => {
                 let pool = crate::party::pool(self.world).into_iter().map(Value::Object).collect();
                 m.push(Value::Array(0x43, pool));
             }
             149 => {
+                // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters), an object as
+                // its tag ("" for an id that is no object); any other type, a string too, is the text below.
                 let v = m.pop()?;
                 let s = match v {
                     Value::Int(i) => i.to_string(),
-                    Value::Float(f) => format!("{f:.9}"),
-                    Value::String(s) | Value::Resource(s) => s.to_string(),
-                    Value::Object(o) => format!("{o:x}"),
-                    other => format!("{other:?}"),
+                    Value::Float(f) => format!("{f:.6}").chars().take(30).collect(),
+                    Value::Object(o) => self.world.get(o).map_or_else(String::new, |o| o.tag.clone()),
+                    _ => "(can not cast variable to string)".to_string(),
                 };
                 m.push(Value::String(Arc::from(s)));
             }
+            // LogTrace 0x006688A0: the channel is ignored by the exe (always the Script channel), the target never appears.
             143 => {
                 let channel = m.pop_int()?;
                 let entry = m.pop_string()?;
                 m.pop_object()?;
                 self.log.push(format!("[{channel}] {entry}"));
             }
+            // DEBUG_PrintToScreen 0x0064E290: three pops, nothing shown.
             81 => {
                 // DEBUG_PrintToScreen: to the log.
                 let text = m.pop_string()?;
@@ -343,20 +354,24 @@ impl Functions<'_> {
                 m.pop_float()?;
                 self.log.push(format!("screen: {text}"));
             }
+            // Warning 0x0064E450 (shared with SendToRunDatabase 174): pops the string, shows nothing.
             674 => {
                 let s = m.pop_string()?;
                 self.log.push(format!("warning: {s}"));
             }
+            // IsStringEmpty 0x00657D80: handler (DAOLib dev/script_commands)
             104 => {
                 let s = m.pop_string()?;
                 m.push(Value::Int(s.is_empty().into()));
             }
+            // SendGameEventRunDatabase 0x0064E4E0: pops its arguments, sends nothing.
             175 => {
                 // SendGameEventRunDatabase: the game's telemetry, nothing to play.
                 for _ in 0..8 {
                     m.pop()?;
                 }
             }
+            // GetArraySize 0x006608F0: handler (DAOLib dev/script_commands)
             708 => match m.pop()? {
                 Value::Array(_, elements) => m.push(Value::Int(elements.len() as i32)),
                 v => return Err(format!("an array wanted, {v:?} found")),
@@ -402,6 +417,7 @@ impl Functions<'_> {
                 }
             }
             // GetLowResTimer: the game's clock in milliseconds.
+            // GetLowResTimer 0x0064E960 pushes GetTickCount() (ms since Windows started); the world clock stands in.
             176 => m.push(Value::Int((self.world.now * 1000.0) as i32)),
             237 => {
                 let o = m.pop_object()?;
@@ -410,6 +426,7 @@ impl Functions<'_> {
                 self.property_rows();
                 m.push(Value::Int(self.world.is_dead(o).into()));
             }
+            // GetPlotResRef 0x0065FD30: handler (DAOLib dev/script_commands)
             742 => {
                 // GetPlotResRef: the plot's resref; "" for a plot not known (wrappers_h then
                 // names it by what it was given).
@@ -417,12 +434,14 @@ impl Functions<'_> {
                 let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default();
                 m.push(Value::String(Arc::from(resref)));
             }
+            // GetPlotEntryName 0x00660390: handler (DAOLib dev/script_commands)
             665 => {
                 // GetPlotEntryName: the plot's name, its id in the talk table; -1 for none.
                 let plot = m.pop_string()?;
                 let name = self.plot(&plot).map_or(-1, |p| p.name as i32);
                 m.push(Value::Int(name));
             }
+            // GetPlotFlagName 0x0065FFB0: handler (DAOLib dev/script_commands)
             743 => {
                 // GetPlotFlagName: the flag's constant as the plot names it; "" for none.
                 let plot = m.pop_string()?;
@@ -433,6 +452,7 @@ impl Functions<'_> {
                     .unwrap_or_default();
                 m.push(Value::String(Arc::from(name)));
             }
+            // GetPartyPlotFlag 0x00660200: handler (DAOLib dev/script_commands)
             660 => {
                 // GetPartyPlotFlag(oParty, strPlot, nFlag, nCallScript): there is one party.
                 let owner = m.pop_object()?;
@@ -485,6 +505,7 @@ impl Functions<'_> {
                 };
                 m.push(Value::Int(v));
             }
+            // SetCreatureProperty 0x00669890: handler (DAOLib dev/script_commands)
             740 => {
                 let o = m.pop_object()?;
                 let property = m.pop_int()?;
@@ -492,6 +513,7 @@ impl Functions<'_> {
                 let kind = m.pop_int()?;
                 self.set_property(o, property, kind, value);
             }
+            // GetM2DAString 0x00653EF0, GetM2DAResource 0x00654150, GetM2DAFloat 0x006547C0: handler (DAOLib dev/script_commands)
             9 | 13 | 138 | 667 => {
                 let table = m.pop_int()?;
                 let column = m.pop_string()?;
@@ -510,12 +532,14 @@ impl Functions<'_> {
                 });
             }
             // GetM2DAColumns: 0 where the table is not there.
+            // GetM2DAColumns 0x00654AE0: handler (DAOLib dev/script_commands)
             12 => {
                 let table = m.pop_int()?;
                 let columns = self.data.and_then(|d| d.m2da_columns(table));
                 m.push(Value::Int(columns.unwrap_or(0)));
             }
             // GetTlkTableString: the gender's variant, else the string; empty where there is none.
+            // GetTlkTableString 0x00654B50: handler (DAOLib dev/script_commands)
             14 => {
                 let id = m.pop_int()?;
                 let gender = m.pop_int()?;

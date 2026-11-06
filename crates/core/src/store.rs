@@ -339,6 +339,7 @@ pub fn buy_message(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: 
 /// The stores' getters and setters (stores.md): GetStoreMoney 448, GetStoreMaxBuyPrice 450, GetStoreMarkUp 452,
 /// GetStoreMarkDown 313 and SetStoreMoney 449, SetStoreMaxBuyPrice 451, SetStoreMarkUp 453, SetStoreMarkDown 314. A
 /// store's values are `StoreData`.
+// GetStoreMaxBuyPrice 0x0065A9F0, SetStoreMaxBuyPrice 0x0065AA60, SetStoreMarkUp 0x0065AAD0, SetStoreMarkDown 0x0065ABC0.
 const STORE_GETTERS: [u16; 4] = [448, 450, 452, 313];
 const STORE_SETTERS: [u16; 4] = [449, 451, 453, 314];
 

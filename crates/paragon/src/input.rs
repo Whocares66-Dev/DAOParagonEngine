@@ -60,7 +60,12 @@ impl Plugin for InputPlugin {
             )
             .add_systems(
                 PreUpdate,
-                (contexts::interface, contexts::game_mode, contexts::cursor)
+                (
+                    contexts::interface,
+                    contexts::game_mode,
+                    contexts::effect_groups,
+                    contexts::cursor,
+                )
                     .chain()
                     .in_set(InputSet::Contexts),
             )

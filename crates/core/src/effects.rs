@@ -35,7 +35,7 @@ use death::finish_death;
 pub const EFFECT: u8 = 0x13;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`, `_TEMPORARY` and `_DEATH`.
-const DURATION_INSTANT: i32 = 1;
+pub(crate) const DURATION_INSTANT: i32 = 1;
 pub const DURATION_TEMPORARY: i32 = 2;
 pub const DURATION_DEATH: i32 = 6;
 

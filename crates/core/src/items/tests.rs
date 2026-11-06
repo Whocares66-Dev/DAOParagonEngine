@@ -568,14 +568,14 @@ fn removed_counted_found_and_moved() {
     // RemoveItem with 0 takes the whole stack, with 10 of 30 splits.
     call(&mut w, &data, c, 403, &[O(arrows), I(10)]);
     assert_eq!(call(&mut w, &data, c, 300, &[O(arrows)]), [I(20)]);
-    // The split's copy is taken and its holder told: INVENTORY_REMOVED of the copy, not of the stack.
+    // The split's copy is taken, and its holder, outside the party, is told nothing (`CCCreature::OnItemRemoved` 0x006A2FA0).
     let removed: Vec<u32> = w
         .pending_events()
         .into_iter()
         .filter(|(to, q)| *to == c && q.event.kind == EVENT_INVENTORY_REMOVED)
         .map(|(_, q)| q.event.objects[0])
         .collect();
-    assert!(matches!(removed[..], [copy] if copy != arrows && w.get(copy).is_none_or(|o| o.destroy_at.is_some())));
+    assert!(removed.is_empty());
     call(&mut w, &data, c, 403, &[O(arrows), I(0)]);
     assert!(w.get(arrows).is_none());
     // Two swords tagged "x", one worn: counted 1 each; GetItemPossessedBy finds the
@@ -1659,7 +1659,8 @@ fn a_stow_raises_removed_and_added_and_unequips_the_active_sets_items_only() {
     while let Some((to, q)) = f.world.next_due_to() {
         kinds.push((q.event.kind, to));
     }
-    assert_eq!(kinds.iter().filter(|k| k.0 == EVENT_INVENTORY_REMOVED).count(), 3);
+    // The follower, outside the party, is told nothing of what leaves it (`CCCreature::OnItemRemoved` 0x006A2FA0).
+    assert_eq!(kinds.iter().filter(|k| k.0 == EVENT_INVENTORY_REMOVED).count(), 0);
     assert_eq!(
         kinds
             .iter()
@@ -2170,12 +2171,35 @@ fn an_item_choosing_its_slot_takes_the_first_fitting_one_and_passes_irremovables
     assert_eq!(f.find_equip_slot(c, two, -1), None, "the main hand is irremovable");
 }
 
+/// `CCCreature::OnItemRemoved` (0x006A2FA0): the holder's override of the base call that raises INVENTORY_REMOVED sets the
+/// item flag "no inventory events" for a creature that is not in the party, so an item leaving a stranger's pack tells nobody.
+#[test]
+fn an_item_leaving_a_creature_outside_the_party_raises_no_removed_event() {
+    let data = Tables::new();
+    let (mut w, stranger) = rigged(&data);
+    let item = made(&mut w, 2);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.put_in(stranger, item);
+        f.take_item(item);
+    }
+    let told = w
+        .take_due_for_test()
+        .into_iter()
+        .filter(|(_, e)| e.kind == EVENT_INVENTORY_REMOVED)
+        .count();
+    assert_eq!(told, 0);
+}
+
 /// `CCItem::EventHandler` (0x00753B10): a held item destroyed by the engine's destroy event leaves its holder with the events
 /// of a removal first (INVENTORY_REMOVED to the holder), and the event 0x10 uses up one of a stack, the last destroying it.
 #[test]
 fn a_destroyed_held_item_is_removed_first_and_consume_takes_one_then_the_item() {
     let data = Tables::new();
-    let (mut w, c) = rigged(&data);
+    let (mut w, _) = rigged(&data);
+    // The hero, who is in the party: a creature outside it is told nothing of a removal (`CCCreature::OnItemRemoved` 0x006A2FA0).
+    let c = w.hero();
     let item = made(&mut w, 2);
     let second = made(&mut w, 2);
     w.get_mut(item).unwrap().item.as_mut().unwrap().stack = 2;

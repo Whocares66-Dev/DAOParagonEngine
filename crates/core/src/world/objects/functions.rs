@@ -1,8 +1,8 @@
 //! The script functions of objects, by their numbers in script.ldf.
 
-use super::shapes::{direction, facing_along};
+use super::shapes::{direction, face_along, facing_along};
 use super::{MAX_HEALTH, PLACEABLE_ACTION, PLACEABLE_STATE};
-use crate::commands::Location;
+use crate::commands::{CommandData, JUMP_TO_LOCATION, Location};
 use crate::effects::EFFECT;
 use crate::interface::GameMode;
 use crate::vm::functions::Functions;
@@ -21,6 +21,8 @@ pub(super) const PLAYER: u8 = 0x15;
 /// The radius of the movement path `ISLOCATIONSAFE` (0x0065AF40) builds, `MovementPath::SetRadius(0.5, -1)`: a literal, no
 /// creature's PerSpace (the script command has no object).
 const LOCATION_SAFE_RADIUS: f32 = 0.5;
+/// GetSafeLocation's search radius (0x0065B0D0 pushes the float at 0x00AE72FC).
+const GET_SAFE_LOCATION_RADIUS: f32 = 20.0;
 
 /// How far a safe SetPosition searches for a safe spot (0xAE7308).
 pub(super) const SAFE_POSITION_REACH: f32 = 5.0;
@@ -31,10 +33,13 @@ const SNAP_MOVE: f32 = 0.05;
 /// in the object's state and its default: the template's where the host gives it, else as
 /// scripts set it.
 const FIELDS: &[(u16, u16, &str, i32)] = &[
+    // SetPlaceableState 0x0065EE60 (CCPlaceable::SetState 0x0074F9D0).
     (286, 287, PLACEABLE_STATE, 0),
     // The use action under way (PLACEABLE_ACTION_*), which the host sets as it sends
     // EVENT_TYPE_USE.
+    // GetPlaceableAction 0x0065EF60 (the word at +0x68C).
     (152, 0, PLACEABLE_ACTION, 0),
+    // GetPlaceableTreasureRank 0x0065F220 (+0x6BC), GetPlaceableTreasureCategory 0x0065F280 (+0x6C0).
     (818, 0, "treasure_rank", 0),
     (817, 0, "treasure_category", 0),
     // AutoRemoveKey and PickLock: every placeable has its constructor's values from its making (`placeables::init_fields`).
@@ -45,6 +50,7 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
     (411, 0, "trap_detection_difficulty", 0),
     (0, 416, "trap_detected", 0),
     (0, 751, "plot_giver", 0),
+    // SetPlaceableHealth 0x0065A250 (CCPlaceable 0x0074E8E0: +0x66C stored with no clamp to the maximum; the death side for a value of 0 or less).
     (0, 234, "health", 0),
     // Whether a conversation is set on it (the template's, which the host says).
     (444, 0, "has_conversation", 0),
@@ -70,9 +76,39 @@ const OBJECT_ONLY: &[u16] = &[444, 838];
 const NOT_PLACEABLE: i32 = -1;
 
 /// A placeable's text field by its getter's number and its key in the object's `strings`.
+// GetPlaceablePopupText 0x0065F2E0 (LocPopupText +0x5B8), GetPlaceableKeyTag 0x0065F0E0 (KeyName +0x574).
 const TEXTS: &[(u16, &str)] = &[(356, "popup_text"), (156, "key_tag")];
 
+/// The text between `<summary>` and `</summary>` (GetPlotSummary 0x006640B0): empty where the text has no such pair.
+pub(super) fn plot_summary(text: &str) -> &str {
+    const OPEN: &str = "<summary>";
+    let Some(start) = text.find(OPEN).map(|i| i + OPEN.len()) else {
+        return "";
+    };
+    text.find("</summary>")
+        .filter(|&end| end >= start)
+        .map_or("", |end| &text[start..end])
+}
+
 impl Functions<'_> {
+    /// `CCObject::OnAnimEventVFXInstant` (0x00696DE0), the animation event 38 "VFXInstant" of a clip: the event's string is
+    /// the visual effect's row (`ForScript_StringToInt`, 0x004C0950, `wcstol` with base 0); a row of 0, or a model whose
+    /// level of detail is above 2 (`Lod::IsModelLevelAtMost2`, the host's: `model_level_at_most_2`), does nothing. Else an
+    /// instant type-4 effect (duration type 1, int 0 the row, duration 0) with the object as its creator is added to the
+    /// object's effects holder (`SEffectsHolder::AddEffect`, 0x007A1920): an instant visual is never kept, so it goes to the
+    /// host to play once (`World::instant_visuals`). The host calls this where its clip raises the event.
+    pub fn anim_event_vfx_instant(&mut self, object: u32, text: &str, model_level_at_most_2: bool) {
+        let row = crate::vm::strings::wcstol(text);
+        if row == 0 || !model_level_at_most_2 {
+            return;
+        }
+        let mut e = self.new_effect(crate::effects::TYPE_VISUAL_EFFECT, object);
+        e.duration_type = crate::effects::DURATION_INSTANT;
+        e.duration = 0.0;
+        e.ints = vec![row];
+        self.apply_effect(object, e);
+    }
+
     /// An object array's ids.
     fn pop_objects(m: &mut Machine) -> Result<Vec<u32>, String> {
         match m.pop()? {
@@ -149,6 +185,7 @@ impl Functions<'_> {
         }
         match command {
             // Objects.
+            // UT_GetNearestObjectByTag 0x0066DB20: handler (DAOLib dev/script_commands)
             360 => {
                 // UT_GetNearestObjectByTag: of any type, in the object's area, inactive ones too:
                 // the exe's search filter (0x0067FEC0) leaves out an inactive object only when no
@@ -241,6 +278,7 @@ impl Functions<'_> {
                 ids.sort_unstable();
                 m.push(Value::Array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
             }
+            // IsObjectHostile 0x0065BA20: handler (DAOLib dev/script_commands)
             468 => {
                 // By their groups, as GetGroupHostility, unless the target's reaction is
                 // overridden (SetReactionOverride): the same answer perception takes.
@@ -337,6 +375,7 @@ impl Functions<'_> {
                 ids.sort_unstable();
                 m.push(Value::Array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
             }
+            // SetName 0x0066BA00: handler (DAOLib dev/script_commands)
             276 => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;
@@ -433,6 +472,7 @@ impl Functions<'_> {
                 }
                 self.world.place(o);
             }
+            // GetOrientation 0x00655290: handler (DAOLib dev/script_commands)
             656 => {
                 let o = m.pop_object()?;
                 let v = self.world.get(o).map_or([0.0; 3], |o| {
@@ -443,11 +483,15 @@ impl Functions<'_> {
             }
             657 => {
                 let o = m.pop_object()?;
-                let [x, y, _] = m.pop_vector()?;
-                if let Some(o) = self.world.get_mut(o)
-                    && (x != 0.0 || y != 0.0)
-                {
-                    o.facing = facing_along(x, y);
+                // SetOrientation 0x00655340 stores normalize(v) (0x00451A30): a vector of squared length 1e-6 or less is
+                // (1, 0, 0), east. A vertical one has no ground direction here and is left.
+                let [x, y, z] = m.pop_vector()?;
+                if let Some(o) = self.world.get_mut(o) {
+                    if x * x + y * y + z * z <= 1e-6 {
+                        o.facing = facing_along(1.0, 0.0);
+                    } else if x != 0.0 || y != 0.0 {
+                        o.facing = facing_along(x, y);
+                    }
                 }
                 self.world.place(o);
             }
@@ -459,17 +503,32 @@ impl Functions<'_> {
                 m.push_vector(l.orientation.unwrap_or([x, y, 0.0]));
             }
             161 => {
-                // The angle from A's facing to B, counterclockwise: 0 ahead, 90 left, 180
-                // behind, 270 right.
+                // GetAngleBetweenObjects 0x00655910: b = normalize(A - B) in 3D (0x00451A30), s = SignedAngleBetween(A's
+                // orientation, b) (0x004D4D10: acos of the clamped dot, negated when the xy cross is negative), the answer
+                // s + 180: the angle from A's facing to B, counterclockwise, 0 ahead (360 exactly ahead), 90 left, 180
+                // behind, 270 right; either object missing is 0.0.
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
                 let angle = match (self.world.get(a), self.world.get(b)) {
                     (Some(a), Some(b)) => {
                         let f = direction(a.facing);
-                        let d = [b.position[0] - a.position[0], b.position[1] - a.position[1]];
-                        let cross = f[0] * d[1] - f[1] * d[0];
+                        let mut d = [0, 1, 2].map(|i| a.position[i] - b.position[i]);
+                        let sq = d.iter().map(|c| c * c).sum::<f32>();
+                        d = if sq <= 1e-6 {
+                            [1.0, 0.0, 0.0]
+                        } else {
+                            d.map(|c| c / sq.sqrt())
+                        };
                         let dot = f[0] * d[0] + f[1] * d[1];
-                        cross.atan2(dot).to_degrees().rem_euclid(360.0)
+                        let angle = if dot >= 1.0 {
+                            0.0
+                        } else if dot <= -1.0 {
+                            180.0
+                        } else {
+                            dot.acos().to_degrees()
+                        };
+                        let signed = if f[0] * d[1] - f[1] * d[0] < 0.0 { -angle } else { angle };
+                        signed + 180.0
                     }
                     _ => 0.0,
                 };
@@ -478,11 +537,14 @@ impl Functions<'_> {
             23 => {
                 let o = m.pop_object()?;
                 let p = m.pop_vector()?;
+                // SetFacingPosition 0x006556B0: the 3D direction normalized (0x00451A30), so a point within 1e-3 m of the
+                // object is east; straight above or below an active creature turns east and a placeable north.
                 if let Some(o) = self.world.get_mut(o) {
-                    let (x, y) = (p[0] - o.position[0], p[1] - o.position[1]);
-                    if x != 0.0 || y != 0.0 {
-                        o.facing = facing_along(x, y);
-                    }
+                    o.facing = face_along(
+                        o.kind,
+                        [p[0] - o.position[0], p[1] - o.position[1], p[2] - o.position[2]],
+                    )
+                    .unwrap_or(o.facing);
                 }
                 self.world.place(o);
             }
@@ -492,25 +554,29 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let target = m.pop_object()?;
                 let toward = m.pop_int()? != 0;
+                // SetFacingObject 0x00655790, as SetFacingPosition; the same spot is east, or west when facing away.
                 let at = self.world.get(target).map(|t| t.position);
                 if let (Some(at), Some(o)) = (at, self.world.get_mut(o)) {
-                    let (x, y) = (at[0] - o.position[0], at[1] - o.position[1]);
-                    if x != 0.0 || y != 0.0 {
-                        o.facing = if toward {
-                            facing_along(x, y)
-                        } else {
-                            facing_along(-x, -y)
-                        };
+                    let mut d = [at[0] - o.position[0], at[1] - o.position[1], at[2] - o.position[2]];
+                    let tiny = d.iter().map(|c| c * c).sum::<f32>() <= 1e-6;
+                    if tiny {
+                        d = [1.0, 0.0, 0.0];
                     }
+                    if !toward {
+                        d = d.map(|c| -c);
+                    }
+                    o.facing = face_along(o.kind, d).unwrap_or(o.facing);
                 }
                 self.world.place(o);
             }
+            // SetLocationPosition 0x0065B580: handler (DAOLib dev/script_commands)
             460 => {
                 let mut l = self.pop_location(m)?;
                 l.position = m.pop_vector()?;
                 let v = self.keep_location(l);
                 m.push(v);
             }
+            // SetLocationFacing 0x0065B6F0: handler (DAOLib dev/script_commands)
             658 => {
                 let mut l = self.pop_location(m)?;
                 // SetLocationFacing: the orientation from a script facing (locations.md), kept as the engine angle.
@@ -519,6 +585,7 @@ impl Functions<'_> {
                 let v = self.keep_location(l);
                 m.push(v);
             }
+            // SetLocationArea 0x00651000: handler (DAOLib dev/script_commands)
             462 => {
                 let mut l = self.pop_location(m)?;
                 l.area = m.pop_object()?;
@@ -562,11 +629,26 @@ impl Functions<'_> {
                 m.push(Value::Int(safe.into()));
             }
             659 => {
-                // No walkmesh to search: the location is taken as safe, on the ground (the found
-                // point is put on it, 0x0073E75B).
+                // GetSafeLocation (0x0065B0D0): CCArea::GetSafeLocation (0x0073E370) in the location's area, radius 20.0
+                // (0x00AE72FC) and a second float of 0, reachable, on the ground; the position alone is replaced, and only
+                // by a find: no area, or no spot, leaves the location as it came. Where the host has no walk grid to
+                // search the location is taken as safe, on the ground (the found point is put on it, 0x0073E75B).
+                // INFERRED: the probe's half-width is the second float, 0.
                 let mut l = self.pop_location(m)?;
-                if let Some(z) = self.data.and_then(|d| d.ground_height(l.position)) {
-                    l.position[2] = z;
+                if self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area) {
+                    let probe = self.safe_probe_at(l.area, 0.0, None);
+                    match self
+                        .data
+                        .and_then(|d| d.safe_location(l.position, GET_SAFE_LOCATION_RADIUS, &probe))
+                    {
+                        Some(Some(spot)) => l.position = spot,
+                        Some(None) => {}
+                        None => {
+                            if let Some(z) = self.data.and_then(|d| d.ground_height(l.position)) {
+                                l.position[2] = z;
+                            }
+                        }
+                    }
                 }
                 let v = self.keep_location(l);
                 m.push(v);
@@ -749,6 +831,7 @@ impl Functions<'_> {
                 m.push(Value::Int(ok.into()));
             }
             // Placeables.
+            // SetPlaceableActionResult 0x0065EEC0: handler (DAOLib dev/script_commands)
             151 => {
                 // SetPlaceableActionResult (0x0074FC10, lib-agent-2's reading): on success, the
                 // state its controller's row gives the action (SuccessN, or SuccessNa with the
@@ -787,34 +870,40 @@ impl Functions<'_> {
                 m.push(Value::Int(v));
             }
             // The plot actions control.
+            // SetPlotActionState 0x00665980: handler (DAOLib dev/script_commands)
             796 => {
                 let id = m.pop_int()?;
                 let state = m.pop_int()?;
                 self.plot_action_table();
                 self.world.plot_actions.set_state(id, state);
             }
+            // GetPlotActionState 0x006659E0: handler (DAOLib dev/script_commands)
             797 => {
                 let id = m.pop_int()?;
                 m.push(Value::Int(
                     self.world.plot_actions.states.get(&id).copied().unwrap_or(0),
                 ));
             }
+            // SetPlotActionCount 0x00665A50: handler (DAOLib dev/script_commands)
             798 => {
                 let id = m.pop_int()?;
                 let count = m.pop_int()?;
                 self.world.plot_actions.counts.insert(id, count);
             }
+            // GetPlotActionCount 0x00665AB0: handler (DAOLib dev/script_commands)
             799 => {
                 let id = m.pop_int()?;
                 m.push(Value::Int(
                     self.world.plot_actions.counts.get(&id).copied().unwrap_or(0),
                 ));
             }
+            // SetPlotActionSet 0x006658E0: handler (DAOLib dev/script_commands)
             810 => {
                 let set = m.pop_int()?;
                 self.plot_action_table();
                 self.world.plot_actions.set_set(set);
             }
+            // SetPlotActionsEnabled 0x00665930: handler (DAOLib dev/script_commands)
             795 => self.world.plot_actions.enabled = m.pop_int()? != 0,
             // SetPlotActionCooldown (0x00665B20, ForScript 0x006FCF40): the action, the seconds, the event type, the object it goes to
             // and the script (INFERRED: always five arguments, the compiler filling the default; the exe pops the string only
@@ -833,7 +922,8 @@ impl Functions<'_> {
             }
             // Plots, by their files (plots.rs).
             381 => {
-                // GetPlotSummary: the flag's journal text; "" for none.
+                // GetPlotSummary (0x006640B0): the flag's journal text (0x0075F520) cut to what lies between "<summary>"
+                // (0x00B08044) and "</summary>" (0x00B0802C); "" when the text is empty or lacks either marker.
                 let plot = m.pop_string()?;
                 let flag = m.pop_int()?;
                 let journal = self.plot(&plot).and_then(|p| p.flag(flag).map(|f| f.journal));
@@ -841,14 +931,16 @@ impl Functions<'_> {
                     .filter(|&j| j != u32::MAX)
                     .and_then(|j| self.data.and_then(|d| d.string(j as i32)))
                     .unwrap_or_default();
-                m.push(Value::String(Arc::from(text)));
+                m.push(Value::String(Arc::from(plot_summary(&text))));
             }
+            // GetPlotGUID 0x0065FE60: handler (DAOLib dev/script_commands)
             853 => {
                 // GetPlotGUID: the plot's GUID by its resref; "" for none.
                 let plot = m.pop_string()?;
                 let guid = self.plot(&plot).map(|p| p.guid.clone()).unwrap_or_default();
                 m.push(Value::String(Arc::from(guid)));
             }
+            // GetPlotFlagRewardId 0x00660100: handler (DAOLib dev/script_commands)
             181 => {
                 // GetPlotFlagRewardId: the flag's reward (a row of the rewards table); 0 for none.
                 let plot = m.pop_string()?;
@@ -865,6 +957,7 @@ impl Functions<'_> {
             // player controls, whatever conversation runs or none; no conversation state is read,
             // so a controlled follower is answered rather than the hero.
             438 => m.push(Value::Object(crate::party::controlled(self.world))),
+            // BeginConversation 0x0065D9A0: handler (DAOLib dev/script_commands)
             440 => {
                 // BeginConversation(oInitiator, oTarget, rDialogFile): asked of the host, which
                 // plays the target's conversation (or the one named) and says so (dialogue.rs).
@@ -876,6 +969,7 @@ impl Functions<'_> {
                 self.world.conversations.push((initiator, target, file));
                 m.push(Value::Int(1));
             }
+            // ClearAmbientDialogs 0x006510F0: handler (DAOLib dev/script_commands)
             626 => {
                 // None are playing, so clearing them succeeds.
                 m.pop_object()?;
@@ -883,22 +977,27 @@ impl Functions<'_> {
             }
             // Locals of type resource (`ScriptBackend::ForScript_GetLocalResource` 0x00703370, `ForScript_SetLocalResource`
             // 0x00704200).
+            // GetLocalResource 0x00657980: handler (DAOLib dev/script_commands)
             736 => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;
                 let r = self.world.get(o).and_then(|o| o.locals.resources.get(&*name)).cloned();
                 m.push(Value::Resource(Arc::from(r.unwrap_or_default())));
             }
+            // SetLocalResource 0x00657B40: handler (DAOLib dev/script_commands)
             737 => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let r = m.pop_string()?.to_string();
+                // ForScript_SetLocalResource (0x00704200): a declared name only.
+                let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 if let Some(o) = self.world.get_mut(o) {
-                    o.locals.resources.insert(name, r);
+                    crate::vm::functions::store(&mut o.locals.resources, name, r, declared_first);
                 }
             }
             // Locals of type location, player and item property (a location's: `ScriptBackend::ForScript_GetLocalLocation`
             // 0x00702FE0, `ForScript_SetLocalLocation` 0x00703EB0).
+            // GetLocalLocation 0x00656BC0: handler (DAOLib dev/script_commands)
             75 => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;
@@ -909,17 +1008,21 @@ impl Functions<'_> {
                 }));
                 m.push(v);
             }
+            // SetLocalLocation 0x00656D60: handler (DAOLib dev/script_commands)
             76 => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let l = self.pop_location(m)?;
+                // ForScript_SetLocalLocation (0x00703EB0): a declared name only, as the other setters.
+                let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 if let Some(o) = self.world.get_mut(o) {
-                    o.locals.locations.insert(name, l);
+                    crate::vm::functions::store(&mut o.locals.locations, name, l, declared_first);
                 }
             }
             // A player and an item property are kept as the handles given (no player or item
             // property structure is made here yet), the null handle where none was set. The exe
             // registers no implementation of 93 and 94 (DAOLib dev/script_commands.csv).
+            // GetLocalPlayer 0x00656EF0: handler (DAOLib dev/script_commands)
             78 | 93 => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;
@@ -931,10 +1034,12 @@ impl Functions<'_> {
                 };
                 m.push(kept.cloned().unwrap_or(Value::Engine(Engine { kind, id: 0 })));
             }
+            // SetLocalPlayer 0x00657070: handler (DAOLib dev/script_commands)
             79 | 94 => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let kind = if command == 79 { PLAYER } else { ITEM_PROPERTY };
+                let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 let v = m.pop()?;
                 if !matches!(v, Value::Engine(e) if e.kind == kind) {
                     return Err(format!("SetLocal ({command}) given {v:?}"));
@@ -946,10 +1051,14 @@ impl Functions<'_> {
                     } else {
                         &mut locals.item_properties
                     };
-                    map.insert(name, v);
+                    // ForScript_SetLocalPlayer (0x00703F50): a declared name only.
+                    if command == 94 || !declared_first || map.contains_key(&name) {
+                        map.insert(name, v);
+                    }
                 }
             }
             // The data tables.
+            // GetM2DARows 0x006549D0: handler (DAOLib dev/script_commands)
             11 => {
                 let table = m.pop_int()?;
                 let file = m.pop_string()?;
@@ -977,6 +1086,41 @@ impl Functions<'_> {
 }
 
 impl World {
+    /// `CCObject::QueueJumpToLocation` (0x0073D080): a JumpToLocation (command 10) for an object, queued as `QueueNewCommand`
+    /// (0x0073D000) does with its type's add behaviour (`commands::queue`). Its place is `position` in `area`, its second
+    /// vector the object's own orientation now (+0x130: the facing it holds), flag 0 `reachable` (the jump's safe spot is
+    /// asked reachable, 0x007A4100; `CommandJumpToLocation` 0x00670010 sets it too), at the front of the queue or the back.
+    /// The party follow's far-behind jump asks (spot, area, 1, 1, 0): reachable, in front, not static (0x00761133, DAOLib
+    /// dev/PARTY.md). False where there is no such object.
+    pub(crate) fn queue_jump_to_location(
+        &mut self,
+        object: u32,
+        position: [f32; 3],
+        area: u32,
+        reachable: bool,
+        front: bool,
+    ) -> bool {
+        let Some(facing) = self.get(object).map(|o| o.facing) else {
+            return false;
+        };
+        let mut command = CommandData {
+            kind: JUMP_TO_LOCATION,
+            location: Some(Location {
+                area,
+                position,
+                facing,
+                orientation: None,
+            }),
+            ..CommandData::default()
+        };
+        command.set_flag(0, reachable);
+        if front {
+            crate::commands::queue::queue_command_front(self, object, command, -1)
+        } else {
+            crate::commands::queue::queue_command_back(self, object, command, -1)
+        }
+    }
+
     /// `SetActive` of an object at once (CCCreature 0x006B5D90, the body of SetObjectActive without its animation). A
     /// creature in the active party is not deactivated: it only clears its +0x421 (0x00631830, 0x006B5D9C-0x006B5DC6, DAOLib
     /// dev/PARTY.md), so it stays active with its commands. A deactivation pending is cleared either way (0x00698CD0), and a

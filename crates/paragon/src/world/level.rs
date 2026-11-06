@@ -6757,6 +6757,11 @@ pub fn spawn_area(
         // it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
         if let Some(o) = world.0.get_mut(object) {
             o.state.extend(placed.instance_state());
+            // Its InteractRadius (+0x3CC), which CCObject's part of the reader (0x0069AAD0) reads with the current value as
+            // the default: the instance's where it has one (no .utp has the field), else the constructor's 0.
+            if let Some(r) = placed.fields.interact_radius {
+                o.interaction_radius = r;
+            }
         }
         if let Some(saved) = &placed.saved {
             crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
@@ -6838,6 +6843,10 @@ pub fn spawn_area(
             // Its own TeamId, Rank, TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields
             // 0x006C06F0 reads the .are instance (area.rs's instance_state; #275).
             o.state.extend(placed.instance_state());
+            // Its InteractRadius (+0x3CC, CCObject's part of the reader 0x0069AAD0): the instance's where it has one.
+            if let Some(r) = placed.fields.interact_radius {
+                o.interaction_radius = r;
+            }
             // Its WeaponsDrawn (the instance's, combat data +0xA): read at its load (0x006C04C0), which then draws its
             // weapons at once with no clip (0x006A8580(1, 0)); kept for the idle re-check (`scripting::idle_twitch`).
             if placed.weapons_drawn {
@@ -6882,6 +6891,21 @@ pub fn spawn_area(
             }
             // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.
             world.0.spawn_dead_pending.push(object);
+            // Its ambient idle (`ChooseAmbientIdle` 0x006A26D0, at the end of the template's read, 0x006C0BB1): the first pose
+            // of its AMBIENT_ANIM_PATTERN as its next animation, where its ambient state has ENABLED and SPAWNSTART.
+            let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+            let row = paragon_core::ambient_idle_row(
+                &world.0,
+                &data,
+                object,
+                &|r| crate::scripting::performer::row_loops(&data, r),
+                &|r| crate::scripting::performer::row_transition(&data, r),
+            );
+            if let Some(row) = row {
+                d.commands
+                    .entity(entity)
+                    .insert(crate::scripting::performer::StartRow(row));
+            }
         }
         d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));
         if !placed.active {

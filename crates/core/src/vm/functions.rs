@@ -289,11 +289,13 @@ impl Host for Functions<'_> {
             return self.party_function(m, command);
         }
         match command {
+            // PrintInteger 0x0064DF50: pops the value, then bPrepend; the exe writes nothing (the log line here is Paragon's trace).
             0 => {
                 let n = m.pop_int()?;
                 m.pop_int()?;
                 self.log.push(n.to_string());
             }
+            // PrintFloat 0x0064DFA0: four pops, the float never written by the exe (the log line here is Paragon's trace).
             1 => {
                 let f = m.pop_float()?;
                 let width = m.pop_int()?;
@@ -301,27 +303,32 @@ impl Host for Functions<'_> {
                 m.pop_int()?;
                 self.log.push(float_text(f, width, decimals));
             }
+            // PrintString 0x0064E0F0: two pops, nothing written by the exe (the log line here is Paragon's trace).
             2 => {
                 let s = m.pop_string()?;
                 m.pop_int()?;
                 self.log.push(s.to_string());
             }
+            // PrintToLog 0x00668820 (writes to the Script channel, off in a stock install); PrintToLogAndFlush 0x0064E250 (pops, writes nothing).
             5 | 130 => {
                 let s = m.pop_string()?;
                 self.log.push(s.to_string());
             }
+            // PrintObject 0x0064E1A0: pops the object and bPrepend, never looks it up.
             3 => {
                 // The object's id, as ObjectToString writes it.
                 let o = m.pop_object()?;
                 m.pop_int()?;
                 self.log.push(format!("{o:x}"));
             }
+            // PrintVector 0x0064E1F0: pops the vector and bPrepend, nothing else.
             4 => {
                 // As VectorToString writes it.
                 let v = m.pop_vector()?;
                 m.pop_int()?;
                 self.log.push(format!("{:.3} {:.3} {:.3}", v[0], v[1], v[2]));
             }
+            // Probe 0x0064E8B0: pops the string, then the float, writes nothing.
             680 => {
                 // Probe: the game's stat tracking, to the log.
                 let s = m.pop_string()?;
@@ -366,18 +373,26 @@ impl Host for Functions<'_> {
                 self.log.append(&mut inner.log);
                 result.map_err(|e| format!("in {e}"))?;
             }
+            // Random 0x0064EAB0 (random.rs: n = 0 answers 0 with no draw, else the next word modulo n).
             25 => {
                 let below = m.pop_int()?;
                 let n = self.random(below);
                 m.push(Value::Int(n));
             }
+            // IntToFloat 0x0064F3A0, FloatToInt 0x0064F3F0 (truncates; NaN and out of range give i32::MIN, the x87's
+            // integer indefinite, where Rust would saturate), IntToString 0x0064F440, StringToInt 0x0064F510,
+            // FloatToString 0x00669100 (the width is the whole field's, padded with spaces).
             48 => {
                 let i = m.pop_int()?;
                 m.push(Value::Float(i as f32));
             }
             49 => {
                 let f = m.pop_float()?;
-                m.push(Value::Int(f as i32));
+                m.push(Value::Int(if f.is_nan() || f.abs() >= 2_147_483_648.0 {
+                    i32::MIN
+                } else {
+                    f as i32
+                }));
             }
             50 => {
                 let i = m.pop_int()?;
@@ -393,6 +408,7 @@ impl Host for Functions<'_> {
                 let decimals = m.pop_int()?;
                 m.push(text(float_text(f, width, decimals)));
             }
+            // GetLocalInt 0x00655FA0, GetLocalFloat 0x00656290, GetLocalString 0x00656590, GetLocalObject 0x006568D0: handler (DAOLib dev/script_commands)
             63 | 66 | 69 | 72 => {
                 // ForScript_GetLocalInt (0x00702E90), Float (0x00702EC0), String (0x00702EF0), Object (0x00702FB0): the
                 // type's own table, so one name can be an int and a float apart; the type's default on a miss, a
@@ -412,6 +428,7 @@ impl Host for Functions<'_> {
                     ),
                 });
             }
+            // SetLocalInt 0x00656120, SetLocalFloat 0x00656420, SetLocalString 0x00656750, SetLocalObject 0x00656A50: handler (DAOLib dev/script_commands)
             64 | 67 | 70 | 73 => {
                 // ForScript_SetLocalInt (0x00703DB0), Float (0x00703DF0), String (0x00703E30), Object (0x00703E70): the
                 // handler asks for no creation (`create` 0), so a name the object's template did not declare under this
@@ -432,6 +449,7 @@ impl Host for Functions<'_> {
                     }
                 }
             }
+            // PrintToLogWindow 0x0064E370 (server VM: pops the text, the type only with a second argument, shows nothing).
             82 => {
                 // PrintToLogWindow: ClientScriptCommand::PRINTTOLOGWINDOW (0x006D4230) pops the text, then the prefix when
                 // it has a second argument, and sends them to the log window as a PrintToLogWindowMessage (here the log).
@@ -456,10 +474,12 @@ impl Host for Functions<'_> {
                 let valid = self.world.get(object).is_some_and(|o| o.kind != ObjectType::Party);
                 m.push(Value::Int(valid.into()));
             }
+            // GetObjectType 0x00659470: handler (DAOLib dev/script_commands)
             207 => {
                 let object = m.pop_object()?;
                 m.push(Value::Int(self.world.get(object).map_or(0, |o| o.kind.bit())));
             }
+            // GetTag 0x006596A0: handler (DAOLib dev/script_commands)
             208 | 209 => {
                 let object = m.pop_object()?;
                 let o = self.world.get(object);
@@ -480,6 +500,7 @@ impl Host for Functions<'_> {
                     .unwrap_or_default(),
                 ));
             }
+            // GetObjectByTag 0x006597E0: handler (DAOLib dev/script_commands)
             211 => {
                 // GetObjectByTag: the module's tag index (World::by_tag); a negative nNth
                 // finds nothing.
@@ -496,7 +517,9 @@ impl Host for Functions<'_> {
                     self.world.object(object).map_or(OBJECT_INVALID, |o| o.area),
                 ));
             }
+            // GetModule 0x00669850: handler (DAOLib dev/script_commands)
             224 => m.push(Value::Object(self.world.module())),
+            // GetLocalEvent 0x006571F0: handler (DAOLib dev/script_commands)
             84 => {
                 // GetLocalEvent: ForScript_GetLocalEvent (0x007030C0), a copy of the stored event or a default one.
                 let object = m.pop_object()?;
@@ -510,6 +533,7 @@ impl Host for Functions<'_> {
                 let v = self.event_value(e);
                 m.push(v);
             }
+            // SetLocalEvent 0x00657380: handler (DAOLib dev/script_commands)
             85 => {
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
@@ -543,6 +567,7 @@ impl Host for Functions<'_> {
                     self.world.queue_delayed_to(object, queued);
                 }
             }
+            // Event 0x006580D0: handler (DAOLib dev/script_commands)
             106 => {
                 let kind = m.pop_int()?;
                 let mut e = EventData::new(kind);
@@ -550,15 +575,18 @@ impl Host for Functions<'_> {
                 let v = self.event_value(e);
                 m.push(v);
             }
+            // IsEventValid 0x006581B0: handler (DAOLib dev/script_commands)
             107 => {
                 let e = self.pop_event(m)?;
                 m.push(Value::Int((e.kind != 0).into()));
             }
+            // GetCurrentEvent 0x00658210: handler (DAOLib dev/script_commands)
             108 => {
                 let e = self.event.clone().unwrap_or_else(|| EventData::new(0));
                 let v = self.event_value(e);
                 m.push(v);
             }
+            // GetEventCreator 0x006582A0, GetEventType 0x00658390, GetEventTarget 0x00659030: handler (DAOLib dev/script_commands)
             109 | 111 | 126 => {
                 let e = self.pop_event(m)?;
                 m.push(match command {
@@ -567,6 +595,7 @@ impl Host for Functions<'_> {
                     _ => Value::Object(e.target),
                 });
             }
+            // SetEventCreator 0x00658310, SetEventType 0x006583F0: handler (DAOLib dev/script_commands)
             110 | 112 => {
                 let mut e = self.pop_event(m)?;
                 let v = m.pop()?;
@@ -578,6 +607,7 @@ impl Host for Functions<'_> {
                 let v = self.event_value(e);
                 m.push(v);
             }
+            // GetEventInteger 0x00650740, GetEventFloat 0x00650860, GetEventObject 0x00650990, GetEventString 0x00650AB0: handler (DAOLib dev/script_commands)
             113 | 115 | 117 | 119 => {
                 let e = self.pop_event(m)?;
                 let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
@@ -588,6 +618,7 @@ impl Host for Functions<'_> {
                     _ => text(e.strings.get(index).cloned().unwrap_or_default()),
                 });
             }
+            // SetEventFloat 0x006508F0, SetEventObject 0x00650A10, SetEventString 0x00650BC0: handler (DAOLib dev/script_commands)
             114 | 116 | 118 | 120 => {
                 // On a copy, pushed back (DAOLib dev/script_commands/events.md: 0x006507C0 and on):
                 // the list grown to the index, new slots zero; the object id stored as given. The
@@ -665,7 +696,7 @@ fn text(s: impl Into<Arc<str>>) -> Value {
 
 /// A local variable set as the backends' setters do (create 0, 0x00703BF0): the name's record must already be there when
 /// `declared_first`; otherwise the name is made.
-fn store<T>(vars: &mut std::collections::HashMap<String, T>, name: String, value: T, declared_first: bool) {
+pub(crate) fn store<T>(vars: &mut std::collections::HashMap<String, T>, name: String, value: T, declared_first: bool) {
     if !declared_first || vars.contains_key(&name) {
         vars.insert(name, value);
     }

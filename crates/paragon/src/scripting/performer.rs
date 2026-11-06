@@ -865,6 +865,26 @@ pub struct PlayRowNow {
 
 pub(crate) use paragon_core::performing::{row_loops, row_transition};
 
+/// The row a creature is placed in as its next animation (`ChooseAmbientIdle` 0x006A26D0's `SetNextAnimation`): played at
+/// once by [`start_rows`] when its performer is there.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct StartRow(pub i32);
+
+/// Each placed creature's [`StartRow`] asked of [`play_rows`] once its clips are in, the weight at the clip at once.
+pub(super) fn start_rows(
+    mut commands: Commands,
+    placed: Query<(Entity, &ScriptObject, &StartRow), With<Performer>>,
+    mut rows: MessageWriter<PlayRowNow>,
+) {
+    for (entity, object, row) in &placed {
+        rows.write(PlayRowNow {
+            object: object.0,
+            row: row.0,
+        });
+        commands.entity(entity).remove::<StartRow>();
+    }
+}
+
 /// The rows asked by `PlayRow` played, and a one-shot of them, done, handed to its TransitionTo as the animation set's Done
 /// does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture back to the pause, an enter clip on to its loop (800 to 802).
 /// A row loops by its Type bit 0 (`row_loops`), any other is a one-shot.

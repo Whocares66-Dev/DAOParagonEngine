@@ -628,6 +628,10 @@ impl Functions<'_> {
         if flags & NO_EVENTS != 0 || self.is_made(item) {
             return;
         }
+        // `CCCreature::OnItemRemoved` (0x006A2FA0) switches the event off for a creature outside the party.
+        if kind == EVENT_INVENTORY_REMOVED && !crate::world::creature::raises_item_removed(self.world, owner) {
+            return;
+        }
         let now = flags & DELIVER_NOW != 0;
         for owner in self.world.inventory_recipients(owner) {
             if self.world.get(owner).is_none() || gated(self.world, owner, kind) {

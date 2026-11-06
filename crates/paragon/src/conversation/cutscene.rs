@@ -82,60 +82,59 @@ use bevy::window::PrimaryWindow;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
 use paragon_core::GameMode;
 
-/// An action is live this far past its interval (0x00B10B98).
-const NEAR: f32 = 1e-4;
-/// The frames a second of a file with none (0x007E1910).
-const DEFAULT_FPS: u32 = 30;
+use paragon_core::animation::quat::Quat as CoreQuat;
+pub use paragon_core::cutscene::frame_time;
+use paragon_core::cutscene::{self as rules, ActionKind, DEFAULT_FPS, NEAR};
 /// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
 const DEFAULT_FOV: f32 = 40.0;
 /// An actor's height with no appearance (0x00B0F44C), and what the lift counts from.
 const DEFAULT_HEIGHT: f32 = 1.75;
 /// The action types played here.
-const ANIMATION: u8 = 4;
-const ACTIVE_CAMERA: u8 = 11;
-const CAMERA_FOV: u8 = 13;
-const POSITION: u8 = 17;
-const ORIENTATION: u8 = 18;
-const SPEAK_LINE: u8 = 23;
+const ANIMATION: u8 = ActionKind::PlayAnimation as u8;
+const ACTIVE_CAMERA: u8 = ActionKind::MakeActiveCamera as u8;
+const CAMERA_FOV: u8 = ActionKind::CameraFov as u8;
+const POSITION: u8 = ActionKind::MoveSpline as u8;
+const ORIENTATION: u8 = ActionKind::Rotate as u8;
+const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
 /// ActionAnimateFace (vtable 0xB232E0, constructor 0x007DD1B0, update 0x007CE9A0): the face animation of a line on the
 /// actor, "<Text strref>_m" (0x007DD298-0x007DD2BE), begun once at its start and run to its own end: its stop is set to
 /// 1e10 (0x007DD35F). Its head move (field 5564, CutsceneActionSpeakLineFaHeadMove) is not done.
-const ANIMATE_FACE: u8 = 44;
-const JUMP_TO_PLACE: u8 = 25;
-const JUMP_TO_CAMERA: u8 = 24;
-const SKIP_MARKER: u8 = 47;
-const PLAY_MOVIE: u8 = 42;
+const ANIMATE_FACE: u8 = ActionKind::AnimateFace as u8;
+const JUMP_TO_PLACE: u8 = ActionKind::JumpToPlace as u8;
+const JUMP_TO_CAMERA: u8 = ActionKind::JumpToCamera as u8;
+const SKIP_MARKER: u8 = ActionKind::SkipMarker as u8;
+const PLAY_MOVIE: u8 = ActionKind::PlayMovie as u8;
 /// ActionSound (`ACSP`, vtable 0x00B231F0; ctor 0x007DA670, update 0x007D3100, dtor 0x007D91A0): an FMOD event by its path.
-const SOUND: u8 = 31;
-const FRAME_BUFFER_EFFECT: u8 = 19;
+const SOUND: u8 = ActionKind::Sound as u8;
+const FRAME_BUFFER_EFFECT: u8 = ActionKind::FrameBufferEffect as u8;
 /// ActionHeadtracking (`ACHT`, ctor 0x007DA820, update 0x007D0D00): the actor's look-at turned toward another actor.
-const HEADTRACKING: u8 = 28;
+const HEADTRACKING: u8 = ActionKind::Headtracking as u8;
 /// ActionAutoAdjustHeight (constructor 0x007DD0D0, update 0x007D1280): each update while live its actor's place goes up by
 /// the party leader's height less 1.75, read once at the cut's start, from wherever it stands then. So over a track, which
 /// sets the place afresh each step, it is that lift once; with no track under it, it climbs each update, as the engine's does.
-const AUTO_ADJUST_HEIGHT: u8 = 43;
+const AUTO_ADJUST_HEIGHT: u8 = ActionKind::AutoAdjustHeight as u8;
 /// ActionChangeVisibility (update 0x007D44C0, Reset 0x007D44D0): every live update `Actor::SetVisible(visible)` (0x007D4220),
 /// field 5680 (core's `visible`); nothing restores it until the action is reset or the cut let go.
-const CHANGE_VISIBILITY: u8 = 32;
+const CHANGE_VISIBILITY: u8 = ActionKind::ChangeVisibility as u8;
 /// ActionDrawWeapon (update 0x007D1210, Reset 0x007D1260): slot 3 (the main hand) and slot 4 (the off hand) each attached to its
 /// drawn node (WearR/WearL when sheathed) by the base item's column (table 6), every live update; fields 5730 and 5731.
-const DRAW_WEAPON: u8 = 41;
+const DRAW_WEAPON: u8 = ActionKind::DrawWeapon as u8;
 /// ActionShake (`ASHK`, constructor 0x007DA990, update 0x007D0ED0), ActionSnapToWalkmesh (update 0x007CCD50), ActionSetGore (update
 /// 0x007CFCA0) and ActionSetFog (update 0x007CE6F0). LinkToActor (27, 0x007D3CF0) and TogglePhysics (36, 0x007CFC90) are carried by core and the shim but have nothing here to act
 /// on (no attachment of one actor's model to another's bone, no cloth switch).
-const SHAKE: u8 = 20;
+const SHAKE: u8 = ActionKind::Shake as u8;
 /// The light actions, each `Actor::SetLight*` on the point lights of the actor's model every live update (DAOLib
 /// dev/CUTSCENES.md): radius (update 0x007D3520), intensity (0x007D3550), colour (0x007D3580).
-const LIGHT_RADIUS: u8 = 33;
-const LIGHT_INTENSITY: u8 = 34;
-const LIGHT_COLOUR: u8 = 35;
-const SNAP_TO_WALKMESH: u8 = 38;
-const SET_GORE: u8 = 45;
-const SET_FOG: u8 = 46;
+const LIGHT_RADIUS: u8 = ActionKind::LightRadius as u8;
+const LIGHT_INTENSITY: u8 = ActionKind::LightIntensity as u8;
+const LIGHT_COLOUR: u8 = ActionKind::LightColor as u8;
+const SNAP_TO_WALKMESH: u8 = ActionKind::SnapToWalkmesh as u8;
+const SET_GORE: u8 = ActionKind::SetGore as u8;
+const SET_FOG: u8 = ActionKind::SetFog as u8;
 /// ActionOrientationFollowsCurve (update 0x007CFD60): the actor turned to the heading of the velocity its position track
 /// (MoveSpline, 0x007D32F0) last stored, FromYawPitchRoll(ToAngle(v), 0, 0) kept as its base orientation in the stage
 /// (SetOrientationInStage, storeBase 1; DAOLib dev/CUTSCENES.md, "The curve's slope").
-const ORIENTATION_FOLLOWS_CURVE: u8 = 39;
+const ORIENTATION_FOLLOWS_CURVE: u8 = ActionKind::OrientationFollowsCurve as u8;
 /// An animation action the follower animation hack took off its actor's list (0x004A62E0 at 0x007E3592), kept in its place
 /// so the others' indices stand: of no type played here.
 const STRIPPED: u8 = u8::MAX;
@@ -345,11 +344,7 @@ fn ani_hacks(install: &daolib_sys::Index) -> HashMap<String, AniHack> {
     hacks
 }
 
-/// Whether the hack has an actor at all with no entry for it (ApplyFollowerAniHack 0x007E33C0): it has a pose (+0x450),
-/// CutsceneActorPoseHumanoid (+0x451) and an appearance (+0x3E0) whose PlayHumanoidAnimations is clear. Its animations all go.
-fn strips_with_no_entry(has_pose: bool, pose_humanoid: bool, plays_humanoid: Option<bool>) -> bool {
-    has_pose && pose_humanoid && plays_humanoid == Some(false)
-}
+use paragon_core::cutscene::strips_with_no_entry;
 
 /// An animation's row by its AnimName, for the hack's idle: the clip of the creature's own trees (the actor's tree name
 /// +0x45C is emptied, 0x007E3618; inferred that an empty one means those).
@@ -451,11 +446,6 @@ pub struct CutHidden;
 #[derive(Component)]
 struct Released;
 
-/// The time the clock shows after some seconds: the nearest of the cut's frames.
-pub fn frame_time(seconds: f32, fps: f32) -> f32 {
-    (seconds * fps + 0.5).floor() / fps
-}
-
 /// An action's curve at a time; 0 for a curve it lacks.
 fn sample(action: &CutsceneAction, curve: usize, time: f32) -> f32 {
     action.curves.get(curve).map_or(0.0, |c| c.value_at(time))
@@ -523,19 +513,31 @@ fn snapped(place: Vec3, height: impl Fn([f32; 3]) -> f32) -> Vec3 {
     Vec3::new(place.x, place.y, height(place.to_array()))
 }
 
-/// The times a step advances through: every action's start and stop in (before, t] (`0x007DD4C0`), ascending, an action
-/// whose start equals its stop once. The cut's first step has no time before it.
+/// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, `paragon_core::cutscene::step_times`):
+/// every action's start and stop in (before, t], ascending, once each, and t where none is within 1e-4 below it. The cut's first
+/// step has no time before it. The look-at blends' ends the exe adds are not here (no actor of Paragon's has the blend: INFERRED
+/// in the core, #169).
 fn step_times(cut: &Cutscene, before: f32, t: f32) -> Vec<f32> {
-    let mut times: Vec<f32> = cut
-        .actors
-        .iter()
-        .flat_map(|a| &a.actions)
-        .flat_map(|x| [x.start, x.stop])
-        .filter(|&at| at > before && at <= t)
-        .collect();
-    times.sort_by(f32::total_cmp);
-    times.dedup();
-    times
+    let intervals = cut.actors.iter().flat_map(|a| &a.actions).map(|x| (x.start, x.stop));
+    rules::step_times(intervals, [], before, t)
+}
+
+/// The core's quaternion from Bevy's, and back (both x, y, z, w in the game's space).
+fn to_core(q: Quat) -> CoreQuat {
+    CoreQuat::from_xyzw(q.x, q.y, q.z, q.w)
+}
+
+fn from_core(q: CoreQuat) -> Quat {
+    Quat::from_xyzw(q.x, q.y, q.z, q.w)
+}
+
+fn core_extended(e: &Extended) -> rules::Extended {
+    rules::Extended {
+        position: e.position.to_array(),
+        orientation: to_core(e.orientation),
+        weight: e.weight,
+        future: e.future,
+    }
 }
 
 /// What a step reads of the cut, apart from the actors' own state.
@@ -633,10 +635,9 @@ fn rotate_gad_delta(ctx: &Ctx, a: usize, acted: &Acted, delta: Vec3) -> Vec3 {
 /// ApplyFutureGads (+0x20, 0x007D3B65), each new one on the left: `entry x product` (`Quaternion::Multiply(out, entry, product)`,
 /// 0x007D3B80). An entry that does not set it still turns the actor itself (`ApplyExtendedGads`), but not the clips after it.
 fn extended_orientation(extended: &[Extended]) -> Quat {
-    extended
-        .iter()
-        .filter(|e| e.weight.is_none() && e.future)
-        .fold(Quat::IDENTITY, |product, e| e.orientation * product)
+    from_core(rules::extended_orientation(
+        &extended.iter().map(core_extended).collect::<Vec<_>>(),
+    ))
 }
 
 /// An AANI with PlayGad (`AnimatedAction::Update` 0x007DB400, normally category 20): the clip's travel.
@@ -697,32 +698,26 @@ fn gad_update(ctx: &Ctx, a: usize, n: usize, x: &CutsceneAction, t: f32, acted: 
 /// place `+= pos x s` and the orientation `slerp(identity, quat, s) x cur` (0x007D8469); the list is cleared whether or not
 /// (0x007D8481). Alone, a clip applies whole at any weight above 1e-6; one of weight 0 changes nothing. The extended entries
 /// follow the live clips on the list, in the order they were made, which is by stop (inferred, #169: ties by action order).
+/// The crossing itself is `paragon_core::cutscene::cross_twenty`. Paragon's actor keeps its place and its turn apart, each
+/// none until an action sets it; the core's moves both, and only the part the actor has is taken back (the place and the
+/// turn change independently there).
 fn cross_twenty(ctx: &Ctx, acted: &mut Acted) {
-    let stage = ctx.stage.1;
-    for e in acted.extended.clone() {
-        match e.weight {
-            None => {
-                if let Some(p) = acted.position.as_mut() {
-                    *p += stage * e.position;
-                }
-                if let Some(o) = acted.orientation.as_mut() {
-                    *o = e.orientation * *o;
-                }
-            }
-            Some(w) => acted.blend.push((w, e.position, e.orientation)),
+    let extended: Vec<rules::Extended> = acted.extended.iter().map(core_extended).collect();
+    let mut blend: Vec<(f32, [f32; 3], CoreQuat)> = std::mem::take(&mut acted.blend)
+        .into_iter()
+        .map(|(w, p, q)| (w, p.to_array(), to_core(q)))
+        .collect();
+    let mut placed = Some(rules::Placed {
+        position: acted.position.unwrap_or(Vec3::ZERO).to_array(),
+        orientation: to_core(acted.orientation.unwrap_or(Quat::IDENTITY)),
+    });
+    rules::cross_twenty(&mut placed, to_core(ctx.stage.1), &extended, &mut blend);
+    if let Some(placed) = placed {
+        if let Some(p) = acted.position.as_mut() {
+            *p = Vec3::from_array(placed.position);
         }
-    }
-    let list = std::mem::take(&mut acted.blend);
-    let total: f32 = list.iter().map(|b| b.0).sum();
-    if total > 1e-6 {
-        for (w, position, orientation) in list {
-            let s = w / total;
-            if let Some(p) = acted.position.as_mut() {
-                *p += stage * (position * s);
-            }
-            if let Some(o) = acted.orientation.as_mut() {
-                *o = Quat::IDENTITY.slerp(orientation, s) * *o;
-            }
+        if let Some(o) = acted.orientation.as_mut() {
+            *o = from_core(placed.orientation);
         }
     }
 }
@@ -871,53 +866,18 @@ fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, acted: &mut Acted, playe
 /// curve reaches the time (0x007CCDF0), divided by the span, not by dT/ds (so true only for evenly spaced controls). It
 /// belongs beside core's `ValueAt` (a core `SlopeAt` through the shim is asked for); until then it is here.
 pub fn slope_at(curve: &daolib_sys::CutsceneCurve, time: f32) -> f32 {
-    let v = &curve.vertices;
-    if v.len() < 2 {
-        return 0.0;
-    }
-    let t = time.clamp(v[0].time, v[v.len() - 1].time);
-    let Some(k) = (0..v.len() - 1).find(|&k| v[k + 1].time >= t) else {
-        return 0.0;
-    };
-    let (a, b) = (&v[k], &v[k + 1]);
-    let span = b.time - a.time;
-    if span <= 1e-6 {
-        return 0.0;
-    }
-    match a.transition {
-        1 => (b.value - a.value) / span,
-        0 => {
-            // The time curve through the segment's four times, monotone for controls between the ends.
-            let x = |s: f32| {
-                let u = 1.0 - s;
-                u * u * u * a.time
-                    + 3.0 * u * u * s * a.control1[0]
-                    + 3.0 * u * s * s * a.control2[0]
-                    + s * s * s * b.time
-            };
-            // 0x007CCDF0: bisection on [0, 1], at most 20 steps, until |x(s) - t| <= 1e-5.
-            let (mut lo, mut hi) = (0.0f32, 1.0f32);
-            let mut s = 0.5;
-            for _ in 0..20 {
-                s = 0.5 * (lo + hi);
-                let off = x(s) - t;
-                if off.abs() <= 1e-5 {
-                    break;
-                }
-                if off < 0.0 {
-                    lo = s;
-                } else {
-                    hi = s;
-                }
-            }
-            let dv = a.value * (-3.0 + 6.0 * s - 3.0 * s * s)
-                + a.control1[1] * (3.0 - 12.0 * s + 9.0 * s * s)
-                + a.control2[1] * (6.0 * s - 9.0 * s * s)
-                + b.value * 3.0 * s * s;
-            dv / span
-        }
-        _ => 0.0,
-    }
+    let vertices: Vec<rules::Vertex> = curve
+        .vertices
+        .iter()
+        .map(|v| rules::Vertex {
+            time: v.time,
+            value: v.value,
+            transition: v.transition,
+            control1: v.control1,
+            control2: v.control2,
+        })
+        .collect();
+    rules::slope_at(&vertices, time)
 }
 
 /// The velocity a position track (MoveSpline) stores on its actor (0x007D32F0, actor +0x70): its three curves' slopes at
@@ -931,7 +891,7 @@ fn track_velocity(track: &CutsceneAction, time: f32) -> Vec3 {
 /// counter-clockwise) of the velocity the actor's position track stored (zero before one has: yaw 0, inferred, #169), in the
 /// stage's frame.
 pub fn heading_turn(velocity: Vec3, stage: (Vec3, Quat)) -> Quat {
-    stage.1 * euler((-velocity.x).atan2(velocity.y).to_degrees(), 0.0, 0.0)
+    stage.1 * euler(rules::heading_degrees([velocity.x, velocity.y]), 0.0, 0.0)
 }
 
 /// Where a position track puts its actor at a time (0x007D0660).
@@ -944,9 +904,7 @@ pub fn position_at(actor: &CutsceneActor, track: &CutsceneAction, time: f32, sta
 /// A turn of a yaw about z, a pitch about x and a roll about y, in degrees, in that order
 /// (0x004EE200).
 fn euler(yaw: f32, pitch: f32, roll: f32) -> Quat {
-    Quat::from_rotation_z(yaw.to_radians())
-        * Quat::from_rotation_x(pitch.to_radians())
-        * Quat::from_rotation_y(roll.to_radians())
+    from_core(rules::euler(yaw, pitch, roll))
 }
 
 /// How an orientation track turns its actor at a time (0x007CF6B0).
@@ -966,14 +924,14 @@ pub struct Headtrack {
 
 /// Whether an action is live at a time: within 1e-4 s of its interval.
 fn live(action: &CutsceneAction, t: f32) -> bool {
-    action.start - NEAR <= t && t <= action.stop + NEAR
+    rules::live(action.start, action.stop, t)
 }
 
 /// Whether an actor's recorded clip is live at a time: from its start up to, not including, its end. The actor drops each
 /// clip with `time < start || end <= time` (`RemoveAnimationsNotCovering`, 0x007D6080), so a seek into the middle of a
 /// scene leaves no earlier clip's pose applied.
 fn covers(action: &CutsceneAction, t: f32) -> bool {
-    action.start <= t && t < action.stop
+    rules::covers(action.start, action.stop, t)
 }
 
 impl Playing {
@@ -993,7 +951,9 @@ impl Playing {
         self.subtitle.filter(|s| self.voice_ended != Some(*s))
     }
 
-    fn new(name: String, cut: Cutscene, stage: (Vec3, Quat), line: Option<LineKey>) -> Self {
+    fn new(name: String, mut cut: Cutscene, stage: (Vec3, Quat), line: Option<LineKey>) -> Self {
+        // `CutscenePlayer::AddActor` (0x007E0D20): an actor of id -1 is dropped at once.
+        cut.actors.retain(|a| rules::actor_kept(a.id as i32));
         let fps = if cut.fps == 0 {
             DEFAULT_FPS as f32
         } else {
@@ -1266,11 +1226,8 @@ impl Playing {
     /// effects live at t. An actor's state carries from one step to the next: its place and turn are what the actions last set.
     fn run_to(&mut self, t: f32) {
         let before = std::mem::replace(&mut self.stepped, t);
-        let mut times = step_times(&self.cut, before, t);
-        // The step's own time, once where an action began or stopped at it (inferred, #169: that the engine's list is a set).
-        if times.last() != Some(&t) {
-            times.push(t);
-        }
+        // The step's own time is among them (0x007DA0F0's final rule).
+        let times = step_times(&self.cut, before, t);
         let heights: Vec<f32> = self.actors.iter().map(|a| a.height.unwrap_or(DEFAULT_HEIGHT)).collect();
         let ctx = Ctx {
             name: &self.name,
@@ -1657,26 +1614,8 @@ fn party_member_of(
         return None;
     }
     let party = paragon_core::members_in_order(&world.0);
-    if tag[5..].starts_with(':') {
-        let name = &tag[6..];
-        return Some(
-            party
-                .iter()
-                .skip(1)
-                .copied()
-                .find(|&m| world.0.get(m).is_some_and(|o| o.tag == name)),
-        );
-    }
     let owner = replacements.iter().find(|(t, _)| t == "OWNER").map(|(_, o)| *o);
-    let index = if index == 0 {
-        let digits: String = tag.chars().skip(9).collect();
-        // C's `wcstol(s, 0, 0)` (0x004C0950).
-        paragon_core::wcstol(&digits) as u32 as usize
-    } else {
-        index
-    };
-    let member = party.get(index).copied();
-    Some(member.filter(|m| Some(*m) != owner))
+    rules::party_member_of(&party, |m| world.0.get(m).map(|o| o.tag.clone()), tag, owner, index)
 }
 
 /// Binds a cut's actors: a mapped one to the area's creature (made active and shown, the module
@@ -1784,7 +1723,7 @@ fn release(
     world: &mut ScriptWorld,
     participants: Option<&mut Participants>,
 ) {
-    let hero = world.0.hero();
+    let leader = paragon_core::leader(&world.0);
     for (actor, acted) in playing.cut.actors.iter().zip(&playing.actors) {
         let Some(entity) = acted.entity else { continue };
         if acted.figure {
@@ -1803,7 +1742,13 @@ fn release(
             let o = world.0.get(object)?;
             ((o.position, o.facing) != was).then_some((o.position, o.facing))
         });
-        let back = if playing.line.is_none() || (playing.at_speaker && acted.object == Some(hero)) {
+        // Put back as bound (`Actor::Bind` 0x007E36B0's put-back flag, `paragon_core::cutscene::bind_put_back`): always for a
+        // script's cut; in a line's only the party leader, and only with the cut's +0x11D (taken as StageAtCurrentLocation,
+        // inferred, #169).
+        let put_back = acted
+            .object
+            .is_some_and(|o| rules::bind_put_back(playing.line.is_some(), playing.at_speaker, leader, o));
+        let back = if playing.line.is_none() || put_back {
             acted.bound_at
         } else if let Some((p, facing)) = moved {
             acted.bound_at.map(|b| {
@@ -2189,7 +2134,7 @@ fn drive_weapons(
         }
         for w in weapons.of(entity).iter().flat_map(|w| &w.0) {
             // The main hand is the right (slot 3), the off hand the left (slot 4).
-            hang(&mut commands, w, if w.right { ask.0 } else { ask.1 });
+            attach_slot(&mut commands, w, if w.right { ask.0 } else { ask.1 });
         }
         driven.insert(object, (entity, ask));
     }
@@ -2212,7 +2157,17 @@ fn wanted_weapons(
     out
 }
 
-/// A weapon on its drawn node, or its sheathed one.
+/// A weapon as `ActionDrawWeapon` attaches it (`AttachSlot` 0x007CFDB0, the node from table 6's column
+/// `paragon_core::cutscene::weapon_node_column`): on its drawn node, or its sheathed one; a weapon whose base item has no drawn
+/// node is left where it hangs.
+fn attach_slot(commands: &mut Commands, w: &crate::world::level::Wielded, drawn: bool) {
+    let node = if drawn { w.drawn } else { Some(w.sheathed) };
+    if let Some((node, at)) = node {
+        commands.entity(w.holder).insert((ChildOf(node), at));
+    }
+}
+
+/// A weapon on its drawn node, or its sheathed one, as the creature's own drawn state hangs it once the cut lets go.
 fn hang(commands: &mut Commands, w: &crate::world::level::Wielded, drawn: bool) {
     let (node, at) = if drawn {
         w.drawn.unwrap_or(w.sheathed)
@@ -3104,23 +3059,6 @@ mod tests {
         assert_eq!(playing.actors[0].position, Some(Vec3::ZERO));
     }
 
-    /// An animation is live from its start up to, not including, its end (0x007D6080): a seek into the middle of a scene
-    /// leaves no earlier clip's pose.
-    #[test]
-    fn an_animation_covers_its_start_but_not_its_end() {
-        let clip = CutsceneAction {
-            kind_type: ANIMATION,
-            start: 1.0,
-            stop: 2.0,
-            ..default()
-        };
-        assert!(!covers(&clip, 0.999));
-        assert!(covers(&clip, 1.0));
-        assert!(covers(&clip, 1.999));
-        assert!(!covers(&clip, 2.0));
-        assert!(!covers(&clip, 5.0));
-    }
-
     #[test]
     fn a_stage_place_jump_that_has_stopped_leaves_the_actor_to_its_tracks() {
         // 122059's Irving: a JumpToPlace until 3.15 s, then his MoveSpline walks him (here the
@@ -3943,7 +3881,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert_eq!(step_times(&cut, f32::NEG_INFINITY, 3.0), [0.0, 1.0, 2.0]);
+        assert_eq!(step_times(&cut, f32::NEG_INFINITY, 3.0), [0.0, 1.0, 2.0, 3.0]);
         assert_eq!(step_times(&cut, 1.0, 5.0), [2.0, 5.0]);
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         // At 0.5 only the track is live; at 1.5 both, the jump (category 10) last; at 3.0 the track has stopped.
@@ -4062,13 +4000,6 @@ mod tests {
         assert!(!strips_with_no_entry(true, true, None));
         assert!(!strips_with_no_entry(false, true, Some(false)));
         assert!(!strips_with_no_entry(true, false, Some(false)));
-    }
-
-    #[test]
-    fn the_clock_shows_the_nearest_frame() {
-        assert_eq!(frame_time(0.016, 30.0), 0.0);
-        assert!((frame_time(0.02, 30.0) - 1.0 / 30.0).abs() < 1e-6);
-        assert!((frame_time(1.004, 100.0) - 1.0).abs() < 1e-6);
     }
 
     #[test]
