@@ -180,6 +180,13 @@ pub struct ItemView {
     pub store_flag: i32,
     /// Item +0x620.
     pub newly_acquired: bool,
+    /// Its `StackingGroupID` (item +0x600), which a list folds equal items by (item_list.rs); 0 for none.
+    pub stacking_group: i32,
+    /// Its `RecipeID` (item +0x670), a recipe's row of crafting_recipes.
+    pub recipe: i32,
+    /// The entry's `GroupSize` (`FilteredGroupedItemView::Entry` +0x68): how many items of a stacking group the list's
+    /// entry stands for, set by item_list.rs; 0 on an item not listed.
+    pub group_size: i32,
     /// A store holds it in infinite supply.
     pub infinite: bool,
     /// bitm_base's RuneSlots of its base item (item +0x4D8, `RuneSlotMask`): the equipment slots a rune fits.
@@ -533,7 +540,7 @@ impl ItemView {
             ["StoreFlag"] => Some(self.store_flag.to_string()),
             ["InfiniteStock"] => flag(self.infinite),
             ["RuneSlotMask"] => Some(self.rune_mask.to_string()),
-            ["RecipeID"] => Some("0".into()),
+            ["RecipeID"] => Some(self.recipe.to_string()),
             ["NewlyAcquired"] => flag(self.newly_acquired),
             ["Indestructible"] => flag(self.indestructible),
             ["DefaultAmmo"] => flag(self.default_ammo),

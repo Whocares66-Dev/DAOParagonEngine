@@ -8,5 +8,3 @@
 //!
 //! `std::sort` here is MSVC 2005's, which is not stable, and `EntryOrder` answers true for two items alike, so the order of
 //! items alike is the sort's own: [`msvc_sort`] is that sort step for step (DAOLib `AddInOrder.h` is the same, in C++).
-
-pub(crate) use paragon_core::panels::item_order::listed;

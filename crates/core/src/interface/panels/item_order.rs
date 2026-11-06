@@ -14,6 +14,11 @@ use crate::views::ItemView;
 /// The list `Refresh` makes of `items`, which are in the location's order, for the location's sort mode.
 pub fn listed(mut items: Vec<ItemView>, mode: i32) -> Vec<ItemView> {
     items.reverse();
+    sorted(items, mode)
+}
+
+/// `Refresh`'s last step: the entries, in the order they were walked, sorted by the location's sort mode.
+pub fn sorted(mut items: Vec<ItemView>, mode: i32) -> Vec<ItemView> {
     match mode {
         0 => msvc_sort(&mut items, by_type),
         1 => msvc_sort(&mut items, by_name),

@@ -7,6 +7,7 @@ pub mod chanters;
 pub mod crafting;
 pub mod datetime;
 pub mod fog;
+pub mod item_list;
 pub mod item_order;
 pub mod journal;
 pub mod map;

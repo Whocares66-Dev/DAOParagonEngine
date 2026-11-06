@@ -5592,22 +5592,31 @@ gog,decision,note
 0x006064a0,not-needed,SetSoundSetMessage::SetSoundSetMessage_copy: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00606510,not-needed,PlaySoundSetEntryMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00606550,not-needed,PlaySoundSetEntryMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
+0x00606ec0,not-needed,GUI::ForceInventoryRefreshMessage::GetType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00606ef0,not-needed,GUI::ForceInventoryRefreshMessage::InitType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00606f30,not-needed,Messages::MessageFactoryEntry::~MessageFactoryEntry: destructor plumbing; Rust drops it.
+0x00606fa0,not-needed,GUI::ShowInventoryGUIMessage::Create: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00607020,not-needed,GUI::HideInventoryGUIMessage::Create: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00607080,replaced,GUI::ShowJournalGUIMessage::Create: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
 0x006070e0,replaced,GUI::HideJournalGUIMessage::Create: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
 0x00607140,not-needed,"GUI::ShowConversationGUIMessage::Create: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x006071a0,not-needed,"GUI::HideConversationGUIMessage::Create: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x006072e0,not-needed,ShowCraftingGUIMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607360,not-needed,HideCraftingGUIMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
+0x006073c0,not-needed,GUI::ShowContainerGUIMessage::Create: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00607440,not-needed,GUI::HideContainerGUIMessage::Create: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x006074a0,not-needed,GUI::UpdateFloatyLayerStageSizeMessage::Create: Message boilerplate; the layer's stage size is read from the frame (ui/floaty.rs Frame)
 0x00607520,replaced,GUI::GoToQuestMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
 0x00607590,replaced,GUI::GoToCodexMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
 0x00607600,replaced,GUI::GoToJournalPRCTabMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
+0x00607670,not-needed,GUI::GoToItemMessage::CreateDefault: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x006076f0,replaced,GUI::GoToLevelUpMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
+0x006077e0,not-needed,GUI::GoToStoreMessage::CreateDefault: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00607840,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006078a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00607900,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00607960,not-needed,"GUI::ShowDialogBoxMessage::CreateDefault: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x006079c0,not-needed,GUI::ShowItemSplitDialogMessage::CreateDefault: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00607a20,not-needed,RotatePaperdollLeftMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607a90,not-needed,RotatePaperdollRightMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607b00,not-needed,RotatePaperdollCameraMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
@@ -5619,6 +5628,16 @@ gog,decision,note
 0x00607da0,not-needed,"GUI::TestSoundSetMessage::CreateDefault: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00607e20,not-needed,PlaySoundSetEntryMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607f90,not-needed,"GUI::DialogBoxClosedMessage::CreateDefault: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00607ff0,not-needed,GUI::ForceInventoryRefreshMessage::CreateDefault: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608320,not-needed,GUI::ShowInventoryGUIMessage::GetType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608350,not-needed,GUI::ShowInventoryGUIMessage::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x006083d0,not-needed,GUI::ShowInventoryGUIMessage::InitType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x006083f0,not-needed,GUI::ShowInventoryGUIMessage::Read: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608430,not-needed,GUI::ShowInventoryGUIMessage::GetName: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x006084a0,not-needed,GUI::HideInventoryGUIMessage::GetType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x006084d0,not-needed,GUI::HideInventoryGUIMessage::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608540,not-needed,GUI::HideInventoryGUIMessage::InitType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608560,not-needed,GUI::HideInventoryGUIMessage::GetName: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x006085d0,not-needed,"GUI::ShowJournalGUIMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00608600,not-needed,"GUI::ShowJournalGUIMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00608670,not-needed,"GUI::ShowJournalGUIMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
@@ -5635,6 +5654,14 @@ gog,decision,note
 0x00608990,not-needed,"GUI::HideConversationGUIMessage::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00608a00,not-needed,"GUI::HideConversationGUIMessage::InitType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00608a20,not-needed,"GUI::HideConversationGUIMessage::GetName: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00608cf0,not-needed,GUI::ShowContainerGUIMessage::GetType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608d20,not-needed,GUI::ShowContainerGUIMessage::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608d90,not-needed,GUI::ShowContainerGUIMessage::InitType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608db0,not-needed,GUI::ShowContainerGUIMessage::GetName: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608e20,not-needed,GUI::HideContainerGUIMessage::GetType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608e50,not-needed,GUI::HideContainerGUIMessage::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608ec0,not-needed,GUI::HideContainerGUIMessage::InitType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00608ee0,not-needed,GUI::HideContainerGUIMessage::GetName: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00608f50,not-needed,GUI::UpdateFloatyLayerStageSizeMessage::GetType: Message boilerplate; the layer's stage size is read from the frame (ui/floaty.rs Frame)
 0x00608f80,not-needed,GUI::UpdateFloatyLayerStageSizeMessage::Clone: Message boilerplate; the layer's stage size is read from the frame (ui/floaty.rs Frame)
 0x00608ff0,not-needed,GUI::UpdateFloatyLayerStageSizeMessage::InitType: Message boilerplate; the layer's stage size is read from the frame (ui/floaty.rs Frame)
@@ -5654,11 +5681,19 @@ gog,decision,note
 0x00609390,not-needed,"GUI::GoToJournalPRCTabMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00609400,not-needed,"GUI::GoToJournalPRCTabMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00609420,not-needed,"GUI::GoToJournalPRCTabMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609490,not-needed,GUI::GoToItemMessage::GetType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x006094c0,not-needed,GUI::GoToItemMessage::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00609530,not-needed,GUI::GoToItemMessage::InitType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00609550,not-needed,GUI::GoToItemMessage::GetName: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x006095c0,not-needed,"GUI::GoToLevelUpMessage::GetType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x006095f0,not-needed,"GUI::GoToLevelUpMessage::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00609660,not-needed,"GUI::GoToLevelUpMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00609680,not-needed,GUI::GoToLevelUpMessage::Read: The message read from an archive stream; Paragon builds these messages from their text (core interface/panels/messages.rs).
 0x006096b0,not-needed,"GUI::GoToLevelUpMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609850,not-needed,GUI::GoToStoreMessage::GetType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00609880,not-needed,GUI::GoToStoreMessage::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x006098f0,not-needed,GUI::GoToStoreMessage::InitType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00609910,not-needed,GUI::GoToStoreMessage::GetName: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00609980,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006099b0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00609a20,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
@@ -5675,6 +5710,10 @@ gog,decision,note
 0x00609d40,not-needed,"GUI::ShowDialogBoxMessage::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00609db0,not-needed,"GUI::ShowDialogBoxMessage::InitType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00609dd0,not-needed,"GUI::ShowDialogBoxMessage::GetName: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00609e40,not-needed,GUI::ShowItemSplitDialogMessage::GetType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00609e70,not-needed,GUI::ShowItemSplitDialogMessage::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00609ee0,not-needed,GUI::ShowItemSplitDialogMessage::InitType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00609f00,not-needed,GUI::ShowItemSplitDialogMessage::GetName: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00609f70,not-needed,"GUI::TestSoundSetMessage::GetType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00609fa0,not-needed,"GUI::TestSoundSetMessage::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x0060a010,not-needed,"GUI::TestSoundSetMessage::InitType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
@@ -5705,6 +5744,8 @@ gog,decision,note
 0x0060ad10,not-needed,SetSoundSetMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0060ad80,not-needed,PlaySoundSetEntryMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0060adf0,not-needed,PlaySoundSetEntryMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x0060bf40,not-needed,GUI::ForceInventoryRefreshMessage::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x0060bfb0,not-needed,GUI::ForceInventoryRefreshMessage::GetName: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x0060c020,not-needed,"SmartData::Attribute<GUI::DragData*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0060c050,not-needed,"SmartData::Attribute<GUI::DragData*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x0060c060,not-needed,"SmartData::Attribute<GUI::DragData*,SmartData::PointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -7483,6 +7524,17 @@ gog,decision,note
 0x0071ff40,not-needed,ShowItemExamineMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0071ff60,replaced,ShowItemExamineMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
 0x0071ffa0,not-needed,ShowItemExamineMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x00720080,not-needed,"GUI::GUIItemExamine::~GUIItemExamine: C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00720120,not-needed,"GUI::GUIItemExamine::`scalar deleting destructor'`adjustor{28}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00720130,not-needed,"GUI::GUIItemExamine::`scalar deleting destructor'`adjustor{32}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00720140,not-needed,"GUI::GUIItemExamine::`scalar deleting destructor'`adjustor{8}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00720150,not-needed,GUI::GUIItemExamine::GetClassInfo: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00720180,not-needed,GUI::GUIItemExamine::GUIItemExamine(const GUIItemExamine&): C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x00720230,not-needed,GUI::GUIItemExamine::RegisterHandler_ShowItemExamineMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x007202b0,not-needed,GUI::GUIItemExamine::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00720320,not-needed,"GUI::GUIItemExamine::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00720340,not-needed,GUI::GUIItemExamine::RegisterMessageHandlers: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00720350,not-needed,GUI::GUIItemExamine::RegisterClass: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
 0x007203a0,replaced,"Messages::RegisterText<ShowItemExamineMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00720750,not-needed,ECFileAccess::PNGFileAccess::~PNGFileAccess: destructor or thunk; Rust drops it.
 0x00720760,not-needed,ECFileAccess::PNGFileAccess::`scalar deleting destructor': destructor or thunk; Rust drops it.
@@ -7570,8 +7622,12 @@ gog,decision,note
 0x00724180,not-needed,"Messages::RegisterText<AddInStatusMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00724240,not-needed,"Messages::RegisterText<GoToRedeemCodeMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00724300,not-needed,"Messages::RegisterText<GUIPRCDialogResultMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724610,not-needed,"GUI::GUIPurchaseConfirm::~GUIPurchaseConfirm: C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00724630,not-needed,"ConfirmPurchaseMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00724690,not-needed,"CancelPurchaseMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x007246f0,not-needed,"GUI::GUIPurchaseConfirm::`scalar deleting destructor'`adjustor{32}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00724700,not-needed,"GUI::GUIPurchaseConfirm::`scalar deleting destructor'`adjustor{8}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00724710,not-needed,"GUI::GUIPurchaseConfirm::`scalar deleting destructor'`adjustor{28}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00724720,not-needed,"ConfirmPurchaseMessage::GetType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00724750,not-needed,"ConfirmPurchaseMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x007247c0,not-needed,"ConfirmPurchaseMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -7580,8 +7636,19 @@ gog,decision,note
 0x00724880,not-needed,"CancelPurchaseMessage::Clone: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x007248f0,not-needed,"CancelPurchaseMessage::InitType: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00724910,not-needed,"CancelPurchaseMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724980,not-needed,GUI::GUIPurchaseConfirm::GetClassInfo: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x007249b0,not-needed,"GUI::GUIPurchaseConfirm::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007249d0,not-needed,"GUI::GUIPurchaseConfirm::OnShow: the EA online store (wallet request, ContentManager purchase list); Paragon has no online features."
+0x00724a50,not-needed,"GUI::GUIPurchaseConfirm::HandleMessage_ConfirmPurchaseMessage: the EA online store (wallet request, ContentManager purchase list); Paragon has no online features."
+0x00724aa0,not-needed,"GUI::GUIPurchaseConfirm::HandleMessage_CancelPurchaseMessage: the EA online store (wallet request, ContentManager purchase list); Paragon has no online features."
+0x00724af0,not-needed,GUI::GUIPurchaseConfirm::RegisterHandler_ConfirmPurchaseMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00724b70,not-needed,GUI::GUIPurchaseConfirm::RegisterHandler_CancelPurchaseMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00724bf0,not-needed,GUI::GUIPurchaseConfirm::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00724c70,not-needed,GUI::GUIPurchaseConfirm::RegisterMessageHandlers: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00724c90,not-needed,GUI::GUIPurchaseConfirm::RegisterClass: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
 0x00724ce0,not-needed,"Messages::RegisterText<ConfirmPurchaseMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00724da0,not-needed,"Messages::RegisterText<CancelPurchaseMessage>: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
+0x00724e60,not-needed,GUI::GUIPurchaseConfirm::GUIPurchaseConfirm: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
 0x00724fe0,replaced,"GUI::GUIFloatyLayer::GUIFloatyLayer: The scene's name, movie, layer and flags are the scene table's (ui/gui.rs); no scene object is built"
 0x007250a0,not-needed,GUI::GUIFloatyLayer::`scalar deleting destructor': Destructor thunk; Rust Drop replaces it
 0x007250e0,not-needed,GUI::GUIFloatyLayer::`scalar deleting destructor'`adjustor{28}': Destructor thunk; Rust Drop replaces it
@@ -7606,6 +7673,14 @@ gog,decision,note
 0x00725d70,not-needed,CraftItemMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00725de0,not-needed,CraftItemMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00725e00,not-needed,CraftItemMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x007261d0,not-needed,"GUI::Ingredient::`scalar deleting destructor'`adjustor{8}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007261e0,not-needed,"GUI::Ingredient::`scalar deleting destructor'`adjustor{28}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007261f0,not-needed,"GUI::Ingredient::`scalar deleting destructor'`adjustor{32}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00726200,not-needed,"GUI::Ingredient::~Ingredient: C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007262b0,not-needed,"GUI::Ingredient::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00726560,not-needed,GUI::GUICrafting::RegisterHandler_CountIngredientsMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x007265e0,not-needed,GUI::GUICrafting::RegisterHandler_CraftItemMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00726660,not-needed,GUI::GUICrafting::RegisterMessageHandlers: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
 0x00726680,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::Ingredient*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007266f0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::Ingredient*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00726700,replaced,SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUI::Ingredient*>>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
@@ -7628,9 +7703,26 @@ gog,decision,note
 0x00726ac0,replaced,"SmartData::Attribute<ECBase::ECDynArray<GUI::HighlightInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Set: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00726b00,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::Recipe*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00726b80,replaced,GUI::ResetDynArray: clearing a Vec.
+0x00726be0,not-needed,Recipe constructor: storage for a recipe's ingredients; crafting.rs holds the rows as plain data.
+0x00727260,not-needed,"GUI::Recipe::`scalar deleting destructor'`adjustor{28}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00727270,not-needed,"GUI::Recipe::`scalar deleting destructor'`adjustor{32}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00727280,not-needed,"GUI::Recipe::`scalar deleting destructor'`adjustor{8}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00727290,not-needed,"GUI::Recipe::~Recipe: C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00727450,not-needed,"GUI::Recipe::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00727470,not-needed,"GUI::GUICrafting::~GUICrafting: C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00727510,not-needed,"GUI::GUICrafting::`scalar deleting destructor'`adjustor{28}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00727520,not-needed,"GUI::GUICrafting::`scalar deleting destructor'`adjustor{32}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00727530,not-needed,"GUI::GUICrafting::`scalar deleting destructor'`adjustor{8}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00727540,not-needed,GUI::GUICrafting::GetClassInfo: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00727570,not-needed,GUI::GUICrafting::RegisterClass: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
 0x007275c0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::Recipe*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00727640,not-needed,GUI::GUICrafting::GUICrafting(const GUICrafting&): C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x00727bf0,replaced,GUICrafting::Close: clears the scene's recipe list; Paragon's crafting view is derived while the screen is up (ui/crafting.rs).
+0x00727c10,not-needed,GUI::GUICrafting::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00727c80,not-needed,"GUI::GUICrafting::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00727ca0,replaced,"Messages::RegisterText<CountIngredientsMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00727d60,replaced,"Messages::RegisterText<CraftItemMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00727e20,not-needed,GUI::GUICrafting::GUICrafting: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
 0x007280b0,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
 0x00728170,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x00728190,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
@@ -7688,11 +7780,29 @@ gog,decision,note
 0x007294c0,replaced,"SmartData::Attribute<FilteredGroupedItemView*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetMemberCount: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x007294d0,not-needed,"SmartData::Attribute<FilteredGroupedItemView*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007294f0,replaced,GUI::IntToStaticString: Rust's integer formatting.
+0x00729570,not-needed,"GUI::GUIStore::~GUIStore: C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00729620,not-needed,"GUI::GUIStore::`scalar deleting destructor'`adjustor{28}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00729630,not-needed,"GUI::GUIStore::`scalar deleting destructor'`adjustor{32}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00729640,not-needed,"GUI::GUIStore::`scalar deleting destructor'`adjustor{8}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00729650,not-needed,GUI::GUIStore::GetClassInfo: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00729680,not-needed,"SmartData::Attribute<FilteredGroupedItemView*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x007296b0,replaced,"GUIStore::OnShow: makes the backpack and store views once; Paragon makes both lists every frame while the store is up (ui/gui.rs, panels/item_list.rs)."
+0x00729980,replaced,"HandleMessage_PartyBackpackChangedMessage: refreshes a FilteredGroupedItemView after its source changed; Paragon makes each list from the world every frame (ui/gui.rs, panels/item_list.rs refresh)."
+0x007299c0,replaced,"HandleMessage_StoreChangedMessage: refreshes a FilteredGroupedItemView after its source changed; Paragon makes each list from the world every frame (ui/gui.rs, panels/item_list.rs refresh)."
 0x00729ac0,replaced,"SmartData::Attribute<FilteredGroupedItemView*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::FindMember: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x00729af0,replaced,"SmartData::Attribute<FilteredGroupedItemView*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetMemberName: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x00729b10,replaced,"SmartData::Attribute<FilteredGroupedItemView*,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
+0x00729b40,not-needed,GUI::GUIStore::RegisterHandler_PartyBackpackChangedMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00729bc0,not-needed,GUI::GUIStore::RegisterHandler_StoreChangedMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00729c40,not-needed,GUI::GUIStore::RegisterHandler_SetItemListFilterMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00729cc0,not-needed,GUI::GUIStore::RegisterHandler_SetBackpackSortMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00729d40,not-needed,"GUI::GUIStore::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00729d60,not-needed,GUI::GUIStore::GUIStore: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x0072a040,not-needed,GUI::GUIStore::RegisterMessageHandlers: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x0072a070,not-needed,GUI::GUIStore::RegisterClass: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
 0x0072a0c0,not-needed,"SmartData::TokenStringObserver::TokenStringObserver: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0072a160,not-needed,GUI::GUIStore::GUIStore_copy: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x0072a250,not-needed,GUI::GUIStore::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x0072a2c0,not-needed,TestMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x0072a340,not-needed,TestMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0072a370,not-needed,TestMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
@@ -7920,6 +8030,11 @@ gog,decision,note
 0x0072feb0,not-needed,"GUI::GUISpellsTalents::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x0072fed0,not-needed,"GUI::GUISpellsTalents::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00730000,not-needed,"GUI::GUISpellsTalents::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x007301a0,not-needed,"GUI::GUIItemUpgrade::~GUIItemUpgrade: C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00730230,not-needed,"GUI::GUIItemUpgrade::`scalar deleting destructor'`adjustor{28}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00730240,not-needed,"GUI::GUIItemUpgrade::`scalar deleting destructor'`adjustor{32}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00730250,not-needed,"GUI::GUIItemUpgrade::`scalar deleting destructor'`adjustor{8}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00730260,not-needed,"GUI::GUIItemUpgrade::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x007306d0,not-needed,PartyBackpackChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00730730,not-needed,PartyPlotItemsChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00730790,not-needed,ContainerChangedMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
@@ -7951,6 +8066,25 @@ gog,decision,note
 0x00730ff0,not-needed,ClearNewlyAcquiredFlagMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00731060,not-needed,ClearNewlyAcquiredFlagMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00731080,not-needed,ClearNewlyAcquiredFlagMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x007310f0,not-needed,"GUI::GUIInventory::~GUIInventory: C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00731220,not-needed,"GUI::GUIInventory::`scalar deleting destructor'`adjustor{28}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00731230,not-needed,"GUI::GUIInventory::`scalar deleting destructor'`adjustor{32}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00731240,not-needed,"GUI::GUIInventory::`scalar deleting destructor'`adjustor{8}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00731250,not-needed,GUI::GUIInventory::GetClassInfo: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x00731920,replaced,"HandleMessage_ForceInventoryRefreshMessage: refreshes a FilteredGroupedItemView after its source changed; Paragon makes each list from the world every frame (ui/gui.rs, panels/item_list.rs refresh)."
+0x00731960,replaced,"HandleMessage_PartyPlotItemsChangedMessage: refreshes a FilteredGroupedItemView after its source changed; Paragon makes each list from the world every frame (ui/gui.rs, panels/item_list.rs refresh)."
+0x007319a0,replaced,"HandleMessage_ContainerChangedMessage: refreshes a FilteredGroupedItemView after its source changed; Paragon makes each list from the world every frame (ui/gui.rs, panels/item_list.rs refresh)."
+0x00731db0,not-needed,GUI::GUIInventory::RegisterHandler_PartyBackpackChangedMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00731e30,not-needed,GUI::GUIInventory::RegisterHandler_PartyPlotItemsChangedMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00731eb0,not-needed,GUI::GUIInventory::RegisterHandler_ContainerChangedMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00731f30,not-needed,GUI::GUIInventory::RegisterHandler_SelectedGUICharacterChangedMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00731fb0,not-needed,GUI::GUIInventory::RegisterHandler_SetItemListFilterMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00732030,not-needed,GUI::GUIInventory::RegisterHandler_ForceInventoryRefreshMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x007320b0,not-needed,GUI::GUIInventory::RegisterHandler_ClearNewlyAcquiredFlagMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00732130,not-needed,GUI::GUIInventory::RegisterHandler_SetBackpackSortMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x007321b0,not-needed,"GUI::GUIInventory::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007321d0,not-needed,GUI::GUIInventory::RegisterMessageHandlers: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x00732230,not-needed,GUI::GUIInventory::RegisterClass: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
 0x00732280,replaced,"Messages::RegisterText<PartyBackpackChangedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00732340,replaced,"Messages::RegisterText<PartyPlotItemsChangedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00732400,replaced,"Messages::RegisterText<ContainerChangedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
@@ -7958,6 +8092,9 @@ gog,decision,note
 0x00732580,replaced,"Messages::RegisterText<SetItemListFilterMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00732640,replaced,"Messages::RegisterText<ClearNewlyAcquiredFlagMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00732700,replaced,"Messages::RegisterText<SetBackpackSortMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x007327c0,not-needed,GUI::GUIInventory::GUIInventory: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x00732970,not-needed,GUI::GUIInventory::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x007329e0,not-needed,GUI::GUIInventory::GUIInventory: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
 0x007334c0,replaced,"GUI::GUICutscene::GUICutscene: The scene's name, movie, layer and flags are the scene table's (ui/gui.rs); no scene object is built"
 0x00733580,not-needed,GUI::GUICutscene::~GUICutscene: Destructor thunk; Rust Drop replaces it
 0x007335a0,not-needed,GUI::GUICutscene::`scalar deleting destructor'`adjustor{8}': Destructor thunk; Rust Drop replaces it
@@ -9528,6 +9665,15 @@ gog,decision,note
 0x007c9680,replaced,"MapExploredGrid::GetBits: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
 0x007c9940,not-needed,"ExploredAreaMap::~ExploredAreaMap: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c9de0,replaced,"MapExploredGrid::MakeCurrent: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007cbc50,replaced,"MeleeRings::ClearBody: clears a creature that UpdatePerception found gone from every ring's places; refresh_bodies in combat/melee_ring.rs builds each ring's bodies afresh every frame from the creatures the owner perceives, so a creature gone from the list is on no place."
+0x007cbf30,not-needed,MeleeRing::MeleeRing: the ring's constructor zeroes its fields and makes its two empty place arrays; Ring::default in combat/melee_ring.rs does it.
+0x007cbfc0,not-needed,MeleeRing::~MeleeRing: frees the ring's place arrays and claimant list; Rust drops them.
+0x007ccae0,not-needed,"MeleeRings::Clear: deletes each ring and empties or frees the list; the world's rings (Rings in combat/melee_ring.rs) are dropped as a target leaves or its last claim ends (Rings::forget, Rings::release)."
+0x007ccc00,not-needed,MeleeRings::MeleeRings: the ring list's constructor (an empty vector); Rings::default in combat/melee_ring.rs.
+0x007ccc10,not-needed,"MeleeRings::DestroyRings: Clear(true), freeing every ring and the list; Rust drops them (Rings::forget in combat/melee_ring.rs)."
+0x007ccc20,not-needed,"MeleeRings::DestroyRings (the second entry of the same code, an adjustor): Clear(true); Rust drops the rings."
+0x007ccc30,replaced,"MeleeRings::At: makes rings up to an index on first use; Rings in combat/melee_ring.rs makes a target's rings (ring_geoms, the appearance's and the meleering tables') when it is first claimed, and a ring that does not exist answers nothing (creatures_in_ring)."
+0x007ccd20,not-needed,MeleeRings::~MeleeRings: DestroyRings then the vector's storage; Rust drops the rings.
 0x007cd400,replaced,"a facing's forward vector from a quaternion with a dirty flag: the entity's Transform, whose forward Bevy derives"
 0x007cd750,not-needed,"WStringArray::WStringArray: Container, registry or hash helper; Rust's std collections replace it."
 0x007cd860,replaced,GetDoubleAtOffset: a field read at an offset of a record; a Rust struct field.
@@ -9643,6 +9789,26 @@ gog,decision,note
 0x007f7ae0,not-needed,"MapLocation::MapLocation: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007f81a0,replaced,"Gff4::DefineMapLocationStruct: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x007f82c0,replaced,MapLocation::AddConnection: interface/worldmap.rs PinDef's connections
+0x007f8330,not-needed,"ItemFilter::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007f84a0,not-needed,"FilteredGroupedItemView::Entry::Entry: constructor of a list entry, a plain value in Paragon."
+0x007f8510,not-needed,"FilteredGroupedItemView::Entry::`scalar deleting destructor'`adjustor{28}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007f8520,not-needed,"FilteredGroupedItemView::Entry::`scalar deleting destructor'`adjustor{32}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007f8530,not-needed,"FilteredGroupedItemView::Entry::`scalar deleting destructor'`adjustor{8}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007f8540,not-needed,"FilteredGroupedItemView::Entry::~Entry: C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007f8620,not-needed,"FilteredGroupedItemView::Entry::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007f8640,not-needed,"FilteredGroupedItemView::Entry::Entry: constructor of a list entry, a plain value in Paragon."
+0x007f89e0,not-needed,"FilteredGroupedItemView::Entry::operator=: C++ plumbing: copy or assign of a list entry, a plain value in Paragon."
+0x007faeb0,not-needed,FilteredGroupedItemView::FilteredGroupedItemView: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x007fb110,not-needed,adjustor thunk of a scalar deleting destructor: Rust drops it.
+0x007fb120,not-needed,adjustor thunk of a scalar deleting destructor: Rust drops it.
+0x007fb130,not-needed,adjustor thunk of a scalar deleting destructor: Rust drops it.
+0x007fb140,not-needed,FilteredGroupedItemView::StaticClassInfo: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x007fb1a0,not-needed,FilteredGroupedItemView::GetClassInfo: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x007fb1b0,not-needed,FilteredGroupedItemView::RegisterClass: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
+0x007fb400,not-needed,FilteredGroupedItemView::FilteredGroupedItemView: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x007fb4b0,not-needed,"FilteredGroupedItemView::~FilteredGroupedItemView: C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x007fbb20,not-needed,FilteredGroupedItemView::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
+0x007fbb90,not-needed,"FilteredGroupedItemView::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x007fbc10,not-needed,"LoadSeededCharactersMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
 0x007fbc70,not-needed,"UpdatePaperDollFromSeededCharacterMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
 0x007fbcf0,not-needed,LoadSeededCharactersMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
@@ -9701,6 +9867,14 @@ gog,decision,note
 0x0080dd50,not-needed,"MapTrail::MapTrail_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0080de40,not-needed,"MapTrail::MapTrail: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0080deb0,replaced,"MapTrail::LoadFromResource: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x0080e010,not-needed,ItemFilterWeapons::Accept: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x0080e030,not-needed,ItemFilterArmour::Accept: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x0080e070,not-needed,ItemFilterAccessories::Accept: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x0080e090,not-needed,ItemFilter::IsCraftingItem: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x0080e0c0,not-needed,ItemFilterOther::Accept: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x0080e100,not-needed,ItemFilterPlot::Accept: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x0080e110,not-needed,ItemFilterCrafting::Accept: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
+0x0080e120,not-needed,ItemFilterBuybackSellback::Accept: C++ plumbing: constructor or copy of a screen or list object; Paragon's tree holds the same data.
 0x0080e2e0,not-needed,Animation::AnimationManager::FlushCache: flushes the clip cache through a virtual slot: no cache is kept (see AnimationManager::LoadAnimation)
 0x0080e2f0,replaced,"Animation::AnimationManager::DeleteEventList: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
 0x0080e360,replaced,an event key's id (field 1): daolib-sys ClipEvent.id
@@ -12100,33 +12274,33 @@ gog,decision,note
 0x00ad6410,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedMemberLookup<ECBase::ECDynArray<SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad64b0,not-needed,`dynamic atexit destructor for 'g_moduleResourcesMutex'': destructor or thunk; Rust drops it.
 0x00ad64e0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad64f0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6500,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad64f0,not-needed,"`dynamic atexit destructor for 'GUI::ShowInventoryGUIMessage::GetName::s_name'': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00ad6500,not-needed,"`dynamic atexit destructor for 'GUI::HideInventoryGUIMessage::GetName::s_name'': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00ad6510,not-needed,"`dynamic atexit destructor for 'GUI::ShowJournalGUIMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00ad6520,not-needed,"`dynamic atexit destructor for 'GUI::HideJournalGUIMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00ad6530,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6540,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6550,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6560,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6570,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6580,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6570,not-needed,"`dynamic atexit destructor for 'GUI::ShowContainerGUIMessage::GetName::s_name'': C++ plumbing: destructor or adjustor thunk, Rust drops it."
+0x00ad6580,not-needed,"`dynamic atexit destructor for 'GUI::HideContainerGUIMessage::GetName::s_name'': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00ad6590,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad65a0,not-needed,"`dynamic atexit destructor for 'GUI::GoToQuestMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00ad65b0,not-needed,"`dynamic atexit destructor for 'GUI::GoToCodexMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00ad65c0,not-needed,"`dynamic atexit destructor for 'GUI::GoToJournalPRCTabMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
-0x00ad65d0,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad65d0,not-needed,"`dynamic atexit destructor for 'GUI::GoToItemMessage::GetName::s_name'': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00ad65e0,not-needed,"`dynamic atexit destructor for 'GUI::GoToLevelUpMessage::GetName::s_name'': Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00ad65f0,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6600,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6600,not-needed,"`dynamic atexit destructor for 'GUI::GoToStoreMessage::GetName::s_name'': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00ad6610,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6620,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6630,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6640,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6650,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6650,not-needed,"`dynamic atexit destructor for 'GUI::ShowItemSplitDialogMessage::GetName::s_name'': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00ad6660,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6670,not-needed,Static destructor of a message's name string: Rust statics need none.
 0x00ad6680,not-needed,Static destructor of a message's name string: Rust statics need none.
-0x00ad6760,not-needed,Static destructor of a message's name string: Rust statics need none.
+0x00ad6760,not-needed,"`dynamic atexit destructor for 'GUI::ForceInventoryRefreshMessage::GetName::s_name'': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 0x00ad6770,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUI::HighlightInfo*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad6990,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUIISOEntry*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00ad6a60,not-needed,"`dynamic atexit destructor for 'SmartData::IndexedPointerMemberLookup<ECBase::ECDynArray<GUI::GUICommunityFeatures::tagFilterData*>>::GetMemberName::s_name'': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -12199,12 +12373,3 @@ gog,decision,note
 0x00ad9390,not-needed,"`dynamic atexit destructor for 'CNetLayerInternal::GetLocalHostAddressString::s_text'': the multiplayer UDP/TCP session layer inherited from NWN (frames, windows, endpoints, session list); Dragon Age Origins is single-player and the one process holds client and server, so Paragon has no transport."
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x007cbf30,not-needed,MeleeRing::MeleeRing: the ring's constructor zeroes its fields and makes its two empty place arrays; Ring::default in combat/melee_ring.rs does it.
-0x007cbfc0,not-needed,MeleeRing::~MeleeRing: frees the ring's place arrays and claimant list; Rust drops them.
-0x007ccc00,not-needed,MeleeRings::MeleeRings: the ring list's constructor (an empty vector); Rings::default in combat/melee_ring.rs.
-0x007ccc10,not-needed,"MeleeRings::DestroyRings: Clear(true), freeing every ring and the list; Rust drops them (Rings::forget in combat/melee_ring.rs)."
-0x007ccc20,not-needed,"MeleeRings::DestroyRings (the second entry of the same code, an adjustor): Clear(true); Rust drops the rings."
-0x007ccd20,not-needed,MeleeRings::~MeleeRings: DestroyRings then the vector's storage; Rust drops the rings.
-0x007ccae0,not-needed,"MeleeRings::Clear: deletes each ring and empties or frees the list; the world's rings (Rings in combat/melee_ring.rs) are dropped as a target leaves or its last claim ends (Rings::forget, Rings::release)."
-0x007ccc30,replaced,"MeleeRings::At: makes rings up to an index on first use; Rings in combat/melee_ring.rs makes a target's rings (ring_geoms, the appearance's and the meleering tables') when it is first claimed, and a ring that does not exist answers nothing (creatures_in_ring)."
-0x007cbc50,replaced,"MeleeRings::ClearBody: clears a creature that UpdatePerception found gone from every ring's places; refresh_bodies in combat/melee_ring.rs builds each ring's bodies afresh every frame from the creatures the owner perceives, so a creature gone from the list is on no place."

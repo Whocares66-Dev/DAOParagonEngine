@@ -114,6 +114,7 @@ pub(crate) fn message(
             }
         }
         "GUIStore.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0) as i32,
+        // GUIStore's handler (0x00729A70) is the inventory's: the party's sort, then the list refreshed.
         "GUIStore.SetBackpackSort" | "GUIStore.SetSort" => {
             tree.0.lock().unwrap().sort = n.first().copied().unwrap_or(0) as i32;
         }

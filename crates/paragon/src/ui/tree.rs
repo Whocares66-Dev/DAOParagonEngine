@@ -782,7 +782,7 @@ impl Tree {
                 ["PartyBackpackView", n, tail @ ..] | ["PartyPlotItemsView", n, tail @ ..] => {
                     let item = self.backpack_items.get(n.parse::<usize>().ok()?)?;
                     match tail {
-                        ["GroupSize"] => Some("1".into()),
+                        ["GroupSize"] => Some(item.group_size.max(1).to_string()),
                         ["AbilityInstance"] => Some("0".into()),
                         ["Item", field @ ..] => item.field(field),
                         _ => None,
@@ -791,7 +791,7 @@ impl Tree {
                 ["ContainerView", n, tail @ ..] => {
                     let item = self.container.as_ref()?.items.get(n.parse::<usize>().ok()?)?;
                     match tail {
-                        ["GroupSize"] => Some("1".into()),
+                        ["GroupSize"] => Some(item.group_size.max(1).to_string()),
                         ["AbilityInstance"] => Some("0".into()),
                         ["Item", field @ ..] => item.field(field),
                         _ => None,
@@ -822,7 +822,7 @@ impl Tree {
                 let entry = |items: &[ItemView], n: &str, tail: &[&str]| {
                     let item = items.get(n.parse::<usize>().ok()?)?;
                     match tail {
-                        ["GroupSize"] => Some("1".into()),
+                        ["GroupSize"] => Some(item.group_size.max(1).to_string()),
                         ["AbilityInstance"] => Some("0".into()),
                         ["Item", field @ ..] => item.field(field),
                         _ => None,

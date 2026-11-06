@@ -1092,11 +1092,18 @@ fn refresh_tree(
     }
     tree.container = open.map(|c| {
         let o = w.get(c);
-        let items = w
-            .backpack(c)
-            .iter()
-            .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
-            .collect();
+        // GUIInventory's ContainerView is a FilteredGroupedItemView too (+0x21C): no tab's filter, the container's own
+        // location's sort 0 (0x007FB570).
+        let items = paragon_core::panels::item_list::refresh(
+            w.backpack(c)
+                .iter()
+                .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+                .collect(),
+            paragon_core::panels::item_list::ItemFilter::All,
+            &w.recipes,
+            0,
+            false,
+        );
         crate::ui::tree::ContainerView {
             id: c,
             tag: o.map_or_else(String::new, |o| o.tag.clone()),
@@ -1168,9 +1175,14 @@ fn refresh_tree(
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
             // A store buys no plot item (its pack list is the backpack's other items).
             .filter(|i| !(store_up && i.plot))
-            .filter(|i| in_category(i, category, false))
             .collect();
-        crate::ui::item_order::listed(items, tree.sort)
+        paragon_core::panels::item_list::refresh(
+            items,
+            paragon_core::panels::item_list::ItemFilter::from_key(category),
+            &w.recipes,
+            tree.sort,
+            false,
+        )
     } else {
         Vec::new()
     };
@@ -1200,16 +1212,20 @@ fn refresh_tree(
             markup,
             markdown,
             // A store's own location keeps the sort mode 0 (no message sets it), so its list is always by type.
-            items: crate::ui::item_order::listed(
+            items: paragon_core::panels::item_list::refresh(
                 w.backpack(s)
                     .iter()
                     .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
-                    .filter(|i| in_category(i, category, true))
                     .collect(),
+                paragon_core::panels::item_list::ItemFilter::from_key(category),
+                &w.recipes,
                 0,
+                false,
             ),
         }
     });
+    // GUIItemUpgrade::OnShow (0x00730280) fills the two lists, the members' stored (inactive weapon set) item ids, and Close
+    // (0x00730440) empties them; here they are made while the screen is up and dropped with it.
     // The item upgrade's lists (gui_upgrade.rs): the backpack in its own order, and each member's items of the weapon set it
     // is not using, with it.
     tree.upgrade = tree.up(Screen::ItemUpgrade).then(|| {
@@ -1533,29 +1549,6 @@ fn ability_slot(install: &daolib_sys::Index, talks: &Talks, ability: i32) -> Slo
     }
 }
 
-/// Whether an item shows under a list's filter (`SetItemListFilter`'s value), as the engine's FilteredGroupedItemView keeps it
-/// (GUIStore 0x00729A00, GUIInventory 0x00731B10; lib-agent-2's reading, for DAOLib ITEMS.md). By bitm_base's EquippableSlots
-/// mask (1 << INVENTORY_SLOT_*) and the item's tag, not its StorePanel: 1 weapons, the main hand, ammunition or Shale's right
-/// arm (0x10005); 2 armour, chest, head, boots, gloves, Shale's chest, the dog's warpaint and collar (0xC80F0), or the off hand
-/// alone (2, the shields); 3 accessories, rings, amulets and belts (0x1E00); 5 crafting, a tag with "_im_cft" at its fourth
-/// character; 4 other, none of those slots (0xD9EF7) and not crafting; 6 plot; 7 the buy-back or sell-back list (what was
-/// sold to the store; for the party's list what was bought). Not done: the rebuild also hides a crafting recipe the party
-/// already holds (inferred: one already learned).
-fn in_category(i: &crate::ui::tree::ItemView, category: i32, store: bool) -> bool {
-    let mask = i.slots;
-    let crafting = i.tag.get(3..).is_some_and(|t| t.starts_with("_im_cft"));
-    match category {
-        1 => mask & 0x10005 != 0,
-        2 => mask & 0xC80F0 != 0 || mask == 2,
-        3 => mask & 0x1E00 != 0,
-        4 => mask & 0xD9EF7 == 0 && !crafting,
-        5 => crafting,
-        6 => i.plot,
-        7 => i.store_flag == if store { 2 } else { 1 },
-        _ => true,
-    }
-}
-
 /// PARAGON_GUI_FAKE_LOOT, read once.
 fn fake_loot() -> bool {
     static FAKE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1716,6 +1709,9 @@ fn item_view(
         plot: data.plot,
         store_flag: data.trade,
         newly_acquired: data.newly_acquired,
+        stacking_group: data.props.stacking_group as i32,
+        recipe: data.props.crafting_recipe,
+        group_size: 0,
         infinite: data.props.infinite,
         rune_mask: base.rune_mask,
         runes: data
@@ -3942,6 +3938,8 @@ fn screen_message(
         "Tutorials.ConsumeTutorial" => crate::ui::tutorials::consume(world, n.first().copied().unwrap_or(0)),
         "GUIItemExamine.ShowItemExamine" => crate::ui::examine::show(&mut tree.0.lock().unwrap(), args),
         "GUIInventory.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0),
+        // GUIInventory's SetBackpackSortMessage handler (0x00731D60) sets the party's sort (CCParty::SetBackpackSort) and
+        // refreshes the list, which the next frame's tree does from `tree.sort`.
         "GUIInventory.SetBackpackSort" => tree.0.lock().unwrap().sort = n.first().copied().unwrap_or(0),
         "GUIInventory.ClearNewlyAcquiredFlag" => {
             if let Some(&id) = n.first() {
