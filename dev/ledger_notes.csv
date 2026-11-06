@@ -5925,6 +5925,7 @@ gog,decision,note
 0x00606550,not-needed,PlaySoundSetEntryMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x006065b0,not-needed,"GUI::DragonAgeGUISystem::Shutdown: GUISystem::Shutdown (clears the GUI token object, deletes the manager and the GUIManager): Rust drops the interface's resources."
 0x006065c0,not-needed,"GUI::DragonAgeGUISystem::CloseInGameScenes: Preloads the shared atlases and caches eleven scenes' movie definitions (CacheScene, slot 20); the movie host loads a movie when its screen shows."
+0x00606690,not-needed,"GUI::DragonAgeGUISystem::ShowAchievementUnlocked: the achievement toast (scene 0x37) is raised only from OnlineFeatures::Update (0x004896D0) for the queue that only the online service callback OnAchievementListReceived (0x0048C610) fills; the offline unlock (UnlockAchievementByName 0x0047D7C0, ByIndex 0x0047DAC0, from the UnlockAchievement script command) sets the record's flags and sends it online but queues no toast, so a game without the online services never shows it."
 0x006066f0,replaced,"GUI::DragonAgeGUISystem::HideScene: DragonAgeGUISystem::HideScene (the scene's slot 7, the HUD's temporary hide): ToggleMainInterface and Tree.hud (ui/gui.rs, ui/hud.rs)."
 0x00606750,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_DisplayContextMenuMessage: Shows or hides scene 3, ContextMenu, which has no movie in the install."
 0x00606760,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_HideContextMenuMessage: Shows or hides scene 3, ContextMenu, which has no movie in the install."
@@ -7135,6 +7136,18 @@ gog,decision,note
 0x0064dea0,not-needed,ShowPartyPickerMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0064dee0,not-needed,ShowPartyPickerMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0064df40,not-needed,Messages::Message::~Message: destructor plumbing; Rust drops it.
+0x0064df50,not-needed,ScriptCommand::PrintInteger: pops the value and bPrepend and writes nothing; a debug print the exe itself discards.
+0x0064dfa0,not-needed,ScriptCommand::PrintFloat: pops its four arguments and writes nothing; a debug print the exe itself discards.
+0x0064e0f0,not-needed,ScriptCommand::PrintString: pops its two arguments and writes nothing; a debug print the exe itself discards.
+0x0064e1a0,not-needed,ScriptCommand::PrintObject: pops the object and bPrepend without looking it up and writes nothing; a debug print.
+0x0064e1f0,not-needed,ScriptCommand::PrintVector: pops the vector and bPrepend and writes nothing; a debug print.
+0x0064e250,not-needed,ScriptCommand::PrintToLogAndFlush: pops its arguments and writes nothing; a debug print.
+0x0064e290,not-needed,ScriptCommand::DEBUG_PrintToScreen: pops its three arguments and shows nothing; a debug print.
+0x0064e370,not-needed,ScriptCommand::PrintToLogWindow: the server VM pops the text and shows nothing; a debug print.
+0x0064e450,not-needed,ScriptCommand::Warning: pops the string and shows nothing; shared with SendToRunDatabase.
+0x0064e4e0,not-needed,ScriptCommand::SendGameEventToRunDatabase: pops its arguments and sends nothing; the run database is an in-house tool.
+0x0064e7b0,not-needed,ScriptCommand::Screenshot: pops its arguments and takes none; a debug command.
+0x0064e8b0,not-needed,ScriptCommand::Probe: pops the string and the float and writes nothing; a debug command.
 0x0064f650,not-needed,DisplayFloatyMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0064f690,not-needed,DisplayFloatyMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x0064f6f0,replaced,DisplayFloatyMessage::Read: decodes a message's fields from the movie's or script's text stream; Paragon parses the fscommand arguments where it handles each command (ui/gui.rs (GuiBridge).
@@ -7171,6 +7184,7 @@ gog,decision,note
 0x00653590,not-needed,Stops the script debug server; Paragon has no script debugger.
 0x006535c0,not-needed,Script debugger transport; Paragon has none.
 0x006535f0,not-needed,Script debugger transport; Paragon has none.
+0x00653650,not-needed,ScriptCommand::PrintResource: pops its two arguments; a debug print whose text Paragon only traces.
 0x00653700,not-needed,"ScriptCommand::TakeScreenshot: the AutoScreenshots file output is the host's (a message to the game mode controller), with no game state."
 0x00653c90,not-needed,"ScriptCommand::ASSIGNFUNCTION: NWN-style function-pointer command, in no script.ldf and called by none of the 2766 shipped .ncs (checked by their ACTION ids)"
 0x00653d20,not-needed,"ScriptCommand::DELAYFUNCTION: NWN-style delayed function command, in no script.ldf and called by none of the 2766 shipped .ncs"
@@ -11809,6 +11823,7 @@ gog,decision,note
 0x007fc430,not-needed,ResetMessage::GetType: message class-info (RTTI) accessor; Rust types stand for the class tree.
 0x007fc470,not-needed,ResetMessage::InitType: message class-info (RTTI) accessor; Rust types stand for the class tree.
 0x007fc4d0,not-needed,ResetMessage::GetName: the message name string for the text factory and logs; the Rust type or KeyMessage variant names it.
+0x007fc540,replaced,"GUICharGenBase Reset handler: `CClientExoApp::NewSaveGame` drops the SaveGame object and makes an empty one (a new character folder is named at the next `CreateCharacterFolder`); Paragon keeps no such object, its saves derive the character folder from the hero at the time of the write (savewrite.rs `hero_folder`)."
 0x007fc550,not-needed,"CharGenStartMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
 0x007fc5d0,not-needed,"ResetMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
 0x007fc630,not-needed,"CharGenEndMessage::Create: message factory entry (text or stream to message object); Paragon calls the rule directly, with no message bus."
@@ -14782,4 +14797,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x00606690,not-needed,"GUI::DragonAgeGUISystem::ShowAchievementUnlocked: the achievement toast (scene 0x37) is raised only from OnlineFeatures::Update (0x004896D0) for the queue that only the online service callback OnAchievementListReceived (0x0048C610) fills; the offline unlock (UnlockAchievementByName 0x0047D7C0, ByIndex 0x0047DAC0, from the UnlockAchievement script command) sets the record's flags and sends it online but queues no toast, so a game without the online services never shows it."

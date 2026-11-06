@@ -3276,6 +3276,8 @@ fn scripted(movies: &mut Movies) {
 /// GUICharGen sends each to the module as the CHARGEN_* events; make_character is what those events come to).
 #[derive(Resource, Default)]
 pub(crate) struct CharGenState {
+    /// What the player has spent, as the paperdoll keeps it for the character file (0x007B70C0, 0x007B8900).
+    picks: paragon_core::chargen::Picks,
     gender: i32,
     race: i32,
     class: i32,
@@ -3587,6 +3589,9 @@ fn chargen_message(
         // them, as the movie's bHeadHasChanges does (inferred: whether 0x00739D20 tests its first argument before the
         // reset is not read).
         "GUICharGen.CharGenStartAppearanceScene" if tokens.first() == Some(&"1") => {
+            // The head saved before is forgotten (`ClearPlayerCharMorph` 0x007FEED0, called at 0x00739E4F); the sliders
+            // make it again.
+            crate::creature::character::clear_saved_morph();
             state.preset_at = 0;
             appearance_sliders(state, &mut tree, install, talks);
         }
@@ -3608,24 +3613,27 @@ fn chargen_message(
             );
         }
         // `CharGenAssignAttribute <creature> <attribute> <points>` (0x007FCD90): ASSIGN_ATTRIBUTES, one per change (the
-        // points negative for a refund).
+        // points negative for a refund); the paperdoll keeps the points for the character file (0x007B70C0).
         "GUICharGen.CharGenAssignAttribute" => {
             if let (Some(a), Some(n)) = (
                 tokens.get(1).and_then(|t| t.parse::<i32>().ok()),
                 tokens.get(2).and_then(|t| t.parse::<i32>().ok()),
             ) {
                 drop(tree);
+                state.picks.assign_attribute(a as u32, n);
                 chargen_event(world, install, cache, talks, 50, vec![a, n]);
             }
         }
         // `CharGenAssignAbility <creature> <ability> <specialization>` (0x007FCE60): ASSIGN_ABILITIES, the ability
-        // negative where it is taken back; int 1 is 0 for a skill, talent or spell.
+        // negative where it is taken back; int 1 is 0 for a skill, talent or spell. The paperdoll keeps the abilities for
+        // the character file (0x007B8900).
         "GUICharGen.CharGenAssignAbility" => {
             if let (Some(a), Some(kind)) = (
                 tokens.get(1).and_then(|t| t.parse::<i32>().ok()),
                 tokens.get(2).and_then(|t| t.parse::<i32>().ok()),
             ) {
                 drop(tree);
+                state.picks.assign_ability(a);
                 chargen_event(world, install, cache, talks, 51, vec![a, kind]);
             }
         }
@@ -4647,6 +4655,7 @@ fn front_end(
         match request {
             Some((_, 0)) if t.front_end == 3 => {
                 t.front_end = 1;
+                t.chargen_import = world.0.interface.chargen_import_enabled;
                 *state = CharGenState::default();
                 crate::creature::character::make_head(None);
                 state.gender = 1;

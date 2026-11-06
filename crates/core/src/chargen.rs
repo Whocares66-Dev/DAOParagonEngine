@@ -202,6 +202,286 @@ impl Chargen {
     }
 }
 
+/// What the paperdoll keeps of the player's picks while the screen is up, for the character file it writes
+/// (`GUIPaperdoll`'s `CharData`, 0x007B7A60: the attribute points at +0xDC, the abilities at +0xF0; DAOLib dev/CHARGEN.md).
+/// The screen's own handlers (0x007FCD90, 0x007FCE60) raise the script events; the paperdoll listens to the same messages
+/// and keeps this.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Picks {
+    /// Points spent per attribute id, in the id's order (a `std::map`): a refund to zero takes the entry out.
+    attributes: std::collections::BTreeMap<u32, i32>,
+    /// The abilities taken, each once, in the order they were taken.
+    abilities: Vec<u32>,
+}
+
+impl Picks {
+    /// `CharGenAssignAttribute <creature> <attribute> <points>` as the paperdoll takes it (`HandleMessage_CharGenAssignAttribute`
+    /// 0x007B70C0): the points are added to the attribute's (negative for a refund) and an entry that comes to 0 is erased;
+    /// an attribute not there yet is inserted with the points as given, even 0.
+    pub fn assign_attribute(&mut self, attribute: u32, points: i32) {
+        match self.attributes.get_mut(&attribute) {
+            Some(total) => {
+                *total += points;
+                if *total == 0 {
+                    self.attributes.remove(&attribute);
+                }
+            }
+            None => {
+                self.attributes.insert(attribute, points);
+            }
+        }
+    }
+
+    /// `CharGenAssignAbility <creature> <ability> <kind>` as the paperdoll takes it (0x007B8900): a negative id takes the
+    /// ability back (its absolute value is removed), any other is added once. The kind (the message's +0xC) is not read.
+    pub fn assign_ability(&mut self, ability: i32) {
+        if ability < 0 {
+            let taken = ability.unsigned_abs();
+            self.abilities.retain(|a| *a != taken);
+        } else if !self.abilities.contains(&ability.unsigned_abs()) {
+            self.abilities.push(ability.unsigned_abs());
+        }
+    }
+
+    /// The attributes' ids and points, in the id's order: the file's `AttributeIDs` and `AttributePoints`.
+    pub fn attributes(&self) -> impl Iterator<Item = (u32, i32)> + '_ {
+        self.attributes.iter().map(|(a, p)| (*a, *p))
+    }
+
+    /// The abilities taken, in order: the file's `Abilities`.
+    pub fn abilities(&self) -> &[u32] {
+        &self.abilities
+    }
+}
+
+/// The paper creature's portrait camera record (creature +0x598, DAOLib dev/CHARGEN.md, "SavePortraitSettingsToPlayerChar"
+/// and "The .chr reader and writer"): the seven floats the paperdoll's setters hold, which both the character file and the
+/// save's `SavegamePlayerPortrait*` fields carry.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PortraitRecord {
+    /// Look up or down: the record's +0x58 (save field 16332).
+    pub pitch: f32,
+    /// Turn left or right: +0x5C (16333).
+    pub yaw: f32,
+    /// The camera's distance: +0x60 (16336).
+    pub distance: f32,
+    /// Move left or right: +0x64 (16337).
+    pub move_h: f32,
+    /// Move up or down: +0x68 (16338).
+    pub move_v: f32,
+    /// The background: +0x6C (16334; the save's field is called the tint, `GetPortraitBackground` 0x007FE9A0 reads it).
+    pub background: f32,
+    /// The expression: +0x7C (16335).
+    pub expression: f32,
+}
+
+impl PortraitRecord {
+    /// The seven in the order the character file keeps them (`WriteCharFile` 0x007BE490: look up/down, turn, distance, move
+    /// left/right, move up/down, background, expression; field 0x3D100).
+    pub fn to_list(self) -> [f32; 7] {
+        [
+            self.pitch,
+            self.yaw,
+            self.distance,
+            self.move_h,
+            self.move_v,
+            self.background,
+            self.expression,
+        ]
+    }
+
+    /// A record from the file's list, as `UpdatePaperDollFromSeededCharacter` (0x007BB3A0) takes it: only a list of more than
+    /// six values holds one (the setters are not called otherwise).
+    pub fn from_list(list: &[f32]) -> Option<Self> {
+        let [pitch, yaw, distance, move_h, move_v, background, expression, ..] = *list else {
+            return None;
+        };
+        Some(Self {
+            pitch,
+            yaw,
+            distance,
+            move_h,
+            move_v,
+            background,
+            expression,
+        })
+    }
+
+    /// `SavePortraitSettingsToPlayerChar` (0x007FECF0): the record written over the save's portrait fields, field by field
+    /// where the save has them (`HasField` 0x004D9F90 before each `WriteFloatById`). A save with no portrait (a hero the
+    /// save gives none) is left as it is; `saved` models the fields as all there or all missing, as daolib-sys's
+    /// `SavedPortrait` does (INFERRED: the engine tests each field alone, and a save made by the game has all seven or
+    /// none). True where it was written.
+    pub fn save_into(&self, saved: Option<&mut PortraitRecord>) -> bool {
+        match saved {
+            Some(saved) => {
+                *saved = *self;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+/// A character file's contents as the paperdoll keeps them (`CharData`, 0x007B7A60, 0x158 bytes): the same record is what
+/// `ReadCharFile` fills and `WriteCharFile` makes. The head's recipe (the file's `Head_Morph` struct) is the writer's own
+/// input and is not part of this.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CharData {
+    /// The hero's gender: the byte at +0x50 of its appearance record (the file's field 0x3D0F6).
+    pub gender: u8,
+    pub race: u32,
+    pub class: u32,
+    pub background: u32,
+    pub name: String,
+    /// The attributes' ids and their points, side by side (`AttributeIDs` +0xC0 and `AttributePoints` +0xDC).
+    pub attribute_ids: Vec<u32>,
+    pub attribute_points: Vec<i32>,
+    pub abilities: Vec<u32>,
+    /// The portrait floats as the file has them (the writer's seven); [`CharData::from_read`] drops repeats.
+    pub portrait: Vec<f32>,
+    /// The head preset's name (the file's field 0x3D0FD), which the Preset slider's value picks from the race and gender's
+    /// list.
+    pub preset: String,
+}
+
+/// What a character file holds, as the reader gets it from the format (`ReadCharFile`'s source).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CharFields {
+    pub gender: u8,
+    pub race: u32,
+    pub class: u32,
+    pub background: u32,
+    pub name: String,
+    /// The file's `ABLT` structs: attribute id and points.
+    pub attributes: Vec<(u32, i32)>,
+    pub abilities: Vec<u32>,
+    pub portrait: Vec<f32>,
+    pub preset: String,
+}
+
+/// The hero as the writer reads it (`WriteCharFile` 0x007BE490: the paper creature's appearance byte, its stats' race, class
+/// and background, and its name).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hero {
+    pub gender: u8,
+    pub race: u32,
+    pub class: u32,
+    pub background: u32,
+    pub name: String,
+}
+
+impl CharData {
+    /// `ReadCharFile` (0x007BA7F0): the single values as read; the attribute ids and points pushed side by side as the file
+    /// lists them; the abilities and the portrait floats each only if not already in the list, so a repeated value is
+    /// dropped and the rest shift down (the writer's seven portrait floats can hit this: dev/CHARGEN.md, "The .chr reader
+    /// and writer"). `LoadSeededCharacters` (0x007BB090) makes its list of the seeded characters by reading each `*.chr` of
+    /// the seeded folder through this, replacing the list it had.
+    pub fn from_read(fields: CharFields) -> Self {
+        let mut abilities = Vec::new();
+        for a in fields.abilities {
+            if !abilities.contains(&a) {
+                abilities.push(a);
+            }
+        }
+        let mut portrait: Vec<f32> = Vec::new();
+        for f in fields.portrait {
+            if !portrait.contains(&f) {
+                portrait.push(f);
+            }
+        }
+        Self {
+            gender: fields.gender,
+            race: fields.race,
+            class: fields.class,
+            background: fields.background,
+            name: fields.name,
+            attribute_ids: fields.attributes.iter().map(|(id, _)| *id).collect(),
+            attribute_points: fields.attributes.iter().map(|(_, points)| *points).collect(),
+            abilities,
+            portrait,
+            preset: fields.preset,
+        }
+    }
+
+    /// `WriteCharFile` (0x007BE490), what it puts in the file: nothing unless the paper creature, its stats, its appearance
+    /// and the head's recipe are all there (`has_head`); the hero's choices; the picks (attributes in the id's order); the
+    /// seven portrait floats; the preset the Preset slider stands on ([`preset_name`]).
+    pub fn for_writing(
+        hero: Option<Hero>,
+        has_head: bool,
+        picks: &Picks,
+        portrait: &PortraitRecord,
+        preset: &str,
+    ) -> Option<Self> {
+        let hero = hero.filter(|_| has_head)?;
+        Some(Self {
+            gender: hero.gender,
+            race: hero.race,
+            class: hero.class,
+            background: hero.background,
+            name: hero.name,
+            attribute_ids: picks.attributes().map(|(id, _)| id).collect(),
+            attribute_points: picks.attributes().map(|(_, points)| points).collect(),
+            abilities: picks.abilities().to_vec(),
+            portrait: portrait.to_list().to_vec(),
+            preset: preset.to_owned(),
+        })
+    }
+
+    /// `UpdatePaperDollFromSeededCharacter` (0x007BB3A0): a seeded character picked in the list is put on the screen by
+    /// raising the screen's own select messages, in this order and each with no old choice: gender, race, class, and
+    /// background (the only one that asks for the paper creature to be rebuilt and the head's first preset loaded).
+    pub fn seeded_selects(&self) -> [Select; 4] {
+        let pick = |kind, new: i32, update| Select {
+            kind,
+            old: 0,
+            new,
+            update,
+        };
+        [
+            pick(SelectKind::Gender, i32::from(self.gender), false),
+            pick(SelectKind::Race, self.race as i32, false),
+            pick(SelectKind::Class, self.class as i32, false),
+            pick(SelectKind::Background, self.background as i32, true),
+        ]
+    }
+
+    /// The portrait a seeded character brings, put in the paperdoll's setters and written to the save (0x007BB3A0): only a
+    /// file with more than six floats left after the reader's repeats were dropped has one.
+    pub fn seeded_portrait(&self) -> Option<PortraitRecord> {
+        PortraitRecord::from_list(&self.portrait)
+    }
+}
+
+/// The Preset slider's place for a head preset's name (`LoadHeadFromCharFile` 0x007B4210): the first entry of the race and
+/// gender's list that equals it, which the slider (paperdoll +0x298) is then set to. None leaves the slider where it was.
+pub fn preset_index(heads: &[String], name: &str) -> Option<usize> {
+    heads.iter().position(|h| h == name)
+}
+
+/// The name the Preset slider stands on, for the file (`WriteCharFile`): the list's entry at the slider's value rounded to
+/// the nearest whole number (an even one on a tie, as the FPU's), and "" where the value is outside the list.
+pub fn preset_name(heads: &[String], slider: f32) -> &str {
+    let at = slider.round_ties_even();
+    if at < 0.0 {
+        return "";
+    }
+    heads.get(at as usize).map_or("", String::as_str)
+}
+
+/// Where `CharGenSaveInfo` (0x007371C0) writes the hero's character file: the character's folder under the PLAYERS alias,
+/// the file named by the hero's name, or "Hero" where the hero is not found, plus ".chr". A name the file system cannot hold
+/// as a file name gives none: the engine's `fopen` fails and nothing is written (the handler goes on without a word).
+pub fn chr_path(players: &std::path::Path, folder: &str, hero_name: Option<&str>) -> Option<std::path::PathBuf> {
+    let name = hero_name.unwrap_or("Hero");
+    let invalid = |c: char| c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|');
+    if name.contains(invalid) {
+        return None;
+    }
+    Some(players.join(folder).join(format!("{name}.chr")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,6 +552,179 @@ mod tests {
         assert_eq!(first.events(), vec![vec![2, 1]]);
         assert!(!first.update);
         assert_eq!(SelectKind::Class.event(), CHARGEN_CLASS);
+    }
+
+    /// What the player spent is what the file will say, and a point taken back leaves no trace: an attribute whose points
+    /// come to nothing is dropped (0x007B70C0), an ability taken back is gone and one taken twice is there once
+    /// (0x007B8900), and the file lists attributes by id whatever order they were spent in.
+    #[test]
+    fn picks_keep_what_the_player_still_has() {
+        let mut picks = Picks::default();
+        picks.assign_attribute(4, 2);
+        picks.assign_attribute(1, 1);
+        picks.assign_attribute(4, 1);
+        picks.assign_attribute(1, -1);
+        assert_eq!(
+            picks.attributes().collect::<Vec<_>>(),
+            [(4, 3)],
+            "a refunded attribute is gone"
+        );
+        picks.assign_ability(100011);
+        picks.assign_ability(100012);
+        picks.assign_ability(100011);
+        assert_eq!(picks.abilities(), [100011, 100012]);
+        picks.assign_ability(-100011);
+        assert_eq!(picks.abilities(), [100012]);
+        picks.assign_ability(-999);
+        assert_eq!(
+            picks.abilities(),
+            [100012],
+            "taking back what was never taken changes nothing"
+        );
+        picks.assign_attribute(2, 1);
+        assert_eq!(picks.attributes().map(|a| a.0).collect::<Vec<_>>(), [2, 4]);
+    }
+
+    /// A character written and read back is the same character, with the reader's one quirk: a portrait float equal to
+    /// an earlier one is dropped and the rest shift down (0x007BA7F0), so a seeded character whose seven values repeat has
+    /// no portrait to put on the screen. Abilities are listed once.
+    #[test]
+    fn a_written_character_reads_back_but_for_repeated_floats() {
+        let picks = {
+            let mut p = Picks::default();
+            p.assign_attribute(3, 2);
+            p.assign_ability(100011);
+            p
+        };
+        let hero = Hero {
+            gender: 1,
+            race: 3,
+            class: 2,
+            background: 4,
+            name: "Tester".into(),
+        };
+        let portrait = PortraitRecord {
+            pitch: 0.1,
+            yaw: 0.2,
+            distance: 0.3,
+            move_h: 0.4,
+            move_v: 0.5,
+            background: 0.6,
+            expression: 0.7,
+        };
+        let written = CharData::for_writing(Some(hero.clone()), true, &picks, &portrait, "HM_CPS_P01.mop").unwrap();
+        let read = CharData::from_read(CharFields {
+            gender: written.gender,
+            race: written.race,
+            class: written.class,
+            background: written.background,
+            name: written.name.clone(),
+            attributes: written
+                .attribute_ids
+                .iter()
+                .copied()
+                .zip(written.attribute_points.iter().copied())
+                .collect(),
+            abilities: written.abilities.clone(),
+            portrait: written.portrait.clone(),
+            preset: written.preset.clone(),
+        });
+        assert_eq!(read, written);
+        assert_eq!(read.seeded_portrait(), Some(portrait));
+        let flat = CharData::from_read(CharFields {
+            portrait: vec![0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.5],
+            abilities: vec![5, 5, 6],
+            ..CharFields::default()
+        });
+        assert_eq!(flat.portrait, [0.0, 1.0, 0.5], "repeats dropped, the rest shifted down");
+        assert_eq!(flat.seeded_portrait(), None, "too few left to hold a portrait");
+        assert_eq!(flat.abilities, [5, 6]);
+    }
+
+    /// Nothing is written for a screen without its hero, appearance or head recipe (0x007BE490's guard): a half-made
+    /// character never becomes a file.
+    #[test]
+    fn no_file_without_a_hero_and_a_head() {
+        let hero = Hero {
+            gender: 2,
+            race: 2,
+            class: 1,
+            background: 1,
+            name: "A".into(),
+        };
+        let (picks, portrait) = (Picks::default(), PortraitRecord::default());
+        assert!(CharData::for_writing(None, true, &picks, &portrait, "").is_none());
+        assert!(CharData::for_writing(Some(hero.clone()), false, &picks, &portrait, "").is_none());
+        assert!(CharData::for_writing(Some(hero), true, &picks, &portrait, "").is_some());
+    }
+
+    /// A seeded character picked in the list is put on the screen through the screen's own choices, gender first and the
+    /// background last, only the last asking for the paper creature to be rebuilt (0x007BB3A0): the script sees the same
+    /// events as for a player's picks, with nothing to undo.
+    #[test]
+    fn a_seeded_character_is_chosen_as_a_player_chooses() {
+        let seeded = CharData {
+            gender: 2,
+            race: 1,
+            class: 3,
+            background: 5,
+            ..CharData::default()
+        };
+        let selects = seeded.seeded_selects();
+        let kinds: Vec<_> = selects.iter().map(|s| s.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                SelectKind::Gender,
+                SelectKind::Race,
+                SelectKind::Class,
+                SelectKind::Background
+            ]
+        );
+        assert_eq!(
+            selects.iter().map(|s| s.update).collect::<Vec<_>>(),
+            [false, false, false, true]
+        );
+        assert_eq!(selects[1].events(), vec![vec![1, 1]], "no old choice to unselect");
+    }
+
+    /// The head preset a file names is found in the race and gender's list, and the slider's value gives its name back
+    /// (0x007B4210, 0x007BE490): out of range, nothing.
+    #[test]
+    fn the_preset_slider_and_its_name_agree() {
+        let heads: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
+        assert_eq!(preset_index(&heads, "B"), Some(1));
+        assert_eq!(preset_index(&heads, "Z"), None);
+        assert_eq!(preset_name(&heads, 1.0), "B");
+        assert_eq!(preset_name(&heads, 1.6), "C");
+        assert_eq!(preset_name(&heads, 7.0), "");
+        assert_eq!(preset_name(&heads, -1.0), "");
+    }
+
+    /// A save's portrait is overwritten by the paper creature's, only if the save has one (0x007FECF0).
+    #[test]
+    fn the_paper_portrait_is_saved_over_the_saves_own() {
+        let mine = PortraitRecord {
+            pitch: 1.0,
+            ..PortraitRecord::default()
+        };
+        let mut theirs = PortraitRecord::default();
+        assert!(mine.save_into(Some(&mut theirs)));
+        assert_eq!(theirs, mine);
+        assert!(!mine.save_into(None));
+    }
+
+    /// The character file goes in the hero's folder, named by the hero (0x007371C0), or "Hero" where none is found; a name
+    /// the file system cannot hold writes nothing, as the engine's failed `fopen` does.
+    #[test]
+    fn the_character_file_is_named_by_the_hero() {
+        let dir = std::path::Path::new("players");
+        assert_eq!(
+            chr_path(dir, "Tester", Some("Tester")),
+            Some(dir.join("Tester").join("Tester.chr"))
+        );
+        assert_eq!(chr_path(dir, "Hero", None), Some(dir.join("Hero").join("Hero.chr")));
+        assert_eq!(chr_path(dir, "Hero", Some("../x")), None);
     }
 
     /// The gender is one event with its new value; the specialization's message carries no old value (0x00736760, 0x00736B80).

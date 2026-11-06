@@ -490,7 +490,11 @@ impl Functions<'_> {
             // request (a creation already made, as PARAGON_NEW_GAME makes one, leaves it unanswered).
             let creature = m.pop_object()?;
             let mode = m.pop_int()?;
-            m.pop_int()?;
+            let import_enabled = m.pop_int()? != 0;
+            // The import button is the creation screen's alone (0x0066B0E0: stored only for mode 0).
+            if mode == 0 {
+                self.world.interface.chargen_import_enabled = import_enabled;
+            }
             self.world.interface.start_chargen = Some((creature, mode));
             self.log.push(format!("gui: character creation, mode {mode}"));
             return Ok(());

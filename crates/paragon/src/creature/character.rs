@@ -382,6 +382,14 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     parts
 }
 
+/// `GUIPaperdoll::ClearPlayerCharMorph` (0x007FEED0): the save's morph field for the hero (SavegamePlayerMorph, 16950) made
+/// empty, which the appearance page does as it begins going forward (0x00739D20), so the head saved before is forgotten and
+/// the sliders make it again. Both the head creation made and the one a save carried go.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // the creation screen's (ui/gui.rs)
+pub fn clear_saved_morph() {
+    embed_morph(Vec::new());
+}
+
 /// The hero's head morph a loaded save carries (savegame.rs), under the name `hero_look` gives it.
 static EMBEDDED_MORPH: std::sync::Mutex<Option<(String, Vec<u8>)>> = std::sync::Mutex::new(None);
 

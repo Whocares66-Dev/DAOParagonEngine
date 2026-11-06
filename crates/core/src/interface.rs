@@ -308,6 +308,10 @@ pub struct Interface {
     /// StartCharGen's creature and mode (0 creation, 1 level-up), for the host's screen: creation's is the creation screen
     /// over its stage, which the host opens and takes.
     pub start_chargen: Option<(u32, i32)>,
+    /// The creation screen's `ImportEnabled` attribute (GUICharGen +0xC8, which the movie reads to show its import button):
+    /// StartCharGen's bImportEnabled, set in creation mode only (0x0066B0E0 stores it through the screen's vtable +0x54 when
+    /// nMode is 0). False until a script asks.
+    pub chargen_import_enabled: bool,
     /// The message boxes scripts asked for (ShowPopup), in order, until the host shows them: one at a time, a box asked for
     /// in a conversation held until it ends (DAOLib src/dao/Gui.cpp, seen in play).
     pub popups: Vec<Popup>,
@@ -438,6 +442,7 @@ impl Default for Interface {
             show_gore: true,
             graphics_detail_level: 3,
             start_chargen: None,
+            chargen_import_enabled: false,
             popups: Vec::new(),
             party_picker_asked: false,
             death_hint: None,

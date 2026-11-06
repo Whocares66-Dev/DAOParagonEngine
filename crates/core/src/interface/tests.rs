@@ -1237,6 +1237,27 @@ fn atmosphere_colours_clear_abilities_completion() {
     assert!(w.get(c).unwrap().abilities.contains(&10500));
 }
 
+/// StartCharGen's bImportEnabled is the creation screen's import button alone (0x0066B0E0 stores it only for mode 0): a
+/// script that asks for creation with it on shows the button, and the level-up, whatever it is given, leaves it as it was.
+#[test]
+fn start_chargen_import_flag_belongs_to_creation() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut w = World::default();
+    let hero = w.hero();
+    assert!(!w.interface.chargen_import_enabled, "off until a script asks");
+    call(&mut w, hero, 746, &[O(hero), I(0), I(1)]);
+    assert!(w.interface.chargen_import_enabled);
+    assert_eq!(w.interface.start_chargen, Some((hero, 0)));
+    call(&mut w, hero, 746, &[O(hero), I(1), I(0)]);
+    assert!(
+        w.interface.chargen_import_enabled,
+        "a level-up does not touch the creation screen's button"
+    );
+    call(&mut w, hero, 746, &[O(hero), I(0), I(0)]);
+    assert!(!w.interface.chargen_import_enabled);
+}
+
 /// SetMapPinState sets a waypoint's alone, any non-zero as 1; GetMapPinState is -1 for anything
 /// else. SetMapPatchState aborts the script, as the exe's null function does (waypatches.md).
 #[test]

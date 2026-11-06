@@ -225,6 +225,9 @@ pub struct Tree {
     pub chargen_race: i32,
     pub chargen_class: i32,
     pub chargen_background: i32,
+    /// `GUICharGen.ImportEnabled`: StartCharGen's bImportEnabled (core `interface.chargen_import_enabled`), which shows the
+    /// movie's import button.
+    pub chargen_import: bool,
     /// The creature being made, as `CharGenCreature` (the hero, read from the world while creation is up).
     pub chargen_creature: Option<Member>,
     /// The module's name (module +0x230), which `GetCurrentModuleName` answers (gui.rs).
@@ -919,7 +922,7 @@ impl Tree {
                 _ => None,
             },
             "GUICharGen" => match rest {
-                ["ImportEnabled"] => Some("0".into()),
+                ["ImportEnabled"] => Some(u8::from(self.chargen_import).to_string()),
                 // GUICharGen's CharCreatorRunning (the bool attribute at +0xD8, registered at 0x0073B67F): made false by the
                 // constructor (0x0073B50B) and written nowhere in GUICharGen's code, so false in the game, as the running
                 // game answers in a new game (inferred: it is the stand-alone character creator's, which the debug option
