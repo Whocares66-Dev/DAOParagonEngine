@@ -1,0 +1,309 @@
+//! What a deathblow holds while it lasts and gives back at its end: the game's time scale, the explore camera's follow, the
+//! attacker's movement controller and its place. The row, the kill and the clips are the start's other half
+//! (`deathblow_choice`, `Functions::deathblow_death`, paragon's `deathblow`).
+//!
+//! Read in the GOG exe (2026-11-06, ghidra-dao, the disassembly checked against the decompilation):
+//! - **The start** (`Commands::DeathblowStart` 0x00745E10, its tail): once its cast is added (sub-action 37,
+//!   `CCObject::AddPlayAnimationSubAction` 0x007A5FC0 answering 1 at 0x00746406) the attacker takes hold of the time scale
+//!   (`CClientExoApp::AcquireTimeScale` 0x00745DF0 at 0x0074641C) and, where the blow has a placement (a large creature's spot,
+//!   1 to 5), is put on the explore camera's follow list (`CameraControllerBase::SetObjectFollowed(id, 1)` at 0x00746440) and
+//!   the command's flag 1 is set (`CDataArrays::SetFlag(1, 1)` at 0x0074644D) to say so. No cast added: none of it.
+//! - **The placement** (0x0074606F, 0x00746180): a script's type of 19 to 23 is placement type - 18 (whatever the target); an
+//!   automatic choice's is `max(FindDeathblowSyncPlacement, 1)` for a target whose ValidDeathBlows is 2, else 0
+//!   ([`crate::deathblow_choice`]).
+//! - **The controller**: the cast is added with its flag 5 set (`push 1` at 0x007463E7, AddPlayAnimationSubAction's fifth
+//!   argument), so `PlayAnimation` (0x007A4390) takes the creature's controller interaction count down by one at its first run
+//!   (`AdjustControllerInteractionCount(0)` 0x006A0E30, at 0x007A462F) and up by one once the clip has run out (its int 6, unset,
+//!   is 0: 0x007A467E): while it plays no other creature's sweep meets the attacker.
+//! - **The end** (`Commands::DeathblowEnd` 0x00747360, the end handler of every ending, a clear's too): with the command's flag 1,
+//!   off the follow list (`SetObjectFollowed(id, 0)` at 0x007473CA, every entry of the id: `std::list::remove`); the time
+//!   scale let go (`ReleaseTimeScale` 0x005D8240 at 0x007473DE); the interaction count set to 1
+//!   (`SetControllerInteractionCount` 0x0069EBB0 at 0x007473E7); the manual placement ended (vtable +0x178,
+//!   `CCCreature::EndManualPlacement` 0x006BA870: a ground snap where +0x420 was set); the sync-align's rate reversed
+//!   (`SyncAlign::ReverseIfPositive` 0x007C1A30 on +0x744); then `CCArea::GetSafeLocation` (0x0073E370) about the creature's
+//!   place within 5.0 m (0x00AE7308), the creature's movement path, reachable 0, snap 0, creature check 0, min radius 0.0
+//!   (pushes 0x00747403-0x0074743A), and where it finds one `CCObject::SetPosition(found, 0)` (0x00695540; a place equal to
+//!   the creature's own changes nothing, 0x0069555E). Last `Commands::EndShared` (0x00746900).
+//!
+//! Not here: the manual placement's snap and the sync-align (Paragon's deathblow neither lifts the attacker off the ground nor
+//! binds a sync-align record, so both are nothing; `animation::sync_align` has the rule for when a host does).
+//! INFERRED (#169): that `SetPosition`'s own handler (vtable +0x7C) adds nothing to the found place but its ground height,
+//! which the search here already gives (snap_location answers a place on the ground where the exe passes snap 0).
+
+use crate::commands::{CommandData, DEATHBLOW};
+use crate::movement::INTERACTION_COUNT;
+use crate::vm::functions::Functions;
+use crate::world::World;
+
+/// The command's flag that says the blow put its attacker on the camera's follow list (flag 1, 0x0074644D, read at 0x007473A8).
+pub const FLAG_FOLLOWED: usize = 1;
+
+/// The reach of the end's safe place (the float at 0x00AE7308).
+pub const END_SAFE_REACH: f32 = 5.0;
+
+/// A move of the end's safe place smaller than this is the creature's own place (SetPosition returns on an equal place).
+const SAME_PLACE: f32 = 1e-4;
+
+/// `CCCreature::AdjustControllerInteractionCount` (0x006A0E30): the count (absent is 1, 0x006BA3A4) up or down by one.
+pub fn adjust_interaction_count(world: &mut World, object: u32, up: bool) {
+    if let Some(o) = world.get_mut(object) {
+        let count = o.state.get(INTERACTION_COUNT).copied().unwrap_or(1);
+        o.state.insert(INTERACTION_COUNT, count + if up { 1 } else { -1 });
+    }
+}
+
+impl World {
+    /// DeathblowStart's tail, its cast added (0x00746406-0x0074644D) and run (PlayAnimation's flag 5, 0x007A462F): the
+    /// controller's count down, the time scale held and, with a placement, the camera following the attacker.
+    pub fn deathblow_begun(&mut self, attacker: u32, placement: i32) {
+        adjust_interaction_count(self, attacker, false);
+        self.interface.time_scale.acquire(attacker);
+        if placement == 0 {
+            return;
+        }
+        self.interface.camera_followed.push(attacker);
+        if let Some(c) = self
+            .get_mut(attacker)
+            .and_then(|o| o.current.as_mut())
+            .filter(|c| c.kind == DEATHBLOW)
+        {
+            if c.flags.len() <= FLAG_FOLLOWED {
+                c.flags.resize(FLAG_FOLLOWED + 1, false);
+            }
+            c.flags[FLAG_FOLLOWED] = true;
+        }
+    }
+
+    /// The cast's clip has run out (PlayAnimation 0x007A467E): the count given back.
+    pub fn deathblow_cast_ended(&mut self, attacker: u32) {
+        adjust_interaction_count(self, attacker, true);
+    }
+
+    /// `Commands::DeathblowEnd` (0x00747360) for whatever ended the command: the follow and the time scale let go, the controller
+    /// counted in again, and the safe place asked of the host's search ([`Functions::deathblow_safe_places`]).
+    pub(crate) fn deathblow_ended(&mut self, attacker: u32, done: &CommandData) {
+        if done.flags.get(FLAG_FOLLOWED).copied().unwrap_or(false) {
+            self.interface.camera_followed.retain(|&c| c != attacker);
+        }
+        self.interface.time_scale.release(attacker);
+        if let Some(o) = self.get_mut(attacker) {
+            o.state.insert(INTERACTION_COUNT, 1);
+        }
+        if !self.deathblow_ends.contains(&attacker) {
+            self.deathblow_ends.push(attacker);
+        }
+    }
+}
+
+impl Functions<'_> {
+    /// The ended deathblows' safe places (0x00747403-0x00747459): GetSafeLocation within 5 m of each attacker, reachable 0, no
+    /// creature check; a place found other than its own is where it is put. With no walk grid (the outer None) or nothing found
+    /// it stays.
+    pub fn deathblow_safe_places(&mut self) {
+        for attacker in std::mem::take(&mut self.world.deathblow_ends) {
+            let Some(at) = self.world.get(attacker).map(|o| o.position) else {
+                continue;
+            };
+            let probe = self.safe_probe(attacker, false);
+            let Some(Some(found)) = self
+                .data
+                .and_then(|d| d.snap_location(at, END_SAFE_REACH, None, &probe))
+            else {
+                continue;
+            };
+            if (found[0] - at[0]).hypot(found[1] - at[1]) <= SAME_PLACE {
+                continue;
+            }
+            if let Some(o) = self.world.get_mut(attacker) {
+                o.position = found;
+            }
+            self.world.place(attacker);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::combat::attack::script_placement;
+    use crate::commands::{CLEARED, SUCCESSFUL};
+    use crate::world::ObjectType;
+
+    fn attacker(w: &mut World) -> u32 {
+        let a = w.add(ObjectType::Creature, "attacker", "attacker", 0, [0.0; 3]);
+        w.get_mut(a).unwrap().current = Some(CommandData {
+            kind: DEATHBLOW,
+            ..CommandData::default()
+        });
+        a
+    }
+
+    /// The blow holds the world's time scale while it lasts, and lets it go however its command ends, a clear too
+    /// (0x0074641C, 0x007473DE): a game speed event of the cast then slows the world, and the end gives full speed back.
+    #[test]
+    fn a_deathblow_holds_the_time_scale_until_its_command_ends_however_it_ends() {
+        for status in [SUCCESSFUL, CLEARED] {
+            let mut w = World::default();
+            let a = attacker(&mut w);
+            w.deathblow_begun(a, 0);
+            w.interface.time_scale.animation_event("0.25", a);
+            w.interface.time_scale.advance(1.0);
+            assert!(w.interface.time_scale.current() < 1.0);
+            let done = w.get_mut(a).unwrap().current.take().unwrap();
+            w.command_ended(a, &done, status, false);
+            assert_eq!(w.interface.time_scale.current(), 1.0, "status {status}");
+            // Let go: a later game speed event of the attacker's is dropped.
+            w.interface.time_scale.animation_event("0.25", a);
+            assert_eq!(w.interface.time_scale.current(), 1.0);
+        }
+    }
+
+    /// A blow at a large creature's spot has the camera follow its attacker until the command ends; one without a placement
+    /// never does (0x00746440, 0x007473CA).
+    #[test]
+    fn the_camera_follows_a_placed_blow_until_its_end() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        let b = attacker(&mut w);
+        w.deathblow_begun(a, 2);
+        w.deathblow_begun(b, 0);
+        assert_eq!(w.interface.camera_followed, [a]);
+        for c in [a, b] {
+            let done = w.get_mut(c).unwrap().current.take().unwrap();
+            w.command_ended(c, &done, CLEARED, false);
+        }
+        assert!(w.interface.camera_followed.is_empty());
+        assert_eq!(script_placement(19), 1);
+        assert_eq!(script_placement(23), 5);
+        assert_eq!(script_placement(5), 0);
+    }
+
+    /// While the cast plays no other creature's sweep meets the attacker, and after the command it is met again even where
+    /// the clip was cut short (0x007A462F, 0x007473E7).
+    #[test]
+    fn the_attacker_is_out_of_the_others_way_only_while_the_blow_lasts() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        w.deathblow_begun(a, 0);
+        assert!(w.get(a).unwrap().state[INTERACTION_COUNT] <= 0);
+        let done = w.get_mut(a).unwrap().current.take().unwrap();
+        w.command_ended(a, &done, CLEARED, false);
+        assert_eq!(w.get(a).unwrap().state[INTERACTION_COUNT], 1);
+    }
+
+    /// The end's search (0x00747447): within 5 m of the attacker, as a standing creature's (no direction).
+    struct Unsafe;
+
+    impl crate::world::game::Data for Unsafe {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn snap_location(
+            &self,
+            at: [f32; 3],
+            reach: f32,
+            toward: Option<[f32; 2]>,
+            _: &crate::SafeProbe,
+        ) -> Option<Option<[f32; 3]>> {
+            assert_eq!((reach, toward), (END_SAFE_REACH, None));
+            // Inside x < 1 is unsafe; elsewhere the place itself is.
+            Some(Some(if at[0] < 1.0 { [1.0, at[1], 0.0] } else { at }))
+        }
+    }
+
+    /// However a blow ends, its attacker is left on a safe place: one standing where it is unsafe is put at the nearest safe
+    /// place, one standing safely is not moved (0x00747447, 0x00747459).
+    #[test]
+    fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        let b = attacker(&mut w);
+        w.get_mut(b).unwrap().position = [3.0, 0.0, 0.0];
+        for c in [a, b] {
+            w.deathblow_begun(c, 0);
+            let done = w.get_mut(c).unwrap().current.take().unwrap();
+            w.command_ended(c, &done, CLEARED, false);
+        }
+        w.placed.clear();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Unsafe);
+        f.deathblow_safe_places();
+        assert_eq!(w.get(a).unwrap().position, [1.0, 0.0, 0.0]);
+        assert_eq!(w.get(b).unwrap().position, [3.0, 0.0, 0.0]);
+        assert_eq!(w.placed, [a]);
+        assert!(w.deathblow_ends.is_empty());
+    }
+
+    /// Table 102 with one humanoid row (a blade, one weapon), apr_base's humanoid row 1, and anim_base row 99 of state 1.
+    struct Rows;
+
+    impl crate::world::game::Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            let one = i32::from(matches!(column, "PiercingType" | "WeaponWield"));
+            (table == crate::combat::attack::TABLE_SYNC_DEATH && row == 1).then_some(one)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::tables::TABLE_APPEARANCE && column == "CombatModelTree" && row == 1)
+                .then(|| "combat_humanoid".into())
+        }
+        fn m2da_int_hashed(&self, table: i32, _: i32, row: i32) -> Option<i32> {
+            (table == 0 && row == 99).then_some(1)
+        }
+    }
+
+    /// `kind`'s choice against `target` busy with `busy` (a command and whether it is static), playing `playing`.
+    fn choose(
+        target_busy: Option<(i32, bool)>,
+        kind: i32,
+        playing: Option<i32>,
+        no_target: bool,
+    ) -> crate::DeathblowChoice {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        let t = w.add(ObjectType::Creature, "target", "target", 0, [1.0, 0.0, 0.0]);
+        w.get_mut(t).unwrap().appearance = 1;
+        w.get_mut(t).unwrap().current = target_busy.map(|(kind, is_static)| CommandData {
+            kind,
+            is_static,
+            ..CommandData::default()
+        });
+        let target = if no_target { crate::vm::value::OBJECT_INVALID } else { t };
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Rows);
+        crate::deathblow_choice(&f, a, target, kind, true, Some((1, 1)), None, playing, &mut || 0)
+    }
+
+    /// The automatic choice's guard (0x00745F54-0x00745F68, the disassembly): a target busy with a static command other than
+    /// ExecuteEffect dies the plain death; one in ExecuteEffect (queued static) or a command that isn't static, or idle, gets the
+    /// looked-up row. A script's row skips the guard (0x00745F00).
+    #[test]
+    fn only_a_static_command_other_than_execute_effect_gives_the_plain_death() {
+        use crate::commands::{ATTACK, EXECUTE_EFFECT};
+        let plain = choose(Some((ATTACK, true)), 0, None, false);
+        assert_eq!((plain.row, plain.victim.is_some()), (0, true));
+        for busy in [None, Some((EXECUTE_EFFECT, true)), Some((ATTACK, false))] {
+            let c = choose(busy, 0, None, false);
+            assert_eq!((c.row, c.victim.is_some()), (1, true), "{busy:?}");
+        }
+        assert_eq!(choose(Some((ATTACK, true)), 5, None, false).row, 5);
+        // A playing animation of anim_base state 1 is the plain death too (0x00745F92).
+        assert_eq!(choose(None, 0, Some(99), false).row, 0);
+    }
+
+    /// With no target creature (none by that id, or the attacker itself: 0x00745EDB, 0x00745F4E) the row is looked up with
+    /// everything of the target's 0 and played, and nobody is killed.
+    #[test]
+    fn a_blow_with_no_target_still_has_its_row_and_kills_nobody() {
+        let c = choose(None, 0, None, true);
+        assert_eq!((c.row, c.placement, c.victim), (1, 0, None));
+    }
+}

@@ -141,7 +141,7 @@ pub fn plain_placement(place: [f32; 3], ground_z: f32) -> [f32; 3] {
 }
 
 /// The state key of a creature's controller interaction count (sub-action 53, `SetControllerInteractionCount` 0x0069EBB0):
-/// 0 is EXCLUDE, so no other creature's sweep meets it.
+/// 0 or less is EXCLUDE, so no other creature's sweep meets it (0x0069EB60: INCLUDE while the count is above 0).
 pub const INTERACTION_COUNT: &str = "interaction_count";
 
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
@@ -185,7 +185,7 @@ pub fn obstacles(
                 || f.world.creature_dead(id)
                 // An interaction's sub-action 53 sets the controller count to 0 (SetControllerInteractionCount 0x0069EBB0):
                 // EXCLUDE, so no sweep meets it (scripting/interact.rs).
-                || o.state.get(INTERACTION_COUNT) == Some(&0)
+                || o.state.get(INTERACTION_COUNT).is_some_and(|c| *c <= 0)
             {
                 return None;
             }

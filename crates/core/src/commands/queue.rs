@@ -568,6 +568,10 @@ impl World {
         // of combat; ExecuteEffect's (`Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900)
         // resets the cast record (`CastRecord::Reset` 0x00695420, at 0x00746AB8). EndShared resets it at every command's
         // end for a creature, whatever the command ([`World::end_shared_creature`]).
+        // DeathblowEnd's (0x00747360): the time scale, the camera's follow and the controller given back, the safe place asked.
+        if done.kind == crate::commands::DEATHBLOW {
+            self.deathblow_ended(object, done);
+        }
         if done.kind == USE_ABILITY {
             self.ability_target_ended(object);
             // UseAbilityEnd (0x00746BA0) does nothing of the effects' and the item's part for a command that ended in success (its

@@ -196,6 +196,9 @@ pub struct Interface {
     pub gui_shown: HashSet<i32>,
     /// The game's time scale (a deathblow's slow motion; core's `time_scale`, `CClientExoApp` +0x2BC).
     pub time_scale: crate::time_scale::TimeScale,
+    /// The explore camera's follow list (`CameraControllerBase` +0x30, `SetObjectFollowed` 0x007EED00: an id pushed on, every
+    /// entry of it taken off): the deathblows' at a placement (combat/deathblow.rs). An effect's CameraFollow is the camera's own.
+    pub camera_followed: Vec<u32>,
     /// Party members flagged able to level up, and each one's auto level-up setting.
     pub can_level_up: HashSet<u32>,
     pub auto_level_up: HashMap<u32, i32>,
@@ -409,6 +412,7 @@ impl Default for Interface {
             party_picker: 0,
             gui_shown: HashSet::new(),
             time_scale: crate::time_scale::TimeScale::default(),
+            camera_followed: Vec::new(),
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),
             auto_level_requests: Vec::new(),

@@ -630,6 +630,9 @@ pub struct World {
     pub command_ends: Vec<crate::end_shared::CommandEnd>,
     /// Creatures whose root motion is reset (`RootMotion::Reset` 0x00A65CF0 at the safe branch of SETPOSITION, 0x00655671).
     pub root_motion_resets: Vec<u32>,
+    /// Attackers whose deathblow ended (`Commands::DeathblowEnd` 0x00747360), waiting for their safe place
+    /// (`Functions::deathblow_safe_places`).
+    pub deathblow_ends: Vec<u32>,
     /// Creatures whose CREATURE_SPAWN_DEAD the engine reads next (`Functions::spawn_dead`): one placed
     /// (after its instance is read) and the creatures a conversation or staged scene lets go; the
     /// host runs them before the next dispatch, so before a placed creature's SPAWN.
@@ -784,6 +787,7 @@ impl Default for World {
             move_direction: Default::default(),
             command_ends: Vec::new(),
             root_motion_resets: Vec::new(),
+            deathblow_ends: Vec::new(),
             spawn_dead_pending: Vec::new(),
             restored_destroys: HashMap::new(),
             registrations: 0,

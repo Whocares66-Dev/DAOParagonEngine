@@ -966,25 +966,51 @@ pub fn combat_humanoid_look(f: &Functions<'_>, appearance: i32) -> bool {
         .is_some_and(|tree| tree.contains("combat_humanoid"))
 }
 
-/// What [`deathblow_row`] answers where the start handler refuses (the weapon class test): no kill, no clip.
+/// What [`deathblow_choice`] answers where the start handler refuses (the weapon class test): no kill, no clip.
 pub const DEATHBLOW_REFUSED: i32 = -1;
 
-/// The row of table 102 a deathblow plays (`CombatAnimTable::PickRandomAnimation` 0x00A3A510 for the exact match and `rand() % n`;
-/// the start handler `0x00745E10`, read by lib-agent-2, cbt-db; the pseudo-code there): a
-/// non-zero `kind` from the script is the row itself; otherwise an exact match of `Partsbased`, `PiercingType`, `Position`,
-/// `Appearance` and `WeaponWield`, then `rand() % n` among the n rows that match (called only for n > 1). 0 where there is no
-/// row (a weapon whose PiercingType is neither 1 blade nor 2 blunt, a target that takes none, no match): the attacker then plays
-/// animation 107 and the target dies the plain table-103 row 1 death.
-/// - `Partsbased` is 1 with the gore option on (`gore`: its byte, `0x00838210`, is not identified; the game's default is on) and a
-///   non-empty `Neck_Model` in the target's apr_base row.
-/// - `PiercingType` is the main-hand weapon's, table 6: 1 gives 1, 2 gives 0.
-/// - A target that is not combat-humanoid is read by apr_base `ValidDeathBlows`: below 0 none, 0 Appearance 0, 1 Appearance 1, 2
-///   Appearance 1 with a Position of 1 to 5 (`CCCreature::FindDeathblowSyncPlacement` 0x006A3780: which of the large creature's
-///   spots the attacker is at, from its tables 118 to 122, [`deathblow_position`]; 0 where none is near enough).
-/// - `WeaponWield` is the attacker's weapon style, 0 when Position is not 0.
-/// - `target_look` is the host's apr_base row for a target the world has none for.
-/// - `standin` is the host's (piercing, style) for a creature whose weapons the script world does not hold.
-pub fn deathblow_row(
+/// anim_base's column the start reads of the target's playing animation (`GdaTables::GetAnimState` 0x005CA710, the hash
+/// 0xE991BD51): a state of 1 sends the automatic choice to the plain death (0x00745F8F).
+const ANIM_STATE_HASH: u32 = 0xE991_BD51;
+
+/// A deathblow's start as `Commands::DeathblowStart` (0x00745E10) decides it: the row of table 102 its attacker plays (0: the
+/// attacker plays animation 107 and a victim dies table 103's plain row 1; [`DEATHBLOW_REFUSED`]: nothing at all), the
+/// placement, and the creature it kills.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeathblowChoice {
+    pub row: i32,
+    /// The large creature's spot (1 to 5), 0 for none: [`script_placement`] for a script's type, else the Position looked up
+    /// with, which a row found or not keeps (0x0074606B, 0x0074618F).
+    pub placement: i32,
+    /// The creature the blow kills (the handler's EDI at 0x0074619E): none where there is no target creature, where it is the
+    /// attacker itself, or where the automatic choice finds it already under a death effect.
+    pub victim: Option<u32>,
+    /// What decided it, for the log.
+    pub why: String,
+}
+
+/// The row of table 102 a deathblow plays and whom it kills (the start handler `0x00745E10`, its disassembly read 2026-11-06;
+/// `CombatAnimTable::PickRandomAnimation` 0x00A3A510 for the exact match and `rand() % n`):
+/// - **The target** is `GetCreatureById` of the command's object 0 (0x00745EE6), none where that is the attacker (0x00745EDB).
+/// - **A script's type** (`kind` not 0) is the row itself, with no test of the target (the jump at 0x00745F00 to 0x00746180).
+/// - **The automatic choice** first tests the attacker's main hand (0x00745F06-0x00745F3D): a PiercingType (table 6) other than
+///   1 (blade, the table's 1) or 2 (blunt, its 0) refuses the blow. With no target the row is looked up at once, everything of
+///   the target's 0 (0x00745F4E). Else, in order:
+///   - the target's current command (`GetCurrentCommand` 0x0073C5F0, finished or not) static (+0xC) and not ExecuteEffect (type
+///     byte +2 not 0x20): the plain death (0x00745F5B-0x00745F68 to 0x0074618F);
+///   - its top effect a valid death-duration one (`SEffectsHolder::HasTopDeathEffect(0)` 0x0079F4A0): no row and no kill
+///     (0x00745F79, 0x00746178);
+///   - its playing animation's anim_base state 1 (`GetAnimState` 0x005CA710 of `GetPlayingAnimation` 0x006956B0): the plain
+///     death (0x00745F92); `target_playing` is the host's row of it;
+///   - else the exact match of `Partsbased` (1 with the gore option, `gore`, and a non-empty `Neck_Model` in the target's
+///     apr_base row; the option's byte 0x00838210 is not identified, the game's default is on), `PiercingType`, `Position`,
+///     `Appearance` (0 for a combat-humanoid target; else apr_base `ValidDeathBlows`: below 0 no row, 0 or 1 itself, 2 is 1 with
+///     Position `max(FindDeathblowSyncPlacement, 1)`, [`deathblow_position`]) and `WeaponWield` (the attacker's weapon style, 0
+///     at a Position).
+/// - `target_look` is the host's apr_base row for a target the world has none for; `standin` the host's (piercing, style) for a
+///   creature whose weapons the script world does not hold.
+#[allow(clippy::too_many_arguments)]
+pub fn deathblow_choice(
     f: &Functions<'_>,
     attacker: u32,
     target: u32,
@@ -992,33 +1018,59 @@ pub fn deathblow_row(
     gore: bool,
     standin: Option<(i32, i32)>,
     target_look: Option<i32>,
+    target_playing: Option<i32>,
     rand: &mut dyn FnMut() -> u32,
-) -> (i32, String) {
-    let Some(data) = f.data else {
-        return (0, "no data".into());
+) -> DeathblowChoice {
+    let victim = (target != attacker).then_some(target).filter(|&t| {
+        f.world
+            .get(t)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+    });
+    let choice = |row: i32, placement: i32, victim: Option<u32>, why: String| DeathblowChoice {
+        row,
+        placement,
+        victim,
+        why,
     };
     if kind != 0 {
-        return (kind, "the script's row".into());
+        return choice(kind, script_placement(kind), victim, "the script's row".into());
     }
-    // The target's apr_base row: the script world's, else the host's (a template with no Appearance field leaves the world's at 0).
-    let appearance = f
-        .world
-        .get(target)
-        .map(|o| o.appearance)
-        .filter(|a| *a != 0)
-        .or(target_look)
-        .unwrap_or(0);
-    let neck = data
-        .m2da_string(TABLE_APPEARANCE, "Neck_Model", appearance, "")
-        .is_some_and(|n| !n.is_empty());
-    let partsbased = i32::from(gore && neck);
+    let Some(data) = f.data else {
+        return choice(0, 0, victim, "no data".into());
+    };
     let piercing = match f.main_hand_piercing(attacker).or(standin.map(|s| s.0)) {
         Some(2) => 0,
         Some(1) => 1,
         // The class test (0x00745F29..0x00745F3D): a main hand with no item, or one whose PiercingType (0x007532A0) is neither
-        // 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip. Only this path tests it.
-        other => return (DEATHBLOW_REFUSED, format!("main-hand PiercingType {other:?}")),
+        // 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip.
+        other => return choice(DEATHBLOW_REFUSED, 0, None, format!("main-hand PiercingType {other:?}")),
     };
+    let style = match (f.weapon_style(attacker), standin) {
+        (0, Some((_, wield))) => wield,
+        (style, _) => style,
+    };
+    let Some((t, o)) = victim.and_then(|t| Some((t, f.world.get(t)?))) else {
+        let (row, key) = sync_death_match(data, 0, piercing, 0, 0, style, rand);
+        return choice(row, 0, None, format!("no target: {key}"));
+    };
+    if o.current
+        .as_ref()
+        .is_some_and(|c| c.is_static && c.kind != crate::commands::EXECUTE_EFFECT)
+    {
+        return choice(0, 0, victim, "the target's current command is static".into());
+    }
+    if crate::effects::has_top_death_effect(Some(data), o) {
+        return choice(0, 0, None, "the target is under a death effect".into());
+    }
+    if target_playing.is_some_and(|a| data.m2da_int_hashed(0, ANIM_STATE_HASH as i32, a) == Some(1)) {
+        return choice(0, 0, victim, "the target's animation is of state 1".into());
+    }
+    // The target's apr_base row: the script world's, else the host's (a template with no Appearance field leaves the world's at 0).
+    let appearance = Some(o.appearance).filter(|a| *a != 0).or(target_look).unwrap_or(0);
+    let neck = data
+        .m2da_string(TABLE_APPEARANCE, "Neck_Model", appearance, "")
+        .is_some_and(|n| !n.is_empty());
+    let partsbased = i32::from(gore && neck);
     let (mut position, mut look) = (0, 0);
     if !combat_humanoid_look(f, appearance) {
         match data
@@ -1027,23 +1079,36 @@ pub fn deathblow_row(
         {
             v if v < 0 => {
                 let tree = data.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, "");
-                return (
+                return choice(
                     0,
+                    0,
+                    victim,
                     format!("ValidDeathBlows {v} (appearance {appearance}, combat tree {tree:?})"),
                 );
             }
             2 => {
                 look = 1;
-                position = deathblow_position_of(f, attacker, target, appearance);
+                // At least the first spot: `max(FindDeathblowSyncPlacement, 1)` (0x00746069-0x00746071).
+                position = deathblow_position_of(f, attacker, t, appearance).max(1);
             }
             v => look = v,
         }
     }
-    let style = match (f.weapon_style(attacker), standin) {
-        (0, Some((_, wield))) => wield,
-        (style, _) => style,
-    };
     let wield = if position == 0 { style } else { 0 };
+    let (row, key) = sync_death_match(data, partsbased, piercing, position, look, wield, rand);
+    choice(row, position, victim, key)
+}
+
+/// Table 102's rows matching all five columns exactly, one of several by `rand() % n` (0x00A3A510; 0 for none), and the key.
+fn sync_death_match(
+    data: &dyn crate::world::game::Data,
+    partsbased: i32,
+    piercing: i32,
+    position: i32,
+    look: i32,
+    wield: i32,
+    rand: &mut dyn FnMut() -> u32,
+) -> (i32, String) {
     let int = |column: &str, row: i32| data.m2da_int(TABLE_SYNC_DEATH, column, row, "").unwrap_or(0);
     let matches: Vec<i32> = (1..=SYNC_DEATH_ROWS)
         .filter(|&r| {
@@ -1147,9 +1212,14 @@ fn deathblow_position_of(f: &Functions<'_>, attacker: u32, target: u32, appearan
     ))
 }
 
-/// Whether a script's deathblow type names one of the positional rows (19 to 23).
-pub fn positional_row(row: i32) -> bool {
-    (POSITIONAL_FIRST..=POSITIONAL_LAST).contains(&row)
+/// The placement a script's deathblow type gives (0x00746180: the positional rows 19 to 23 are the large creature's spots 1 to
+/// 5, whatever the target; any other type 0).
+pub fn script_placement(kind: i32) -> i32 {
+    if (POSITIONAL_FIRST..=POSITIONAL_LAST).contains(&kind) {
+        kind - (POSITIONAL_FIRST - 1)
+    } else {
+        0
+    }
 }
 
 impl Functions<'_> {

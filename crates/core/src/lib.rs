@@ -79,12 +79,12 @@ pub use combat::ability::{
 pub use combat::aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_areas_of_effect};
 pub use combat::attack::{
     ARROW_MASK, ATTACK_IMPACT, ArrowStop, AttackRecord, COMMAND_PENDING, DEATHBLOW_REFUSED, DEFAULT_HEAD,
-    DEFAULT_PER_SPACE, FAILED, Flying, Hand, LONGEST_FLIGHT, MELEE_REACH, RESULT_BLOCKED, RESULT_DEATHBLOW,
-    RESULT_MISS, Struck, Swing, SwingTiming, TARGET_DESTROYED, TURN_DISABLED, ability_projectile, arrow_stopped_by,
-    arrow_sweep_skip, attack_impact, attack_pending, attack_sight_ends, block_arrow, combat_humanoid,
-    combat_humanoid_look, deathblow_row, impact_hand, in_ranged_reach, in_striking_reach, miss_destination, per_space,
-    per_space_of, positional_row, ranged_flight, ranged_flight_seconds, ranged_projectile, ranged_projectile_crust,
-    ranged_range, ranged_run, ranged_spaces, reach, sight_cut, swing_timing, turn_disabled,
+    DEFAULT_PER_SPACE, DeathblowChoice, FAILED, Flying, Hand, LONGEST_FLIGHT, MELEE_REACH, RESULT_BLOCKED,
+    RESULT_DEATHBLOW, RESULT_MISS, Struck, Swing, SwingTiming, TARGET_DESTROYED, TURN_DISABLED, ability_projectile,
+    arrow_stopped_by, arrow_sweep_skip, attack_impact, attack_pending, attack_sight_ends, block_arrow, combat_humanoid,
+    combat_humanoid_look, deathblow_choice, impact_hand, in_ranged_reach, in_striking_reach, miss_destination,
+    per_space, per_space_of, ranged_flight, ranged_flight_seconds, ranged_projectile, ranged_projectile_crust,
+    ranged_range, ranged_run, ranged_spaces, reach, script_placement, sight_cut, swing_timing, turn_disabled,
 };
 pub use combat::attack::{
     PENDING_TURN_BLEND, PENDING_TURN_LEFT, PENDING_TURN_RIGHT, PendingTurn, attack_pending_turn, turn_goal,

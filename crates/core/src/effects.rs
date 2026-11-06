@@ -15,6 +15,7 @@
 
 pub(crate) mod animation;
 mod apply;
+pub(crate) use apply::has_top_death_effect;
 pub(crate) mod death;
 pub(crate) mod functions;
 mod hand_items;

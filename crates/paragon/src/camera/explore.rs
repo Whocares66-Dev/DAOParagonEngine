@@ -236,7 +236,6 @@ pub(crate) fn place(
             &Transform,
             Option<&crate::scripting::ScriptObject>,
             Option<&crate::world::level::ClipTree>,
-            Option<&crate::scripting::performer::Performer>,
         ),
         (
             With<crate::movement::follow::Controlled>,
@@ -260,7 +259,7 @@ pub(crate) fn place(
         waiting.clear();
         return;
     }
-    let Ok((walker, at, object, tree, performer)) = walkers.single() else {
+    let Ok((walker, at, object, tree)) = walkers.single() else {
         return;
     };
     let feet = at.translation.z;
@@ -268,10 +267,10 @@ pub(crate) fn place(
     // Its height (0x007EEA70): CCCreature::GetHeight 0x006A1A30 asked whether it is on the follow list (the controller's
     // list +0x34, SetObjectFollowed 0x007EED00). Off it, its appearance's; on it, or with no appearance, its `head` bone's
     // height over its model, 1.75 with none. The list is a creature under an effect whose row has CameraFollow (ApplyEffect
-    // 0x007A0ED7, removal 0x007A0947; GRABBED alone in effects.gda) or giving a deathblow at a positional row (0x00746440,
-    // 0x007473CA), found here from those, which last as long as its entries do.
+    // 0x007A0ED7, removal 0x007A0947; GRABBED alone in effects.gda; found here from the effects, which last as long as its
+    // entries do) or giving a deathblow at a placement (core's `camera_followed`: 0x00746440, 0x007473CA).
     let o = object.and_then(|o| world.0.get(o.0));
-    let followed = performer.is_some_and(crate::scripting::performer::Performer::camera_follows)
+    let followed = object.is_some_and(|o| world.0.interface.camera_followed.contains(&o.0))
         || o.is_some_and(|o| {
             o.effects.iter().any(|e| {
                 *follows.entry(e.kind).or_insert_with(|| {

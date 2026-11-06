@@ -8,6 +8,7 @@ pub(crate) mod ability;
 pub(crate) mod aoe;
 pub(crate) mod attack;
 pub(crate) mod body_bag;
+pub(crate) mod deathblow;
 pub(crate) mod decay;
 pub(crate) mod functions;
 pub(crate) mod melee_ring;

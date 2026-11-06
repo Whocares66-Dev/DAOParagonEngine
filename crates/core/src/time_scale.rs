@@ -55,12 +55,13 @@ impl TimeScale {
         self.holders.push(creature);
     }
 
-    /// A creature lets go (`ReleaseTimeScale` 0x005D8240): the scale is 1.0 again once nobody holds it.
+    /// A creature lets go (`ReleaseTimeScale` 0x005D8240): every entry of it taken off (`Core::VectorRemoveValue` 0x004E9640,
+    /// `std::remove` and erase), and the scale 1.0 again once nobody holds it.
     pub fn release(&mut self, creature: u32) {
-        let Some(at) = self.holders.iter().position(|&c| c == creature) else {
+        if !self.holders.contains(&creature) {
             return;
-        };
-        self.holders.remove(at);
+        }
+        self.holders.retain(|&c| c != creature);
         if self.holders.is_empty() {
             self.set(1.0, 0.0, None);
         }

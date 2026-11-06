@@ -1,4 +1,5 @@
-//! A clip's events that hide and show a node of the creature's model (#353), and its "VFXInstant" event (38).
+//! A clip's events that hide and show a node of the creature's model (#353), its "VFXInstant" event (38) and its "GameSpeed"
+//! event (33: a deathblow's slow motion, core's `time_scale`).
 //!
 //! `CCCreature::OnHideShowNodeEvent` (0x006A05C0), run for the clip events 0x27 (hide) and 0x28 (show): the event's text
 //! names a node of the creature's model; it is looked up in the model's node tree, and its renderable flag 0x400 ("hidden")
@@ -19,6 +20,8 @@ pub const HIDE_NODE: u32 = 0x27;
 pub const SHOW_NODE: u32 = 0x28;
 /// "VFXInstant" (events.gda 38): a visual effect played once, its row the event's text.
 pub const VFX_INSTANT: u32 = 0x26;
+/// "GameSpeed" (events.gda 33): the game's time scale, the event's text (`CCObject::OnAnimEventGameSpeed` 0x00696D20).
+pub const GAME_SPEED: u32 = 0x21;
 
 /// A clip's event 0x27 or 0x28, reached: the node of `entity`'s figure it names is hidden or shown.
 #[derive(Message, Clone, Debug)]
@@ -26,6 +29,13 @@ pub struct HideShowNode {
     pub entity: Entity,
     pub show: bool,
     pub node: String,
+}
+
+/// A clip's event 33 reached on `entity`, with its text.
+#[derive(Message, Clone, Debug)]
+pub struct GameSpeed {
+    pub entity: Entity,
+    pub text: String,
 }
 
 /// A clip's event 38 reached on `entity`, with its text.
@@ -41,7 +51,8 @@ impl Plugin for NodeEventsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<HideShowNode>()
             .add_message::<VfxInstant>()
-            .add_systems(Update, (hide_show_nodes, vfx_instants));
+            .add_message::<GameSpeed>()
+            .add_systems(Update, (hide_show_nodes, vfx_instants, game_speeds));
     }
 }
 
@@ -54,6 +65,15 @@ pub fn add_events(events: &[ClipEvent], clip: &mut AnimationClip) {
                 entity,
                 show,
                 node: node.clone(),
+            });
+        });
+    }
+    for e in events.iter().filter(|e| e.id == GAME_SPEED) {
+        let text = e.text.clone();
+        clip.add_event_fn(e.time as f32, move |commands, entity, _time, _weight| {
+            commands.write_message(GameSpeed {
+                entity,
+                text: text.clone(),
             });
         });
     }
@@ -89,6 +109,24 @@ fn vfx_instants(
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
             f.anim_event_vfx_instant(object, &event.text, lod <= 2)
         });
+    }
+}
+
+/// Each event 33 handed to the time scale for its object (`OnAnimEventGameSpeed` 0x00696D20): taken only from a creature that
+/// holds the scale, a deathblow's attacker (`TimeScale::animation_event`).
+fn game_speeds(
+    mut events: MessageReader<GameSpeed>,
+    world: Option<ResMut<crate::scripting::ScriptWorld>>,
+    objects: Query<&crate::scripting::ScriptObject>,
+) {
+    let Some(mut world) = world else {
+        events.clear();
+        return;
+    };
+    for event in events.read() {
+        if let Ok(object) = objects.get(event.entity) {
+            world.0.interface.time_scale.animation_event(&event.text, object.0);
+        }
     }
 }
 
