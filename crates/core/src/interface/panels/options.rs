@@ -6,6 +6,11 @@ use std::collections::BTreeMap;
 /// The values of every option as `Section.Key`.
 pub type Values = BTreeMap<String, String>;
 
+/// Values Paragon keeps in its own file beside the options the screen shows: the training modes seen (`ClientOptions` +0x1C8, a
+/// bit word `SetTrainingMode` 0x00692E90 adds to), which the game saves into DragonAge.ini and Paragon, which never writes
+/// that file, keeps here.
+pub const KEPT_EXTRA: &[&str] = &["GameOptions.CompletedTraining"];
+
 /// The options the game keeps, with the values it starts with, by tab group (the movie's: Game 0, Online 1, Controls 2,
 /// Audio 3, Video 4). Stand-ins where the file lacks a key: the engine's own defaults are in `CClientOptions` and not read.
 pub const DEFAULTS: &[(i32, &str, &str)] = &[
@@ -183,7 +188,10 @@ impl Options {
         let mut keys: Vec<(&String, &String)> = self
             .values
             .iter()
-            .filter(|(k, v)| self.game.get(*k) != Some(*v) && DEFAULTS.iter().any(|d| d.1 == k.as_str()))
+            .filter(|(k, v)| {
+                self.game.get(*k) != Some(*v)
+                    && (DEFAULTS.iter().any(|d| d.1 == k.as_str()) || KEPT_EXTRA.contains(&k.as_str()))
+            })
             .collect();
         keys.sort();
         for (k, v) in keys {
@@ -417,5 +425,21 @@ mod tests {
         o.set("GameOptions.DifficultyLevel", "0");
         o.restore(0);
         assert_eq!(o.difficulty(), 1);
+    }
+}
+
+#[cfg(test)]
+mod kept_extra_tests {
+    use super::*;
+
+    /// The training modes seen are kept in Paragon's file and read back over the game's.
+    #[test]
+    fn the_training_modes_seen_are_kept_in_our_file() {
+        let mut o = Options::from_texts(Some("[GameOptions]\nShowTutorials=1\n"), None);
+        o.set("GameOptions.CompletedTraining", "5");
+        let text = o.commit();
+        assert!(text.contains("CompletedTraining=5"), "{text}");
+        let back = Options::from_texts(Some("[GameOptions]\nShowTutorials=1\n"), Some(&text));
+        assert_eq!(back.get(&["GameOptions", "CompletedTraining"]).as_deref(), Some("5"));
     }
 }

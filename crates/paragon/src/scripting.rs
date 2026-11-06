@@ -518,13 +518,34 @@ fn tutorial_pause(mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual>
 /// tutorials' control; on until the options are loaded, as the game starts. Without the interface (PARAGON_GUI=off) there is no
 /// tree, and the option stays on.
 #[cfg(feature = "gui")]
-fn tutorial_option(tree: Option<Res<crate::ui::gui::SharedTree>>, mut world: ResMut<ScriptWorld>) {
+fn tutorial_option(
+    tree: Option<Res<crate::ui::gui::SharedTree>>,
+    mut world: ResMut<ScriptWorld>,
+    mut loaded: Local<bool>,
+) {
     let Some(tree) = tree else { return };
-    let t = tree.0.lock().unwrap();
+    let mut t = tree.0.lock().unwrap();
     if t.options.loaded() {
         let show = t.options.number("GameOptions.ShowTutorials") != 0.0;
         if world.0.interface.tutorials.show != show {
             world.0.interface.tutorials.show = show;
+        }
+        // The training modes seen (ClientOptions +0x1C8, which `SetTrainingMode` 0x00692E90 adds to on leaving a mode and saves,
+        // 0x00692F1A..0x00692F6C): kept in Paragon's own options file, never the game's DragonAge.ini. Read once, then
+        // written when the world's word moves.
+        const SEEN: &str = "GameOptions.CompletedTraining";
+        let stored = t
+            .options
+            .get(&["GameOptions", "CompletedTraining"])
+            .and_then(|s| s.parse::<u32>().ok());
+        let ui = &mut world.0.interface;
+        if !*loaded {
+            *loaded = true;
+            ui.completed_training |= stored.unwrap_or(0);
+        }
+        if stored != Some(ui.completed_training) && (stored.is_some() || ui.completed_training != 0) {
+            t.options.set(SEEN, &ui.completed_training.to_string());
+            crate::ui::options::commit(&mut t.options);
         }
     }
 }
