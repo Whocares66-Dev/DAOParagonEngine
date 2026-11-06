@@ -730,7 +730,16 @@ pub(crate) fn run_scripts(
     // abilities and the ambient check) waits for the creature's turn; what is not in its update (the walkers' following of
     // a path, the animation, the root motion) runs every frame.
     let loading = world.0.interface.game_mode == GameMode::Loading;
+    // PARAGON_SLICE_PROFILE: each pass logged, per level and per creature, as charged against the budgets.
+    static SLICE_PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let profile = *SLICE_PROFILE.get_or_init(|| std::env::var_os("PARAGON_SLICE_PROFILE").is_some());
+    if profile {
+        world.0.slice.set_profiling(true);
+    }
     paragon_core::ai_slice::begin_frame(&mut world.0, time.delta_secs() * 1000.0, loading);
+    if let Some(report) = world.0.slice.report() {
+        log_slice(report, time.elapsed_secs());
+    }
     // The events are drained first, then the creatures are updated (World_Update 0x0064B010: `AIMaster::Update`, the creature tree, then each
     // active object's update, perception among them), so a creature made last frame has had its spawn event (the autoscale
     // script: its Level) before its first perception, and what perception raises is delivered by the next frame's drain.
@@ -821,6 +830,36 @@ pub(crate) fn run_scripts(
                 warn!("script {name} on event {kind} of {target}: {e}");
             }
         }
+    }
+}
+
+/// One pass of the time slice as PARAGON_SLICE_PROFILE logs it (target `slice`): a line per level that lists anybody (how
+/// many it reached of how many, the microseconds charged against the budget left it), then a line per listed creature (its
+/// charge, its last update's measured cost, and the named parts of that update: the route search and its grid copy).
+fn log_slice(report: &paragon_core::ai_slice::FrameReport, at: f32) {
+    for (level, l) in report.levels.iter().enumerate().rev().filter(|(_, l)| l.listed > 0) {
+        info!(
+            target: "slice",
+            "{at:.3} s level {level}: reached {}/{}, charged {} us of {} (table {})",
+            l.reached,
+            l.listed,
+            l.charged_us,
+            l.budget_us,
+            paragon_core::ai_slice::LEVEL_BUDGET_US[level]
+        );
+    }
+    for c in &report.creatures {
+        let parts: Vec<String> = c.parts.iter().map(|(p, us)| format!("{p} {us} us")).collect();
+        info!(
+            target: "slice",
+            "{at:.3} s level {} object {}: {} charge {} us{}{}",
+            c.level,
+            c.id,
+            if c.reached { "ran," } else { "skipped," },
+            c.charge_us,
+            if parts.is_empty() { "" } else { "; " },
+            parts.join(", ")
+        );
     }
 }
 

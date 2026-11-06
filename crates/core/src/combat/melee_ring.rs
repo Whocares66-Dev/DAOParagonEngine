@@ -664,9 +664,18 @@ fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
 /// gone, and the guard marks (+0x14) two places beyond each end (`0x007CB920`). A ring with no claimant is emptied, its
 /// near-only marks too (`MeleeRing::Clear` `0x007CBDD0`), so a first claim sees none. See the module's head for what is
 /// inferred (only claimed targets' rings are kept).
+///
+/// The refresh is the owner's own: `CCCreature::Update` runs it over its rings (0x006BE83B, the loop on +0xB48..+0xB4C) in
+/// the statue block, so an owner whose update does not run this frame (its turn in the time slice, `World_Update`
+/// 0x0064B010; a statue, a non-combatant, one in no AI level list) keeps its rings as they were, and the refresh is
+/// charged to the owner's update ([`crate::ai_slice::SliceState::time`]).
 pub fn refresh_bodies(f: &mut Functions<'_>, walls: &RingWalls<'_>) {
     let owners: Vec<u32> = f.world.melee.by_target.keys().copied().collect();
     for owner in owners {
+        if !crate::creature_update::updates_free(f.world, owner) {
+            continue;
+        }
+        let _timed = f.world.slice.time(owner);
         let geoms = ring_geoms(f, owner);
         let face = f.world.get(owner).map_or(0.0, |o| facing_bearing(o.facing));
         // The near-only marks come before the bodies, whose runs stop at them (0x007CC730).
@@ -884,8 +893,10 @@ mod tests {
     use crate::commands::CommandData;
     use crate::world::ObjectType;
 
+    /// A creature in the hero's area, so at an AI level and updated (a ring's refresh is its owner's update's).
     fn creature(world: &mut World, at: [f32; 3]) -> u32 {
-        world.add(ObjectType::Creature, "c", "c", 1, at)
+        let area = world.get(world.hero()).unwrap().area;
+        world.add(ObjectType::Creature, "c", "c", area, at)
     }
 
     fn spot(world: &mut World, a: u32, t: u32, fits: &dyn Fn([f32; 2]) -> bool) -> Option<[f32; 2]> {
@@ -974,6 +985,24 @@ mod tests {
         assert!(ring.guard.contains(&near), "the guard marks beyond the run's ends");
         let covered = ring.body.iter().position(|b| *b == near).unwrap();
         assert_eq!(ring.claim[covered], OBJECT_INVALID, "a claim under a body is gone");
+    }
+
+    /// The refresh is the owner's update's (`CCCreature::Update` 0x006BE4B0, its statue block, 0x006BE83B): an owner whose
+    /// update does not run (a statue here; equally one the time slice leaves out) keeps its ring as it was.
+    #[test]
+    fn a_ring_is_refreshed_only_in_its_owners_update() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [0.0, 5.0, 0.0]);
+        let held = spot(&mut world, a, target, &|_| true).unwrap();
+        let near = creature(&mut world, [held[0] * 0.9, held[1] * 0.9, 0.0]);
+        world.get_mut(target).unwrap().creature.perceived = vec![near];
+        world.get_mut(target).unwrap().state.insert("statue", 1);
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        assert!(!world.melee.by_target.get(&target).unwrap()[0].body.contains(&near));
+        world.get_mut(target).unwrap().state.insert("statue", 0);
+        refresh_bodies(&mut Functions::new(&mut world), &RingWalls::open());
+        assert!(world.melee.by_target.get(&target).unwrap()[0].body.contains(&near));
     }
 
     /// Near-only places (`RefreshMeleeRing` `0x006AC510`, `MeleeRing::PlaceFree` `0x007CAED0`): a ring whose wedges hold a wall

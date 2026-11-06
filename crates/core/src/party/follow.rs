@@ -409,7 +409,17 @@ const MOVE_ADD_BEHAVIOUR_SELF: i32 = 2;
 
 /// The party's follow, its clock moved on by `seconds` (the party update 0x00630F60): planned every
 /// 0.5 s while the party has another member or a non-party follower.
+///
+/// The party update is run by the controlled creature's own update (`CCCreature::Update` 0x006BE4B0 at 0x006BE85A, in the
+/// statue block, `this` the controlled creature), with that update's seconds (`ObjectTimer` +8): it waits for the creature's
+/// turn in the time slice (`World_Update` 0x0064B010) and is charged to it ([`crate::ai_slice::SliceState::time`]).
 pub fn party_follow(f: &mut Functions<'_>, seconds: f32, ground: Option<Ground>) {
+    let leader = controlled(f.world);
+    if !crate::creature_update::updates_free(f.world, leader) {
+        return;
+    }
+    let _timed = f.world.slice.time(leader);
+    let seconds = f.world.update_secs(leader, seconds);
     let state = &mut f.world.party_state.follow;
     state.timer += seconds;
     state.since_flip += seconds;
@@ -724,6 +734,24 @@ mod tests {
         w.get_mut(f[1]).unwrap().position = [0.0, -1.9, 0.0];
         set_catch_up(&mut w, hero, f[1]);
         assert!(w.party_state.catch_up.is_empty(), "within 2 m");
+    }
+
+    /// The party update is the controlled creature's own update's (`CCCreature::Update` 0x006BE4B0, its statue block,
+    /// 0x006BE85A): while that update does not run, the follow's clock stands and nobody is told to follow.
+    #[test]
+    fn the_follow_runs_in_the_controlled_creatures_update() {
+        let (mut w, f) = party(1, [0.0, -20.0, 0.0]);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("statue", 1);
+        follow(&mut w, 0.6);
+        assert_eq!(w.party_state.follow.timer, 0.0);
+        assert!(goal(&w, f[0]).is_none());
+        w.get_mut(hero).unwrap().state.insert("statue", 0);
+        follow(&mut w, 0.6);
+        assert!(
+            goal(&w, f[0]).is_some(),
+            "its update runs: the follower is told to follow"
+        );
     }
 
     #[test]

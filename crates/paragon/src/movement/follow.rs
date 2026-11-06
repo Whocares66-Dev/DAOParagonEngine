@@ -46,7 +46,19 @@ pub struct FollowPlugin;
 
 impl Plugin for FollowPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (party_keys, mark_controlled, follow_party).chain());
+        // The follow is the controlled creature's update's (paragon_core::party_follow): after the frame's time slice is
+        // chosen (run_scripts' `ai_slice::begin_frame`), before the commands it gives are carried out.
+        app.add_systems(
+            Update,
+            (
+                party_keys,
+                mark_controlled,
+                follow_party
+                    .after(crate::scripting::run_scripts)
+                    .before(crate::scripting::commands::carry_out),
+            )
+                .chain(),
+        );
     }
 }
 

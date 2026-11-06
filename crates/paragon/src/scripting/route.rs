@@ -577,11 +577,16 @@ pub(super) fn request_path(
     from: Vec2,
     to: Vec2,
 ) -> PathAnswer {
+    // The time slice's profile (PARAGON_SLICE_PROFILE) names this call's part of the creature's update; the copy of the grid
+    // made to lift the stamp is named apart, the engine lifting it in place.
+    let _search = world.slice.time_part(object, "search");
     // The creature's note of a barred path is made afresh by each search (0x00A476B0).
     world.path_blockers.remove(&object);
     // RequestPath lifts the mover's own stamp before it searches and puts it back after, whatever the answer (0x0073ED63,
     // 0x0073EF7B): its search reads the grid without it, and the stamp stays as the creature's life leaves it.
+    let lift = world.slice.time_part(object, "lift");
     let lifted = grid.0.lifted(object);
+    drop(lift);
     let mover = mover_of(install, world, object);
     let Some(route) = lifted.as_ref().unwrap_or(&grid.0).find_route_on(
         from,
