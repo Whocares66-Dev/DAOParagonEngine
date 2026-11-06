@@ -184,6 +184,8 @@ pub use vm::machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, S
 pub use vm::value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::area as area_rules;
 pub use world::area_index;
+// The game modes' enter, leave and load rules (GameModes triage, second pass): the app's mode hosts call them.
+pub use interface::mode_effects;
 pub use world::creature::{
     DEFAULT_SOUND_SET, SOUND_SET, load_sound_set, restore_immortal, set_immortal, set_sound_set, sound_set, state_key,
 };
