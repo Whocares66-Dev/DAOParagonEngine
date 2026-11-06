@@ -300,6 +300,13 @@ pub(crate) fn place(
             }
         }
     }
+    // The controller's update runs only in explore and combat (`GameModeExplore::UpdateCamera` 0x0070B6C0, which combat
+    // inherits, calls the explore controller's +0x1C); every other mode's (`GameMode::UpdateCamera` 0x006942C0: dialog,
+    // cutscene, a screen, the picker, the dead, ...) updates the rig alone, so the explore camera stands as it was, its
+    // eases and zoom held, until the game comes back to explore. The target's changes above still reach it.
+    if !world.0.interface.game_mode.is_explore_or_combat() {
+        return;
+    }
     let dt = time.delta_secs();
     game.ease_height(tall, dt);
     // The pivot's height: the switch's ramp while it runs, else the camera's (`GetPivotOffset` 0x0076F640).
