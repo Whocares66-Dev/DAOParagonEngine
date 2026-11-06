@@ -639,6 +639,7 @@ gog,decision,note
 0x004c3800,replaced,"String::ToUpperAscii: String helper; Rust's str/String, parse and format replace it."
 0x004c4d00,not-needed,"Multithreading::ScopedLock::ScopedLock: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004c4d50,not-needed,"Multithreading::ScopedLock::Lock: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
+0x004c5380,not-needed,WorldDatabase::Get: global accessor of the world database
 0x004c5450,replaced,"ECResMan::ResMan::ReleaseResource: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004c5bf0,replaced,"stdext::hash_map<std::wstring,?>::find_pair: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x004c5c80,replaced,"ECResMan::ResMan::FindResource: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
@@ -710,7 +711,14 @@ gog,decision,note
 0x004d54d0,replaced,"Gff4::StructReader::GetTemplateView: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004d5860,replaced,"Resources::Release: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004d5960,replaced,"Resources::WaitLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004d5eb0,replaced,WorldDatabase::FindObject: World::get over a HashMap (the proxy's reference count is Rust's ownership)
+0x004d5f00,replaced,WorldDatabase::GetObjectIds: World::ids
+0x004d6570,not-needed,WorldDatabase::DefineSaveStruct: declares the save struct of the id pools (DAOLib's writer owns the schema)
 0x004d65a0,not-needed,WorldDatabase::WorldDatabase: object construction or destruction plumbing; Rust values own their fields
+0x004d66a0,not-needed,WorldDatabase::DeleteAllObjects: deletes every object (World is dropped or rebuilt)
+0x004d6700,not-needed,WorldDatabase::Reset: resets the world database (a new World)
+0x004d67e0,replaced,WorldDatabase::ReleaseObjectById: World::destroy removes an object; the proxy reference count is Rust's ownership
+0x004d68b0,replaced,WorldDatabase::ReleaseObjectPtr: World::destroy removes an object; the proxy reference count is Rust's ownership
 0x004d68d0,replaced,BinkVideo::DestroyPlaneTextures: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x004d6c50,replaced,BinkVideo::DrawFrame: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x004d7ae0,not-needed,"Multithreading::SynchSafePointerListBase::ReleaseStrong: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
@@ -2624,14 +2632,25 @@ gog,decision,note
 0x005b8f70,not-needed,"SoundManager::~SoundManager: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b9490,not-needed,"SoundEmitter::~SoundEmitter: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b9710,not-needed,"MusicThemeWrapper::MusicThemeWrapper: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x005c82c0,not-needed,EC::ChunkManager::LoadLayoutChunk: streams the exterior layout chunk (the exe pauses the game while it loads; Paragon loads an area whole)
 0x005c8480,not-needed,"chunk-streaming layout policy (ILayoutPolicy kind 2, the distance to the camera picks a chunk layout); Paragon loads an area whole"
+0x005c88e0,replaced,EC::ChunkManager::LoadSkydome: the sky is render/ (the skydome object)
+0x005c89b0,replaced,EC::ChunkManager::LoadTrees: trees are render/trees.rs from the baked .spt
+0x005c9690,not-needed,EC::ChunkManager::Initialize: starts the chunk manager's streaming of rooms or exterior chunks
+0x005c97f0,not-needed,EC::ChunkManager::SetViewer: the streaming viewer (it pauses the game on a jump of 30 m)
+0x005ca1b0,not-needed,"EC::ChunkManager::Update: per-frame chunk streaming, room states and the loading pause"
+0x005ca590,replaced,EC::ChunkManager::LoadStatic: world/level.rs loads the level's static parts
 0x005cb4f0,replaced,"GdaTables::LoadAnimNames: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x005cb860,not-needed,chunk-streaming layout policy's Decide: the threshold table's layout by distance to the camera; Paragon loads an area whole
 0x005cb9b0,not-needed,constructor of the chunk-streaming layout policy
 0x005cba10,not-needed,scalar deleting destructor
 0x005cba40,not-needed,"adds a (layout, distance) threshold to the chunk-streaming layout policy"
+0x005cfbd0,replaced,EC::ChunkManager::ResetAtmosphere: the area's atmosphere is render/ (sky and fog from the area)
 0x005d0ab0,replaced,"Core::MapFindValue<int,?>: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x005d2480,replaced,"Core::GetVectorRange<?>: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x005d2800,replaced,CRoom::ApplyDarknessLevel: the room's darkness is applied to its materials by world/rooms.rs's render side
+0x005d2970,not-needed,CRoom::TakeInObjects: places the room's model objects into the scene as the room streams in
+0x005d30e0,not-needed,CRoom::Unload: unloads the room's scene objects and rim
 0x005d3f00,not-needed,constructor of the viewer record the chunk manager streams around; Paragon loads an area whole
 0x005d4540,not-needed,"Stub::ReturnOne_16: Entry point, folded stub or thunk."
 0x005d4f20,replaced,"CClientExoApp::SetGUISystem: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
@@ -2678,11 +2697,24 @@ gog,decision,note
 0x005fb800,replaced,"ModuleResourceManager::BuildTextureFolders: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x005fbbd0,replaced,"ModuleResourceManager::GetAreaListName: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x005fc140,replaced,"ModuleResourceManager::UnloadModuleResources: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x005fe470,replaced,"CCModule::CurrentArea: the current area is the controlled creature's area (World::enter, hero's area)"
 0x005fe630,replaced,"Gff4::BlockRef::SetVector3: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x005fe800,replaced,CCModule::Update: the area's update and the army cooldowns run in Bevy's schedule (party/army)
+0x005fe900,replaced,CCModule::OnGameLoaded: the restore after a load is save/savegame.rs; the exe's OnExit call sets the module's loaded flag
 0x005fead0,replaced,"ECBase::ECDynArray<CSAreaList::Entry>::GetCount: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x005feb00,replaced,CCModule::RunEventScripts: vm/events.rs dispatch runs the module's script; the add-ins' extra scripts are not run yet (add-ins last)
+0x005ff010,replaced,"CCModule::ReadScriptVariablesFromCifs: daolib-sys Campaign.variables, DAOLib's campaign reader"
 0x005ff7a0,replaced,"Gff4::BlockRef::ReadVector3ById: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x005ff850,replaced,"CCModule::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the module's scripts)"
+0x005ff8b0,replaced,"CCModule::ReadFromSave: save/savegame.rs restores the module's entry, variables, hostility, journal, world map and army from the save"
+0x00600bd0,replaced,"CCModule::GetAreaRowByTag: daolib-sys CampaignArea (resref, tag, list) by tag"
+0x00601e40,replaced,"CCModule::LoadModuleIFO: daolib-sys Campaign (entry area and place, script, variables, enabled events) from DAOLib's reader"
+0x00602780,replaced,CCModule::PreloadCifResources: the add-ins' campaign files are read by DAOLib's add-in dump (PARAGON_ADDINS)
 0x00602b70,replaced,"ECResMan::ReloadModelInstances: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00602dc0,not-needed,"CCModule::AreaListEntry::AreaListEntry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x00603090,replaced,CCModule::OpenCampaignCif: daolib-sys Campaign::open reads the module's campaign file
+0x006048b0,replaced,"CCModule::ReadCifAreaLists: daolib-sys Campaign.areas, DAOLib's reader"
+0x00604e30,replaced,"CCModule::LoadCampaignCif: daolib-sys Campaign (entry area, place, script, variables, areas)"
 0x0060f0d0,replaced,"ECBase::ECDynArray<unsigned int>::Back: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00610070,replaced,"stdext::_Hash<GUI::SharedMapHashTraits>::_Hash: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00616c40,replaced,"ECBase::ECDynArray<unsigned int>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -2782,21 +2814,77 @@ gog,decision,note
 0x00652340,not-needed,"EquipSlotKey::EquipSlotKey: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00652430,replaced,"ECBase::ECDynArray<?>::Resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00652550,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00652600,replaced,MapLocation::SetLocName: interface/worldmap.rs PinDef's name
+0x0067a080,replaced,CCArea::ApplyReverbPreset: audio/ambience.rs reverb_preset_at gives the region's preset to the mixer; the engine's SoundManager call is the host's
 0x0067a0b0,not-needed,AreaEntry::AreaEntry: object construction or destruction plumbing; Rust values own their fields
 0x0067a110,not-needed,AreaEntry::~AreaEntry: object construction or destruction plumbing; Rust values own their fields
+0x0067a260,replaced,"CCArea::ClearCreatureTreeRoot: combat/perception.rs rebuilds the creature trees every frame, so none is cleared by hand"
 0x0067a3b0,not-needed,EffectsHolder destructor: memory
 0x0067a560,replaced,"CResGFF::~CResGFF: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
+0x0067a5e0,not-needed,CCArea::GetClassInfo: class registration (type information for the engine's casts)
+0x0067a690,replaced,CCTrigger::Create: area kinds come from DAOLib's reader (AreaTrigger kind) and world/area.rs add_trigger makes the object
 0x0067a850,not-needed,"Container12::Container12: Container, registry or hash helper; Rust's std collections replace it."
+0x0067aa80,replaced,"CCArea::ApplyEffectsAfterLoad: the area's saved effects are restored as the save is read (save/savegame.rs, effects)"
+0x0067ab40,replaced,CCArea::CreateVisualForEffect: an effect's visual is made by render/vfx.rs from the effect list
+0x0067aed0,not-needed,CCArea::GetDebugString: debug string
+0x0067b200,not-needed,"CCArea::UpdateLayout: calls ChunkManager::Update, the exterior chunk streaming Paragon does not have (a level loads whole)"
+0x0067b210,replaced,"CCArea::LoadStaticPhysicsFile: the level's collision comes from DAOLib's reader and the physics host (#306), not the .bin read at load"
+0x0067b4b0,replaced,CCArea::GetRoomCount: the rooms are core's world/rooms.rs graph (the room count is its length)
+0x0067c0d0,replaced,CCArea::RestoreStateOnObjects: each object's restore is its own load in save/savegame.rs
+0x0067c130,replaced,CCArea::UnregisterFromWorld: an area's unload drops its walk grid and level with the area (world/level.rs unload)
+0x0067c160,replaced,CCArea::SetSoundsAndMusicActive: audio/ambience.rs set_active for the sounds and audio/music.rs sets the area's theme on show and 0 on leaving
+0x0067c230,replaced,CCArea::ActivateSoundByTag: audio/ambience.rs Ambience::set_active(tag)
+0x0067c2e0,replaced,CCArea::SetMusicVolumeStateByTag: audio/music.rs MusicCommand for SetMusicVolumeStateByTag (0x0065D1B0)
+0x0067c3b0,replaced,CCArea::SetSceneActive: the shown area is world/level.rs AreaToShow; its scene and frame effects follow it
+0x0067cba0,replaced,CCArea::DeleteListedObjects: an area's objects are destroyed with it by World::destroy
+0x0067cc00,replaced,CCArea::GetFirstObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
+0x0067cc80,replaced,CCArea::GetNextObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
+0x0067d0f0,replaced,CCArea::RemoveFromCreatureTree: combat/perception.rs rebuilds the creature trees every frame
+0x0067d110,replaced,CCArea::StopVfxByKey: render/vfx.rs ends an effect's visual with the effect
+0x0067d6d0,replaced,CCArea::RunAreaEventScript: vm/events.rs dispatch runs the area's script
+0x0067d6f0,replaced,CCArea::LoadPathfindExport: the walk grid is movement/walkgrid.rs over core's navigation::GridOf
+0x0067d850,replaced,CCArea::LoadLevelPhysics: the level's collision comes from DAOLib's reader and the physics host (#306)
+0x0067da40,replaced,CCArea::ReadSoundList: DAOLib's area reader gives the sound list (daolib-sys AreaInfo) and audio/ambience.rs places it
+0x0067e0d0,replaced,CCArea::ReadAreaEffectList: DAOLib's reader gives the area's effects (world/area.rs) and the save's effect list is restored in save/savegame.rs
+0x0067e350,replaced,CCArea::SelectFrameBufferEffects: the area's colour grade is render/ (the vanilla path's grade); the 2 s blend between lists is the renderer's
+0x0067f180,replaced,"CCArea::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the area's script)"
+0x0067f290,replaced,"CCArea::LoadLayout: world/level.rs loads the level; the rim, the pathfind export and the physics are DAOLib's reads"
+0x0067f420,replaced,CCArea::AddWaitingObjects: world/area.rs places the placeables then the creatures of the area as it loads
+0x0067f5c0,not-needed,CCArea::SetFocusObject: sets the render scene's focus object
+0x0067f5f0,replaced,CCArea::DestroyOwnedObjects: an area's owned objects are destroyed with it by World::destroy
+0x0067f9e0,not-needed,CCArea::RegisterMessageHandlers: registers the area's message handlers (the engine's message dispatch is Bevy messages)
+0x0067fb20,replaced,CCArea::DestroyMobileObject: World::destroy removes the object from its area
+0x0067fb70,replaced,CCArea::RemoveFromStaticObjectList: World::destroy and the index filter over the objects (in_index)
+0x0067fb90,replaced,CCArea::DestroyAllMobileObjects: World::destroy of every mobile object on an area's unload
+0x0067fbf0,replaced,CCArea::RemoveFromMobileObjectList: World::destroy and the index filter over the objects (in_index)
+0x0067fc10,replaced,CCArea::RemoveFromObjectLists: World::destroy and the index filter over the objects (in_index)
 0x00680000,replaced,"StringMap<?>::FindOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00681f50,replaced,CCArea::ReadSavedAreaMap: the saved explored map is read by DAOLib's save reader and kept as interface/panels/fog.rs
+0x00682020,replaced,CCArea::UpdateTriggersAtListener: audio/music.rs and audio/ambience.rs enter and leave the regions as the listener crosses them
+0x006823f0,replaced,CCArea::AddToStaticObjectList: an area's objects are the world's objects of that area (in_index)
+0x006825e0,replaced,CCModule::GetLinkAreaMiniMaps: interface/functions.rs LinkAreaMiniMaps keeps the pairs in interface.minimap_links
+0x00683380,replaced,CCArea::ReadPlaceableList: DAOLib's reader gives the placeables (AreaObject) and world/area.rs places them
+0x00684760,replaced,CCArea::DestroyContents: an area's unload (world/level.rs unload) frees what the area made
+0x00685a60,not-needed,CCArea::AllocCreatureTreeNode: allocates a node of the creature KD tree from a pool
+0x00685e50,replaced,CCArea::PlacePooledVfx: render/vfx.rs places an effect's visual; the pool of reusable ones is the engine's
+0x00686490,not-needed,CCArea::BuildSaveTemplate: declares the area's save template (DAOLib's save writer owns the schema)
+0x006866a0,not-needed,CCArea::RebuildReverbPresetList: builds the list of reverb presets the sound engine preloads; the mixer takes the preset at the listener
+0x00687ac0,replaced,CCArea::ReadTriggerList: DAOLib's reader gives the triggers (AreaTrigger) and world/area.rs add_trigger makes them
+0x006880e0,replaced,"CCArea::SetCurrent: the area switch is World::enter and world/level.rs show; the explored map, portraits and reverb follow it"
 0x00688cb0,not-needed,CCArea::CCArea: object construction or destruction plumbing; Rust values own their fields
+0x006898c0,not-needed,CCArea::GetMessageReceiverClass: message receiver class lookup
 0x006898d0,not-needed,SEffectsHolder::GetObjectType reads the object's type byte through the mixin; World has one object type
 0x006898e0,not-needed,"Stub::GetDword_0x334: Entry point, folded stub or thunk."
+0x006898f0,not-needed,CCArea::AsEffectsHolder: cast to the effects holder
 0x00689a90,not-needed,"Stub::GetDword_0x590: Entry point, folded stub or thunk."
 0x00689aa0,not-needed,SEffectsHolder::CreateVisual answers -1 (none); the base holder has no visual
 0x00689ab0,not-needed,EffectsHolder scalar deleting destructor: memory
 0x00689b20,not-needed,SEffectsHolder::RunEventScript forwards to the area's RunAreaEventScript; the scripts run through Functions::run_on_object
+0x00689bf0,not-needed,CCArea::InitMessageReceiver: message receiver set-up
 0x0068a7e0,not-needed,CCArea::~CCArea: object construction or destruction plumbing; Rust values own their fields
 0x0068bf70,not-needed,CCArea scalar deleting destructor: object construction or destruction plumbing; Rust values own their fields
+0x0068ca40,not-needed,CCArea::CloneArea: copy of the engine structure (the shared character stage's clone)
+0x0068cac0,not-needed,CCArea::Clone: copy of the engine structure (the shared character stage's clone)
 0x0068cae0,not-needed,"Stub::GetString_0x0: Entry point, folded stub or thunk."
 0x0068cd60,replaced,"EclipseGame::IsCapturingMovie: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x0068f840,replaced,"ECBase::ECDynArray<unk_ptr>::DestroyAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -2894,8 +2982,13 @@ gog,decision,note
 0x006f1b90,replaced,"ECBase::ECDynArray<SmartData::Attribute<TlkString,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006f4d90,replaced,"Convert::StringToUint16: String helper; Rust's str/String, parse and format replace it."
 0x006f4e40,replaced,"Convert::Uint16ToString: String helper; Rust's str/String, parse and format replace it."
+0x006fa660,replaced,CSAreaList::RestoreStateOnAreas: save/savegame.rs restores each area's objects as the save is read
+0x006fa910,replaced,"CSAreaList::FindArea: World::by_tag and the area list lookup (world.rs, list_named)"
+0x006faaf0,not-needed,CSAreaList::FindAreaIndexById: index of an area in the list's entry vector
 0x006fc420,replaced,"ECBase::ECDynArray<ArmyInfo*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006fe370,replaced,"stdext::hash_map<unsigned int,?>::lower_bound: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00700e60,replaced,WorldMap::ResolveMapConnections: interface/worldmap.rs add_world_maps connects the routes as the maps load
+0x00700fe0,replaced,"WorldMap::WriteToSave: save/capture.rs writes the primary and secondary map, the pins and the routes"
 0x007023d0,not-needed,CGameEffect's assignment: EffectData is Clone.
 0x007024a0,replaced,"ScriptVariableTable::GetSaveLabelForType: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00702510,replaced,"ScriptVariableTable::GetTypeForSaveLabel: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
@@ -2920,6 +3013,7 @@ gog,decision,note
 0x00706390,replaced,"SpellRimSlots::WaitUntilLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00706d50,replaced,"RimRefCount::Acquire: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00706d90,replaced,"RimRefCount::Release: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x00707020,replaced,CCArea::RestorePreviousActive: the shown area is world/level.rs AreaToShow
 0x0070b280,not-needed,destructor: Rust drops the mode
 0x0070b480,not-needed,scalar deleting destructor: Rust drops the mode
 0x0070b490,not-needed,scalar deleting destructor: Rust drops the mode
@@ -2963,6 +3057,9 @@ gog,decision,note
 0x007345d0,not-needed,"GUICharGen::SliderEntry::operator=: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00735140,not-needed,"Stub::MessageDtor_WString_0xC: Entry point, folded stub or thunk."
 0x0073c620,replaced,"ECBase::ECDynArray<?>::GetAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0073d520,replaced,CCArea::GetGroundHeight: ground height is movement/walkgrid.rs
+0x0073d710,not-needed,CCArea::VisitCreatures_NoOp: empty visitor
+0x0073de50,replaced,CCArea::GetGridCellSize: the grid's cell size is movement/walkgrid.rs
 0x00747b70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00749cd0,replaced,"stdext::_Hash::clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0074bf00,replaced,"ECBase::ECStaticArray<Math::Vector4f>::ECStaticArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -3032,10 +3129,20 @@ gog,decision,note
 0x0076f750,not-needed,usage counters for the online telemetry
 0x0076fa80,not-needed,scalar deleting destructor
 0x00796940,replaced,"ECBase::ECDynArray<CreatureProperty *>::DeleteAllVirtual: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00798de0,replaced,CCTrigger::GetNearestPointOnOutline: audio/ambience.rs heard_from takes the sound's place from the region (its only caller is CCSoundObjectPannable::AIUpdate)
+0x00799010,replaced,CCTrigger::GetBoundingBox: audio/ambience.rs reverb_preset_at (its only caller is GetReverbPresetAtPoint)
 0x00799c30,replaced,"Gff4::BlockRef::SetListElementVector3: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x00799c80,replaced,CCTrigger::LoadTemplate: DAOLib's reader gives the template's fields; world/area.rs add_trigger
+0x00799e10,replaced,CCTrigger::SaveToStruct: save/capture.rs writes the trigger's outline as offsets from its place
+0x0079a1d0,replaced,CCTrigger::Load: DAOLib's reader and world/area.rs add_trigger
+0x0079a480,replaced,CCTrigger::Load: folded thunk of the same Load
 0x0079a770,replaced,"Gff4::BlockRef::GetListElementVector3: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
+0x0079a7e0,replaced,CCTrigger::LoadFromStruct: DAOLib's save reader gives the outline (offsets added to the place) and save/savegame.rs restores it
+0x0079b0b0,not-needed,CCTrigger::CCTrigger: constructor
 0x0079b2c0,not-needed,CCTriggerAreaTransition::CCTriggerAreaTransition: object construction or destruction plumbing; Rust values own their fields
 0x0079b310,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0079b840,not-needed,CCTrigger::DefineSaveStruct: declares the trigger's save struct
+0x0079ba40,not-needed,CCTrigger::RegisterSaveStruct: registers the trigger's save struct
 0x0079d530,replaced,"ECBase::ECDynArray<std::pair<unsigned int,CCVisualEffect *>>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0079d580,replaced,"render/vfx/start.rs: an effect's nodes are children of its owner's entity, so Bevy's transform propagation places them; the no-model fallback is spawn_effect's position and facing"
 0x0079d810,replaced,"render/vfx/start.rs, render/vfx/playing.rs: an effect starts in its phase machine when spawn_visual makes it (no separate held state; inferred for a held conjure)"
@@ -3095,7 +3202,10 @@ gog,decision,note
 0x007c17c0,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
 0x007c1a60,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
 0x007c3a30,not-needed,CCWayPoint::CCWayPoint: object construction or destruction plumbing; Rust values own their fields
+0x007c5510,not-needed,MapObject::VectorAtOrEmpty<MapTrail>: container accessor
 0x007c58f0,replaced,"ECBase::ECDynArray<unsigned int>::TryGet: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x007c68e0,replaced,MapObject::SetPlayerLocationByPinId: interface/worldmap.rs sets a map's player pin (refresh_player_pins and the travel code)
+0x007c7cb0,not-needed,MapObject::SaveTemplate: declares the map object's save template
 0x007c89f0,not-needed,MapObject::MapObject: object construction or destruction plumbing; Rust values own their fields
 0x007cd750,not-needed,"WStringArray::WStringArray: Container, registry or hash helper; Rust's std collections replace it."
 0x007cd860,replaced,GetDoubleAtOffset: a field read at an offset of a record; a Rust struct field.
@@ -3153,6 +3263,9 @@ gog,decision,note
 0x007eea50,not-needed,scalar deleting destructor
 0x007f5fb0,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x007f6170,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
+0x007f6b60,replaced,"MapLocation::SaveToStruct: save/capture.rs writes the pin's status, activation and name"
+0x007f6c60,replaced,MapLocation::GetConnection: interface/worldmap.rs PinDef's connections
+0x007f82c0,replaced,MapLocation::AddConnection: interface/worldmap.rs PinDef's connections
 0x0080f980,not-needed,AnimationManager::GetTree: a lookup in the manager's tree table; Paragon holds trees in the creature's tree set
 0x00810300,replaced,SetPaused: the game's pause is Bevy's virtual time pause (the animation systems run on it)
 0x00810d30,replaced,"dispatches a scene object event (1 added, 2 removed) to the sub-manager's add/remove slots (0x00810D30); Bevy ECS spawn/despawn and change detection replace the scene sub-manager registry"
@@ -4038,116 +4151,3 @@ gog,decision,note
 0x00ad53c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00ad8cd0,replaced,"`dynamic atexit destructor for 'InputMapper::Dispatch::s_rawInputMessage'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x004c5380,not-needed,WorldDatabase::Get: global accessor of the world database
-0x004d5eb0,replaced,WorldDatabase::FindObject: World::get over a HashMap (the proxy's reference count is Rust's ownership)
-0x004d5f00,replaced,WorldDatabase::GetObjectIds: World::ids
-0x004d6570,not-needed,WorldDatabase::DefineSaveStruct: declares the save struct of the id pools (DAOLib's writer owns the schema)
-0x004d66a0,not-needed,WorldDatabase::DeleteAllObjects: deletes every object (World is dropped or rebuilt)
-0x004d6700,not-needed,WorldDatabase::Reset: resets the world database (a new World)
-0x004d67e0,replaced,WorldDatabase::ReleaseObjectById: World::destroy removes an object; the proxy reference count is Rust's ownership
-0x004d68b0,replaced,WorldDatabase::ReleaseObjectPtr: World::destroy removes an object; the proxy reference count is Rust's ownership
-0x005c82c0,not-needed,EC::ChunkManager::LoadLayoutChunk: streams the exterior layout chunk (the exe pauses the game while it loads; Paragon loads an area whole)
-0x005c88e0,replaced,EC::ChunkManager::LoadSkydome: the sky is render/ (the skydome object)
-0x005c89b0,replaced,EC::ChunkManager::LoadTrees: trees are render/trees.rs from the baked .spt
-0x005c9690,not-needed,EC::ChunkManager::Initialize: starts the chunk manager's streaming of rooms or exterior chunks
-0x005c97f0,not-needed,EC::ChunkManager::SetViewer: the streaming viewer (it pauses the game on a jump of 30 m)
-0x005ca1b0,not-needed,"EC::ChunkManager::Update: per-frame chunk streaming, room states and the loading pause"
-0x005ca590,replaced,EC::ChunkManager::LoadStatic: world/level.rs loads the level's static parts
-0x005cfbd0,replaced,EC::ChunkManager::ResetAtmosphere: the area's atmosphere is render/ (sky and fog from the area)
-0x005d2800,replaced,CRoom::ApplyDarknessLevel: the room's darkness is applied to its materials by world/rooms.rs's render side
-0x005d2970,not-needed,CRoom::TakeInObjects: places the room's model objects into the scene as the room streams in
-0x005d30e0,not-needed,CRoom::Unload: unloads the room's scene objects and rim
-0x005fe470,replaced,"CCModule::CurrentArea: the current area is the controlled creature's area (World::enter, hero's area)"
-0x005fe800,replaced,CCModule::Update: the area's update and the army cooldowns run in Bevy's schedule (party/army)
-0x005fe900,replaced,CCModule::OnGameLoaded: the restore after a load is save/savegame.rs; the exe's OnExit call sets the module's loaded flag
-0x005feb00,replaced,CCModule::RunEventScripts: vm/events.rs dispatch runs the module's script; the add-ins' extra scripts are not run yet (add-ins last)
-0x005ff010,replaced,"CCModule::ReadScriptVariablesFromCifs: daolib-sys Campaign.variables, DAOLib's campaign reader"
-0x005ff850,replaced,"CCModule::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the module's scripts)"
-0x005ff8b0,replaced,"CCModule::ReadFromSave: save/savegame.rs restores the module's entry, variables, hostility, journal, world map and army from the save"
-0x00600bd0,replaced,"CCModule::GetAreaRowByTag: daolib-sys CampaignArea (resref, tag, list) by tag"
-0x00601e40,replaced,"CCModule::LoadModuleIFO: daolib-sys Campaign (entry area and place, script, variables, enabled events) from DAOLib's reader"
-0x00602780,replaced,CCModule::PreloadCifResources: the add-ins' campaign files are read by DAOLib's add-in dump (PARAGON_ADDINS)
-0x00603090,replaced,CCModule::OpenCampaignCif: daolib-sys Campaign::open reads the module's campaign file
-0x006048b0,replaced,"CCModule::ReadCifAreaLists: daolib-sys Campaign.areas, DAOLib's reader"
-0x00604e30,replaced,"CCModule::LoadCampaignCif: daolib-sys Campaign (entry area, place, script, variables, areas)"
-0x00652600,replaced,MapLocation::SetLocName: interface/worldmap.rs PinDef's name
-0x0067a080,replaced,CCArea::ApplyReverbPreset: audio/ambience.rs reverb_preset_at gives the region's preset to the mixer; the engine's SoundManager call is the host's
-0x0067a260,replaced,"CCArea::ClearCreatureTreeRoot: combat/perception.rs rebuilds the creature trees every frame, so none is cleared by hand"
-0x0067a5e0,not-needed,CCArea::GetClassInfo: class registration (type information for the engine's casts)
-0x0067a690,replaced,CCTrigger::Create: area kinds come from DAOLib's reader (AreaTrigger kind) and world/area.rs add_trigger makes the object
-0x0067aa80,replaced,"CCArea::ApplyEffectsAfterLoad: the area's saved effects are restored as the save is read (save/savegame.rs, effects)"
-0x0067ab40,replaced,CCArea::CreateVisualForEffect: an effect's visual is made by render/vfx.rs from the effect list
-0x0067aed0,not-needed,CCArea::GetDebugString: debug string
-0x0067b200,not-needed,"CCArea::UpdateLayout: calls ChunkManager::Update, the exterior chunk streaming Paragon does not have (a level loads whole)"
-0x0067b210,replaced,"CCArea::LoadStaticPhysicsFile: the level's collision comes from DAOLib's reader and the physics host (#306), not the .bin read at load"
-0x0067b4b0,replaced,CCArea::GetRoomCount: the rooms are core's world/rooms.rs graph (the room count is its length)
-0x0067c0d0,replaced,CCArea::RestoreStateOnObjects: each object's restore is its own load in save/savegame.rs
-0x0067c130,replaced,CCArea::UnregisterFromWorld: an area's unload drops its walk grid and level with the area (world/level.rs unload)
-0x0067c160,replaced,CCArea::SetSoundsAndMusicActive: audio/ambience.rs set_active for the sounds and audio/music.rs sets the area's theme on show and 0 on leaving
-0x0067c230,replaced,CCArea::ActivateSoundByTag: audio/ambience.rs Ambience::set_active(tag)
-0x0067c2e0,replaced,CCArea::SetMusicVolumeStateByTag: audio/music.rs MusicCommand for SetMusicVolumeStateByTag (0x0065D1B0)
-0x0067c3b0,replaced,CCArea::SetSceneActive: the shown area is world/level.rs AreaToShow; its scene and frame effects follow it
-0x0067cba0,replaced,CCArea::DeleteListedObjects: an area's objects are destroyed with it by World::destroy
-0x0067cc00,replaced,CCArea::GetFirstObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
-0x0067cc80,replaced,CCArea::GetNextObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
-0x0067d0f0,replaced,CCArea::RemoveFromCreatureTree: combat/perception.rs rebuilds the creature trees every frame
-0x0067d110,replaced,CCArea::StopVfxByKey: render/vfx.rs ends an effect's visual with the effect
-0x0067d6d0,replaced,CCArea::RunAreaEventScript: vm/events.rs dispatch runs the area's script
-0x0067d6f0,replaced,CCArea::LoadPathfindExport: the walk grid is movement/walkgrid.rs over core's navigation::GridOf
-0x0067d850,replaced,CCArea::LoadLevelPhysics: the level's collision comes from DAOLib's reader and the physics host (#306)
-0x0067da40,replaced,CCArea::ReadSoundList: DAOLib's area reader gives the sound list (daolib-sys AreaInfo) and audio/ambience.rs places it
-0x0067e0d0,replaced,CCArea::ReadAreaEffectList: DAOLib's reader gives the area's effects (world/area.rs) and the save's effect list is restored in save/savegame.rs
-0x0067e350,replaced,CCArea::SelectFrameBufferEffects: the area's colour grade is render/ (the vanilla path's grade); the 2 s blend between lists is the renderer's
-0x0067f180,replaced,"CCArea::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the area's script)"
-0x0067f290,replaced,"CCArea::LoadLayout: world/level.rs loads the level; the rim, the pathfind export and the physics are DAOLib's reads"
-0x0067f420,replaced,CCArea::AddWaitingObjects: world/area.rs places the placeables then the creatures of the area as it loads
-0x0067f5c0,not-needed,CCArea::SetFocusObject: sets the render scene's focus object
-0x0067f5f0,replaced,CCArea::DestroyOwnedObjects: an area's owned objects are destroyed with it by World::destroy
-0x0067f9e0,not-needed,CCArea::RegisterMessageHandlers: registers the area's message handlers (the engine's message dispatch is Bevy messages)
-0x0067fb20,replaced,CCArea::DestroyMobileObject: World::destroy removes the object from its area
-0x0067fb70,replaced,CCArea::RemoveFromStaticObjectList: World::destroy and the index filter over the objects (in_index)
-0x0067fb90,replaced,CCArea::DestroyAllMobileObjects: World::destroy of every mobile object on an area's unload
-0x0067fbf0,replaced,CCArea::RemoveFromMobileObjectList: World::destroy and the index filter over the objects (in_index)
-0x0067fc10,replaced,CCArea::RemoveFromObjectLists: World::destroy and the index filter over the objects (in_index)
-0x00681f50,replaced,CCArea::ReadSavedAreaMap: the saved explored map is read by DAOLib's save reader and kept as interface/panels/fog.rs
-0x00682020,replaced,CCArea::UpdateTriggersAtListener: audio/music.rs and audio/ambience.rs enter and leave the regions as the listener crosses them
-0x006823f0,replaced,CCArea::AddToStaticObjectList: an area's objects are the world's objects of that area (in_index)
-0x006825e0,replaced,CCModule::GetLinkAreaMiniMaps: interface/functions.rs LinkAreaMiniMaps keeps the pairs in interface.minimap_links
-0x00683380,replaced,CCArea::ReadPlaceableList: DAOLib's reader gives the placeables (AreaObject) and world/area.rs places them
-0x00684760,replaced,CCArea::DestroyContents: an area's unload (world/level.rs unload) frees what the area made
-0x00685a60,not-needed,CCArea::AllocCreatureTreeNode: allocates a node of the creature KD tree from a pool
-0x00685e50,replaced,CCArea::PlacePooledVfx: render/vfx.rs places an effect's visual; the pool of reusable ones is the engine's
-0x00686490,not-needed,CCArea::BuildSaveTemplate: declares the area's save template (DAOLib's save writer owns the schema)
-0x006866a0,not-needed,CCArea::RebuildReverbPresetList: builds the list of reverb presets the sound engine preloads; the mixer takes the preset at the listener
-0x00687ac0,replaced,CCArea::ReadTriggerList: DAOLib's reader gives the triggers (AreaTrigger) and world/area.rs add_trigger makes them
-0x006880e0,replaced,"CCArea::SetCurrent: the area switch is World::enter and world/level.rs show; the explored map, portraits and reverb follow it"
-0x006898c0,not-needed,CCArea::GetMessageReceiverClass: message receiver class lookup
-0x006898f0,not-needed,CCArea::AsEffectsHolder: cast to the effects holder
-0x00689bf0,not-needed,CCArea::InitMessageReceiver: message receiver set-up
-0x0068ca40,not-needed,CCArea::CloneArea: copy of the engine structure (the shared character stage's clone)
-0x0068cac0,not-needed,CCArea::Clone: copy of the engine structure (the shared character stage's clone)
-0x006fa660,replaced,CSAreaList::RestoreStateOnAreas: save/savegame.rs restores each area's objects as the save is read
-0x006fa910,replaced,"CSAreaList::FindArea: World::by_tag and the area list lookup (world.rs, list_named)"
-0x006faaf0,not-needed,CSAreaList::FindAreaIndexById: index of an area in the list's entry vector
-0x00700e60,replaced,WorldMap::ResolveMapConnections: interface/worldmap.rs add_world_maps connects the routes as the maps load
-0x00700fe0,replaced,"WorldMap::WriteToSave: save/capture.rs writes the primary and secondary map, the pins and the routes"
-0x00707020,replaced,CCArea::RestorePreviousActive: the shown area is world/level.rs AreaToShow
-0x0073d520,replaced,CCArea::GetGroundHeight: ground height is movement/walkgrid.rs
-0x0073d710,not-needed,CCArea::VisitCreatures_NoOp: empty visitor
-0x0073de50,replaced,CCArea::GetGridCellSize: the grid's cell size is movement/walkgrid.rs
-0x00798de0,replaced,CCTrigger::GetNearestPointOnOutline: audio/ambience.rs heard_from takes the sound's place from the region (its only caller is CCSoundObjectPannable::AIUpdate)
-0x00799010,replaced,CCTrigger::GetBoundingBox: audio/ambience.rs reverb_preset_at (its only caller is GetReverbPresetAtPoint)
-0x00799c80,replaced,CCTrigger::LoadTemplate: DAOLib's reader gives the template's fields; world/area.rs add_trigger
-0x00799e10,replaced,CCTrigger::SaveToStruct: save/capture.rs writes the trigger's outline as offsets from its place
-0x0079a1d0,replaced,CCTrigger::Load: DAOLib's reader and world/area.rs add_trigger
-0x0079a480,replaced,CCTrigger::Load: folded thunk of the same Load
-0x0079a7e0,replaced,CCTrigger::LoadFromStruct: DAOLib's save reader gives the outline (offsets added to the place) and save/savegame.rs restores it
-0x0079b0b0,not-needed,CCTrigger::CCTrigger: constructor
-0x0079b840,not-needed,CCTrigger::DefineSaveStruct: declares the trigger's save struct
-0x0079ba40,not-needed,CCTrigger::RegisterSaveStruct: registers the trigger's save struct
-0x007c5510,not-needed,MapObject::VectorAtOrEmpty<MapTrail>: container accessor
-0x007c68e0,replaced,MapObject::SetPlayerLocationByPinId: interface/worldmap.rs sets a map's player pin (refresh_player_pins and the travel code)
-0x007c7cb0,not-needed,MapObject::SaveTemplate: declares the map object's save template
-0x007f6b60,replaced,"MapLocation::SaveToStruct: save/capture.rs writes the pin's status, activation and name"
-0x007f6c60,replaced,MapLocation::GetConnection: interface/worldmap.rs PinDef's connections
-0x007f82c0,replaced,MapLocation::AddConnection: interface/worldmap.rs PinDef's connections
