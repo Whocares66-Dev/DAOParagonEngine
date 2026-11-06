@@ -12,6 +12,13 @@ Each subsystem of the exe (DAOAddressLibrary's data/subsystems.csv), with:
   "Read before port") has a port cite it;
 - Paragon's decision for it, where and why (dev/coverage.csv, kept by hand).
 
+Each function's line in dev/exe_ledger.csv also takes a decision kept by hand in dev/ledger_notes.csv (gog, decision,
+note; the user, 2026-11-05: where Bevy makes a function unnecessary, or a more idiomatic way stands for a
+function-by-function translation, do that and say so in the ledger). Its decision is `replaced` (the behaviour is
+Paragon's, done another way: by Bevy or by a design of our own; the note says how and where) or `not-needed` (engine
+plumbing Paragon has no use for: Direct3D 9, the threaded driver, memory pools, the client/server split; the note
+says why). A function Paragon's code cites is ported whatever the notes say; the note is kept beside it.
+
 The buckets with nothing to decide (the C runtime and its kin, the linker's and the
 compiler's) are counted on one line.
 
@@ -99,6 +106,24 @@ def ported():
     return cited
 
 
+DECISIONS = ("replaced", "not-needed")
+
+
+def ledger_notes():
+    """dev/ledger_notes.csv: by GOG address in lower case, (decision, note), kept by hand."""
+    path = os.path.join(HERE, "dev", "ledger_notes.csv")
+    if not os.path.exists(path):
+        return {}
+    out = {}
+    with open(path, encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            decision = r["decision"].strip()
+            if decision not in DECISIONS:
+                sys.exit(f"dev/ledger_notes.csv: {r['gog']}: decision {decision!r} is not one of {DECISIONS}")
+            out[r["gog"].strip().lower()] = (decision, r["note"].strip())
+    return out
+
+
 def main():
     with open(os.path.join(ADDR, "data", "addresses.csv"), encoding="utf-8") as f:
         rows = {r["id"]: r for r in csv.DictReader(f)}
@@ -108,6 +133,7 @@ def main():
         decisions = {r["subsystem"]: r for r in csv.DictReader(f)}
     cited = notes()
     code = ported()
+    hand = ledger_notes()
     final, nfiles = reconciled()
     ledger = []
 
@@ -126,9 +152,16 @@ def main():
         c["reconciled"] += p["id"] in final
         c["ported"] += address in code
         if ":" not in p["subsystem"]:
-            state = "ported" if address in code else "read" if done else "unread"
+            decided = hand.get(address)
+            if address in code:
+                state = "ported"
+            elif decided:
+                state = decided[0]
+            else:
+                state = "read" if done else "unread"
+            c[state] += state in ("replaced", "not-needed")
             ledger.append((p["subsystem"], address, p["id"], row.get("name", ""), state, code.get(address, ""),
-                           "yes" if p["id"] in final else ""))
+                           "yes" if p["id"] in final else "", decided[1] if decided else ""))
 
     out = io.StringIO()
     w = out.write
@@ -171,7 +204,7 @@ def main():
     ledger.sort()
     with open(os.path.join(HERE, "dev", "exe_ledger.csv"), "w", encoding="utf-8", newline="") as f:
         out_csv = csv.writer(f, lineterminator="\n")
-        out_csv.writerow(("subsystem", "gog", "id", "name", "state", "cited_in", "reconciled"))
+        out_csv.writerow(("subsystem", "gog", "id", "name", "state", "cited_in", "reconciled", "note"))
         out_csv.writerows(ledger)
     e = [count[n] for n in engine if n != "unknown"]
     print(f"engine: {sum(c['functions'] for c in e)} functions, {sum(c['named'] for c in e)} named, "
