@@ -187,9 +187,11 @@ pub fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
         .collect();
     ids.sort_unstable();
     for id in ids {
-        if f.world.update_held(id) {
+        if f.world.update_skipped(id) {
             continue;
         }
+        // The creature's own update time (`ObjectTimer` +8), all the frames since its last update.
+        let seconds = f.world.update_secs(id, seconds);
         // A pooled creature that is not active is waiting in its pool: nothing updates it (`UpdateCorpseDecay`'s first test,
         // slot 0x1D0, INFERRED to be the creature's activity).
         if f.world.get(id).is_some_and(|o| o.creature.pool.is_some() && !o.active) {

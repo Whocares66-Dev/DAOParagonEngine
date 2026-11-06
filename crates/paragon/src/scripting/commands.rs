@@ -175,18 +175,8 @@ pub(crate) fn carry_out(
     ground: Option<Res<crate::movement::ground::Ground>>,
     mut projectile_sounds: MessageWriter<crate::audio::creature_sound::ProjectileSound>,
     mut arrows_seen: MessageWriter<crate::render::arrows::ArrowSeen>,
-    mut slice: Local<paragon_core::ai_slice::AiSlice>,
 ) {
     let now = creature_clock(&world);
-    // The creatures the world's pass updates this frame (World_Update 0x0064B010's time slice): a walk's path search
-    // takes one call of RequestPath per update of its creature.
-    let updating: std::collections::HashSet<u32> = {
-        let lists = paragon_core::ai_slice::level_lists(&world.0);
-        slice
-            .pass(&lists, |o| paragon_core::ai_slice::update_cost(&world.0, o), false)
-            .into_iter()
-            .collect()
-    };
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
@@ -213,6 +203,14 @@ pub(crate) fn carry_out(
             let pause = performer.pause;
             transitions.play(&mut player, pause, BLEND).repeat();
         }
+        // What follows is CCCreature::Update's (the movement tick above is UpdateMovement's, every frame with the frame's dt).
+        // Not this frame's update of the creature (World_Update's time slice, 0x0064B010): its commands' step
+        // (CCObject::StepCommands, the last call of CCCreature::Update 0x006BE4B0), and so a search's call of RequestPath,
+        // wait for its turn. Its milliseconds are those since its last update (ObjectTimer +8, 0x006FA1D0).
+        if world.0.update_skipped(object.0) {
+            continue;
+        }
+        let update_ms = world.0.update_ms(object.0, time.delta_secs() * 1000.0);
         // In a deathblow's Cast, or an effect's pose: nothing else is done until it ends.
         if performer.blow.is_some() || performer.pose.is_some() {
             continue;
@@ -234,7 +232,7 @@ pub(crate) fn carry_out(
             let mut attack = Attacking {
                 ground: ground.as_deref(),
                 now,
-                ms: time.delta_secs() * 1000.0,
+                ms: update_ms,
                 grid: grid.as_deref(),
                 world: &mut world,
                 install: &install.0,
@@ -343,10 +341,6 @@ pub(crate) fn carry_out(
         // ([`step_search`]). A door opened meanwhile (the use before it, whose USE the door's script answers at the next
         // update's event pass) is open to it (#259, #263).
         if performer.searching.is_some() {
-            // Not this frame's update of the creature: no call of RequestPath, the search waits as it stands.
-            if !updating.contains(&object.0) {
-                continue;
-            }
             let mut body = Body {
                 performer: &mut performer,
                 player: &mut player,
@@ -368,9 +362,6 @@ pub(crate) fn carry_out(
         }
         // A path the search is still making longer takes its next call's (the move update's RequestPath, once an update).
         if performer.growing.is_some() {
-            if !updating.contains(&object.0) {
-                continue;
-            }
             let mut body = Body {
                 performer: &mut performer,
                 player: &mut player,
@@ -669,7 +660,7 @@ pub(crate) fn carry_out(
                 if (performer.band.is_some() || walker.next < walker.path.len())
                     && performer.stall.stood(
                         at.translation.truncate().to_array(),
-                        time.delta_secs() * 1000.0,
+                        update_ms,
                         fighting(&world.0, object.0),
                         paragon_core::ai_level(&world.0, object.0),
                     )
@@ -894,7 +885,7 @@ pub(crate) fn carry_out(
             let mut attack = Attacking {
                 ground: ground.as_deref(),
                 now,
-                ms: time.delta_secs() * 1000.0,
+                ms: update_ms,
                 grid: grid.as_deref(),
                 world: &mut world,
                 install: &install.0,

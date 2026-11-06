@@ -596,6 +596,9 @@ pub struct World {
     /// them in GM_DIALOG, 0x006BE500, lib-agent-2's reading): no commands, no effect ageing, no
     /// regeneration. The host fills it as a conversation starts and empties it as it ends.
     pub frozen: std::collections::HashSet<u32>,
+    /// The AIMaster's time slice: which creatures the world pass updates this frame and the time each is given
+    /// ([`crate::ai_slice::begin_frame`]).
+    pub slice: crate::ai_slice::SliceState,
     /// The objects bound to the dialogue or cutscene running: what `CClientExoApp::IsObjectInDialogOrCutscene` (0x005D5600)
     /// answers true for: a conversation's participants in a dialogue while one is open (`GameModeDialog::IsParticipant`),
     /// the dialogue's own cutscene player's bound objects when none is, and a cutscene's bound objects in a cutscene
@@ -770,6 +773,7 @@ impl Default for World {
             dying: Vec::new(),
             decay: crate::combat::decay::Decays::default(),
             frozen: Default::default(),
+            slice: Default::default(),
             scene_bound: Default::default(),
             conversation_ending: false,
             band_pass_due: false,
@@ -1739,6 +1743,25 @@ impl World {
     /// `ClientAIMaster::Update` and `World_Update` only when `GameMode::runs_world`.
     pub fn update_held(&self, id: u32) -> bool {
         !self.interface.game_mode.runs_world() || self.held || self.paused || self.frozen.contains(&id)
+    }
+
+    /// Whether a creature's update does not run this frame for either reason: [`World::update_held`], or the AIMaster's time
+    /// slice (`World_Update` 0x0064B010) left it out of the pass ([`crate::ai_slice::begin_frame`]). What `CCCreature::Update`
+    /// (0x006BE4B0) does, its perception, threat, regeneration, heartbeat, corpse decay and the commands' step, waits for the
+    /// creature's turn.
+    pub fn update_skipped(&self, id: u32) -> bool {
+        self.update_held(id) || !self.slice.due(id)
+    }
+
+    /// The milliseconds the creature's update is given this frame: the time since its last update (`ObjectTimer` +8, read at
+    /// 0x006BE58D), which is the frame's when the slice has not been run. 0 for a creature the pass skipped.
+    pub fn update_ms(&self, id: u32, frame_ms: f32) -> f32 {
+        self.slice.update_ms(id, frame_ms)
+    }
+
+    /// [`World::update_ms`] in seconds.
+    pub fn update_secs(&self, id: u32, frame_secs: f32) -> f32 {
+        self.slice.update_secs(id, frame_secs)
     }
 
     /// `CClientExoApp::IsObjectInDialogOrCutscene` (0x005D5600), which the band pass and `SetVisible` ask before they show or

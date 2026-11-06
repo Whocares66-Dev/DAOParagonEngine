@@ -47,7 +47,7 @@ pub(crate) fn updates(world: &World, id: u32) -> bool {
         .get(id)
         .is_some_and(|o| o.kind == ObjectType::Creature && o.active)
         && crate::party::updated(world, id)
-        && !world.update_held(id)
+        && !world.update_skipped(id)
 }
 
 /// Whether the update gets into the `Combatant` (+0xBD4) = 0 block, where perception is.
@@ -91,6 +91,8 @@ pub fn raise_update_events(world: &mut World, ms: f32) {
         if !updates(world, id) {
             continue;
         }
+        // The creature's own update time (`ObjectTimer` +8): all the frames since its last update.
+        let ms = world.update_ms(id, ms);
         let free = updates_free(world, id);
         let Some(o) = world.get_mut(id) else { continue };
         let (radius, centre, at) = (

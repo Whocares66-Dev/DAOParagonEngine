@@ -43,6 +43,11 @@ pub(super) fn ambient_continue(
     }
     let dt = time.delta_secs() * 1000.0;
     for (object, mut clock) in &mut creatures {
+        // The check is in the creature's update: its turn in the time slice, with the time since its last update.
+        if world.0.update_skipped(object.0) {
+            continue;
+        }
+        let dt = world.0.update_ms(object.0, dt);
         if paragon_core::ambient_clock_due(&mut clock.0, dt) {
             paragon_core::ambient_continue(&mut world.0, object.0, hero, party);
         }

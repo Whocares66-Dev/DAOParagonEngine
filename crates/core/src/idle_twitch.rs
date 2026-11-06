@@ -156,7 +156,7 @@ pub fn update(
     let Some(o) = world.get(object) else { return };
     let hostile = crate::combat::hostile_to(world, object, party.controlled);
     let base = base_ms(party.mode, party.members.contains(&object), hostile);
-    let runs = o.active && crate::party::updated(world, object) && !world.update_held(object);
+    let runs = o.active && crate::party::updated(world, object) && !world.update_skipped(object);
     let idle = frame.pause_main
         && !frame.moving
         && !world.creature_dead(object)

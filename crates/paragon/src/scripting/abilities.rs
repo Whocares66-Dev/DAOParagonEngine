@@ -1581,7 +1581,9 @@ pub(super) fn use_abilities(
     }
     for (entity, object, at, mut walker, performer, player, transitions, casting, parent, tree) in &mut casters {
         let object = object.0;
-        if abilities.world.0.update_held(object) {
+        // An ability's use is a command of the creature's step: it waits for the creature's turn in the time slice
+        // (World_Update 0x0064B010) as well as for a held world.
+        if abilities.world.0.update_skipped(object) {
             continue;
         }
         let state = match casting {

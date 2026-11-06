@@ -678,6 +678,12 @@ pub(crate) fn run_scripts(
     };
     let data = InstallData::new(&install.0, talks.as_deref());
     let done = paragon_core::dispatch(&mut world.0, &mut scripts, Some(&data));
+    // World_Update's time slice (0x0064B010): which creatures' updates run this frame, and the time each is given. Everything
+    // of CCCreature::Update below (perception, threat, regeneration, the heartbeat, corpse decay, the commands' step, the
+    // abilities and the ambient check) waits for the creature's turn; what is not in its update (the walkers' following of
+    // a path, the animation, the root motion) runs every frame.
+    let loading = world.0.interface.game_mode == GameMode::Loading;
+    paragon_core::ai_slice::begin_frame(&mut world.0, time.delta_secs() * 1000.0, loading);
     // The events are drained first, then the creatures are updated (World_Update 0x0064B010: `AIMaster::Update`, the creature tree, then each
     // active object's update, perception among them), so a creature made last frame has had its spawn event (the autoscale
     // script: its Level) before its first perception, and what perception raises is delivered by the next frame's drain.

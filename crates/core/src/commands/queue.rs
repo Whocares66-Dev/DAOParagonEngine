@@ -192,7 +192,7 @@ impl World {
     /// CCTrigger 0x00798DB0, CCAreaOfEffectObject 0x007E4AF0), so a finished command of an inactive or held object stays current until its update runs again.
     pub(crate) fn take_finished(&mut self, object: u32) -> Option<CommandData> {
         let step = self.step;
-        let held = self.update_held(object);
+        let held = self.update_skipped(object);
         let o = self.get_mut(object)?;
         let (id, at) = o.finished?;
         if !o.active || held || at >= step || o.current.as_ref().map(|c| c.id) != Some(id) {

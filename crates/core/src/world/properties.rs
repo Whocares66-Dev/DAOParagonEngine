@@ -710,10 +710,14 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
         // to no less than 0. A creature not ticked (held by a conversation, in no AI level list) keeps its remaining
         // times, so the end times kept here move on with the clock.
         let ticked = !frozen && crate::creature_update::updates_combatant(world, id);
+        // The creature's own update time (`ObjectTimer` +8): the frames since its last update, all at its turn in the AIMaster's
+        // time slice. A cooldown is kept as its end on the clock, so it ticks by the update's time and moves on by the rest.
+        let own = world.update_secs(id, seconds);
         let Some(o) = world.get_mut(id) else { continue };
-        if !ticked {
+        let shift = if ticked { seconds - own } else { seconds };
+        if shift != 0.0 {
             for end in o.creature.cooldowns.values_mut() {
-                *end += f64::from(seconds);
+                *end += f64::from(shift);
             }
         }
         // A frozen object (a conversation's participant) neither regenerates nor ages its effects:
@@ -737,7 +741,7 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
         } else {
             REGENERATE_EVERY
         };
-        o.creature.regenerate_ms += seconds * 1000.0;
+        o.creature.regenerate_ms += own * 1000.0;
         while o.creature.regenerate_ms >= every {
             o.creature.regenerate_ms -= every;
             for (p, r) in &depletables {
