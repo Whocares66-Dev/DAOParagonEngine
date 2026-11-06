@@ -39,19 +39,20 @@
 //!   `Pre_PerformAction`, bound to button 0xD at 0x006E6A38).
 //!
 //! Input 0x32 (`ShowSecondaryInteraction`) is Shift alone (bound at 0x006E6B6C, input/tables.rs). INFERRED (#169): the
-//! party's flags bit 4, the creature's +0xC94 and +0x4F8 taken as clear; 0x0071BEC0 taken as "has the ability" and
+//! party's flags bit 4 taken as clear (the statue byte +0xC94 and the party byte +0x4F8 are read); 0x0071BEC0 taken as "has the ability" and
 //! 0x007613A0 as "a backpack item of that tag"; the controller's +0x20 == 1 taken as the tactical view and the slot
 //! 0x48 as the middle button's grab being under way (camera.rs); the hit list's topmost movie taken as the last of the
 //! movies drawn that the pointer is over (`over`, ui/gui.rs), the capture as one holding a button; the interface's
 //! `GUI.Dragging` (hand2) set from the interface's external drag (StartDraggingMessage 0x0060F3D0, ui/gui.rs).
 
-use crate::input::controls::{KIND_ATTACK, KIND_NONE, KIND_TALK, KIND_USE, UnderCursor};
+use crate::input::controls::{KIND_ATTACK, KIND_TALK, KIND_USE, UnderCursor};
 use crate::scripting::ScriptWorld;
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::{CursorIcon, CustomCursor, CustomCursorImage, PrimaryWindow};
 use paragon_core::GameMode;
+use paragon_core::KIND_INVALID;
 use std::collections::HashMap;
 
 /// The names `LoadCursors` (0x004158C0) loads, in its order (the strings at 0x00AE0218..0x00AE0540).
@@ -462,11 +463,17 @@ fn object_cursor(
             } else {
                 paragon_core::primary_kind(w, &host, id)
             };
+            // 0x0070CDA0's switch: 3 "examine" for a statue (+0xC94), else "converse"; "invalid" only for a kind of -1 on a
+            // creature outside the party (+0x4F8), which no kind answers today; any other kind, 0 included, "standard". A
+            // member of the party is 3 out of combat (converse) and -1 in it (standard).
+            let statue = o.state.get("statue").copied().unwrap_or(0) != 0;
+            let in_party = paragon_core::members_in_order(w).contains(&id);
             match kind {
                 KIND_ATTACK => "attack",
+                KIND_TALK if statue => "examine",
                 KIND_TALK => "converse",
                 KIND_USE => "chest",
-                KIND_NONE => "invalid",
+                KIND_INVALID if !in_party => "invalid",
                 _ => STANDARD,
             }
             .to_owned()
