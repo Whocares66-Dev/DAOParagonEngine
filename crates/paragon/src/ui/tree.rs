@@ -103,7 +103,7 @@ impl Screen {
 #[derive(Default)]
 pub struct Tree {
     /// The last menu of the ring shown ([`Tree::remember_ring`]).
-    last_ring: Option<Screen>,
+    pub(crate) last_ring: Option<Screen>,
     /// The save and load screens' data.
     pub saves: SaveView,
     /// The floaty layer's lists not yet given to its movie (floaty.rs), whether the movie is there to take them, and the

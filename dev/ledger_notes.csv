@@ -1181,6 +1181,7 @@ gog,decision,note
 0x004aa9f0,replaced,SmartData::IAttribute::FindMember: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x004aaa00,not-needed,"PRCContent::`scalar deleting destructor': the DLC store and downloader (offers, purchase, install, download manager, the new-add-in badge): Paragon has no store; which add-ins are on is read from the install's AddIns.xml (daolib Index::whole, core AddIns) and the tree answers ContentManager.DlcEnabled as 0 (ui/tree.rs)."
 0x004aaa20,not-needed,"PRCDownloadingContent::`scalar deleting destructor': the DLC store and downloader (offers, purchase, install, download manager, the new-add-in badge): Paragon has no store; which add-ins are on is read from the install's AddIns.xml (daolib Index::whole, core AddIns) and the tree answers ContentManager.DlcEnabled as 0 (ui/tree.rs)."
+0x004aaa40,not-needed,GUI::GUIContentManager::ContentIdAt: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
 0x004aaab0,not-needed,"ContentManager::RefreshPurchaseOffer: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x004aacf0,not-needed,"ContentManager::FindDownloadingContent: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x004aad80,not-needed,"ContentManager::CopyAddInItemToDownloadingContent: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
@@ -5801,11 +5802,15 @@ gog,decision,note
 0x005edb40,not-needed,"AddInsManager::Unlock: Add-in manager bookkeeping (dirty flag, lock, vector clear, constructor); DAOLib's core reads the add-in list."
 0x005ee270,replaced,AddInsManager::SetTextureQualitySources: DAOLib's core reads AddIns.xml and the add-ins' contents (PARAGON_ADDINS); Paragon has no add-in manager of its own.
 0x005ef0b0,replaced,"AddInsManager::IsModuleAddInEnabled: add-in and offer source mounting; core install::Index mounts them with the game's priorities (DAOLib dev/FILES.md, AddIns.cpp)."
+0x005ef260,not-needed,AddInsManager::IsEnabled: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
+0x005ef3a0,not-needed,AddInsManager::Find: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
 0x005ef460,replaced,AddInsManager::MountResources: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005f03d0,replaced,"AddInList::WriteToSave: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
+0x005f0950,not-needed,AddInsManager::HasPrerequisites: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
 0x005f0a90,replaced,AddInsManager::FindAddInFolder: DAOLib's core reads AddIns.xml and the add-ins' contents (PARAGON_ADDINS); Paragon has no add-in manager of its own.
 0x005f10b0,replaced,AddInsManager::MarkAddInSeen: DAOLib's core reads AddIns.xml and the add-ins' contents (PARAGON_ADDINS); Paragon has no add-in manager of its own.
 0x005f1280,not-needed,"AddInsManager::ClearAddInSeenFlags: the DLC store and downloader (offers, purchase, install, download manager, the new-add-in badge): Paragon has no store; which add-ins are on is read from the install's AddIns.xml (daolib Index::whole, core AddIns) and the tree answers ContentManager.DlcEnabled as 0 (ui/tree.rs)."
+0x005f1350,not-needed,AddInsManager::ResolveAddInImageName: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
 0x005f3240,not-needed,"AddInXmlEntry::AddInXmlEntry: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x005f33f0,replaced,"AddInsManager::CollectEnabledAddInNames: Enabled add-in names for a module: add-ins are read from DAOLib core's plain-file dump per add-in (PARAGON_ADDINS), not through the add-ins manager."
 0x005f3690,replaced,AddInsManager::ParsePrereqItem: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
@@ -5814,6 +5819,7 @@ gog,decision,note
 0x005f4610,replaced,AddInsManager::ApplyChanges: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005f5b10,replaced,AddInsManager::ClassifyAddInFiles: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005f5f40,replaced,AddInsManager::EnableAddIn: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
+0x005f6190,not-needed,AddInsManager::Disable: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
 0x005f65c0,replaced,AddInsManager::ParseAddInItem: DAOLib's core reads AddIns.xml and the add-ins' contents (PARAGON_ADDINS); Paragon has no add-in manager of its own.
 0x005f6c30,replaced,AddInsManager::ParseAddInItemWithStrref: DAOLib's core reads AddIns.xml and the add-ins' contents (PARAGON_ADDINS); Paragon has no add-in manager of its own.
 0x005f8ed0,not-needed,"AddInsManager::VectorClear<AddInXmlEntry>: Add-in manager bookkeeping (dirty flag, lock, vector clear, constructor); DAOLib's core reads the add-in list."
@@ -5875,6 +5881,8 @@ gog,decision,note
 0x006059f0,not-needed,"GUI::GoToCodexMessage::GoToCodexMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x00605a60,not-needed,"GUI::GoToJournalPRCTabMessage::GoToJournalPRCTabMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x00605ac0,not-needed,"GUI::GoToJournalPRCTabMessage::GoToJournalPRCTabMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
+0x00605b30,not-needed,"GUI::GoToGuiWithFollowerMessage::GoToGuiWithFollowerMessage: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x00605b90,not-needed,"GUI::GoToGuiWithFollowerMessage::GoToGuiWithFollowerMessage: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
 0x00605c00,replaced,"`vector copy constructor iterator': Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00605c40,not-needed,RotatePaperdollLeftMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00605c70,not-needed,RotatePaperdollLeftMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -5910,7 +5918,16 @@ gog,decision,note
 0x00606510,not-needed,PlaySoundSetEntryMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00606550,not-needed,PlaySoundSetEntryMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x006065b0,not-needed,"GUI::DragonAgeGUISystem::Shutdown: GUISystem::Shutdown (clears the GUI token object, deletes the manager and the GUIManager): Rust drops the interface's resources."
+0x006065c0,not-needed,"GUI::DragonAgeGUISystem::CloseInGameScenes: Preloads the shared atlases and caches eleven scenes' movie definitions (CacheScene, slot 20); the movie host loads a movie when its screen shows."
 0x006066f0,replaced,"GUI::DragonAgeGUISystem::HideScene: DragonAgeGUISystem::HideScene (the scene's slot 7, the HUD's temporary hide): ToggleMainInterface and Tree.hud (ui/gui.rs, ui/hud.rs)."
+0x00606750,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_DisplayContextMenuMessage: Shows or hides scene 3, ContextMenu, which has no movie in the install."
+0x00606760,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_HideContextMenuMessage: Shows or hides scene 3, ContextMenu, which has no movie in the install."
+0x00606770,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideInventoryGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
+0x00606780,replaced,"GUI::DragonAgeGUISystem::HandleMessage_ShowJournalGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
+0x00606790,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideJournalGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
+0x006067a0,replaced,"GUI::DragonAgeGUISystem::HandleMessage_ShowCharGenGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
+0x006067b0,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideCharGenGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
+0x006067c0,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideContainerGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
 0x00606b00,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_GoToForgotPasswordMessage: GoToForgotPassword, GoToStore and GoToOnlineProfile open a web page (the online token appended): online store and account features."
 0x00606c40,replaced,GUI::DragonAgeGUISystem::HandleMessage_ForceInventoryRefreshMessage: ForceInventoryRefresh (sent on to the inventory scene to rebuild): the inventory's lists are rebuilt from the party's state each frame (ui/tree.rs).
 0x00606c70,not-needed,"GUI::DragonAgeGUISystem::PrintMovieHierarchy: Developer helpers that call MovieUtils.PrintHierarchy, IsMovieOnStage and CallFunctionOnMovie on a movie by name (vtable slots only, no caller)."
@@ -5923,6 +5940,8 @@ gog,decision,note
 0x006070e0,replaced,GUI::HideJournalGUIMessage::Create: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
 0x00607140,not-needed,"GUI::ShowConversationGUIMessage::Create: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x006071a0,not-needed,"GUI::HideConversationGUIMessage::Create: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00607200,not-needed,"GUI::ShowCharGenGUIMessage::Create: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x00607280,not-needed,"GUI::HideCharGenGUIMessage::Create: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
 0x006072e0,not-needed,ShowCraftingGUIMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00607360,not-needed,HideCraftingGUIMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x006073c0,not-needed,GUI::ShowContainerGUIMessage::Create: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
@@ -5933,6 +5952,7 @@ gog,decision,note
 0x00607600,replaced,GUI::GoToJournalPRCTabMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
 0x00607670,not-needed,GUI::GoToItemMessage::CreateDefault: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x006076f0,replaced,GUI::GoToLevelUpMessage::CreateDefault: The message factory: core interface/panels/messages.rs files each text-built message with its argument kinds.
+0x00607770,not-needed,"GUI::GoToGuiWithFollowerMessage::CreateDefault: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
 0x006077e0,not-needed,GUI::GoToStoreMessage::CreateDefault: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00607840,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x006078a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
@@ -5983,6 +6003,14 @@ gog,decision,note
 0x00608990,not-needed,"GUI::HideConversationGUIMessage::Clone: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00608a00,not-needed,"GUI::HideConversationGUIMessage::InitType: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
 0x00608a20,not-needed,"GUI::HideConversationGUIMessage::GetName: C++ object plumbing (constructor, destructor, copy, clone, class registration or message boilerplate) that Rust types and Paragon's own tables replace"
+0x00608a90,not-needed,"GUI::ShowCharGenGUIMessage::GetType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x00608ac0,not-needed,"GUI::ShowCharGenGUIMessage::Clone: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x00608b30,not-needed,"GUI::ShowCharGenGUIMessage::InitType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x00608b50,not-needed,"GUI::ShowCharGenGUIMessage::GetName: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x00608bc0,not-needed,"GUI::HideCharGenGUIMessage::GetType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x00608bf0,not-needed,"GUI::HideCharGenGUIMessage::Clone: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x00608c60,not-needed,"GUI::HideCharGenGUIMessage::InitType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x00608c80,not-needed,"GUI::HideCharGenGUIMessage::GetName: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
 0x00608cf0,not-needed,GUI::ShowContainerGUIMessage::GetType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00608d20,not-needed,GUI::ShowContainerGUIMessage::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00608d90,not-needed,GUI::ShowContainerGUIMessage::InitType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
@@ -6019,6 +6047,10 @@ gog,decision,note
 0x00609660,not-needed,"GUI::GoToLevelUpMessage::InitType: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00609680,not-needed,GUI::GoToLevelUpMessage::Read: The message read from an archive stream; Paragon builds these messages from their text (core interface/panels/messages.rs).
 0x006096b0,not-needed,"GUI::GoToLevelUpMessage::GetName: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
+0x00609720,not-needed,"GUI::GoToGuiWithFollowerMessage::GetType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x00609750,not-needed,"GUI::GoToGuiWithFollowerMessage::Clone: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x006097c0,not-needed,"GUI::GoToGuiWithFollowerMessage::InitType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x006097e0,not-needed,"GUI::GoToGuiWithFollowerMessage::GetName: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
 0x00609850,not-needed,GUI::GoToStoreMessage::GetType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x00609880,not-needed,GUI::GoToStoreMessage::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
 0x006098f0,not-needed,GUI::GoToStoreMessage::InitType: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
@@ -6074,6 +6106,7 @@ gog,decision,note
 0x0060ad80,not-needed,PlaySoundSetEntryMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x0060adf0,not-needed,PlaySoundSetEntryMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x0060ae60,replaced,"GUI::DragonAgeGUISystem::Initialize: DragonAgeGUISystem::Initialize (the base, the tactics and item commands, scene 0x12 cached): the command match, and the start menu opened by the front end (ui/gui.rs)."
+0x0060b3c0,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideCraftingGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
 0x0060b4d0,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_GoToStoreMessage: GoToForgotPassword, GoToStore and GoToOnlineProfile open a web page (the online token appended): online store and account features."
 0x0060b6f0,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_GoToOnlineProfileMessage: GoToForgotPassword, GoToStore and GoToOnlineProfile open a web page (the online token appended): online store and account features."
 0x0060bf40,not-needed,GUI::ForceInventoryRefreshMessage::Clone: C++ plumbing: message or class type plumbing of the engine's message bus and class registry.
@@ -6106,12 +6139,15 @@ gog,decision,note
 0x0060c920,not-needed,"GUI::DragonAgeGUISystem::IsMovieOnStage: Developer helpers that call MovieUtils.PrintHierarchy, IsMovieOnStage and CallFunctionOnMovie on a movie by name (vtable slots only, no caller)."
 0x0060c990,not-needed,"GUI::DragonAgeGUISystem::CallFunctionOnMovie: Developer helpers that call MovieUtils.PrintHierarchy, IsMovieOnStage and CallFunctionOnMovie on a movie by name (vtable slots only, no caller)."
 0x0060cbc0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ToggleMainInterfaceMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
+0x0060cc70,replaced,GUI::DragonAgeGUISystem::RegisterHandler_HideFullScreenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
 0x0060cd20,replaced,GUI::DragonAgeGUISystem::RegisterHandler_DisplayContextMenuMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060cdd0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_HideContextMenuMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060ce80,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ShowInventoryGUIMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060cf10,replaced,GUI::DragonAgeGUISystem::RegisterHandler_HideInventoryGUIMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060cfa0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ShowJournalGUIMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060d030,replaced,GUI::DragonAgeGUISystem::RegisterHandler_HideJournalGUIMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
+0x0060d0c0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ShowCharGenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x0060d150,replaced,GUI::DragonAgeGUISystem::RegisterHandler_HideCharGenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
 0x0060d1e0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ShowCraftingGUIMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060d290,replaced,GUI::DragonAgeGUISystem::RegisterHandler_HideCraftingGUIMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060d340,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ShowContainerGUIMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
@@ -6141,6 +6177,8 @@ gog,decision,note
 0x0060ebf0,replaced,GUI::DragonAgeGUISystem::InvokeOnScene: InvokeOnScene (a function on the scene's movie with the trimmed argument): the Invoke queue by movie name (ui/gui.rs).
 0x0060f0d0,replaced,"ECBase::ECDynArray<unsigned int>::Back: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0060f130,replaced,GUI::DragonAgeGUISystem::RegisterHandler_InvokeCallbackMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
+0x0060f6e0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_PopGUIScreenMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x0060f790,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ToggleFullScreenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
 0x0060f840,replaced,GUI::DragonAgeGUISystem::RegisterHandler_SelectNextCharacterMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060f8f0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_SelectPreviousCharacterMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x0060fc50,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::HighlightInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -6150,6 +6188,7 @@ gog,decision,note
 0x0060fd70,replaced,"SmartData::Attribute<ECBase::ECDynArray<GUI::HighlightInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::CreateMemberIterator: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs)."
 0x0060fda0,replaced,SmartData::PointerArrayMemberIteratorImpl<ECBase::ECDynArray<GUI::HighlightInfo*>>::GetValue: member lookup by name hash or index (a list's members are their numbers; unknown member answers the null attribute): Tree::get / Tree::count walk the path by segments (ui/tree.rs).
 0x0060fde0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::HighlightInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x0060fea0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_HideGUIScreenMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
 0x0060ff50,replaced,GUI::DragonAgeGUISystem::RegisterHandler_DialogBoxClosedMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x00610070,replaced,"stdext::_Hash<GUI::SharedMapHashTraits>::_Hash: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00610100,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::HighlightInfo*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -6200,6 +6239,7 @@ gog,decision,note
 0x00610b00,not-needed,GUI::DragonAgeGUISystem::`scalar deleting destructor'`adjustor{32}': Destructor or deleting-destructor thunk: Rust drops it.
 0x00610b10,not-needed,"GUI::DragonAgeGUISystem::GetClassInfo: Class registration, RTTI and clone plumbing of a SmartObject or message class: Rust's types."
 0x00610b60,not-needed,GUI::DragonAgeGUISystem::~DragonAgeGUISystem: Destructor or deleting-destructor thunk: Rust drops it.
+0x00611600,replaced,GUI::DragonAgeGUISystem::RegisterHandler_PushGUIScreenMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
 0x006116b0,not-needed,"GUI::DragonAgeGUISystem::Clone: Class registration, RTTI and clone plumbing of a SmartObject or message class: Rust's types."
 0x00611720,not-needed,GUI::DragonAgeGUISystem::`scalar deleting destructor': Destructor or deleting-destructor thunk: Rust drops it.
 0x00611ae0,replaced,"Messages::RegisterText<GUI::ShowInventoryGUIMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
@@ -6240,6 +6280,9 @@ gog,decision,note
 0x00613520,replaced,"Messages::RegisterText<GUI::StartDraggingMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x006135e0,replaced,"Messages::RegisterText<GUI::StopDraggingMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x006136a0,replaced,"Messages::RegisterText<GUI::DialogBoxClosedMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
+0x00613820,replaced,GUI::DragonAgeGUISystem::RegisterHandler_DisplayLastFullScreenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x006138d0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_CycleFullScreenGUIRightMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x00613980,replaced,GUI::DragonAgeGUISystem::RegisterHandler_CycleFullScreenGUILeftMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
 0x00613ab0,replaced,"SmartData::Attribute<unsigned int,ExplicitObjectIDMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x00616780,replaced,"GUI::DragonAgeGUISystem::RegisterMessageHandlers: GUISystem::Initialize (the manager, the GUI token object, GUIManager), RegisterMessageHandlers and the 44 handler registrations: the 'GUI' root of the data tree (ui/tree.rs) and the match in ui/gui.rs dispatch."
 0x00616990,not-needed,"GUI::DragonAgeGUISystem::RegisterClass: Class registration, RTTI and clone plumbing of a SmartObject or message class: Rust's types."
@@ -8314,6 +8357,15 @@ gog,decision,note
 0x00706ef0,not-needed,SpellRimSlots::ReleaseById: Rim-light slots released on a script event (GPU rim glow reference counts); the renderer here has no slot pool.
 0x00707000,not-needed,SpellRimSlots::OnScriptEvent: Rim-light slots released on a script event (GPU rim glow reference counts); the renderer here has no slot pool.
 0x00707020,replaced,CCArea::RestorePreviousActive: the shown area is world/level.rs AreaToShow
+0x007070f0,not-needed,SharedCharacterStage::~SharedCharacterStage: Destructor: Rust drops it.
+0x007071e0,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
+0x007071f0,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
+0x00707200,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
+0x00707210,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
+0x00707220,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
+0x00707230,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
+0x00707240,replaced,SharedCharacterStage::GatherWaypoints: The stage's waypoint list: ui/stage.rs finds char_chargen among the area's waypoints.
+0x00707440,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
 0x00707460,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x00707480,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
 0x007074a0,not-needed,"Online services (login, community features, achievements, scoreboards, uploads): the servers are gone and Paragon has no online side."
@@ -8640,6 +8692,7 @@ gog,decision,note
 0x007229d0,not-needed,"AddInStatusMessage::AddInStatusMessage: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00722a30,not-needed,"AddInStatusMessage::AddInStatusMessage_copy: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00722aa0,not-needed,GUI::GUIContentManager::~GUIContentManager: Destructor or deleting-destructor thunk: Rust drops it.
+0x00722ac0,not-needed,GUI::GUIContentManager::OnShow: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
 0x00722af0,not-needed,GUI::GUIContentManager::HandleMessage_AddInStatusMessage: AddInStatusMessage's handler asks IsEnabled and discards the answer (always handled): nothing happens.
 0x00722b10,not-needed,"AddInEnableMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00722b90,not-needed,"AddInDisableMessage::Create: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
@@ -8677,6 +8730,10 @@ gog,decision,note
 0x007234d0,not-needed,"GUIPRCDialogResultMessage::GetName: Online store, account, entitlement, content-download, screenshot-upload or community message: online and network features are not needed."
 0x00723540,not-needed,"GUI::GUIContentManager::GetClassInfo: Class registration, RTTI and clone plumbing of a SmartObject or message class: Rust's types."
 0x00723570,not-needed,GUI::GUIContentManager::`scalar deleting destructor': Destructor or deleting-destructor thunk: Rust drops it.
+0x00723590,not-needed,GUI::GUIContentManager::RefreshData: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
+0x007235c0,not-needed,GUI::GUIContentManager::HandleMessage_AddInEnableMessage: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
+0x007237c0,not-needed,GUI::GUIContentManager::HandleMessage_AddInDisableMessage: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
+0x007239c0,not-needed,GUI::GUIContentManager::HandleMessage_GUIPRCDialogResultMessage: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
 0x00723af0,not-needed,GUI::GUIContentManager::HandleMessage_GoToRedeemCodeMessage: The content manager's redeem-code page (a go.bioware.com URL opened with ShellExecute): an online store feature Paragon has no use for.
 0x00723b20,replaced,GUI::GUIContentManager::RegisterHandler_AddInDetailsMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
 0x00723ba0,replaced,GUI::GUIContentManager::RegisterHandler_AddInEnableMessage: Registers one message handler in the message registry: ui/gui.rs dispatch() matches the message's name.
@@ -8798,6 +8855,7 @@ gog,decision,note
 0x007280b0,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
 0x00728170,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x00728190,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
+0x007281d0,not-needed,"GUI::GUICustomLoading::Close: CustomLoading (scene 0x23, load_custom) has no movie in the install and is never chosen (ui/loadscreen.rs)."
 0x00728250,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x00728260,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x00728270,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
@@ -8821,12 +8879,18 @@ gog,decision,note
 0x00728620,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
 0x00728650,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
 0x00728690,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
+0x00728710,not-needed,GUI::GUICustomLoading::~GUICustomLoading: Destructor: Rust drops it.
+0x00728790,not-needed,GUI::GUICustomLoading::`scalar deleting destructor'`adjustor{28}': Destructor: Rust drops it.
+0x007287a0,not-needed,GUI::GUICustomLoading::`scalar deleting destructor'`adjustor{32}': Destructor: Rust drops it.
+0x007287b0,not-needed,GUI::GUICustomLoading::`scalar deleting destructor'`adjustor{8}': Destructor: Rust drops it.
 0x007287c0,not-needed,"FadeCompleteMessage registered by name on the scene; Paragon routes a movie message by its name in the host (ui/gui.rs), no registry."
 0x00728850,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
 0x007288c0,not-needed,C++ destructor or scalar-deleting destructor of a scene; Rust drops it.
 0x007288e0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
 0x00728960,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
 0x007289f0,not-needed,Scene constructor: fields and message registration; Paragon's scenes are the table in ui/scenes.rs.
+0x00728bc0,not-needed,"GUI::GUICustomLoading::GUICustomLoading: CustomLoading (scene 0x23, load_custom) has no movie in the install and is never chosen (ui/loadscreen.rs)."
+0x00728d90,not-needed,GUI::GUICustomLoading::`scalar deleting destructor': Destructor: Rust drops it.
 0x00728db0,not-needed,"The scene registers its message handlers by name; Paragon routes a movie message by its name in the host (ui/gui.rs), no registry."
 0x00728dc0,not-needed,"Scene class registration (GetClassInfo, RegisterClass, Clone, copy constructor) for the engine's class registry; Paragon has no registry, its scenes are the table in ui/scenes.rs."
 0x00728e10,replaced,"Messages::RegisterText<FadeCompleteMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
@@ -9205,17 +9269,22 @@ gog,decision,note
 0x00733ae0,not-needed,"GUI::GUILevelUp::`scalar deleting destructor': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x00733b00,not-needed,CharGenSelectLevelupClassMessage::Create: factory allocator of an empty message for the text factory; Rust constructs the value.
 0x00733b80,not-needed,CharGenSelectLevelupClassMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00733bf0,not-needed,GUI::GUICharGenBase::RegisterClass: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
 0x00733c40,not-needed,GUI::GUIScene::`scalar deleting destructor'`adjustor{28}': Destructor or deleting-destructor thunk: Rust drops it.
 0x00733c50,not-needed,GUI::GUIScene::`scalar deleting destructor'`adjustor{32}': Destructor or deleting-destructor thunk: Rust drops it.
+0x00733c60,not-needed,GUI::GUICharGenBase::GetClassInfo: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
 0x00733c90,not-needed,GUI::GUIScene::`scalar deleting destructor': Destructor or deleting-destructor thunk: Rust drops it.
 0x00733cb0,not-needed,"GUI::GUILevelUp::GUILevelUp(const GUILevelUp&): Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x00733e90,replaced,GUI::GUILevelUp::RegisterHandler_CharGenStartMessage: Files the screen's message handlers with the message registry; ui/gui.rs dispatches the screen's messages in one match (the handler bodies are cited there).
 0x00733f40,replaced,GUI::GUILevelUp::RegisterHandler_CharGenSelectLevelupClassMessage: Files the screen's message handlers with the message registry; ui/gui.rs dispatches the screen's messages in one match (the handler bodies are cited there).
+0x00733ff0,not-needed,"GUI::GUICharGenBase::Clone: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
 0x00734080,not-needed,"GUI::GUILevelUp::Clone: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x007340f0,replaced,GUI::GUILevelUp::RegisterMessageHandlers: Files the screen's message handlers with the message registry; ui/gui.rs dispatches the screen's messages in one match (the handler bodies are cited there).
 0x00734110,not-needed,"GUI::GUILevelUp::RegisterClass: Class registration and RTTI plumbing (type info, name string, clone); Rust types replace it."
 0x00734170,replaced,"Messages::RegisterText<CharGenSelectLevelupClassMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x00734230,replaced,"GUI::GUILevelUp::GUILevelUp: Makes the level-up scene (token GUILevelUp, chargen layer 8) and files its message factories; the screen is Screen::LevelUp in ui/tree.rs and the messages are ui/gui.rs's."
+0x00734390,not-needed,GUI::GUICharGen::HandleMessage_CharGenUploadInfoMessage: Updates the hero's portrait for the online profile and uploads the character info (Online::UploadCharacterInfo): online service.
+0x007343c0,replaced,"GUI::GUICharGen::UpdatePaperdoll: The screen's paperdoll life (make it, set its creature, update it per frame, notify the sliders, close it and clear CharGenCreature): ui/stage.rs makes and updates the figure, and tree.rs answers each token read, so no notification is needed."
 0x007343e0,not-needed,UpdateHeroAppearanceMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00734420,not-needed,ImportHeroMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00734460,not-needed,CharGenUpdateBeardMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
@@ -9267,6 +9336,9 @@ gog,decision,note
 0x007353c0,not-needed,CharGenSaveInfoMessage::GetType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00735400,not-needed,CharGenSaveInfoMessage::InitType: message class RTTI (static ClassInfo with parent chain); Rust types and Bevy Message/Event types stand for it.
 0x00735460,not-needed,CharGenSaveInfoMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
+0x007354d0,replaced,"GUI::GUICharGen::OnShow: The screen's paperdoll life (make it, set its creature, update it per frame, notify the sliders, close it and clear CharGenCreature): ui/stage.rs makes and updates the figure, and tree.rs answers each token read, so no notification is needed."
+0x007355d0,replaced,"GUI::GUICharGen::Close: The screen's paperdoll life (make it, set its creature, update it per frame, notify the sliders, close it and clear CharGenCreature): ui/stage.rs makes and updates the figure, and tree.rs answers each token read, so no notification is needed."
+0x007356f0,replaced,"GUI::GUICharGen::RebuildPaperCreature: The screen's paperdoll life (make it, set its creature, update it per frame, notify the sliders, close it and clear CharGenCreature): ui/stage.rs makes and updates the figure, and tree.rs answers each token read, so no notification is needed."
 0x00735740,not-needed,CharGenUpdateBeardMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x007357b0,not-needed,CharGenUpdateBeardMessage::GetName: returns the message class name string for the text factory and logs; no use in Paragon.
 0x00735820,not-needed,"SmartData::Attribute<unsigned char,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
@@ -9314,8 +9386,30 @@ gog,decision,note
 0x00736530,not-needed,CharGenSelectNameMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x007365a0,not-needed,CharGenUploadInfoMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
 0x00736610,not-needed,CharGenSaveInfoMessage::Clone: copy of a message object for re-posting; Bevy messages are Clone-derived values.
+0x00737460,replaced,"GUI::AppearanceSlider<float>::AppearanceSlider: The slider and group objects (Name, Group, Value, Min, Max, Integral, Enabled attributes): core's panels::appearance Slider and AppearanceView, served by get() under GUICharGen."
+0x007377f0,not-needed,GUI::AppearanceSlider<float>::`scalar deleting destructor'`adjustor{28}': Destructor: Rust drops it.
+0x00737800,not-needed,GUI::AppearanceSlider<float>::`scalar deleting destructor'`adjustor{32}': Destructor: Rust drops it.
+0x00737810,not-needed,GUI::AppearanceSlider<float>::`scalar deleting destructor'`adjustor{8}': Destructor: Rust drops it.
+0x00737820,not-needed,GUI::AppearanceSlider<float>::~AppearanceSlider: Destructor: Rust drops it.
+0x007378f0,not-needed,GUI::AppearanceSlider<float>::`scalar deleting destructor': Destructor: Rust drops it.
+0x00737910,replaced,GUI::GUICharGen::RegisterHandler_CharGenStartMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x00737d30,replaced,GUI::GUICharGen::RegisterHandler_CharGenSelectAppearanceAndSoundSetMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x00737de0,replaced,GUI::GUICharGen::RegisterHandler_CharGenSelectNameMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x00737e90,replaced,GUI::GUICharGen::RegisterHandler_CharGenUpdateBeardMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x00737f40,replaced,GUI::GUICharGen::RegisterHandler_CharGenUploadInfoMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x00737ff0,replaced,GUI::GUICharGen::RegisterHandler_CharGenSaveInfoMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
 0x007380a0,not-needed,"SmartData::CustomPolicyHelpers::MemberGetterFunctor<float,GUI::GUIPaperdoll>::Create: getter/setter functor of a custom attribute policy: the value is a Rust view field."
 0x007380d0,not-needed,"SmartData::CustomPolicyHelpers::MemberSetterFunctor<float,GUI::GUIPaperdoll>::Create: getter/setter functor of a custom attribute policy: the value is a Rust view field."
+0x007381d0,replaced,"GUI::AppearanceSliderGroup::AppearanceSliderGroup: The slider and group objects (Name, Group, Value, Min, Max, Integral, Enabled attributes): core's panels::appearance Slider and AppearanceView, served by get() under GUICharGen."
+0x00738330,not-needed,GUI::AppearanceSliderGroup::`scalar deleting destructor'`adjustor{28}': Destructor: Rust drops it.
+0x00738340,not-needed,GUI::AppearanceSliderGroup::`scalar deleting destructor'`adjustor{32}': Destructor: Rust drops it.
+0x00738350,not-needed,GUI::AppearanceSliderGroup::`scalar deleting destructor'`adjustor{8}': Destructor: Rust drops it.
+0x00738360,not-needed,GUI::AppearanceSliderGroup::~AppearanceSliderGroup: Destructor: Rust drops it.
+0x007383f0,not-needed,GUI::AppearanceSliderGroup::`scalar deleting destructor': Destructor: Rust drops it.
+0x00738860,replaced,"GUI::GUICharGen::OnPaperdollChanged: The screen's paperdoll life (make it, set its creature, update it per frame, notify the sliders, close it and clear CharGenCreature): ui/stage.rs makes and updates the figure, and tree.rs answers each token read, so no notification is needed."
+0x007388c0,replaced,GUI::GUICharGen::RegisterHandler_CharGenResetCreatureMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x00738970,replaced,GUI::GUICharGen::RegisterHandler_UpdateHeroAppearanceMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x00738a20,replaced,GUI::GUICharGen::RegisterHandler_ImportHeroMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
 0x00738c10,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::AppearanceSliderGroup*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::~Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00738c80,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::AppearanceSliderGroup*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00738c90,not-needed,"Stub::NoOp_8: folded stub (field getter, no-op or pass-through): no behaviour."
@@ -9333,8 +9427,18 @@ gog,decision,note
 0x00739050,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::AppearanceSlider<float>*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::`scalar deleting destructor': constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007395c0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::AppearanceSliderGroup*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00739640,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::AppearanceSlider<float>*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x00739730,not-needed,GUI::GUICharGen::~GUICharGen: Destructor: Rust drops it.
+0x00739850,not-needed,GUI::GUICharGen::`scalar deleting destructor'`adjustor{32}': Destructor: Rust drops it.
+0x00739860,not-needed,GUI::GUICharGen::`scalar deleting destructor'`adjustor{8}': Destructor: Rust drops it.
+0x00739870,not-needed,GUI::GUICharGen::`scalar deleting destructor'`adjustor{196}': Destructor: Rust drops it.
+0x00739880,not-needed,GUI::GUICharGen::`scalar deleting destructor'`adjustor{28}': Destructor: Rust drops it.
+0x00739890,not-needed,GUI::GUICharGen::GetClassInfo: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
 0x007398d0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::AppearanceSliderGroup*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x00739950,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::AppearanceSlider<float>*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
+0x007399d0,replaced,"GUI::GUICharGen::GUICharGen: The screen's constructor registers its token paths and message handlers; tree.rs serves the tokens (GUICharGen.*, CharGenCreature.*) and ui/gui.rs the messages."
+0x0073a560,replaced,GUI::GUICharGen::RegisterHandler_CharGenStartAppearanceSceneMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x0073a610,not-needed,"GUI::GUICharGen::Clone: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
+0x0073a680,not-needed,GUI::GUICharGen::`scalar deleting destructor': Destructor: Rust drops it.
 0x0073a6a0,replaced,"Messages::RegisterText<CharGenResetCreatureMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x0073a760,replaced,"Messages::RegisterText<CharGenSelectGenderMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x0073a820,replaced,"Messages::RegisterText<CharGenSelectRaceMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
@@ -9349,10 +9453,13 @@ gog,decision,note
 0x0073aee0,replaced,"Messages::RegisterText<CharGenSaveInfoMessage>: text-name factory entry (CRC32 of the name to Create); Paragon routes by name in ui/gui.rs (GuiBridge::fscommand): the movie's command is routed by its name and arguments directly, with no text-keyed message factory."
 0x0073afa0,replaced,"SmartData::ConvertBoolFromString: Text conversion of a smart value (GUI, ini and console fields): Rust parse and format replace it."
 0x0073b050,replaced,"SmartData::ConvertBoolToString: Text conversion of a smart value (GUI, ini and console fields): Rust parse and format replace it."
+0x0073b140,not-needed,GUI::GUICharGen::RegisterMessageHandlers: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
 0x0073b200,replaced,"SmartData::Attribute<unsigned char,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0073b240,replaced,"SmartData::Attribute<unsigned char,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetTextInto: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0073b270,replaced,"SmartData::Attribute<unsigned char,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::GetText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x0073b300,replaced,"SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::CustomStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
+0x0073b400,not-needed,GUI::GUICharGen::RegisterClass: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
+0x0073b460,replaced,"GUI::GUICharGen::GUICharGen: The screen's constructor registers its token paths and message handlers; tree.rs serves the tokens (GUICharGen.*, CharGenCreature.*) and ui/gui.rs the messages."
 0x0073bff0,not-needed,"GUI::GUICharacterRecord::~GUICharacterRecord: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x0073c0e0,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor'`adjustor{8}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
 0x0073c0f0,not-needed,"GUI::GUICharacterRecord::`scalar deleting destructor'`adjustor{28}': Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and ui/tree.rs members replace them."
@@ -9697,6 +9804,7 @@ gog,decision,note
 0x0076aaf0,not-needed,the engine class registry: Rust types need none
 0x0076ab20,not-needed,the engine class registry: Rust types need none
 0x0076ae40,not-needed,scalar deleting destructor: Rust drops the mode
+0x0076ae60,replaced,SharedCharacterStage::GetObjectList: The stage's waypoint list: ui/stage.rs finds char_chargen among the area's waypoints.
 0x0076b450,replaced,"ECBase::ECDynArray<PartyPickerEntry>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0076b590,replaced,"ECBase::ECDynArray<SmartData::Attribute<unsigned int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ECDynArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0076b610,replaced,"ECBase::ECDynArray<SmartData::Attribute<unsigned int>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -10971,10 +11079,15 @@ gog,decision,note
 0x007b7960,replaced,"ECBase::ECDynArray<SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::ClearByAssign: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007bae00,replaced,"SmartData::Attribute<ECBase::ECDynArray<SmartData::Attribute<float,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>,SmartData::IndexedMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::SetFromText: attribute's text and number conversions (decimal int/uint/short/byte, 0/1 bool, TlkString text, array Set = clear): Tree::get answers the text (ui/tree.rs), views::number the float; a written value is kept as text in Tree::written."
 0x007bbd40,not-needed,MessageFactoryRegistry::RegisterMessageFactory<SetCameraPresetMessage>: Registering SetCameraPresetMessage in the text registry under its name's CRC: plumbing; ui/stage.rs takes the message by name.
+0x007bc080,not-needed,GUI::HeadPreset::~HeadPreset: Destructor: Rust drops it.
 0x007bcfb0,not-needed,"SmartData::Attribute<ECBase::ECDynArray<GUI::GUIPaperdoll::CharData*>,SmartData::IndexedPointerMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>::Attribute: constructor, destructor, class registration or static name cache of the data tree (SmartData): Rust ownership; nothing to register."
 0x007bd6c0,replaced,"Map<unsigned int,RefHandle>::Map: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007bd760,replaced,"Map<unsigned int,RefHandle>::~Map: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007bd920,replaced,"Map<unsigned int,RefHandle>::Insert: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x007bfd80,replaced,"GUI::HeadPreset::HeadPreset: The recipe and the compose task: core's preset::Preset and ComposeHead through daolib-sys HeadPreset, composed in ui/appearance.rs compose, synchronously."
+0x007c0ac0,replaced,"GUI::ComposeMorphTask::ComposeMorphTask: The recipe and the compose task: core's preset::Preset and ComposeHead through daolib-sys HeadPreset, composed in ui/appearance.rs compose, synchronously."
+0x007c0b60,not-needed,GUI::ComposeMorphTask::~ComposeMorphTask: Destructor: Rust drops it.
+0x007c0bd0,not-needed,GUI::ComposeMorphTask::`scalar deleting destructor': Destructor: Rust drops it.
 0x007c17c0,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
 0x007c1a60,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
 0x007c1ee0,not-needed,SyncAlign::~SyncAlign: destructor of engine plumbing: Rust drops what it owns
@@ -11441,6 +11554,12 @@ gog,decision,note
 0x007fc920,not-needed,CharGenAssignAttributeMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
 0x007fc9a0,not-needed,CharGenAssignAbilityMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
 0x007fca20,not-needed,ResetMessage::Clone: virtual copy of a queued message; Bevy messages are cloned by derive(Clone) where needed.
+0x007fd010,replaced,GUI::GUICharGenBase::RegisterHandler_ResetMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x007fd0a0,replaced,GUI::GUICharGenBase::RegisterHandler_CharGenEndMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x007fd130,replaced,GUI::GUICharGenBase::RegisterHandler_CharGenAssignAttributeMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x007fd1c0,replaced,GUI::GUICharGenBase::RegisterHandler_CharGenAssignAbilityMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x007fd250,replaced,GUI::GUICharGenBase::RegisterHandler_AutoLevelUpMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
+0x007fd2e0,not-needed,GUI::GUICharGenBase::RegisterMessageHandlers: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
 0x007fd330,replaced,"Messages::RegisterText<CharGenStartMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x007fd3f0,replaced,"Messages::RegisterText<ResetMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x007fd4b0,replaced,"Messages::RegisterText<CharGenEndMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
@@ -11449,6 +11568,8 @@ gog,decision,note
 0x007fd6f0,replaced,"Messages::RegisterText<AutoLevelUpMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x007fd7b0,replaced,"Messages::RegisterText<LoadSeededCharactersMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
 0x007fd870,replaced,"Messages::RegisterText<UpdatePaperDollFromSeededCharacterMessage>: text-to-message factory registration; KeyMessage::from_text (crates/paragon/src/input/bindings.rs) falls to KeyMessage::Other(text), and the GUI side takes its events through the Ruffle host (ui/gui.rs), so no registry is kept."
+0x007fd930,replaced,"GUI::GUICharGenBase::GUICharGenBase: The screen's constructor registers its token paths and message handlers; tree.rs serves the tokens (GUICharGen.*, CharGenCreature.*) and ui/gui.rs the messages."
+0x00800670,replaced,GUI::ComposeMorphTask::ReloadPartModel: Reloads the head's part models when the parts changed: HeadPreset::compose reads the parts' models each time.
 0x00802220,replaced,"WStringVector_DefaultConstruct: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 0x0080cfb0,not-needed,DeclarePlotItemsField: serialization of a format DAOLib reads
 0x0080d030,not-needed,PlotItems::~PlotItems: destructor; Rust's Drop.
@@ -14086,6 +14207,7 @@ gog,decision,note
 0x00ad87e0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CProjectile::SetWeaponTrailsActive::s_trailObjects'')
 0x00ad87f0,not-needed,dynamic atexit destructor for 'g_projectileCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it.
 0x00ad8800,not-needed,`dynamic atexit destructor for 'g_visualEffectCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad8930,not-needed,`dynamic atexit destructor for 'GUI::CharGenMorphConfig::Get::s_instance'': Destructor or exit-time clean-up.
 0x00ad8950,not-needed,AnimationManager_FindTree_KeyString_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad8960,not-needed,AnimationManager_FindAnimation_KeyString_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad8970,not-needed,atexit destructor of the animation manager's singleton
@@ -14107,125 +14229,3 @@ gog,decision,note
 0x00ad93c0,not-needed,C++ atexit destructor of a function-local static: Rust statics and Drop replace it. (`dynamic atexit destructor for 'CDataArrays::GetString::s_emptyString'')
 0x00ad94c0,not-needed,AnimBaseWield_LoadWeapon_MeshList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad94d0,not-needed,AnimBaseWield_WeaponTrails_NodeList_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
-0x004aaa40,not-needed,GUI::GUIContentManager::ContentIdAt: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
-0x005ef260,not-needed,AddInsManager::IsEnabled: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
-0x005ef3a0,not-needed,AddInsManager::Find: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
-0x005f0950,not-needed,AddInsManager::HasPrerequisites: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
-0x005f6190,not-needed,AddInsManager::Disable: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
-0x00605b30,not-needed,"GUI::GoToGuiWithFollowerMessage::GoToGuiWithFollowerMessage: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00605b90,not-needed,"GUI::GoToGuiWithFollowerMessage::GoToGuiWithFollowerMessage: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x006065c0,not-needed,"GUI::DragonAgeGUISystem::CloseInGameScenes: Preloads the shared atlases and caches eleven scenes' movie definitions (CacheScene, slot 20); the movie host loads a movie when its screen shows."
-0x00606750,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_DisplayContextMenuMessage: Shows or hides scene 3, ContextMenu, which has no movie in the install."
-0x00606760,not-needed,"GUI::DragonAgeGUISystem::HandleMessage_HideContextMenuMessage: Shows or hides scene 3, ContextMenu, which has no movie in the install."
-0x00606770,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideInventoryGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
-0x00606780,replaced,"GUI::DragonAgeGUISystem::HandleMessage_ShowJournalGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
-0x00606790,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideJournalGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
-0x006067a0,replaced,"GUI::DragonAgeGUISystem::HandleMessage_ShowCharGenGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
-0x006067b0,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideCharGenGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
-0x006067c0,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideContainerGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
-0x00607200,not-needed,"GUI::ShowCharGenGUIMessage::Create: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00607280,not-needed,"GUI::HideCharGenGUIMessage::Create: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00607770,not-needed,"GUI::GoToGuiWithFollowerMessage::CreateDefault: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00608a90,not-needed,"GUI::ShowCharGenGUIMessage::GetType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00608ac0,not-needed,"GUI::ShowCharGenGUIMessage::Clone: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00608b30,not-needed,"GUI::ShowCharGenGUIMessage::InitType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00608b50,not-needed,"GUI::ShowCharGenGUIMessage::GetName: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00608bc0,not-needed,"GUI::HideCharGenGUIMessage::GetType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00608bf0,not-needed,"GUI::HideCharGenGUIMessage::Clone: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00608c60,not-needed,"GUI::HideCharGenGUIMessage::InitType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00608c80,not-needed,"GUI::HideCharGenGUIMessage::GetName: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00609720,not-needed,"GUI::GoToGuiWithFollowerMessage::GetType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00609750,not-needed,"GUI::GoToGuiWithFollowerMessage::Clone: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x006097c0,not-needed,"GUI::GoToGuiWithFollowerMessage::InitType: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x006097e0,not-needed,"GUI::GoToGuiWithFollowerMessage::GetName: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x0060b3c0,replaced,"GUI::DragonAgeGUISystem::HandleMessage_HideCraftingGUIMessage: Shows or hides one screen by its id: Paragon shows and hides its screens through Tree::show_screen and closing (ui/tree.rs), from the script command or mode that opens them; no sender of this message exists."
-0x0060cc70,replaced,GUI::DragonAgeGUISystem::RegisterHandler_HideFullScreenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x0060d0c0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ShowCharGenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x0060d150,replaced,GUI::DragonAgeGUISystem::RegisterHandler_HideCharGenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x0060f6e0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_PopGUIScreenMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x0060f790,replaced,GUI::DragonAgeGUISystem::RegisterHandler_ToggleFullScreenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x0060fea0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_HideGUIScreenMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x00611600,replaced,GUI::DragonAgeGUISystem::RegisterHandler_PushGUIScreenMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x00613820,replaced,GUI::DragonAgeGUISystem::RegisterHandler_DisplayLastFullScreenGUIMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x006138d0,replaced,GUI::DragonAgeGUISystem::RegisterHandler_CycleFullScreenGUIRightMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x00613980,replaced,GUI::DragonAgeGUISystem::RegisterHandler_CycleFullScreenGUILeftMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x007070f0,not-needed,SharedCharacterStage::~SharedCharacterStage: Destructor: Rust drops it.
-0x007071e0,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
-0x007071f0,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
-0x00707200,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
-0x00707210,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
-0x00707220,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
-0x00707230,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
-0x00707240,replaced,SharedCharacterStage::GatherWaypoints: The stage's waypoint list: ui/stage.rs finds char_chargen among the area's waypoints.
-0x00707440,not-needed,SharedCharacterStage::`scalar deleting destructor': Destructor: Rust drops it.
-0x00722ac0,not-needed,GUI::GUIContentManager::OnShow: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
-0x00723590,not-needed,GUI::GUIContentManager::RefreshData: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
-0x007235c0,not-needed,GUI::GUIContentManager::HandleMessage_AddInEnableMessage: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
-0x007237c0,not-needed,GUI::GUIContentManager::HandleMessage_AddInDisableMessage: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
-0x007239c0,not-needed,GUI::GUIContentManager::HandleMessage_GUIPRCDialogResultMessage: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
-0x007281d0,not-needed,"GUI::GUICustomLoading::Close: CustomLoading (scene 0x23, load_custom) has no movie in the install and is never chosen (ui/loadscreen.rs)."
-0x00728710,not-needed,GUI::GUICustomLoading::~GUICustomLoading: Destructor: Rust drops it.
-0x00728790,not-needed,GUI::GUICustomLoading::`scalar deleting destructor'`adjustor{28}': Destructor: Rust drops it.
-0x007287a0,not-needed,GUI::GUICustomLoading::`scalar deleting destructor'`adjustor{32}': Destructor: Rust drops it.
-0x007287b0,not-needed,GUI::GUICustomLoading::`scalar deleting destructor'`adjustor{8}': Destructor: Rust drops it.
-0x00728bc0,not-needed,"GUI::GUICustomLoading::GUICustomLoading: CustomLoading (scene 0x23, load_custom) has no movie in the install and is never chosen (ui/loadscreen.rs)."
-0x00728d90,not-needed,GUI::GUICustomLoading::`scalar deleting destructor': Destructor: Rust drops it.
-0x00733bf0,not-needed,GUI::GUICharGenBase::RegisterClass: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
-0x00733c60,not-needed,GUI::GUICharGenBase::GetClassInfo: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
-0x00733ff0,not-needed,"GUI::GUICharGenBase::Clone: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x00734390,not-needed,GUI::GUICharGen::HandleMessage_CharGenUploadInfoMessage: Updates the hero's portrait for the online profile and uploads the character info (Online::UploadCharacterInfo): online service.
-0x007343c0,replaced,"GUI::GUICharGen::UpdatePaperdoll: The screen's paperdoll life (make it, set its creature, update it per frame, notify the sliders, close it and clear CharGenCreature): ui/stage.rs makes and updates the figure, and tree.rs answers each token read, so no notification is needed."
-0x007354d0,replaced,"GUI::GUICharGen::OnShow: The screen's paperdoll life (make it, set its creature, update it per frame, notify the sliders, close it and clear CharGenCreature): ui/stage.rs makes and updates the figure, and tree.rs answers each token read, so no notification is needed."
-0x007355d0,replaced,"GUI::GUICharGen::Close: The screen's paperdoll life (make it, set its creature, update it per frame, notify the sliders, close it and clear CharGenCreature): ui/stage.rs makes and updates the figure, and tree.rs answers each token read, so no notification is needed."
-0x007356f0,replaced,"GUI::GUICharGen::RebuildPaperCreature: The screen's paperdoll life (make it, set its creature, update it per frame, notify the sliders, close it and clear CharGenCreature): ui/stage.rs makes and updates the figure, and tree.rs answers each token read, so no notification is needed."
-0x00737460,replaced,"GUI::AppearanceSlider<float>::AppearanceSlider: The slider and group objects (Name, Group, Value, Min, Max, Integral, Enabled attributes): core's panels::appearance Slider and AppearanceView, served by get() under GUICharGen."
-0x007377f0,not-needed,GUI::AppearanceSlider<float>::`scalar deleting destructor'`adjustor{28}': Destructor: Rust drops it.
-0x00737800,not-needed,GUI::AppearanceSlider<float>::`scalar deleting destructor'`adjustor{32}': Destructor: Rust drops it.
-0x00737810,not-needed,GUI::AppearanceSlider<float>::`scalar deleting destructor'`adjustor{8}': Destructor: Rust drops it.
-0x00737820,not-needed,GUI::AppearanceSlider<float>::~AppearanceSlider: Destructor: Rust drops it.
-0x007378f0,not-needed,GUI::AppearanceSlider<float>::`scalar deleting destructor': Destructor: Rust drops it.
-0x00737910,replaced,GUI::GUICharGen::RegisterHandler_CharGenStartMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x00737d30,replaced,GUI::GUICharGen::RegisterHandler_CharGenSelectAppearanceAndSoundSetMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x00737de0,replaced,GUI::GUICharGen::RegisterHandler_CharGenSelectNameMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x00737e90,replaced,GUI::GUICharGen::RegisterHandler_CharGenUpdateBeardMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x00737f40,replaced,GUI::GUICharGen::RegisterHandler_CharGenUploadInfoMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x00737ff0,replaced,GUI::GUICharGen::RegisterHandler_CharGenSaveInfoMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x007381d0,replaced,"GUI::AppearanceSliderGroup::AppearanceSliderGroup: The slider and group objects (Name, Group, Value, Min, Max, Integral, Enabled attributes): core's panels::appearance Slider and AppearanceView, served by get() under GUICharGen."
-0x00738330,not-needed,GUI::AppearanceSliderGroup::`scalar deleting destructor'`adjustor{28}': Destructor: Rust drops it.
-0x00738340,not-needed,GUI::AppearanceSliderGroup::`scalar deleting destructor'`adjustor{32}': Destructor: Rust drops it.
-0x00738350,not-needed,GUI::AppearanceSliderGroup::`scalar deleting destructor'`adjustor{8}': Destructor: Rust drops it.
-0x00738360,not-needed,GUI::AppearanceSliderGroup::~AppearanceSliderGroup: Destructor: Rust drops it.
-0x007383f0,not-needed,GUI::AppearanceSliderGroup::`scalar deleting destructor': Destructor: Rust drops it.
-0x00738860,replaced,"GUI::GUICharGen::OnPaperdollChanged: The screen's paperdoll life (make it, set its creature, update it per frame, notify the sliders, close it and clear CharGenCreature): ui/stage.rs makes and updates the figure, and tree.rs answers each token read, so no notification is needed."
-0x007388c0,replaced,GUI::GUICharGen::RegisterHandler_CharGenResetCreatureMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x00738970,replaced,GUI::GUICharGen::RegisterHandler_UpdateHeroAppearanceMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x00738a20,replaced,GUI::GUICharGen::RegisterHandler_ImportHeroMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x00739730,not-needed,GUI::GUICharGen::~GUICharGen: Destructor: Rust drops it.
-0x00739850,not-needed,GUI::GUICharGen::`scalar deleting destructor'`adjustor{32}': Destructor: Rust drops it.
-0x00739860,not-needed,GUI::GUICharGen::`scalar deleting destructor'`adjustor{8}': Destructor: Rust drops it.
-0x00739870,not-needed,GUI::GUICharGen::`scalar deleting destructor'`adjustor{196}': Destructor: Rust drops it.
-0x00739880,not-needed,GUI::GUICharGen::`scalar deleting destructor'`adjustor{28}': Destructor: Rust drops it.
-0x00739890,not-needed,GUI::GUICharGen::GetClassInfo: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
-0x007399d0,replaced,"GUI::GUICharGen::GUICharGen: The screen's constructor registers its token paths and message handlers; tree.rs serves the tokens (GUICharGen.*, CharGenCreature.*) and ui/gui.rs the messages."
-0x0073a560,replaced,GUI::GUICharGen::RegisterHandler_CharGenStartAppearanceSceneMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x0073a610,not-needed,"GUI::GUICharGen::Clone: Message class plumbing (type info, clone, name, factory, constructor): Paragon's GUI messages are text commands."
-0x0073a680,not-needed,GUI::GUICharGen::`scalar deleting destructor': Destructor: Rust drops it.
-0x0073b140,not-needed,GUI::GUICharGen::RegisterMessageHandlers: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
-0x0073b400,not-needed,GUI::GUICharGen::RegisterClass: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
-0x0073b460,replaced,"GUI::GUICharGen::GUICharGen: The screen's constructor registers its token paths and message handlers; tree.rs serves the tokens (GUICharGen.*, CharGenCreature.*) and ui/gui.rs the messages."
-0x0076ae60,replaced,SharedCharacterStage::GetObjectList: The stage's waypoint list: ui/stage.rs finds char_chargen among the area's waypoints.
-0x007bc080,not-needed,GUI::HeadPreset::~HeadPreset: Destructor: Rust drops it.
-0x007bfd80,replaced,"GUI::HeadPreset::HeadPreset: The recipe and the compose task: core's preset::Preset and ComposeHead through daolib-sys HeadPreset, composed in ui/appearance.rs compose, synchronously."
-0x007c0ac0,replaced,"GUI::ComposeMorphTask::ComposeMorphTask: The recipe and the compose task: core's preset::Preset and ComposeHead through daolib-sys HeadPreset, composed in ui/appearance.rs compose, synchronously."
-0x007c0b60,not-needed,GUI::ComposeMorphTask::~ComposeMorphTask: Destructor: Rust drops it.
-0x007c0bd0,not-needed,GUI::ComposeMorphTask::`scalar deleting destructor': Destructor: Rust drops it.
-0x007fd010,replaced,GUI::GUICharGenBase::RegisterHandler_ResetMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x007fd0a0,replaced,GUI::GUICharGenBase::RegisterHandler_CharGenEndMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x007fd130,replaced,GUI::GUICharGenBase::RegisterHandler_CharGenAssignAttributeMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x007fd1c0,replaced,GUI::GUICharGenBase::RegisterHandler_CharGenAssignAbilityMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x007fd250,replaced,GUI::GUICharGenBase::RegisterHandler_AutoLevelUpMessage: Registers the message handler with the message registry; Paragon dispatches the screen's messages by name in ui/gui.rs (screen_message and the chargen match).
-0x007fd2e0,not-needed,GUI::GUICharGenBase::RegisterMessageHandlers: Scene class registration and clone: the movie host builds the screen (ui/gui.rs).
-0x007fd930,replaced,"GUI::GUICharGenBase::GUICharGenBase: The screen's constructor registers its token paths and message handlers; tree.rs serves the tokens (GUICharGen.*, CharGenCreature.*) and ui/gui.rs the messages."
-0x00800670,replaced,GUI::ComposeMorphTask::ReloadPartModel: Reloads the head's part models when the parts changed: HeadPreset::compose reads the parts' models each time.
-0x00ad8930,not-needed,`dynamic atexit destructor for 'GUI::CharGenMorphConfig::Get::s_instance'': Destructor or exit-time clean-up.
-0x005f1350,not-needed,AddInsManager::ResolveAddInImageName: The downloadable-content screen and the add-in manager's runtime enable and disable: Paragon reads add-ins from a local dump (PARAGON_ADDINS) at start and has no content manager screen (the start menu's button is answered by ui/gui.rs PushGUIScreen's no-screen path).
