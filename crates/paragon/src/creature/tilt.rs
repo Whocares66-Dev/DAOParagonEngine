@@ -91,9 +91,6 @@ fn tilt(
     let (Some(install), Some(ground)) = (install, ground) else {
         return;
     };
-    if std::env::var_os("PARAGON_NO_TILT").is_some() {
-        return;
-    }
     let dt = time.delta_secs();
     for (mut at, mut body, parent) in &mut bodies {
         let Ok((place, drawn, walker, lying)) = creatures.get(parent.parent()) else {
