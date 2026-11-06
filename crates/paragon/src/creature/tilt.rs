@@ -5,8 +5,8 @@
 //!
 //! - **Who:** a creature whose apr_base row has `TerrainFollowPitch` or `TerrainFollowRoll` over 0
 //!   (16/4/1 for wolves, dogs, deer; 20/5/1 for bears; 90/90/0 for spiders and rats), with its
-//!   `TerrainFollowPrecision`. While it lies dying (the animation rows the engine tests with the
-//!   animation table's `State` == 1) the limits become max(limit, 60 degrees) and the precision 1.
+//!   `TerrainFollowPrecision`. While it lies (its current animation row's `State` == 1, `GetAnimState` 0x005CA710 through
+//!   `paragon_core::animation::rows`) the limits become max(limit, 60 degrees) and the precision 1.
 //! - **The target:** each ground normal n gives q = ShortestArc(Z, n) * Rz(heading); the pitch is the
 //!   elevation of q's forward axis, the roll the twist left once the yaw and pitch are peeled off
 //!   (positive pitch nose up, positive roll right side down). Precision 0: the one normal at the
@@ -20,11 +20,12 @@
 //!
 //! INFERRED, not in the engine's reading: the target is taken every frame (the engine's only when a
 //! dirty flag is set) and its rate w with it; the idle rate 0.1 while a root-motion clip plays is not
-//! applied (1.0 is); the dying state is Paragon's `Dying` (animation rows 250 and 3), not the table's
-//! State of every clip (sleep, wounded on the floor, the death blows are not played yet).
+//! applied (1.0 is); the current row is the clip set's last played row (`ClipSet::row`), where the engine's is
+//! AnimBase +0x13C, which a movement cycle also sets.
 
+use crate::creature::clipset::ClipSet;
 use crate::movement::ground::Ground;
-use crate::scripting::death::Dying;
+use crate::scripting::install_data::InstallData;
 use crate::world::level::{DrawnAs, Install, Walker};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -85,17 +86,24 @@ fn tilt(
     install: Option<Res<Install>>,
     ground: Option<Res<Ground>>,
     mut known: Local<HashMap<i32, Params>>,
+    mut lying_rows: Local<HashMap<i32, bool>>,
     mut bodies: Query<(&mut Transform, &mut Body, &ChildOf)>,
-    creatures: Query<(&Transform, &DrawnAs, Option<&Walker>, Has<Dying>), Without<Body>>,
+    creatures: Query<(&Transform, &DrawnAs, Option<&Walker>, Option<&ClipSet>), Without<Body>>,
 ) {
     let (Some(install), Some(ground)) = (install, ground) else {
         return;
     };
     let dt = time.delta_secs();
     for (mut at, mut body, parent) in &mut bodies {
-        let Ok((place, drawn, walker, lying)) = creatures.get(parent.parent()) else {
+        let Ok((place, drawn, walker, clips)) = creatures.get(parent.parent()) else {
             continue;
         };
+        // GetAnimState of the current row (0x005CA710), kept per row.
+        let lying = clips.and_then(ClipSet::row).is_some_and(|row| {
+            *lying_rows
+                .entry(row)
+                .or_insert_with(|| paragon_core::animation::rows::is_lying(&InstallData::new(&install.0, None), row))
+        });
         let p = *known.entry(drawn.0).or_insert_with(|| params(&install.0, drawn.0));
         let (limits, precision) = limits_of(&p, lying);
         let (wanted_pitch, wanted_roll) = if limits.0 > 0.0 || limits.1 > 0.0 {

@@ -426,6 +426,15 @@ pub mod ffi {
             copies: *const c_char,
             textures: *const c_char,
         ) -> *mut Index;
+        pub fn dl_index_build_options(
+            game: *const c_char,
+            documents: *const c_char,
+            cache: *const c_char,
+            copies: *const c_char,
+            textures: *const c_char,
+            language: *const c_char,
+            campaign: *const c_char,
+        ) -> *mut Index;
         pub fn dl_index_whole(index: *const Index, uid: *const c_char) -> i32;
         pub fn dl_documents_folder() -> *const c_char;
         pub fn dl_index_free(index: *mut Index);
@@ -966,6 +975,14 @@ pub mod ffi {
             capacity: usize,
         ) -> i32;
         pub fn dl_anim_clip(
+            index: *const Index,
+            appearance: i32,
+            gender: i32,
+            animation: i32,
+            out: *mut c_char,
+            capacity: usize,
+        ) -> i32;
+        pub fn dl_anim_clip_exact(
             index: *const Index,
             appearance: i32,
             gender: i32,
@@ -1712,8 +1729,19 @@ impl Index {
         let _phase = profile::phase("core Index::build");
         let (g, d, c, k) = (c_path(Some(game)), c_path(documents), c_path(cache), c_path(copies));
         let folder = CString::new(texture_folder()).expect("a folder name has no NUL");
-        let raw =
-            unsafe { ffi::dl_index_build_quality(g.as_ptr(), d.as_ptr(), c.as_ptr(), k.as_ptr(), folder.as_ptr()) };
+        let language = CString::new(language()).expect("a language has no NUL");
+        let campaign = CString::new(campaign()).expect("a campaign has no NUL");
+        let raw = unsafe {
+            ffi::dl_index_build_options(
+                g.as_ptr(),
+                d.as_ptr(),
+                c.as_ptr(),
+                k.as_ptr(),
+                folder.as_ptr(),
+                language.as_ptr(),
+                campaign.as_ptr(),
+            )
+        };
         if raw.is_null() {
             Err(last_error())
         } else {
@@ -2270,6 +2298,11 @@ impl Mao {
     }
 }
 
+/// The texture quality set ([`set_texture_quality`]).
+pub fn texture_quality() -> i32 {
+    TEXTURE_QUALITY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The texture quality option (`VideoOptions.TexturePack`, 0 to 2; the game's `g_textureQuality`, set by
 /// `SetTextureQuality` 0x00459060 from `EclipseGame::InitializeGraphics`). 2, the file's default, until set.
 static TEXTURE_QUALITY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(2);
@@ -2279,6 +2312,36 @@ static TEXTURE_QUALITY: std::sync::atomic::AtomicI32 = std::sync::atomic::Atomic
 /// to follow with its own reloads.
 pub fn set_texture_quality(quality: i32) {
     TEXTURE_QUALITY.store(quality, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What the game is taken to be doing, which chooses some of the files it reads (core's `install::Options`): the language
+/// (the options' Locale, +0x118: the locale and voice folders, the talk tables) and the loaded campaign (the module's
+/// folders). Set before the index is built.
+static LANGUAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static CAMPAIGN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Sets the language ("de-de"); an empty one is "en-us".
+pub fn set_language(language: &str) {
+    *LANGUAGE.lock().unwrap() = Some(language.trim().to_owned()).filter(|l| !l.is_empty());
+}
+
+/// The language the index is built for: "en-us" until set.
+pub fn language() -> String {
+    LANGUAGE.lock().unwrap().clone().unwrap_or_else(|| "en-us".into())
+}
+
+/// Sets the campaign ("Single Player", "Awakening" as AddIns.xml's ExtendedModuleUID names it; empty for none).
+pub fn set_campaign(campaign: &str) {
+    *CAMPAIGN.lock().unwrap() = Some(campaign.to_owned());
+}
+
+/// The campaign the index is built for: "Single Player" until set.
+pub fn campaign() -> String {
+    CAMPAIGN
+        .lock()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| "Single Player".into())
 }
 
 /// The folder of `packages\core\textures` the quality reads: "high" at 2, "medium" otherwise
@@ -3426,6 +3489,17 @@ impl Index {
             .then(|| text(buffer.as_ptr()))
     }
 
+    /// [`Index::anim_clip`] with no replacement: the row's own node alone (`HasAnimation` 0x00694E70).
+    pub fn anim_clip_exact(&self, appearance: i32, gender: i32, animation: i32) -> Option<String> {
+        let _phase = profile::phase("core anim_clip_exact");
+        let mut buffer = [0 as c_char; 256];
+        (unsafe { ffi::dl_anim_clip_exact(self.0, appearance, gender, animation, buffer.as_mut_ptr(), buffer.len()) }
+            != 0)
+            .then(|| text(buffer.as_ptr()))
+    }
+
+    /// An animation's clip as `CCObject::Play` (0x0069B3D0) finds it: the row's own, or once its `Replacement`'s
+    /// (`GetAnimReplacement` 0x005CA6E0) where the creature's trees lack the row.
     pub fn anim_clip(&self, appearance: i32, gender: i32, animation: i32) -> Option<String> {
         let _phase = profile::phase("core anim_clip");
         let mut buffer = [0 as c_char; 256];
@@ -6147,7 +6221,7 @@ impl MorphConfig {
 
 #[cfg(test)]
 mod texture_quality_tests {
-    use super::skipped_side;
+    use super::{campaign, language, set_language, skipped_side};
 
     fn dds(width: u32, height: u32) -> Vec<u8> {
         let mut b = vec![0u8; 128];
@@ -6165,5 +6239,15 @@ mod texture_quality_tests {
         assert_eq!(skipped_side(&dds(8, 8), 1), 4);
         assert_eq!(skipped_side(&dds(256, 8), 1), 128);
         assert_eq!(skipped_side(&dds(256, 4), 1), 0);
+    }
+
+    /// The index is built for the language the options name and for en-us where they name none (install::Options::language).
+    #[test]
+    fn the_language_is_the_options_and_en_us_by_default() {
+        assert_eq!((language().as_str(), campaign().as_str()), ("en-us", "Single Player"));
+        set_language("de-de");
+        assert_eq!(language(), "de-de");
+        set_language(" ");
+        assert_eq!(language(), "en-us");
     }
 }

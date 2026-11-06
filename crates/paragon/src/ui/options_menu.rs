@@ -86,6 +86,15 @@ pub fn apply(
     // 0x004F7BF0, which selects every material's technique again by the level). Paragon chooses at each `pass`, so a
     // material made from now on has the new level's; the meshes already made keep their own until the area is loaded
     // again (the exe's `MaterialObjectManager::ReloadAll` 0x004F6F60 swaps them in place: not ported, #386).
+    // The texture quality (`ApplyChangedOptions` -> `SwitchTextureQuality` 0x005FBD50, which drops each package's texture
+    // folder of the old quality and adds the new one's, then the live textures are reloaded). PARTIAL: the mips dropped
+    // (`mip_skip`) follow at once, for every picture decoded from now on; the index's folder sources are built once (core's
+    // install::Options::textures), so the new folder's files are read after a restart.
+    let quality = t.options.number("VideoOptions.TexturePack").clamp(0.0, 2.0) as i32;
+    if daolib_sys::texture_quality() != quality {
+        daolib_sys::set_texture_quality(quality);
+        info!("texture quality {quality}: mips follow now, the texture folder at the next start");
+    }
     let detail = crate::render::shadow::detail_of(&t.options);
     if definitions.0.detail() != detail {
         definitions.0.set_detail(detail);

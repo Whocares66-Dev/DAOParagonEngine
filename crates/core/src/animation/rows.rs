@@ -1,0 +1,94 @@
+//! The Animations table's (worksheet 0) columns the engine reads by row: `State`, `Replacement` and the name, and the
+//! fallback `CCObject::Play` takes where a creature lacks the row asked for.
+
+use crate::commands::animation::TABLE_ANIMATIONS;
+use crate::world::game::Data;
+
+/// The `State` a row has while a creature lies dying, asleep or otherwise down (the tilt's test, 0x006A7598): rows 2, 3, 250,
+/// 254, 268 to 270 and 274 (sleep) of anim_base have it.
+pub const STATE_LYING: i32 = 1;
+
+/// `GdaTables::GetAnimState` (0x005CA710): the row's `State` (column 0xE991BD51), -1 where the row or the cell is missing.
+pub fn state_of(data: &dyn Data, row: i32) -> i32 {
+    data.m2da_int(TABLE_ANIMATIONS, "State", row, "").unwrap_or(-1)
+}
+
+/// Whether a creature playing this row lies down: the tilt then allows its lying limits (0x006A7520 tests the current
+/// animation's `GetAnimState` == 1).
+pub fn is_lying(data: &dyn Data, row: i32) -> bool {
+    state_of(data, row) == STATE_LYING
+}
+
+/// `GdaTables::GetAnimReplacement` (0x005CA6E0): the row's `Replacement` (column 0xC47761F2), 0 where none.
+pub fn replacement_of(data: &dyn Data, row: i32) -> i32 {
+    data.m2da_int(TABLE_ANIMATIONS, "Replacement", row, "").unwrap_or(0)
+}
+
+/// `GdaTables::GetAnimNameOrEmpty` (0x005CB810, over `GetAnimName`): the row's `AnimName`, empty where it has none. The name
+/// a `SetCurrentAnimation` (0x00A5FCC0) keeps for the clip, and what a PlayAnimation tests to take a row as valid.
+pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
+    data.m2da_string(TABLE_ANIMATIONS, "AnimName", row, "")
+        .unwrap_or_default()
+}
+
+/// The row `CCObject::Play` (0x0069B3D0) shows for a row asked: the row itself where the creature has it (`HasAnimation`
+/// 0x00694E70), else, for a creature, its `Replacement` taken once (the row masked to 16 bits first) where the creature has
+/// that; nothing otherwise. The replacement's own replacement is not followed. `is_creature` stands for the object's slot 17
+/// (INFERRED: true of creatures, false of the other objects, which have no animation set to ask).
+pub fn play_target(data: &dyn Data, row: i32, is_creature: bool, has: impl Fn(i32) -> bool) -> Option<i32> {
+    if has(row) {
+        return Some(row);
+    }
+    if !is_creature {
+        return None;
+    }
+    let replacement = replacement_of(data, row & 0xffff);
+    has(replacement).then_some(replacement)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Rows;
+
+    impl Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_ANIMATIONS, "State", 250) => Some(1),
+                (TABLE_ANIMATIONS, "State", 1) => Some(0),
+                (TABLE_ANIMATIONS, "Replacement", 100) => Some(110),
+                (TABLE_ANIMATIONS, "Replacement", 110) => Some(120),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, row: i32, _: &str) -> Option<String> {
+            (row == 250).then(|| "die".into())
+        }
+    }
+
+    /// A creature lies down by its row's State, and a row with no State does not (GetAnimState 0x005CA710 answers -1).
+    #[test]
+    fn a_row_with_state_one_lies_and_a_row_with_none_does_not() {
+        assert!(is_lying(&Rows, 250));
+        assert!(!is_lying(&Rows, 1));
+        assert_eq!(state_of(&Rows, 999), -1);
+    }
+
+    /// A creature without a row plays its replacement once, never the replacement's own; a missing name is empty.
+    #[test]
+    fn a_missing_row_falls_back_one_replacement_only() {
+        let has = |r: i32| r == 100 || r == 120;
+        assert_eq!(play_target(&Rows, 100, true, has), Some(100));
+        // 110 is lacking and its replacement 120 is there, but 110 is asked for: its one hop reaches 120.
+        assert_eq!(play_target(&Rows, 110, true, has), Some(120));
+        // 100 lacking: its replacement 110 is lacking too, and 110's own replacement is not followed.
+        assert_eq!(play_target(&Rows, 100, true, |r| r == 120), None);
+        assert_eq!(play_target(&Rows, 110, false, |r| r == 120), None);
+        assert_eq!(name_or_empty(&Rows, 7), "");
+        assert_eq!(name_or_empty(&Rows, 250), "die");
+    }
+}

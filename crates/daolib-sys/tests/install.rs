@@ -1243,3 +1243,33 @@ fn a_run_loops_and_an_appearance_takes_itself() {
     assert_eq!(flags & 1, 0, "the run plays on");
     assert_eq!(index.model_takes_appearance(1, 1), Some(true));
 }
+
+/// A creature plays a row's own clip, or where its trees lack the row the clip of its Replacement taken once, never a
+/// replacement's replacement (`CCObject::Play` 0x0069B3D0 over `GetAnimReplacement` 0x005CA6E0).
+#[test]
+fn a_missing_row_plays_its_replacement_once() {
+    let Some(index) = index() else { return };
+    let replacement = |row: i32| {
+        index
+            .worksheet_cell(0, row & 0xffff, "Replacement")
+            .ok()
+            .and_then(|c| c.number())
+            .unwrap_or(0.0) as i32
+    };
+    let mut fell_back = 0;
+    for row in 1..1200 {
+        let exact = index.anim_clip_exact(1, 1, row);
+        let played = index.anim_clip(1, 1, row);
+        match &exact {
+            Some(own) => assert_eq!(played.as_deref(), Some(own.as_str()), "row {row} has its own clip"),
+            None => {
+                let wanted = (replacement(row) != 0)
+                    .then(|| index.anim_clip_exact(1, 1, replacement(row)))
+                    .flatten();
+                assert_eq!(played, wanted, "row {row} plays its replacement once");
+                fell_back += usize::from(played.is_some());
+            }
+        }
+    }
+    assert!(fell_back > 0, "some row of the humanoid falls back");
+}

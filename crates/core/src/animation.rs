@@ -9,6 +9,7 @@ pub mod clip_set;
 pub mod face;
 pub mod look_at;
 pub mod quat;
+pub mod rows;
 pub mod sync_align;
 pub mod tilt;
 

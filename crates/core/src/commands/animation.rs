@@ -147,12 +147,8 @@ impl PlayingAnimation {
     /// One step, at the command's start and each time the last one's time is up; `length` the
     /// seconds of the creature's clip of an animation (0 for one it lacks).
     pub fn step(&mut self, data: &dyn crate::world::game::Data, length: &dyn Fn(i32) -> f32) -> AnimationStep {
-        let has_row = |a: i32| {
-            a != 0
-                && data
-                    .m2da_string(TABLE_ANIMATIONS, "AnimName", a, "")
-                    .is_some_and(|n| !n.is_empty())
-        };
+        // GetAnimNameOrEmpty (0x005CB810): a row with no name is no row.
+        let has_row = |a: i32| a != 0 && !crate::animation::rows::name_or_empty(data, a).is_empty();
         let looping = |a: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", a, "").unwrap_or(0) & 1 != 0;
         let transition = |a: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", a, "").unwrap_or(0);
         if !has_row(self.animation) {

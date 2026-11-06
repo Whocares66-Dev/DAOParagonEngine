@@ -157,7 +157,6 @@ impl ClipSet {
 
     /// The current row, if one was played through [`play_row`](Self::play_row). The look-at still reads
     /// `Performer::current_row`'s inference (#169) until every play names its row.
-    #[allow(dead_code)]
     pub fn row(&self) -> Option<i32> {
         self.row
     }

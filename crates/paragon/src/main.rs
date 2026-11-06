@@ -210,6 +210,12 @@ fn main() -> AppExit {
     // The texture quality option (VideoOptions.TexturePack, 0 to 2) before the index and any picture: it chooses the
     // textures folder (BuildTextureFolders 0x005FB800) and the mips dropped (SetTextureQuality 0x00459060).
     daolib_sys::set_texture_quality(ui::options::load().number("VideoOptions.TexturePack").clamp(0.0, 2.0) as i32);
+    // The language the game takes from DragonAge.ini's Locale (the options' +0x118): the locale and voice folders and the
+    // talk tables follow it (core's install::Options::language); en-us where the file has none. The campaign stays
+    // "Single Player" (core's default) until a module says otherwise.
+    if let Some(locale) = ui::options::game_value("GameOptions.Locale") {
+        daolib_sys::set_language(&locale);
+    }
     let index = match Index::build_with_copies(&game, documents.as_deref(), Some(&cache), addins.as_deref()) {
         Ok(index) => Arc::new(index),
         Err(e) => {

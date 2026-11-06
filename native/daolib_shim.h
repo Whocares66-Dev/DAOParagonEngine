@@ -117,10 +117,16 @@ extern "C"
     // archive_copies may be null or "" for none.
     dl_index *dl_index_build_copies(const char *game, const char *documents, const char *cache,
                                     const char *archive_copies);
-    // The same, with the folder of packages\core	extures the index serves ("high" or "medium"; null or "" is
+    // The same, with the folder of packages\core\textures the index serves ("high" or "medium"; null or "" is
     // "high"): the game's BuildTextureFolders 0x005FB800 takes "high" at texture quality 2, "medium" otherwise.
     dl_index *dl_index_build_quality(const char *game, const char *documents, const char *cache,
                                      const char *archive_copies, const char *textures);
+    // The same, with the language the options' Locale gives (+0x118: "en-us", "de-de"; null or "" keeps "en-us"), which
+    // chooses the locale and voice folders and the talk tables' language, and the loaded campaign as AddIns.xml's
+    // ExtendedModuleUID names it (null keeps "Single Player"; "" is none, the main menu).
+    dl_index *dl_index_build_options(const char *game, const char *documents, const char *cache,
+                                     const char *archive_copies, const char *textures, const char *language,
+                                     const char *campaign);
     // The player's Documents folder as the game finds it (SHGetKnownFolderPath FOLDERID_Documents, which
     // follows a redirection such as OneDrive's), UTF-8; "" if there is none. Valid until the next call on
     // this thread.
@@ -721,8 +727,13 @@ extern "C"
     // its moves in combat.
     int dl_anim_clip_combat(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
                             size_t capacity);
+    // The clip is the row's own, or once its Replacement's where the trees lack the row (CCObject::Play 0x0069B3D0 with
+    // GetAnimReplacement 0x005CA6E0): a replacement's own replacement is not followed.
     int dl_anim_clip(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
                      size_t capacity);
+    // The same with no replacement: the row's own node alone (HasAnimation 0x00694E70).
+    int dl_anim_clip_exact(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
+                           size_t capacity);
     // The flags of the node (.anb 4027; 1 plays once) that an animation's clip is in a creature's trees, as dl_anim_clip
     // finds it (ModelAnimationTree::IsLooping 0x00813CA0 answers ~flags & 1): -1 for a clip with no node, -2 where there
     // are no trees or tables (no model).

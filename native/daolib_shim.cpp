@@ -1139,10 +1139,23 @@ extern "C"
     dl_index *dl_index_build_quality(const char *game, const char *documents, const char *cache,
                                      const char *archive_copies, const char *textures)
     {
+        return dl_index_build_options(game, documents, cache, archive_copies, textures, nullptr, nullptr);
+    }
+
+    dl_index *dl_index_build_options(const char *game, const char *documents, const char *cache,
+                                     const char *archive_copies, const char *textures, const char *language,
+                                     const char *campaign)
+    {
         return Guard([&]() -> dl_index * {
             core::install::Options options;
             if (textures && *textures)
                 options.textures = textures;
+            // The options' Locale (+0x118) and the loaded campaign; none given keeps core's en-us and "Single Player",
+            // an empty campaign is none (the main menu).
+            if (language && *language)
+                options.language = language;
+            if (campaign)
+                options.campaign = campaign;
             options.cache = PathOf(cache);
             options.archiveCopies = PathOf(archive_copies);
             auto built = core::install::Index::Build(PathOf(game), PathOf(documents), options);
@@ -6600,9 +6613,29 @@ extern "C"
         return trees;
     }
 
+    // The clip `CCObject::Play` (0x0069B3D0) shows for a row asked of a creature: the row's own node in its trees
+    // (HasAnimation 0x00694E70), else, once, its Replacement's (GetAnimReplacement 0x005CA6E0, the row masked to 16 bits
+    // first) where the trees have that; the replacement's own Replacement is not followed. `own` stops at the first.
+    extern "C++" static std::optional<core::anb::Clip> PlayClipOf(const core::m2da::Merged &animations, int64_t animation,
+                                                     std::span<const core::anb::Tree *const> trees, bool own)
+    {
+        if (auto clip = core::anb::ClipOf(animations, animation, trees, false))
+            return clip;
+        if (own)
+            return std::nullopt;
+        const auto *row = core::m2da::Taken(animations, animation & 0xffff);
+        if (row == nullptr)
+            return std::nullopt;
+        const auto *cell = core::m2da::CellOf(animations, *row, "Replacement");
+        const auto *replacement = cell != nullptr ? std::get_if<std::int64_t>(cell) : nullptr;
+        if (replacement == nullptr || *replacement == 0)
+            return std::nullopt;
+        return core::anb::ClipOf(animations, *replacement, trees, false);
+    }
+
     // An animation's clip as a creature's trees give it, the combat trees first where `combat`.
     static int AnimClipOf(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, bool combat,
-                          char *out, size_t capacity)
+                          char *out, size_t capacity, bool own = false)
     {
         return Guard([&]() -> int {
             const auto *appearances = MergedOf(index, 2);
@@ -6613,7 +6646,7 @@ extern "C"
                 return 0;
             }
             const auto trees = AnimTreesOf(index, appearances, appearance, gender, combat);
-            const auto clip = core::anb::ClipOf(*animations, animation, trees);
+            const auto clip = PlayClipOf(*animations, animation, trees, own);
             if (!clip || clip->node == nullptr || clip->node->file.empty())
                 return 0;
             const auto file = Utf8(clip->node->file);
@@ -6628,6 +6661,12 @@ extern "C"
                      size_t capacity)
     {
         return AnimClipOf(index, appearance, gender, animation, false, out, capacity);
+    }
+
+    int dl_anim_clip_exact(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
+                           size_t capacity)
+    {
+        return AnimClipOf(index, appearance, gender, animation, false, out, capacity, true);
     }
 
     int dl_anim_clip_combat(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
@@ -6646,7 +6685,7 @@ extern "C"
             const auto trees = AnimTreesOf(index, appearances, appearance, gender, false);
             if (trees.empty())
                 return -2;
-            const auto clip = core::anb::ClipOf(*animations, animation, trees);
+            const auto clip = PlayClipOf(*animations, animation, trees, false);
             return clip && clip->node != nullptr ? static_cast<int>(clip->node->flags) : -1;
         });
     }
