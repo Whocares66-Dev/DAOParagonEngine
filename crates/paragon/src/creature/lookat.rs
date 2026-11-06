@@ -531,6 +531,7 @@ pub(crate) fn look_at(
     // What was asked this frame is seen (drained without waking what watches the world).
     let asked = world.bypass_change_detection();
     asked.0.commands_ended.clear();
+    asked.0.walk_drops.clear();
     asked.0.look_at_asked.clear();
 }
 

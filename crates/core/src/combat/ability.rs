@@ -181,7 +181,9 @@ pub struct Flight {
 }
 
 impl Flight {
-    /// A prj_base row's flight; none for row 0 or one not read.
+    /// A prj_base row's flight; none for row 0 or one not read. The columns are those `ProjectileCache::ProjectileEntry::Load`
+    /// (0x007E68C0) reads into the cache entry (ModelName, Acceleration, MinSpeed, TopSpeed, ImpactTimeout, the two collisions,
+    /// Simulation, AlphaFade); the cache itself (`CreateEntry` 0x007E8B30) is the M2DA reads' own.
     pub fn read(data: &dyn Data, projectile: i32) -> Option<Self> {
         if projectile <= 0 {
             return None;

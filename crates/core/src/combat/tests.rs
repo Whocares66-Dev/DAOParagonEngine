@@ -496,11 +496,27 @@ fn threat_table() {
     assert_eq!(call(&mut w, c, 201, &[O(c)]), [I(0)]);
 }
 
+/// A cooldown is kept only for an ability the creature has: `CooldownManager::SetCooldown` (0x0071D630) acts on the entry
+/// `AddAbility` made (0x0071EAC0) and does nothing without one, so an AI's or a script's SetCooldown for an ability the
+/// creature lacks leaves GetRemainingCooldown at 0.
+#[test]
+fn a_cooldown_is_kept_only_for_an_ability_the_creature_has() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let s = |t: &str| Value::String(Arc::from(t));
+    call(&mut w, c, 194, &[O(c), I(10), F(6.0), s("")]);
+    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(0.0)]);
+    w.get_mut(c).unwrap().abilities.insert(10);
+    call(&mut w, c, 194, &[O(c), I(10), F(6.0), s("")]);
+    assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(6.0)]);
+}
+
 #[test]
 fn cooldowns_expire() {
     let mut w = World::default();
     let c = creature(&mut w);
     let s = |t: &str| Value::String(Arc::from(t));
+    w.get_mut(c).unwrap().abilities.insert(10);
     call(&mut w, c, 194, &[O(c), I(10), F(6.0), s("")]);
     assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(6.0)]);
     // Another item's is its own.

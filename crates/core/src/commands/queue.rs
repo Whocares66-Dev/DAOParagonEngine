@@ -1,9 +1,9 @@
 //! An object's command queue: commands added by their behaviour, started, stepped, completed, cleared and restored.
 
 use super::{
-    ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EQUIP_ITEM, EXECUTE_EFFECT, FLAG_DEACTIVATE, FLAG_PLAYER, FLY,
-    MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PLAYER_COMMAND_ADDED,
-    SHEATHING, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, UNEQUIP_ITEM, USE_ABILITY, WAIT,
+    ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLAG_DEACTIVATE, FLAG_PLAYER,
+    FLY, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PLAYER_COMMAND_ADDED,
+    SHEATHING, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, UNEQUIP_ITEM, USE_ABILITY, WAIT,
 };
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
@@ -21,6 +21,17 @@ pub(super) const TABLE_COMMANDS: i32 = 94;
 /// move through places, a fly, a sheathing, a weapon switch or an ExecuteEffect by anything not a creature; a move to a
 /// location by anything not a creature (its start 0x00745630 adds sub-actions only through the
 /// object's creature cast, lib-agent-2's reading: its bDeactivateAtEnd never read).
+/// Whether a command's end drops the creature's walk (`CCCreature::DropWalk` 0x006A2A20, the path cleared and state 0): the move
+/// ends (`Commands::MoveToLocationEnd` 0x00746D60, `MoveToPointsEnd` 0x00746DC0, `MoveToObjectEnd` 0x00746DD0, also the
+/// drive's) when the status is not success (the command's +0x50, 1), and `TurnEnd` (0x00746E10) always.
+fn drops_walk(kind: i32, status: i32) -> bool {
+    match kind {
+        MOVE_TO_LOCATION | MOVE_TO_POINTS | MOVE_TO_OBJECT | DRIVE => status != SUCCESSFUL,
+        TURN => true,
+        _ => false,
+    }
+}
+
 fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
     let creature = world
         .get(object)
@@ -548,6 +559,13 @@ impl World {
         // EndShared (0x00746900) then resumes the creature's look-at (CCCreature::ResumeLookAt, 0x006A0040).
         self.commands_ended.push(object);
         self.twitch_resets.push(object);
+        if drops_walk(done.kind, status)
+            && self
+                .get(object)
+                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        {
+            self.walk_drops.push(object);
+        }
         let mut event = EventData::new(COMMAND_COMPLETE);
         event.creator = object;
         event.target = object;

@@ -1116,3 +1116,30 @@ fn a_held_party_members_ai_move_fails_but_the_players_order_does_not() {
         .set_flag(FLAG_PLAYER, true);
     assert_eq!(filter(&w, member, 0), 0);
 }
+
+/// A move that ends in anything but success drops the creature's walk with no stop clip, as does every turn's end
+/// (`Commands::MoveToLocationEnd` 0x00746D60, `MoveToObjectEnd` 0x00746DD0, `TurnEnd` 0x00746E10, `CCCreature::DropWalk`
+/// 0x006A2A20); a move that arrived, or a wait that was cleared, asks the shared end's ordinary stop instead.
+#[test]
+fn a_failed_or_cleared_move_and_any_turn_drop_the_walk_but_an_arrival_does_not() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let done = |kind| CommandData {
+        kind,
+        ..CommandData::default()
+    };
+    for (kind, status, drops) in [
+        (MOVE_TO_LOCATION, CLEARED, true),
+        (MOVE_TO_OBJECT, -4, true),
+        (MOVE_TO_POINTS, CLEARED, true),
+        (DRIVE, CLEARED, true),
+        (TURN, SUCCESSFUL, true),
+        (MOVE_TO_LOCATION, SUCCESSFUL, false),
+        (MOVE_TO_OBJECT, SUCCESSFUL, false),
+        (WAIT, CLEARED, false),
+    ] {
+        w.walk_drops.clear();
+        w.command_completed(c, &done(kind), status);
+        assert_eq!(w.walk_drops == [c], drops, "kind {kind} status {status}");
+    }
+}

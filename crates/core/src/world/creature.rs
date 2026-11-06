@@ -726,6 +726,8 @@ impl Functions<'_> {
                 if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature)
                     && removable
                 {
+                    // `CooldownManager::Remove` (0x0071C7E0) takes the entry off the abilities' list but not out of the cooling
+                    // list while it cools, which `Find` (0x0071C250) still reads: the cooldown kept here runs out as it does.
                     c.abilities.remove(&ability);
                     self.sync_passives(o);
                     // 0x00669AB0 calls RemoveAbility (0x0071EF00, at 0x00669BA2), which works it out again (0x0071F002).

@@ -72,7 +72,9 @@ pub fn remove_destroys_now(loading: bool) -> bool {
     !loading
 }
 
-/// `CProjectileManager::StartProjectile` (0x00679B10), at the end of a projectile's load: whether it starts (its id is still
+/// `CProjectileManager::StartProjectile` (0x00679B10), at the end of a projectile's load (`ProjectileInitTask::Execute`
+/// 0x00679BE0 takes the id out of the loading set, lets go the cache entry and calls it; the load on a worker thread
+/// is `ProjectileLoadTask::Execute` 0x00679720, which Paragon has no use for): whether it starts (its id is still
 /// active) or is destroyed; and, once started with a target, the hook it sticks to (+0x4A8): a cast record's own hook when it
 /// has one (its +0x40, non-zero), else [`pick_target_hook`] of the attack record's result.
 pub fn start_hook(active: bool, has_target: bool, cast_hook: Option<u32>, hook: impl FnOnce() -> u32) -> Option<u32> {

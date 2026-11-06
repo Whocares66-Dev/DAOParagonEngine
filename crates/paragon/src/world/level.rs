@@ -281,7 +281,7 @@ impl Walker {
     /// (0x00A6383F). Unlike [`Walker::stop`] it asks for no stop clip: a stop asked before it (state 3, `stop_pending`) is gone,
     /// and the anim controller, finding the state 0, settles to its idle (`UpdateNoMotion` 0x00A6BCC0). A clip already begun
     /// is not cut. Its callers read: a PlayAnimation's set-up (0x007A4636), `Conjure` (0x007A6728), and the move commands' end
-    /// handlers (0x00746D7D, 0x00746DED; not ported here, INFERRED #169).
+    /// handlers (0x00746D7D, 0x00746DED: a move that did not end in success; the turn's end, 0x00746E10; `World::walk_drops` says which).
     pub fn drop_walk(&mut self) {
         self.stop(false);
         self.set_state(crate::movement::transition::Motion::Idle);

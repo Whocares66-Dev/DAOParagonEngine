@@ -318,9 +318,16 @@ impl Functions<'_> {
                 let ability = m.pop_int()?;
                 let seconds = m.pop_float()?;
                 let tag = m.pop_string()?.to_ascii_lowercase();
+                // `CCCreatureStats::SetCooldown` (0x0071DCE0) goes to `CooldownManager::SetCooldown` (0x0071D630), which
+                // finds the entry `AddAbility` made for the ability (`FindOrCreate` 0x0071D6D0, the item's tag for an item
+                // ability, else empty) and does nothing without one: a creature without the ability keeps no cooldown for it.
+                // A time under 0 is stored as 0. Item abilities (a tag) are not gated: their entries are the item
+                // abilities' (INFERRED, #169).
                 let end = self.world.now + f64::from(seconds.max(0.0));
-                if let Some(c) = self.creature_data_mut(o) {
-                    c.cooldowns.insert((ability, tag), end);
+                if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature)
+                    && (!tag.is_empty() || c.abilities.contains(&ability))
+                {
+                    c.creature.cooldowns.insert((ability, tag), end);
                 }
             }
 

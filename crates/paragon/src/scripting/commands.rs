@@ -302,7 +302,13 @@ pub(crate) fn carry_out(
             performer.held = None;
             walker.turning = None;
             performer.goal = None;
-            walker.stop(true);
+            // A move the clear ended drops its walk with no stop clip (`Commands::MoveToLocationEnd` 0x00746D60 and the other
+            // move ends, status not success, `CCCreature::DropWalk`; `TurnEnd` 0x00746E10 sets state 0): the core says which ends.
+            if world.0.walk_drops.contains(&object.0) {
+                walker.drop_walk();
+            } else {
+                walker.stop(true);
+            }
             // An ability in its place plays its own clips (`use_abilities`: its approach's walk or stand, then its conjure or
             // cast), which may have begun this frame already: a pause here would take the cast clip's place (Wynne's Arcane
             // Bolt ordered over her AI's Wait played Cast Direct end 290 and never Cast Direct 246).
@@ -429,7 +435,7 @@ pub(crate) fn carry_out(
                 performer.deadline = None;
                 performer.moving = false;
                 performer.goal = None;
-                walker.stop(true);
+                walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
                 world.0.complete(object.0, TIMEOUT);
                 let pause = performer.pause;
                 transitions.play(&mut player, pause, BLEND).repeat();
@@ -457,7 +463,7 @@ pub(crate) fn carry_out(
                     performer.band = None;
                     performer.talking = None;
                     performer.follow = None;
-                    walker.stop(true);
+                    walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
                     world.0.complete(object.0, paragon_core::TARGET_DESTROYED);
                     let pause = performer.pause;
                     transitions.play(&mut player, pause, BLEND).repeat();
@@ -519,7 +525,7 @@ pub(crate) fn carry_out(
                         performer.band = None;
                         performer.using = None;
                         performer.talking = None;
-                        walker.stop(true);
+                        walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
                         world.0.complete(object.0, paragon_core::DISABLED);
                         let pause = performer.pause;
                         transitions.play(&mut player, pause, BLEND).repeat();
@@ -659,7 +665,7 @@ pub(crate) fn carry_out(
                     performer.band = None;
                     performer.using = None;
                     performer.talking = None;
-                    walker.stop(true);
+                    walker.drop_walk(); // the move's end drops the walk (MoveToLocationEnd 0x00746D60)
                     world.0.complete(object.0, -4);
                     let pause = performer.pause;
                     transitions.play(&mut player, pause, BLEND).repeat();
