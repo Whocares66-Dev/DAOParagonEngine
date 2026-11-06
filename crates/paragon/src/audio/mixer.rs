@@ -21,6 +21,7 @@
 
 use crate::audio::audio_device::AddDeviceAudio;
 use crate::audio::occlusion::OcclusionState;
+use crate::audio::reverb::{BusOut, NO_SEND, ReverbBuses, ReverbInstance, ReverbPresets, SendTap};
 use crate::audio::soundbank::{PcmData, SoundBank, Wave};
 use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
@@ -32,12 +33,42 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 /// The gains a voice's source reads each few hundred samples.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Controls {
     gain: [AtomicU32; 2],
+    /// The gains of the wet send (the voice's volume and 3-D gain without the occlusion, which lowers the dry alone),
+    /// and the reverb instance it goes to ([`NO_SEND`] for none).
+    wet: [AtomicU32; 2],
+    send: AtomicU32,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Self {
+            gain: Default::default(),
+            wet: Default::default(),
+            send: AtomicU32::new(NO_SEND),
+        }
+    }
 }
 
 impl Controls {
+    fn set_wet(&self, left: f32, right: f32, send: u32) {
+        self.wet[0].store(left.to_bits(), Ordering::Relaxed);
+        self.wet[1].store(right.to_bits(), Ordering::Relaxed);
+        self.send.store(send, Ordering::Relaxed);
+    }
+
+    fn get_wet(&self) -> ([f32; 2], u32) {
+        (
+            [
+                f32::from_bits(self.wet[0].load(Ordering::Relaxed)),
+                f32::from_bits(self.wet[1].load(Ordering::Relaxed)),
+            ],
+            self.send.load(Ordering::Relaxed),
+        )
+    }
+
     fn set(&self, left: f32, right: f32) {
         self.gain[0].store(left.to_bits(), Ordering::Relaxed);
         self.gain[1].store(right.to_bits(), Ordering::Relaxed);
@@ -60,6 +91,10 @@ pub struct Clip {
     start: usize,
     lead: usize,
     looping: bool,
+    /// The reverb buses its wet send goes to, and the speed it plays at (reverb.rs); none without.
+    tap: Option<(Arc<ReverbBuses>, f32)>,
+    /// Not a wave: this reverb instance's output (reverb.rs), which never ends.
+    bus: Option<Arc<ReverbInstance>>,
 }
 
 /// [`Clip`] played: stereo out of any channels, each side times its gain.
@@ -73,6 +108,11 @@ pub struct ClipDecoder {
     target: [f32; 2],
     since: u32,
     ramp: f32,
+    tap: Option<SendTap>,
+    wet: [f32; 2],
+    wet_target: [f32; 2],
+    send: u32,
+    out: Option<BusOut>,
 }
 
 impl ClipDecoder {
@@ -89,6 +129,14 @@ impl ClipDecoder {
             target,
             since: 0,
             ramp,
+            tap: clip
+                .tap
+                .as_ref()
+                .map(|(b, speed)| SendTap::new(b.clone(), clip.pcm.rate as f32, *speed)),
+            wet: [0.0; 2],
+            wet_target: [0.0; 2],
+            send: NO_SEND,
+            out: clip.bus.clone().map(BusOut::new),
         }
     }
 
@@ -122,14 +170,22 @@ impl Iterator for ClipDecoder {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
+        if let Some(out) = &mut self.out {
+            return Some(out.next_sample());
+        }
         if self.phase == 0 {
             self.pair = self.next_pair()?;
             if self.since == 0 {
                 self.target = self.clip.controls.get();
+                (self.wet_target, self.send) = self.clip.controls.get_wet();
             }
             self.since = (self.since + 1) % 256;
             for i in 0..2 {
                 self.current[i] += (self.target[i] - self.current[i]) * self.ramp.min(1.0);
+                self.wet[i] += (self.wet_target[i] - self.wet[i]) * self.ramp.min(1.0);
+            }
+            if let Some(tap) = &mut self.tap {
+                tap.push(self.send, [self.pair[0] * self.wet[0], self.pair[1] * self.wet[1]]);
             }
         }
         let side = usize::from(self.phase);
@@ -204,6 +260,10 @@ pub struct VoiceSpec {
     /// The event's fade-out in seconds, which stopping it runs (`Event::stop(e, false)`); at least 34 ms (`Load`
     /// 0x005BAB36 raises every event's to it, `sound_settings` row 5).
     pub fade_out: f32,
+    /// The event's path and the reverb preset of the place it plays at (the instance's +0x54 and the content's +0x70, set by
+    /// `SetReverbPresetName` 0x005B69A0; empty for none): the reverb it sends to is [`paragon_core::audio::reverb_send`]'s.
+    pub reverb_path: String,
+    pub reverb_preset: String,
 }
 
 impl VoiceSpec {
@@ -222,6 +282,8 @@ impl VoiceSpec {
             music: false,
             category: String::new(),
             fade_out: MIN_FADE_OUT,
+            reverb_path: String::new(),
+            reverb_preset: String::new(),
         }
     }
 }
@@ -273,6 +335,8 @@ pub struct Mixer {
     /// The voices of the ambient VO categories counted at the end of the last frame (the manager's +0x58, recounted by
     /// 0x005BD880 each frame), which the start of another is judged against ([`Mixer::refuses_ambient_vo`]).
     pub ambient_vo: usize,
+    /// The three reverb instances' buses, which every voice's wet send goes to (reverb.rs).
+    pub buses: Arc<ReverbBuses>,
 }
 
 /// The least fade-out of any event (`sound_settings` row 5, "force minimum fadeout", hard-coded as 34 ms in `Load`).
@@ -293,6 +357,7 @@ impl Mixer {
             off,
             ducks: Default::default(),
             ambient_vo: 0,
+            buses: Arc::default(),
         }
     }
 
@@ -446,7 +511,11 @@ impl Plugin for MixerPlugin {
         app.add_device_audio::<Clip>()
             .init_resource::<Listener>()
             .insert_resource(Volumes::from_options(&crate::ui::options::load()))
-            .add_systems(PostUpdate, (place_listener, drive.in_set(DriveSet)).chain());
+            .init_resource::<ReverbPresets>()
+            .add_systems(
+                PostUpdate,
+                (place_listener, drive.in_set(DriveSet), reverb_buses).chain(),
+            );
     }
 }
 
@@ -552,11 +621,13 @@ fn drive(
     time: Res<Time<Real>>,
     listener: Res<Listener>,
     volumes: Res<Volumes>,
+    reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,
     mut mixer: ResMut<Mixer>,
     mut commands: Commands,
     mut clips: ResMut<Assets<Clip>>,
 ) {
     let _phase = daolib_sys::profile::phase("sys mixer::drive");
+    let buses = mixer.buses.clone();
     let dt = time.delta_secs();
     let mut ended = Vec::new();
     // Where the live voices are, for a voice that starts on a marker of one.
@@ -608,6 +679,8 @@ fn drive(
                         start: (start * rate) as usize,
                         lead: (lead * rate) as usize,
                         looping: spec.looping,
+                        tap: Some((buses.clone(), 2f32.powf(spec.pitch))),
+                        bus: None,
                     };
                     let speed = 2f32.powf(spec.pitch);
                     let entity = commands
@@ -656,14 +729,21 @@ fn drive(
         let spec = &entry.spec;
         let category = volumes.of(spec.music, &spec.category) * ducks.get(&spec.category).copied().unwrap_or(1.0);
         let (mut left, mut right) = (spec.gain * live.fade * category, spec.gain * live.fade * category);
+        let (mut wet_left, mut wet_right) = (left, right);
         if let Some(s) = &spec.spatial {
             let (l, r, _) = spatial_gains(&listener, s);
-            // FMOD's dry gain under a direct occlusion (INFERRED, occlusion.rs).
+            // FMOD's dry gain under a direct occlusion (INFERRED, occlusion.rs); the reverb occlusion is always 0.
             let open = 1.0 - entry.occlusion.applied();
             left *= l * open;
             right *= r * open;
+            wet_left *= l;
+            wet_right *= r;
         }
         live.controls.set(left, right);
+        let send = reverb.as_ref().map_or(NO_SEND, |r| {
+            send_of(&spec.reverb_path, &spec.reverb_preset, spec.music, &r.groups)
+        });
+        live.controls.set_wet(wet_left, wet_right, send);
         let length = live.seconds - (live.start / 2f32.powf(spec.pitch)).min(live.seconds) + live.lead;
         let done = !spec.looping && live.age >= length;
         if done || (live.stopping && live.fade <= 0.0) {
@@ -680,6 +760,71 @@ fn drive(
         .values()
         .filter(|e| AMBIENT_VO.contains(&e.spec.category.as_str()))
         .count();
+}
+
+/// The reverb instance a voice sends to ([`NO_SEND`] for none), by `ApplyReverbInstance` (0x005C1B40) and
+/// `SetEventReverbInstance` (0x005BE6A0): core's [`reverb_send`](paragon_core::audio::reverb_send). The dry flag (+0xCC) is
+/// set when the event's parent group is named `gui`, `music` or `master` (`Play`, compared as whole strings), and for a
+/// voice of the music (whose events are made with their reverb wet at -60 dB, DAOLib dev/AUDIO.md, "Music": the same silence).
+/// An event with `audio_cat` in its path keeps its authored sends, which are not read through the shim: none here (INFERRED).
+fn send_of(path: &str, preset: &str, music: bool, groups: &paragon_core::audio::ReverbGroups) -> u32 {
+    use paragon_core::audio::{ReverbSend, reverb_send};
+    let parent = path.rsplit('/').nth(1).unwrap_or("");
+    let dry = music || matches!(parent, "gui" | "music" | "master");
+    match reverb_send(path, preset, dry, groups) {
+        ReverbSend::Instance(i) => u32::from(i),
+        ReverbSend::Authored | ReverbSend::Dry => NO_SEND,
+    }
+}
+
+/// The reverb buses: starts their outputs once, reads the presets of `master_reverb.fev` once, and each frame gives every
+/// instance the design of the preset its group holds, faded as the exe fades it (reverb.rs, [`GroupProps`]).
+fn reverb_buses(
+    mut mixer: ResMut<Mixer>,
+    reverb: Option<Res<crate::audio::ambience::ListenerReverbState>>,
+    mut presets: ResMut<ReverbPresets>,
+    mut clips: ResMut<Assets<Clip>>,
+    mut commands: Commands,
+    mut started: Local<(bool, crate::audio::reverb::GroupProps)>,
+) {
+    if mixer.off {
+        return;
+    }
+    if !started.0 {
+        started.0 = true;
+        if let Some(fev) = mixer.bank.project("master_reverb") {
+            *presets = ReverbPresets::from_fev(&fev);
+            info!("reverb: {} presets", fev.reverbs.len());
+        } else {
+            warn!("reverb: master_reverb.fev not found, every reverb is off");
+        }
+        for (i, instance) in mixer.buses.instances.iter().enumerate() {
+            let clip = Clip {
+                pcm: Arc::new(PcmData {
+                    samples: Vec::new(),
+                    rate: crate::audio::reverb::RATE as u32,
+                    channels: 2,
+                    markers: Vec::new(),
+                }),
+                controls: Arc::new(Controls::default()),
+                start: 0,
+                lead: 0,
+                looping: false,
+                tap: None,
+                bus: Some(instance.clone()),
+            };
+            commands.spawn((
+                Name::new(format!("reverb instance {i}")),
+                AudioPlayer::<Clip>(clips.add(clip)),
+                PlaybackSettings::ONCE,
+            ));
+        }
+    }
+    let Some(reverb) = reverb else { return };
+    let props = started.1.step(&reverb.groups, &reverb.fading, &presets);
+    for (instance, p) in mixer.buses.instances.iter().zip(props) {
+        instance.set_design(paragon_core::reverb::ReverbDesign::of(&p));
+    }
 }
 
 #[cfg(test)]
@@ -723,7 +868,29 @@ mod tests {
             start,
             lead,
             looping,
+            tap: None,
+            bus: None,
         }
+    }
+
+    #[test]
+    fn an_event_sends_to_the_listeners_reverb_unless_its_group_is_gui_music_or_master() {
+        let mut g = paragon_core::audio::ReverbGroups::default();
+        g.set_reverb("hall", 0.0);
+        g.set_presets(["hall".into(), "cave".into(), "".into()]);
+        // No preset of its own: group 1, FMOD instance 0.
+        assert_eq!(send_of("bhm100/amb/wind", "", false, &g), 0);
+        // A preset a group holds: that group's instance (group 2 holds "cave" after the listener's "hall"... by name).
+        assert_eq!(send_of("bhm100/amb/drip", "cave", false, &g), 1);
+        // A preset no group holds falls back to the listener's.
+        assert_eq!(send_of("bhm100/amb/drip", "nowhere", false, &g), 0);
+        // gui, music and master are dry; so is the music's voice.
+        assert_eq!(send_of("glo_gui/gui/click", "", false, &g), NO_SEND);
+        assert_eq!(send_of("x/music/theme", "", false, &g), NO_SEND);
+        assert_eq!(send_of("x/master/y", "", false, &g), NO_SEND);
+        assert_eq!(send_of("a/b/c", "", true, &g), NO_SEND);
+        // audio_cat keeps its authored sends: none of ours.
+        assert_eq!(send_of("audio_cat/duck", "", false, &g), NO_SEND);
     }
 
     #[test]

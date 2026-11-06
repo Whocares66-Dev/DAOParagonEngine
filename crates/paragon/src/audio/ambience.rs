@@ -229,7 +229,7 @@ impl Ambience {
 }
 
 /// The listener's reverb: the renderer's three reverb groups with their fade, and the regions the controlled creature
-/// stands in (core's `audio`). Nothing sounds the preset yet (the reverb DSP is FMOD's); the state is what it will read.
+/// stands in (core's `audio`). The mixer's reverb buses sound it (reverb.rs).
 #[derive(Resource, Default)]
 pub struct ListenerReverbState {
     pub groups: paragon_core::audio::ReverbGroups,
@@ -237,6 +237,9 @@ pub struct ListenerReverbState {
     /// The area's own preset (area +0x424) and the reverb regions (trigger indices) the creature is in.
     area_preset: String,
     inside: std::collections::HashSet<usize>,
+    /// The groups whose preset fades this frame and how far each has come ([`ReverbGroups::update`]); the mixer's
+    /// reverb buses read it (reverb.rs).
+    pub fading: Vec<(usize, f32)>,
 }
 
 pub struct AmbiencePlugin;
@@ -424,6 +427,8 @@ fn play_sounds(
             let fade_out = props.fade_out_ms as f32 / 1000.0;
             let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
             spec.pitch = pitch;
+            spec.reverb_path = event.path().to_owned();
+            spec.reverb_preset = o.reverb.clone();
             spec.category = event.event().category.to_ascii_lowercase();
             spec.fade_out = fade_out.max(crate::audio::mixer::MIN_FADE_OUT);
             spec.looping = r.part.repeat == Repeat::Loop;
@@ -460,7 +465,7 @@ fn listener_reverb(
         state.area_preset = area.reverb_preset.clone();
         state.groups.set_reverb(&area.reverb_preset, 0.0);
     }
-    state.groups.update(time.delta_secs());
+    state.fading = state.groups.update(time.delta_secs());
     let (Some(area), Ok(p)) = (&shown.0, player.single()) else {
         return;
     };

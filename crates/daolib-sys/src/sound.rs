@@ -93,6 +93,25 @@ mod ffi {
 
     #[repr(C)]
     #[derive(Default)]
+    pub struct dl_fev_reverb_info {
+        pub room: i32,
+        pub room_hf: i32,
+        pub reflections: i32,
+        pub reverb: i32,
+        pub room_lf: i32,
+        pub room_rolloff: f32,
+        pub decay_time: f32,
+        pub decay_hf_ratio: f32,
+        pub reflect_delay: f32,
+        pub reverb_delay: f32,
+        pub diffusion: f32,
+        pub density: f32,
+        pub hf_reference: f32,
+        pub lf_reference: f32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
     pub struct dl_fev_entry_info {
         pub kind: u32,
         pub weight: u32,
@@ -188,6 +207,9 @@ mod ffi {
         pub fn dl_fev_entry(fev: *const Fev, definition: u32, entry: u32, out: *mut dl_fev_entry_info) -> i32;
         pub fn dl_fev_entry_bank(fev: *const Fev, definition: u32, entry: u32) -> *const c_char;
         pub fn dl_fev_entry_file(fev: *const Fev, definition: u32, entry: u32) -> *const c_char;
+        pub fn dl_fev_reverb_count(fev: *const Fev) -> u32;
+        pub fn dl_fev_reverb_name(fev: *const Fev, at: u32) -> *const c_char;
+        pub fn dl_fev_reverb(fev: *const Fev, at: u32, out: *mut dl_fev_reverb_info) -> i32;
 
         pub fn dl_fsb_open(path: *const c_char) -> *mut Fsb;
         pub fn dl_fsb_free(bank: *mut Fsb);
@@ -442,6 +464,29 @@ pub struct Fev {
     pub banks: Vec<String>,
     pub events: Vec<FevEvent>,
     pub definitions: Vec<FevDefinition>,
+    /// The reverb presets (`master_reverb.fev` alone has any).
+    pub reverbs: Vec<FevReverb>,
+}
+
+/// A reverb preset of `master_reverb.fev`, as the file has it: levels in millibels, times in seconds, diffusion and
+/// density in percent, references in Hz.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FevReverb {
+    pub name: String,
+    pub room: i32,
+    pub room_hf: i32,
+    pub room_rolloff: f32,
+    pub decay_time: f32,
+    pub decay_hf_ratio: f32,
+    pub reflections: i32,
+    pub reflect_delay: f32,
+    pub reverb: i32,
+    pub reverb_delay: f32,
+    pub diffusion: f32,
+    pub density: f32,
+    pub hf_reference: f32,
+    pub room_lf: i32,
+    pub lf_reference: f32,
 }
 
 impl Fev {
@@ -578,11 +623,34 @@ impl Fev {
                 })
             })
             .collect();
+        let reverbs = (0..unsafe { ffi::dl_fev_reverb_count(raw) })
+            .filter_map(|i| {
+                let mut r = ffi::dl_fev_reverb_info::default();
+                (unsafe { ffi::dl_fev_reverb(raw, i, &mut r) } != 0).then(|| FevReverb {
+                    name: text(unsafe { ffi::dl_fev_reverb_name(raw, i) }),
+                    room: r.room,
+                    room_hf: r.room_hf,
+                    room_rolloff: r.room_rolloff,
+                    decay_time: r.decay_time,
+                    decay_hf_ratio: r.decay_hf_ratio,
+                    reflections: r.reflections,
+                    reflect_delay: r.reflect_delay,
+                    reverb: r.reverb,
+                    reverb_delay: r.reverb_delay,
+                    diffusion: r.diffusion,
+                    density: r.density,
+                    hf_reference: r.hf_reference,
+                    room_lf: r.room_lf,
+                    lf_reference: r.lf_reference,
+                })
+            })
+            .collect();
         let fev = Self {
             name: text(unsafe { ffi::dl_fev_name(raw) }),
             banks,
             events,
             definitions,
+            reverbs,
         };
         unsafe { ffi::dl_fev_free(raw) };
         Ok(fev)

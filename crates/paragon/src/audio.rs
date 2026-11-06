@@ -26,6 +26,7 @@ pub(crate) mod gamesound;
 pub(crate) mod mixer;
 pub(crate) mod music;
 pub(crate) mod occlusion;
+pub(crate) mod reverb;
 pub(crate) mod soundbank;
 
 use crate::audio::audio_device::AddDeviceAudio;

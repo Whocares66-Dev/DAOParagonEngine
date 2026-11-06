@@ -47,6 +47,7 @@ pub mod multi_move;
 mod party;
 pub mod performing;
 pub mod random;
+pub mod reverb;
 pub use items::clear_newly_acquired;
 pub use items::runes;
 pub mod conversation;

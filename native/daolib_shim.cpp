@@ -8158,6 +8158,38 @@ extern "C"
         return at < fev->project.soundDefinitions.size() ? fev->project.soundDefinitions[at].name.c_str() : "";
     }
 
+    uint32_t dl_fev_reverb_count(const dl_fev *fev)
+    {
+        return static_cast<uint32_t>(fev->project.reverbs.size());
+    }
+
+    const char *dl_fev_reverb_name(const dl_fev *fev, uint32_t at)
+    {
+        return at < fev->project.reverbs.size() ? fev->project.reverbs[at].name.c_str() : "";
+    }
+
+    int dl_fev_reverb(const dl_fev *fev, uint32_t at, dl_fev_reverb_info *out)
+    {
+        if (at >= fev->project.reverbs.size())
+            return 0;
+        const auto &r = fev->project.reverbs[at];
+        out->room = r.room;
+        out->room_hf = r.roomHF;
+        out->reflections = r.reflections;
+        out->reverb = r.reverb;
+        out->room_lf = r.roomLF;
+        out->room_rolloff = r.roomRolloff;
+        out->decay_time = r.decayTime;
+        out->decay_hf_ratio = r.decayHFRatio;
+        out->reflect_delay = r.reflectDelay;
+        out->reverb_delay = r.reverbDelay;
+        out->diffusion = r.diffusion;
+        out->density = r.density;
+        out->hf_reference = r.hfReference;
+        out->lf_reference = r.lfReference;
+        return 1;
+    }
+
     int dl_fev_entry(const dl_fev *fev, uint32_t definition, uint32_t entry, dl_fev_entry_info *out)
     {
         if (definition >= fev->project.soundDefinitions.size() ||

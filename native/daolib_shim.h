@@ -2540,6 +2540,19 @@ extern "C"
     const char *dl_fev_entry_bank(const dl_fev *fev, uint32_t definition, uint32_t entry);
     const char *dl_fev_entry_file(const dl_fev *fev, uint32_t definition, uint32_t entry);
 
+    // The reverb presets of master_reverb.fev (core's fev::Reverb), in file order: the name and the
+    // fourteen values (room, roomHF, roomRolloff, decayTime, decayHFRatio, reflections, reflectDelay, reverb,
+    // reverbDelay, diffusion, density, hfReference, roomLF, lfReference) as ints in `i` and floats in `f`.
+    typedef struct dl_fev_reverb_info
+    {
+        int32_t room, room_hf, reflections, reverb, room_lf;
+        float room_rolloff, decay_time, decay_hf_ratio, reflect_delay, reverb_delay, diffusion, density,
+            hf_reference, lf_reference;
+    } dl_fev_reverb_info;
+    uint32_t dl_fev_reverb_count(const dl_fev *fev);
+    const char *dl_fev_reverb_name(const dl_fev *fev, uint32_t at);
+    int dl_fev_reverb(const dl_fev *fev, uint32_t at, dl_fev_reverb_info *out);
+
     // -- An FMOD sample bank (.fsb, FSB4; core's fsb::Bank): opened by its file with the headers
     // alone read (the music's is 310 MB), a sample's bytes read when asked. Codec: 0 PCM8, 1 PCM16,
     // 2 IMA ADPCM, 3 MPEG (bytes as stored), 4 other.

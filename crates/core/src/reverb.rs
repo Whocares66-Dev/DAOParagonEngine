@@ -1,0 +1,270 @@
+//! The game's reverb as numbers (DAOLib dev/AUDIO.md, "Reverb"): the presets of `master_reverb.fev`, what a group of the
+//! renderer holds, and the design a reverb effect is built from. No audio device is needed here.
+//!
+//! What the exe does, read (DAOrigins.exe, GOG):
+//! - A preset is a name; `SoundEventInstance::SetReverbPresetName` (0x005B69A0) stores it on the event instance and hands
+//!   it to the event's content (vtable slot +0x8C; the name is the content's +0x70), `SoundEventInstance::ApplyReverbInstance`
+//!   (0x005B69D0) is that content's slot +0x88 (0x005C1B40, [`crate::audio::reverb_send`]), and
+//!   `SoundManager::SetReverbPresets` (0x005B6B80) the renderer's slot +0x3C (0x005C37F0,
+//!   [`crate::audio::ReverbGroups::set_presets`]); each is a forward to the renderer, none holds a rule of its own.
+//! - A group's FMOD properties (the 31-dword `FMOD_REVERB_PROPERTIES`) come from the event system's preset of that name
+//!   (vtable +0x64), else "off" (Room -10000), and go to FMOD's global reverb instance `group - 1` (vtable +0x5C): FMOD
+//!   itself is the effect. There is no DSP of the game's: `ReverbChannelGroup_CreateGroupAndDSP` (0x005BFB40) makes a
+//!   `createDSPByType(0x12)` only when its last argument is set, and the renderer's `CreateReverbChannelGroup` passes 0,
+//!   so `ReverbChannelGroup_ApplyToDSP` (0x005BFC70) never runs.
+//! - 0x005BFC70, were there a DSP, sets the fifteen parameters of FMOD's SFX reverb in the order of its switch, 0 to 14:
+//!   DryLevel, Room, RoomHF, RoomRolloffFactor, DecayTime, DecayHFRatio, ReflectionsLevel, ReflectionsDelay, ReverbLevel,
+//!   ReverbDelay, Diffusion, Density, HFReference, RoomLF, LFReference (the names are FMOD 4's `FMOD_DSP_SFXREVERB`
+//!   enum, INFERRED from the count and the order the file keeps). The same fifteen are [`ReverbProps`]: the file's
+//!   fourteen and the dry level, which no preset sets and which is 0.
+//! - Routing is [`crate::audio::reverb_send`]: an event is wet into exactly one instance at full send (Room 0 on the
+//!   channel's send), the others muted, and the gui, music and master groups' events dry.
+//!
+//! What the exe does not say, and FMOD's closed code decides, is INFERRED here and in [`ReverbDesign`]: how the fifteen
+//! values shape the sound. They follow the I3DL2 / EAX conventions FMOD's reverb is documented to take its names from.
+
+/// A reverb's parameters in the units of the file and of FMOD's SFX reverb: levels in millibels (1/100 dB), times in
+/// seconds, diffusion and density in percent, references in Hz.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReverbProps {
+    /// 0 DryLevel (mB; not in the file, 0).
+    pub dry: i32,
+    /// 1 Room: the whole effect's level.
+    pub room: i32,
+    /// 2 RoomHF: the effect's level at high frequencies, relative to `room`.
+    pub room_hf: i32,
+    /// 3 RoomRolloffFactor: the effect's rolloff with distance (FMOD's, for its 3-D reverbs).
+    pub room_rolloff: f32,
+    /// 4 DecayTime (s).
+    pub decay_time: f32,
+    /// 5 DecayHFRatio: the decay time at high frequencies over `decay_time`.
+    pub decay_hf_ratio: f32,
+    /// 6 ReflectionsLevel (mB), relative to `room`.
+    pub reflections: i32,
+    /// 7 ReflectionsDelay (s).
+    pub reflect_delay: f32,
+    /// 8 ReverbLevel (mB), the late reverberation, relative to `room`.
+    pub reverb: i32,
+    /// 9 ReverbDelay (s), after the first reflection.
+    pub reverb_delay: f32,
+    /// 10 Diffusion (%).
+    pub diffusion: f32,
+    /// 11 Density (%).
+    pub density: f32,
+    /// 12 HFReference (Hz).
+    pub hf_reference: f32,
+    /// 13 RoomLF (mB).
+    pub room_lf: i32,
+    /// 14 LFReference (Hz).
+    pub lf_reference: f32,
+}
+
+impl ReverbProps {
+    /// FMOD's "off" preset (built by 0x005C23E0 for an empty or unknown name): Room and RoomHF -10000. The other fields
+    /// are FMOD's `FMOD_PRESET_OFF` as the exe's stack copy of it shows (INFERRED where it is not read).
+    pub const OFF: ReverbProps = ReverbProps {
+        dry: 0,
+        room: -10000,
+        room_hf: -10000,
+        room_rolloff: 0.0,
+        decay_time: 1.0,
+        decay_hf_ratio: 1.0,
+        reflections: -2602,
+        reflect_delay: 0.007,
+        reverb: 200,
+        reverb_delay: 0.011,
+        diffusion: 100.0,
+        density: 100.0,
+        hf_reference: 5000.0,
+        room_lf: 0,
+        lf_reference: 250.0,
+    };
+
+    /// Whether the wet output is silent: Room at its floor (`UpdateFade` 0x005C09EF bypasses a DSP at `Room <= -10000`;
+    /// FMOD's own instance is silent there too, DAOLib dev/AUDIO.md).
+    pub fn is_off(&self) -> bool {
+        self.room <= -10000
+    }
+
+    /// The preset part-way from `start` to `target` (`ReverbChannelGroup_UpdateFade` 0x005C09A0): every numeric field
+    /// `start + (target - start) * progress`, the integers truncated ([`crate::audio::blend_int`]).
+    pub fn blend(start: &Self, target: &Self, progress: f32) -> Self {
+        use crate::audio::{blend, blend_int};
+        let p = progress.clamp(0.0, 1.0);
+        Self {
+            dry: blend_int(start.dry, target.dry, p),
+            room: blend_int(start.room, target.room, p),
+            room_hf: blend_int(start.room_hf, target.room_hf, p),
+            room_rolloff: blend(start.room_rolloff, target.room_rolloff, p),
+            decay_time: blend(start.decay_time, target.decay_time, p),
+            decay_hf_ratio: blend(start.decay_hf_ratio, target.decay_hf_ratio, p),
+            reflections: blend_int(start.reflections, target.reflections, p),
+            reflect_delay: blend(start.reflect_delay, target.reflect_delay, p),
+            reverb: blend_int(start.reverb, target.reverb, p),
+            reverb_delay: blend(start.reverb_delay, target.reverb_delay, p),
+            diffusion: blend(start.diffusion, target.diffusion, p),
+            density: blend(start.density, target.density, p),
+            hf_reference: blend(start.hf_reference, target.hf_reference, p),
+            room_lf: blend_int(start.room_lf, target.room_lf, p),
+            lf_reference: blend(start.lf_reference, target.lf_reference, p),
+        }
+    }
+}
+
+impl Default for ReverbProps {
+    fn default() -> Self {
+        Self::OFF
+    }
+}
+
+/// Millibels to a linear amplitude: `10^(mB / 2000)`.
+pub fn millibels_to_gain(mb: i32) -> f32 {
+    10f32.powf(mb as f32 / 2000.0)
+}
+
+/// What a reverb effect is built from: the I3DL2 mapping of [`ReverbProps`] onto a pre-delayed feedback delay network with
+/// early taps (INFERRED throughout: FMOD's reverb is closed, the exe only hands it the values).
+///
+/// - Levels (I3DL2): the early reflections are `room + reflections` mB and the late reverberation `room + reverb` mB,
+///   both relative to the room level; the wet signal's high frequencies are `room_hf` mB down from it, above
+///   `hf_reference`.
+/// - Decay: a delay line of `d` seconds in the network loses 60 dB in `decay_time`, so its loop gain is
+///   `10^(-3 d / decay_time)`; at high frequencies `decay_time * decay_hf_ratio` takes its place.
+/// - Delays: the first reflection at `reflect_delay`, the late reverberation `reverb_delay` after it.
+/// - Diffusion sets the strength of the allpass stages before the network (0 to 0.7 as 0 to 100 %); density scales the
+///   network's delay lengths (100 % the shortest, 0 % one and a half times as long).
+/// - `room_rolloff` (a 3-D distance rolloff of FMOD's own reverbs, which the game's mix does not use) and the low-frequency
+///   pair (`room_lf`, `lf_reference`) are not modelled.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReverbDesign {
+    /// Whether anything sounds.
+    pub active: bool,
+    /// The early reflections' linear gain, and when the first arrives (s).
+    pub early_gain: f32,
+    pub early_delay: f32,
+    /// The late reverberation's linear gain, and its delay from the start of the effect (s).
+    pub late_gain: f32,
+    pub late_delay: f32,
+    /// The wet input's high-frequency gain (linear) above `hf_reference` (Hz).
+    pub hf_gain: f32,
+    pub hf_reference: f32,
+    /// The decay time (s) at low and at high frequencies.
+    pub decay: f32,
+    pub decay_hf: f32,
+    /// The input allpass coefficient, 0 to 0.7.
+    pub diffusion: f32,
+    /// The factor on the network's delay lengths, 1 to 1.5.
+    pub length_scale: f32,
+}
+
+/// The least decay time the design takes (s), so a zero or negative one in a file never divides.
+pub const MIN_DECAY: f32 = 0.05;
+
+impl ReverbDesign {
+    pub fn of(p: &ReverbProps) -> Self {
+        let decay = p.decay_time.max(MIN_DECAY);
+        let ratio = if p.decay_hf_ratio > 0.0 { p.decay_hf_ratio } else { 1.0 };
+        let density = p.density.clamp(0.0, 100.0) / 100.0;
+        Self {
+            active: !p.is_off(),
+            early_gain: millibels_to_gain(p.room + p.reflections),
+            early_delay: p.reflect_delay.max(0.0),
+            late_gain: millibels_to_gain(p.room + p.reverb),
+            late_delay: p.reflect_delay.max(0.0) + p.reverb_delay.max(0.0),
+            hf_gain: millibels_to_gain(p.room_hf.min(0)),
+            hf_reference: p.hf_reference.clamp(20.0, 20000.0),
+            decay,
+            decay_hf: (decay * ratio).max(MIN_DECAY),
+            diffusion: p.diffusion.clamp(0.0, 100.0) / 100.0 * 0.7,
+            length_scale: 1.0 + (1.0 - density) * 0.5,
+        }
+    }
+
+    /// The loop gain of a delay line of `seconds`, at low and at high frequencies: `10^(-3 d / T60)`.
+    pub fn loop_gains(&self, seconds: f32) -> (f32, f32) {
+        (
+            10f32.powf(-3.0 * seconds / self.decay),
+            10f32.powf(-3.0 * seconds / self.decay_hf),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hall() -> ReverbProps {
+        ReverbProps {
+            room: -1000,
+            room_hf: -450,
+            decay_time: 3.9,
+            decay_hf_ratio: 0.7,
+            reflections: -2300,
+            reflect_delay: 0.02,
+            reverb: -1400,
+            reverb_delay: 0.03,
+            diffusion: 100.0,
+            density: 100.0,
+            hf_reference: 5000.0,
+            ..ReverbProps::OFF
+        }
+    }
+
+    #[test]
+    fn the_off_preset_is_silent_and_a_room_is_not() {
+        assert!(ReverbProps::OFF.is_off() && !ReverbDesign::of(&ReverbProps::OFF).active);
+        assert!(ReverbDesign::of(&hall()).active);
+    }
+
+    #[test]
+    fn early_and_late_levels_are_relative_to_the_room_in_millibels() {
+        let d = ReverbDesign::of(&hall());
+        // -1000 - 2300 mB is -33 dB; -1000 - 1400 mB is -24 dB.
+        assert!(
+            (d.early_gain - 10f32.powf(-33.0 / 20.0)).abs() < 1e-6,
+            "{}",
+            d.early_gain
+        );
+        assert!((d.late_gain - 10f32.powf(-24.0 / 20.0)).abs() < 1e-6);
+        assert!((d.late_delay - 0.05).abs() < 1e-6 && (d.early_delay - 0.02).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_line_loses_sixty_decibels_in_the_decay_time_and_high_frequencies_decay_by_the_ratio() {
+        let d = ReverbDesign::of(&hall());
+        let (lo, hi) = d.loop_gains(3.9);
+        assert!((lo - 1e-3).abs() < 1e-6, "{lo}");
+        // A ratio under 1 makes the high band decay sooner: a smaller loop gain.
+        assert!(hi < lo);
+        assert_eq!(d.loop_gains(0.0).0, 1.0);
+    }
+
+    #[test]
+    fn density_lengthens_the_network_and_diffusion_strengthens_the_allpass() {
+        let mut p = hall();
+        p.density = 0.0;
+        p.diffusion = 0.0;
+        let d = ReverbDesign::of(&p);
+        assert_eq!((d.length_scale, d.diffusion), (1.5, 0.0));
+        assert_eq!(ReverbDesign::of(&hall()).length_scale, 1.0);
+        assert!((ReverbDesign::of(&hall()).diffusion - 0.7).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_fade_blends_every_field_and_truncates_the_integers() {
+        let b = ReverbProps::blend(&ReverbProps::OFF, &hall(), 0.5);
+        assert_eq!(b.room, -5500);
+        assert!((b.decay_time - 2.45).abs() < 1e-5);
+        assert_eq!(ReverbProps::blend(&ReverbProps::OFF, &hall(), 1.0), hall());
+        assert_eq!(ReverbProps::blend(&ReverbProps::OFF, &hall(), 0.0), ReverbProps::OFF);
+    }
+
+    #[test]
+    fn a_degenerate_decay_never_divides_by_zero() {
+        let mut p = hall();
+        p.decay_time = 0.0;
+        p.decay_hf_ratio = 0.0;
+        let d = ReverbDesign::of(&p);
+        assert!(d.decay >= MIN_DECAY && d.decay_hf >= MIN_DECAY);
+    }
+}

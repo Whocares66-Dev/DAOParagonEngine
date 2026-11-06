@@ -19,8 +19,8 @@ pub mod save;
 pub use collision::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit, TreeActor, TreeObject};
 mod sound;
 pub use sound::{
-    AreaSound, Codec, Fev, FevDefinition, FevEntry, FevEnvelope, FevEvent, FevInstance, FevLayer, FevParameter, Fsb,
-    FsbSample, MusicRegion,
+    AreaSound, Codec, Fev, FevDefinition, FevEntry, FevEnvelope, FevEvent, FevInstance, FevLayer, FevParameter,
+    FevReverb, Fsb, FsbSample, MusicRegion,
 };
 mod face;
 pub use face::{Face, FaceActor, FaceBone, FaceSet};
