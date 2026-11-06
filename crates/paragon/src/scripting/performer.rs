@@ -1225,7 +1225,7 @@ impl Performer {
         paragon_core::performing::xorshift(&mut self.rng)
     }
 
-    /// The row of a swing's clip (the engine's picker, 0x00A3AFE0, lib-agent-2 anim2-hits): of the
+    /// The row of a swing's clip (`CombatAnimTable::PickAnimation` 0x00A3B0D0, the picker 0x00A3AFE0, lib-agent-2 anim2-hits): of the
     /// rows of its result that fit the hands that landed (`mask`: 1 the main hand's, 2 the off hand's,
     /// 3 both), at random, never the one it last swung for the same key (with more than two, nor the one
     /// before it). The pool is the table's, whatever clips the creature has: a row it has no clip for plays Attack v1

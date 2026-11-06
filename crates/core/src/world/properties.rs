@@ -14,6 +14,10 @@
 //!   0x0071A800: `get`, `set`, `update` and `party_get` (an id routed to the own, heroic or party-wide set).
 //! - CreatureProperties::ResetToDefaultsFromTemplate 0x00795E20 and CloneDefaultProperties 0x00796170: `default`, every
 //!   property resetting to it when a template loads.
+//! - CreatureProperties::LoadDefinitions 0x007964F0 (a property per row of properties.gda, its Min and Max by `SetLimitsFromRow`,
+//!   the regeneration properties from the NonCombatEffect and CombatEffect columns): `Functions::property_rows`.
+//! - CreaturePropertyAttribute::WriteToSave 0x0079CA00 and ReadFromSave 0x0079D200 (the base, field 16301 0x3FAD, after the simple
+//!   property's): `restore_property`, the reader being DAOLib's.
 //! - CreatureProperties::Load 0x00795E30, WriteToSave 0x00797000, WriteToSaveList 0x00796CD0 and the properties' ReadFromSave
 //!   0x0079D1E0-0x0079D230, WriteToSave 0x0079C9E0-0x0079CA80: `restore_property`, `restore_regeneration`.
 //! - CreaturePropertySimple::GetBase 0x00795A10, SetBase 0x0079C6B0, GetTotal 0x0079C6D0; CreaturePropertyAttribute::

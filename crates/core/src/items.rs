@@ -10,6 +10,11 @@
 //! backpack, plot items and purse are the party object's (`World::pack_of`), held once; equipment stays on
 //! each creature. A creature outside the pool, a placeable and a store keep their own.
 //!
+//! Read and not ported (INFERRED, #169): `CItem::GetInventorySize` 0x00A66570 reads bitm_base's InvSlotWidth and InvSlotHeight (-1
+//! where none) for the item's data tree (`CCItem::RegisterDataTree` 0x007546F0), which `ItemView` has no field for, whether the
+//! inventory movie reads them being unread; `ListItemLocation::ReAddItem` 0x007CA770 (a backpack's slot) takes an item out and
+//! adds it again with the inventory flags 0x46 (no events, no alert, no new mark), its callers being unread.
+//!
 //! An item's own properties (the `.uti`'s PropertiesList, AddItemProperty) are item_props.rs's. An item's heraldry is
 //! kept (SetItemHeraldry); the model it repaints is the host's.
 
@@ -364,7 +369,8 @@ fn active_set(world: &World, creature: u32) -> i32 {
 }
 
 /// A creature's weapon set switched as `CommandSwitchWeaponSet`'s sub-action 22 does it
-/// (`CCCreature::ForScript_SwitchWeaponSet` 0x006A8FA0, commands.md): -1 the next set after the
+/// (the handler `CSSubActionHandler::SwitchWeaponSet` 0x007A1ED0, which does nothing, -3, for an owner that is not a creature, else
+/// `CCCreature::ForScript_SwitchWeaponSet` 0x006A8FA0, commands.md): -1 the next set after the
 /// active one, a set past the creature's two (compared unsigned) nothing. With the caller's scripts and
 /// tables, so the switch's UNEQUIP and EQUIP reach the creature's script: player_core's handlers take a
 /// conditioned mode off and put the item set's bonus on (#321).

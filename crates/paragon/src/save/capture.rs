@@ -471,7 +471,7 @@ fn placeable_of(world: &World, id: u32, o: &Object, live: Live<'_>) -> SavedPlac
     }
 }
 
-/// A store as the engine writes it (STO1, 0x007EB510): its money, marks, buy lists and stock. Its variables are not
+/// A store as the engine writes it (STO1, 0x007EB510) and reads it (`Store::LoadFromStruct` 0x007EB7F0): its money, marks, buy lists and stock. Its variables are not
 /// saved (the struct has none), nor its items' trade state (item +0x5C0).
 fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
     let d = o.store.clone().unwrap_or_default();

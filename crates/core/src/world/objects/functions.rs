@@ -95,7 +95,7 @@ pub(super) fn plot_summary(text: &str) -> &str {
 impl Functions<'_> {
     /// `CCObject::OnAnimEventVFXInstant` (0x00696DE0), the animation event 38 "VFXInstant" of a clip: the event's string is
     /// the visual effect's row (`ForScript_StringToInt`, 0x004C0950, `wcstol` with base 0); a row of 0, or a model whose
-    /// level of detail is above 2 (`Lod::IsModelLevelAtMost2`, the host's: `model_level_at_most_2`), does nothing. Else an
+    /// level of detail is above 2 (`Lod::IsModelLevelAtMost2` 0x007C4990, the model's level below 3: the host's, `model_level_at_most_2`), does nothing. Else an
     /// instant type-4 effect (duration type 1, int 0 the row, duration 0) with the object as its creator is added to the
     /// object's effects holder (`SEffectsHolder::AddEffect`, 0x007A1920): an instant visual is never kept, so it goes to the
     /// host to play once (`World::instant_visuals`). The host calls this where its clip raises the event.

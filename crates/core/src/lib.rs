@@ -124,6 +124,7 @@ pub use commands::{
 pub use creature_update::{HEARTBEAT2, ROAM_DIST_EXCEEDED, raise_update_events};
 pub use creature_update::{
     ambient_clock_due, ambient_continue, ambient_idle_row, effect_input_groups, movement_sound_gait,
+    should_play_movement_sound,
 };
 pub use effects::animation::{
     DEATH_EFFECTS, EFFECT_KNOCKDOWN, EFFECT_PARALYZE, PoseClip, effect_start_row, end_execute_effect,

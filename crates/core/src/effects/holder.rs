@@ -23,9 +23,10 @@ impl Functions<'_> {
 }
 
 /// `SEffectsHolder::HasEffectOfType` (0x0079F6C0): whether the list holds an effect of the type (`EffectMatcher::TypeIs` as
-/// the only matcher, through `EffectList::CollectEffectsMatchingPattern`). Whether that collection passes over an
-/// invalid effect is not read: INFERRED that it does, as the apply's "already held" test (0x007A0E30 at 0x007A11DC) has
-/// always been taken here.
+/// the only matcher, through `EffectList::CollectEffectsMatchingPattern` 0x00A64A80). That collection keeps every effect the matchers
+/// accept (`CGameEffect::MatchesAll` 0x00A64770 runs only them) and does not itself skip an invalid one, which the exe keeps listed
+/// until the next update pass; Paragon drops it at once (manager.rs), so nothing tells the two apart but a walk taken between,
+/// and the test here passes over the invalid one the apply's "already held" test (0x007A0E30 at 0x007A11DC) has always passed.
 pub fn has_effect_of_type(effects: &[EffectData], kind: i32) -> bool {
     effects.iter().any(|e| e.kind == kind && !e.invalid)
 }

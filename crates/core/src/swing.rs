@@ -41,7 +41,8 @@ pub const ATTACK_SWING: i32 = 107;
 /// The swings a creature is given clips for (level.rs).
 pub const SWINGS: [i32; 10] = [107, 106, 138, 139, 140, 102, 105, 182, 191, 192];
 
-/// The swings' rows and the weapon hands they are for (nosynccombatanims, table 104: WeaponWield 1
+/// The swings' rows and the weapon hands they are for (nosynccombatanims, table 104, which `CombatAnimTable::Load` 0x00A3B240
+/// reads into a key's rows by result, wield mask and target: here the table's rows as the swing's two pools; WeaponWield 1
 /// the main hand's, 2 the off hand's, as a dual wielder's "|Left" clips): the hits, then the misses.
 pub const HIT_ROWS: [(i32, u8); 6] = [(107, 1), (106, 1), (138, 1), (139, 2), (140, 2), (102, 2)];
 pub const MISS_ROWS: [(i32, u8); 4] = [(105, 1), (182, 1), (191, 2), (192, 2)];

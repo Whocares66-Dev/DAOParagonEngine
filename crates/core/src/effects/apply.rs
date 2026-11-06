@@ -141,7 +141,8 @@ impl Functions<'_> {
         if e.kind == TYPE_VISUAL_EFFECT {
             start_visual(&mut e, target);
         }
-        // A temporary effect's age is the manager's update step added to its elapsed time (`AgeEffect` 0x007A0B10, `CGameEffect::AddElapsed`
+        // A temporary effect's age is the manager's update step added to its elapsed time (`EffectsManager::Update` 0x007A1500 runs
+        // `AgeEffect` 0x007A0B10 over every effect, which here is the end time on the world's clock, so no pass is made; `CGameEffect::AddElapsed`
         // 0x0079F2A0 clamping it to the duration), and it ends when the two are equal: the same as an end time on the world's clock.
         if e.duration_type == DURATION_TEMPORARY {
             e.ends = Some(now + f64::from(e.duration));

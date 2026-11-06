@@ -57,8 +57,8 @@ pub const FLAG_DISABLE_SKILLS: i32 = 32;
 pub const FLAG_DISABLE_ITEMS: i32 = 64;
 pub const FLAG_DISABLE_INPUT: i32 = 128;
 
-/// The flags of an object's valid effects together (the exe's 0x00A64740 over the effects holder, skipping the invalid
-/// ones) with, for a creature, its base flags (0x006A9000: its appearance record's row +0xA0 of the table at
+/// The flags of an object's valid effects together (the exe's 0x00A64740 over the effects holder, `EffectList::GetEffectFlags`
+/// 0x00A646E0 OR-ing each listed effect's +0x3C and skipping the invalid ones, +0x48 not 0) with, for a creature, its base flags (0x006A9000: its appearance record's row +0xA0 of the table at
 /// 0x00C0CB78, effect_access.md, "GetEffectsFlags"): 0 for an area, the module or an object not there. The word is
 /// apr_base's `DefaultEffectFlags`: the appearance entry's loader (`AppearanceCache::AppearanceEntry` vfunction2) reads
 /// the column hash 0x88D2A3E7 into +0xA0 at 0x0074842D-0x0074843C.

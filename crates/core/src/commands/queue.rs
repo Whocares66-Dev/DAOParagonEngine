@@ -3,7 +3,7 @@
 use super::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLAG_DEACTIVATE, FLAG_PLAYER,
     FLY, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PLAYER_COMMAND_ADDED,
-    SHEATHING, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, UNEQUIP_ITEM, USE_ABILITY, WAIT,
+    SHEATHING, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT,
 };
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
@@ -675,6 +675,8 @@ pub fn queue_player_command(world: &mut World, object: u32, mut command: Command
     let behaviour = match (command.kind, same) {
         (USE_ABILITY, false) => USE_ABILITY_ADD_BEHAVIOUR,
         (USE_ABILITY, true) => USE_ABILITY_ADD_BEHAVIOUR_SELF,
+        (USE_OBJECT, false) => USE_OBJECT_ADD_BEHAVIOUR,
+        (USE_OBJECT, true) => USE_OBJECT_ADD_BEHAVIOUR_SELF,
         // Another type's row is not carried here (`World` holds no tables): its add behaviour from the tables a script
         // reads, which the host's orders do not have, so appended.
         _ => -1,
@@ -687,6 +689,11 @@ pub fn queue_player_command(world: &mut World, object: u32, mut command: Command
 /// carries no tables (the follow's row 20 is kept so, follow.rs).
 const USE_ABILITY_ADD_BEHAVIOUR: i32 = 2;
 const USE_ABILITY_ADD_BEHAVIOUR_SELF: i32 = 1;
+
+/// commands.gda's row 31, Use Object: AddBehavior 2, a hard clear, and AddBehaviorSelf 1, a soft one (read with Ghilana from
+/// the install's commands.gda): what `Orders::UseObject`'s QueuePlayerCommand (0x007F6550) gets from override -1.
+const USE_OBJECT_ADD_BEHAVIOUR: i32 = 2;
+const USE_OBJECT_ADD_BEHAVIOUR_SELF: i32 = 1;
 
 fn queue_new_command(world: &mut World, object: u32, mut command: CommandData, behaviour: i32, front: bool) -> bool {
     if world.get(object).is_none() {

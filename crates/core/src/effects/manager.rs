@@ -1,5 +1,5 @@
 //! The effects manager's own parts (`EffectsManager`, 0x007A.... and 0x0079F...): its one walk over a holder's effects with
-//! matchers (`ForEachMatchingEffect` 0x0079F5D0, `CGameEffect::MatchesAll` 0x00A64770), the three callbacks it is given to
+//! matchers (`ForEachMatchingEffect` 0x0079F5D0, `CGameEffect::MatchesAll` 0x00A64770; `EffectList::CollectEffectsMatchingPattern` 0x00A64A80 keeps those it accepts, `EffectList::RemoveEffect` 0x00A64840 takes one out of the list and refreshes the top animation effect, which is found on demand here, `effects/animation.rs`), the three callbacks it is given to
 //! remove effects with, and the native handlers of the types it has no script for that change a holder's numbers: movement
 //! rate (9 and 11), alpha (10) and camera shake (6).
 //!

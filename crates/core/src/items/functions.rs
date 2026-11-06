@@ -315,7 +315,9 @@ impl Functions<'_> {
             }
             380 => {
                 // CountItemsByTag (0x00666210, inventory.md): a stack counts its size where the
-                // item stacks, else 1; a creature's backpack and equipment.
+                // item stacks, else 1; a creature's backpack and equipment. A placeable's, a store's and the party's
+                // (`ItemPossessor::CountItemsByTag` 0x007630D0, `TakeItemsByTag` 0x00763070) go to its one inventory, a possessor
+                // with none answering 0 and an empty move: the same walk over what it holds.
                 let o = m.pop_object()?;
                 let tag = m.pop_string()?;
                 let count = self.held_by_tag(o, &tag).into_iter().map(|i| self.count_of(i)).sum();

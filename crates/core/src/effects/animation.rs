@@ -35,7 +35,7 @@ pub fn animation_priority(data: Option<&dyn crate::world::game::Data>, e: &Effec
 }
 
 /// The creature's top effect as its `EffectList` keeps it (at creature +0x158, 0x004621C0): the effect of the highest
-/// animation priority above 0, the latest of equals (`EffectList::FindTopAnimationEffect` 0xA64640 scans from the back and
+/// animation priority above 0, the latest of equals (`EffectList::FindTopAnimationEffect` 0x00A64640 scans from the back and
 /// keeps the first it met; a new effect takes the top at a priority no lower). Which effects that list holds is not read inferred.
 /// (`EffectsHolder::GetTopEffectAnimation` 0x0079F240 and `GetTopEffectAnimationPriority` 0x0079F270 read its +0x34 and
 /// `GetAnimationPriority`; the holder's slot 17 gives the list.)

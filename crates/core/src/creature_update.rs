@@ -181,6 +181,23 @@ pub fn effect_input_groups(flags: i32) -> (bool, bool) {
     (flags & 0x80 != 0, flags & 0x01 != 0)
 }
 
+/// Whether a creature's footsteps, foley and vegetation sounds play (`Audio::ShouldPlayMovementSound` 0x007C4A80, called by
+/// `PlayMovementSoundInstance`-side callers 0x0069E818, 0x006A554D and 0x006AAADD): never refused for a creature whose
+/// `Sound_Monster_Size` (+0x934) is not Medium or Small (the hashes 0x0D0ED12A and 0xCE0A5368, DAOLib dev/AUDIO.md 8.3), nor for
+/// one whose model draws at any level of detail but 3 (the model state at +0x150, `AnimBase` slot 0x64). At level 3 (far, the
+/// lowest) such a creature is heard only in a conversation or a cutscene (game modes 4 and 5): the party's own footsteps are not
+/// played from the far lod of an explore frame.
+pub fn should_play_movement_sound(size: &str, model_level: usize, mode: crate::interface::GameMode) -> bool {
+    let medium_or_small = size.eq_ignore_ascii_case("Medium") || size.eq_ignore_ascii_case("Small");
+    if medium_or_small && model_level == 3 {
+        return matches!(
+            mode,
+            crate::interface::GameMode::Dialog | crate::interface::GameMode::Cutscene
+        );
+    }
+    true
+}
+
 /// The movement-sound state's gait, +0x954 (`CCCreature::UpdateMovementSoundState` 0x006AD8F0, after `UpdateSoundEmitters`): by the
 /// mover's state byte (+0xB20, copied to +0x958) it is 0 for states 0 and 3, runs down by the frame's seconds to 0 for states
 /// 1 and 4, and builds up by them to 1 for state 2; any other state leaves it. The footstep key (`BuildFootDownSoundKey`
@@ -303,6 +320,17 @@ mod tests {
         assert!(updates_combatant(&w, c) && !updates_free(&w, c));
         w.get_mut(c).unwrap().state.insert("combatant", 1);
         assert!(updates(&w, c) && !updates_combatant(&w, c));
+    }
+
+    /// `Audio::ShouldPlayMovementSound` 0x007C4A80: only a medium or small creature drawn at the lowest level of detail goes
+    /// quiet, and not in a conversation or a cutscene.
+    #[test]
+    fn a_far_medium_creatures_steps_are_heard_only_in_dialogue_and_cutscenes() {
+        use crate::interface::GameMode::{Cutscene, Dialog, Explore};
+        assert!(!should_play_movement_sound("Medium", 3, Explore));
+        assert!(should_play_movement_sound("Medium", 3, Dialog) && should_play_movement_sound("Small", 3, Cutscene));
+        assert!(should_play_movement_sound("Medium", 2, Explore));
+        assert!(should_play_movement_sound("Large", 3, Explore));
     }
 
     #[test]

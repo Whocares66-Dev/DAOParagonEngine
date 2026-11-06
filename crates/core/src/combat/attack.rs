@@ -966,7 +966,8 @@ pub fn combat_humanoid_look(f: &Functions<'_>, appearance: i32) -> bool {
 /// What [`deathblow_row`] answers where the start handler refuses (the weapon class test): no kill, no clip.
 pub const DEATHBLOW_REFUSED: i32 = -1;
 
-/// The row of table 102 a deathblow plays (the start handler `0x00745E10`, read by lib-agent-2, cbt-db; the pseudo-code there): a
+/// The row of table 102 a deathblow plays (`CombatAnimTable::PickRandomAnimation` 0x00A3A510 for the exact match and `rand() % n`;
+/// the start handler `0x00745E10`, read by lib-agent-2, cbt-db; the pseudo-code there): a
 /// non-zero `kind` from the script is the row itself; otherwise an exact match of `Partsbased`, `PiercingType`, `Position`,
 /// `Appearance` and `WeaponWield`, then `rand() % n` among the n rows that match (called only for n > 1). 0 where there is no
 /// row (a weapon whose PiercingType is neither 1 blade nor 2 blunt, a target that takes none, no match): the attacker then plays
@@ -1200,7 +1201,7 @@ impl Functions<'_> {
             }
             695 => {
                 // GetAttackImpactDamageEffect (0x0065E180): the kept effect of that id, else an
-                // empty one. It is taken, not copied: the store's getter (0x007C3770) removes the effect
+                // empty one. It is taken, not copied: the store's getter (0x007C3770, finding it by `CCCombatData::FindImpactEffect` 0x007C36E0 on the effect's id) removes the effect
                 // from its list (std::remove and erase, 0x004E9640) and the command deletes it after the
                 // script's copy is made, so a second impact event for the same effect (a clip with two
                 // AttackImpact at one time, the bear's atk_v3) finds none and strikes for nothing; seen in

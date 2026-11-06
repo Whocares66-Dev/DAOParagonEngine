@@ -215,7 +215,7 @@ pub fn perform_use_object(world: &mut World, user: u32, object: u32, action: i32
 
 /// `Orders::Attack` as a click gives it: the member's work cleared, an ATTACK command of the player's added, and the combat
 /// data's attack target (+4) written at once (`PerformActionOnTarget` case 4 writes it after the order, 0x00712A60).
-fn attack_order(world: &mut World, member: u32, target: u32) {
+pub(crate) fn attack_order(world: &mut World, member: u32, target: u32) {
     if world.creature_dead(member) {
         return;
     }

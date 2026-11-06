@@ -357,6 +357,12 @@ impl Plugin for CreatureSoundPlugin {
     }
 }
 
+/// `Audio::ShouldPlayMovementSound` (0x007C4A80) for a creature: its size, the level of detail its band draws and the game's mode.
+fn movement_sound_allowed(w: &paragon_core::World, id: u32, m: &Materials) -> bool {
+    let lod = crate::creature::model_lod::lod_of_band(paragon_core::band(w, id));
+    paragon_core::should_play_movement_sound(&m.size, lod, w.interface.game_mode)
+}
+
 /// The game's position of an entity, metres.
 fn game_at(g: &GlobalTransform) -> Vec3 {
     to_game(g.translation())
@@ -415,6 +421,9 @@ fn gait_and_vegetation(
         let Some(m) = materials(&install.0, &world.0, so.0) else {
             continue;
         };
+        if !movement_sound_allowed(&world.0, so.0, &m) {
+            continue;
+        }
         if let Some(path) = cell_text(&install.0, "sound_vegetation_type.gda", i32::from(veg), &m.size) {
             let controlled = so.0 == world.0.hero();
             play_event(&mut mixer, &listener, &path, at, !controlled, &[], "vegetation");
@@ -514,6 +523,10 @@ fn clip_sounds(
             continue;
         }
         let Some(m) = materials(install, w, so.0) else { continue };
+        // The footsteps and the foley, and the vegetation's rustle, are the movement sounds the gate refuses for a far model.
+        if matches!(ev.id, 14 | 17) && !movement_sound_allowed(w, so.0, &m) {
+            continue;
+        }
         let ground = game_at(g);
         let controlled = so.0 == w.hero();
         let body = ground + Vec3::Z * 0.9;

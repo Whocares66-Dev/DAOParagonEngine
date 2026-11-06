@@ -87,6 +87,13 @@ fn row_of(
     data?.placeable_state(p.appearance, state)
 }
 
+/// Read and not ported (INFERRED, #169): `CCPlaceable::RefreshActionLabels` 0x0074C760 fills the placeable's two action label texts
+/// (+0x488, +0x4BC) from placeable_interactions' (table 100) StrRef, or DisabledStrRef and Label where the cursor's rule disables the
+/// action; Paragon draws no action text, the cursor being the table's CursorID (input/cursor.rs). `CCPlaceable::
+/// OnAnimEventProjectileLoad` 0x00751410, the animation event of a placeable that shoots (it finds the item in its inventory whose
+/// bitm_base row has a projectile and makes the arrow with the placeable as its source), has no content here: no placeable of
+/// the main game is known to fire.
+///
 /// `CCPlaceable::GetAction` (vtable +0x100, 0x0074C720, ID 17858): the action its current state offers, `index` 0 the row's
 /// Action0 and 1 its Action1 (`PlaceableStateTable::GetAction` 0x00A3BAE0), 0 with no state controller. The exe also answers
 /// 0 for an Action1 of 4 while a byte at +0x2C4 is set (what sets it is not read: INFERRED, never set here), which
