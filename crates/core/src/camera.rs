@@ -50,6 +50,12 @@ pub const TILT_KEY_RATE: f32 = 0.4;
 /// in (0x00C038E4), the release's top speed (0x00C038E0) and its gain a second (0x00C038D8; times 0x00C038DC in the band).
 pub const PULL_RADIUS: f32 = 0.25;
 pub const PULL_MASK: u32 = 0x1024;
+/// The wide sphere test's radius scale (`CameraRig::IsSphereClear` 0x006C28B0, 10.0 at 0x00C038F0) and the ray's mask
+/// (`IsTacticalViewClear` 0x0076F380, 32 where the call passes it).
+const WIDE_SCALE: f32 = 10.0;
+const TACTICAL_RAY_MASK: u32 = 0x20;
+/// The seconds the close view's resume pitch eases over (`UpdatePitch` 0x0076F1B0, 0.1 at 0x00C0E01C).
+const CLOSE_PITCH_EASE: f32 = 0.1;
 /// The tactical pan's clearance sphere (`CameraRig::IsSphereClear` 0x006C28B0, not the wide one), metres.
 pub const CLEAR_RADIUS: f32 = 0.25;
 const PULL_IN: f32 = 15.0;
@@ -203,6 +209,13 @@ pub fn pending_zoom(setting: f32, pending: f32, dt: f32) -> (f32, Option<f32>) {
     }
 }
 
+/// A wheel notch's worth of the zoom (`AddWheelZoomIn` 0x007EDB60, `AddWheelZoomOut` 0x007EDB90): the message adds its notch
+/// to the accumulator only while input 23 (`ControlCameraZoomIn`, the key held) is not down, for the out notch too (both
+/// test 0x17).
+pub fn wheel_notch(notch: f32, zoom_in_held: bool) -> f32 {
+    if zoom_in_held { 0.0 } else { notch }
+}
+
 /// The scene's zoom eased toward the setting over the frame (the orbit, 0x006C2DB5-0x006C2E9A: at most the manager's 0.15 s,
 /// in substeps of at most 15 ms): spd = min(spd + 20 |d| h, 2), s by min(spd h, |d|). On the -1 to 1 scale: s = (z + 1) / 2.
 pub fn ease_zoom(zoom: &mut f32, speed: &mut f32, goal: f32, dt: f32) {
@@ -266,7 +279,8 @@ pub struct Camera {
     pub yaw: f32,
     /// The close view's pitch, radians from straight above.
     pub pitch: f32,
-    /// The controller's zoom setting (-1 tactical to 1 close, the +0x48), and the scene's zoom eased toward it.
+    /// The controller's zoom setting (-1 tactical to 1 close, the +0x48), and the scene's zoom eased toward it: `zoom` is
+    /// `CameraControllerBase::Zoom` (0x007EE7E0), the scene's 0..1 zoom mapped back onto the setting's range.
     pub zoom: f32,
     pub setting: f32,
     pub zoom_speed: f32,
@@ -276,7 +290,23 @@ pub struct Camera {
     pub tactical_view: bool,
     /// The close pitch kept as the view went out (+0x98, 65505 none), radians.
     pub pitch_kept: Option<f32>,
-    /// The tactical view's pan over the ground (the game's x and y), as the view's tests last kept it.
+    /// The pitch the close view resumes at (+0x94, degrees): 85, eased toward 45 while the tactical view is blocked
+    /// (`UpdatePitch` 0x0076F1B0, which hands it on as +0x20 to the orbit's blend).
+    pub close_pitch: f32,
+    /// The mouse's pitch locked (+0x5C): `SetPitchLockForView` (0x0076EA90) sets it to the view flag at each switch, and the
+    /// band's pitch while the close pitch is kept clears it.
+    pub pitch_lock: bool,
+    /// The area is a level of rooms (+0x9D, `IsCurrentAreaRoomLevel` at `SyncZoomToScene` 0x0076FD70): its tactical camera
+    /// casts no collision and its pan is not tested.
+    pub room_level: bool,
+    /// The tactical view is blocked (+0x9E): the zoom was taken back to 0.5 because the camera's place met the level, and
+    /// stays out of the tactical view until `ReleaseBlockedTactical` (0x0076FBC0) finds the wide test clear.
+    pub view_blocked: bool,
+    /// The scene flagged the tactical camera's place as in the level (+0x26, `FlagControllerBlocked` 0x006C2930 from
+    /// `UpdateTacticalCollision` 0x006C3180): lets a zero change of the zoom through, and is cleared by any change.
+    pub zoom_blocked: bool,
+    /// The tactical view's pan over the ground (the game's x and y), as the view's tests last kept it: the focus's offset
+    /// (`GetFocusOffset` 0x0076EBB0, the controller's +0xF0 and +0x100 summed).
     pub pan: [f32; 2],
     /// The pan the player's input asks for this frame (an arrow, the screen's edge or the middle button's grab, without the
     /// act button): the frame's `TacticalStep` goes to `PlayerPan` with it, and takes it.
@@ -285,7 +315,7 @@ pub struct Camera {
     pub target_was: Option<[f32; 2]>,
     /// `PullToParty`'s speed back toward the party (the controller's +0xEC), m/s.
     pub pull_party: f32,
-    /// The pivot's height, eased to the creature's.
+    /// The pivot's height, eased to the creature's (`CameraControllerBase::GetPivotOffset` 0x007EDC40 gives it as (0, 0, h)).
     pub height: f32,
     /// The party's height the tactical blend takes the focus to (the controller's +0xE8), eased; none until placed.
     pub party_z: Option<f32>,
@@ -314,10 +344,12 @@ pub struct Camera {
     pub release: f32,
     pub placed: Option<[f32; 3]>,
     /// The orbit's focus this frame (the controller's +0x70, written by `UpdateFocus` 0x00771250), the followed creature's
-    /// place and the pan, or the ease; the roof fade's test.
+    /// place and the pan, or the ease; the roof fade's test. `GetFocus` (0x0076EC30) hands it on.
     pub focus: Option<[f32; 3]>,
 }
 
+/// The controllers' constructors (`CameraControllerExplore` 0x0076F890, `CameraControllerBase` 0x007EE9B0): the state a new
+/// process starts with, the setting at the close end and the kept pitch none.
 impl Default for Camera {
     fn default() -> Self {
         Self {
@@ -330,6 +362,11 @@ impl Default for Camera {
             zoom_pending: None,
             tactical_view: false,
             pitch_kept: None,
+            close_pitch: RESET_PITCH,
+            pitch_lock: false,
+            room_level: false,
+            view_blocked: false,
+            zoom_blocked: false,
             pan: [0.0; 2],
             pan_wanted: None,
             target_was: None,
@@ -374,7 +411,8 @@ impl Camera {
         (self.zoom + 1.0) / 2.0
     }
 
-    /// How far into the tactical blend: 0 in the close view, 1 at the tactical view.
+    /// How far into the tactical blend: 0 in the close view, 1 at the tactical view (`GetViewBlend(true)` 0x0076EAB0; its
+    /// other way, toward the close view, only scales the sideways term `UpdateFocus` multiplies by the unwritten zero).
     pub fn toward_tactical(&self) -> f32 {
         (1.0 - self.scene() / CLOSE_FROM).clamp(0.0, 1.0)
     }
@@ -386,25 +424,28 @@ impl Camera {
         self.grab = None;
     }
 
-    /// After a conversation the zoom is snapped to the setting (CAMERA.md "After a conversation", `GameModeDialog::Leave`).
+    /// After a conversation the zoom is snapped to the setting (CAMERA.md "After a conversation", `GameModeDialog::Leave`):
+    /// `SyncZoomToScene` (0x007EE980, explore's 0x0076FD70), the scene's zoom set from [`Camera::normalized_setting`].
     pub fn snap_zoom(&mut self) {
         self.zoom = self.setting;
         self.zoom_speed = 0.0;
     }
 
     /// The explore update's order (0x007714B0): the view's switch (0x0076FBF0), then the base update's input and zoom. A
-    /// wheel notch is a message adding one to the controller's +0x44 (0x0070BD70/0x0070BD90), the keys held
-    /// MouseZoomSensitivity x dt x 5 of them (ReadInput 0x007EE1E0-0x007EE250, 5.0 at 0x00B02CD0), and the setting moved by
-    /// those times the step MouseZoomSensitivity x 0.05 (`CameraControllerExplore::Update` 0x007714B0, 0.05 at 0x00C0E008): a
-    /// notch a tenth of z at the default 2. A script's pending zoom goes first and the input is dropped while it lasts
-    /// (0x007EEB70). Then the scene's zoom eases to the setting and the pitch follows.
-    /// Not ported: OnZoomChanged's stop at 0.5 where the tactical view isn't clear (0x0076FAA0, 0x0076F380: never in a level
-    /// of rooms; elsewhere the sphere test #336 found Paragon's collision scene can't yet answer), and ClampZoom's tutorial
-    /// event 0x429 (0x007EE680: Paragon has no TutorialControl).
-    pub fn zoom_frame(&mut self, input: ZoomInput, dt: f32) {
+    /// wheel notch is a message adding one to the controller's +0x44 (0x0070BD70/0x0070BD90, see [`wheel_notch`]), the keys
+    /// held MouseZoomSensitivity x dt x 5 of them (ReadInput 0x007EE1E0-0x007EE250, 5.0 at 0x00B02CD0), and the setting moved
+    /// by those times the step MouseZoomSensitivity x 0.05 (`CameraControllerExplore::Update` 0x007714B0, 0.05 at
+    /// 0x00C0E008): a notch a tenth of z at the default 2. That move is `ApplyZoomDelta` (0x007EDBD0): it runs for a change
+    /// of zero only while the scene's flag (+0x26, [`Camera::zoom_blocked`]) is up, and ends in `OnZoomChanged`
+    /// ([`Camera::zoom_changed`]). A script's pending zoom goes first and the input is dropped while it lasts (0x007EEB70).
+    /// Then the scene's zoom eases to the setting and the pitch follows. `scene` answers the tactical view's clearance.
+    /// Not ported: ClampZoom's tutorial event 0x429 (0x007EE680: Paragon has no TutorialControl).
+    pub fn zoom_frame(&mut self, input: ZoomInput, scene: Option<&dyn Sweeps>, dt: f32) {
         let (setting, flag, keep) = view_switch(self.zoom, self.setting, self.tactical_view);
         self.setting = setting;
         self.tactical_view = flag;
+        // `SetPitchLockForView` (0x0076EA90), the switch's next step (0x0076FCB5): the table 0x00B1D928 is {0, 1}.
+        self.pitch_lock = flag;
         if keep && self.pitch_kept.is_none() {
             self.pitch_kept = Some(self.pitch);
         }
@@ -412,43 +453,120 @@ impl Camera {
             let (setting, still) = pending_zoom(self.setting, pending, dt);
             self.setting = setting;
             self.zoom_pending = still;
-        } else if input.notches != 0.0 && !input.dialogue {
-            let step = input.sensitivity * ZOOM_STEP;
-            self.setting = (self.setting + input.notches * step).clamp(-1.0, 1.0);
+        } else if (input.notches != 0.0 || self.zoom_blocked) && !input.dialogue {
+            let change = input.notches * input.sensitivity * ZOOM_STEP;
+            self.setting += change;
+            self.zoom_changed(change, scene);
         }
         let was = self.zoom;
         ease_zoom(&mut self.zoom, &mut self.zoom_speed, self.setting, dt);
-        self.update_pitch(was);
+        self.update_pitch(was, dt);
+    }
+
+    /// The setting changed by `change`: `CameraControllerExplore::OnZoomChanged` (0x0076FAA0), then the base's (`ClampZoom`
+    /// 0x007EE680).
+    /// - In the tactical view, with the scene's flag up (the camera's place is in the level), the setting goes back to at
+    ///   least 0.5 and the view is blocked ([`Camera::view_blocked`]), so it stays out until [`Camera::release_blocked_tactical`].
+    /// - Out of it, a change toward the tactical view where [`Camera::tactical_view_clear`] fails stops the setting at 0.5
+    ///   or more; a change toward the close view lifts the block.
+    /// - The base clamps to [-1, 1] and clears the scene's flag.
+    fn zoom_changed(&mut self, change: f32, scene: Option<&dyn Sweeps>) {
+        if self.tactical_view {
+            if self.zoom_blocked {
+                self.setting = self.setting.max(CLOSE_VIEW_ZOOM);
+                self.view_blocked = true;
+            }
+        } else {
+            if change < 0.0 && !self.tactical_view_clear(scene, false) {
+                self.setting = self.setting.max(CLOSE_VIEW_ZOOM);
+            }
+            if change > 0.0 {
+                self.view_blocked = false;
+            }
+        }
+        self.setting = self.setting.clamp(-1.0, 1.0);
+        self.zoom_blocked = false;
+    }
+
+    /// `IsTacticalViewClear` (0x0076F380) with `CameraRig::GetOrbitPlace` (0x006C3270) and `IsSphereClear` (0x006C28B0): the
+    /// camera at the far radius about the pivot, at the yaw and pitch it has, meets nothing under 0x1024 in a sphere of
+    /// 0.25 m, or of 2.5 m (`wide`, 10 times the radius) and with the ray from there to the pivot clear under 0x20 too. A
+    /// level of rooms is always clear, as is a world with no scene or no focus yet.
+    pub fn tactical_view_clear(&self, scene: Option<&dyn Sweeps>, wide: bool) -> bool {
+        let (Some(scene), Some(focus)) = (scene, self.focus) else {
+            return true;
+        };
+        if self.room_level {
+            return true;
+        }
+        let pivot = add(focus, [0.0, 0.0, self.pivot_height()]);
+        let place = add(pivot, scale(orbit_direction(self.yaw, self.pitch), FAR_RADIUS));
+        let radius = if wide { WIDE_SCALE * PULL_RADIUS } else { PULL_RADIUS };
+        scene.sphere_clear(place, radius, PULL_MASK) && (!wide || scene.ray_clear(place, pivot, TACTICAL_RAY_MASK))
+    }
+
+    /// `ReleaseBlockedTactical` (0x0076FBC0), the explore update's last step before the rig's: a blocked tactical view lets
+    /// go, and the setting goes to -1, once the wide test passes.
+    pub fn release_blocked_tactical(&mut self, scene: Option<&dyn Sweeps>) {
+        if self.view_blocked && self.tactical_view_clear(scene, true) {
+            self.view_blocked = false;
+            self.setting = -1.0;
+        }
+    }
+
+    /// `GetPivotOffset` (explore 0x0076F640 over the base's 0x007EDC40): the pivot's height over the focus, the switch's ramp
+    /// while it runs else the camera's, blended toward [`TACTICAL_HEIGHT`] in the band.
+    pub fn pivot_height(&self) -> f32 {
+        let base = if self.height_ramp.is_some() {
+            self.ramped
+        } else {
+            self.height
+        };
+        base + (TACTICAL_HEIGHT - base) * self.toward_tactical()
+    }
+
+    /// `GetNormalizedZoom` (0x007EE7D0 over `NormalizeZoom` 0x007EE770 and `GetZoomRange` 0x007EE750): the setting itself, not
+    /// the scene's eased zoom, from 0 tactical to 1 close.
+    pub fn normalized_setting(&self) -> f32 {
+        (self.setting + 1.0) / 2.0
     }
 
     /// `UpdatePitch` (0x0076F1B0), from the close view out: at the close view the pitch is the player's. Under it, going
     /// out, the kept pitch to 45 degrees over the band. Otherwise, at the tactical view and coming back in, the kept pitch
     /// cleared and `SetPitch(45)` with the view flag's pitch lock (0x00B1D928), which makes the orbit (0x006C2C20, mode 1)
-    /// blend the pitch by the scene's zoom from that 45 to the controller's +0x20 (85, or 45 while +0x9E: the blocked view's,
-    /// which Paragon's lack of the tactical sphere test never sets, #336); that pitch is what the close view goes on from.
-    /// `was` is the eased zoom as the controller saw it, before this frame's ease: the view flag and so the lock are from it,
+    /// blend the pitch by the scene's zoom from that 45 to the controller's +0x20, [`Camera::close_pitch`] (+0x94), which
+    /// eases there toward 85, or toward 45 while the tactical view is blocked (+0x9E), over 0.1 s; that pitch is what the
+    /// close view goes on from. In the band with a kept pitch the mouse's pitch lock is let go (+0x5C). `was` is the eased zoom as the controller saw it, before this frame's ease: the view flag and so the lock are from it,
     /// while the orbit blends after the ease, so the frame that crosses into the close view still blends, to 75 at s = 0.75.
-    pub fn update_pitch(&mut self, was: f32) {
+    pub fn update_pitch(&mut self, was: f32, dt: f32) {
         if was >= CLOSE_VIEW_ZOOM {
             return;
         }
         match self.pitch_kept.filter(|_| was > -1.0) {
             Some(kept) => {
+                self.pitch_lock = false;
                 let t = ((CLOSE_VIEW_ZOOM - was) / (CLOSE_VIEW_ZOOM + 1.0)).clamp(0.0, 1.0);
                 self.pitch = kept + (TACTICAL_PITCH.to_radians() - kept) * t;
             }
             None => {
+                let goal = if self.view_blocked { TACTICAL_PITCH } else { RESET_PITCH };
+                let gap = (goal - self.close_pitch).abs();
+                self.close_pitch = if gap >= 1e-6 {
+                    self.close_pitch + (gap / CLOSE_PITCH_EASE * dt).min(gap) * (goal - self.close_pitch).signum()
+                } else {
+                    goal
+                };
                 self.pitch_kept = None;
-                self.pitch = (TACTICAL_PITCH + (RESET_PITCH - TACTICAL_PITCH) * self.scene()).to_radians();
+                self.pitch = (TACTICAL_PITCH + (self.close_pitch - TACTICAL_PITCH) * self.scene()).to_radians();
             }
         }
     }
 
     /// The orbit's turn and tilt of the frame from the rates the input gave (ReadInput 0x007EDC60), through the engine's lag.
-    /// The tilt is the close view's only. The base update hands both on negated (0x007EEB70: the scene camera's +0x44 =
+    /// The tilt is dropped while the mouse's pitch is locked ([`Camera::pitch_lock`], +0x5C). The base update hands both on negated (0x007EEB70: the scene camera's +0x44 =
     /// -yaw, +0x48 = -tilt).
     pub fn orbit_frame(&mut self, rate_x: f32, mut rate_y: f32, dt: f32) {
-        if self.tactical() {
+        if self.pitch_lock {
             rate_y = 0.0;
         }
         let turned = lag(&mut self.yaw_speed, -rate_x, dt);
@@ -532,13 +650,15 @@ impl Camera {
         self.ramped
     }
 
-    /// Reset behind the creature when it is new (an area entered): the yaw behind its `facing` (radians about z), the pitch
-    /// lerp(45, 85, s), no pan; the zoom kept. `tall` is the creature's height.
+    /// Reset behind the creature when it is new (an area entered; `ResetBehind` 0x007EE9A0, `TurnBehind` 0x007EE880 for the
+    /// yaw, `SetTarget` 0x007EE840 having told a new creature from a switch of control): the yaw behind its `facing` (radians about z), the pitch
+    /// lerp(45, the close pitch, the setting's normalised zoom), no pan; the zoom kept. `tall` is the creature's height.
     pub fn target_entered(&mut self, facing: f32, tall: f32) {
         let forward = [-facing.sin(), facing.cos()];
         self.yaw = (-forward[1]).atan2(-forward[0]);
-        let s = self.scene();
-        self.pitch = (TACTICAL_PITCH + (RESET_PITCH - TACTICAL_PITCH) * s).to_radians();
+        // `SetPitchFromZoom` (0x0076F550, the reset's 0x00770FFD): from the setting's normalised zoom, not the eased one.
+        let s = self.normalized_setting();
+        self.pitch = (TACTICAL_PITCH + (self.close_pitch - TACTICAL_PITCH) * s).to_radians();
         self.clear_pan();
         self.target_was = None;
         self.focus = None;
@@ -592,7 +712,9 @@ impl Camera {
     /// release's speed is zeroed. Every frame after the camera is placed the release (0x006C35A0) lets the pull out by
     /// min(speed, 15) dt, held where the same capsule swept from the camera to the new place touches (mode 1 only), the speed
     /// growing by 10 a second (300 in the band, mode 2). The tactical view (mode 3) casts nothing. The manager's step is at
-    /// most 0.15 s. Inferred: the first touch along the sweep is the hit nearest its start, a capsule that overlaps at the
+    /// most 0.15 s. The mode is `UpdateCollisionMode`'s (0x0076F0B0): 1 at zc >= 0.5, 2 in the band, and at the far end 0 in a
+    /// level of rooms, else 3.
+    /// Inferred: the first touch along the sweep is the hit nearest its start, a capsule that overlaps at the
     /// pivot touches there (PhysX 2.8's sweep from an overlap was not read), the camera's look the way from the orbit's place
     /// to the pivot (the orientation +0x90 tested), and the trees' capsules (0x1000) not in Paragon's scene.
     pub fn pull_in(&mut self, ground: Option<&dyn Sweeps>, raw: [f32; 3], pivot: [f32; 3], dt: f32) -> [f32; 3] {
@@ -600,6 +722,17 @@ impl Camera {
         let close = !self.tactical();
         let band = !close && self.scene() > 0.0;
         let dir = normalize_or(sub(pivot, raw), [1.0, 0.0, 0.0]);
+        // The scene's mode 3 (`UpdateCollisionMode` 0x0076F0B0: the zoom all the way out in a level that is not of rooms)
+        // only asks whether the camera's place is in the level (`UpdateTacticalCollision` 0x006C3180), and flags the
+        // controller for the wheel (`FlagControllerBlocked` 0x006C2930); a level of rooms (mode 0) asks nothing.
+        if !close
+            && self.zoom <= -1.0
+            && !self.room_level
+            && let Some(ground) = ground
+            && !ground.sphere_clear(raw, PULL_RADIUS, PULL_MASK)
+        {
+            self.zoom_blocked = true;
+        }
         if close
             && let Some(ground) = ground
             && let Some(touch) = ground.camera_sweep(pivot, raw, PULL_RADIUS, PULL_MASK)
@@ -767,6 +900,7 @@ impl View {
     /// width and height (`IsHostileTargetInCentre` 0x00770A10) and every selected member inside a quarter of the width if the
     /// creature moved along the camera's right, of the height if along its forward. Otherwise (the first test failing, or the
     /// second) it holds only where the creature is off the screen.
+    /// The test of a move along an axis is its dot being non-zero, as `Vector3::ProjectOnto` (0x0076EA20) being non-zero.
     pub fn keeps_still(&self, focus: [f32; 2], moved: [f32; 2], watched: &Watched) -> bool {
         let view = self.camera(focus);
         let margins = |fraction: f32| [(self.size[0] * fraction).trunc(), (self.size[1] * fraction).trunc()];
@@ -819,7 +953,7 @@ impl View {
 ///   A pan is kept only if the moved camera is also clear of the level (`PanClearsLevel` 0x0076F420, #336): the camera's
 ///   place (+0x70) moved by the pan's change, a 0.25 m sphere there meeting nothing under 0x1024
 ///   (`CameraRig::IsSphereClear` 0x006C28B0, `World::OverlapSphereNearest` 0x006493E0), unless the controller's +0x9D
-///   is set, which nothing in Paragon sets (its writer is unread: inferred, #169). With no scene, or before the camera
+///   is set, which `SyncZoomToScene` (0x0076FD70) does for a level of rooms ([`Camera::room_level`]). With no scene, or before the camera
 ///   was first placed, the test passes.
 pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: Option<&dyn Sweeps>, dt: f32) {
     let at = truncate(view.at);
@@ -877,6 +1011,7 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
             ];
             // The moved camera's place: where it is, moved as the pan would move it.
             let clears = match (scene, game.placed) {
+                _ if game.room_level => true,
                 (Some(scene), Some(eye)) => scene.sphere_clear(
                     [eye[0] + trial[0] - game.pan[0], eye[1] + trial[1] - game.pan[1], eye[2]],
                     CLEAR_RADIUS,
@@ -1069,7 +1204,7 @@ mod tests {
                 pitch: 60f32.to_radians(),
                 ..Camera::default()
             };
-            game.update_pitch(z);
+            game.update_pitch(z, 0.0);
             (game.pitch.to_degrees(), game.pitch_kept)
         };
         // Close: the player's.
@@ -1088,7 +1223,7 @@ mod tests {
             zoom: 0.5,
             ..Camera::default()
         };
-        game.update_pitch(0.37);
+        game.update_pitch(0.37, 0.0);
         assert!((game.pitch.to_degrees() - 75.0).abs() < 1e-3);
     }
 
@@ -1392,5 +1527,157 @@ mod tests {
         assert_eq!(fade.value, 0.0);
         fade.follow(false, true, 0.0);
         assert_eq!(fade.value, 1.0);
+    }
+
+    /// A scene that is solid or empty everywhere (what the tactical view's clearance asks).
+    struct Solid(bool);
+    impl Sweeps for Solid {
+        fn camera_sweep(&self, _: [f32; 3], _: [f32; 3], _: f32, _: u32) -> Option<[f32; 3]> {
+            None
+        }
+        fn ray_clear(&self, _: [f32; 3], _: [f32; 3], _: u32) -> bool {
+            !self.0
+        }
+        fn sphere_clear(&self, _: [f32; 3], _: f32, _: u32) -> bool {
+            !self.0
+        }
+    }
+
+    fn tactical_zoom() -> Camera {
+        Camera {
+            zoom: -1.0,
+            setting: -1.0,
+            tactical_view: true,
+            focus: Some([0.0; 3]),
+            ..Camera::default()
+        }
+    }
+
+    const NO_INPUT: ZoomInput = ZoomInput {
+        notches: 0.0,
+        sensitivity: 2.0,
+        dialogue: false,
+    };
+
+    /// `OnZoomChanged` (0x0076FAA0) and `ReleaseBlockedTactical` (0x0076FBC0): a tactical camera whose place the scene found
+    /// in the level takes the zoom back to the close side of the band with no input, and stays out of the tactical view
+    /// until the wide test passes; the camera never sits in a wall.
+    #[test]
+    fn a_tactical_camera_in_the_level_gives_the_zoom_back_until_it_clears() {
+        let mut cam = tactical_zoom();
+        cam.zoom_blocked = true;
+        cam.zoom_frame(NO_INPUT, Some(&Solid(false)), 1.0 / 60.0);
+        assert!(cam.setting >= CLOSE_VIEW_ZOOM && cam.view_blocked && !cam.zoom_blocked);
+        // Blocked still: it stays out.
+        cam.release_blocked_tactical(Some(&Solid(true)));
+        assert!(cam.setting >= CLOSE_VIEW_ZOOM && cam.view_blocked);
+        // Clear: the setting goes all the way out again.
+        cam.release_blocked_tactical(Some(&Solid(false)));
+        assert_eq!((cam.setting, cam.view_blocked), (-1.0, false));
+        // A level of rooms is always clear, whatever the scene says.
+        let mut rooms = Camera {
+            room_level: true,
+            ..tactical_zoom()
+        };
+        assert!(rooms.tactical_view_clear(Some(&Solid(true)), true));
+        rooms.view_blocked = true;
+        rooms.release_blocked_tactical(Some(&Solid(true)));
+        assert_eq!(rooms.setting, -1.0);
+    }
+
+    /// `OnZoomChanged`: a notch toward the tactical view stops at 0.5 where the tactical camera would be in the level; a notch
+    /// back in lets a block go.
+    #[test]
+    fn zooming_out_stops_where_the_tactical_view_is_blocked() {
+        let out = ZoomInput {
+            notches: -10.0,
+            ..NO_INPUT
+        };
+        let mut cam = Camera {
+            zoom: 0.9,
+            setting: 0.9,
+            focus: Some([0.0; 3]),
+            ..Camera::default()
+        };
+        cam.zoom_frame(out, Some(&Solid(true)), 1.0 / 60.0);
+        assert_eq!(cam.setting, CLOSE_VIEW_ZOOM);
+        let mut free = Camera {
+            zoom: 0.9,
+            setting: 0.9,
+            focus: Some([0.0; 3]),
+            ..Camera::default()
+        };
+        free.zoom_frame(out, Some(&Solid(false)), 1.0 / 60.0);
+        assert!(free.setting < CLOSE_VIEW_ZOOM);
+        let mut back = Camera {
+            view_blocked: true,
+            focus: Some([0.0; 3]),
+            ..Camera::default()
+        };
+        back.zoom_frame(
+            ZoomInput {
+                notches: 1.0,
+                ..NO_INPUT
+            },
+            None,
+            1.0 / 60.0,
+        );
+        assert!(!back.view_blocked);
+    }
+
+    /// The tactical scene mode (`UpdateTacticalCollision` 0x006C3180) flags the controller only when the camera's place is in
+    /// the level and the level is not of rooms.
+    #[test]
+    fn the_tactical_cameras_place_in_the_level_flags_the_zoom() {
+        let place = |room_level: bool, scene: &Solid| {
+            let mut cam = Camera {
+                room_level,
+                ..tactical_zoom()
+            };
+            cam.pull_in(Some(scene), [0.0, 0.0, 20.0], [0.0, 0.0, 0.0], 1.0 / 60.0);
+            cam.zoom_blocked
+        };
+        assert!(place(false, &Solid(true)));
+        assert!(!place(false, &Solid(false)));
+        assert!(!place(true, &Solid(true)));
+    }
+
+    /// `SetPitchLockForView` (0x0076EA90) and `UpdatePitch` (0x0076F1B0): the mouse's pitch is locked in the tactical view and
+    /// free in the close view and while the band's pitch is the kept one's.
+    #[test]
+    fn the_mouses_pitch_is_locked_only_in_the_tactical_view() {
+        let lock = |zoom: f32, kept: Option<f32>, flag: bool| {
+            let mut cam = Camera {
+                zoom,
+                setting: zoom,
+                tactical_view: flag,
+                pitch_kept: kept,
+                ..Camera::default()
+            };
+            cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+            cam.pitch_lock
+        };
+        assert!(!lock(0.9, None, false));
+        assert!(lock(-1.0, None, true));
+        assert!(!lock(-0.5, Some(1.0), true));
+    }
+
+    /// `SetPitchFromZoom` (0x0076F550): a reset takes its pitch from the setting, not from where the eased zoom has got to.
+    #[test]
+    fn a_reset_pitch_follows_the_setting() {
+        let mut cam = Camera {
+            zoom: 1.0,
+            setting: -1.0,
+            ..Camera::default()
+        };
+        cam.target_entered(0.0, 1.75);
+        assert!((cam.pitch.to_degrees() - TACTICAL_PITCH).abs() < 1e-3);
+    }
+
+    /// `AddWheelZoomIn/Out` (0x007EDB60, 0x007EDB90): the wheel does nothing while the zoom-in key is held.
+    #[test]
+    fn the_wheel_gives_way_to_the_zoom_in_key() {
+        assert_eq!((wheel_notch(1.0, false), wheel_notch(-1.0, false)), (1.0, -1.0));
+        assert_eq!((wheel_notch(1.0, true), wheel_notch(-1.0, true)), (0.0, 0.0));
     }
 }

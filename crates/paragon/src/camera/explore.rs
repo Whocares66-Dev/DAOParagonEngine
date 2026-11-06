@@ -21,7 +21,7 @@ use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 use paragon_core::camera::{
     CLOSE_RADIUS, FAR_RADIUS, FOV_CLOSE, FOV_TACTICAL, MICKEY, ORBIT_RATE_MAX, PAN_SPEED, TACTICAL_HEIGHT,
-    TILT_KEY_RATE, View, Watched, ZOOM_KEY_RATE, ZoomInput, edge_pan, tactical_step,
+    TILT_KEY_RATE, View, Watched, ZOOM_KEY_RATE, ZoomInput, edge_pan, tactical_step, wheel_notch,
 };
 
 /// The player's turning, tilting, zooming and panning; F between it and the free camera. The numbered inputs, through
@@ -42,7 +42,11 @@ pub(super) fn controls(
         Res<crate::input::controls::MouseOptions>,
     ),
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
-    (windows, pointer): (Query<&Window, With<PrimaryWindow>>, crate::input::controls::Pointer),
+    (windows, pointer, ground): (
+        Query<&Window, With<PrimaryWindow>>,
+        crate::input::controls::Pointer,
+        Option<Res<crate::movement::ground::Ground>>,
+    ),
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     motion: Res<AccumulatedMouseMotion>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
@@ -83,19 +87,20 @@ pub(super) fn controls(
     let dt = time.delta_secs().max(1e-4);
     // The explore update's order (0x007714B0): the view's switch (0x0076FBF0), then the base update's input and zoom.
     // The zoom (Camera::zoom_frame reads the exe): a wheel notch a message, the keys held notches a second.
-    let wheel: f32 = zooms
-        .read()
-        .map(|m| match m {
-            KeyMessage::CameraZoomIn => 1.0,
-            KeyMessage::CameraZoomOut => -1.0,
-            _ => 0.0,
-        })
-        .sum();
+    // The wheel's notches count only while the zoom-in key is up (`AddWheelZoomIn` 0x007EDB60: both test input 23).
     let keys_zoom = axis(
         &inputs,
         NumberedInput::ControlCameraZoomIn,
         NumberedInput::ControlCameraZoomOut,
     );
+    let wheel: f32 = zooms
+        .read()
+        .map(|m| match m {
+            KeyMessage::CameraZoomIn => wheel_notch(1.0, inputs.down(NumberedInput::ControlCameraZoomIn)),
+            KeyMessage::CameraZoomOut => wheel_notch(-1.0, inputs.down(NumberedInput::ControlCameraZoomIn)),
+            _ => 0.0,
+        })
+        .sum();
     let notches = wheel + keys_zoom * mouse_options.zoom_sensitivity * dt * ZOOM_KEY_RATE;
     game.zoom_frame(
         ZoomInput {
@@ -103,6 +108,7 @@ pub(super) fn controls(
             sensitivity: mouse_options.zoom_sensitivity,
             dialogue: dialogue.is_playing(),
         },
+        ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
         dt,
     );
     // The orbit: the act button held past its latch (controls.rs: 30 mickeys, the motion before it dropped), the
@@ -238,6 +244,7 @@ pub(crate) fn place(
         ),
     >,
     mut pose: ResMut<CameraPose>,
+    cutoff: Res<super::cutoff::Cutoff>,
     windows: Query<&Window, With<PrimaryWindow>>,
     children: Query<&Children>,
     bones: Query<(&Name, &GlobalTransform)>,
@@ -310,12 +317,15 @@ pub(crate) fn place(
     let dt = time.delta_secs();
     game.ease_height(tall, dt);
     // The pivot's height: the switch's ramp while it runs, else the camera's (`GetPivotOffset` 0x0076F640).
-    let pivot_height = game.step_height_ramp(dt);
+    game.step_height_ramp(dt);
+    // `SyncZoomToScene` (0x0076FD70) gives the controller its level's kind (+0x9D, `IsCurrentAreaRoomLevel`).
+    game.room_level = cutoff.rooms();
     let t = game.toward_tactical();
     let s = game.scene();
-    let height = pivot_height + (TACTICAL_HEIGHT - pivot_height) * t;
+    let height = game.pivot_height();
     let radius = s * CLOSE_RADIUS + (1.0 - s) * FAR_RADIUS;
     let pitch = game.pitch;
+    // `UpdateFieldOfView` (0x0076F120): 60 in the close view, blended to 42.5 in the band by the view blend.
     let fov = (FOV_CLOSE + (FOV_TACTICAL - FOV_CLOSE) * t).to_radians();
     let size = windows
         .iter()
@@ -374,6 +384,8 @@ pub(crate) fn place(
     game.focus = Some(focus);
     game.target_was = Some([live.x, live.y]);
     let focus = Vec3::from(focus);
+    // The explore update's last step before the rig's: a blocked tactical view lets go (`ReleaseBlockedTactical` 0x0076FBC0).
+    game.release_blocked_tactical(ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps));
     let pivot = focus + Vec3::Z * height;
     let raw = pivot + radius * orbit_direction(game.yaw, pitch);
     let eye = Vec3::from(game.pull_in(

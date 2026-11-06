@@ -61,6 +61,8 @@ pub struct CutAway;
 pub struct Cutoff {
     enabled: bool,
     height: f32,
+    /// The level is of rooms (`IsCurrentAreaRoomLevel`), which the explore controller keeps as its +0x9D.
+    rooms: bool,
 }
 
 /// Off, at 0x0076FD30's default height.
@@ -69,6 +71,7 @@ impl Default for Cutoff {
         Self {
             enabled: false,
             height: CUTOFF_DEFAULT,
+            rooms: false,
         }
     }
 }
@@ -97,7 +100,13 @@ impl Cutoff {
         Self {
             enabled: layout.cutoff_enabled.unwrap_or(rooms),
             height,
+            rooms,
         }
+    }
+
+    /// Whether the area is a level of rooms.
+    pub fn rooms(&self) -> bool {
+        self.rooms
     }
 }
 
