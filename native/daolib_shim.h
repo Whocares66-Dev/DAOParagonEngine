@@ -117,6 +117,10 @@ extern "C"
     // archive_copies may be null or "" for none.
     dl_index *dl_index_build_copies(const char *game, const char *documents, const char *cache,
                                     const char *archive_copies);
+    // The same, with the folder of packages\core	extures the index serves ("high" or "medium"; null or "" is
+    // "high"): the game's BuildTextureFolders 0x005FB800 takes "high" at texture quality 2, "medium" otherwise.
+    dl_index *dl_index_build_quality(const char *game, const char *documents, const char *cache,
+                                     const char *archive_copies, const char *textures);
     // The player's Documents folder as the game finds it (SHGetKnownFolderPath FOLDERID_Documents, which
     // follows a redirection such as OneDrive's), UTF-8; "" if there is none. Valid until the next call on
     // this thread.

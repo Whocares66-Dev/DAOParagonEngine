@@ -419,6 +419,13 @@ pub mod ffi {
             cache: *const c_char,
             copies: *const c_char,
         ) -> *mut Index;
+        pub fn dl_index_build_quality(
+            game: *const c_char,
+            documents: *const c_char,
+            cache: *const c_char,
+            copies: *const c_char,
+            textures: *const c_char,
+        ) -> *mut Index;
         pub fn dl_index_whole(index: *const Index, uid: *const c_char) -> i32;
         pub fn dl_documents_folder() -> *const c_char;
         pub fn dl_index_free(index: *mut Index);
@@ -1704,7 +1711,9 @@ impl Index {
     ) -> Result<Self> {
         let _phase = profile::phase("core Index::build");
         let (g, d, c, k) = (c_path(Some(game)), c_path(documents), c_path(cache), c_path(copies));
-        let raw = unsafe { ffi::dl_index_build_copies(g.as_ptr(), d.as_ptr(), c.as_ptr(), k.as_ptr()) };
+        let folder = CString::new(texture_folder()).expect("a folder name has no NUL");
+        let raw =
+            unsafe { ffi::dl_index_build_quality(g.as_ptr(), d.as_ptr(), c.as_ptr(), k.as_ptr(), folder.as_ptr()) };
         if raw.is_null() {
             Err(last_error())
         } else {
@@ -2261,6 +2270,57 @@ impl Mao {
     }
 }
 
+/// The texture quality option (`VideoOptions.TexturePack`, 0 to 2; the game's `g_textureQuality`, set by
+/// `SetTextureQuality` 0x00459060 from `EclipseGame::InitializeGraphics`). 2, the file's default, until set.
+static TEXTURE_QUALITY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(2);
+
+/// Sets the texture quality. Set it before the index is built (it chooses the folder) and before textures are decoded
+/// (it chooses the mips skipped); the game reloads every live texture at a change, so a change later is the caller's
+/// to follow with its own reloads.
+pub fn set_texture_quality(quality: i32) {
+    TEXTURE_QUALITY.store(quality, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The folder of `packages\core	extures` the quality reads: "high" at 2, "medium" otherwise
+/// (`ModuleResourceManager::BuildTextureFolders` 0x005FB800).
+pub fn texture_folder() -> &'static str {
+    if TEXTURE_QUALITY.load(std::sync::atomic::Ordering::Relaxed) == 2 {
+        "high"
+    } else {
+        "medium"
+    }
+}
+
+/// The mips the quality drops from the top of every texture: `SetTextureQuality` gives `TextureManager::SetMipSkip`
+/// (0x00844F70) 2 - (quality != 0), and the loaders (`CreateCompressedTexture2DFromDDS`, the texture manager's field
+/// +0xAC counting from 1) drop that less one: one at quality 0, none otherwise.
+pub fn mip_skip() -> u32 {
+    u32::from(TEXTURE_QUALITY.load(std::sync::atomic::Ordering::Relaxed) == 0)
+}
+
+/// The side the loader's mip skip leaves of a DDS file's largest picture, as `Picture::decode`'s `side_most` (0: the
+/// largest, nothing skipped). The block-compressed loader stops dropping while a halved side is not a multiple of 4
+/// (0x0084BFA0's loop; an uncompressed file is taken alike, INFERRED: that loader, 0x0084B0xx's variants, is unread).
+fn skipped_side(dds: &[u8], skip: u32) -> u32 {
+    let word = |at: usize| {
+        dds.get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let (Some(height), Some(width)) = (word(12), word(16)) else {
+        return 0;
+    };
+    let mut side = height.max(width);
+    let (mut h, mut w) = (height, width);
+    for _ in 0..skip {
+        let (nh, nw) = (h / 2, w / 2);
+        if nh == 0 || nw == 0 || nh % 4 != 0 || nw % 4 != 0 {
+            break;
+        }
+        (h, w, side) = (nh, nw, nh.max(nw));
+    }
+    if (h, w) == (height, width) { 0 } else { side }
+}
+
 /// A texture's picture decoded to plain pixels: rows of red, green, blue, alpha from the top.
 #[derive(Clone, Debug)]
 pub struct Picture {
@@ -2270,11 +2330,12 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// Decodes a DDS file's largest picture. With `normals`, a normal map in the game's layout
+    /// Decodes a DDS file's largest picture less the texture quality's mip skip ([`mip_skip`]). With `normals`, a normal map in the game's layout
     /// (x in alpha, y in green) comes out as x, y, z in red, green and blue.
     pub fn decode(dds: &[u8], normals: bool) -> Result<Self> {
         let _phase = profile::phase("core Picture::decode");
-        let raw = unsafe { ffi::dl_image_decode(dds.as_ptr(), dds.len(), 0, i32::from(normals)) };
+        let side = skipped_side(dds, mip_skip());
+        let raw = unsafe { ffi::dl_image_decode(dds.as_ptr(), dds.len(), side, i32::from(normals)) };
         if raw.is_null() {
             return Err(last_error());
         }
@@ -6077,5 +6138,28 @@ impl MorphConfig {
             .iter()
             .find(|(k, g, _)| k == kind && g.is_none_or(|g| g == race_gender))
             .map_or(&[], |(_, _, names)| names.as_slice())
+    }
+}
+
+#[cfg(test)]
+mod texture_quality_tests {
+    use super::skipped_side;
+
+    fn dds(width: u32, height: u32) -> Vec<u8> {
+        let mut b = vec![0u8; 128];
+        b[12..16].copy_from_slice(&height.to_le_bytes());
+        b[16..20].copy_from_slice(&width.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn a_skip_drops_the_top_mip_while_the_halves_stay_blocks() {
+        assert_eq!(skipped_side(&dds(1024, 512), 1), 512);
+        assert_eq!(skipped_side(&dds(1024, 512), 0), 0);
+        // 4 -> 2 is not a multiple of 4 (0x0084BFA0 stops): nothing dropped.
+        assert_eq!(skipped_side(&dds(4, 4), 1), 0);
+        assert_eq!(skipped_side(&dds(8, 8), 1), 4);
+        assert_eq!(skipped_side(&dds(256, 8), 1), 128);
+        assert_eq!(skipped_side(&dds(256, 4), 1), 0);
     }
 }

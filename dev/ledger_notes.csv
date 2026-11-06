@@ -2987,7 +2987,98 @@ gog,decision,note
 0x00895dc0,replaced,"Eclipse::GroupedInputMappings::Get: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x00933d70,replaced,"Math::VectorUA4f::VectorUA4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x0095ba40,replaced,"Math::VectorUA4f::VectorUA4f: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x00a21f10,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21f20,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21f30,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21f40,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21f50,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21f60,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21f70,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21f80,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
 0x00a21f90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00a21fa0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21fb0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21fc0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21fd0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21fe0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a21ff0,not-needed,forwards to the wrapped driver's SetNextTextureSize slot (0x00844FB0 reaches it); Bevy sizes its own textures
+0x00a22000,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22010,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22020,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22030,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22040,not-needed,forwards to the wrapped driver; the window's size and mode are Bevy's (main.rs)
+0x00a22060,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22070,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22080,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22090,not-needed,forwards to the wrapped driver; Paragon holds Bevy's ClearColor
+0x00a220a0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a220c0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a220d0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a220e0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22110,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22120,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22130,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22140,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22150,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22160,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22170,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a221a0,not-needed,forwards to the wrapped driver's slot 94; the anisotropy is the sampler's in render_path.rs
+0x00a221c0,not-needed,forwards to the wrapped driver; the anisotropy is the sampler's in render_path.rs
+0x00a221e0,not-needed,constructor or destructor of the queue wrapper
+0x00a22280,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22290,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a222a0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a222b0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a222c0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a222d0,not-needed,constructor or destructor of the queue wrapper
+0x00a22300,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22310,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a223a0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22430,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a224c0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22550,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22670,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22700,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22790,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22800,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22860,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a228c0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22920,not-needed,queues the clear colour to the render thread (or calls the wrapped driver on it); Paragon sets Bevy's ClearColor
+0x00a22a20,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22ab0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22b40,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22bf0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22e60,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22ea0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22f80,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a22ff0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23060,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a230e0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23170,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23200,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23270,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23330,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a233a0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23410,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a234f0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a235c0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23630,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a236c0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23780,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23850,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23870,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23960,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23980,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a239a0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23a40,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23a50,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23a70,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23a90,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23ab0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23ad0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23ae0,not-needed,the render thread's command queue or a forward to the wrapped Direct3D 9 driver (Bevy's render world replaces both); it holds no state the picture depends on
+0x00a23bf0,not-needed,"queues the gamma ramp to the render thread (copies the red ramp into all three channels of its 0x600-byte block); the picture's gamma is display_gamma.rs, so the queue is no use"
+0x00a23ca0,not-needed,constructor or destructor of the queue wrapper
 0x00a284e0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
 0x00A288E0,not-needed,"World::ReadScatterObject: reads EnvScatterInstanceList's elements (model 3373, mesh 3374); empty in every shipped .rml"
 0x00a29400,not-needed,IRoomLayout::IRoomLayout: object construction or destruction plumbing; Rust values own their fields

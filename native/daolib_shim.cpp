@@ -1133,8 +1133,16 @@ extern "C"
     dl_index *dl_index_build_copies(const char *game, const char *documents, const char *cache,
                                     const char *archive_copies)
     {
+        return dl_index_build_quality(game, documents, cache, archive_copies, nullptr);
+    }
+
+    dl_index *dl_index_build_quality(const char *game, const char *documents, const char *cache,
+                                     const char *archive_copies, const char *textures)
+    {
         return Guard([&]() -> dl_index * {
             core::install::Options options;
+            if (textures && *textures)
+                options.textures = textures;
             options.cache = PathOf(cache);
             options.archiveCopies = PathOf(archive_copies);
             auto built = core::install::Index::Build(PathOf(game), PathOf(documents), options);
