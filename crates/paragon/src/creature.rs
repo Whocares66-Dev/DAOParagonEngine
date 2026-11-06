@@ -13,6 +13,7 @@ pub(crate) mod lookat;
 pub(crate) mod model_lod;
 pub(crate) mod model_parts;
 pub(crate) mod motion;
+pub(crate) mod node_events;
 pub(crate) mod pose_gate;
 pub(crate) mod root_motion;
 pub(crate) mod tilt;

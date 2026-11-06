@@ -368,6 +368,13 @@ impl Mixer {
         self.fade_out(id, 0.0);
     }
 
+    /// Scales a voice's gain by decibels (`SoundEventInstance::SetVolume` 0x005B9450: the gain of the dB, `DecibelsToGain`).
+    pub fn add_decibels(&mut self, id: VoiceId, db: f32) {
+        if let Some(e) = self.voices.get_mut(&id) {
+            e.spec.gain *= 10f32.powf(db / 20.0);
+        }
+    }
+
     /// Moves a voice that is heard from a place.
     pub fn set_at(&mut self, id: VoiceId, at: Vec3) {
         if let Some(Entry {

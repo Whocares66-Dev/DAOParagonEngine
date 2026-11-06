@@ -94,6 +94,14 @@ impl Functions<'_> {
                 let o = self.world.get_mut(id).expect("just added");
                 o.facing = l.facing;
                 o.set_loaded_active(active);
+                // A made object is out of the scene until something shows it: `CCObject`'s constructor (0x00699670) zeroes the
+                // shown byte (+0x18C), the visibility target (+0x18D) and the fade's alpha (+0x190). `SetActive` (0x00698CD0)
+                // then asks the band pass for its `SetVisible(1)` (0x0069A950), which fades it in over half a second in explore
+                // and combat and shows it at once in any other mode (`party::set_visible`).
+                let made_active = active && matches!(k, ObjectType::Creature | ObjectType::Placeable);
+                if made_active {
+                    o.scene = crate::party::Scene::gone();
+                }
                 if let Some(t) = read {
                     o.script = t.script;
                     o.locals = t.locals;
@@ -133,6 +141,9 @@ impl Functions<'_> {
                 // Added to the area (0x006861F0 → the class's add-to-area), which queues a creature's or a placeable's
                 // SPAWN on its first entry (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry").
                 self.world.add_to_area(id);
+                if made_active {
+                    crate::party::active_changed(self.world, id, true);
+                }
                 id
             }
             _ => OBJECT_INVALID,

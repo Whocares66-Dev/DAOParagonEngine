@@ -575,6 +575,9 @@ impl Functions<'_> {
             // `ApplyGhostVfxToItem`). 0x006A0F10 is `SetEffectsActive`, a cutscene actor's show and hide, not an equip hook.
             if !WEAPON_SLOTS.contains(&slot) {
                 self.replay_item_effects(item);
+            } else {
+                // The stealth and ghost treatments of a hand item (0x006C1881, 0x006C1889).
+                self.hand_item_equipped(creature, item);
             }
             self.equip_event(EVENT_EQUIP, creature, item, slot);
         }

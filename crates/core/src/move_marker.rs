@@ -1,0 +1,117 @@
+//! The destination marker of a move order (#353): the "Movement Indicator", vfx row 30000 (`SR_MOV`), drawn at the place the
+//! controlled creature was ordered to walk to.
+//!
+//! `CCCreature::UpdatePartyAreaSlot` (0x006AE780), run for each creature by its update: a creature in the party that is the
+//! controlled one and not dead (slot 0x1D0) and whose [`move_target`] answers has its place held in an **area slot**;
+//! otherwise any slot it holds is released. A held slot is kept while the target stays the same; a new target releases it
+//! (`ReleaseAreaSlot` 0x006A0D40: `CCArea::StopVfxByKey` 0x0067D110 hides the pooled visual and frees its entry) and reserves
+//! another (`ReserveAreaSlot` 0x006A0CE0: `CCArea::PlacePooledVfx` 0x00685E50 takes a free pooled visual of the area, else
+//! places a new one of row 30000, and shows it at the position). The pool is the exe's way of not making visuals again; here a
+//! slot is a serial the host draws a visual by, and Bevy's entities need no pool.
+
+use crate::commands::{FLAG_PLAYER, MOVE_TO_LOCATION};
+use crate::world::World;
+use std::collections::HashMap;
+
+/// `vfx_base` row 30000, "Movement Indicator" (`CCArea::PlacePooledVfx`'s row).
+pub const MOVEMENT_INDICATOR: i32 = 30000;
+
+/// `CCCreature::GetMoveToLocationTarget` (0x006AD9A0): the place of the creature's last queued move to a location (command
+/// type 0x14), the queue walked from its newest back, else the command under way if it is one; true only where that command
+/// is the player's (flag 6, `FLAG_PLAYER`).
+pub fn move_target(world: &World, creature: u32) -> Option<[f32; 3]> {
+    let o = world.get(creature)?;
+    let command = o
+        .commands
+        .iter()
+        .rev()
+        .find(|c| c.kind == MOVE_TO_LOCATION)
+        .or_else(|| o.current.as_ref().filter(|c| c.kind == MOVE_TO_LOCATION))?;
+    command
+        .flag(FLAG_PLAYER)
+        .then(|| command.location.as_ref().map(|l| l.position))
+        .flatten()
+}
+
+/// The area slots the creatures hold (`CCCreature` +0xA14, with the place kept at +0xA20).
+#[derive(Default, Debug)]
+pub struct AreaSlots {
+    held: HashMap<u32, Slot>,
+    next: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slot {
+    /// Which reservation: a new one each time the target changes.
+    pub serial: u32,
+    pub at: [f32; 3],
+}
+
+impl AreaSlots {
+    /// `UpdatePartyAreaSlot` for one creature: its slot after the update, none where it holds none.
+    pub fn update(&mut self, world: &World, creature: u32) -> Option<Slot> {
+        let wanted = (crate::party::in_party(world, creature)
+            && crate::party::controlled(world) == creature
+            && !world.creature_dead(creature))
+        .then(|| move_target(world, creature))
+        .flatten();
+        let Some(at) = wanted else {
+            self.held.remove(&creature);
+            return None;
+        };
+        if self.held.get(&creature).is_some_and(|s| s.at != at) {
+            self.held.remove(&creature);
+        }
+        let next = &mut self.next;
+        Some(*self.held.entry(creature).or_insert_with(|| {
+            *next += 1;
+            Slot { serial: *next, at }
+        }))
+    }
+
+    /// The slots held now, by creature.
+    pub fn held(&self) -> impl Iterator<Item = (u32, Slot)> + '_ {
+        self.held.iter().map(|(&c, &s)| (c, s))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::{CommandData, Location};
+
+    fn order(w: &mut World, creature: u32, at: [f32; 3], player: bool) {
+        let mut c = CommandData {
+            kind: MOVE_TO_LOCATION,
+            location: Some(Location {
+                position: at,
+                ..Location::default()
+            }),
+            flags: vec![false; FLAG_PLAYER + 1],
+            ..CommandData::default()
+        };
+        c.flags[FLAG_PLAYER] = player;
+        let o = w.get_mut(creature).unwrap();
+        o.commands.clear();
+        o.commands.push_back(c);
+    }
+
+    /// The marker follows the player's own move order of the controlled creature: kept while the place stays, replaced when it
+    /// changes, gone when the order is (0x006AE780); a move a script gave (not the player's) shows none.
+    #[test]
+    fn the_marker_follows_the_controlled_creatures_player_order() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let mut slots = AreaSlots::default();
+        order(&mut w, hero, [1.0, 2.0, 0.0], false);
+        assert_eq!(slots.update(&w, hero), None);
+        order(&mut w, hero, [1.0, 2.0, 0.0], true);
+        let first = slots.update(&w, hero).expect("a marker");
+        assert_eq!(slots.update(&w, hero), Some(first), "the same place keeps its slot");
+        order(&mut w, hero, [5.0, 2.0, 0.0], true);
+        let moved = slots.update(&w, hero).unwrap();
+        assert_ne!(moved.serial, first.serial);
+        w.get_mut(hero).unwrap().commands.clear();
+        assert_eq!(slots.update(&w, hero), None);
+    }
+}

@@ -373,6 +373,12 @@ impl Functions<'_> {
             {
                 return Ok(());
             }
+            // SetStealthEnabled (0x006A2400) and SetGhost (0x006BBFC0) act on a change of the stored int alone, and their
+            // hand items' effects follow (effects/hand_items.rs).
+            let changed = matches!(command, 758 | 643)
+                && self.world.get(o).is_some_and(|x| {
+                    x.kind == ObjectType::Creature && fits(x) && x.state.get(key).copied().unwrap_or(0) != v
+                });
             if let Some(x) = self.world.get_mut(o).filter(|o| fits(o)) {
                 // SetTeamId (0x0065BC30) writes the current team (+0x3C4) and not the original (+0x3C8), which a pooled
                 // creature's reset (0x006AB900) puts back: the team the creature had before its first change is kept.
@@ -391,6 +397,12 @@ impl Functions<'_> {
                 // (properties.rs); a template's Plot does not (objects.md).
                 if command == 218 && x.kind == ObjectType::Creature {
                     x.state.insert(HEALTH_NO_REGEN, v);
+                }
+            }
+            if changed {
+                match command {
+                    758 => self.stealth_changed(o, v != 0),
+                    _ => self.ghost_changed(o, v != 0),
                 }
             }
             // SetCombatState (0x006AE0A0) runs UpdateAILevel.

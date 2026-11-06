@@ -17,6 +17,7 @@ pub(crate) mod animation;
 mod apply;
 pub(crate) mod death;
 pub(crate) mod functions;
+mod hand_items;
 pub(crate) mod manager;
 
 pub mod holder;

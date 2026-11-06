@@ -92,6 +92,7 @@ pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
         .unwrap_or_default();
     // The movement controller's own among them (25, MvmtSetTransition: movement/transition.rs).
     crate::movement::transition::add_events(install, file, &events, clip);
+    crate::creature::node_events::add_events(&events, clip);
     for e in events.into_iter().filter(|e| SOUND_IDS.contains(&e.id)) {
         let (id, text) = (e.id, e.text);
         clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
@@ -310,6 +311,8 @@ const CLIP_RELEASE_FADE: f32 = 0.4;
 
 /// The speed above which a creature is running (the walks are 1.5 to 2 m/s, the runs 3.6 and up).
 const RUN_SPEED: f32 = 2.6;
+/// `sound_settings` row 0, "Stealth Ducking" (the manager's +0x28): the volume of a stealthed creature's movement sounds, dB.
+const STEALTH_DB: f32 = -12.0;
 /// A foot's steps are at least this far apart in wall-clock time (sound_settings row 3, hard-coded).
 const STEP_GAP: f32 = 0.56;
 /// The foley's, at least (row 4).
@@ -491,9 +494,21 @@ fn clip_sounds(
         let state = voices.0.entry(ev.entity).or_default();
         // The voices the last play started, for the sounds that are kept.
         let started = std::cell::RefCell::new(Vec::new());
+        let stealthed = w
+            .get(so.0)
+            .is_some_and(|o| o.state.get("stealth").copied().unwrap_or(0) != 0);
         let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| match path {
             Some(p) => {
-                *started.borrow_mut() = start_event(&mut mixer, &listener, &p, at, !controlled, false, values, what)
+                let voices = start_event(&mut mixer, &listener, &p, at, !controlled, false, values, what);
+                // A stealthed creature's footsteps and foley are quieter (`SetStealthEnabled` 0x006A2400 sets the
+                // four movement emitters' volume to `sound_settings` row 0). Its sounds are the ones those emitters play
+                // (ids 14 and 17); that a sound started after the change keeps the volume is inferred.
+                if stealthed && matches!(ev.id, 14 | 17) {
+                    for &v in &voices {
+                        mixer.add_decibels(v, STEALTH_DB);
+                    }
+                }
+                *started.borrow_mut() = voices;
             }
             None => debug!("sound: {what} of {} has no event (surface {surface}, {:?})", so.0, m),
         };

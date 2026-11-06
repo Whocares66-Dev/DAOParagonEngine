@@ -66,11 +66,13 @@ impl Plugin for VfxPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EffectLibrary>()
             .init_resource::<Lcg>()
+            .init_resource::<start::MoveMarkers>()
             .add_message::<PlaceTeleport>()
             .add_systems(
                 Update,
                 (
                     fog_to_materials,
+                    start::update_move_markers,
                     start_effects,
                     selection_rings,
                     aim_ring.after(crate::input::aim::AimSystems),

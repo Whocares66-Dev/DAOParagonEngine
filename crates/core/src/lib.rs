@@ -34,6 +34,7 @@ pub mod in_way;
 mod interface;
 mod items;
 pub mod light;
+pub mod move_marker;
 pub mod movement;
 mod party;
 pub mod performing;

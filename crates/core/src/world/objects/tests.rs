@@ -2024,3 +2024,21 @@ fn the_visible_list_keeps_registration_order_and_drops_what_has_faded_out() {
     world.destroy(b);
     assert!(!world.visible_order().contains(&b));
 }
+
+/// An object a script makes is out of the scene as `CCObject`'s constructor leaves it (0x00699670: shown byte, target and
+/// alpha 0) until the band pass `SetActive` asks for shows it, which in explore fades it in over half a second, so a summon
+/// does not pop into view.
+#[test]
+fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    w.interface.game_mode = GameMode::Explore;
+    let id = Functions::new(&mut w).create_object(32, "hurlock", here(area), "", true);
+    assert_eq!(crate::party::scene_alpha(&w, id), 0.0);
+    assert!(w.band_pass_due, "the activation asks for the pass at once");
+    crate::party::set_visible(&mut w, id, true, 0.1, 0.1);
+    let partway = crate::party::scene_alpha(&w, id);
+    assert!(partway > 0.0 && partway < 1.0, "fading in, not shown at once");
+    crate::party::tick_scene(&mut w, 1.0, 1.0);
+    assert_eq!(crate::party::scene_alpha(&w, id), 1.0);
+}

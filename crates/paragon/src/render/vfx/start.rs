@@ -67,6 +67,19 @@ pub(crate) struct OwnerParts<'w, 's> {
     names: Query<'w, 's, &'static Name>,
     parents: Query<'w, 's, &'static ChildOf>,
     weapons: crate::creature::figure::Figured<'w, 's, &'static crate::world::level::Weapons>,
+    markers: Res<'w, MoveMarkers>,
+}
+
+/// The area slots of the creatures' move orders (core `move_marker`, `UpdatePartyAreaSlot` 0x006AE780): each held one is
+/// a "Movement Indicator" (vfx 30000) drawn at the place walked to.
+#[derive(Resource, Default)]
+pub(crate) struct MoveMarkers(paragon_core::move_marker::AreaSlots);
+
+/// Each creature's area slot brought up to date, as its update does.
+pub(crate) fn update_move_markers(world: Res<ScriptWorld>, mut markers: ResMut<MoveMarkers>) {
+    for id in world.0.ids() {
+        markers.0.update(&world.0, id);
+    }
 }
 
 /// The shapes the owner's emitters are born on (0x0054DD80 BindEmittersToPhysics, once at the attach): the physics
@@ -320,6 +333,13 @@ pub(crate) fn start_effects(
                 places.insert((area, e.id), (at, e.vectors.get(1).map_or(0.0, |v| v[0])));
             }
         }
+    }
+    // A held area slot is a marker of the area, drawn at its place until released (`ReserveAreaSlot` 0x006A0CE0 places
+    // `CCArea::PlacePooledVfx` 0x00685E50's row 30000, `ReleaseAreaSlot` 0x006A0D40 hides it); its key is the slot's serial.
+    for (_, slot) in physics.markers.0.held() {
+        let id = -i32::try_from(slot.serial).unwrap_or(i32::MAX);
+        wanted.push((area, id, i64::from(paragon_core::move_marker::MOVEMENT_INDICATOR)));
+        places.insert((area, id), (slot.at, 0.0));
     }
     let now = world.0.now;
     // A visual is made once for its effect (+0x74 kept, 0x007A00A0), so one that has played out is not made again; made

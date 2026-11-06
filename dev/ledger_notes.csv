@@ -4197,3 +4197,7 @@ gog,decision,note
 0x00ad53c0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00ad8cd0,replaced,"`dynamic atexit destructor for 'InputMapper::Dispatch::s_rawInputMessage'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00ad8e80,replaced,"`dynamic atexit destructor for 'InputNames::Get::s_instance'': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006a0ce0,replaced,"CCCreature::ReserveAreaSlot: a move order's marker takes a slot of the area's pooled visuals; core move_marker.rs AreaSlots holds a serial per creature and the host draws vfx 30000 by it (render/vfx/start.rs)."
+0x006a0d40,replaced,"CCCreature::ReleaseAreaSlot: releasing the pooled marker is dropping the slot from core move_marker.rs AreaSlots; the host's visual is stopped when its key is no longer wanted."
+0x00685e50,replaced,"CCArea::PlacePooledVfx: the area's pool of reusable visuals exists to avoid making them again; Bevy spawns and despawns the marker entity (render/vfx/start.rs, the slot's serial the key)."
+0x0067d110,replaced,"CCArea::StopVfxByKey: hides a pooled visual by its owner key; the host stops the effect whose key (the slot's serial) is gone (render/vfx/start.rs)."

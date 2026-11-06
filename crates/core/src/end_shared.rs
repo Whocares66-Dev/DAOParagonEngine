@@ -100,7 +100,8 @@ impl RootHold {
         self.clip = has_gob;
     }
 
-    /// `RootMotion::Reset` (0x00A65CF0): a no-op when no clip is held (so it does not clear the flags then); else the clock,
+    /// `RootMotion::Reset` (0x00A65CF0), which `CCCreature::ResetRootMotion` (0x006A2150) runs on the animation's root motion (its
+    /// callers: 0x006B6F52, 0x006AABC1, 0x006BFC91): a no-op when no clip is held (so it does not clear the flags then); else the clock,
     /// the clip, the end time and the three flags cleared.
     pub fn reset(&mut self) {
         if self.clip {

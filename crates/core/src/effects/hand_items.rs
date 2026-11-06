@@ -1,0 +1,161 @@
+//! The stealth and ghost treatments of a creature's hand items (#353): a visual effect put on each item in the main hand, the
+//! off hand and the ranged slot, which the host draws on the wielded model (vfx start.rs).
+//!
+//! - **Stealth** (`CCCreature::ApplyHandItemStealth` 0x006BC360): the item's stealth effects and property visual are taken off,
+//!   then a type-4 visual effect of duration type 4 is added to the item: row `s_stealthCrustVfxId` (0x00C021BC, 90284, `fxa_stealth_c`,
+//!   the crust `skill_stealth.nss` puts on the creature), ability 0x186EB (100075, the stealth skill), the item its own creator.
+//!   `RemoveItemStealthEffect` (0x006BC290) removes the effects of duration type 4 and that ability, the protected ones too.
+//!   Only a creature of the party gets it (the byte at +0x4F8, `IsInParty`): `RefreshHandItemStealth` (0x006BC420, run by the
+//!   creature's update while its dirty flag +0x7F8 is set, which `SetStealthEnabled` 0x006A2400 sets on a change) applies it to each hand item
+//!   when stealth is on, clears it when off (`ClearHandItemStealth` 0x006BC340), and for a creature outside the party only
+//!   clears the flag after `ApplyShownInRoomFlag`; a weapon equipped later gets it at `OnItemEquipped` (0x006C16E0, at 0x006C1881).
+//! - **Ghost** (`CCCreature::SetGhost` 0x006BBFC0): on a change of the flag (+0xC90) `ForEachHandSlotItem` (0x006A0ED0) applies
+//!   `ApplyGhostVfxToItem` (0x006A6690: row 3007, ability 150004, duration type 4) or `RemoveItemGhostEffect` (0x006BBF10: duration type
+//!   4 and that ability); an item equipped later gets it too (0x006C1889).
+//!
+//! The item's property visual (`CCItem::RemovePropertyVfx` 0x007579F0, `ApplyLastOnHitPropertyVfx`) is not ported: Paragon keeps no
+//! property visuals of items yet, so there is none to take off or restore.
+//!
+//! Inferred, not read: the exe applies the stealth refresh on the creature's next update; here it is applied where the flag is set
+//! (the update runs before anything is drawn either way).
+
+use super::manager::{EffectFilter, Test};
+use super::{DURATION_EQUIPPED, TYPE_VISUAL_EFFECT};
+use crate::vm::functions::Functions;
+
+/// The visual rows: `s_stealthCrustVfxId` (0x00C021BC) and `GHOST_VFX`.
+pub const STEALTH_VFX: i32 = 90284;
+pub const GHOST_VFX: i32 = 3007;
+/// The abilities that mark them: the stealth skill's (0x186EB) and `ABILITY_TRAIT_GHOST` (0x249F4).
+pub const STEALTH_ABILITY: i32 = 100075;
+pub const GHOST_ABILITY: i32 = 150004;
+
+/// The slots `ForEachHandSlotItem` walks (0x00B0F3BC): main hand, off hand, ranged ammunition.
+const HAND_SLOTS: [i32; 3] = [0, 1, 2];
+
+impl Functions<'_> {
+    /// The items in a creature's hand slots (the active weapon set's), in the order `ForEachHandSlotItem` visits them.
+    fn hand_items(&self, creature: u32) -> Vec<u32> {
+        let Some(o) = self.world.get(creature) else {
+            return Vec::new();
+        };
+        HAND_SLOTS.iter().filter_map(|s| o.equipped.get(s).copied()).collect()
+    }
+
+    /// A type-4 visual effect of duration type 4 on an item, the item its creator (`CGameEffect` made by hand, then
+    /// `SEffectsHolder::AddEffect`).
+    fn add_hand_item_effect(&mut self, item: u32, row: i32, ability: i32) {
+        let mut e = self.new_effect(TYPE_VISUAL_EFFECT, item);
+        e.duration_type = DURATION_EQUIPPED;
+        e.ability = ability;
+        e.ints = vec![row];
+        self.hold_effect(item, e);
+    }
+
+    /// The effects of duration type 4 and an ability taken off an item, protected ones too (`RemoveItemStealthEffect`,
+    /// `RemoveItemGhostEffect`: `RemoveMatchingEffects(.., true)`).
+    fn remove_hand_item_effect(&mut self, item: u32, ability: i32) {
+        let pick = move |e: &super::EffectData| e.ability == ability;
+        let filter = EffectFilter::default()
+            .require(Test::DurationType(DURATION_EQUIPPED))
+            .require(Test::When(&pick));
+        self.remove_matching_effects(item, filter, true);
+    }
+
+    /// `ApplyHandItemStealth` (0x006BC360).
+    pub(crate) fn apply_hand_item_stealth(&mut self, item: u32) {
+        self.remove_hand_item_effect(item, STEALTH_ABILITY);
+        self.add_hand_item_effect(item, STEALTH_VFX, STEALTH_ABILITY);
+    }
+
+    /// `ApplyGhostVfxToItem` (0x006A6690): added whatever the item has.
+    pub(crate) fn apply_ghost_vfx_to_item(&mut self, item: u32) {
+        self.add_hand_item_effect(item, GHOST_VFX, GHOST_ABILITY);
+    }
+
+    /// What `OnItemEquipped` (0x006C16E0) does for an item put in a hand slot: the stealth of a party creature that is
+    /// stealthed (0x006C1881), then the ghost's (0x006C1889).
+    pub(crate) fn hand_item_equipped(&mut self, creature: u32, item: u32) {
+        let flag = |w: &crate::world::World, key| {
+            w.get(creature)
+                .and_then(|o| o.state.get(key).copied())
+                .is_some_and(|v| v != 0)
+        };
+        if crate::party::in_party(self.world, creature) && flag(self.world, "stealth") {
+            self.apply_hand_item_stealth(item);
+        }
+        if flag(self.world, "ghost") {
+            self.apply_ghost_vfx_to_item(item);
+        }
+    }
+
+    /// The change of a creature's stealth flag (`SetStealthEnabled` 0x006A2400 then the update's `RefreshHandItemStealth`
+    /// 0x006BC420): a party creature's hand items get the stealth effect, or lose it; another's have none to change.
+    pub(crate) fn stealth_changed(&mut self, creature: u32, stealth: bool) {
+        if !crate::party::in_party(self.world, creature) {
+            return;
+        }
+        for item in self.hand_items(creature) {
+            if stealth {
+                self.apply_hand_item_stealth(item);
+            } else {
+                self.remove_hand_item_effect(item, STEALTH_ABILITY);
+            }
+        }
+    }
+
+    /// `SetGhost` (0x006BBFC0) on a change of the flag: the hand items' ghost effect applied or removed. (The pathfinder's
+    /// ghost flag and obstacle, `LiftObstacle` and `PlaceObstacle`, are the walk grid's, which reads the state.)
+    pub(crate) fn ghost_changed(&mut self, creature: u32, ghost: bool) {
+        for item in self.hand_items(creature) {
+            if ghost {
+                self.apply_ghost_vfx_to_item(item);
+            } else {
+                self.remove_hand_item_effect(item, GHOST_ABILITY);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{ObjectType, World};
+
+    fn setup() -> (World, u32, u32) {
+        let mut w = World::default();
+        let creature = w.hero();
+        let area = w.get(creature).unwrap().area;
+        let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+        w.get_mut(creature).unwrap().equipped.insert(0, item);
+        (w, creature, item)
+    }
+
+    fn marks(w: &World, item: u32) -> Vec<i32> {
+        w.get(item).unwrap().effects.iter().map(|e| e.ability).collect()
+    }
+
+    /// A ghost's hand items carry the ghost visual while it is a ghost and lose it when it is not (SetGhost 0x006BBFC0).
+    #[test]
+    fn a_ghosts_hand_items_wear_the_ghost_effect_until_it_stops_being_one() {
+        let (mut w, creature, item) = setup();
+        let mut f = Functions::new(&mut w);
+        f.ghost_changed(creature, true);
+        assert_eq!(marks(f.world, item), vec![GHOST_ABILITY]);
+        f.ghost_changed(creature, false);
+        assert!(marks(f.world, item).is_empty());
+    }
+
+    /// A stealthed party creature's hand items wear the stealth effect once however often it is applied (ApplyHandItemStealth
+    /// removes the old first), and lose it with the stealth (0x006BC420, 0x006BC340).
+    #[test]
+    fn stealth_marks_a_party_creatures_hand_items_once() {
+        let (mut w, creature, item) = setup();
+        let mut f = Functions::new(&mut w);
+        f.stealth_changed(creature, true);
+        f.apply_hand_item_stealth(item);
+        assert_eq!(marks(f.world, item), vec![STEALTH_ABILITY]);
+        f.stealth_changed(creature, false);
+        assert!(marks(f.world, item).is_empty());
+    }
+}
