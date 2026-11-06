@@ -1,4 +1,5 @@
 //! The tactics screen: the game's tactics.gfx (the full-screen GUI `Tactics`, scene 0x17, layer 3, the book), opened by
+//! (Scene class `GUITactics`: its show 0x0072DAE0 only counts shows, nothing reads the count; its Close 0x0072DB00 is the base close.)
 //! the navbar's button and the key (`ToggleFullScreenGUI Tactics`), over the creature the interface has selected
 //! (`GUI.SelectedChar`). The tactics themselves are paragon-core's model (combat.rs's `TacticsData`, the exe's
 //! `PartyTactics`); this file is the screen: the paths the movie reads and writes, its messages, and the lists it is

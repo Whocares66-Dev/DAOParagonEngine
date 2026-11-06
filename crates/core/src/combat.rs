@@ -694,6 +694,22 @@ pub fn ability_open(
     true
 }
 
+/// `GuiAbilityRecords::FindPrereqRoot` (0x0062CD20, `__cdecl`; `GuiFSCommand::FirstPrereqOf` 0x00715F70 calls it with 20 steps): the base
+/// of an ability's line. While the ability has a record (`Find` 0x0062C730) and steps remain, it follows the record's +0x168
+/// PrereqAbility; it answers the id where that is 0, or the last id reached when the steps or the records run out. A row with no
+/// PrereqAbility cell is the same as a 0 there, so no record and a record without a prerequisite answer alike.
+pub fn prereq_root(d: &dyn crate::world::game::Data, mut ability: u32, mut steps: i32) -> u32 {
+    while steps != 0 {
+        let parent = d.m2da_int(1, "PrereqAbility", ability as i32, "").unwrap_or(0);
+        if parent == 0 {
+            break;
+        }
+        ability = parent as u32;
+        steps -= 1;
+    }
+    ability
+}
+
 /// The ability tree's depth of an ability, the record's +0x1F8 (0x0062DB40, called by 0x0062E050 with depth 1 for a root): 1 for
 /// a root (PrereqAbility 0), else the PrereqAbility's depth, plus one unless that parent is a GUIType 12 row (0x0062DC64).
 fn ability_depth(d: &dyn crate::world::game::Data, ability: i32) -> i32 {

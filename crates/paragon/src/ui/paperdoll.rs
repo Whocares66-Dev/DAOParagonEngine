@@ -198,7 +198,8 @@ fn paperdoll(
         (page, tree.members.get(tree.selected).map(|m| m.id).filter(|_| page))
     };
     if !page {
-        // No page with a paperdoll up: nothing is kept.
+        // No page with a paperdoll up: nothing is kept (the record's Close 0x0073BF30 deletes its paperdoll and its show 0x0073C1D0
+        // makes it anew; `UpdatePaperdoll` 0x0073BF60, the per-frame `GUIPaperdoll::Update`, is this system's frame).
         target.set_figure(None);
         if let Some(made) = view.made.take() {
             for e in [made.camera, made.light] {

@@ -117,6 +117,16 @@ fn call_abi(world: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
     machine.stack().to_vec()
 }
 
+/// A talent line's root is where its prerequisites end (`FindPrereqRoot` 0x0062CD20), and the step limit stops a long line short.
+#[test]
+fn prereq_root_is_the_base_of_a_line_within_its_steps() {
+    let d = AbilityRows;
+    assert_eq!(prereq_root(&d, 112, 20), 110);
+    assert_eq!(prereq_root(&d, 110, 20), 110);
+    assert_eq!(prereq_root(&d, 112, 1), 111);
+    assert_eq!(prereq_root(&d, 112, 0), 112);
+}
+
 /// The class condition as 0x0071C310 reads: each class's own bit, its own string, and only the three classes.
 #[test]
 fn class_condition_refuses_each_class_by_its_own_bit() {

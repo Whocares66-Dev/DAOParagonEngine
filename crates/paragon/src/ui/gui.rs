@@ -1943,6 +1943,18 @@ impl Host for Hook {
                 let open = paragon_core::ability_open(&data, level, |a| m.abilities.contains(&a), base, ability);
                 Some(ExternalValue::Bool(open).into())
             }
+            // "<ability>" (FirstPrereqOf 0x00715F70): `GuiAbilityRecords::FindPrereqRoot(id, 20)` 0x0062CD20, the base of the
+            // ability's line, answered as a number (the id is read as an unsigned int, so none that parses answers 0's line).
+            "FirstPrereqOf" => {
+                let id = args
+                    .split_whitespace()
+                    .next()
+                    .and_then(|a| a.parse::<u32>().ok())
+                    .unwrap_or(0);
+                let data = crate::scripting::install_data::InstallData::new(&self.install, Some(&self.talks));
+                let root = paragon_core::prereq_root(&data, id, 20);
+                Some(ExternalValue::Number(f64::from(root)).into())
+            }
             // "<creature> <item>" (CreatureCanUseItem 0x00715180 → `CCCreature::ForScript_CanUseItem` 0x006AE8B0): requirements.rs.
             "CreatureCanUseItem" => {
                 let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
@@ -3753,7 +3765,9 @@ fn screen_message(
         // Every dialog result's (0x0060FB50).
         "DialogBoxClosed" | "DialogBoxClosedMessage" => tree.0.lock().unwrap().dialog_box_closed(),
         // The level-up screen's events, as the engine raises them from its messages (DAOLib dev/CHARGEN.md): each is run at once
-        // on the module with the creature as object 0, and sys_chargen applies it.
+        // on the module with the creature as object 0, and sys_chargen applies it. `GUILevelUp::HandleMessage_CharGenStartMessage`
+        // 0x00733D10 raises event 0x2C with the message's creature (+4) as object 0 and its int (+8) as int 0, and
+        // `HandleMessage_CharGenSelectLevelupClassMessage` 0x00733DD0 event 0x34 the same way, both through `AIMaster::DeliverNow`.
         "GUILevelUp.CharGenStart"
         | "GUILevelUp.AutoLevelUp"
         | "GUILevelUp.CharGenEnd"
@@ -3761,7 +3775,10 @@ fn screen_message(
         | "GUILevelUp.CharGenSelectLevelupClass" => {
             let Some(&creature) = n.first() else { return true };
             let (kind, ints) = match name {
-                "GUILevelUp.CharGenStart" => (crate::scripting::chargen::CHARGEN_START, vec![1]),
+                "GUILevelUp.CharGenStart" => (
+                    crate::scripting::chargen::CHARGEN_START,
+                    vec![n.get(1).copied().unwrap_or(1)],
+                ),
                 "GUILevelUp.AutoLevelUp" => (56, vec![]),
                 "GUILevelUp.CharGenEnd" => (59, vec![n.get(1).copied().unwrap_or(1), n.get(2).copied().unwrap_or(1)]),
                 "GUILevelUp.CharGenAssignAbility" => {

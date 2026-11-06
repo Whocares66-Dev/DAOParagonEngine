@@ -102,7 +102,7 @@ pub use combat::threat::decay_threat;
 pub use combat::{
     REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
 };
-pub use combat::{ability_open, hostile_to, set_conjuring};
+pub use combat::{ability_open, hostile_to, prereq_root, set_conjuring};
 pub use commands::animation::{AnimationStep, Blend, PlayingAnimation};
 pub use commands::interact;
 pub use commands::queue::{queue_command_back, queue_command_front, queue_player_command};
