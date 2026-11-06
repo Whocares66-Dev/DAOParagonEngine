@@ -140,7 +140,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var n = vec3<f32>(x, y, sqrt(abs(1.0 - x * x - y * y)));
     let modifier = textureSample(modifier_texture, modifier_sampler, in.uv).a;
     // The alpha test: the pixel is written only where modifier * colour alpha * fade - 0.0001 >= 0
-    // (the state's ALPHATEST > 0 drops the rest); the quad's corners write nothing.
+    // (the state's ALPHATEST > 0 drops the rest); the quad's corners write nothing. The listing (distortiongeom.psh,
+    // fxc /dumpbin of shaders.erf's, DAOElgaraShaders tools/shader_hlsl.py's input, read 2026-11-05):
+    // `mad r0.w, r0.w, v2.w, c5.y` is modifier * colour alpha * fade - 1e-4 and `cmp oC0.w, r0.w, 0.707107, 0` the
+    // mask's alpha, 0 below the test. The xy are written as offset * 0.5 + 0.5 in 8 bits, so the offset is held to +-1.
     if (modifier * in.colour.a * in.normal.w - 0.0001 < 0.0) {
         discard;
     }

@@ -9,7 +9,9 @@ use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
 use crate::render::vfx::emitter::{EmitterSim, Live};
 use crate::render::vfx::lights::{LightSim, enhanced_light};
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
-use crate::render::vfx::playing::{DURATION, VisualEffect, end, fitted_duration, next_phase, spawn_visual, stop};
+use crate::render::vfx::playing::{
+    DURATION, VisualEffect, end, fitted_duration, next_phase, node_of, spawn_visual, stop,
+};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::asset::RenderAssetUsages;
@@ -118,31 +120,62 @@ fn bind_shapes(
     by_node.into_values().flatten().collect()
 }
 
-/// By item, the bone a crust effect's type-4 emitters are born on (0x0054B760): the parent of the owner's hook node that
-/// the emitter's crust hook is paired with (the first of its id, as [`spawn_effect`] pairs it), by its name in lower case.
+/// By item and then by copy, the bone a crust effect's type-4 emitters are born on (0x0054B760): the parent of the owner's
+/// hook node that the copy is paired with (the copy's own, as [`spawn_effect`] pairs them), by its name in lower case.
 fn hook_bones(
     asset: &EffectAsset,
     owner_hooks: &[(u8, Entity)],
     parents: &Query<&ChildOf>,
     names: &Query<&Name>,
-) -> Vec<Option<String>> {
+) -> Vec<Vec<Option<String>>> {
     let items = &asset.effect.items;
+    let counts = copy_counts(items, asset.row.crust, |id| hooks_of(owner_hooks, id).count());
+    items
+        .iter()
+        .enumerate()
+        .map(|(at, item)| {
+            let type4 = asset.row.crust
+                && item
+                    .emitter
+                    .as_ref()
+                    .is_some_and(|e| e.attachment.is_some_and(|a| a.kind == 4));
+            let hook_item = type4
+                .then(|| {
+                    std::iter::successors(Some(item), |i| i.parent.and_then(|p| items.get(p)))
+                        .find_map(|i| i.crust_hook)
+                })
+                .flatten();
+            (0..counts[at].max(1))
+                .map(|copy| {
+                    let hook = hooks_of(owner_hooks, hook_item?).nth(copy)?;
+                    let bone = parents.get(hook).ok()?.parent();
+                    Some(names.get(bone).ok()?.as_str().to_ascii_lowercase())
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The owner's hooks of an id, in the order the owner holds them (the crust map's vector for the id, 0x00563450).
+fn hooks_of(owner_hooks: &[(u8, Entity)], id: u8) -> impl Iterator<Item = Entity> + '_ {
+    owner_hooks.iter().filter(move |h| h.0 == id).map(|h| h.1)
+}
+
+/// By item, how many copies of it the effect makes: a crust hook's subtree is made once per hook of its id on the owner
+/// (`ObjectNodeCrustBlueprint::Instantiate` 0x005B3080: one copy per `CrustHookMap::GetNodeCount`, 0x00562E10), so none
+/// where the owner has no hook of the id; any other node, one. A copy pairs with the owner's hook of its own index
+/// (`CrustHookMap::AttachObject` 0x00562FE0: the parent's node i with the child's node i, refused unless every id's counts
+/// are equal, which the copies' counts give by construction).
+fn copy_counts(items: &[daolib_sys::EffectItem], crust: bool, hooks: impl Fn(u8) -> usize) -> Vec<usize> {
     items
         .iter()
         .map(|item| {
-            if !asset.row.crust
-                || !item
-                    .emitter
-                    .as_ref()
-                    .is_some_and(|e| e.attachment.is_some_and(|a| a.kind == 4))
-            {
-                return None;
+            if !crust {
+                return 1;
             }
-            let hook_item = std::iter::successors(Some(item), |i| i.parent.and_then(|p| items.get(p)))
-                .find_map(|i| i.crust_hook)?;
-            let hook = owner_hooks.iter().find(|h| h.0 == hook_item)?.1;
-            let bone = parents.get(hook).ok()?.parent();
-            Some(names.get(bone).ok()?.as_str().to_ascii_lowercase())
+            std::iter::successors(Some(item), |i| i.parent.and_then(|p| items.get(p)))
+                .find_map(|i| i.crust_hook)
+                .map_or(1, &hooks)
         })
         .collect()
 }
@@ -504,57 +537,71 @@ pub(crate) fn spawn_effect(
             ChildOf(owner),
         ))
         .id();
+    let crust = asset.row.crust;
+    let counts = copy_counts(&asset.effect.items, crust, |id| hooks_of(owner_hooks, id).count());
     let mut nodes: Vec<Entity> = Vec::with_capacity(asset.effect.items.len());
+    let mut extra_nodes: Vec<(usize, usize, Entity)> = Vec::new();
     let mut rest = Vec::with_capacity(asset.effect.items.len());
-    for item in &asset.effect.items {
+    for (at, item) in asset.effect.items.iter().enumerate() {
         let own = Transform {
             translation: Vec3::from_array(item.translation),
             rotation: Quat::from_array(item.rotation).normalize(),
             scale: Vec3::splat(item.scale),
         };
-        let hook = item
-            .crust_hook
-            .filter(|_| asset.row.crust)
-            // The first of its id, `inferred` (#378, #169): the exe pushes each hook onto a per-id vector without dedup
-            // (0x00563450) and Instantiate (0x005B3080) makes one copy of the subtree per hook of the id, so a humanoid's
-            // parts may give several copies; whether slot 0x34 is false for a crust node, and how each copy finds its
-            // hook, are unread. Paragon's parts each keep their own hooks, 3 to 5 of an id on a humanoid.
-            .and_then(|id| owner_hooks.iter().find(|h| h.0 == id).map(|h| h.1));
-        let (parent, transform) = match hook {
-            Some(hook) => (hook, Transform::from_scale(Vec3::splat(scale))),
-            None => (item.parent.and_then(|p| nodes.get(p).copied()).unwrap_or(root), own),
-        };
-        rest.push(transform);
-        nodes.push(
-            commands
+        let hook_id = item.crust_hook.filter(|_| crust);
+        // A node with no copy (no hook of its id on the owner) is kept as a bare node at the root, to keep the items'
+        // indices; nothing is drawn from it.
+        for copy in 0..counts[at].max(1) {
+            let (parent, transform) = match hook_id {
+                Some(id) => match hooks_of(owner_hooks, id).nth(copy) {
+                    Some(hook) => (hook, Transform::from_scale(Vec3::splat(scale))),
+                    None => (root, own),
+                },
+                None => (
+                    item.parent
+                        .and_then(|p| node_of(&nodes, &extra_nodes, p, copy))
+                        .unwrap_or(root),
+                    own,
+                ),
+            };
+            let node = commands
                 .spawn((
                     Name::new(item.name.clone()),
                     transform,
                     Visibility::default(),
                     ChildOf(parent),
                 ))
-                .id(),
-        );
+                .id();
+            if copy == 0 {
+                rest.push(transform);
+                nodes.push(node);
+            } else {
+                extra_nodes.push((at, copy, node));
+            }
+        }
     }
     // Its meshes, each under its node, so the clips' transforms carry it.
     for m in &asset.meshes {
-        commands.spawn((
-            Name::new(format!("mesh {}", asset.effect.items[m.item].name)),
-            Mesh3d(m.mesh.clone()),
-            MeshMaterial3d(m.material.clone()),
-            Transform::IDENTITY,
-            ChildOf(nodes[m.item]),
-        ));
+        for copy in 0..counts[m.item] {
+            let Some(node) = node_of(&nodes, &extra_nodes, m.item, copy) else {
+                continue;
+            };
+            commands.spawn((
+                Name::new(format!("mesh {}", asset.effect.items[m.item].name)),
+                Mesh3d(m.mesh.clone()),
+                MeshMaterial3d(m.material.clone()),
+                Transform::IDENTITY,
+                ChildOf(node),
+            ));
+        }
     }
     // Its lights; on the enhanced path the level's (domain 0 or 2) as Bevy's lights too, which
     // light everything, so the figures' twin is left to the vanilla path alone.
-    let lights = asset
-        .effect
-        .items
-        .iter()
-        .enumerate()
-        .filter_map(|(i, item)| {
-            let light = item.light.as_ref()?;
+    let mut lights = Vec::new();
+    for (i, item) in asset.effect.items.iter().enumerate() {
+        let Some(light) = item.light.as_ref() else { continue };
+        for copy in 0..counts[i] {
+            let node = node_of(&nodes, &extra_nodes, i, copy).unwrap_or(root);
             let enhanced = (light.affect_domain != 1).then(|| {
                 commands
                     .spawn((
@@ -562,12 +609,13 @@ pub(crate) fn spawn_effect(
                         enhanced_light(Vec4::from_array(light.colour), light.radius),
                         crate::render::render_path::PathLight,
                         Transform::IDENTITY,
-                        ChildOf(nodes[i]),
+                        ChildOf(node),
                     ))
                     .id()
             });
-            Some(LightSim {
+            lights.push(LightSim {
                 item: i,
+                copy,
                 colour: Vec4::from_array(light.colour),
                 radius: light.radius,
                 domain: light.affect_domain,
@@ -580,20 +628,20 @@ pub(crate) fn spawn_effect(
                 ),
                 flicker: None,
                 intensity: 1.0,
-            })
-        })
-        .collect();
-    let emitters = asset
-        .effect
-        .items
-        .iter()
-        .enumerate()
-        .filter_map(|(i, item)| {
-            let emitter = item.emitter.as_ref()?;
-            let material = asset.materials.get(i)?.clone()?;
-            if skipped_emitter(&item.name) {
-                return None;
-            }
+            });
+        }
+    }
+    let mut emitters = Vec::new();
+    for (i, item) in asset.effect.items.iter().enumerate() {
+        let Some(emitter) = item.emitter.as_ref() else { continue };
+        let Some(Some(material)) = asset.materials.get(i) else {
+            continue;
+        };
+        if skipped_emitter(&item.name) {
+            continue;
+        }
+        for copy in 0..counts[i] {
+            let material = material.clone();
             let mesh = meshes.add(empty_mesh());
             let mut drawn = commands.spawn((
                 Name::new(format!("particles {}", item.name)),
@@ -627,8 +675,9 @@ pub(crate) fn spawn_effect(
                     .id();
                 (entity, mesh)
             });
-            Some(EmitterSim {
+            emitters.push(EmitterSim {
                 item: i,
+                copy,
                 live: Live::of(emitter),
                 rest: Live::of(emitter),
                 particles: Vec::new(),
@@ -644,9 +693,9 @@ pub(crate) fn spawn_effect(
                 splat_mesh,
                 mesh_entity,
                 mesh,
-            })
-        })
-        .collect();
+            });
+        }
+    }
     let mut effect = VisualEffect {
         asset,
         phase: 0,
@@ -662,6 +711,7 @@ pub(crate) fn spawn_effect(
         held: false,
         stopping: false,
         nodes,
+        extra_nodes,
         rest,
         root,
         owner,
@@ -707,4 +757,34 @@ fn empty_mesh() -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; 4])
         .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, 1.0]; 4])
         .with_inserted_indices(Indices::U32(vec![0, 1, 2, 2, 3, 0]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daolib_sys::EffectItem;
+
+    fn item(parent: Option<usize>, hook: Option<u8>) -> EffectItem {
+        EffectItem {
+            parent,
+            crust_hook: hook,
+            ..Default::default()
+        }
+    }
+
+    /// A crust hook's subtree is made once per hook of its id on the owner (0x005B3080), none where it has none; other
+    /// nodes, and any node of an effect that is no crust, once.
+    #[test]
+    fn a_crust_subtree_copies_once_per_owner_hook() {
+        // 0 a plain node, 1 a hook of id 4 with 2 under it, 3 a hook of id 9.
+        let items = [
+            item(None, None),
+            item(Some(0), Some(4)),
+            item(Some(1), None),
+            item(Some(0), Some(9)),
+        ];
+        let hooks = |id: u8| if id == 4 { 3 } else { 0 };
+        assert_eq!(copy_counts(&items, true, hooks), [1, 3, 3, 0]);
+        assert_eq!(copy_counts(&items, false, hooks), [1, 1, 1, 1]);
+    }
 }

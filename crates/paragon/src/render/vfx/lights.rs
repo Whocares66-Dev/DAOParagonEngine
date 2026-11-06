@@ -2,7 +2,7 @@
 //! effect light each mesh takes as its dynamic light.
 
 use crate::render::lamp_flicker::{RandomWave, RandomWaveSeed};
-use crate::render::vfx::playing::VisualEffect;
+use crate::render::vfx::playing::{VisualEffect, node_of};
 use bevy::prelude::*;
 
 /// A point light of an effect ("nplt") as it runs: its live colour and radius (its clips' tags 24
@@ -10,6 +10,8 @@ use bevy::prelude::*;
 /// 2 the level and its props), and the enhanced path's light for it.
 pub(crate) struct LightSim {
     pub(crate) item: usize,
+    /// Which copy of a crust hook's subtree it is (see `EmitterSim::copy`).
+    pub(crate) copy: usize,
     pub(crate) colour: Vec4,
     pub(crate) radius: f32,
     pub(crate) domain: u32,
@@ -147,7 +149,9 @@ pub(crate) fn light_meshes(
                 l.apply_cut(cut, &effect.bound);
             }
             let factor = l.tick(dt, &mut seed) * l.intensity;
-            let Some(at) = effect.nodes.get(l.item).and_then(|n| globals.get(*n).ok()) else {
+            let Some(at) =
+                node_of(&effect.nodes, &effect.extra_nodes, l.item, l.copy).and_then(|n| globals.get(n).ok())
+            else {
                 continue;
             };
             let lamp = Lamp {
@@ -253,6 +257,7 @@ mod tests {
     fn sim(variation: f32) -> LightSim {
         LightSim {
             item: 0,
+            copy: 0,
             colour: Vec4::ONE,
             radius: 5.0,
             domain: 0,

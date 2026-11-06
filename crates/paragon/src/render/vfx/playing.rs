@@ -67,6 +67,9 @@ pub struct VisualEffect {
     pub(crate) stopping: bool,
     /// By item.
     pub(crate) nodes: Vec<Entity>,
+    /// The nodes of a crust hook's copies after the first, as (item, copy, node): the exe makes one copy of a crust
+    /// node's subtree per hook of its id on the owner (0x005B3080), each a node of its own the clips drive alike.
+    pub(crate) extra_nodes: Vec<(usize, usize, Entity)>,
     pub(crate) rest: Vec<Transform>,
     /// The top entity: the owner's child.
     pub(crate) root: Entity,
@@ -86,13 +89,25 @@ pub struct VisualEffect {
     pub(crate) shapes: Vec<BoundShape>,
     /// By item: the bone (lower case) whose shapes a crust effect's type-4 emitters are born on, the parent of the owner's hook
     /// node (0x0054B760; inferred, see `simulate_emitters`).
-    pub(crate) bones: Vec<Option<String>>,
+    /// Then by copy (see `extra_nodes`).
+    pub(crate) bones: Vec<Vec<Option<String>>>,
     /// The place an effect at a location is made at (its owner, gone with it): see [`LocationAnchor`].
     pub(crate) anchor: Option<Entity>,
     /// Its remote material's live values: the model's, as its clips' channels 33 to 35 write them (RemoteMaterialTintColor,
     /// FresnelFalloff and Alpha are bound live to the remote material's own fields: lib-agent-2's reading, 0x0055D9A0,
     /// 0x00542A50).
     pub(crate) remote: Option<daolib_sys::RemoteMaterial>,
+}
+
+/// The node of an item's `copy`th copy (the first, `nodes`, is every item's; a crust hook's others are `extra`). An item
+/// with no such copy gives its first.
+pub(crate) fn node_of(nodes: &[Entity], extra: &[(usize, usize, Entity)], item: usize, copy: usize) -> Option<Entity> {
+    if copy > 0
+        && let Some(&(_, _, n)) = extra.iter().find(|&&(i, c, _)| i == item && c == copy)
+    {
+        return Some(n);
+    }
+    nodes.get(item).copied()
 }
 
 /// The duration's clip fading out as the cessation's fades in.
@@ -190,6 +205,7 @@ pub(crate) fn spawn_visual(commands: &mut Commands, extra: impl Bundle, effect: 
         .iter()
         .chain([&effect.root])
         .copied()
+        .chain(effect.extra_nodes.iter().map(|n| n.2))
         .chain(effect.emitters.iter().map(|e| e.mesh_entity))
         .chain(
             effect
@@ -347,19 +363,24 @@ pub(crate) fn advance_effects(
             }
             match parameter {
                 tag::ROTATION | tag::GOB_ROTATION | tag::TRANSLATION | tag::GOB_TRANSLATION | tag::SCALE => {
-                    let Some(&node) = effect.nodes.get(item) else {
+                    let Some(&first) = effect.nodes.get(item) else {
                         continue;
                     };
                     let rest = effect.rest[item];
-                    if let Ok(mut transform) = transforms.get_mut(node) {
-                        match parameter {
-                            tag::ROTATION | tag::GOB_ROTATION => {
-                                transform.rotation = Quat::from_array(value).normalize();
+                    let copies = effect.extra_nodes.iter().filter(|n| n.0 == item).map(|n| n.2);
+                    for node in std::iter::once(first).chain(copies) {
+                        if let Ok(mut transform) = transforms.get_mut(node) {
+                            match parameter {
+                                tag::ROTATION | tag::GOB_ROTATION => {
+                                    transform.rotation = Quat::from_array(value).normalize();
+                                }
+                                // A key is the node's scale (+0x110).
+                                tag::SCALE => transform.scale = Vec3::new(value[0], value[1], value[2]),
+                                // A translation key is an offset from the node's rest (core's Clip.h).
+                                _ => {
+                                    transform.translation = rest.translation + Vec3::new(value[0], value[1], value[2]);
+                                }
                             }
-                            // A key is the node's scale (+0x110).
-                            tag::SCALE => transform.scale = Vec3::new(value[0], value[1], value[2]),
-                            // A translation key is an offset from the node's rest (core's Clip.h).
-                            _ => transform.translation = rest.translation + Vec3::new(value[0], value[1], value[2]),
                         }
                     }
                 }
@@ -373,7 +394,7 @@ pub(crate) fn advance_effects(
                     }
                 }
                 tag::LIGHT_COLOUR | tag::LIGHT_RADIUS => {
-                    if let Some(l) = effect.lights.iter_mut().find(|l| l.item == item) {
+                    for l in effect.lights.iter_mut().filter(|l| l.item == item) {
                         if parameter == tag::LIGHT_COLOUR {
                             l.colour = Vec4::from_array(value);
                         } else {
@@ -382,7 +403,7 @@ pub(crate) fn advance_effects(
                     }
                 }
                 parameter => {
-                    if let Some(e) = effect.emitters.iter_mut().find(|e| e.item == item) {
+                    for e in effect.emitters.iter_mut().filter(|e| e.item == item) {
                         e.live.set(parameter, value);
                     }
                 }

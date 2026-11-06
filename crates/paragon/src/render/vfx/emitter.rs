@@ -16,7 +16,7 @@ use crate::render::vfx::emitter::mesh_particles::draw_mesh_particles;
 use crate::render::vfx::emitter::splats::{SplatRecord, draw_splats};
 use crate::render::vfx::emitter::step::step_emitter;
 use crate::render::vfx::materials::VfxMaterial;
-use crate::render::vfx::playing::{MOST_STEP, VisualEffect};
+use crate::render::vfx::playing::{MOST_STEP, VisualEffect, node_of};
 use crate::render::vfx::start::BoundShape;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::LevelRoot;
@@ -240,6 +240,8 @@ pub(crate) struct Particle {
 /// An emitter as it runs: its particles, its live values, its place last step and now.
 pub(crate) struct EmitterSim {
     pub(crate) item: usize,
+    /// Which copy of a crust hook's subtree it is (0 for any other): its node is `node_of(item, copy)`.
+    pub(crate) copy: usize,
     pub(crate) live: Live,
     /// Its live values at rest: what a channel falls back to with no clip keying it.
     pub(crate) rest: Live,
@@ -286,6 +288,7 @@ impl EmitterSim {
     pub(crate) fn bare(emitter: &Emitter) -> Self {
         Self {
             item: 0,
+            copy: 0,
             live: Live::of(emitter),
             rest: Live::of(emitter),
             chunky: Vec::new(),
@@ -439,7 +442,7 @@ pub(crate) fn simulate_emitters(
                 if a.kind != 4 {
                     sim.shapes.clone_from(&world_shapes);
                     sim.shares.resize(sim.shapes.len(), 0.0);
-                } else if let Some(Some(bone)) = effect.bones.get(sim.item) {
+                } else if let Some(Some(bone)) = effect.bones.get(sim.item).and_then(|b| b.get(sim.copy)) {
                     sim.shapes = effect
                         .shapes
                         .iter()
@@ -449,7 +452,7 @@ pub(crate) fn simulate_emitters(
                     sim.shares.resize(sim.shapes.len(), 0.0);
                 }
             }
-            let Some(&node) = effect.nodes.get(sim.item) else {
+            let Some(node) = node_of(&effect.nodes, &effect.extra_nodes, sim.item, sim.copy) else {
                 continue;
             };
             // A node that is gone (a hook on a part taken off) leaves nothing to draw from: its last quads are hidden.
@@ -484,8 +487,8 @@ pub(crate) fn simulate_emitters(
                     .items
                     .iter()
                     .position(|i| i.kind == "emtg" && i.name == emitter.target_name)
-                    .and_then(|i| effect.nodes.get(i))
-                    .and_then(|&n| globals.get(n).ok())
+                    .and_then(|i| node_of(&effect.nodes, &effect.extra_nodes, i, sim.copy))
+                    .and_then(|n| globals.get(n).ok())
                     .map_or(Vec3::ZERO, |g| Vec3::from((to_level * g.affine()).translation))
             });
             // A mesh emitter has no visibility, emit-bit or opacity gate on its update, so it ages and spawns culled or faded
@@ -606,7 +609,9 @@ pub(crate) fn simulate_emitters(
 fn effect_seen(effect: &VisualEffect, frustum: Option<&Frustum>, globals: &Query<&GlobalTransform>) -> bool {
     let Some(frustum) = frustum else { return true };
     effect.emitters.iter().any(|sim| {
-        let Some(node) = effect.nodes.get(sim.item).and_then(|&n| globals.get(n).ok()) else {
+        let Some(node) =
+            node_of(&effect.nodes, &effect.extra_nodes, sim.item, sim.copy).and_then(|n| globals.get(n).ok())
+        else {
             return false;
         };
         let reach = sim.reach();
