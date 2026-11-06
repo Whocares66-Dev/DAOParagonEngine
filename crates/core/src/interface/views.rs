@@ -472,11 +472,40 @@ pub struct BookBack {
     /// `ShowBlack` (+0xD0): 1 while the world map is the loading screen (0x006C60D5), 0 on the world map's close (0x0072EF61).
     pub show_black: bool,
 }
+/// A float attribute's text, as the data tree answers a movie: `Attribute<float>::GetText` (0x005E6110, and the
+/// instantiations' GetTextInto 0x005E60E0, 0x0073B340, GetText 0x0073B370) is `String::FromFloat` (0x00458520), a wide `stringstream << float` at the C++ default (six significant digits, `%g`:
+/// `33.3333`, `1e+06`, no trailing zeros, and an exponent only below 1e-4 or from 1e6).
 pub fn number(n: f32) -> String {
-    if n.fract() == 0.0 {
-        format!("{}", n as i64)
+    let n = f64::from(n);
+    if !n.is_finite() {
+        return if n.is_nan() {
+            "nan".into()
+        } else if n < 0.0 {
+            "-inf".into()
+        } else {
+            "inf".into()
+        };
+    }
+    if n == 0.0 {
+        return if n.is_sign_negative() { "-0".into() } else { "0".into() };
+    }
+    // Six significant digits, then the exponent the rounding settled on decides the style.
+    let sci = format!("{n:.5e}");
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    if !(-4..6).contains(&exp) {
+        let mantissa = if mantissa.contains('.') {
+            mantissa.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            mantissa
+        };
+        return format!("{mantissa}e{}{:02}", if exp < 0 { '-' } else { '+' }, exp.abs());
+    }
+    let fixed = format!("{n:.*}", (5 - exp).max(0) as usize);
+    if fixed.contains('.') {
+        fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
     } else {
-        format!("{n}")
+        fixed
     }
 }
 
@@ -530,6 +559,23 @@ impl ItemView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A float attribute reads as the engine's `stringstream << float` writes it (String::FromFloat 0x00458520): six
+    /// significant digits, no padding, whole numbers bare, an exponent only far from one.
+    #[test]
+    fn a_float_attribute_reads_as_the_engines_stream_writes_it() {
+        assert_eq!(number(0.0), "0");
+        assert_eq!(number(100.0), "100");
+        assert_eq!(number(-2.5), "-2.5");
+        assert_eq!(number(33.333332), "33.3333");
+        assert_eq!(number(0.1), "0.1");
+        assert_eq!(number(123456.0), "123456");
+        assert_eq!(number(1_234_567.0), "1.23457e+06");
+        assert_eq!(number(1_000_000.0), "1e+06");
+        assert_eq!(number(0.0001), "0.0001");
+        assert_eq!(number(0.00001), "1e-05");
+        assert_eq!(number(999_999.9), "1e+06");
+    }
 
     #[test]
     fn the_effect_bar_lists_one_icon_per_lasting_ability_effect() {
