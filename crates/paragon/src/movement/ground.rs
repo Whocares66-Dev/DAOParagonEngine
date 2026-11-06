@@ -407,18 +407,22 @@ impl Ground {
         found
     }
 
-    /// A physics particle's sphere swept from `from` to `to` through the scene: its centre at the touch and the surface's
-    /// normal there, up where the ray finds no triangle. This scene answers queries and simulates nothing, so the
-    /// particle's actor (CreatePhysicsActor 0x00554080) is this sweep each step.
+    /// A physics particle's sphere swept from `from` to `to` through the scene: its centre at the touch and the touch's own
+    /// normal, as the actor's contact gives it (the sweep's hit, `SweepHit::normal`; #363 item 11, where a second ray
+    /// after the touch could miss and leave the normal up). A sphere already touching where it starts is held there: the
+    /// sweep drops a touch at its start (PhysX's `CollideGeoms`, #246), so the start is asked apart, and its normal is
+    /// up (inferred: what PhysX 2.8 reports for a body starting in contact is unread). This scene answers queries and
+    /// simulates nothing, so the particle's actor (CreatePhysicsActor 0x00554080) is this sweep each step.
     pub fn particle_sweep(&self, from: [f32; 3], to: [f32; 3], radius: f32) -> Option<([f32; 3], [f32; 3])> {
         let collision = self.0.collision.read().ok()?;
-        let centre = collision.sweep_capsule(from, to, radius, 0.0, PARTICLE_MASK)?;
-        let along = Vec3::from_array(to) - Vec3::from_array(from);
-        let beyond = Vec3::from_array(centre) + along.normalize_or(Vec3::NEG_Z) * (radius * 2.0);
-        let normal = collision
-            .cast(centre, beyond.to_array(), PARTICLE_MASK)
-            .map_or([0.0, 0.0, 1.0], |hit| hit.normal);
-        Some((centre, normal))
+        let motion = Vec3::from_array(to) - Vec3::from_array(from);
+        if let Some(hit) = collision.sweep_first(from, 0.0, radius, motion.to_array(), PARTICLE_MASK, &[]) {
+            let centre = Vec3::from_array(from) + motion * hit.t;
+            return Some((centre.to_array(), hit.normal));
+        }
+        collision
+            .overlaps_capsule(from, radius, 0.0, 0.0, PARTICLE_MASK)
+            .then_some((from, [0.0, 0.0, 1.0]))
     }
 
     /// Whether a physics particle's sphere touches something where it is: born on the ground, it lands at once.
