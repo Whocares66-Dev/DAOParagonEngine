@@ -45,11 +45,28 @@ struct Object {
     /// The reverb preset of its place.
     reverb: String,
     runs: Vec<Run>,
+    /// The sound object's playing flag (+0x4A1; core's `SoundObjectState::playing`): set where the event is started (the
+    /// tick's, a script's `PlaySoundObject`, `SetActive`) and cleared only by a stop (`StopSoundObject`, `SetActive`
+    /// false), never by the event ending or by the listener going out of earshot, which is FMOD's. So an object that is
+    /// out of earshot and comes back resumes without the tick's tests (a load's wait), and one a script stopped is
+    /// started again by the tick while it is active (DAOLib dev/script_commands/sounds.md).
+    started: bool,
 }
 
 impl Object {
     fn playing(&self) -> bool {
         !self.runs.is_empty()
+    }
+
+    /// The flags core's rules read (an instance is always there: the host makes the event with the object).
+    fn state(&self) -> SoundObjectState {
+        state_of(&self.sound, self.started)
+    }
+
+    /// Writes the flags core's rules changed back.
+    fn keep(&mut self, state: SoundObjectState) {
+        self.sound.active = state.active;
+        self.started = state.playing;
     }
 
     /// Where the object is heard from, the game's space (Z up).
@@ -161,22 +178,50 @@ impl Ambience {
         self.objects.iter().filter(|o| o.playing()).count()
     }
 
-    /// The scripts' PlaySoundObject, StopSoundObject and ActivateSoundByTag (the script crate's `StartObject` and
-    /// `StopObject`): the objects of the tag sound (while the listener is in range) or not. A rough pass: the engine
-    /// starts or stops the object's event and keeps its Active flag apart (DAOLib dev/script_commands/sounds.md); here
-    /// both are the one flag (inferred).
+    /// ActivateSoundByTag (`SoundRequest::ActivateObject`): `CCSoundObject::SetActive` (0x007C2190), core's
+    /// `SoundObjectState::set_active`, on the objects of the tag: a changed Active is kept and plays or stops the object
+    /// (its playing flag with it); the same value does nothing.
     pub fn set_active(&mut self, tag: &str, active: bool) -> usize {
+        self.each(tag, |s| {
+            s.set_active(active);
+        })
+    }
+
+    /// PlaySoundObject (`SoundRequest::StartObject`, `ForScript_PlaySoundObject` 0x007C20F0): the playing flag set, Active
+    /// left as it is. The object sounds while the listener is within its range, as FMOD's event does.
+    pub fn play(&mut self, tag: &str) -> usize {
+        self.each(tag, |s| {
+            s.play();
+        })
+    }
+
+    /// StopSoundObject (`SoundRequest::StopObject`, `ForScript_StopSoundObject` 0x007C1FF0): the playing flag cleared and
+    /// the event stopped; Active left, so the tick starts an active object again.
+    pub fn stop(&mut self, tag: &str) -> Vec<VoiceId> {
+        let mut voices = Vec::new();
+        self.each(tag, |s| {
+            s.stop();
+        });
+        for o in self
+            .objects
+            .iter_mut()
+            .filter(|o| o.sound.tag.eq_ignore_ascii_case(tag))
+        {
+            voices.extend(o.runs.drain(..).filter_map(|r| r.voice));
+        }
+        voices
+    }
+
+    fn each(&mut self, tag: &str, mut f: impl FnMut(&mut SoundObjectState)) -> usize {
         let mut n = 0;
         for o in self
             .objects
             .iter_mut()
             .filter(|o| o.sound.tag.eq_ignore_ascii_case(tag))
         {
-            // CCSoundObject::SetActive (0x007C2190), core's `SoundObjectState::set_active`: the flag is kept and the range
-            // gate of `play_sounds` starts and stops the event.
-            let mut state = state_of(&o.sound, false);
-            state.set_active(active);
-            o.sound.active = state.active;
+            let mut state = o.state();
+            f(&mut state);
+            o.keep(state);
             n += 1;
         }
         n
@@ -241,6 +286,7 @@ fn area_sounds(shown: Res<crate::world::level::AreaToShow>, mut ambience: ResMut
             region,
             reverb,
             runs: Vec::new(),
+            started: false,
         });
     };
     for s in &area.sounds {
@@ -283,7 +329,9 @@ fn play_sounds(
         let Some(event) = o.event.clone() else { continue };
         let at = o.heard_from(&listener);
         let d = at.distance(listener.at);
-        let near = o.sound.active && d < o.range();
+        // Sounding is the event's, FMOD's: an active object, or one a script played (PlaySoundObject leaves Active
+        // alone), within the event's range.
+        let near = (o.sound.active || o.started) && d < o.range();
         if !near {
             if o.playing() {
                 for r in o.runs.drain(..) {
@@ -296,9 +344,19 @@ fn play_sounds(
             continue;
         }
         if !o.playing() {
-            // AIUpdate (0x007C2150): a start waits out a load; the range gate above stands for FMOD's own distance.
-            if playing >= MAX_PLAYING || !state_of(&o.sound, false).ai_update_plays(mode) {
+            // AIUpdate (0x007C2150) starts an active object whose playing flag is clear, and waits out a load; the range
+            // gate above stands for FMOD's own distance. One whose flag is set has an event already (a script's play, or
+            // the tick's earlier start) that FMOD sounds again on the listener's return.
+            if playing >= MAX_PLAYING {
                 continue;
+            }
+            if !o.started {
+                if !o.state().ai_update_plays(mode) {
+                    continue;
+                }
+                let mut state = o.state();
+                state.play();
+                o.keep(state);
             }
             let ps = parts(&event, &[]);
             if ps.is_empty() {

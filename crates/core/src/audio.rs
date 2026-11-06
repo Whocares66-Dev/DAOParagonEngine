@@ -48,18 +48,46 @@ impl SoundObjectState {
             }
             return InWorldOrder::MakeEvent;
         }
+        // The stop that goes first clears the flag where there was an instance to stop (0x007C1FF0).
+        self.stop();
         self.has_instance = false;
         InWorldOrder::StopAndDelete
     }
 
-    /// `CCSoundObject::SetActive` (0x007C2190): a changed value is kept and starts or stops the object; the same value
-    /// does nothing.
+    /// `ForScript_PlaySoundObject` (0x007C20F0): with an event instance, the playing flag (+0x4A1) is set and the event
+    /// started (the host's, again if it plays: no check); without one, nothing. Active (+0x4A0) is left as it is, so a
+    /// script's play does not save the object as on. Whether the host has an event to start.
+    pub fn play(&mut self) -> bool {
+        if self.has_instance {
+            self.playing = true;
+        }
+        self.has_instance
+    }
+
+    /// `ForScript_StopSoundObject` (0x007C1FF0): with an instance, the playing flag cleared and the event stopped; Active
+    /// is left set, so the tick ([`Self::ai_update_plays`]) starts an active object again. The flag is a latch: nothing
+    /// else clears it, not an event ending or going out of earshot (FMOD's own). Whether the host has an event to stop.
+    pub fn stop(&mut self) -> bool {
+        if self.has_instance {
+            self.playing = false;
+        }
+        self.has_instance
+    }
+
+    /// `CCSoundObject::SetActive` (0x007C2190): a changed value is kept and starts (`Play`) or stops (`Stop`) the
+    /// object; the same value does nothing.
     pub fn set_active(&mut self, active: bool) -> Option<ActiveOrder> {
         if active == self.active {
             return None;
         }
         self.active = active;
-        Some(if active { ActiveOrder::Play } else { ActiveOrder::Stop })
+        if active {
+            self.play();
+            Some(ActiveOrder::Play)
+        } else {
+            self.stop();
+            Some(ActiveOrder::Stop)
+        }
     }
 
     /// The tick (vtable +0x160, `AIUpdate` 0x007C2150): the object plays when it is active, not playing and in the
@@ -668,6 +696,30 @@ mod tests {
         s.has_instance = true;
         assert_eq!(s.set_in_world(false), InWorldOrder::StopAndDelete);
         assert!(!s.has_instance);
+    }
+
+    // Play 0x007C20F0 and Stop 0x007C1FF0 keep the playing flag (+0x4A1) apart from Active (+0x4A0): a script's play
+    // does not make the object active, and an active object a script stopped is started again by the tick.
+    #[test]
+    fn a_scripts_play_and_stop_move_the_playing_flag_and_never_active() {
+        let mut s = SoundObjectState::default();
+        assert!(!s.play(), "no instance: nothing");
+        assert!(!s.playing);
+        s.set_in_world(true);
+        s.has_instance = true;
+        assert!(s.play());
+        assert!((s.playing, s.active) == (true, false), "played but not saved as on");
+        assert!(s.stop());
+        assert!(!s.playing);
+        s.set_active(true);
+        assert!(s.playing && s.active);
+        s.stop();
+        assert!(
+            s.ai_update_plays(GameMode::Explore),
+            "an active sound stopped by a script is restarted"
+        );
+        s.set_active(false);
+        assert!(!s.playing && !s.active);
     }
 
     #[test]

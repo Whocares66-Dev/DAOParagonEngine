@@ -375,6 +375,15 @@ pub struct Interface {
     pub pregame_scene: i32,
 }
 
+impl Interface {
+    /// One achievement record unlocked by its row and its name (`UnlockAchievementByIndex` 0x0047DAC0 sets the record's
+    /// +0x10C, which `GetHasAchievementByID` and `GetHasAchievement` both read); whether it was not yet unlocked.
+    pub fn unlock_achievement(&mut self, id: i32, name: String) -> bool {
+        self.achievement_names.insert(name);
+        self.achievements.insert(id)
+    }
+}
+
 /// Whether the game mode controller lets a save be made now (0x006CB740, DAOLib dev/script_commands/players.md "The slot
 /// and the gates"): not while a switch to loading (9) is queued (an area transition asked for and not yet begun), nor in
 /// the loading mode's state 2 (a saved game's load) or 3 (saving). Every other mode lets it, combat, a conversation, a

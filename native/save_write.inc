@@ -1503,6 +1503,9 @@ extern "C"
             PutCreature(ctx, *save.hero, top->hero, fresh);
             PutParty(ctx, save.party, top->party);
             save.timePlayedSeconds = top->seconds_played;
+            // VERS's cheat byte (16007), which SetCheatUsedFlag (0x00643570) sets to 1 and nothing clears: the model carries
+            // it from the save loaded (or from the flag) and the file takes the model's.
+            save.version.cheatUsed = top->cheat_used != 0 ? 1 : 0;
             save.state.worldDay = top->world_day;
             save.state.worldTimeMs = top->world_time;
             PutEvents(ctx, save.state,Span(top->events, top->event_count));

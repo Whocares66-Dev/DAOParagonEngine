@@ -15,6 +15,19 @@ const ACHIEVEMENTS: i32 = 268;
 /// The classes table (`classes.gda`, table 3).
 const CLASSES: i32 = 3;
 
+/// An achievement's name, the table's `AchievementID` of its row; none for a row without one (no record, 0x0047DAC0).
+fn achievement_name(data: &dyn crate::world::game::Data, id: i32) -> Option<String> {
+    data.m2da_string(ACHIEVEMENTS, "AchievementID", id, "")
+        .filter(|n| !n.is_empty())
+}
+
+/// The row whose `AchievementID` is the name (compared exactly, 0x0047D7C0), the first of equals.
+fn achievement_id(data: &dyn crate::world::game::Data, name: &str) -> Option<i32> {
+    (0..data.m2da_rows(ACHIEVEMENTS, "")?)
+        .filter_map(|i| data.m2da_row_id(ACHIEVEMENTS, i, ""))
+        .find(|&id| achievement_name(data, id).is_some_and(|n| n == name))
+}
+
 const NOTHING_YET: &[(u16, u8)] = &[
     // TakeScreenshot 0x00653700: needs both strrefs in a talk table and the AutoScreenshots option, then hands a message to the game mode controller; the host writes the file (no game state).
     (599, 5), // TakeScreenshot: the achievement screenshots
@@ -906,9 +919,20 @@ impl Functions<'_> {
                 };
                 m.push(Value::Int(v));
             }
+            // UnlockAchievementByID 0x00651BE0 (0x0047DAC0): one record serves the id and the name, the table's row and its
+            // `AchievementID`; a row with no name has no record and cannot unlock. With no tables the id alone is kept.
             616 => {
                 let id = m.pop_int()?;
-                ui.achievements.insert(id);
+                match self.data {
+                    None => {
+                        ui.achievements.insert(id);
+                    }
+                    Some(d) => {
+                        if let Some(name) = achievement_name(d, id) {
+                            ui.unlock_achievement(id, name);
+                        }
+                    }
+                }
             }
             603 => {
                 let id = m.pop_int()?;
@@ -935,7 +959,10 @@ impl Functions<'_> {
                         match threshold.flatten() {
                             Some(t) if *count >= t => {
                                 *count = t;
-                                ui.achievements.insert(id)
+                                match self.data.and_then(|d| achievement_name(d, id)) {
+                                    Some(name) => ui.unlock_achievement(id, name),
+                                    None => ui.achievements.insert(id),
+                                }
                             }
                             _ => false,
                         }
@@ -943,10 +970,20 @@ impl Functions<'_> {
                 };
                 m.push(Value::Int(unlocked.into()));
             }
-            // UnlockAchievement 0x00651BE0: handler (DAOLib dev/script_commands)
+            // UnlockAchievement 0x00651BE0 (0x0047D7C0): the record whose name is the string (exact), the same record
+            // `UnlockAchievementByID` unlocks; no such record, nothing. With no tables the name alone is kept.
             638 => {
                 let name = m.pop_string()?;
-                ui.achievement_names.insert(name.to_string());
+                match self.data {
+                    None => {
+                        ui.achievement_names.insert(name.to_string());
+                    }
+                    Some(d) => {
+                        if let Some(id) = achievement_id(d, &name) {
+                            ui.unlock_achievement(id, name.to_string());
+                        }
+                    }
+                }
             }
             629 => {
                 let name = m.pop_string()?;

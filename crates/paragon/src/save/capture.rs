@@ -838,6 +838,8 @@ pub fn capture(
     );
     save.world_timer = world.world_timer();
     save.next_effect_id = paragon_core::effect_counter(world);
+    // The version struct's cheat byte (16007), which SetCheatUsedFlag (0x00643570) sets on the game's save.
+    save.cheat_used = world.interface.cheat_used;
     save.events = events_of(world);
     if let Some(base) = base {
         keep_stored_poses(&mut save, base, tree);

@@ -745,6 +745,7 @@ impl Save {
         top.party = party(&mut a, &self.party);
         top.seconds_played = self.seconds_played;
         top.build = self.build;
+        top.cheat_used = self.cheat_used.into();
         top.world_day = self.world_timer.0;
         top.world_time = self.world_timer.1;
         top.next_effect_id = self.next_effect_id;

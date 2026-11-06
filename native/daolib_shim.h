@@ -1957,6 +1957,7 @@ extern "C"
         const dl_sv_event *events;
         uint32_t event_count;
         int32_t save_version; // SaveVersionInternal (16771), which a load needs at 0 or more (0x00645510)
+        uint8_t cheat_used;   // SavegameCheatUsed (16007 = 0x3E87, VERS), set by SetCheatUsedFlag (0x00643570)
     } dl_sv_top;
 
     // The save in a .das's bytes (core's savegame::Read); null if they are not a save with a hero, with the

@@ -9055,6 +9055,7 @@ extern "C"
             t.seconds_played = s.timePlayedSeconds;
             t.build = s.version.buildNumber;
             t.save_version = s.version.saveVersion;
+            t.cheat_used = s.version.cheatUsed;
             std::vector<std::wstring> tags;
             for (const auto &area : s.areas)
                 tags.push_back(area.tag);

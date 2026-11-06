@@ -89,7 +89,8 @@ pub struct SavingPlugin;
 
 impl Plugin for SavingPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Saving>().add_systems(Last, run);
+        app.init_resource::<Saving>()
+            .add_systems(Last, (run, crate::save::profile::write_at_exit));
     }
 }
 
@@ -222,6 +223,8 @@ fn write(world: &mut World, run: &Run) {
     } else {
         write_das(world, run);
     }
+    // The last step of the engine's save (state 0xB, 0x006C6520) writes the profile (0x0048A030).
+    crate::save::profile::write(&world.resource::<ScriptWorld>().0);
 }
 
 /// A save of the original's format in Paragon's own folder, with the picture the screens show beside it (`screen.dds` in

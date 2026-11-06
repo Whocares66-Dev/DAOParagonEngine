@@ -546,6 +546,36 @@ mod tests {
         assert_eq!(back.area_tags, vec!["bhn100ar_castle_cousland".to_owned()]);
     }
 
+    /// The cheat byte of the version struct (16007, SetCheatUsedFlag 0x00643570) is written into the original's format and
+    /// read back; a save written without it reads without (a save of the original that never had a cheat used).
+    #[test]
+    fn the_cheat_flag_is_written_into_the_saved_game_and_read_back() {
+        let mut save = hero_save();
+        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let plain = save.write_original(&blank).expect("written");
+        assert!(!Save::parse(&plain.bytes).expect("reads").cheat_used);
+        save.cheat_used = true;
+        let cheated = save.write_original(&blank).expect("written");
+        let back = Save::parse(&cheated.bytes).expect("reads");
+        assert!(back.cheat_used);
+        // Written again over the file that has it, the model read from it still has it: a load then a save keeps the flag.
+        let again = back.write_original(&cheated.bytes).expect("written");
+        assert!(Save::parse(&again.bytes).expect("reads").cheat_used);
+    }
+
+    /// A save written with no cheat used, read and written again over itself, is the same bytes: the cheat byte adds nothing
+    /// vanilla would not have. Core sets the field only where the file's VERS has it (`Writer::Set` finds the label in the
+    /// shape first, as `ForScript_SetCheatUsedFlag` 0x00643570 asks `HasField`), so a file without it is left without.
+    #[test]
+    fn a_save_without_a_cheat_used_is_rewritten_byte_for_byte() {
+        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let first = hero_save().write_original(&blank).expect("written");
+        let back = Save::parse(&first.bytes).expect("reads");
+        assert!(!back.cheat_used);
+        let second = back.write_original(&first.bytes).expect("written");
+        assert!(first.bytes == second.bytes, "the rewrite changed the file");
+    }
+
     fn hero_save() -> Save {
         let mut save = Save::from_parts(
             Default::default(),

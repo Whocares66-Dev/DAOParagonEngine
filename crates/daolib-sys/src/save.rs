@@ -619,6 +619,7 @@ mod sys {
         pub events: *const dl_sv_event,
         pub event_count: u32,
         pub save_version: i32,
+        pub cheat_used: u8,
     }
 
     #[repr(C)]
@@ -2038,6 +2039,11 @@ pub struct Save {
     pub build: i32,
     #[serde(default)]
     pub save_version: i32,
+    /// Whether a cheat was used (SavegameVersion's SavegameCheatUsed 16007 = 0x3E87): `SetCheatUsedFlag` (0x00643570)
+    /// sets it on the game's save and nothing clears it, so a game loaded from a save that has it goes on having it. A save
+    /// written before the field existed has none (the default), as an old save of the original does.
+    #[serde(default)]
+    pub cheat_used: bool,
     /// The tags of the areas the save keeps.
     pub area_tags: Vec<String>,
     /// The world timer (SavegameWorldTimer): the day and the milliseconds into it.
@@ -2072,6 +2078,7 @@ impl Save {
             seconds_played,
             build: 0,
             save_version: 0,
+            cheat_used: false,
             area_tags,
             world_timer: (0, 0),
             events: Vec::new(),
@@ -2106,6 +2113,7 @@ impl Save {
             seconds_played: top.seconds_played,
             build: top.build,
             save_version: top.save_version,
+            cheat_used: top.cheat_used != 0,
             world_timer: (top.world_day, top.world_time),
             next_effect_id: top.next_effect_id,
             last_object_id: top.last_object_id,

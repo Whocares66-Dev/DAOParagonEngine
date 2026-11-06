@@ -27,11 +27,14 @@ pub enum SoundRequest {
     /// the trigger, else when the player enters it.
     MusicVolumeState { trigger: u32, state: i32 },
     /// A sound object's event started (again, if it plays: no check), at its position with its
-    /// area's reverb there (PlaySoundObject, ActivateSoundByTag); nothing where it has no event
-    /// instance (not in the world).
+    /// area's reverb there (PlaySoundObject); its playing flag (+0x4A1) set, its Active left;
+    /// nothing where it has no event instance (not in the world).
     StartObject(u32),
-    /// A sound object's event stopped (StopSoundObject, ActivateSoundByTag).
+    /// A sound object's event stopped (StopSoundObject): its playing flag cleared, its Active left.
     StopObject(u32),
+    /// A sound object given Active (ActivateSoundByTag, `SetActive` 0x007C2190), which went from
+    /// the other value: stored, and played or stopped with it.
+    ActivateObject { object: u32, active: bool },
     /// PlaySoundSet (0x006624C0): a line of a creature's soundset, for the host to choose and
     /// play as the backend does (0x006B5740): see `Interface::sounds`.
     SoundSet {
@@ -115,11 +118,7 @@ impl Functions<'_> {
                     }
                     x.state.insert(SOUND_ACTIVE, active.into());
                     x.state.insert(SOUND_PLAYING, active.into());
-                    queue.push(if active {
-                        SoundRequest::StartObject(id)
-                    } else {
-                        SoundRequest::StopObject(id)
-                    });
+                    queue.push(SoundRequest::ActivateObject { object: id, active });
                 }
             }
             488 => {

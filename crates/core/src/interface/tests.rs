@@ -949,7 +949,10 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
             SoundRequest::Stop {
                 event: "amb/fire".into()
             },
-            SoundRequest::StopObject(fire),
+            SoundRequest::ActivateObject {
+                object: fire,
+                active: false
+            },
             SoundRequest::StartObject(fire),
             SoundRequest::MusicIntensity(3.0),
             SoundRequest::MusicVolumeState {
@@ -1622,6 +1625,53 @@ fn an_achievement_counter_unlocks_at_its_threshold_once() {
     assert!(world.interface.achievements.contains(&7));
     assert_eq!(world.interface.achievement_counts[&7], 5);
     assert!(!world.interface.achievement_counts.contains_key(&9));
+}
+
+/// One record serves an achievement's row and its name (`UnlockAchievementByIndex` 0x0047DAC0 sets the one byte both
+/// `GetHasAchievementByID` and `GetHasAchievement` read): unlocking by id makes it had by name, and by name had by id; a name
+/// the table lacks, or a row with no name, is no record and unlocks nothing.
+#[test]
+fn an_achievement_unlocked_by_id_is_had_by_name_and_the_other_way() {
+    struct Table;
+    impl crate::world::game::Data for Table {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            let names = ["ACH_A", "ACH_B", ""];
+            (table == 268 && column == "AchievementID")
+                .then(|| names.get((row - 7) as usize).map(|n| (*n).to_owned()))
+                .flatten()
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == 268).then_some(3)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == 268).then_some(7 + index)
+        }
+    }
+    let mut world = World::default();
+    let mut functions = Functions::new(&mut world);
+    functions.data = Some(&Table);
+    let mut ask = |ops: Vec<Op>| {
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut functions).unwrap();
+        machine.stack().to_vec()
+    };
+    ask(vec![int(7), Op::Action { command: 616, args: 1 }, Op::Retn]);
+    ask(vec![s("ACH_B"), Op::Action { command: 638, args: 1 }, Op::Retn]);
+    ask(vec![s("NOT_A_RECORD"), Op::Action { command: 638, args: 1 }, Op::Retn]);
+    ask(vec![int(9), Op::Action { command: 616, args: 1 }, Op::Retn]);
+    let mut by_name = |n: &str| ask(vec![s(n), Op::Action { command: 629, args: 1 }, Op::Retn]);
+    assert_eq!(by_name("ACH_A"), [Value::Int(1)], "unlocked by id, had by name");
+    assert_eq!(by_name("NOT_A_RECORD"), [Value::Int(0)]);
+    let mut by_id = |id| ask(vec![int(id), Op::Action { command: 603, args: 1 }, Op::Retn]);
+    assert_eq!(by_id(8), [Value::Int(1)], "unlocked by name, had by id");
+    assert_eq!(by_id(9), [Value::Int(0)], "a row with no name has no record");
 }
 
 /// A specialization unlocked raises a notification of its own kind with the class row's name and icon, an area unlocked one

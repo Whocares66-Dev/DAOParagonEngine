@@ -727,6 +727,12 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
     }
 }
 
+/// The cheat flag the save carries (the version struct's SavegameCheatUsed 16007 = 0x3E87, which `SetCheatUsedFlag`
+/// 0x00643570 sets on the game's save and nothing clears): the game goes on having used a cheat, and saves it so.
+fn restore_cheat(world: &mut World, save: &Save) {
+    world.interface.cheat_used = save.cheat_used;
+}
+
 /// The corpse decay's total time as the save kept it (SavegameCreatureTimeBeforeDecay, ms; what script command 702 set);
 /// a save with none leaves the world's default.
 fn restore_decay(world: &mut World, save: &Save) {
@@ -761,6 +767,7 @@ pub fn world_from_save(
     world.number_from(save.last_object_id + 1);
     // The effect counter (SavegameEffectStartingID 16626, load step 5), so new effects number on from the restored ones.
     paragon_core::restore_effect_counter(&mut world, save.next_effect_id);
+    restore_cheat(&mut world, save);
     // The module's variables.
     let module = world.module();
     if let Some(m) = world.get_mut(module) {
@@ -1339,6 +1346,9 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     let mut script = world_from_save(&game, &install, &talks, &save, now);
     // The random streams are the process's, not the save's: a load goes on from where they stood.
     script.random = world.resource::<crate::scripting::ScriptWorld>().0.random;
+    // So are the achievements: the profile's, not the save's (OnlineFeatures' records live on across a load).
+    crate::save::profile::OwnProfile::of(&world.resource::<crate::scripting::ScriptWorld>().0.interface)
+        .apply(&mut script.interface);
     world.insert_resource(crate::scripting::ScriptWorld(script));
     // The HUD's selection is not the save's: a load starts with none (hud.rs).
     world.insert_resource(crate::ui::hud::Selected::default());
@@ -1430,6 +1440,9 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     let mut fresh = crate::scripting::world_of_campaign(&game, &install);
     // A new game goes on with the process's random streams too.
     fresh.random = random;
+    // The achievements are the profile's: they go on into the new game.
+    crate::save::profile::OwnProfile::of(&world.resource::<crate::scripting::ScriptWorld>().0.interface)
+        .apply(&mut fresh.interface);
     world.insert_resource(crate::scripting::ScriptWorld(fresh));
     // The old hero's head goes with it: the morph a loaded save held and the one creation made belong to the hero the
     // teardown lets go, not to the new game's default_player (else creation's paperdoll after New Game wore the old hero's
@@ -1899,6 +1912,36 @@ mod tests {
                 .all(|id| w.get(id).is_none_or(|o| o.kind != ObjectType::Store)),
             "the store is let go with its area {area_id}"
         );
+    }
+
+    /// A cheat used stays used (SetCheatUsedFlag 0x00643570, VERS 16007): the flag a save carries comes back on a load and
+    /// goes into the next save, and a save written before the field existed (no key in its JSON) had none.
+    #[test]
+    fn the_cheat_flag_survives_a_save_and_a_load() {
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        let mut world = World::default();
+        restore_cheat(&mut world, &save);
+        assert!(!world.interface.cheat_used);
+        world.interface.cheat_used = true;
+        save.cheat_used = world.interface.cheat_used;
+        let json = serde_json::to_string(&save).unwrap();
+        let read: Save = serde_json::from_str(&json).unwrap();
+        let mut again = World::default();
+        restore_cheat(&mut again, &read);
+        assert!(again.interface.cheat_used);
+        // A save of Paragon's before the field: the key is absent.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value.as_object_mut().unwrap().remove("cheat_used");
+        let old: Save = serde_json::from_value(value).unwrap();
+        assert!(!old.cheat_used);
     }
 
     /// The corpse decay's total time is the save's (command 702's value, 16499), the default where the save has none.

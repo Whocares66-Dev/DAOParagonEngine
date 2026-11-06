@@ -438,13 +438,26 @@ fn script_requests(
                     debug!("sound set: object {creature} entry {entry}: no voice for {set} {strref}");
                 }
             }
-            SoundRequest::StartObject(o) | SoundRequest::StopObject(o) => {
-                let active = matches!(request, SoundRequest::StartObject(_));
+            SoundRequest::StartObject(o) => {
                 if let Some(tag) = world.0.get(o).map(|x| x.tag.clone()) {
+                    let n = ambience.play(&tag);
+                    info!("sound object {tag}: played ({n} objects)");
+                }
+            }
+            SoundRequest::StopObject(o) => {
+                if let Some(tag) = world.0.get(o).map(|x| x.tag.clone()) {
+                    for v in ambience.stop(&tag) {
+                        mixer.stop_event(v);
+                    }
+                    info!("sound object {tag}: stopped");
+                }
+            }
+            SoundRequest::ActivateObject { object, active } => {
+                if let Some(tag) = world.0.get(object).map(|x| x.tag.clone()) {
                     let n = ambience.set_active(&tag, active);
                     info!(
                         "sound object {tag}: {} ({n} objects)",
-                        if active { "started" } else { "stopped" }
+                        if active { "activated" } else { "deactivated" }
                     );
                 }
             }
