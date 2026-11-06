@@ -21,7 +21,7 @@ so a stopped run resumes.
     python chain.py rerun  <run> --paragon <commit> [--out <run2>] [run's options]
 
 Paragon is read from a read-only snapshot (git archive) of crates/, native/ and the ledger at a commit, with DAOLib's
-src/dao/core at DAOLIB_DIR's HEAD under daolib/. The exe's facts are cached by address and answers by (address,
+src/dao/core at DAOLib's pushed master (refs/remotes/origin/master; DAOLIB_REV overrides) under daolib/. The exe's facts are cached by address and answers by (address,
 Paragon commit, DAOLib commit) outside any run (ghidra_mcp.CACHE), so a function shared by chains is read once.
 """
 import argparse
@@ -856,10 +856,14 @@ def resolve_commit(rev):
 
 
 def daolib_head():
-    try:
-        return git("rev-parse", "HEAD", cwd=DAOLIB).decode().strip()
-    except Exception:
-        return None
+    """DAOLib's pushed master (refs/remotes/origin/master), the one Paragon's gate builds with; the checkout's own HEAD
+    or local master can lag it. DAOLIB_REV overrides."""
+    for rev in filter(None, (os.environ.get("DAOLIB_REV"), "refs/remotes/origin/master", "HEAD")):
+        try:
+            return git("rev-parse", rev, cwd=DAOLIB).decode().strip()
+        except Exception:
+            continue
+    return None
 
 
 def cmd_new(a):
