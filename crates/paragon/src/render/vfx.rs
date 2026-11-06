@@ -49,7 +49,7 @@ use crate::render::vfx::playing::advance_effects;
 use crate::render::vfx::projectile::land_projectiles;
 use crate::render::vfx::remote::remote_materials;
 use crate::render::vfx::rings::{aim_ring, selection_rings};
-use crate::render::vfx::start::start_effects;
+use crate::render::vfx::start::{start_effects, start_paperdoll_effects};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
@@ -58,6 +58,10 @@ pub use emitter::PlaceTeleport;
 pub(crate) use materials::VfxAssets;
 pub(crate) use playing::object_delta;
 pub use projectile::{Landed, hold_point};
+#[cfg_attr(not(feature = "gui"), allow(unused_imports))]
+pub use start::PaperEffects;
+#[cfg_attr(not(feature = "gui"), allow(unused_imports))]
+pub(crate) use start::visual_of;
 pub use start::{ModelEffect, RoomEffect};
 
 pub struct VfxPlugin;
@@ -74,6 +78,7 @@ impl Plugin for VfxPlugin {
                     fog_to_materials,
                     start::update_move_markers,
                     start_effects,
+                    start_paperdoll_effects,
                     selection_rings,
                     aim_ring.after(crate::input::aim::AimSystems),
                     land_projectiles,

@@ -1380,6 +1380,7 @@ pub mod ffi {
         pub models: [[c_char; 64]; 3],
         pub sizes: [f32; 3],
         pub tint: [c_char; 32],
+        pub show_in_paper_doll: i32,
     }
 
     #[repr(C)]

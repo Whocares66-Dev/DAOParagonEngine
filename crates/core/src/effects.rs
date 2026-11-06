@@ -19,6 +19,7 @@ pub(crate) mod death;
 pub(crate) mod functions;
 mod hand_items;
 pub(crate) mod manager;
+pub(crate) mod paperdoll;
 mod property_vfx;
 
 pub mod holder;

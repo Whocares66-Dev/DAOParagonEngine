@@ -29,6 +29,8 @@ pub struct EffectRow {
     pub sizes: Vec<(String, f32)>,
     /// Tint as written ("0xAARRGGBB" or decimal); "" or "0" for none.
     pub tint: String,
+    /// ShowInPaperDoll: the paperdoll copies the effect from the hero (`CopyEquipmentToPaperCreature` 0x007B8950).
+    pub show_in_paper_doll: bool,
 }
 
 fn fixed(chars: &[c_char]) -> String {
@@ -61,6 +63,7 @@ impl Index {
                 .map(|i| (fixed(&raw.models[i]), raw.sizes[i]))
                 .collect(),
             tint: fixed(&raw.tint),
+            show_in_paper_doll: raw.show_in_paper_doll != 0,
         })
     }
 }

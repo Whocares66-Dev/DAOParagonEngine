@@ -133,6 +133,7 @@ pub use effects::animation::{animation_priority, top_animation_effect, update_ex
 pub use effects::death::plays_dead;
 pub use effects::death::{SPAWN_DEAD, TYPE_SIMULATE_DEATH, death_shown, finish_death, play_death};
 pub use effects::holder::{SUMMON_LINK, has_effect_of_type, saved_effects, summon_effect_object};
+pub use effects::paperdoll::{FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, paperdoll_effect_rows};
 pub use effects::projectiles::{Projectile, fly_projectiles};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData, EngineArguments, TYPE_VISUAL_EFFECT,

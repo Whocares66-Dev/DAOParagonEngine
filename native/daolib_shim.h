@@ -2066,6 +2066,7 @@ extern "C"
         char models[3][64];
         float sizes[3];
         char tint[32]; // Tint as written: "0xAARRGGBB" or decimal; "" or "0" for none
+        int32_t show_in_paper_doll; // ShowInPaperDoll: the paperdoll copies the effect (CopyEquipmentToPaperCreature 0x007B8950)
     } dl_effect_row;
 
     // The row of the visual effects table the game takes for `id`; 0 for none.

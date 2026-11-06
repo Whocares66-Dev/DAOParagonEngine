@@ -308,7 +308,15 @@ impl Plugin for StagePlugin {
         app.init_resource::<Stage>()
             .add_systems(
                 Update,
-                (end_intro, keep_figure, turn_figure, twitch_figure, tell_tree).chain(),
+                (
+                    end_intro,
+                    keep_figure,
+                    hide_wielded,
+                    turn_figure,
+                    twitch_figure,
+                    tell_tree,
+                )
+                    .chain(),
             )
             .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write));
     }
@@ -421,14 +429,51 @@ fn keep_figure(
             .map_or((0, 1), |r| (r.appearance, r.gender)),
     };
     info!("character creation: the paperdoll made (appearance {appearance}, gender {gender})");
-    commands.spawn(Paperdoll {
-        look,
+    // The hero's visual effects the table marks for the paperdoll, worn by the figure (CopyEquipmentToPaperCreature 0x007B8950).
+    let held: Vec<i64> = world
+        .0
+        .get(world.0.hero())
+        .map(|h| h.effects.iter().filter_map(crate::render::vfx::visual_of).collect())
+        .unwrap_or_default();
+    let rows = paragon_core::paperdoll_effect_rows(
+        &held,
+        |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
         appearance,
-        gender,
-        at: stage.mark,
-        turn: stage.turn(),
-        drawn: false,
-    });
+    );
+    commands.spawn((
+        Paperdoll {
+            look,
+            appearance,
+            gender,
+            at: stage.mark,
+            turn: stage.turn(),
+            drawn: false,
+        },
+        crate::render::vfx::PaperEffects(rows),
+    ));
+}
+
+/// The weapons of a figure just drawn are hidden: character creation's paperdoll (mode 1) clears the object flag bit 0 of
+/// the models wielded in appearance slots 3 and 4 (`GUIPaperdoll::SetModelParts3And4Flag(false)`, 0x007B2D80, called by
+/// `UpdateCamera` 0x007B38A0 and the command that makes the creature, 0x007C1390), and `Object::OnFlagsChanged`
+/// (0x005489A0) then sets every renderable node's hidden flag 0x200 (paragon-core's `scene_object`). The exe tests the
+/// creature's animation-base flag 2 first (not read: inferred, always set for a drawn figure).
+fn hide_wielded(
+    weapons: Query<
+        (&crate::world::level::Weapons, &crate::creature::figure::FigureOf),
+        Added<crate::world::level::Weapons>,
+    >,
+    figures: Query<(), With<Paperdoll>>,
+    mut commands: Commands,
+) {
+    for (wielded, of) in &weapons {
+        if figures.get(of.0).is_err() {
+            continue;
+        }
+        for w in wielded.0.iter().filter(|w| matches!(w.slot, 3 | 4)) {
+            commands.entity(w.holder).insert(Visibility::Hidden);
+        }
+    }
 }
 
 /// The figure turned as the buttons and the drag have it.

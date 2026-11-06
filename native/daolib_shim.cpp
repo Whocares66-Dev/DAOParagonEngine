@@ -6775,6 +6775,7 @@ extern "C"
                 ++out->model_count;
             }
             put(out->tint, sizeof out->tint, row->tint);
+            out->show_in_paper_doll = row->showInPaperDoll ? 1 : 0;
             return 1;
         });
     }

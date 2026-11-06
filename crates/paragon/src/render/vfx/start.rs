@@ -519,7 +519,7 @@ const EFFECT_TYPE_AOE: i32 = 5;
 /// reads that int (effect +0x54, `GetInteger(2)` at 0x0079FC44) and, above 0 on an effect still valid, makes that row on
 /// the holder (its slot +0x40), keeping the handle at +0x74. So the cones' EffectConeCasting (1030, its vfx the ability's
 /// VFX_Impact0) is drawn on the caster, its crust row at the caster's hooks (#225), and a DOT's fire on its target.
-fn visual_of(e: &paragon_core::EffectData) -> Option<i64> {
+pub(crate) fn visual_of(e: &paragon_core::EffectData) -> Option<i64> {
     // An innate visual stopped by its holder's death draws nothing: the diff above plays its cessation, and its
     // restart at revival starts it fresh (death's apply 0x007A12E0 / 0x007A0C50, its removal 0x007A1410; DAOLib
     // EFFECTS.md 06c6d5b).
@@ -532,6 +532,90 @@ fn visual_of(e: &paragon_core::EffectData) -> Option<i64> {
         _ => None,
     }
     .or_else(|| e.visual_row().map(i64::from))
+}
+
+/// On the character creation paperdoll's figure: the visual effects rows it wears, as `CopyEquipmentToPaperCreature`
+/// (0x007B8950) chose them from the hero's (`paragon_core::paperdoll_effect_rows`), started by
+/// [`start_paperdoll_effects`] once the figure is drawn.
+#[derive(Component, Clone, Debug, Default)]
+pub struct PaperEffects(pub Vec<i64>);
+
+/// [`PaperEffects`] started.
+#[derive(Component)]
+pub(crate) struct PaperEffectsStarted;
+
+/// Starts the effects the paperdoll's figure wears, once, each held on the figure (`DuplicateAttachedEffects` copies
+/// them to the figure as they play on the hero). The copies' emitters born on the owner's physics shapes (attachment
+/// 1) are hidden (the second loop of 0x007B8950 sets their nodes' flag 0x200 when `emitter+0x414 == 1`); the exe calls
+/// the other emitters' slot +0x88 with (1, 0x00AE1998), whose effect was not read (inferred: none drawn differently).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn start_paperdoll_effects(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    look: Res<AreaLook>,
+    mut library: ResMut<EffectLibrary>,
+    mut assets: VfxAssets,
+    figures: Query<
+        (Entity, &crate::world::level::Paperdoll, &PaperEffects),
+        (Without<PaperEffectsStarted>, With<Children>),
+    >,
+    children: Query<&Children>,
+    hooks: Query<&CrustHook>,
+    physics: OwnerParts,
+    roots: Query<Entity, With<LevelRoot>>,
+) {
+    let Ok(level_root) = roots.single() else { return };
+    for (owner, figure, rows) in &figures {
+        if !figure.drawn {
+            continue;
+        }
+        commands.entity(owner).insert(PaperEffectsStarted);
+        let size = if figure.appearance > 0 {
+            library.space_of(&install.0, figure.appearance)
+        } else {
+            0.0
+        };
+        let owner_hooks: Vec<(u8, Entity)> = children
+            .iter_descendants(owner)
+            .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e)))
+            .collect();
+        for &row in &rows.0 {
+            let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
+                continue;
+            };
+            if asset.row.crust && owner_hooks.is_empty() {
+                continue;
+            }
+            let mut effect = spawn_effect(
+                &mut commands,
+                &mut assets.meshes,
+                asset,
+                owner,
+                &owner_hooks,
+                level_root,
+                None,
+                scale,
+            );
+            let items = &effect.asset.effect.items;
+            let (hidden, kept): (Vec<_>, Vec<_>) = effect.emitters.drain(..).partition(|sim| {
+                items[sim.item]
+                    .emitter
+                    .as_ref()
+                    .is_some_and(|e| e.attachment.is_some_and(|a| a.kind == 1))
+            });
+            for sim in hidden {
+                commands.entity(sim.mesh_entity).despawn();
+            }
+            effect.emitters = kept;
+            effect.bones = hook_bones(&effect.asset, &owner_hooks, &physics.parents, &physics.names);
+            effect.held = true;
+            if effect.asset.phases[DURATION].is_some() {
+                effect.phase = DURATION;
+            }
+            spawn_visual(&mut commands, Name::new(format!("vfx {row} on the paperdoll")), effect);
+        }
+    }
 }
 
 /// An effect's nodes spawned on its owner: the whole at the owner's root (its GOB: a crust row's
