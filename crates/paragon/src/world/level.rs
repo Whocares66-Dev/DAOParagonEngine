@@ -4223,7 +4223,7 @@ struct Assembly {
     /// The morph's material parameters by mesh node name in lower case, in place of the .mao's.
     parameters: HashMap<String, daolib_sys::MorphParameters>,
     /// The face's tattoo colours, `mml_vTattooParameters`' vectors 1 to 4 (ApplyTattooTintParameters 0x006AB170 from the
-    /// head's tint file of slot 6: its tint vectors 2, 4, 6 and 8, the diffuse colours of the mask's four channels).
+    /// head's tint block 6: its tint vectors 3, 4, 5 and 2; white where the slot is empty).
     tattoo_colours: Option<[Vec4; 4]>,
     /// The facial hair colour by mesh node name in lower case (ApplyFacialHairColor 0x006A0FA0 at 0x006BDAF3 and
     /// 0x006BDB7C: FaceM1's from the head's tint file of slot 10, HairM1's from slot 11, each file's tint vector 2).
@@ -4841,6 +4841,13 @@ impl crate::creature::figure::Holds for Weapons {
             .flat_map(|w| [w.holder, w.sheathed.0].into_iter().chain(w.drawn.map(|d| d.0)))
             .collect()
     }
+}
+
+/// `mml_vTattooParameters`' elements 1 to 4 from the head's tint block 6 (`ApplyTattooTintParameters` 0x006AB170): the block's +0x4C,
+/// +0x5C, +0x6C and +0x3C, the tint's vectors 3, 4, 5 and 2; a slot with no tint is `TintBlock::TintBlock`'s defaults (0x00748280),
+/// (1,1,1,1) in each.
+fn tattoo_colours(tint: Option<&[Vec4; 10]>) -> [Vec4; 4] {
+    tint.map_or([Vec4::ONE; 4], |t| [t[3], t[4], t[5], t[2]])
 }
 
 /// The appearance a creature was drawn with (apr_base's row; 0 for a model alone).
@@ -6302,8 +6309,9 @@ fn spawn_creature(
                             assembly.tints.insert(lower, tint);
                         }
                     }
-                    // Tint files not named leave the morph's own values (INFERRED: the exe's block stays at its
-                    // constructor's defaults, TintBlock::TintBlock, not read).
+                    // A tint slot not named leaves its block at the constructor's defaults (`TintBlock::TintBlock` 0x00748280: an empty
+                    // name, (0,0,0,0) at +0x1C and +0x2C, (1,1,1,1) in the eight from +0x3C to +0xAC; DAOLib dev/CHARACTERS.md, "A tint
+                    // block's defaults", lib-agent-3 2026-11-06), so the tattoo's four colours are white where its slot is empty.
                     let slot_tint = |slot: usize| {
                         head.tints.get(slot).filter(|t| !t.is_empty()).and_then(|name| {
                             install
@@ -6312,7 +6320,10 @@ fn spawn_creature(
                                 .ok()
                         })
                     };
-                    assembly.tattoo_colours = slot_tint(6).map(|t| [t[2], t[4], t[6], t[8]]);
+                    // The tattoo's tint block is block 6 itself (`ApplyTattooTintParameters` 0x006AB170 at 0x006BDB06, DAOLib dev/CHARACTERS.md,
+                    // "The tattoo's block"): its +0x4C, +0x5C, +0x6C and +0x3C, the tint's vectors 3, 4, 5 and 2, go into elements 1 to 4 of
+                    // `mml_vTattooParameters`.
+                    assembly.tattoo_colours = Some(tattoo_colours(slot_tint(6).as_ref()));
                     for (node, slot) in [("facem1", 10), ("hairm1", 11)] {
                         if let Some(t) = slot_tint(slot) {
                             assembly.facial_hair.insert(node.to_owned(), t[2].truncate());
@@ -7952,5 +7963,25 @@ mod lightmap_choice_tests {
     fn the_variant_needs_an_id_and_a_material_that_requests_a_lightmap() {
         assert!(choose_lightmap(&[], "", "_z", true).is_none());
         assert!(choose_lightmap(&[], "Brc201d_ri_0", "_z", false).is_none());
+    }
+}
+
+#[cfg(test)]
+mod tattoo_tint_tests {
+    use super::tattoo_colours;
+    use bevy::prelude::Vec4;
+
+    #[test]
+    fn the_tattoo_takes_block_six_plus_4c_5c_6c_then_3c() {
+        let tint: [Vec4; 10] = std::array::from_fn(|i| Vec4::splat(i as f32));
+        assert_eq!(
+            tattoo_colours(Some(&tint)),
+            [Vec4::splat(3.0), Vec4::splat(4.0), Vec4::splat(5.0), Vec4::splat(2.0)]
+        );
+    }
+
+    #[test]
+    fn an_empty_tint_slot_is_the_blocks_defaults_all_white() {
+        assert_eq!(tattoo_colours(None), [Vec4::ONE; 4]);
     }
 }

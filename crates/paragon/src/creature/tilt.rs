@@ -39,7 +39,9 @@ pub struct TiltPlugin;
 
 impl Plugin for TiltPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, tilt);
+        // The gate the tilt (and `walk`) read, `ThrottleUpdate` 0x006A5200 (add_plugins takes 16 in a tuple).
+        app.add_plugins(crate::creature::update_gate::UpdateGatePlugin);
+        app.add_systems(Update, tilt.after(crate::creature::update_gate::UpdateGateSet));
     }
 }
 
@@ -88,14 +90,27 @@ fn tilt(
     mut known: Local<HashMap<i32, Params>>,
     mut lying_rows: Local<HashMap<i32, bool>>,
     mut bodies: Query<(&mut Transform, &mut Body, &ChildOf)>,
-    creatures: Query<(&Transform, &DrawnAs, Option<&Walker>, Option<&ClipSet>), Without<Body>>,
+    creatures: Query<
+        (
+            &Transform,
+            &DrawnAs,
+            Option<&Walker>,
+            Option<&ClipSet>,
+            Option<&crate::creature::update_gate::UpdateGate>,
+        ),
+        Without<Body>,
+    >,
 ) {
     let (Some(install), Some(ground)) = (install, ground) else {
         return;
     };
-    let dt = time.delta_secs();
+    let frame_dt = time.delta_secs();
     for (mut at, mut body, parent) in &mut bodies {
-        let Ok((place, drawn, walker, clips)) = creatures.get(parent.parent()) else {
+        let Ok((place, drawn, walker, clips, gate)) = creatures.get(parent.parent()) else {
+            continue;
+        };
+        // `UpdateBodyTilt` is slot 0x160's, behind `ThrottleUpdate` (0x006A5200; creature/update_gate.rs).
+        let Some(dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame_dt) else {
             continue;
         };
         // GetAnimState of the current row (0x005CA710), kept per row.

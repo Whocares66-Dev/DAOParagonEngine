@@ -27,6 +27,13 @@ pub(crate) struct RingOf {
 #[relationship_target(relationship = RingOf)]
 pub(crate) struct Ring(Entity);
 
+impl Ring {
+    /// The effect drawing the ring.
+    pub(crate) fn effect(&self) -> Entity {
+        self.0
+    }
+}
+
 /// vfx_base's "Party Member" (`SR_PTY`, its sizes 0.35, 1.3 and 2.1 to the owner's PerSpace) and "Party Member Targeted"
 /// (`SR_PTYt`), the ring of the member controlled.
 const RING_PARTY: i64 = 30005;

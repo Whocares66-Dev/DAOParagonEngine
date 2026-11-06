@@ -33,13 +33,12 @@ const REPATH_EPSILON: f32 = 1e-6;
 /// Whether the approach's standing limit is the one second (`Stall::stood`'s `quick`): the combat data's first dword, the
 /// combat state (`CCCreature::SetCombatState` 0x006AE0A0 stores it there), and the byte at +0xCFC both set, else doubled
 /// (`0x007A9130`, `0x007A9812`-`0x007A9830`). The byte (`CCCreature::UpdateByte0xCFC` `0x006A42E0`, read whole) is
-/// cleared; then, the creature's model object (`0x006958D0`: the `+0x70` holder's slot `0x60`, its `[+0x18]+4`) being
-/// non-null (else it stays clear and nothing more is asked), it is set when that object's flag word has bit 0x20 (slot
-/// `0xA4`, `0x0054F850` on GraphicsStructures::Object's +8 vtable: Object+0x260), or the `CAppearance` (`+0x7B0`) has
-/// apr_base row 14 (`+0x58`: Wisp), or the visual effect whose id is at `+0xA08` (the selection ring `0x006A5F90` places,
-/// `vfx_base` 30002 and up, from `0x006AAC50`) has that bit. The byte also lets the creature skip the update throttle
-/// (`0x006A5200`). That bit 0x20 is the model drawn (as an emitter's `UpdateOnlyWhenVisible` reads it, DAOLib
-/// dev/EFFECTS.md) is inferred; every creature here is taken as drawn, so the byte is set and the combat state decides.
+/// cleared; then, the creature's model object (0x006958D0) being non-null (else it stays clear), it is set when that object's
+/// flag word has bit 0x20, or the `CAppearance` (`+0x7B0`) has apr_base row 14 (Wisp), or the selection ring's effect has that
+/// bit ([`crate::creature_throttle::flagged`]). The byte also lets the creature skip the update throttle (`0x006A5200`,
+/// [`crate::creature_throttle`]). The throttle takes the byte as the host makes it (the model drawn this frame, creature/update_gate.rs)
+/// ([`crate::ai_slice::SliceState::set_flagged`]); this rule still takes every creature as flagged, the combat state deciding
+/// (INFERRED, #169: `fighting` also answers the run speed's and the steering's tests, which do not read the byte).
 pub fn fighting(world: &World, object: u32) -> bool {
     world
         .get(object)

@@ -55,6 +55,7 @@ impl Plugin for WalkPlugin {
                     )
                         .chain()
                         .after(crate::scripting::commands::carry_out)
+                        .after(crate::creature::update_gate::UpdateGateSet)
                         .before(crate::conversation::cutscene::load)
                         .before(crate::creature::root_motion::RootMotionSet),
                     crate::movement::ground::placeable_shapes,
@@ -634,6 +635,7 @@ fn walk(
             Option<&crate::scripting::ScriptObject>,
             Option<&mut RootMotion>,
             Option<&ClipTree>,
+            Option<&crate::creature::update_gate::UpdateGate>,
         ),
         Without<crate::conversation::cutscene::Acting>,
     >,
@@ -648,13 +650,20 @@ fn walk(
     let data = install
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
-    let dt = time.delta_secs();
+    let frame_dt = time.delta_secs();
     // Where each drawn creature stands this frame, kept as each walker moves: the obstacles of the walkers after it.
     let mut positions: std::collections::HashMap<u32, [f32; 3]> = walkers
         .iter()
-        .filter_map(|(_, at, _, _, _, _, object, _, _)| object.map(|o| (o.0, at.translation.to_array())))
+        .filter_map(|(_, at, _, _, _, _, object, _, _, _)| object.map(|o| (o.0, at.translation.to_array())))
         .collect();
-    for (entity, mut at, mut walker, mut player, mut transitions, performer, object, mut root, tree) in &mut walkers {
+    for (entity, mut at, mut walker, mut player, mut transitions, performer, object, mut root, tree, gate) in
+        &mut walkers
+    {
+        // `CCCreature::ThrottleUpdate` (0x006A5200): a throttled frame skips the movement controller (slot 0x110 of slot
+        // 0x160), a passing one is given all the time since the last (creature/update_gate.rs).
+        let Some(dt) = crate::creature::update_gate::UpdateGate::dt(gate, frame_dt) else {
+            continue;
+        };
         // A driven controller steps along its desired direction (`MovementController::Update` 0x00A644E0: `StepPosition` where
         // +0xF4 is set, `FollowPath` where not); the drive has no path.
         let drive = walker.driving();

@@ -1,0 +1,149 @@
+//! `CCCreature::ThrottleUpdate` (0x006A5200): the gate on a creature's per-frame update, slot 0x160 (`CCCreature::RefreshIsInParty`
+//! 0x006BD4D0), which runs the movement controller (`UpdateMovement`, slot 0x110), the movement sounds, the body tilt, the look-at,
+//! the corpse decay, the melee rings' centres, the quickbar and the selection ring (DAOLib dev/TURN_BASED.md, "Its other reader,
+//! 0x006A5200", read 2026-11-06 by lib-agent-3).
+//!
+//! The rule, as the exe has it (the creature's `+0xD00` is [`UpdateThrottle`]'s accumulator, the dt a pointer in and out):
+//! 1. the byte +0xCFC is made again ([`flagged`]'s inputs, `UpdateByte0xCFC` 0x006A42E0);
+//! 2. an accumulator below zero (the wake-up value, [`UpdateThrottle::wake`]) is replaced by this frame's dt, and the update runs
+//!    with it; otherwise dt is added to it;
+//! 3. a creature with +0xCFC set, or in the party, or with the global byte 0x00C021C0 clear, runs;
+//! 4. any other runs only when the accumulator has reached its gap by the model holder's level of detail
+//!    (`CCObject::GetModelLodLevel` 0x00695DE0): level 0, 0.1 s; level 2, 0.2 s; any other (3, or -1 with no holder), 0.5 s
+//!    (0x00B0F290, 0x00B0F294, 0x00B0F28C);
+//! 5. a passing update is given the whole accumulated time and the accumulator goes to 0; a throttled frame returns, and the
+//!    caller runs only `DispatchAnimationEvents(0)`.
+//!
+//! The global byte is 1 in the file's data and nothing in the image writes it ([`THROTTLE_UPDATES`]), so in the shipped game the
+//! throttle is always on.
+
+/// `CCCreature::ThrottleUpdate::s_throttleUpdates` (0x00C021C0): 1 in `.data`, its one reference the read at 0x006A5261.
+pub const THROTTLE_UPDATES: bool = true;
+
+/// The accumulator's wake-up value: `SetVisible(true)`, `SetShownInRoom(true)` and `SetStealthEnabled` store -1.0, so the next
+/// frame's update runs at once with its own dt.
+const WAKE: f32 = -1.0;
+
+/// The apr_base row of the Wisp (`Cn_WISPa`), whose creature has +0xCFC set whatever its model shows.
+pub const WISP_ROW: i32 = 14;
+
+/// The gap a creature of the model's level of detail waits between updates (0x006A5200: 0x00B0F290, 0x00B0F294, 0x00B0F28C).
+pub fn gap_secs(lod: i32) -> f32 {
+    match lod {
+        0 => 0.1,
+        2 => 0.2,
+        _ => 0.5,
+    }
+}
+
+/// `CCCreature::UpdateByte0xCFC` (0x006A42E0): a creature without a model object keeps it clear and nothing else is asked;
+/// otherwise it is set when the model object's flag 0x20 (the culler's "visible this frame", DAOLib f0b732a) is (`flag_0x20`), the appearance is the Wisp's, or the selection ring's
+/// effect has that flag (`ring_flag`).
+pub fn flagged(has_model: bool, flag_0x20: bool, apr_base: i32, ring_flag: bool) -> bool {
+    has_model && (flag_0x20 || apr_base == WISP_ROW || ring_flag)
+}
+
+/// A creature's `+0xD00`: the time since its last passing update.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UpdateThrottle {
+    accumulated: f32,
+}
+
+impl Default for UpdateThrottle {
+    /// The constructor's 0.
+    fn default() -> Self {
+        Self { accumulated: 0.0 }
+    }
+}
+
+impl UpdateThrottle {
+    /// `SetVisible(true)`, `SetShownInRoom(true)` or `SetStealthEnabled`: the next frame runs at once with its own dt.
+    pub fn wake(&mut self) {
+        self.accumulated = WAKE;
+    }
+
+    /// One frame of `ThrottleUpdate` for a frame of `dt` seconds: the time the update runs with, or `None` when it is throttled.
+    /// `flagged` is +0xCFC, `in_party` the creature's party byte (+0x504), `lod` `GetModelLodLevel`'s answer.
+    pub fn gate(&mut self, dt: f32, flagged: bool, in_party: bool, lod: i32) -> Option<f32> {
+        // 0x006A5200 tests the accumulator as not (0 < a) and not (a == 0): below zero, or not a number.
+        if self.accumulated < 0.0 || self.accumulated.is_nan() {
+            self.accumulated = dt;
+        } else {
+            self.accumulated += dt;
+            if !flagged && !in_party && THROTTLE_UPDATES && gap_secs(lod) > self.accumulated {
+                return None;
+            }
+        }
+        Some(std::mem::take(&mut self.accumulated))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(t: &mut UpdateThrottle, frames: usize, dt: f32, lod: i32) -> Vec<(usize, f32)> {
+        (0..frames)
+            .filter_map(|i| t.gate(dt, false, false, lod).map(|d| (i, d)))
+            .collect()
+    }
+
+    #[test]
+    fn the_gaps_follow_the_level_of_detail() {
+        assert_eq!(gap_secs(0), 0.1);
+        assert_eq!(gap_secs(2), 0.2);
+        assert_eq!(gap_secs(3), 0.5);
+        assert_eq!(gap_secs(-1), 0.5);
+        // Level 1 is never stored, and is any other level.
+        assert_eq!(gap_secs(1), 0.5);
+    }
+
+    #[test]
+    fn a_flagged_or_party_creature_runs_every_frame_with_its_own_dt() {
+        let mut t = UpdateThrottle::default();
+        for _ in 0..5 {
+            assert_eq!(t.gate(0.016, true, false, 3), Some(0.016));
+            assert_eq!(t.gate(0.016, false, true, 3), Some(0.016));
+        }
+    }
+
+    #[test]
+    fn another_creature_runs_when_its_gap_is_reached_and_is_given_all_the_time() {
+        let mut t = UpdateThrottle::default();
+        // 0.5 s at 0.1 s a frame: the fifth frame reaches 0.5 (not less than the gap) and takes all of it.
+        let ran = run(&mut t, 10, 0.1, 3);
+        assert_eq!(ran.len(), 2);
+        assert_eq!(ran[0].0, 4);
+        assert!((ran[0].1 - 0.5).abs() < 1e-5);
+        assert_eq!(ran[1].0, 9);
+        // The total handed out is the total elapsed: none is lost.
+        assert!((ran.iter().map(|r| r.1).sum::<f32>() - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_nearer_creature_runs_oftener() {
+        let (mut a, mut b) = (UpdateThrottle::default(), UpdateThrottle::default());
+        let near = run(&mut a, 60, 1.0 / 60.0, 0).len();
+        let mid = run(&mut b, 60, 1.0 / 60.0, 2).len();
+        assert!(near > mid && mid > 1, "{near} {mid}");
+    }
+
+    #[test]
+    fn waking_runs_the_next_frame_at_once_with_its_own_dt() {
+        let mut t = UpdateThrottle::default();
+        assert_eq!(t.gate(0.016, false, false, 3), None);
+        t.wake();
+        assert_eq!(t.gate(0.02, false, false, 3), Some(0.02));
+        // Then throttled again from zero.
+        assert_eq!(t.gate(0.016, false, false, 3), None);
+    }
+
+    #[test]
+    fn the_flag_needs_a_model_and_then_any_of_three() {
+        assert!(!flagged(false, true, WISP_ROW, true));
+        assert!(flagged(true, true, 0, false));
+        assert!(flagged(true, false, WISP_ROW, false));
+        assert!(flagged(true, false, 0, true));
+        assert!(!flagged(true, false, 0, false));
+    }
+}

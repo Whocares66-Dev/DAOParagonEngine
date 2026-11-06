@@ -74,6 +74,16 @@ impl ModelLods {
             .is_none_or(|&(_, levels)| levels & level_bit(self.lod) != 0)
     }
 
+    /// The level drawn now, as `GetModelLodLevel` (0x00695DE0) answers it.
+    pub fn level(&self) -> i32 {
+        self.lod as i32
+    }
+
+    /// The entities of the model's meshes.
+    pub fn mesh_entities(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.meshes.iter().map(|m| m.0)
+    }
+
     /// The model's first mesh: another each time the model is built (its meshes are made again).
     #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub fn first_mesh(&self) -> Option<Entity> {

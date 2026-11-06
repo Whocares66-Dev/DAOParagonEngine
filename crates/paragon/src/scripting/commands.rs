@@ -130,10 +130,11 @@ pub(crate) fn show_active(
         &mut Visibility,
         Has<crate::conversation::cutscene::CutHidden>,
         Has<crate::conversation::line_camera::ShotHidden>,
+        Option<&mut crate::creature::update_gate::UpdateGate>,
     )>,
 ) {
     // Every frame: a cut's ChangeVisibility (CutHidden) comes and goes without the world changing.
-    for (object, mut visibility, cut_hidden, shot_hidden) in &mut objects {
+    for (object, mut visibility, cut_hidden, shot_hidden, gate) in &mut objects {
         // An object in a room the party has never seen is not drawn (rooms.rs); its scripts and AI run on. Nor is one
         // out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as the pass
         // does, once its fade is over: `paragon_core::drawn`).
@@ -147,6 +148,12 @@ pub(crate) fn show_active(
             Visibility::Hidden
         };
         if *visibility != wanted {
+            // `SetVisible(true)` stores the throttle's wake-up value: the next update runs at once (0x006A5200).
+            if wanted == Visibility::Inherited
+                && let Some(mut gate) = gate
+            {
+                gate.wake();
+            }
             *visibility = wanted;
         }
     }

@@ -18,8 +18,10 @@
 //! +0x7F0 is clear; a placeable's +0x42C (the byte the kinds test) is [`interactive`]; the combat word +0xC60[0] is the creature's
 //! `combat_state`; a placeable's +0x2C4 (which turns an Action1 of 4 into 0) is clear. Not ported of `PerformActionOnTarget`: the
 //! online-telemetry send of a talk (`SendOnlineTelemetry`, after the party picker name match: not needed), and the explore
-//! camera controller's slot 0x28, which a talk and a use call with the member and the target's position (what it does is not read:
-//! listed on #169).
+//! camera controller's slot 0x28, which a talk (0x00712B04..0x00712B42) and a use (0x00712D09..0x00712D0F) call with the member and the
+//! target's position: NOT NEEDED, it is `Stub::NoOp_8` 0x00738C90, a bare `ret 8`, in `CameraControllerExplore`'s table and in
+//! `CameraControllerBase`'s (DAOLib dev/CAMERA.md, "After a talk or a use", read 2026-11-06 by lib-agent-3, [C]). The camera does
+//! nothing after either.
 
 use crate::commands::{ATTACK, CommandData, FLAG_PLAYER, START_CONVERSATION};
 use crate::vm::value::OBJECT_INVALID;

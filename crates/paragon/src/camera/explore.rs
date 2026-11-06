@@ -293,6 +293,15 @@ pub(crate) fn place(
         }
         _ => bone_under(walker, "head", &children, &bones).map_or(1.75, |head| head.z - feet),
     };
+    // `GameModeExplore::RetargetCamera` (0x0070BDF0, slot 24, called by `Explore::Enter` 0x0070E820 and so by combat's 0x0076E5B0)
+    // is `SetTarget(controlled)`, `SyncZoomToScene` (0x0076FD70), then `FlagSteeringReset` (0x0070AB00). The first is `mark_controlled`'s
+    // message below (it follows the controlled creature every frame, so an enter finds the camera on it, as a `SetTarget` of the
+    // creature it already has does nothing), the second is this system's every frame (the scene's zoom, the room level, the focus).
+    // OPEN (play check, DAOLib dev/CAMERA.md, "After a talk or a use, and on entering explore or combat"): FlagSteeringReset sets the
+    // byte 0x00C371B8, which nothing was found to clear, and while it is set `PlayerSteering::UpdateDirection` (0x00763CD0, at
+    // 0x00763E5B) skips the idle leader's turn to the camera's way (0x00763FFA). That conflicts with the "turns to the camera's way
+    // if more than 90 degrees off" of the close view's WASD; neither was seen in play, so it is not ported (movement/steer.rs keeps
+    // the turn).
     for target in waiting.drain(..) {
         match target {
             // #34: control switched (0x00637220's FocusCameraOnObject, SetTarget; `OnTargetChanged` 0x007709B0): the rule is

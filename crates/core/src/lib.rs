@@ -19,6 +19,7 @@ pub mod ai_slice;
 pub mod approach;
 pub mod carry_out;
 pub mod cast;
+pub mod creature_throttle;
 
 pub mod animation;
 pub mod audio;

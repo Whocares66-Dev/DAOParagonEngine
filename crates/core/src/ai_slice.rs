@@ -21,11 +21,11 @@
 //! with the frame's own `ObjectTimer`: `UpdateFade`, and slot 0x160 (`CCCreature::RefreshIsInParty` 0x006BD4D0), which runs
 //! `UpdateMovement` (slot 0x110, 0x006BB890: the blocked count, the movement controller, the creature's placing), the
 //! movement sounds, animation events, body tilt, look-at, the cooldowns' tick, the melee rings' centres, the quickbar and the
-//! selection ring; then the `VfxManager` and the animation manager. That function has a throttle of its own
-//! (`ThrottleUpdate` 0x006A5200, dt accumulated in +0xD00): a creature that is not in the party, whose model is not flagged
-//! (+0xCFC clear) and with the global byte 0x00C021C0 set runs it only once 0.1 s, 0.2 s or 0.5 s of dt (0x00B0F290,
-//! 0x00B0F294, 0x00B0F28C, by the model holder's slot 0x64) has gathered. The host takes every creature as flagged (see
-//! `approach::fighting`), so it runs every frame.
+//! selection ring; then the `VfxManager` and the animation manager. That function has a throttle of its own, [`crate::creature_throttle`]
+//! (`ThrottleUpdate` 0x006A5200, dt accumulated in +0xD00): a creature that is not in the party and whose model is not flagged
+//! (+0xCFC clear) runs it only once 0.1 s, 0.2 s or 0.5 s of dt (by the model holder's level of detail) has gathered, and is then
+//! given all of it; the global byte 0x00C021C0 that enables it is 1 and nothing writes it. The host gates its movement, tilt and
+//! look-at systems per creature by it (creature/update_gate.rs).
 //!
 //! The clock is real. `Clock::Microseconds` (0x004BFFF0) is `EngineServices::GetMicroseconds` (0x004BFF40):
 //! `QueryPerformanceCounter` scaled by 1,000,000 over the frequency, as 64-bit microseconds (0 if the call fails). Per level
@@ -187,6 +187,9 @@ pub struct SliceState {
     meter: Meter,
     /// What each creature's last update was measured to cost, in microseconds: what the pass charges it.
     cost_us: std::collections::HashMap<u32, i64>,
+    /// The creatures whose byte +0xCFC is set (`CCCreature::UpdateByte0xCFC` 0x006A42E0), as the host last made them
+    /// ([`SliceState::set_flagged`]); `None` before it has (a headless world, a test): every creature is taken as flagged.
+    flagged: Option<std::collections::HashSet<u32>>,
 }
 
 impl SliceState {
@@ -225,6 +228,17 @@ impl SliceState {
             None => frame_secs,
             Some(_) => self.dt_ms.get(&id).copied().unwrap_or(0.0) * 0.001,
         }
+    }
+
+    /// The host's answer for `UpdateByte0xCFC` this frame: the creatures whose model is flagged ([`crate::creature_throttle::flagged`]).
+    pub fn set_flagged(&mut self, ids: impl IntoIterator<Item = u32>) {
+        self.flagged = Some(ids.into_iter().collect());
+    }
+
+    /// The creature's byte +0xCFC. The throttle ([`crate::creature_throttle`]) and the approach's standing limit
+    /// (`approach::fighting`) read it. Before the host has said, set.
+    pub fn is_flagged(&self, id: u32) -> bool {
+        self.flagged.as_ref().is_none_or(|f| f.contains(&id))
     }
 
     /// The creatures of a level, in list order (for tests and traces).
