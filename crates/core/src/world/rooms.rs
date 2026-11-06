@@ -313,3 +313,42 @@ mod tests {
         assert!(door_of(world.get(id).unwrap(), blocks).is_none());
     }
 }
+
+/// A set of up to 128 rooms (`RoomMask`: four u32, bit `index` of the whole). An area holds rooms numbered from 0; an
+/// index of -1 (no room) or 128 and over is no bit (`RoomMask::FromIndex` 0x0067A440).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoomMask(pub u128);
+
+impl RoomMask {
+    /// `RoomMask::FromIndex` (0x0067A440): the one room's bit; none for -1 or an index outside 0..128.
+    pub fn from_index(index: i32) -> Self {
+        if (0..128).contains(&index) {
+            Self(1u128 << index)
+        } else {
+            Self(0)
+        }
+    }
+
+    /// The pair `RoomMask::SetOwn` (0x0067B890) makes: the object's own room (+0x0) and the rooms it counts as in (+0x10),
+    /// which start as the own room and are zero for -1 (the exe ORs the own mask into a cleared pair).
+    pub fn set_own(index: i32) -> (Self, Self) {
+        let own = Self::from_index(index);
+        (own, if index == -1 { Self(0) } else { own })
+    }
+}
+
+#[cfg(test)]
+mod room_mask_tests {
+    use super::RoomMask;
+
+    /// A room's bit is its number, across the whole 128; "no room" and numbers past the end are the empty set.
+    #[test]
+    fn a_room_is_its_own_bit_and_no_room_is_empty() {
+        assert_eq!(RoomMask::from_index(0).0, 1);
+        assert_eq!(RoomMask::from_index(127).0, 1u128 << 127);
+        assert_eq!(RoomMask::from_index(-1), RoomMask::default());
+        assert_eq!(RoomMask::from_index(128), RoomMask::default());
+        assert_eq!(RoomMask::set_own(5), (RoomMask::from_index(5), RoomMask::from_index(5)));
+        assert_eq!(RoomMask::set_own(-1), (RoomMask::default(), RoomMask::default()));
+    }
+}

@@ -48,6 +48,7 @@ gog,decision,note
 0x00416ad0,not-needed,"WinMain: Entry point, folded stub or thunk."
 0x0041cd70,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00423da0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x00423e70,replaced,"IRoomLayout::GetName: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x00424060,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00424090,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00439320,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -70,11 +71,13 @@ gog,decision,note
 0x00451990,replaced,"Vector3::Magnitude: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x004519d0,replaced,"Math::Vector4f::Distance: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00451b60,replaced,"Math::Matrix4x4f::Multiply: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x00451cd0,not-needed,"Renderer::IPartitionUmbraCommander::`scalar deleting destructor': Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x00451d00,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
 0x004522e0,replaced,"Math::CollisionObject::operator=: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00452910,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
 0x00452960,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
 0x00452cb0,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
+0x00452e10,not-needed,"Renderer::IPartitionUmbraCommander::EnsureInstance: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x00452f40,replaced,"Math::AABB::operator=: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00453870,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
 0x00453ab0,replaced,"render/shadow.rs: per-frame recomputation of each map's matrices from Bevy's camera and the sun; maps are Bevy cascades, built and dropped with the plugin"
@@ -85,6 +88,7 @@ gog,decision,note
 0x00454470,not-needed,Renderer::FrameBufferStage::FrameBufferStage: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x004544f0,not-needed,"Renderer::FrameBufferStage::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x00454f20,not-needed,"Core::WideIostreamClearAndWrite: container or smart-pointer plumbing (map, StringMap, hash_map, vector helper, safe pointer); HashMap, Vec and handles replace it"
+0x004552a0,not-needed,"Renderer::IPartitionUmbraCommander::command: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x004557d0,not-needed,Renderer::FrameBufferResource::FrameBufferResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x00455850,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00455860,not-needed,Renderer::IFBGenericSurfaceResource::IFBGenericSurfaceResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
@@ -112,6 +116,7 @@ gog,decision,note
 0x00456320,replaced,"Math::Vector4f::GetOrigin: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 0x00456370,replaced,"Gff4::StructReader::ReadStringPtr: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00456590,replaced,"frame_draw.rs: Bevy owns render targets and their size follows the window; no bound-target, auto-clear or refresh bookkeeping"
+0x00456740,replaced,"Gff4::StructReader::ReadStringById: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
 0x00456990,replaced,"Gff4::StructReader::ReadList: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004569f0,replaced,"Renderer::CreateMainRenderTarget: The frame's main and auxiliary Direct3D render targets, shared targets and cleared-resource list: Bevy's camera target and the effects' own textures (render/frame.rs)."
 0x00456b90,replaced,"Gff4::ValueRef::ReadVector4: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
@@ -177,12 +182,16 @@ gog,decision,note
 0x0045afe0,not-needed,Renderer::GetMinOfLimits: min of the multisample request and the device limit; Bevy's Msaa setting and wgpu's limits do this
 0x0045b000,not-needed,Renderer::GetViewState: Returns the global view-state block the draw reads; Bevy's view uniform.
 0x0045b010,replaced,"Renderer::ShutdownUmbra: Umbra's occlusion and cells are not run: Bevy's frustum visibility plus the room graph's visibility (world/rooms.rs, RoomVisibility, issue #108) decide what draws; the library, its renderer and queue are never made."
+0x0045b0d0,not-needed,"Renderer::EclipseUmbraServices::`scalar deleting destructor': Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x0045b0f0,replaced,Renderer::NodePositionDistanceLess::operator(): Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
 0x0045b1e0,not-needed,"Umbra occlusion library set-up (depth-pass material ids DepthWrite/OpaqueDepthWrite/DepthWriteLowLOD, services object, toolset switch): Bevy's own visibility and the level's room visibility replace Umbra's culling (world/rooms.rs)"
 0x0045b3b0,replaced,Renderer::TransformDistanceLess::operator(): Bevy sorts transparent and opaque phases by view distance and pipeline; the game's far-first sort for blended objects is Bevy's Transparent3d ordering
 0x0045b4d0,not-needed,"Umbra occlusion library set-up (depth-pass material ids DepthWrite/OpaqueDepthWrite/DepthWriteLowLOD, services object, toolset switch): Bevy's own visibility and the level's room visibility replace Umbra's culling (world/rooms.rs)"
 0x0045bee0,not-needed,"Renderer::DrawVisibleOnDirectDriver: Switches the draw to the render thread's direct driver, then DrawVisible; the threaded driver is not used."
 0x0045c190,replaced,"Renderer::SetDepthPassColorWrite: Sets the colour write mask of DepthPass.sta, ColorDepthPass.sta and ColorDepthPassTwoSided.sta: Bevy's depth prepass and Paragon's own depth for the effects (render/dof.rs) are their own passes."
+0x0045c6c0,not-needed,"Renderer::EclipseUmbraCommander::EclipseUmbraCommander: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x0045c780,not-needed,"Renderer::EclipseUmbraCommander::`scalar deleting destructor': Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x0045c7c0,not-needed,"Renderer::EclipseUmbraCommander::FlushQueries: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x0045d070,not-needed,"Renderer::FrameBufferInstruction::~FrameBufferInstruction: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x0045d080,not-needed,Renderer::FBEclipseResource::FBEclipseResource: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
 0x0045d0b0,not-needed,"Renderer::FrameBufferResource::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
@@ -344,13 +353,31 @@ gog,decision,note
 0x00465f50,replaced,"Renderer::RenderContext::GetCameraPosition: render context state (view matrix, camera position, current shader param) is Bevy's view uniforms and the camera's Transform"
 0x004660d0,replaced,"Renderer::RenderContext::SetViewMatrix: render context state (view matrix, camera position, current shader param) is Bevy's view uniforms and the camera's Transform"
 0x00466120,not-needed,Renderer::RenderContext::RenderContext: constructor of an engine object whose state Paragon holds as plain Rust data or Bevy components
+0x004662a0,not-needed,"Renderer::EclipseUmbraScene::BuildSceneDatabase::NullCommander::~NullCommander: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x004662b0,not-needed,"Renderer::EclipseUmbraScene::BuildSceneDatabase::NullCommander::`scalar deleting destructor': Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x004662d0,replaced,"Math::Matrix4x4f::Inverse: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x00466820,not-needed,"Renderer::EclipseUmbraScene::InvokeObjectVfunction41: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00466840,not-needed,"Renderer::EclipseUmbraScene::ReleaseUmbraBinding: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00466880,not-needed,"Renderer::EclipseUmbraScene::BuildSceneDatabase: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00466a20,not-needed,"Renderer::EclipseUmbraScene::UpdateUmbraCamera: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00466eb0,not-needed,"Renderer::EclipseUmbraScene::CreateObbModel: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x00466f10,not-needed,"PtrVector_AtOrDefault: container helper (vector, list, hash map, tree): Vec, HashMap and slices replace it"
+0x004671f0,not-needed,"Renderer::EclipseUmbraScene::SetMeshObjectsUmbraProperty0: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x004672d0,not-needed,"Renderer::EclipseUmbraScene::~EclipseUmbraScene: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x004675b0,not-needed,"Renderer::EclipseUmbraScene::`scalar deleting destructor': Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x004675d0,not-needed,"Renderer::EclipseUmbraScene::RemoveNode: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00467670,not-needed,"Renderer::EclipseUmbraScene::RemoveObject: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00467750,not-needed,"Renderer::EclipseUmbraScene::EclipseUmbraScene: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x004678f0,not-needed,"Renderer::EclipseUmbraScene::AddNode: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00467ff0,not-needed,"Renderer::EclipseUmbraScene::AddObject: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x00468270,replaced,Renderer::MoviePlayerInternal::ApplyVolume: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x004687a0,replaced,Renderer::MoviePlayerInternal::Draw: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x004689f0,replaced,Renderer::MoviePlayerInternal::SetElapsedTime: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x00468a90,replaced,Renderer::MoviePlayerInternal::OpenBink: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x00468f20,replaced,Renderer::MoviePlayerInternal::ClearPreloaded: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
+0x00469470,not-needed,"Renderer::EclipseUmbraServices::error: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x004694c0,not-needed,"Renderer::EclipseUmbraServices::allocateMemory: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x004694e0,not-needed,"Renderer::EclipseUmbraServices::deallocateMemory: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x004694f0,not-needed,"Stub::JumpMember4VirtualSlot1: Entry point, folded stub or thunk."
 0x00469500,not-needed,"Stub::JumpMember4VirtualSlot2: Entry point, folded stub or thunk."
 0x00469530,not-needed,"Renderer::SubmissionQueueNULL::Render: The null submission queue (accepts nodes, draws nothing), used when no renderer is wanted; not used."
@@ -694,6 +721,7 @@ gog,decision,note
 0x0049e290,not-needed,"AddInItem::ParsePrereqItem: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0049e4c0,not-needed,"OfferManager::BuildPresentationLists: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x0049e6d0,not-needed,"OfferManager::ParseEntitlementListResponse: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x0049f830,replaced,"OfferManager::GetAddInUidsForModule: Names of the add-ins an offer list gives a module: add-ins are read from DAOLib core's plain-file dump per add-in (PARAGON_ADDINS), not through the offer manager."
 0x0049fab0,not-needed,"OfferManager::ClearSecondOffers: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x004a0010,not-needed,"AddInItem::ParseOfferFields: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 0x004a1080,not-needed,"AddInItem::ParseXml: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
@@ -847,6 +875,8 @@ gog,decision,note
 0x004c3800,replaced,"String::ToUpperAscii: String helper; Rust's str/String, parse and format replace it."
 0x004c4d00,not-needed,"Multithreading::ScopedLock::ScopedLock: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
 0x004c4d50,not-needed,"Multithreading::ScopedLock::Lock: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
+0x004c52e0,replaced,"WorldDatabase::CreateInstance: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
+0x004c5360,replaced,"WorldDatabase::DestroyInstance: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
 0x004c5380,not-needed,WorldDatabase::Get: global accessor of the world database
 0x004c5450,replaced,"ECResMan::ResMan::ReleaseResource: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004c5bf0,replaced,"stdext::hash_map<std::wstring,?>::find_pair: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -921,6 +951,8 @@ gog,decision,note
 0x004d53a0,replaced,"Gff4::ImageView::GetTemplateView: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004d54d0,replaced,"Gff4::StructReader::GetTemplateView: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x004d5860,replaced,"Resources::Release: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x004d5920,not-needed,"WorldDatabase::IdPool::IdPool: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x004d5950,replaced,"WorldDatabase::AddObjectRef: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
 0x004d5960,replaced,"Resources::WaitLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004d5eb0,replaced,WorldDatabase::FindObject: World::get over a HashMap (the proxy's reference count is Rust's ownership)
 0x004d5f00,replaced,WorldDatabase::GetObjectIds: World::ids
@@ -929,6 +961,8 @@ gog,decision,note
 0x004d66a0,not-needed,WorldDatabase::DeleteAllObjects: deletes every object (World is dropped or rebuilt)
 0x004d6700,not-needed,WorldDatabase::Reset: resets the world database (a new World)
 0x004d67e0,replaced,WorldDatabase::ReleaseObjectById: World::destroy removes an object; the proxy reference count is Rust's ownership
+0x004d6840,replaced,"WorldDatabase::ReleaseObjectRef: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
+0x004d68a0,replaced,"WorldDatabase::ReleaseObject: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
 0x004d68b0,replaced,WorldDatabase::ReleaseObjectPtr: World::destroy removes an object; the proxy reference count is Rust's ownership
 0x004d68d0,replaced,BinkVideo::DestroyPlaneTextures: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
 0x004d6c50,replaced,BinkVideo::DrawFrame: Bink playback: video.cpp (FFmpeg) through the shim and ui/video.rs; the exe's player is not ported function by function.
@@ -988,6 +1022,17 @@ gog,decision,note
 0x004e7490,replaced,RandomGenerator::AddSystemEntropy: AddSystemEntropy: folds the performance counter and system record into the seed; random.rs from_entropy takes the operating system's.
 0x004e9e20,replaced,"ECResMan::ReadRequestTask::Execute: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x004eadf0,replaced,"Math::Vector4f::DistanceSquaredXY: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
+0x004eb9f0,not-needed,"EC::WDObject::WDObject: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x004eba10,not-needed,"EC::WDObject::~WDObject: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x004eba20,replaced,"EC::WDObject::DecrementRefCount: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
+0x004eba30,replaced,"EC::WDObject::GetTypeName: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
+0x004eba50,not-needed,"EC::GameObjectProxy::GameObjectProxy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x004eba70,not-needed,"EC::GameObjectProxy::~GameObjectProxy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x004eba80,replaced,"EC::GameObjectProxy::GetTypeName: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
+0x004ebab0,replaced,"EC::WDObject::HasId: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
+0x004ebad0,replaced,"EC::WDObject::IsIdLessThan: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
+0x004ebb00,not-needed,"EC::WDObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x004ebb20,not-needed,"EC::GameObjectProxy::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x004ebb70,replaced,"C2DASource::GetStringByRowIndex: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004ebbb0,replaced,"C2DASource::GetFloatByRowIndex: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 0x004ec130,replaced,"M2DA::FindRow: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
@@ -1821,6 +1866,7 @@ gog,decision,note
 0x00537f80,replaced,"Bevy's world: a scene is the entity tree under one level root; the draw, the emitter and animation update begin and wait, the draw-once flag and the end-of-draw release of the managers are Bevy's schedule (render/vfx for emitters, creature/anim.rs for animation)"
 0x00537fb0,replaced,"Bevy's world: a scene is the entity tree under one level root, objects are entities added and despawned, physics is core's, the draw lists are Bevy's; an off-screen scene is a render-layer camera (ui/portrait.rs)"
 0x005380b0,replaced,"render/sky.rs and the vanilla path's sky/fog/cloud/water-fog constants: the scene block's float4s are material parameters, not a getter per semantic"
+0x005380d0,replaced,"EC::ModelPlacementArray::GetAt: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x005382e0,replaced,Graphics::CompareRenderablesByZDescending: sorts blended renderables far to near by view z; Bevy sorts its transparent phase by view depth
 0x00538370,not-needed,AtmosphereConstants constructor and copy assignment: plain storage of the sky's constants; render/material.rs sky_params builds them from the .arl's AtmoData
 0x00538490,not-needed,AtmosphereConstants constructor and copy assignment: plain storage of the sky's constants; render/material.rs sky_params builds them from the .arl's AtmoData
@@ -3464,6 +3510,7 @@ gog,decision,note
 0x005b5db0,replaced,"GraphicsStructures::ObjectNodeBone::UpdateBindPose: inverse bind poses are built from the model's bones in world/level.rs (SkinnedMeshInverseBindposes), after DAOLib dev/CHARACTERS.md's reading of 0x005B5DB0"
 0x005b5f00,replaced,stopping a voice: audio/ stops the voice's sink (StopVO 0x00A5D360's path); the manager's call to the sound backend is Bevy's audio
 0x005b65c0,replaced,the voice's playback position: audio's voice position feeds creature/face.rs clock (face_time in core animation/face.rs)
+0x005b7170,replaced,"Core::VectorAtOrEmpty<?>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x005b8aa0,not-needed,"SoundEmitter::SoundEmitter: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b8b40,not-needed,"SoundProjectMap::SoundProjectMap: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b8b50,not-needed,"SoundProjectMap::~SoundProjectMap: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
@@ -3471,27 +3518,156 @@ gog,decision,note
 0x005b8f70,not-needed,"SoundManager::~SoundManager: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b9490,not-needed,"SoundEmitter::~SoundEmitter: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b9710,not-needed,"MusicThemeWrapper::MusicThemeWrapper: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x005c81d0,replaced,"IAreaLayout::UnloadRooms: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005c82c0,not-needed,EC::ChunkManager::LoadLayoutChunk: streams the exterior layout chunk (the exe pauses the game while it loads; Paragon loads an area whole)
+0x005c8410,replaced,"EC::ChunkManager::SetGlobalFlags: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c8420,replaced,"EC::ChunkManager::ClearGlobalFlags: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c8430,replaced,"EC::ChunkManager::UpdateRoomState: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005c8480,not-needed,"chunk-streaming layout policy (ILayoutPolicy kind 2, the distance to the camera picks a chunk layout); Paragon loads an area whole"
+0x005c84d0,replaced,"IAreaLayout::CountPendingRooms: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c8520,replaced,"EC::ChunkManager::RemakeTreeBounds: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c8600,replaced,"Core::PointerArray::DeleteAll: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x005c8670,replaced,"EC::ChunkManager::Unload: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005c88e0,replaced,EC::ChunkManager::LoadSkydome: the sky is render/ (the skydome object)
 0x005c89b0,replaced,EC::ChunkManager::LoadTrees: trees are render/trees.rs from the baked .spt
+0x005c8c50,replaced,"IAreaLayout::FindRoomById: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c8ce0,not-needed,"EC::RoomBounds::RoomBounds: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005c8d10,replaced,"EC::ChunkManager::NewRoom: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c9170,replaced,"EC::ChunkManager::HasPendingRooms: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c92b0,replaced,"EC::ChunkManager::RemovePendingRoom: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005c9690,not-needed,EC::ChunkManager::Initialize: starts the chunk manager's streaming of rooms or exterior chunks
 0x005c97f0,not-needed,EC::ChunkManager::SetViewer: the streaming viewer (it pauses the game on a jump of 30 m)
+0x005c9900,replaced,"EC::ChunkManager::UpdateRoomStates: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c9a50,replaced,"EC::ChunkManager::AddPendingRoom: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c9aa0,not-needed,"EC::RoomBoundsMap::RoomBoundsMap: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005c9b80,not-needed,"EC::RoomBoundsMap::~RoomBoundsMap: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005c9c10,not-needed,"IAreaLayout::IAreaLayout: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005c9eb0,replaced,"IAreaLayout::GetRoomCount: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005c9ec0,not-needed,"IAreaLayout::~IAreaLayout: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005c9fb0,not-needed,"IAreaLayout::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005c9fd0,not-needed,"EC::ChunkManager::ChunkManager: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005ca100,replaced,"EC::ChunkManager::GetLayoutChunk: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ca110,not-needed,"EC::ChunkManager::~ChunkManager: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005ca1b0,not-needed,"EC::ChunkManager::Update: per-frame chunk streaming, room states and the loading pause"
+0x005ca570,not-needed,"EC::ChunkManager::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005ca590,replaced,EC::ChunkManager::LoadStatic: world/level.rs loads the level's static parts
 0x005cb4f0,replaced,"GdaTables::LoadAnimNames: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x005cb830,not-needed,"ILayoutPolicy::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005cb850,replaced,"CFixedPolicy::Decide: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005cb860,not-needed,chunk-streaming layout policy's Decide: the threshold table's layout by distance to the camera; Paragon loads an area whole
 0x005cb9b0,not-needed,constructor of the chunk-streaming layout policy
 0x005cba10,not-needed,scalar deleting destructor
 0x005cba40,not-needed,"adds a (layout, distance) threshold to the chunk-streaming layout policy"
+0x005cba70,replaced,"ILayoutPolicy::Create: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cbc20,replaced,"EC::TileFade::Begin: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cbc60,replaced,"EC::TileFade::End: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cbc70,replaced,"EC::CExteriorChunk::AddDetailRef: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cbcf0,not-needed,"EC::TileFade::~TileFade: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005cbd00,replaced,"EC::ChunkTile::SetBounds: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005cc0d0,replaced,"EC::CExteriorChunk::LoadDetailRim: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cc5d0,replaced,"EC::ModelPlacement::CreateObject: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cc600,replaced,"EC::ChunkTile::ReplaceModelResource: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cc640,replaced,"EC::CExteriorChunk::ReleaseDetailRef: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cc6f0,replaced,"String::LowerCaseCrc32: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cc770,replaced,"EC::ChunkTile::RemoveOtherDetailModels: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cc9e0,replaced,"EC::ChunkTile::PlaceModel: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ccbc0,replaced,"EC::ChunkTile::SetDetail: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cce80,replaced,"EC::ChunkTile::DropToCoarseDetail: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ccee0,replaced,"EC::CExteriorChunk::GetState: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ccfe0,replaced,"EC::ChunkTile::ChooseDetail: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cd180,replaced,"EC::ChunkTile::Update: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cd2d0,replaced,"EC::CExteriorChunk::IsLoadPending: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cd610,not-needed,"EC::ModelPlacement::~ModelPlacement: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005cd690,not-needed,"EC::ChunkTile::~ChunkTile: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005cd750,replaced,"stdext::hash_map<unsigned int,std::wstring>::_Copy: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x005cd920,replaced,"EC::ChunkTile::CollectModels: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cd970,replaced,"EC::CExteriorChunk::ReadRmlHeader: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005ce1b0,not-needed,"EC::ModelPlacementArray::~ModelPlacementArray: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005ce1e0,not-needed,"EC::CExteriorChunk::~CExteriorChunk: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005ce2f0,replaced,"IRoomLayout::GetFogMaxDistance: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005ce300,replaced,"IRoomLayout::GetFogMinDistance: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005ce310,replaced,"IRoomLayout::GetFogMaxIntensity: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005ce320,replaced,"IRoomLayout::SetFogMaxDistance: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005ce330,replaced,"IRoomLayout::SetFogMinDistance: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005ce340,replaced,"IRoomLayout::SetFogMaxIntensity: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005ce350,replaced,"IRoomLayout::GetCollisionTreeForest: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ce360,replaced,"IRoomLayout::GetPlainTreeForest: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ce370,replaced,"EC::CExteriorChunk::GetIndex: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ce380,replaced,"EC::CExteriorChunk::IsLoaded: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ce390,replaced,"EC::CExteriorChunk::GetModelPlacements: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ce3a0,replaced,"Stub::SetVector4_0x50: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x005ce3c0,replaced,"EC::CExteriorChunk::GetModelPlacementCount: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ce3d0,replaced,"EC::CExteriorChunk::GetSceneObject: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ce410,replaced,"EC::CExteriorChunk::Update: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ce4c0,replaced,"EC::CExteriorChunk::Unload: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005ce7c0,replaced,"stdext::hash_map<std::wstring,?>::operator[]: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x005ce8a0,not-needed,"EC::ModelPlacement::ModelPlacement: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005ce950,not-needed,"EC::ChunkTile::ChunkTile: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005cea60,not-needed,"EC::CExteriorChunk::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005ced70,not-needed,"EC::ModelPlacementOverrides::ModelPlacementOverrides_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005cedd0,not-needed,"EC::ModelPlacement::operator=: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005cee60,not-needed,"EC::ModelPlacement::ModelPlacement_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005cef40,replaced,"EC::ModelPlacementArray::SetCapacity: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x005cf030,replaced,"EC::CExteriorChunk::LoadTileLevel: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cf4d0,replaced,"EC::CExteriorChunk::LoadTiles: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cf5a0,replaced,"EC::CExteriorChunk::CountModelUses: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cf760,not-needed,"EC::ModelPlacementArray::ModelPlacementArray: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005cf790,not-needed,"EC::CExteriorChunk::CExteriorChunk: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005cf920,replaced,"EC::ChunkManager::GetTreeController: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005cf950,replaced,"EC::ChunkManager::SetChunkSize: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005cfa40,replaced,"IAreaLayout::Clear: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cfac0,replaced,"IAreaLayout::GetRoomAtIndex: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cfaf0,replaced,"IAreaLayout::GetRoomById: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005cfb70,replaced,"EC::ChunkManager::SetAtmosphere: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
 0x005cfbd0,replaced,EC::ChunkManager::ResetAtmosphere: the area's atmosphere is render/ (sky and fog from the area)
+0x005cfcb0,not-needed,"EC::RoomBounds::RoomBounds: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005cfd60,replaced,"EC::ChunkManager::ReadGlobalWindName: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005cfed0,replaced,"EC::ChunkManager::ReadTreeControllers: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005d00b0,replaced,"EC::ChunkManager::ReadAtmosphere: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005d0950,replaced,"EC::ChunkManager::ReadLightSubsets: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
 0x005d0ab0,replaced,"Core::MapFindValue<int,?>: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x005d0b10,replaced,"Core::MapFindValue<int,EC::RoomBounds>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x005d0c80,replaced,"EC::ChunkManager::GetRoomBoundsMin: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005d0d40,replaced,"EC::ChunkManager::GetRoomBoundsMax: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005d0e00,replaced,"EC::ChunkManager::GetRoomName: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005d0e20,replaced,"EC::ChunkManager::GetRoomIdOfCell: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005d1fa0,replaced,"CRoom::SetModelHandle: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005d1fc0,not-needed,FreeLODMemoryTask::Run: frees model LOD memory pools on a worker thread; Rust ownership frees it
+0x005d1ff0,replaced,"EC::GetRoomResourceSizes: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d2100,replaced,"CRoom::SetFadeEnabled: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d2120,replaced,"EC::ModelPlacementArray::Data: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x005d2130,not-needed,"RoomLoadingTask::RoomLoadingTask: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d2230,replaced,"IRoomLayout::QueueFreeLevelMemory: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005d2480,replaced,"Core::GetVectorRange<?>: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x005d2800,replaced,CRoom::ApplyDarknessLevel: the room's darkness is applied to its materials by world/rooms.rs's render side
+0x005d2880,replaced,"CRoom::ResetPendingObjects: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005d2970,not-needed,CRoom::TakeInObjects: places the room's model objects into the scene as the room streams in
+0x005d2b20,replaced,"CRoom::DeleteObjectTasks: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d2b80,replaced,"CRoom::QueueObjectTasks: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d2d30,replaced,"RoomLoadingTask::Execute: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d2d60,replaced,"CRoom::DiscardPendingObjects: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d2e60,replaced,"CRoom::Update: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d2f00,replaced,"CRoom::Load: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005d30e0,not-needed,CRoom::Unload: unloads the room's scene objects and rim
+0x005d31d0,replaced,"CRoom::SetState: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d32f0,not-needed,"CRoom::~CRoom: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d33b0,replaced,"IRoomLayout::GetState: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d33c0,replaced,"IRoomLayout::IsLoadPending: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d33d0,replaced,"CRoom::GetIndex: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d33e0,replaced,"CRoom::GetDarknessLevel: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d33f0,replaced,"CRoom::GetModelPlacements: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d3400,replaced,"CRoom::GetModelPlacementCount: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d3410,not-needed,"CRoom::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d3430,replaced,"CRoom::CountModelUses: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x005d3560,replaced,"EC::ModelPlacementArray::SetSize: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x005d35c0,not-needed,"CRoom::CRoom: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d3750,replaced,"CRoom::LoadRml: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005d3eb0,replaced,"EC::ChunkViewer::DecideRoomState: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005d3f00,not-needed,constructor of the viewer record the chunk manager streams around; Paragon loads an area whole
+0x005d3f20,not-needed,"EC::IndoorStreamPolicy::IndoorStreamPolicy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d3f70,not-needed,"ILayoutPolicy::~ILayoutPolicy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d3f80,not-needed,"EC::IndoorStreamPolicy::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d3fa0,replaced,"EC::IndoorStreamPolicy::Decide: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x005d4540,not-needed,"Stub::ReturnOne_16: Entry point, folded stub or thunk."
 0x005d4ab0,not-needed,GameModeData::GameModeData: Constructor.
 0x005d4f20,replaced,"CClientExoApp::SetGUISystem: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
@@ -3512,6 +3688,13 @@ gog,decision,note
 0x005d5ea0,replaced,"CClientExoApp::GetLoadingData: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d6610,replaced,"CClientExoApp::UpdateSoundListener: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d6d10,replaced,RefreshAreaCreatureLightSubsets re-reads every creature's cell light subset after the party is placed; figure_light.rs reads the grid under each figure every frame.
+0x005d6d90,not-needed,"ModuleInfo::ModuleInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d6f60,not-needed,"ModuleInfo::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d6f70,not-needed,"ModuleInfo::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d6f80,not-needed,"ModuleInfo::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d6f90,not-needed,"ModuleInfo::~ModuleInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x005d7840,replaced,"ModuleInfo::LoadFromCif: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005d8070,not-needed,"ModuleInfo::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x005d95c0,replaced,"CClientExoApp::LoadModule: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005da500,replaced,"CClientExoApp::LoadGameFromSlot: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005da7b0,replaced,"CClientExoApp::LoadGameFromFile: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
@@ -3528,7 +3711,9 @@ gog,decision,note
 0x005e5f60,replaced,CClientOptions::RevertAll: Options tabs' save/revert/apply: ui/options.rs and core interface/panels/options.rs.
 0x005ecb30,replaced,AddInsManager::AddFolderSource: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005ef460,replaced,AddInsManager::MountResources: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
+0x005f03d0,replaced,"AddInList::WriteToSave: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x005f3240,not-needed,"AddInXmlEntry::AddInXmlEntry: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
+0x005f33f0,replaced,"AddInsManager::CollectEnabledAddInNames: Enabled add-in names for a module: add-ins are read from DAOLib core's plain-file dump per add-in (PARAGON_ADDINS), not through the add-ins manager."
 0x005f3690,replaced,AddInsManager::ParsePrereqItem: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005f38c0,replaced,AddInsManager::ParsePrereqItemWithStrref: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005f3ab0,not-needed,"AddInXmlEntry::ToAddInRecord: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
@@ -3538,6 +3723,11 @@ gog,decision,note
 0x005fb800,replaced,"ModuleResourceManager::BuildTextureFolders: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x005fbbd0,replaced,"ModuleResourceManager::GetAreaListName: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x005fc140,replaced,"ModuleResourceManager::UnloadModuleResources: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x005fe140,replaced,"CCModule::DropAreaList: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
+0x005fe170,replaced,"CCModule::CreateAreaList: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
+0x005fe230,replaced,"CCModule::LoadAreas: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
+0x005fe240,not-needed,"CCModule::GetDebugString: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
+0x005fe460,replaced,"CCModule::RestoreStateOnAreas: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x005fe470,replaced,"CCModule::CurrentArea: the current area is the controlled creature's area (World::enter, hero's area)"
 0x005fe630,replaced,"Gff4::BlockRef::SetVector3: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x005fe800,replaced,CCModule::Update: the area's update and the army cooldowns run in Bevy's schedule (party/army)
@@ -3545,21 +3735,31 @@ gog,decision,note
 0x005fead0,replaced,"ECBase::ECDynArray<CSAreaList::Entry>::GetCount: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x005feb00,replaced,CCModule::RunEventScripts: vm/events.rs dispatch runs the module's script; the add-ins' extra scripts are not run yet (add-ins last)
 0x005ff010,replaced,"CCModule::ReadScriptVariablesFromCifs: daolib-sys Campaign.variables, DAOLib's campaign reader"
+0x005ff100,replaced,"CCModule::ReadRimTreesFromCifs: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x005ff740,replaced,"CCModule::ReleaseResources: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x005ff7a0,replaced,"Gff4::BlockRef::ReadVector3ById: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x005ff850,replaced,"CCModule::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the module's scripts)"
 0x005ff8b0,replaced,"CCModule::ReadFromSave: save/savegame.rs restores the module's entry, variables, hostility, journal, world map and army from the save"
+0x005ffd50,replaced,"CCModule::UnregisterEventListener: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x00600bd0,replaced,"CCModule::GetAreaRowByTag: daolib-sys CampaignArea (resref, tag, list) by tag"
+0x00601860,replaced,"CCModule::GetObjectsInAreaByTag: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
+0x00601b10,replaced,"CCModule::InsertVectorElementAt<CCModule::TagIndexEntry>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00601e40,replaced,"CCModule::LoadModuleIFO: daolib-sys Campaign (entry area and place, script, variables, enabled events) from DAOLib's reader"
 0x00602780,replaced,CCModule::PreloadCifResources: the add-ins' campaign files are read by DAOLib's add-in dump (PARAGON_ADDINS)
 0x00602b70,replaced,"ECResMan::ReloadModelInstances: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00602dc0,not-needed,"CCModule::AreaListEntry::AreaListEntry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00603090,replaced,CCModule::OpenCampaignCif: daolib-sys Campaign::open reads the module's campaign file
+0x00603e70,not-needed,"CCModule::~CCModule: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x006042d0,not-needed,"CCModule::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00604380,not-needed,"CCModule::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006048b0,replaced,"CCModule::ReadCifAreaLists: daolib-sys Campaign.areas, DAOLib's reader"
 0x00604e30,replaced,"CCModule::LoadCampaignCif: daolib-sys Campaign (entry area, place, script, variables, areas)"
+0x00605c00,replaced,"`vector copy constructor iterator': Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x0060f0d0,replaced,"ECBase::ECDynArray<unsigned int>::Back: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00610070,replaced,"stdext::_Hash<GUI::SharedMapHashTraits>::_Hash: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00616c40,replaced,"ECBase::ECDynArray<unsigned int>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00616d90,replaced,"ECBase::ECDynArray<std::wstring>::RemoveAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00616e50,replaced,"Core::ListQueue<std::wstring>::PopFront: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00616f50,not-needed,"ILodRecycler::~ILodRecycler: destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x00616f60,not-needed,"ILodRecycler::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
 0x00616f80,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -3657,15 +3857,32 @@ gog,decision,note
 0x0063c1d0,replaced,"ECBase::ECDynArray<ActionBarFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0063c200,replaced,"ECBase::ECDynArray<OffscreenIndicatorFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0063c230,replaced,"ECBase::ECDynArray<DebugWorldSpaceTextFloaty*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0063fe70,not-needed,"GameModeController::HandleMessage_RawInputMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0063ff10,not-needed,GameModeRequest::FreeData: Frees a request's data; Rust drops.
 0x0063ff40,not-needed,GameModeController::StaticClassInfo: Class-info singleton of the message system.
 0x0063ffa0,not-needed,GameModeController::DestroyModes: Teardown of the 13 mode objects and the controller's token at shutdown; Rust drops.
 0x00640060,replaced,"GameModeController::GetGameMode: The current mode's number, -1 with none: Interface::game_mode, GameMode::Invalid."
 0x00640070,replaced,GameModeController::IsLoading: Whether the mode is 9: game_mode == GameMode::Loading.
+0x006400c0,not-needed,"GameModeCharGen::HandleMessage_ExitToStartMenuMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x006400e0,not-needed,GameModeController::HandleMessage_GUIMessage: Forwards the message to the GUI system; Paragon's ui/ code is called directly.
+0x00640100,not-needed,"GameModeController::HandleMessage_PauseMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00640120,not-needed,"GameModeController::HandleMessage_UnpauseMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00640140,not-needed,GameModeController::HandleMessage_LoadGameMessage: Forwards the message to the save proxy; the saves' loads are called directly (save/savegame.rs).
+0x00640160,not-needed,"GameModeController::HandleMessage_SelectNextCharacterMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x006401a0,not-needed,"GameModeController::HandleMessage_OpenConsoleMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00640360,replaced,GameModeController::HasLoadingRequest: Whether a request for mode 9 waits on the stack: World::area_transition is some (may_autosave) and begin_loading clears the stack.
+0x006404f0,not-needed,"GameModeController::RegisterHandler_GameMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00640550,not-needed,"GameModeController::RegisterHandler_ShutDownToStartMenuMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x006405d0,not-needed,"GameModeController::RegisterHandler_GUIMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00640630,not-needed,"GameModeController::RegisterHandler_OpenConsoleMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x006406b0,not-needed,"GameModeController::RegisterHandler_PauseMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00640730,not-needed,"GameModeController::RegisterHandler_UnpauseMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x006407b0,not-needed,GameModeController::RegisterHandler_UserTogglePauseMessage: Message registry registration; input.rs handles the toggle.
+0x00640830,not-needed,"GameModeController::RegisterHandler_SaveGameMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x006408b0,not-needed,"GameModeController::RegisterHandler_LoadGameMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00640930,not-needed,"GameModeController::RegisterHandler_SelectNextCharacterMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x006409b0,not-needed,"GameModeController::RegisterHandler_SelectPreviousCharacterMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00640a30,not-needed,"GameModeController::RegisterHandler_RawInputMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00640b50,not-needed,destructor: Rust drops the mode
 0x00640c20,not-needed,the engine class registry: Rust types need none
 0x00640c30,not-needed,scalar deleting destructor: Rust drops the mode
@@ -3677,8 +3894,11 @@ gog,decision,note
 0x006416e0,replaced,"GameModeController::HandleMessage_SetGameModeMessage: SetGameMode(mode, 0, 0): World::set_game_mode(mode, false)."
 0x00641700,replaced,GameModeController::ClearRequests: Frees the stack's requests and their data: mode_requests.clear() in World::begin_loading.
 0x00641780,not-needed,virtual clone of the mode object: Rust Clone
+0x006417f0,not-needed,"GameModeController::RegisterHandler_SetGameModeMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00641870,replaced,"GameModeController::Initialize: Registers inputs, makes the camera rig and explore controller and the 13 modes, switches to mode 0 then the start mode and publishes CurrentGameMode; core's game_mode table, Interface::default and input/ do these, the start mode being the app's."
 0x00642010,not-needed,"GameModeController::Shutdown: Leaves the current mode, clears requests and switches to -1 at exit."
+0x00642050,not-needed,"GameModeController::HandleMessage_TakeScreenshotMessage: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
+0x00642a50,not-needed,"GameModeController::RegisterHandler_TakeScreenshotMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00642ad0,not-needed,"GameModeController::RegisterMessageHandlers: Registers the controller's 14 message handlers (Game, ShutDownToStartMenu, GUI, SetGameMode, TakeScreenshot, OpenConsole, Pause, Unpause, UserTogglePause, SaveGame, LoadGame, SelectNext and Previous Character, RawInput); the app routes each (input.rs, ui/, save/)."
 0x00642b80,not-needed,the engine class registry: Rust types need none
 0x00642d10,replaced,"Gff4::BlockRef::ResolveStruct: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -3688,6 +3908,8 @@ gog,decision,note
 0x00642e10,replaced,"Gff4::BlockRef::GetTypeWord: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00643980,replaced,"Gff4::Block::ReadUInt64Checked: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00648b10,not-needed,"World::HitResult::HitResult: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x00648b30,replaced,World::CurrentScene: The current area's physics scene handle: the world's one collision scene (movement/ground.rs) answers rays.
+0x00648fc0,replaced,"World::RaycastObjectIds: Ray test returning object ids: ground.rs's ray query and the cursor classifier (input/controls.rs, 0x00648B70) give the objects a ray meets."
 0x00649a40,not-needed,"ClientAIMaster::~ClientAIMaster: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00649b30,not-needed,"ClientAIMaster::ClientAIMaster: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x0064a520,not-needed,Event data freed on unload: Rust drops it.
@@ -3709,6 +3931,8 @@ gog,decision,note
 0x0064caf0,not-needed,GameMode::StaticClassInfo: Class-info singleton.
 0x0064cd20,replaced,"GameModePregame::Update: the start menu is ui/; its once-only flag waits for the core rim files, which Paragon reads at start"
 0x0064cf30,replaced,"GameModePregame::Leave: Frees the popup, stops the movie player and, when a load has begun, shows the HUD and hides the start menu; ui/gui.rs moves from the start menu to the HUD on the mode's change."
+0x0064d0f0,not-needed,"GameModePregame::RegisterHandler_ShowCreditsMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0064d180,not-needed,"GameModePregameData::FreeContents: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0064d1b0,not-needed,destructor: Rust drops the mode
 0x0064d250,not-needed,GameMode::GetLoadKind: Returns 0 for every mode but loading.
 0x0064d260,not-needed,copy constructor: Clone derives
@@ -3727,12 +3951,15 @@ gog,decision,note
 0x0064d450,not-needed,copy constructor: Clone derives
 0x0064d520,not-needed,constructor: the mode is a plain struct or Bevy state
 0x0064d730,not-needed,virtual clone of the mode object: Rust Clone
+0x0064d7a0,replaced,GameModePregame::HandleMessage_RefreshCreditEntriesMessage: Refills the credits entries from the credits table: ui/credits.rs reads the credits text itself.
+0x0064daa0,not-needed,"GameModePregame::RegisterHandler_RefreshCreditEntriesMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0064db30,not-needed,GameModePregame::RegisterMessageHandlers: Registers RefreshCreditEntries and ShowCredits; ui/ handles them.
 0x0064db50,not-needed,the engine class registry: Rust types need none
 0x00652340,not-needed,"EquipSlotKey::EquipSlotKey: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00652430,replaced,"ECBase::ECDynArray<?>::Resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00652550,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00652600,replaced,MapLocation::SetLocName: interface/worldmap.rs PinDef's name
+0x0067a050,replaced,"CCArea::UpdateTimerAndEffects: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067a080,replaced,CCArea::ApplyReverbPreset: audio/ambience.rs reverb_preset_at gives the region's preset to the mixer; the engine's SoundManager call is the host's
 0x0067a0b0,not-needed,AreaEntry::AreaEntry: object construction or destruction plumbing; Rust values own their fields
 0x0067a110,not-needed,AreaEntry::~AreaEntry: object construction or destruction plumbing; Rust values own their fields
@@ -3750,11 +3977,18 @@ gog,decision,note
 0x0067aa60,not-needed,"Physics::IPhysicsTriggerReport::~IPhysicsTriggerReport: Constructor, destructor or scalar-deleting destructor of an engine object: Rust owns and drops it."
 0x0067aa80,replaced,"CCArea::ApplyEffectsAfterLoad: the area's saved effects are restored as the save is read (save/savegame.rs, effects)"
 0x0067ab40,replaced,CCArea::CreateVisualForEffect: an effect's visual is made by render/vfx.rs from the effect list
+0x0067ae60,replaced,"DeleteObjectById: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
+0x0067ae90,replaced,"GetCCObjectById: The world database's refcounted object table and its proxies: core's object pool (world/pool.rs) holds objects by id, Rust ownership drops them."
 0x0067aed0,not-needed,CCArea::GetDebugString: debug string
 0x0067b200,not-needed,"CCArea::UpdateLayout: calls ChunkManager::Update, the exterior chunk streaming Paragon does not have (a level loads whole)"
 0x0067b210,replaced,"CCArea::LoadStaticPhysicsFile: the level's collision comes from DAOLib's reader and the physics host (#306), not the .bin read at load"
+0x0067b390,replaced,"CCArea::UnloadRooms: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
+0x0067b3d0,replaced,"CCArea::GetRoomIdAt: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
+0x0067b3f0,replaced,"CCArea::GetRoomByIndex: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067b4b0,replaced,CCArea::GetRoomCount: the rooms are core's world/rooms.rs graph (the room count is its length)
+0x0067b4f0,replaced,"KDCreatureTree::RemoveCreature: Removes a creature from the area's kd-tree of creatures (a spatial index for range queries): core's world scans its objects by id, with no tree to maintain."
 0x0067b830,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
+0x0067c010,replaced,"CCArea::FindEventListenerEntry: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067c0d0,replaced,CCArea::RestoreStateOnObjects: each object's restore is its own load in save/savegame.rs
 0x0067c130,replaced,CCArea::UnregisterFromWorld: an area's unload drops its walk grid and level with the area (world/level.rs unload)
 0x0067c160,replaced,CCArea::SetSoundsAndMusicActive: audio/ambience.rs set_active for the sounds and audio/music.rs sets the area's theme on show and 0 on leaving
@@ -3766,10 +4000,12 @@ gog,decision,note
 0x0067cc80,replaced,CCArea::GetNextObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
 0x0067d0f0,replaced,CCArea::RemoveFromCreatureTree: combat/perception.rs rebuilds the creature trees every frame
 0x0067d110,replaced,CCArea::StopVfxByKey: hides a pooled visual by its owner key; the host stops the effect whose key (the slot's serial) is gone (render/vfx/start.rs).
+0x0067d3b0,not-needed,"CCArea::RegisterHandler_OnMinimapScaleChangedMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0067d6d0,replaced,CCArea::RunAreaEventScript: vm/events.rs dispatch runs the area's script
 0x0067d6f0,replaced,CCArea::LoadPathfindExport: the walk grid is movement/walkgrid.rs over core's navigation::GridOf
 0x0067d850,replaced,CCArea::LoadLevelPhysics: the level's collision comes from DAOLib's reader and the physics host (#306)
 0x0067da40,replaced,CCArea::ReadSoundList: DAOLib's area reader gives the sound list (daolib-sys AreaInfo) and audio/ambience.rs places it
+0x0067de40,replaced,"CCArea::ReadWaypointList: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x0067e0d0,replaced,CCArea::ReadAreaEffectList: DAOLib's reader gives the area's effects (world/area.rs) and the save's effect list is restored in save/savegame.rs
 0x0067e350,replaced,CCArea::SelectFrameBufferEffects: the area's colour grade is render/ (the vanilla path's grade); the 2 s blend between lists is the renderer's
 0x0067e3f0,replaced,"The KD tree: perception.rs's x-sorted, room-pruned query, filtering dead, in-party and active directly."
@@ -3785,7 +4021,9 @@ gog,decision,note
 0x0067fb90,replaced,CCArea::DestroyAllMobileObjects: World::destroy of every mobile object on an area's unload
 0x0067fbf0,replaced,CCArea::RemoveFromMobileObjectList: World::destroy and the index filter over the objects (in_index)
 0x0067fc10,replaced,CCArea::RemoveFromObjectLists: World::destroy and the index filter over the objects (in_index)
+0x0067fc80,replaced,"CCArea::MapTryFind<unsigned long long,std::vector<unsigned int>>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00680000,replaced,"StringMap<?>::FindOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006807b0,replaced,"Core::VectorReserveIfLarger<unsigned char>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00681f50,replaced,CCArea::ReadSavedAreaMap: the saved explored map is read by DAOLib's save reader and kept as interface/panels/fog.rs
 0x00682020,replaced,CCArea::UpdateTriggersAtListener: audio/music.rs and audio/ambience.rs enter and leave the regions as the listener crosses them
 0x006823f0,replaced,CCArea::AddToStaticObjectList: an area's objects are the world's objects of that area (in_index)
@@ -3794,37 +4032,84 @@ gog,decision,note
 0x00684760,replaced,CCArea::DestroyContents: an area's unload (world/level.rs unload) frees what the area made
 0x00685a60,not-needed,CCArea::AllocCreatureTreeNode: allocates a node of the creature KD tree from a pool
 0x00685e50,replaced,"CCArea::PlacePooledVfx: the area's pool of reusable visuals exists to avoid making them again; Bevy spawns and despawns the marker entity (render/vfx/start.rs, the slot's serial the key)."
+0x00686080,replaced,"Map<std::wstring,float>::Map: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00686490,not-needed,CCArea::BuildSaveTemplate: declares the area's save template (DAOLib's save writer owns the schema)
 0x006866a0,not-needed,CCArea::RebuildReverbPresetList: builds the list of reverb presets the sound engine preloads; the mixer takes the preset at the listener
+0x006872a0,not-needed,"MessageFactoryRegistry::RegisterMessageFactory<OnMinimapScaleChangedMessage>: Resource-package (rim) slot tracking, script preloading or a message-factory table: the install's resources are read through DAOLib's resource manager on demand; nothing to register."
 0x00687ac0,replaced,CCArea::ReadTriggerList: DAOLib's reader gives the triggers (AreaTrigger) and world/area.rs add_trigger makes them
+0x00687f20,replaced,"NamedHashMap::ClearAndDeleteValues: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x006880e0,replaced,"CCArea::SetCurrent: the area switch is World::enter and world/level.rs show; the explored map, portraits and reverb follow it"
+0x006889d0,replaced,"Map<unsigned long long,std::vector<unsigned int>>::Map: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x00688c70,not-needed,"Map<unsigned long long,std::vector<unsigned int>>::~Map: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00688cb0,not-needed,CCArea::CCArea: object construction or destruction plumbing; Rust values own their fields
 0x006898c0,not-needed,CCArea::GetMessageReceiverClass: message receiver class lookup
 0x006898d0,not-needed,SEffectsHolder::GetObjectType reads the object's type byte through the mixin; World has one object type
 0x006898e0,not-needed,"Stub::GetDword_0x334: Entry point, folded stub or thunk."
 0x006898f0,not-needed,CCArea::AsEffectsHolder: cast to the effects holder
+0x006899e0,not-needed,"CCArea::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x006899f0,not-needed,"CCArea::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00689a00,not-needed,"CCArea::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00689a10,not-needed,"CCArea::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00689a20,not-needed,"CCArea::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00689a30,not-needed,"CCArea::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00689a90,not-needed,"Stub::GetDword_0x590: Entry point, folded stub or thunk."
 0x00689aa0,not-needed,SEffectsHolder::CreateVisual answers -1 (none); the base holder has no visual
 0x00689ab0,not-needed,EffectsHolder scalar deleting destructor: memory
 0x00689b20,not-needed,SEffectsHolder::RunEventScript forwards to the area's RunAreaEventScript; the scripts run through Functions::run_on_object
 0x00689bf0,not-needed,CCArea::InitMessageReceiver: message receiver set-up
+0x0068a5b0,not-needed,"NamedHashMap::NamedHashMap_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068a7e0,not-needed,CCArea::~CCArea: object construction or destruction plumbing; Rust values own their fields
 0x0068bf70,not-needed,CCArea scalar deleting destructor: object construction or destruction plumbing; Rust values own their fields
+0x0068c120,not-needed,"RoomDoorMap::RoomDoorMap_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0068c1e0,not-needed,"CCArea::CCArea_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068ca40,not-needed,CCArea::CloneArea: copy of the engine structure (the shared character stage's clone)
 0x0068cac0,not-needed,CCArea::Clone: copy of the engine structure (the shared character stage's clone)
 0x0068cae0,not-needed,"Stub::GetString_0x0: Entry point, folded stub or thunk."
+0x0068cc00,not-needed,"GameModeDialogData::FreeContents: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068cd60,replaced,"EclipseGame::IsCapturingMovie: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x0068ef10,not-needed,"GameModeDialog::~GameModeDialog: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0068f090,not-needed,"GameModeDialog::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0068f0a0,not-needed,"GameModeDialog::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0068f0b0,not-needed,"GameModeDialog::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0068f0c0,not-needed,"GameModeDialog::GetClassInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0068f0f0,not-needed,"GameModeDialog::RegisterHandler_SelectResponseMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0068f1f0,not-needed,"GameModeDialog::RegisterHandler_SkipDialogMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0068f280,not-needed,"GameModeDialog::RegisterMessageHandlers: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0068f2a0,not-needed,"GameModeDialog::RegisterClass: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0068f840,replaced,"ECBase::ECDynArray<unk_ptr>::DestroyAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x0068fa50,not-needed,"GameModeDialog::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00690730,not-needed,"stdext::_Hash::_Hash_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00690e70,not-needed,"GameModeDialog::GameModeDialog: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x006918f0,not-needed,"GameModeDialog::GameModeDialog_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00691c80,not-needed,"GameModeDialog::Clone: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00691e70,not-needed,"GameModeCutscene::SetLodBandEdges: Sets the LodManager's band edges for animation level of detail: a performance schedule, not a rule; Paragon updates every creature in view."
+0x00691f10,not-needed,"GameModeCutsceneData::FreeContents: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00692200,not-needed,"GameModeDialog::ShouldUpdateLod: Whether the dialog mode updates animation level of detail: a performance schedule, not a rule."
 0x00692230,not-needed,GameModeData::`scalar deleting destructor': Scalar-deleting destructor.
+0x00692250,not-needed,"GameModeCutscene::~GameModeCutscene: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x006922e0,not-needed,"GameModeCutscene::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x006922f0,not-needed,"GameModeCutscene::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00692300,not-needed,"GameModeCutscene::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00692310,not-needed,"GameModeCutscene::GetClassInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00692340,not-needed,"GameModeCutscene::GameModeCutscene_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00692720,not-needed,"GameModeCutscene::RegisterHandler_SkipCutsceneMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x006927b0,not-needed,"GameModeCutscene::Clone: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00692820,not-needed,"GameModeCutscene::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00692840,not-needed,"GameModeCutscene::GameModeCutscene: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00692d90,not-needed,"GameModeCutscene::RegisterMessageHandlers: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00692da0,not-needed,"GameModeCutscene::RegisterClass: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00694210,not-needed,constructor: the mode is a plain struct or Bevy state
 0x00694280,not-needed,destructor: Rust drops the mode
 0x006942a0,not-needed,GameMode::AcceptData: Frees the data and accepts: Rust requests own their data.
 0x006942c0,replaced,GameMode::UpdateCamera updates the camera rig alone: camera/ updates its rig each frame in every mode
 0x006942e0,not-needed,GameMode::SetLodBandEdges: Sets the exe's LOD manager's band edges; Paragon has no LOD manager.
 0x00694340,not-needed,ResetTimeInModes: per-mode wall-time telemetry
+0x00694390,not-needed,"GameMode::SendTimeInModesTelemetry: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
 0x006945a0,not-needed,GameMode::Leave: adds the mode time to telemetry and clears the GameMode token; no rule
 0x00694640,replaced,"GameMode::Update: Updates the LOD manager, the ambient dialog manager and the module when the mode can acquire; the Bevy schedule runs them (scripting.rs, conversation/)."
 0x006949a0,replaced,GameMode::ProcessGUIRequest: Shows the pending dialog box; Interface::popups is taken by ui/.
+0x006949e0,not-needed,"GameMode::RegisterHandler_NextPageMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00694a60,not-needed,"GameMode::RegisterHandler_PrevPageMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00694c20,not-needed,GameMode::RegisterMessageHandlers: Registers NextPage and PrevPage; the screens handle them.
 0x006969d0,replaced,"Gff4::Block::ReadQuaternion: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00699560,replaced,"ECBase::ECDynArray<unk_ptr>::DeleteAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -3876,6 +4161,7 @@ gog,decision,note
 0x006b3fc0,not-needed,"ChunkPool<8>::Grow: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006b7cf0,replaced,"SaveSchema::AddPartyCreatureFields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b7e70,replaced,"SaveSchema::AddCRE1Fields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
+0x006b7f50,replaced,"SaveSchema::MakeCRE1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x006b7fe0,replaced,"SaveSchema::AddCRL1Fields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b80b0,replaced,"SaveSchema::AddCRP1Fields: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b81c0,replaced,"SaveSchema::MakeCRP1Template: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
@@ -3888,6 +4174,7 @@ gog,decision,note
 0x006c30d0,replaced,"SetOrbit fills the orbit record from the controller each frame: the controller and the rig are one Camera (radius, pivot height, focus computed in camera/explore.rs place)"
 0x006c3130,replaced,"SetLookAt fills the look-at record, which always aims at the orbit's pivot: Frame::looking_at in crates/core/src/camera.rs"
 0x006c3250,replaced,"HasLookAt asks whether the look-at record exists (for the explore set-up to rebuild it): Paragon has no records, the camera always looks at its pivot"
+0x006c37a0,replaced,CameraRig::IsFadedObject: Whether the camera rig has faded an object: the near-camera fade is camera/near_fade.rs.
 0x006c37f0,not-needed,"ChunkPool<160>::Release: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006c3910,not-needed,"ChunkPool<160>::ReleaseAll: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006c3a30,not-needed,"ChunkPool<160>::~ChunkPool: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
@@ -3895,14 +4182,21 @@ gog,decision,note
 0x006c3b90,not-needed,"ChunkPool<160>::Acquire: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006c3dd0,not-needed,"ChunkPool<160>::ChunkPool: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006c3e60,not-needed,"ChunkPool<160>::AcquireAndInit: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
+0x006c3e80,replaced,"CameraRig::SceneCamera: Camera rig's constructor (zeroing its behaviour slots): the camera rig is camera/rig.rs, a Bevy resource."
+0x006c4070,not-needed,"CameraRig::~CameraRig: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x006c4410,replaced,CameraRig::ClearBehaviours: Clears the camera rig's behaviours: camera/rig.rs resets its behaviour state.
 0x006c4790,replaced,"StartOrbit makes the orbit record from the kept yaw and pitch (after a conversation, on the explore set-up): the fields persist, so there is nothing to make again"
+0x006c4af0,replaced,CameraRig::SetCutscenePlayer: Gives the rig the cutscene player and adds its behaviour: the cutscene camera is camera/rig.rs driven by conversation/cutscene.rs.
 0x006c50b0,not-needed,GameModeLoadingState::Begin: Clears the load's state record and marks it active; mode_effects::LoadingFlags.
 0x006c5100,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x006c5110,not-needed,GameModeLoadingData::InitDefaults: Zeroes the request's fields; Rust types default.
 0x006c5170,not-needed,GameModeLoadingState::~GameModeLoadingState: Destructor.
 0x006c5200,not-needed,"GameModeLoading::ReleaseGraphicsCaches: Releases D3D texture, animation, material and shader caches and the deferred-delete queue; Bevy's asset handles free by reference."
+0x006c5280,replaced,"Stub::GetVector3_0xF0: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x006c52b0,not-needed,"ArrivalPoint::operator=: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006c5310,replaced,"EclipseGame::SetStartupScript: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x006c5370,replaced,"EclipseGame::GetStartupScript: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
+0x006c53a0,not-needed,"ArrivalPoint::ArrivalPoint_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006c5470,not-needed,GameModeLoadingState::GameModeLoadingState: Constructor.
 0x006c5510,not-needed,"GameModeLoadingData::GameModeLoadingData_load: The load request's constructor (kind, from-save flag, name); Rust request types (World::begin_loading)."
 0x006c55c0,not-needed,GameModeLoadingData::~GameModeLoadingData: Destructor.
@@ -3941,6 +4235,7 @@ gog,decision,note
 0x006dbda0,replaced,GameModeMovie::Enter: Activates the GameModeMovie group: input/contexts.rs.
 0x006dbe20,replaced,GameModeMovie::Leave: Requests the camera reset (mode_effects::leave_resets_camera) and deactivates the group: input/contexts.rs.
 0x006dbef0,replaced,GameModeMovie::StartMovie: Resolves the movie's path and starts it on the graphics movie player: ui/video.rs.
+0x006dc160,not-needed,"GameModeMovie::RegisterHandler_SkipMovieMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x006dc1f0,not-needed,GameModeMovie::RegisterMessageHandlers: Registers SkipMovie; ui/video.rs.
 0x006dc320,not-needed,destructor: Rust drops the mode
 0x006dc3a0,replaced,GameModeMovie::IsFinished: The mode's active byte clear: MovieMode::active.
@@ -3962,12 +4257,32 @@ gog,decision,note
 0x006f4d90,replaced,"Convert::StringToUint16: String helper; Rust's str/String, parse and format replace it."
 0x006f4e40,replaced,"Convert::Uint16ToString: String helper; Rust's str/String, parse and format replace it."
 0x006fa660,replaced,CSAreaList::RestoreStateOnAreas: save/savegame.rs restores each area's objects as the save is read
+0x006fa790,replaced,"CSAreaList::GetAreaById: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
+0x006fa8b0,replaced,"CSAreaList::GetAreaByIndex: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x006fa910,replaced,"CSAreaList::FindArea: World::by_tag and the area list lookup (world.rs, list_named)"
 0x006faaf0,not-needed,CSAreaList::FindAreaIndexById: index of an area in the list's entry vector
+0x006fc3a0,not-needed,"CSAreaList::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006fc420,replaced,"ECBase::ECDynArray<ArmyInfo*>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006fe370,replaced,"stdext::hash_map<unsigned int,?>::lower_bound: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x006ffee0,not-needed,"WorldMap::StaticClassInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00700160,replaced,"WorldMap::GetTravelState: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x00700b10,not-needed,"WorldMap::RegisterHandler_WorldMapClosedMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00700e60,replaced,WorldMap::ResolveMapConnections: interface/worldmap.rs add_world_maps connects the routes as the maps load
 0x00700fe0,replaced,"WorldMap::WriteToSave: save/capture.rs writes the primary and secondary map, the pins and the routes"
+0x007011c0,not-needed,"WorldMap::RegisterHandler_WorldMapPreTransitionMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x007014a0,not-needed,"WorldMap::RegisterHandler_WorldMapSwapMapsMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00701520,not-needed,"WorldMap::RegisterMessageHandlers: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00701620,not-needed,"WorldMap::RegisterClass: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00701690,not-needed,"WorldMap::~WorldMap: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00701790,not-needed,"WorldMap::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007017a0,not-needed,"WorldMap::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007017b0,not-needed,"WorldMap::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007017c0,not-needed,"WorldMap::GetClassInfo: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00701800,not-needed,"WorldMap::WorldMap_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00701920,not-needed,"WorldMap::Clone: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00701c10,replaced,"Gff4::DefineWorldMapStruct: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
+0x00701d10,not-needed,"WorldMap::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00701f70,not-needed,"WorldMap::WorldMap: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007023d0,not-needed,CGameEffect's assignment: EffectData is Clone.
 0x007024a0,replaced,"ScriptVariableTable::GetSaveLabelForType: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00702510,replaced,"ScriptVariableTable::GetTypeForSaveLabel: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
@@ -3985,37 +4300,97 @@ gog,decision,note
 0x00703d80,not-needed,"ScriptVariableTable::ScriptVariableTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007048d0,replaced,"ScriptVariableTable::DefineSaveStruct: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00704ba0,replaced,"ScriptVariableTable::WriteToSaveFixedList: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
+0x00704f60,replaced,ScriptVariableTable::ReadFromListField17000: Reads a script-variable table from a save's list field 17000: DAOLib's save reader gives the variables (save/savegame.rs).
 0x007053d0,replaced,"ScriptVariableTable::ReadFromSaveFixedList: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00705a70,replaced,"ScriptVariableTable::WriteToSave: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00705e90,replaced,"ScriptVariableTable::ReadFromSave: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00706270,not-needed,"EventListener::EventListener: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x00706360,not-needed,"SpellRimSlots::Refresh: Resource-package (rim) slot tracking, script preloading or a message-factory table: the install's resources are read through DAOLib's resource manager on demand; nothing to register."
 0x00706390,replaced,"SpellRimSlots::WaitUntilLoaded: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
+0x007064f0,not-needed,"SpellRimSlots::WaitForTemplateRim: Resource-package (rim) slot tracking, script preloading or a message-factory table: the install's resources are read through DAOLib's resource manager on demand; nothing to register."
 0x00706700,not-needed,KeyedEntryList::ReleaseIfListed: defers a model's deletion to the graphics thread; entities are despawned by Bevy's commands
 0x007067c0,replaced,the registry of a creature's loaded appearance objects by key (AnimBase::LoadAppearanceModels 0x006A1180): level.rs spawn_creature owns its parts as entities
+0x00706c00,not-needed,"SpellRimSlots::ReleaseAll: Resource-package (rim) slot tracking, script preloading or a message-factory table: the install's resources are read through DAOLib's resource manager on demand; nothing to register."
 0x00706d50,replaced,"RimRefCount::Acquire: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00706d90,replaced,"RimRefCount::Release: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00706de0,replaced,the registry of a creature's loaded appearance objects by key (AnimBase::LoadAppearanceModels 0x006A1180): level.rs spawn_creature owns its parts as entities
 0x00707020,replaced,CCArea::RestorePreviousActive: the shown area is world/level.rs AreaToShow
+0x0070ab10,not-needed,"GameModeExplore::SetLodBandEdges: Explore mode's LodManager band edges for animation level of detail: a performance schedule, not a rule."
 0x0070b280,not-needed,destructor: Rust drops the mode
 0x0070b480,not-needed,scalar deleting destructor: Rust drops the mode
 0x0070b490,not-needed,scalar deleting destructor: Rust drops the mode
 0x0070b4a0,not-needed,scalar deleting destructor: Rust drops the mode
 0x0070b4b0,not-needed,the engine class registry: Rust types need none
+0x0070b4f0,not-needed,"World::RaycastHit::operator=: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0070b950,replaced,movement/steer.rs stop_if_no_input on unpause (steer.rs cites it)
+0x0070b9e0,not-needed,"GameModeExplore::HandleMessage_SelectNextCharacterMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0070c520,not-needed,"CursorTarget::CursorTarget: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x0070c5a0,not-needed,copy constructor: Clone derives
 0x0070c750,not-needed,scalar deleting destructor: Rust drops the mode
+0x0070c770,not-needed,"CursorTarget::~CursorTarget: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0070d490,not-needed,"GameModeExplore::TeleportPlayerToCursor: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
+0x0070d9a0,not-needed,"GameModeExplore::RegisterHandler_FocusCameraOnObject: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070da30,not-needed,"GameModeExplore::RegisterHandler_SelectNextCharacterMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070dac0,not-needed,"GameModeExplore::RegisterHandler_SelectPreviousCharacterMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070db50,not-needed,"GameModeExplore::RegisterHandler_PerformUseObjectMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070dbe0,not-needed,"GameModeExplore::RegisterHandler_ShowAllFloatiesMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070dc70,not-needed,"GameModeExplore::RegisterHandler_HideAllFloatiesMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070dd00,not-needed,"GameModeExplore::RegisterHandler_CameraZoomInMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070dd90,not-needed,"GameModeExplore::RegisterHandler_CameraZoomOutMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070de20,not-needed,"GameModeExplore::RegisterHandler_PreMoveCharacterToLocationMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070deb0,not-needed,"GameModeExplore::RegisterHandler_MoveCharacterToLocationMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070df40,not-needed,"GameModeExplore::RegisterHandler_ToggleRunWalkMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070dfd0,not-needed,"GameModeExplore::RegisterHandler_ToggleTacticalCameraMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e060,not-needed,"GameModeExplore::RegisterHandler_SelectPartyMemberIndexMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e0f0,not-needed,"GameModeExplore::RegisterHandler_ToggleFullPartySelectMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e180,not-needed,"GameModeExplore::RegisterHandler_ToggleHoldPartyMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e210,not-needed,"GameModeExplore::RegisterHandler_SelectPartyMemberUnderCursorMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e2a0,not-needed,"GameModeExplore::RegisterHandler_ShowPartyPickerMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e330,not-needed,"GameModeExplore::RegisterHandler_CenterOnMainPartyMemberMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e3c0,not-needed,"GameModeExplore::RegisterHandler_CenterOnObjectUnderCursorMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e450,not-needed,"GameModeExplore::RegisterHandler_CenterOnObjectMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e4e0,not-needed,"GameModeExplore::RegisterHandler_SetQuickslotMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e570,not-needed,"GameModeExplore::RegisterHandler_ActivateLinearTargetModeMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e600,not-needed,"GameModeExplore::RegisterHandler_ActivateAnalogTargetModeMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e690,not-needed,"GameModeExplore::RegisterHandler_EnableObjectGlowMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070e720,not-needed,"GameModeExplore::RegisterHandler_DisableObjectGlowMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0070e7b0,not-needed,virtual clone of the mode object: Rust Clone
+0x0070ef10,not-needed,"GameModeExplore::HandleMessage_TeleportPlayerMessage: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
+0x0070f0c0,not-needed,"GameModeExplore::RegisterHandler_SelectNextCreatureTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070f150,not-needed,"GameModeExplore::RegisterHandler_SelectPreviousCreatureTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x0070f1e0,not-needed,"GameModeExplore::RegisterHandler_TeleportPlayerMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00710920,not-needed,"GameModeExplore::RegisterHandler_SelectNextHostileTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x007109b0,not-needed,"GameModeExplore::RegisterHandler_SelectPreviousHostileTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00710a40,not-needed,"GameModeExplore::RegisterHandler_SelectNextUsableObjectMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00710ad0,not-needed,"GameModeExplore::RegisterHandler_SelectPreviousUsableObjectMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00711f10,not-needed,"GameModeExplore::RegisterHandler_PerformAbilityMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00711fa0,not-needed,"GameModeExplore::RegisterHandler_PerformAbilityOnPlayerMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00712030,not-needed,"GameModeExplore::RegisterHandler_PerformAbilityOnTargetUnderCursorMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x007120c0,not-needed,"GameModeExplore::RegisterHandler_PerformAbilityOnSelectedTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00712150,not-needed,"GameModeExplore::RegisterHandler_CancelAbilityTargetingMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00712f00,not-needed,"GameModeExplore::RegisterHandler_SelectHostileUnderCursorMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00713490,not-needed,"GameModeExplore::RegisterHandler_PerformPrimaryActionOnTargetUnderCursorMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00713520,not-needed,"GameModeExplore::RegisterHandler_PerformSecondaryActionOnTargetUnderCursorMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x007135b0,not-needed,"GameModeExplore::RegisterHandler_PerformDefaultActionOnTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00713640,not-needed,"GameModeExplore::RegisterHandler_PerformSecondaryActionOnTargetMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x007136d0,not-needed,"GameModeExplore::RegisterMessageHandlers: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007138d0,not-needed,the engine class registry: Rust types need none
 0x00713920,not-needed,constructor: the mode is a plain struct or Bevy state
 0x00717f40,not-needed,"Stub::DestroyMessage_WString_0x4: Entry point, folded stub or thunk."
 0x00717fa0,replaced,"GameModeGUI::Update: Updates the LOD manager, the paperdolls of the record, creation and level-up screens and the party's GUI stats, shows a waiting dialog box; the frame's systems do these."
+0x007182e0,not-needed,"GameModeGUI::HandleMessage_ShowAllGuiLabelsMessage: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
 0x007185f0,not-needed,destructor: Rust drops the mode
 0x007186d0,not-needed,scalar deleting destructor: Rust drops the mode
 0x007186e0,not-needed,scalar deleting destructor: Rust drops the mode
 0x007186f0,not-needed,scalar deleting destructor: Rust drops the mode
 0x00718700,not-needed,the engine class registry: Rust types need none
 0x00718760,not-needed,copy constructor: Clone derives
+0x007189d0,not-needed,"GameModeGUI::RegisterHandler_FindAbilityChainsMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00718af0,not-needed,"GameModeGUI::RegisterHandler_ExitToStartMenuMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00718b80,not-needed,"GameModeGUI::RegisterHandler_PerformAbilityMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00718c10,not-needed,"GameModeGUI::RegisterHandler_GiftItemMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00718ca0,not-needed,"GameModeGUI::RegisterHandler_ShowAllGuiLabelsMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00718d30,not-needed,"GameModeGUI::RegisterHandler_ShowPartyPickerMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00718dc0,not-needed,virtual clone of the mode object: Rust Clone
 0x00718e30,not-needed,scalar deleting destructor: Rust drops the mode
 0x00718e50,not-needed,"GameModeGUI::RegisterMessageHandlers: Registers 7 handlers (FindAbilityChains, AreaTransition, ExitToStartMenu, PerformAbility, GiftItem, ShowAllGuiLabels, ShowPartyPicker); the app routes them."
@@ -4032,6 +4407,9 @@ gog,decision,note
 0x007193c0,replaced,"GameModeCharGen::Update: Updates the AI master, the creation paperdoll and the party's GUI stats, shows a waiting dialog box; the ui/ screens update each frame."
 0x00719490,replaced,GameModeCharGen::RefreshPaperdoll: Refreshes the creation paperdoll's portrait; ui/gui_portrait.rs redraws on change.
 0x007194d0,not-needed,virtual clone of the mode object: Rust Clone
+0x00719760,not-needed,"GameModeCharGen::RegisterHandler_FindAbilityChainsMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x007197f0,not-needed,"GameModeCharGen::RegisterHandler_ExitToStartMenuMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00719880,not-needed,"GameModeCharGen::RegisterHandler_CharGenGoBackMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00719910,not-needed,"GameModeCharGen::RegisterMessageHandlers: Registers FindAbilityChains, ExitToStartMenu and CharGenGoBack; ui/ routes them."
 0x00719940,not-needed,the engine class registry: Rust types need none
 0x0071c190,replaced,"ECBase::ECList<?>::GetNext_0xC: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -4070,6 +4448,13 @@ gog,decision,note
 0x007641f0,not-needed,"ItemIteratorHandle::~ItemIteratorHandle: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007658e0,replaced,"GameModePartyPicker::RedrawMouseOverTint: Picks one of two tints for the entry under the cursor by its state (3 and 5 unavailable); mode_effects::PartyPickerPhase::mouse_over_is_unavailable gives the rule, the tint values are set at run time by the party picker's stage (ui/picker_stage.rs)."
 0x00765bf0,replaced,"ECBase::ECDynArray<PartyPickerEntry>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00766570,not-needed,"GameModePartyPicker::RegisterHandler_ExitPartyPickerMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00766600,not-needed,"GameModePartyPicker::RegisterHandler_PanCameraLeftMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00766680,not-needed,"GameModePartyPicker::RegisterHandler_PanCameraRightMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00767ad0,not-needed,"GameModePartyPicker::RegisterHandler_SubmitPartyChangesMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00767b60,not-needed,"GameModePartyPicker::RegisterHandler_UnselectPartyMemberMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00767bf0,not-needed,"GameModePartyPicker::RegisterHandler_ClearPartyPickerMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
+0x00768c10,not-needed,"GameModePartyPicker::RegisterHandler_SelectPartyMemberUnderCursorMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x00769750,not-needed,"GameModePartyPicker::RegisterMessageHandlers: Registers the picker's 7 handlers (SelectPartyMemberUnderCursor, SubmitPartyChanges, ExitPartyPicker, PanCameraLeft and Right, UnselectPartyMember, ClearPartyPicker); ui/party.rs routes them."
 0x0076a8d0,replaced,"ECBase::ECDynArray<SmartData::Attribute<unsigned int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::operator=: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0076a980,not-needed,destructor: Rust drops the mode
@@ -4115,6 +4500,7 @@ gog,decision,note
 0x0076e0a0,not-needed,constructor: the mode is a plain struct or Bevy state
 0x0076e0f0,replaced,"GameModeDead::Enter: Sends telemetry (not needed), turns the camera's collision off, refreshes the saves, shows the death screen and activates the GameModeDead group; input/contexts.rs and screens.rs (GM_DEAD)."
 0x0076e380,not-needed,virtual clone of the mode object: Rust Clone
+0x0076e4c0,not-needed,"GameModeDead::RegisterHandler_DeathResurrectPartyMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0076e550,not-needed,GameModeDead::RegisterMessageHandlers: Registers DeathResurrectParty; screens.rs.
 0x0076e560,not-needed,the engine class registry: Rust types need none
 0x0076e5b0,replaced,"GameModeCombat::Enter: Explore's enter, then the GameModeCombat input group: input/contexts.rs."
@@ -4143,15 +4529,29 @@ gog,decision,note
 0x00799c30,replaced,"Gff4::BlockRef::SetListElementVector3: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00799c80,replaced,CCTrigger::LoadTemplate: DAOLib's reader gives the template's fields; world/area.rs add_trigger
 0x00799e10,replaced,CCTrigger::SaveToStruct: save/capture.rs writes the trigger's outline as offsets from its place
+0x00799f70,replaced,"CCTriggerAreaTransition::SaveToStruct: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x0079a1d0,replaced,CCTrigger::Load: DAOLib's reader and world/area.rs add_trigger
 0x0079a480,replaced,CCTrigger::Load: folded thunk of the same Load
 0x0079a770,replaced,"Gff4::BlockRef::GetListElementVector3: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0079a7e0,replaced,CCTrigger::LoadFromStruct: DAOLib's save reader gives the outline (offsets added to the place) and save/savegame.rs restores it
+0x0079add0,not-needed,"CCTrigger::~CCTrigger: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0079af20,replaced,"CCTrigger::GetDataClass: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
+0x0079af40,not-needed,"CCTrigger::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0079b070,not-needed,"CCTrigger::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0079b0b0,not-needed,CCTrigger::CCTrigger: constructor
+0x0079b230,not-needed,"CCTriggerTrap::CCTriggerTrap: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0079b290,replaced,"CCTriggerTrap::GetDataClass: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
+0x0079b2a0,not-needed,"CCTrigger::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0079b2b0,not-needed,"CCTrigger::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0079b2c0,not-needed,CCTriggerAreaTransition::CCTriggerAreaTransition: object construction or destruction plumbing; Rust values own their fields
+0x0079b300,replaced,"CCTriggerAreaTransition::GetDataClass: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x0079b310,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
+0x0079b320,not-needed,"CCTrigger::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0079b330,not-needed,"CCTrigger::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x0079b840,not-needed,CCTrigger::DefineSaveStruct: declares the trigger's save struct
+0x0079b930,replaced,"CCTriggerAreaTransition::DefineSaveStruct: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x0079ba40,not-needed,CCTrigger::RegisterSaveStruct: registers the trigger's save struct
+0x0079bb60,replaced,"CCTriggerAreaTransition::RegisterSaveStruct: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x0079bdf0,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
 0x0079be40,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
 0x0079bed0,replaced,CAIEvent's save format: DAOLib reads it and restore_events restores; writing stays JSON.
@@ -4256,12 +4656,61 @@ gog,decision,note
 0x007c17c0,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
 0x007c1a60,replaced,The host side of SyncAlign (a partner lookup by id and the animation host's slot 0x7C): the app fills Record::a and b when it wires the pair
 0x007c1ee0,not-needed,SyncAlign::~SyncAlign: destructor of engine plumbing: Rust drops what it owns
+0x007c3950,replaced,"CCWayPoint::SetMapNoteText: Sets a waypoint's map note text: the note is plain object state (ui/fog.rs set_map_note), the map reads it when shown."
+0x007c39c0,replaced,"CCWayPoint::SetMapNoteLocString: Sets a waypoint's map note LocString: the note is plain object state (ui/fog.rs set_map_note), the map reads it when shown."
 0x007c3a30,not-needed,CCWayPoint::CCWayPoint: object construction or destruction plumbing; Rust values own their fields
+0x007c3be0,not-needed,"CCWayPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c3bf0,not-needed,"CCWayPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c3c00,not-needed,"CCWayPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c3c10,not-needed,"CCWayPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c3c20,not-needed,"CCWayPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c3c30,replaced,"CCWayPoint::SaveToStruct: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
+0x007c3f90,not-needed,"MapNoteList::MapNoteList: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c40f0,not-needed,"MapNoteList::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c4100,not-needed,"MapNoteList::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c4110,not-needed,"MapNoteList::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c4120,not-needed,"MapNoteList::~MapNoteList: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c41c0,not-needed,"MapNoteList::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c41e0,replaced,"SaveSchema::MakeWPT1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
+0x007c4300,replaced,"MapNoteList::GetMapNotes: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c4420,not-needed,"CCWayPoint::~CCWayPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c4910,replaced,"CCWayPoint::RequestAILevelUpdate: Refreshes the global map-note list after an AI level update: the map builds its pin list from the waypoints' state when shown (ui/fog.rs, ui/map.rs)."
+0x007c4950,not-needed,"CCWayPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c4c60,not-needed,"AreaObjectsIterator::AreaObjectsIterator: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c4c80,not-needed,"AreaObjectsIterator::~AreaObjectsIterator: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c4e20,replaced,World::DistanceToCamera: Distance from the camera to an object: the app measures it from Bevy's camera position when it fills a target Candidate (core interface/target_cycle.rs).
+0x007c4eb0,replaced,World::ObjectScreenX: An object's screen x from the graphics projection: the app takes it from Bevy's Camera::world_to_viewport when it fills a target Candidate (core interface/target_cycle.rs).
+0x007c4f30,not-needed,"AreaObjectsIterator::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c54f0,not-needed,"MapTrailPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c5510,not-needed,MapObject::VectorAtOrEmpty<MapTrail>: container accessor
+0x007c56e0,not-needed,"MapTravelPoint::~MapTravelPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c5760,not-needed,"MapTravelPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c5770,not-needed,"MapTravelPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c5780,not-needed,"MapTravelPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c5790,replaced,"MapTravelPoint::WriteToSave: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x007c58f0,replaced,"ECBase::ECDynArray<unsigned int>::TryGet: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x007c5a70,replaced,"MapTravelPoint::GetConnectionCount: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c5a90,not-needed,"MapTravelPoint::MapTravelPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c5bf0,not-needed,"MapTravelPoint::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c5c10,not-needed,"MapTravelPoint::MapTravelPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c63c0,replaced,"MapObject::RegisterObjects: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c66e0,replaced,"MapTravelPoint::LoadFromSave: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c6750,not-needed,"MapPathSearch::~MapPathSearch: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c68e0,replaced,MapObject::SetPlayerLocationByPinId: interface/worldmap.rs sets a map's player pin (refresh_player_pins and the travel code)
+0x007c7070,not-needed,"MapTrail::operator=: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c7420,replaced,"Gff4::DefineMapTravelPointStruct: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
+0x007c74d0,not-needed,"MapObject::~MapObject: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c7680,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c7690,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c76a0,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c76b0,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c76c0,replaced,"MapObject::GetTrail: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
 0x007c7cb0,not-needed,MapObject::SaveTemplate: declares the map object's save template
+0x007c81f0,not-needed,"MapObject::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x007c89f0,not-needed,MapObject::MapObject: object construction or destruction plumbing; Rust values own their fields
+0x007c9680,replaced,"MapExploredGrid::GetBits: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007c9940,not-needed,"ExploredAreaMap::~ExploredAreaMap: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007c9de0,replaced,"MapExploredGrid::MakeCurrent: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
 0x007cd400,replaced,"a facing's forward vector from a quaternion with a dirty flag: the entity's Transform, whose forward Bevy derives"
 0x007cd750,not-needed,"WStringArray::WStringArray: Container, registry or hash helper; Rust's std collections replace it."
 0x007cd860,replaced,GetDoubleAtOffset: a field read at an offset of a record; a Rust struct field.
@@ -4270,6 +4719,7 @@ gog,decision,note
 0x007ced20,not-needed,"WStringArray::Resize: Container, registry or hash helper; Rust's std collections replace it."
 0x007cee30,replaced,"ECBase::ECDynArray<EC::Cutscene::Actor::Action*>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x007cfe70,replaced,"an event key's string (field 3): daolib-sys ClipEvent.text, put into the Bevy clip by creature/node_events.rs add_events and anim.rs"
+0x007d2e70,replaced,"EC::Cutscene::ReadAreaTagAndLodPosition: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
 0x007d7080,not-needed,"CutscenePlayer::BindRecord::BindRecord: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007d7100,not-needed,"CutscenePlayer::BindRecord::operator=: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x007d7ac0,replaced,"ECBase::ECDynArray<Resources>::SwapRemoveAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -4287,6 +4737,7 @@ gog,decision,note
 0x007e5910,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 56): memory
 0x007e5920,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 32): memory
 0x007e5930,not-needed,CCAreaOfEffectObject scalar deleting destructor: memory
+0x007e6630,replaced,"SaveSchema::MakeAOE1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x007e9840,not-needed,"Stub::FreeBuffer_0xC: Entry point, folded stub or thunk."
 0x007e9860,replaced,render/vfx/playing.rs: the VisualEffect component's fields and spawn_visual
 0x007e9910,replaced,"render/vfx/playing.rs: the phase machine's start (phase, time and weight reset in spawn_visual and next_phase)"
@@ -4317,6 +4768,7 @@ gog,decision,note
 0x007eae20,replaced,VisualEffectCache::CreateEntry: an effect's tint reaches its materials in render/vfx.rs when it is spawned; the cache of loaded effect templates is Bevy's asset handles
 0x007eae90,not-needed,VisualEffectCache::VisualEffectEntry::~VisualEffectEntry: destructor or scalar deleting destructor: Rust ownership
 0x007eaf40,not-needed,"VisualEffectCache::VisualEffectEntry::`scalar deleting destructor': destructor, scalar deleting destructor or adjustor thunk; Rust ownership drops values"
+0x007ec600,replaced,"SaveSchema::MakeSTO1Template: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x007edbc0,replaced,"ClearWheelAccumulator: the message reader drains the notches each frame, camera/explore.rs controls"
 0x007edc10,replaced,"GetOrbitOffset (the camera's offset from the pivot) is orbit_direction times the radius, camera/explore.rs place"
 0x007ee810,not-needed,looks a creature up by object id; Paragon holds the followed creature as an entity
@@ -4327,9 +4779,33 @@ gog,decision,note
 0x007f4ce0,not-needed,"constructor of engine plumbing with no behaviour of its own (AnimBase +0x208: the body overlay's weight request, id 0x63); the weight rule is the setter 0x007F4D10, not this"
 0x007f5fb0,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x007f6170,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
+0x007f6860,not-needed,"MapLocationConnection::MapLocationConnection: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f6870,not-needed,"MapLocationConnection::MapLocationConnection: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f6890,not-needed,"MapLocationConnection::MapLocationConnection_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f68c0,not-needed,"MapLocationConnection::~MapLocationConnection: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f6930,not-needed,"MapLocationConnection::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f6a80,replaced,"MapLocation::RegisterObject: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
 0x007f6b60,replaced,"MapLocation::SaveToStruct: save/capture.rs writes the pin's status, activation and name"
 0x007f6c60,replaced,MapLocation::GetConnection: interface/worldmap.rs PinDef's connections
+0x007f6ce0,replaced,"MapLocation::LoadFromResource: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x007f73e0,not-needed,"MapLocation::~MapLocation: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f7570,not-needed,"MapLocation::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f7580,not-needed,"MapLocation::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f7590,not-needed,"MapLocation::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f75a0,not-needed,"MapLocation::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f75b0,not-needed,"MapLocation::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f7ae0,not-needed,"MapLocation::MapLocation: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x007f81a0,replaced,"Gff4::DefineMapLocationStruct: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save/write.rs); Paragon saves through them."
 0x007f82c0,replaced,MapLocation::AddConnection: interface/worldmap.rs PinDef's connections
+0x0080d410,not-needed,"MapTrailPoint::MapTrailPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0080d420,not-needed,"MapTrailPoint::~MapTrailPoint: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0080d540,replaced,"MapTrailPoint::LoadFromResource: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x0080d5d0,replaced,"MapTrail::GetPoint: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
+0x0080d700,not-needed,"MapTrail::~MapTrail: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0080d770,not-needed,"MapTrail::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0080dd50,not-needed,"MapTrail::MapTrail_copy: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0080de40,not-needed,"MapTrail::MapTrail: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x0080deb0,replaced,"MapTrail::LoadFromResource: The world map's objects, locations, trails and travel points: read by DAOLib from the install's resources (world/worldmap_files.rs) and held by core's world map state (interface/worldmap.rs) and ui/map.rs."
 0x0080e2e0,not-needed,Animation::AnimationManager::FlushCache: flushes the clip cache through a virtual slot: no cache is kept (see AnimationManager::LoadAnimation)
 0x0080e2f0,replaced,"Animation::AnimationManager::DeleteEventList: the manager's event queues, filled by clip sweeps and drained by the owners: Bevy's AnimationClip events fire the .evt keys as the player passes them (creature/node_events.rs, anim.rs)"
 0x0080e360,replaced,an event key's id (field 1): daolib-sys ClipEvent.id
@@ -5574,7 +6050,28 @@ gog,decision,note
 0x00876f10,not-needed,D3DDriver::D3DRenderTarget::`scalar deleting destructor': destructor or scalar deleting destructor: Rust ownership
 0x00876f30,not-needed,"D3DDriver::D3DRenderTarget::OnDeviceReset: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x00877030,replaced,D3DDriver::D3DRenderTarget::SaveToFile: screenshots to file: Bevy Screenshot (PARAGON_SCREENSHOT); the game writes through D3DX
+0x00877270,not-needed,"Renderer::IUmbraRenderer::IUmbraRenderer: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00877280,not-needed,"Renderer::IUmbraRenderer::`scalar deleting destructor': Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x008772a0,not-needed,"D3DDriver::D3DUmbraRenderer::CreatePositionVertexDeclaration: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00877300,not-needed,"D3DDriver::D3DUmbraRenderer::BeginBatch: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x008774a0,not-needed,"D3DDriver::D3DUmbraRenderer::EndBatch: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x008775a0,not-needed,"D3DDriver::D3DUmbraRenderer::SetCamera: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00877640,not-needed,"D3DDriver::D3DUmbraRenderer::DrawQuery: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00877c30,not-needed,"D3DDriver::D3DUmbraRenderer::ReleaseResources: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x008782b0,not-needed,"D3DDriver::D3DUmbraRenderer::~D3DUmbraRenderer: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x008784c0,not-needed,"D3DDriver::D3DUmbraRenderer::`scalar deleting destructor': Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x008784e0,not-needed,"D3DDriver::D3DUmbraRenderer::FlushLines: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00878740,not-needed,"D3DDriver::D3DUmbraRenderer::DrawLine: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x008787f0,not-needed,"D3DDriver::D3DUmbraRenderer::RecreateQueries: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00878dd0,replaced,"stdext::hash_map<unsigned int,?>::operator[]: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00878e60,not-needed,"stdext::hash_map<int,IDirect3DQuery9*>::erase: Direct3D 9 device enumeration; Bevy's wgpu replaces it."
+0x00878f20,replaced,"stdext::hash_map<unsigned int,?>::erase: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x00878f90,not-needed,"D3DDriver::D3DUmbraRenderer::D3DUmbraRenderer: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00879040,not-needed,"D3DDriver::D3DUmbraRenderer::CreateQuery: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00879090,not-needed,"D3DDriver::D3DUmbraRenderer::BeginQuery: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x008790b0,not-needed,"D3DDriver::D3DUmbraRenderer::EndQuery: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x008790d0,not-needed,"D3DDriver::D3DUmbraRenderer::GetQueryResult: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
+0x00879120,not-needed,"D3DDriver::D3DUmbraRenderer::DestroyQuery: Umbra occlusion culling over Direct3D 9 (scene database, queries, batched debug lines): Bevy's own frustum and occlusion culling replace it."
 0x00879150,replaced,D3DDriver::D3DSaveSurfaceTask::Initialize: screenshots to file: Bevy Screenshot (PARAGON_SCREENSHOT); the game writes through D3DX
 0x00879180,not-needed,"D3DDriver::D3DSwapChain::Present: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
 0x008791a0,not-needed,"D3DDriver::D3DSwapChain::PresentSurfaceRect: Direct3D 9 device plumbing (device, caps, state cache, resources, lost-device handling); wgpu and Bevy replace it"
@@ -5868,15 +6365,32 @@ gog,decision,note
 0x00a270e0,replaced,"Renderer::GDynamicVertexStream::Initialize: Dynamic vertex and index stream of immediate-mode batches (lines, bitmaps, indexed triangles) over Direct3D buffers: Bevy meshes and gizmos, Ruffle's own wgpu drawing for the interface."
 0x00a28440,replaced,Math::FloatsToHalfFloats: vertex and texture data go to the GPU as wgpu formats converted by the half crate or convert; no hand-rolled float16 packing
 0x00a284e0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
+0x00a28550,replaced,"IRoomLayout::EnsureFrameBufferEffects: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x00a285c0,replaced,"IRoomLayout::GetSceneObjectVector: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x00a28650,replaced,"IRoomLayout::SetBounds: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x00a287a0,not-needed,"TreeInstanceArray::TreeInstanceArray: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00a28840,replaced,"TreeInstanceArray::Clear: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x00a28880,replaced,"IRoomLayout::GetSceneObject: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
 0x00a288e0,not-needed,"World::ReadScatterObject: reads EnvScatterInstanceList's elements (model 3373, mesh 3374); empty in every shipped .rml"
+0x00a289b0,replaced,"TreeInstanceArray::Clear: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x00a289c0,replaced,"TreeInstanceArray::Resize: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x00a28b30,replaced,"IRoomLayout::GetSceneObjectCount: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x00a28b50,replaced,"stdext::hash_map<std::wstring,?>::find: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
+0x00a28d50,replaced,"IRoomLayout::ReadTreeInstances: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
+0x00a290e0,not-needed,"IRoomLayout::~IRoomLayout: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00a29220,replaced,"IRoomLayout::SetSeen: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x00a29230,replaced,"IRoomLayout::GetSceneObjectsBegin: Room and exterior-chunk streaming (background load tasks, detail tiers, scene objects, pending lists): the app spawns an area's rooms whole from DAOLib's layout reader (world/level.rs, world/rooms.rs); Bevy's asset tasks do the loading."
+0x00a29290,not-needed,"IRoomLayout::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00a29400,not-needed,IRoomLayout::IRoomLayout: object construction or destruction plumbing; Rust values own their fields
 0x00a29690,replaced,"ReadLightmapAtlases reads a model placement's EnvModelLightmapAtlasList; core reads it (dl_room_part_atlas, dl_room_part_offset_scale) and world/level.rs applies it."
 0x00a299b0,replaced,"stdext::hash_map<std::wstring,Math::Vector4f>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x00a29a80,replaced,"EC::ReadModelPlacement: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
 0x00a29e50,replaced,"ResRef::ResRef: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a29e70,replaced,"ResRef::Set: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a29ee0,replaced,"ResRef::ToString: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a29f30,replaced,"ResRef::GetBuffer: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x00a29f40,replaced,"ResRef::ToCString: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
+0x00a2a3d0,replaced,"CResRef::NotEqualsWString: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00a2a5e0,not-needed,Stub::StorePair: folded stub (a field getter or setter shared by several classes): engine plumbing with no rule of its own
 0x00a2aeb0,replaced,"Gff4::FlatFile::GetRefAtOffset: GFF4 reading is DAOLib's (daolib-sys Gff4 and core's readers), not reimplemented"
 0x00a2bb00,replaced,"Gff4::File::MakeAlignedStruct: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -5893,6 +6407,7 @@ gog,decision,note
 0x00a2c5a0,not-needed,"SoundOcclusionCache::SoundOcclusionCache: Container, registry or hash helper; Rust's std collections replace it."
 0x00a2e710,replaced,"ECBase::ECDynArray<std::wstring *>::DeleteAllAndClear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00a2efd0,not-needed,"ScriptCache::ScriptCache: Container, registry or hash helper; Rust's std collections replace it."
+0x00a2f040,not-needed,"ScriptCache::Preload: Resource-package (rim) slot tracking, script preloading or a message-factory table: the install's resources are read through DAOLib's resource manager on demand; nothing to register."
 0x00a2f130,replaced,"ECBase::ECDynArray<unsigned int>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00a32240,not-needed,"NameRegistry::Entry44::~Entry44: Container, registry or hash helper; Rust's std collections replace it."
 0x00a322a0,not-needed,"NameRegistry::Entry40::~Entry40: Container, registry or hash helper; Rust's std collections replace it."
@@ -6307,6 +6822,8 @@ gog,decision,note
 0x00ad5fb0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateCrustObject::s_task'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad5fd0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateObject::s_task'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad5fe0,not-needed,`dynamic atexit destructor for 'GraphicsStructures::GraphicsStructuresManager::CreateMergeObject::s_task'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
+0x00ad6cf0,not-needed,"`dynamic atexit destructor for 'World::g_raycastResults'': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
+0x00ad6f00,not-needed,"`dynamic atexit destructor for 'GameModeDialog::AddResponse::s_continueText'': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00ad8800,not-needed,`dynamic atexit destructor for 'g_visualEffectCache'': C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad8950,not-needed,AnimationManager_FindTree_KeyString_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it
 0x00ad8960,not-needed,AnimationManager_FindAnimation_KeyString_atexit: C++ static initializer or atexit destructor; Rust statics and Drop replace it

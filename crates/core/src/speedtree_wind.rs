@@ -1,6 +1,6 @@
 //! The exe's own wind: `GraphicsStructures::CSpeedTreeWind` (a `WindInstance` each), as a pure computation.
 //!
-//! What was read (GOG exe, 2026-11-05, #382). `ChunkManager::LoadWind` 0x005C8880 builds one (`Create` 0x00A57610), loads
+//! What was read (GOG exe, 2026-11-05, #382). `ChunkManager::LoadWind` 0x005C8830 (its wind load from 0x005C8880) builds one (`Create` 0x00A57610), loads
 //! the area's .wnd into it (`LoadWnd` 0x00A57680) and installs it as the world's wind (`SpeedTreeWorld::SetWind`
 //! 0x005329C0): the wind proxies hand it to what samples the world's wind (`ClothWind::SampleWorldWind` 0x005865F0).
 //! `Advance` 0x00A57270 steps each instance: `WindInstance::Advance` 0x00A56BC0 with `Smoother::Advance` 0x00A56140,

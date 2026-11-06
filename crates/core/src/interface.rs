@@ -17,6 +17,7 @@ pub mod mode_effects;
 pub mod panels;
 pub(crate) mod quickbar;
 pub(crate) mod sound;
+pub mod target_cycle;
 pub mod views;
 pub(crate) mod worldmap;
 

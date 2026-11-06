@@ -139,6 +139,7 @@ pub use interface::{FlyCam, ModeSlots, MovieMode, MovieStep, fixed_camera_pose};
 // calls them.
 pub use interface::quickbar::{QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, quickslot_usable, set_quickslot};
 pub use interface::sound::SoundRequest;
+pub use interface::target_cycle::{Candidate, TARGET_RADIUS, TargetRule, step_sorted_target, targeting_start};
 pub use interface::views;
 pub use interface::worldmap::{
     LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap, merge_loaded_maps,
@@ -224,6 +225,7 @@ pub use world::properties::{
     update_can_level_up,
 };
 pub use world::rooms as room_rules;
+pub use world::rooms::RoomMask;
 pub use world::transition;
 pub use world::{
     CHAR_TYPE, ConversationGlobals, DAY_MS, DAY_SECONDS, Journal, JournalEntry, Locals, Object, ObjectType, World,

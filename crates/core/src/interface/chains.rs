@@ -1,5 +1,5 @@
 //! The level-up screen's ability lists (`GameModeController.FindAbilityChains <creature> <type> <mode>`, DAOLib's
-//! lib-agent-2 reading, 2026-10-19, `0x00718090` to `0x0062E9C0`): the abilities of a type (1 talents, 2 spells, 3 skills)
+//! lib-agent-2 reading, 2026-10-19, `0x00718090` to `0x0062E9C0`; the handler `GameModeCharGen::HandleMessage_FindAbilityChainsMessage` 0x00719450): the abilities of a type (1 talents, 2 spells, 3 skills)
 //! as a pre-order walk of the tree `PrereqAbility` makes of abi_base, filtered for a creature, each with the state the screen
 //! shows: 1 it has it, 2 it could learn it now (`IsAbilityAvailable`, the one rule: combat.rs), 3 not yet. The points left
 //! are the movie's own check.

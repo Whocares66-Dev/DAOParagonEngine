@@ -96,7 +96,7 @@ pub(crate) fn has_party_data(world: &crate::world::World, o: u32) -> bool {
 }
 
 /// SetQuickslot's rule (CCCreatureStats 0x0071F230), the script command's (748, 0x0066B690) and the interface's
-/// (`GUI.SelectedChar.SetQuickslot`, CCCreature::HandleMessage(SetQuickslotMessage) 0x006A74B0) alike: on the creature's
+/// (`GUI.SelectedChar.SetQuickslot`, CCCreature::HandleMessage(SetQuickslotMessage) 0x006A74B0, reached from `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30) alike: on the creature's
 /// current bar, `slot` (-1 the first free) holds `ability`, used from the item of `tag` in its backpack (empty: none).
 pub fn set_quickslot(
     world: &mut crate::world::World,

@@ -664,7 +664,7 @@ impl Functions<'_> {
             311 => ui.party_picker = m.pop_int()?,
             312 => m.push(Value::Int(ui.party_picker)),
             652 => {
-                // SetMapPinState (0x0065ED90, DAOLib dev/script_commands/waypatches.md): a
+                // SetMapPinState (0x0065ED90, `CCWayPoint::ForScript_SetMapPinState` 0x007C4930, DAOLib dev/script_commands/waypatches.md): a
                 // waypoint's MapNoteEnabled, any non-zero as 1; anything not a waypoint, nothing.
                 // Whether the map shows it (the engine's shown-pins list: HasMapNote set, in the
                 // player's area) is the map's to judge.
