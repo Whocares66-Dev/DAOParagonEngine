@@ -937,8 +937,8 @@ gog,decision,note
 0x0052bba0,not-needed,"device, renderer start/stop and reset, loading-task and GUI-movie sets of the Direct3D frame: wgpu and Bevy's windowing, ui/loadscreen.rs and Ruffle replace them"
 0x0052cf60,replaced,"Paragon's trunk bodies are the level's own static physics (movement/ground.rs Ground::read, add_level): the .opf or .arl carries each tree's trunk capsule with the engine's groups mask 0x01001020 (counted: 158 in oth000d, 584 in ost000c), freed with the Ground; no per-instance release"
 0x0052cfd0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
-0x0052D060,not-needed,"SpeedTreeWorld::GetWindByFraction: picks wind[round(N*(fraction-1e-5))] of identical, never-advanced winds"
-0x0052D0E0,not-needed,"WindProxy::UpdateWind: repeats the pick"
+0x0052d060,not-needed,"SpeedTreeWorld::GetWindByFraction: picks wind[round(N*(fraction-1e-5))] of identical, never-advanced winds"
+0x0052d0e0,not-needed,WindProxy::UpdateWind: repeats the pick
 0x0052d160,not-needed,Constructor of the .phy shape prototype (poses and type); core reads a .phy straight into its shapes (Collision::add_prop).
 0x0052d380,not-needed,Constructor of the .phy shape prototype (poses and type); core reads a .phy straight into its shapes (Collision::add_prop).
 0x0052d6d0,replaced,SpeedTree::SetLightDirection stores the normalised light direction and its azimuth and elevation for the tree shaders; render/trees.rs takes the sun direction from the level (area_look).
@@ -950,9 +950,9 @@ gog,decision,note
 0x0052e350,replaced,DetachFromPhysicsScene only calls ReleasePhysics: the Ground's scene is dropped with the area (movement/ground.rs)
 0x0052e490,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
 0x0052e520,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
-0x0052E5A0,not-needed,"SpeedTreeWorld::Update: never advances the world wind (g_debugSpeedTreeWorldTime is never written), so the wind instances stay at the .wnd's values"
-0x0052E630,not-needed,"WindProxy ctor: draws rand()/32767 for the pick; the pick changes nothing seen (cloth.rs doc, 'The level's wind a cloth samples')"
-0x0052E680,not-needed,"WindProxy::SetPosition: re-picks the wind by the same fraction; the position is unused by the pick (GetWindByFraction ignores it)"
+0x0052e5a0,not-needed,"SpeedTreeWorld::Update: never advances the world wind (g_debugSpeedTreeWorldTime is never written), so the wind instances stay at the .wnd's values"
+0x0052e630,not-needed,"WindProxy ctor: draws rand()/32767 for the pick; the pick changes nothing seen (cloth.rs doc, 'The level's wind a cloth samples')"
+0x0052e680,not-needed,WindProxy::SetPosition: re-picks the wind by the same fraction; the position is unused by the pick (GetWindByFraction ignores it)
 0x0052e7e0,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x005313a0,not-needed,destructor: Rust ownership
 0x005313c0,replaced,"the instance's tint, draw distance and yaw are the baked tree's (render/trees.rs, DAOLib dev/TREES.md section 4): SetTint copies the one float4 to +0x30, +0x40 and +0x50; SetDrawDistance stores the step and recomputes the LOD distances (lod_distances)"
@@ -963,9 +963,9 @@ gog,decision,note
 0x00531fa0,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x005320b0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x005320d0,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
-0x005324E0,not-needed,"SpeedTreeWorld::UpdateWindProxies: re-picks every proxy on SetWind; identical winds"
+0x005324e0,not-needed,SpeedTreeWorld::UpdateWindProxies: re-picks every proxy on SetWind; identical winds
 0x00532830,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
-0x005329C0,not-needed,"SpeedTreeWorld::SetWind: stores the level's wind object and re-picks; Paragon keeps the .wnd's block in LevelClothWind (render/cloth.rs)"
+0x005329c0,not-needed,SpeedTreeWorld::SetWind: stores the level's wind object and re-picks; Paragon keeps the .wnd's block in LevelClothWind (render/cloth.rs)
 0x00532a50,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00532c70,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00532e60,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
@@ -976,7 +976,7 @@ gog,decision,note
 0x00533060,replaced,"materials, textures and shader parameters: the material families and the remote-material player (render/material.rs, render/vfx/remote.rs, world/level.rs)"
 0x00533080,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00533140,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
-0x005331C0,not-needed,"SpeedTreeWorld::DestroyWindProxy: frees a proxy; a GustTrain owns no proxy"
+0x005331c0,not-needed,SpeedTreeWorld::DestroyWindProxy: frees a proxy; a GustTrain owns no proxy
 0x00533340,not-needed,"Forest plumbing (construction, the model-group list, name and material lookup): Paragon spawns each tree instance as a Bevy entity grouped by model in render/trees.rs."
 0x00533360,replaced,"The forest's per-frame update and draws (levels of detail, visibility, billboards, bounds, light probe) are render/trees.rs: tree_levels and the instanced draw by Bevy, billboards and LOD from the exe's own distances (0x0052E260, 0x00536010)."
 0x00533da0,replaced,the tree's geometry is baked by tools/spt_bake from the SpeedTree DLL and drawn by render/trees.rs (DAOLib dev/TREES.md)
@@ -1056,28 +1056,28 @@ gog,decision,note
 0x0053a3d0,replaced,"Bevy's world: a scene is the entity tree under one level root, objects are entities added and despawned, physics is core's, the draw lists are Bevy's; an off-screen scene is a render-layer camera (ui/portrait.rs)"
 0x0053a400,replaced,"Bevy's world: a scene is the entity tree under one level root, objects are entities added and despawned, physics is core's, the draw lists are Bevy's; an off-screen scene is a render-layer camera (ui/portrait.rs)"
 0x0053a4a0,replaced,"Bevy's world: a scene is the entity tree under one level root, objects are entities added and despawned, physics is core's, the draw lists are Bevy's; an off-screen scene is a render-layer camera (ui/portrait.rs)"
-0x0053a7a0,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
+0x0053a7a0,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
 0x0053a7b0,not-needed,"a forward to the global driver's present slot; Bevy presents its own surface, the display gamma ramp applied before present is render/display_gamma.rs"
-0x0053a7e0,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053a820,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053a830,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053a850,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053a870,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053a890,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
-0x0053a8b0,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
-0x0053a8d0,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
-0x0053a8f0,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
-0x0053a910,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
-0x0053a930,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
-0x0053a950,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053a970,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053aa00,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053aa50,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053aa80,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053aab0,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053ac50,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053ac70,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
-0x0053acd0,not-needed,"an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls"
+0x0053a7e0,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053a820,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053a830,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053a850,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053a870,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053a890,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
+0x0053a8b0,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
+0x0053a8d0,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
+0x0053a8f0,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
+0x0053a910,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
+0x0053a930,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
+0x0053a950,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053a970,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053aa00,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053aa50,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053aa80,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053aab0,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053ac50,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053ac70,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
+0x0053acd0,not-needed,an abstract-driver forwarding slot to the D3D driver; Bevy and wgpu own device calls
 0x0053ad40,replaced,Umbra occlusion culling: Bevy's frustum visibility (creature/pose_gate.rs notes the frustum-only choice)
 0x0053ae30,not-needed,object lifetime: Rust ownership and Bevy despawn free what the exe's destructor and release paths free
 0x0053af50,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
@@ -1530,7 +1530,7 @@ gog,decision,note
 0x0055b860,not-needed,construction and copy of the exe's object structs: the level and figure loaders build Bevy entities from the files instead
 0x0055ba50,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055bb30,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
-0x0055BC10,not-needed,"IObjectNodeMesh::ReplaceMesh: only reached through ReplaceFirstMeshNode; none ship"
+0x0055bc10,not-needed,IObjectNodeMesh::ReplaceMesh: only reached through ReplaceFirstMeshNode; none ship
 0x0055cac0,not-needed,destructor: Rust ownership
 0x0055cb60,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
 0x0055cba0,not-needed,Direct3D buffer lock: Bevy meshes and images are written whole
@@ -1751,7 +1751,7 @@ gog,decision,note
 0x00572530,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x00572590,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x005725b0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
-0x005725D0,not-needed,"ReplaceFirstMeshNode: only reached with a scatter instance's mesh; none ship"
+0x005725d0,not-needed,ReplaceFirstMeshNode: only reached with a scatter instance's mesh; none ship
 0x00572630,not-needed,"Stub::DestructTwoStrings_0x00_0x2C: Entry point, folded stub or thunk."
 0x00572690,not-needed,"Stub::CopyConstructTwoStrings_0x00_0x2C: Entry point, folded stub or thunk."
 0x00572810,not-needed,"Multithreading::SynchSafePointer<?>::CommitReference: Threaded task driver, locks and synchronized pointers; Bevy's task pools and Rust's ownership replace them."
@@ -1837,7 +1837,7 @@ gog,decision,note
 0x0057b150,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x0057b250,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
 0x0057b2d0,not-needed,"The manager's registry (object and mesh tables, lookup, purge, footprint, singleton lifetime): Bevy's asset storage and ECS hold what it did."
-0x0057B370,not-needed,"CreateObjectDirect's ReplaceFirstMeshNode (ObjectParams +0x44, filled only by World::ReadScatterObject 0x00A288E0 from EnvScatterObjMsiData 3374 of the .rml's EnvScatterInstanceList 3365): the list is empty in all 3,526 shipped .rml, so no mesh is ever replaced"
+0x0057b370,not-needed,"CreateObjectDirect's ReplaceFirstMeshNode (ObjectParams +0x44, filled only by World::ReadScatterObject 0x00A288E0 from EnvScatterObjMsiData 3374 of the .rml's EnvScatterInstanceList 3365): the list is empty in all 3,526 shipped .rml, so no mesh is ever replaced"
 0x0057b5a0,replaced,"Making a renderable from a model is Bevy: the model's meshes and materials spawned as entities (render/, world/level.rs for lightmaps), with no object registry."
 0x0057bd40,replaced,render/vfx/emitter.rs: the Particle struct
 0x0057bd90,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -2151,9 +2151,15 @@ gog,decision,note
 0x005b8f70,not-needed,"SoundManager::~SoundManager: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b9490,not-needed,"SoundEmitter::~SoundEmitter: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x005b9710,not-needed,"MusicThemeWrapper::MusicThemeWrapper: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
+0x005c8480,not-needed,"chunk-streaming layout policy (ILayoutPolicy kind 2, the distance to the camera picks a chunk layout); Paragon loads an area whole"
 0x005cb4f0,replaced,"GdaTables::LoadAnimNames: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
+0x005cb860,not-needed,chunk-streaming layout policy's Decide: the threshold table's layout by distance to the camera; Paragon loads an area whole
+0x005cb9b0,not-needed,constructor of the chunk-streaming layout policy
+0x005cba10,not-needed,scalar deleting destructor
+0x005cba40,not-needed,"adds a (layout, distance) threshold to the chunk-streaming layout policy"
 0x005d0ab0,replaced,"Core::MapFindValue<int,?>: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x005d2480,replaced,"Core::GetVectorRange<?>: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+0x005d3f00,not-needed,constructor of the viewer record the chunk manager streams around; Paragon loads an area whole
 0x005d4540,not-needed,"Stub::ReturnOne_16: Entry point, folded stub or thunk."
 0x005d4f20,replaced,"CClientExoApp::SetGUISystem: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
 0x005d5460,replaced,"CClientExoApp::UpdateGUI: The client app's accessors and start-up: Bevy resources and systems (World, Party, area lookups) replace them."
@@ -2281,7 +2287,7 @@ gog,decision,note
 0x0064c3c0,not-needed,GroupHostility::~GroupHostility: Constructor/destructor of an engine structure.
 0x0064c3f0,not-needed,ScreenFade::ScreenFade: Constructor/destructor of an engine structure.
 0x0064c540,not-needed,ScreenFade::Release: Constructor/destructor of an engine structure.
-0x0064cd20,replaced,GameModePregame::Update: the start menu is ui/; its once-only flag waits for the core rim files, which Paragon reads at start
+0x0064cd20,replaced,"GameModePregame::Update: the start menu is ui/; its once-only flag waits for the core rim files, which Paragon reads at start"
 0x0064d1b0,not-needed,destructor: Rust drops the mode
 0x0064d260,not-needed,copy constructor: Clone derives
 0x0064d2e0,not-needed,the engine class registry: Rust types need none
@@ -2305,17 +2311,17 @@ gog,decision,note
 0x00652550,replaced,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0067a0b0,not-needed,AreaEntry::AreaEntry: object construction or destruction plumbing; Rust values own their fields
 0x0067a110,not-needed,AreaEntry::~AreaEntry: object construction or destruction plumbing; Rust values own their fields
-0x0067a3b0,not-needed,"EffectsHolder destructor: memory"
+0x0067a3b0,not-needed,EffectsHolder destructor: memory
 0x0067a560,replaced,"CResGFF::~CResGFF: GFF3 / ResRef: DAOLib core's Gff3 reader and writer (src/dao/core/Gff3.cpp, Gff3Write.cpp) replace it."
 0x0067a850,not-needed,"Container12::Container12: Container, registry or hash helper; Rust's std collections replace it."
 0x00680000,replaced,"StringMap<?>::FindOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00688cb0,not-needed,CCArea::CCArea: object construction or destruction plumbing; Rust values own their fields
-0x006898d0,not-needed,"SEffectsHolder::GetObjectType reads the object's type byte through the mixin; World has one object type"
+0x006898d0,not-needed,SEffectsHolder::GetObjectType reads the object's type byte through the mixin; World has one object type
 0x006898e0,not-needed,"Stub::GetDword_0x334: Entry point, folded stub or thunk."
 0x00689a90,not-needed,"Stub::GetDword_0x590: Entry point, folded stub or thunk."
-0x00689aa0,not-needed,"SEffectsHolder::CreateVisual answers -1 (none); the base holder has no visual"
-0x00689ab0,not-needed,"EffectsHolder scalar deleting destructor: memory"
-0x00689b20,not-needed,"SEffectsHolder::RunEventScript forwards to the area's RunAreaEventScript; the scripts run through Functions::run_on_object"
+0x00689aa0,not-needed,SEffectsHolder::CreateVisual answers -1 (none); the base holder has no visual
+0x00689ab0,not-needed,EffectsHolder scalar deleting destructor: memory
+0x00689b20,not-needed,SEffectsHolder::RunEventScript forwards to the area's RunAreaEventScript; the scripts run through Functions::run_on_object
 0x0068a7e0,not-needed,CCArea::~CCArea: object construction or destruction plumbing; Rust values own their fields
 0x0068bf70,not-needed,CCArea scalar deleting destructor: object construction or destruction plumbing; Rust values own their fields
 0x0068cae0,not-needed,"Stub::GetString_0x0: Entry point, folded stub or thunk."
@@ -2328,9 +2334,9 @@ gog,decision,note
 0x006945a0,not-needed,GameMode::Leave: adds the mode time to telemetry and clears the GameMode token; no rule
 0x006969d0,replaced,"Gff4::Block::ReadQuaternion: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x00699560,replaced,"ECBase::ECDynArray<unk_ptr>::DeleteAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x00699f20,not-needed,"SEffectsHolder::CallAttributeVfunction15 is a tail jump into the attribute table's slot; no data of its own"
-0x00699f30,replaced,"SEffectsHolder::PlayAnimation forwards to the object's play-animation slot; Paragon's animation commands in crates/paragon/src/creature/anim.rs"
-0x00699f60,replaced,"SEffectsHolder::SetFadeScale stores the object's fade scale; the decay fade in crates/core/src/combat/decay.rs"
+0x00699f20,not-needed,SEffectsHolder::CallAttributeVfunction15 is a tail jump into the attribute table's slot; no data of its own
+0x00699f30,replaced,SEffectsHolder::PlayAnimation forwards to the object's play-animation slot; Paragon's animation commands in crates/paragon/src/creature/anim.rs
+0x00699f60,replaced,SEffectsHolder::SetFadeScale stores the object's fade scale; the decay fade in crates/core/src/combat/decay.rs
 0x0069bd60,replaced,"ECBase::ECDynArray<std::wstring>::GetOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x0069bde0,replaced,"Gff4::BlockRef::GetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0069be50,replaced,"Gff4::BlockRef::SetListElementString: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -2359,6 +2365,13 @@ gog,decision,note
 0x006b81c0,replaced,"SaveSchema::MakeCRP1Template: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x006b9c40,replaced,"ECBase::ECDynArray<SmartData::Attribute<short,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x006bf9f0,replaced,"ECBase::ECString::AssignInt: String helper; Rust's str/String, parse and format replace it."
+0x006c2b60,replaced,"the position blend's target (kind-0 record, absent in explore so it answers 0): Paragon places the camera from the orbit directly, camera/explore.rs place and core camera.rs View"
+0x006c2b90,replaced,"SetYaw writes the orbit record's and the rig's yaw: one field, Camera::yaw in crates/core/src/camera.rs"
+0x006c2bc0,replaced,"SetPitch writes the orbit record's and the rig's pitch: one field, Camera::pitch in crates/core/src/camera.rs"
+0x006c2bf0,replaced,"SetZoom writes the orbit's eased zoom: one field, Camera::zoom in crates/core/src/camera.rs"
+0x006c30d0,replaced,"SetOrbit fills the orbit record from the controller each frame: the controller and the rig are one Camera (radius, pivot height, focus computed in camera/explore.rs place)"
+0x006c3130,replaced,"SetLookAt fills the look-at record, which always aims at the orbit's pivot: Frame::looking_at in crates/core/src/camera.rs"
+0x006c3250,replaced,"HasLookAt asks whether the look-at record exists (for the explore set-up to rebuild it): Paragon has no records, the camera always looks at its pivot"
 0x006c37f0,not-needed,"ChunkPool<160>::Release: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006c3910,not-needed,"ChunkPool<160>::ReleaseAll: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006c3a30,not-needed,"ChunkPool<160>::~ChunkPool: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
@@ -2366,6 +2379,7 @@ gog,decision,note
 0x006c3b90,not-needed,"ChunkPool<160>::Acquire: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006c3dd0,not-needed,"ChunkPool<160>::ChunkPool: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
 0x006c3e60,not-needed,"ChunkPool<160>::AcquireAndInit: Memory pool, allocator or pooled list; Rust's allocator and Vec replace it."
+0x006c4790,replaced,"StartOrbit makes the orbit record from the kept yaw and pitch (after a conversation, on the explore set-up): the fields persist, so there is nothing to make again"
 0x006c5100,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x006c5310,replaced,"EclipseGame::SetStartupScript: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
 0x006c5370,replaced,"EclipseGame::GetStartupScript: Game object life cycle, window and display mode, command line: Bevy's App, window and main.rs replace it."
@@ -2517,7 +2531,7 @@ gog,decision,note
 0x0076d480,not-needed,scalar deleting destructor: Rust drops the mode
 0x0076dd20,not-needed,virtual clone of the mode object: Rust Clone
 0x0076dda0,not-needed,the engine class registry: Rust types need none
-0x0076e000,replaced,GameModeDead::Update is GameMode::Update and the GUI request: the world runs (interface/game_mode.rs ModeSlots), the screen is ui/
+0x0076e000,replaced,"GameModeDead::Update is GameMode::Update and the GUI request: the world runs (interface/game_mode.rs ModeSlots), the screen is ui/"
 0x0076e020,not-needed,scalar deleting destructor: Rust drops the mode
 0x0076e030,not-needed,scalar deleting destructor: Rust drops the mode
 0x0076e040,not-needed,scalar deleting destructor: Rust drops the mode
@@ -2526,7 +2540,7 @@ gog,decision,note
 0x0076e0a0,not-needed,constructor: the mode is a plain struct or Bevy state
 0x0076e380,not-needed,virtual clone of the mode object: Rust Clone
 0x0076e560,not-needed,the engine class registry: Rust types need none
-0x0076e6c0,replaced,GameModeCombat::Update is GameModeExplore::Update: one explore update serves both (camera/, movement/)
+0x0076e6c0,replaced,"GameModeCombat::Update is GameModeExplore::Update: one explore update serves both (camera/, movement/)"
 0x0076e6d0,not-needed,destructor: Rust drops the mode
 0x0076e7c0,not-needed,scalar deleting destructor: Rust drops the mode
 0x0076e7d0,not-needed,scalar deleting destructor: Rust drops the mode
@@ -2536,6 +2550,14 @@ gog,decision,note
 0x0076e880,not-needed,scalar deleting destructor: Rust drops the mode
 0x0076e8a0,not-needed,virtual clone of the mode object: Rust Clone
 0x0076e920,not-needed,constructor: the mode is a plain struct or Bevy state
+0x0076ea10,not-needed,empty stub (a vtable slot's no-op)
+0x0076ec50,not-needed,"online telemetry send (GCMD, GCTP) of the camera usage counters"
+0x0076ee00,replaced,"VectorEase::Start begins a focus ease: Camera::easing (from, done, length) begun in Camera::target_switched"
+0x0076ef00,not-needed,destructor
+0x0076ef20,not-needed,the mode's name string for debug display
+0x0076f720,not-needed,the area's chunk manager for streaming; Paragon loads an area whole
+0x0076f750,not-needed,usage counters for the online telemetry
+0x0076fa80,not-needed,scalar deleting destructor
 0x00796940,replaced,"ECBase::ECDynArray<CreatureProperty *>::DeleteAllVirtual: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x00799c30,replaced,"Gff4::BlockRef::SetListElementVector3: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 0x0079a770,replaced,"Gff4::BlockRef::GetListElementVector3: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -2564,11 +2586,11 @@ gog,decision,note
 0x0079edc0,replaced,render/vfx/start.rs: spawn_effect with a LocationAnchor
 0x0079ee20,replaced,"render/vfx/playing.rs: the step system, the game's clock or the real one by PauseAnimate"
 0x0079ef50,replaced,render/vfx/start.rs: an effect is started from its row for each owner; no copy of a live one (unverified where the exe copies)
-0x0079f1e0,not-needed,"EffectsHolder::AddEffectListField defines the save template's field; daolib-sys writes SavegameEffectList through DAOLib's writer"
-0x0079f1f0,not-needed,"EffectsHolder::HasEffectListField tests the save struct for 16623; the reader is DAOLib's"
+0x0079f1e0,not-needed,EffectsHolder::AddEffectListField defines the save template's field; daolib-sys writes SavegameEffectList through DAOLib's writer
+0x0079f1f0,not-needed,EffectsHolder::HasEffectListField tests the save struct for 16623; the reader is DAOLib's
 0x0079f200,replaced,"SEffectsHolder::WriteToSave forwards to the list's writer; saved_effects in crates/core/src/effects/holder.rs, written by crates/paragon/src/save/capture.rs"
-0x0079f240,replaced,"EffectsHolder::GetTopEffectAnimation: top_animation_effect in crates/core/src/effects/animation.rs"
-0x0079f270,replaced,"EffectsHolder::GetTopEffectAnimationPriority: top_animation_effect with animation_priority in crates/core/src/effects/animation.rs"
+0x0079f240,replaced,EffectsHolder::GetTopEffectAnimation: top_animation_effect in crates/core/src/effects/animation.rs
+0x0079f270,replaced,EffectsHolder::GetTopEffectAnimationPriority: top_animation_effect with animation_priority in crates/core/src/effects/animation.rs
 0x0079f330,replaced,The host's visual start and its fit of a visual's length to its effect (visual_fitted; render/vfx) stand for the unstarted test.
 0x0079f3b0,replaced,A held visual is started by the host when the effect's visual is drawn (render/vfx); no callback walks the list.
 0x0079f480,not-needed,The singleton accessor of the effects manager: the manager's rules are methods on Functions (effects/manager.rs).
@@ -2579,7 +2601,7 @@ gog,decision,note
 0x007a05f0,replaced,A paralysis' remove handler stops its visual: the host's (render/vfx/playing.rs) once the effect leaves the list.
 0x007a0750,replaced,"SEffectsHolder::StopAllEffectVisuals: the host draws only valid effects' visuals from the list (EffectData::visual_row), so an invalid effect's visual stops by itself (crates/paragon/src/render/vfx.rs)"
 0x007a07f0,replaced,"SEffectsHolder::StopEffectVisualsMatching: same as StopAllEffectVisuals, by a filter; EffectData::visual_stopped and the list (crates/core/src/effects.rs)"
-0x007a0d30,replaced,"SEffectsHolder::RemoveDeathEffects: remove_death_effects in crates/core/src/combat.rs"
+0x007a0d30,replaced,SEffectsHolder::RemoveDeathEffects: remove_death_effects in crates/core/src/combat.rs
 0x007a0dc0,replaced,"EffectsHolder::RemoveSyncEffects: Functions::remove_sync_effects in crates/core/src/effects/holder.rs, called where the exe calls it"
 0x007a1800,replaced,"SEffectsHolder::UpdateEffects calls EffectsManager::Update: expire_effects in crates/core/src/effects.rs, each frame"
 0x007af0a0,replaced,"ECBase::ECDynArray<SmartData::Attribute<int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::Resize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -2615,16 +2637,16 @@ gog,decision,note
 0x007dacc0,not-needed,ActionLightRadius constructor.
 0x007dace0,not-needed,ActionLightIntensity constructor.
 0x007dad00,not-needed,ActionLightColor constructor.
-0x007e45e0,not-needed,"CCAreaOfEffectObject::FreeStateBuffers frees the state-animation buffers; Paragon keeps no per-state animation buffers"
+0x007e45e0,not-needed,CCAreaOfEffectObject::FreeStateBuffers frees the state-animation buffers; Paragon keeps no per-state animation buffers
 0x007e4680,not-needed,"CCAreaOfEffectObject::SetStateAnimation sets a state's anim_NN visual; the area's visual is the effect's crust row, drawn by the host"
-0x007e4780,not-needed,"CCAreaOfEffectObject::AIUpdate only moves the state-animation flags (state 1 to 2) and a visual-ready flag; no rule"
-0x007e5770,not-needed,"CCAreaOfEffectObject destructor: memory and the state buffers"
-0x007e58e0,not-needed,"CCAreaOfEffectObject scalar deleting destructor (adjustor 112): memory"
-0x007e58f0,not-needed,"CCAreaOfEffectObject scalar deleting destructor (adjustor 52): memory"
-0x007e5900,not-needed,"CCAreaOfEffectObject scalar deleting destructor (adjustor 24): memory"
-0x007e5910,not-needed,"CCAreaOfEffectObject scalar deleting destructor (adjustor 56): memory"
-0x007e5920,not-needed,"CCAreaOfEffectObject scalar deleting destructor (adjustor 32): memory"
-0x007e5930,not-needed,"CCAreaOfEffectObject scalar deleting destructor: memory"
+0x007e4780,not-needed,CCAreaOfEffectObject::AIUpdate only moves the state-animation flags (state 1 to 2) and a visual-ready flag; no rule
+0x007e5770,not-needed,CCAreaOfEffectObject destructor: memory and the state buffers
+0x007e58e0,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 112): memory
+0x007e58f0,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 52): memory
+0x007e5900,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 24): memory
+0x007e5910,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 56): memory
+0x007e5920,not-needed,CCAreaOfEffectObject scalar deleting destructor (adjustor 32): memory
+0x007e5930,not-needed,CCAreaOfEffectObject scalar deleting destructor: memory
 0x007e9840,not-needed,"Stub::FreeBuffer_0xC: Entry point, folded stub or thunk."
 0x007e9860,replaced,render/vfx/playing.rs: the VisualEffect component's fields and spawn_visual
 0x007e9910,replaced,"render/vfx/playing.rs: the phase machine's start (phase, time and weight reset in spawn_visual and next_phase)"
@@ -2650,6 +2672,12 @@ gog,decision,note
 0x007ea110,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
 0x007ea1c0,replaced,"render/vfx/start.rs, render/vfx/asset.rs: EffectAsset's model and nodes are built at spawn"
 0x007ea530,not-needed,memory and container plumbing: a Rust Vec or Bevy asset owns it and drops it
+0x007edbc0,replaced,"ClearWheelAccumulator: the message reader drains the notches each frame, camera/explore.rs controls"
+0x007edc10,replaced,"GetOrbitOffset (the camera's offset from the pivot) is orbit_direction times the radius, camera/explore.rs place"
+0x007ee810,not-needed,looks a creature up by object id; Paragon holds the followed creature as an entity
+0x007ee8f0,replaced,"GetCameraPlace feeds the position blend's target, absent in explore: the camera is placed from the orbit, camera/explore.rs place"
+0x007eea40,not-needed,destructor
+0x007eea50,not-needed,scalar deleting destructor
 0x007f5fb0,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x007f6170,not-needed,"ApplyDegreeTuning never runs in the game (nothing sets its byte); ComputeLimitsInDegrees fills that tuning block, display only"
 0x0080f980,not-needed,AnimationManager::GetTree: a lookup in the manager's tree table; Paragon holds trees in the creature's tree set
@@ -2953,7 +2981,7 @@ gog,decision,note
 0x008522e0,replaced,XMLParser2::SimpleXMLBuilder::SimpleXMLBuilder: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
 0x008523f0,replaced,XMLParser2::XMLBuilderBase::StartElementCallback: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
 0x00867e30,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
-0x00868210,not-needed,"fills the tables that translate the engine's state indices into D3D enum values; wgpu has its own pipeline state"
+0x00868210,not-needed,fills the tables that translate the engine's state indices into D3D enum values; wgpu has its own pipeline state
 0x00868d50,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
 0x00868e90,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
 0x00868f10,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
@@ -2964,7 +2992,7 @@ gog,decision,note
 0x0086afb0,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
 0x0086b030,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
 0x0086b530,replaced,"a getter of the aspect scale; Paragon's window and viewports are Bevy's, the 16:9 rectangle of dialogue and cutscenes is crates/paragon/src/render/pillarbox.rs"
-0x0086bcc0,not-needed,"stores four colour-write flag bytes in the display settings; no picture depends on them in wgpu"
+0x0086bcc0,not-needed,stores four colour-write flag bytes in the display settings; no picture depends on them in wgpu
 0x0086d060,not-needed,D3DDeviceCombo::D3DDeviceCombo: Direct3D 9 device enumeration; Bevy's wgpu replaces it.
 0x0086d0f0,not-needed,CD3DEnumeration::ResetPossibleDepthStencilFormats: Direct3D 9 device enumeration; Bevy's wgpu replaces it.
 0x0086d180,not-needed,CD3DEnumeration::ResetPossibleMultisampleTypeList: Direct3D 9 device enumeration; Bevy's wgpu replaces it.
@@ -2982,33 +3010,33 @@ gog,decision,note
 0x0086e0c0,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
 0x0086e490,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
 0x0086e580,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
-0x0086e660,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086e690,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086e6c0,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086e6f0,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086e720,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086e920,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086e9e0,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086ea70,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086eb00,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086eb90,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086ec20,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086ecd0,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086ed90,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086ee20,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086ef10,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086efa0,not-needed,"the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it"
-0x0086f030,not-needed,"writes the cached D3D device state out; wgpu pipelines carry their state"
-0x00871ca0,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
-0x00872d50,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
-0x00872dd0,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
+0x0086e660,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086e690,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086e6c0,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086e6f0,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086e720,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086e920,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086e9e0,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086ea70,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086eb00,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086eb90,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086ec20,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086ecd0,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086ed90,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086ee20,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086ef10,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086efa0,not-needed,the Direct3D 9 device-state cache; wgpu pipelines and bind groups replace it
+0x0086f030,not-needed,writes the cached D3D device state out; wgpu pipelines carry their state
+0x00871ca0,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
+0x00872d50,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
+0x00872dd0,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
 0x00875210,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00875220,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00875700,not-needed,"Direct3D 9 device plumbing (device, caps, state blocks, texture caches); wgpu and Bevy replace it"
 0x00878e60,not-needed,"stdext::hash_map<int,IDirect3DQuery9*>::erase: Direct3D 9 device enumeration; Bevy's wgpu replaces it."
-0x0087a080,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
-0x0087ae70,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
-0x0087b280,not-needed,"reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)"
+0x0087a080,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
+0x0087ae70,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
+0x0087b280,not-needed,reads D3D shader constant tables; shaders are ported from the game's HLSL into WGSL and bound by Bevy (render/material.rs)
 0x0087b630,replaced,"InputMapper::Entry::Entry: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0087b970,replaced,"InputMapper::IsKeyValidForEntry: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
 0x0087d320,replaced,"InputMapper::Get: Input word, mapper, modes, bindings and actions: input/word.rs, modes.rs, bindings.rs, tables.rs and controls.rs port them whole from DAOLib dev/INPUT.md."
@@ -3200,7 +3228,7 @@ gog,decision,note
 0x00a23bf0,not-needed,"queues the gamma ramp to the render thread (copies the red ramp into all three channels of its 0x600-byte block); the picture's gamma is display_gamma.rs, so the queue is no use"
 0x00a23ca0,not-needed,constructor or destructor of the queue wrapper
 0x00a284e0,replaced,"DAOLib core reads the format (Model.cpp, Morph.cpp, HeadPreset.cpp, Effect.cpp); Paragon takes the result through daolib-sys; vertex layouts are Bevy's"
-0x00A288E0,not-needed,"World::ReadScatterObject: reads EnvScatterInstanceList's elements (model 3373, mesh 3374); empty in every shipped .rml"
+0x00a288e0,not-needed,"World::ReadScatterObject: reads EnvScatterInstanceList's elements (model 3373, mesh 3374); empty in every shipped .rml"
 0x00a29400,not-needed,IRoomLayout::IRoomLayout: object construction or destruction plumbing; Rust values own their fields
 0x00a29690,replaced,"ReadLightmapAtlases reads a model placement's EnvModelLightmapAtlasList; core reads it (dl_room_part_atlas, dl_room_part_offset_scale) and world/level.rs applies it."
 0x00a299b0,replaced,"stdext::hash_map<std::wstring,Math::Vector4f>::operator[]: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -3352,7 +3380,7 @@ gog,decision,note
 0x00a55c80,not-needed,"Wind object plumbing (parameter setters and getters, instance lifetime, construction): the parameters are the table's inputs in tools/spt_bake and the .wnd read by core."
 0x00a55cb0,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x00a55cc0,ported,"crates/core/src/speedtree_wind.rs: Wind::strength_and_direction. The exe's own wind (the world's, for SampleWorldWind), not the trees': their five winds are the DLL's CSpeedWind (SpeedTree::UpdateWinds 0x0052ED90), whose leaf angles differ; the trees keep tools/spt_bake's table (#382)"
-0x00a55ce0,not-needed,"the instance's phase accumulator (+0x98) nothing reads: it is not in the table or in the cloth's wind; not ported"
+0x00a55ce0,not-needed,the instance's phase accumulator (+0x98) nothing reads: it is not in the table or in the cloth's wind; not ported
 0x00a55cf0,replaced,"crates/core/src/speedtree_wind.rs WindParameters holds the value as a field; it is the exe's own world wind's parameter (LoadWnd 0x00A57680), not the baker's input for the trees"
 0x00a55d10,replaced,"crates/core/src/speedtree_wind.rs WindParameters holds the value as a field; it is the exe's own world wind's parameter (LoadWnd 0x00A57680), not the baker's input for the trees"
 0x00a55d20,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
@@ -3371,7 +3399,7 @@ gog,decision,note
 0x00a56140,ported,"crates/core/src/speedtree_wind.rs: Smoother::advance. The exe's own wind (the world's, for SampleWorldWind), not the trees': their five winds are the DLL's CSpeedWind (SpeedTree::UpdateWinds 0x0052ED90), whose leaf angles differ; the trees keep tools/spt_bake's table (#382)"
 0x00a562b0,ported,"crates/core/src/speedtree_wind.rs: Oscillation::fill. The exe's own wind (the world's, for SampleWorldWind), not the trees': their five winds are the DLL's CSpeedWind (SpeedTree::UpdateWinds 0x0052ED90), whose leaf angles differ; the trees keep tools/spt_bake's table (#382)"
 0x00a56380,ported,"crates/core/src/speedtree_wind.rs: Wind::matrix. The exe's own wind (the world's, for SampleWorldWind), not the trees': their five winds are the DLL's CSpeedWind (SpeedTree::UpdateWinds 0x0052ED90), whose leaf angles differ; the trees keep tools/spt_bake's table (#382)"
-0x00a563a0,not-needed,"the leaf angle matrices (Advance's b flag) nothing reads: the trees' leaf angles are the DLL's rock and rustle in the baked table; not ported in core's speedtree_wind"
+0x00a563a0,not-needed,the leaf angle matrices (Advance's b flag) nothing reads: the trees' leaf angles are the DLL's rock and rustle in the baked table; not ported in core's speedtree_wind
 0x00a563d0,ported,"crates/core/src/speedtree_wind.rs: Wind::rustle_angles. The exe's own wind (the world's, for SampleWorldWind), not the trees': their five winds are the DLL's CSpeedWind (SpeedTree::UpdateWinds 0x0052ED90), whose leaf angles differ; the trees keep tools/spt_bake's table (#382)"
 0x00a56410,ported,"crates/core/src/speedtree_wind.rs: Wind::rock_angles. The exe's own wind (the world's, for SampleWorldWind), not the trees': their five winds are the DLL's CSpeedWind (SpeedTree::UpdateWinds 0x0052ED90), whose leaf angles differ; the trees keep tools/spt_bake's table (#382)"
 0x00a56450,ported,"crates/core/src/speedtree_wind.rs: Wind::new (strength clamped, direction normalised, smoothers set). The exe's own wind (the world's, for SampleWorldWind), not the trees': their five winds are the DLL's CSpeedWind (SpeedTree::UpdateWinds 0x0052ED90), whose leaf angles differ; the trees keep tools/spt_bake's table (#382)"
@@ -3478,18 +3506,18 @@ gog,decision,note
 0x00a616b0,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a61770,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
 0x00a61b10,replaced,The animation set's trees and clip caches: creature/tree_set.rs and the clips read through daolib-sys; clip events' times by core's StepRows::event_ms
-0x00a64630,not-needed,"EffectsHolder::HasEffectListField (second copy): the reader is DAOLib's"
-0x00a64ce0,not-needed,"EffectsHolder::AddEffectListField (second copy): the save template is DAOLib's"
-0x00a64d10,replaced,"EffectsHolder::CollectMatchingEffects: the GetEffects script commands' filters in crates/core/src/effects/functions.rs"
+0x00a64630,not-needed,EffectsHolder::HasEffectListField (second copy): the reader is DAOLib's
+0x00a64ce0,not-needed,EffectsHolder::AddEffectListField (second copy): the save template is DAOLib's
+0x00a64d10,replaced,EffectsHolder::CollectMatchingEffects: the GetEffects script commands' filters in crates/core/src/effects/functions.rs
 0x00a64e20,replaced,"EffectsHolder::WriteToSave: saved_effects in crates/core/src/effects/holder.rs (the slot count and the instant skip), written by crates/paragon/src/save/capture.rs"
 0x00a65130,not-needed,CGameEffect's copy constructor: EffectData is Clone.
 0x00a651f0,not-needed,CGameEffect's destructor: EffectData is dropped by Rust.
-0x00a65250,replaced,SetCreator stores the effect's creator word: the field EffectData::creator, written by SetEffectCreator (effects/functions.rs).
-0x00a65260,replaced,GetEffectsTableInt reads an effects.gda column by row: Data::m2da_int(136, column, kind) wherever an effect's row is read (apply.rs new_effect; functions.rs).
+0x00a65250,replaced,"SetCreator stores the effect's creator word: the field EffectData::creator, written by SetEffectCreator (effects/functions.rs)."
+0x00a65260,replaced,"GetEffectsTableInt reads an effects.gda column by row: Data::m2da_int(136, column, kind) wherever an effect's row is read (apply.rs new_effect; functions.rs)."
 0x00a65360,not-needed,CGameEffect's scalar deleting destructor: EffectData is dropped by Rust.
 0x00a65490,replaced,An effect's save record is written from EffectData by the save capture (crates/paragon/src/save/capture.rs effects_of); vanilla's .das is read by DAOLib.
 0x00a656f0,replaced,An effect read back from a save is made by the save loader (crates/paragon/src/save/savegame.rs effect_of) with its saved id and not applied.
-0x00a659c0,replaced,The save struct definition is DAOLib's reading of SavegameEffectList (daolib-sys save.rs), not Paragon's.
+0x00a659c0,replaced,"The save struct definition is DAOLib's reading of SavegameEffectList (daolib-sys save.rs), not Paragon's."
 0x00a67ad0,replaced,"ECResMan::DeleteSourceTask::Execute: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00a6d960,not-needed,"AnimModelLod::Entry::Entry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00a6da00,not-needed,"AnimModelLod::AnimModelLod: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
